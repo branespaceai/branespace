@@ -18,6 +18,24 @@
   .profile-delete-summary { display: flex; flex-wrap: wrap; gap: 8px 16px; padding-block: 10px; }
   .profile-delete-summary span { color: var(--br-text-muted); font-size: .8rem; }
   .profile-details { display: grid; gap: 16px; min-width: 0; }
+  .routing-access { display: grid; gap: 24px; min-width: 0; }
+  .routing-access h3, .routing-access p { margin: 0; }
+  .routing-access h3 { font-size: 1rem; }
+  .routing-access__summary, .routing-access__section { display: grid; gap: 12px; min-width: 0; }
+  .routing-access__summary p, .routing-access__section > p { font-size: .8rem; line-height: 1.6; color: var(--br-text-muted); }
+  .routing-access__list { list-style: none; margin: 0; padding: 0; border: 1px solid var(--br-border); border-radius: var(--br-radius-control); }
+  .routing-access__list > li { padding: 14px 16px; }
+  .routing-access__list > li + li { border-top: 1px solid var(--br-border); }
+  .routing-access__row { display: flex; align-items: center; justify-content: space-between; gap: 12px 24px; }
+  .routing-access__row > div { display: grid; gap: 4px; min-width: 0; overflow-wrap: anywhere; }
+  .routing-access__row strong { font-size: .82rem; }
+  .routing-access__row p { font-size: .78rem; line-height: 1.5; }
+  .routing-access__row small { font-size: .72rem; color: var(--br-text-muted); }
+  .routing-access__row > .br-button, .routing-access__row > .br-badge { flex-shrink: 0; }
+  .routing-access__row > .routing-access__destination-actions { display: flex; align-items: center; justify-content: flex-end; flex-wrap: wrap; gap: 8px; max-width: 100%; flex-shrink: 0; }
+  .routing-access__actions { display: grid; gap: 12px; }
+  .routing-access__action-row { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+  .routing-access__action-row > [data-variant="primary"] { margin-left: auto; }
   .profile-subdialog .ui-key-value-table td { overflow-wrap: anywhere; }
   .profile-subdialog .ui-key-value-table th { width: 32%; }
   .profile-editor-form { min-width: 0; }
@@ -74,6 +92,7 @@
   .profile-selected-tools__risk { text-transform: capitalize; color: var(--br-text-muted); }
   .profile-selected-tools__sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
     @media (max-width: 700px) {
+      .routing-access__row { flex-wrap: wrap; gap: 10px; }
       .profile-editor-fields, .profile-type-cards__choices { grid-template-columns: minmax(0, 1fr); }
       .profile-wizard__body { padding: 20px 16px; }
       .profile-wizard__footer { padding: 12px; gap: 6px; flex-wrap: wrap; }

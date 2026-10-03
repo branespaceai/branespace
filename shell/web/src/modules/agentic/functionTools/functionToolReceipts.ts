@@ -7,6 +7,7 @@ import {
   type FunctionToolReceipt,
   type FunctionToolReceiptOperations,
   type FunctionToolReceiptPage,
+  type NativeToolActivity,
 } from "../../../contracts/functionTools/functionToolReceipts";
 
 interface Entry {
@@ -161,16 +162,26 @@ export class FunctionToolReceiptControls {
         (entry.page !== undefined &&
           (page.revision < entry.page.revision ||
             page.knownAttemptCount < entry.page.knownAttemptCount ||
-            page.knownUnsuccessfulCount < entry.page.knownUnsuccessfulCount))
+            page.knownUnsuccessfulCount < entry.page.knownUnsuccessfulCount ||
+            entry.page.nativeToolActivity.some((previous) => {
+              const current = page.nativeToolActivity.find(
+                (item) => item.kind === previous.kind,
+              );
+              return (
+                (current?.succeeded ?? 0) < previous.succeeded ||
+                (current?.unsuccessful ?? 0) < previous.unsuccessful
+              );
+            })))
       )
         throw new Error("Stale tool receipts");
       entry.page = page;
       this.render(entry);
     } catch {
       if (this.current(entry, request)) {
+        entry.root.hidden = false;
         entry.summary.textContent = "Tool activity · refresh needed";
         entry.status.textContent = entry.page
-          ? "Tool activity could not be refreshed. The entries below are the last verified receipts."
+          ? "Tool activity could not be refreshed. The entries below are the last verified tool activity."
           : "Tool activity could not be read. Refresh to check its durable status.";
         entry.more.hidden = true;
       }
@@ -209,23 +220,38 @@ export class FunctionToolReceiptControls {
     const unavailable =
       page.runClassification === "unavailable" ||
       page.runClassification === "structural_invalid";
+    const native = page.nativeToolActivity;
+    const succeeded =
+      page.knownAttemptCount - page.knownUnsuccessfulCount +
+      native.reduce((sum, item) => sum + item.succeeded, 0);
+    const unsuccessful =
+      page.knownUnsuccessfulCount +
+      native.reduce((sum, item) => sum + item.unsuccessful, 0);
+    const unresolved = native.reduce((sum, item) => sum + item.unresolved, 0);
+    const counts = activityCounts({ succeeded, unsuccessful, unresolved });
+    entry.root.hidden =
+      !uncertain && !unavailable && page.state === "completed" &&
+      succeeded + unsuccessful + unresolved === 0 &&
+      !entry.root.contains(document.activeElement);
     entry.summary.textContent = uncertain
       ? "Tool activity · outcome uncertain"
       : unavailable
         ? "Tool activity · inspection unavailable"
-        : page.completedWithToolLimitations
-          ? `Tool activity · ${page.knownUnsuccessfulCount} unsuccessful`
-          : `Tool activity · ${page.knownAttemptCount} settled${page.knownUnsuccessfulCount ? ` · ${page.knownUnsuccessfulCount} unsuccessful` : ""}`;
+        : counts
+          ? `Tool activity · ${counts}`
+          : "Tool activity";
     entry.status.textContent = uncertain
-      ? "The Run outcome is uncertain. An unresolved attempt has no settled receipt and is not counted below. Inspect the Run before taking further action."
+      ? "The Run outcome is uncertain. An unresolved attempt has no settled receipt and is not counted as succeeded or unsuccessful. Inspect the Run before taking further action."
       : unavailable
-        ? "Core could not verify this Run’s current state. These are its known settled receipts."
+        ? "Core could not verify this Run’s current state. Its last verified tool activity is shown below."
         : page.completedWithToolLimitations
           ? "The response completed with tool limitations. Review the unsuccessful attempts below."
-          : page.knownAttemptCount === 0
-            ? "No settled tool attempts are recorded. This does not establish whether an operation is still in progress."
-            : `${page.knownAttemptCount} settled attempt${page.knownAttemptCount === 1 ? "" : "s"}; ${page.knownUnsuccessfulCount} unsuccessful.`;
-    entry.list.replaceChildren(...page.items.map(receiptRow));
+          : counts
+            ? `${counts}.`
+            : "No tool activity has been recorded yet.";
+    entry.list.replaceChildren(
+      ...native.map(nativeActivityRow), ...page.items.map(receiptRow),
+    );
     entry.first.hidden = entry.after === 0;
     entry.more.hidden = page.nextAfterSequence === null;
   }
@@ -239,6 +265,28 @@ export class FunctionToolReceiptControls {
     }
     this.#entries.clear();
   }
+}
+
+function activityCounts(counts: Omit<NativeToolActivity, "kind">): string {
+  return [
+    counts.succeeded ? `${counts.succeeded} succeeded` : "",
+    counts.unsuccessful ? `${counts.unsuccessful} unsuccessful` : "",
+    counts.unresolved ? `${counts.unresolved} awaiting confirmation` : "",
+  ].filter(Boolean).join(" · ");
+}
+
+function nativeActivityRow(activity: NativeToolActivity): HTMLLIElement {
+  const row = document.createElement("li");
+  const heading = document.createElement("strong");
+  const labels = {
+    web_search: "Web search",
+    image_generation: "Image generation",
+    computer_execution: "Computer actions",
+    computer_artifact_acquisition: "File access",
+  } as const;
+  heading.textContent = `${labels[activity.kind]} · ${activityCounts(activity)}`;
+  row.append(heading);
+  return row;
 }
 
 function receiptRow(receipt: FunctionToolReceipt): HTMLLIElement {

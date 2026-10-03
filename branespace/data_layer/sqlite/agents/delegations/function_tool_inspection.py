@@ -124,6 +124,7 @@ class FunctionToolRunRows:
     completed_count: int
     completed_computer_count: int
     running_computer_count: int
+    move_state_counts: tuple[tuple[str, MoveState, int], ...]
     page: tuple[FunctionToolMoveRows, ...]
     tail: FunctionToolMoveRows | None
     next_after_sequence: int | None
@@ -294,6 +295,9 @@ class SQLiteFunctionToolRunReader:
                 (self._vocabulary.computer_move_type, MoveState.COMPLETED)
             ],
             running_computer_count=states[(self._vocabulary.computer_move_type, MoveState.RUNNING)],
+            move_state_counts=tuple(
+                (kind, state, count) for (kind, state), count in states.items()
+            ),
             page=tuple(page),
             tail=prior,
             next_after_sequence=page[-1].move.sequence

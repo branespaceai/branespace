@@ -1,7 +1,7 @@
 {
   "id": "ai.branespace.core.agent_runtime",
   "name": "Core Agent Runtime",
-  "version": "0.1.13",
+  "version": "0.1.14",
   "type": "feature",
   "entrypoints": {},
   "capabilities": {
@@ -2063,6 +2063,312 @@
           "profile_id": "agent.run.semantics.sequential.conversation_contextual_function_tools_trusted_host.v3",
           "media_type": "text/markdown;charset=utf-8",
           "document": "# agent.run.semantics.sequential.conversation_contextual_function_tools_trusted_host.v3\n\n- Effect: one synchronous, serial, non-resumable durable conversation Run through binding/provider-context v2 and the exact v2 worker protocol.\n- Input and output: agent.run.request.sequential_conversation_contextual.v4 retains the closed goal and metadata fields with no inline artifact bytes; the provider_result schema is unchanged. Only the current submitted turn is the operative goal; prior history, Memory, artifacts, workspace, and tool evidence are context only.\n- Binding: Core seals exact model, optional Memory, restart-stable computer selection resolved to one current resource, native image.generate.v2 and web.search.v1 roles, construction/artifact roles, and the explicitly saved finite function-tool set. Missing roles never substitute.\n- Model: model.infer.contextual_tools.v3 with Core-private accepted artifact custody. Zero to eight accepted current-turn artifacts are permitted; a text-only turn remains in this exact profile and model contract. Exact per-model compatibility and separate egress authority are required.\n- Instructions: the exact installed Engine explicitly seals bounded authored instructions separately from the ordered context layout for planning and finalization. Core preserves origin and custody without inferring trust from text, positions, or handle types. History, Memory, skills, workspace facts, tool evidence, and the current goal remain contextual input. Provider-native instruction mapping is required; no legacy flattening fallback is admitted.\n- Function tools: one validated proposal resolves an opaque Run/worker-affine handle. The exact Engine remains caller and grant holder; providerless critical Agent-use authority, sealed leaf consumer requirement, exact leaf grant, and informed operation approval are conjunctive.\n- Lifecycle: pre-Move rejection is safe evidence. Known tool success/failure completes a Move with separate settlement; confirmed-effect failure permits only final model response. Possible unconfirmed effect stops the turn as outcome_unknown while Job, Run, and Move remain running. No automatic replay or same-Run reauthorization occurs.\n- Custody: raw results and ordered transcript remain host-private. Every later model disclosure consumes a fresh release seal and uses untrusted frames. The Engine receives only safe observations and opaque handles. Durable receipts are metadata-only.\n- Retained roles: Memory, computer, native image/Web, artifact publication, and response construction retain their independently exact authority, callbacks, custody, and failure semantics.\n- Exclusions: no ambient registry, unbound invoker, provider-selected routing, direct plugin import, hidden tool payload, parallel calls, or durable continuation. ADR-159 and ADR-160 fix all limits and currentness fences."
+        },
+        "request_schema": {
+          "schema_id": "agent.run.request.sequential_conversation_contextual.v4",
+          "schema_language": "branespace.closed_json_schema.v1",
+          "schema": {
+            "type": "object",
+            "properties": {
+              "schema_version": {
+                "type": "integer",
+                "const": 1
+              },
+              "goal": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string",
+                      "const": "text"
+                    },
+                    "text": {
+                      "type": "string",
+                      "minLength": 1
+                    }
+                  },
+                  "required": [
+                    "type",
+                    "text"
+                  ],
+                  "additionalProperties": false
+                },
+                "minItems": 1
+              },
+              "metadata": {
+                "type": "object",
+                "properties": {
+                  "branespace.conversation_turn.v1": {
+                    "type": "object",
+                    "properties": {
+                      "schema_version": {
+                        "type": "integer",
+                        "const": 1
+                      },
+                      "turn_id": {
+                        "type": "string",
+                        "minLength": 36,
+                        "maxLength": 36,
+                        "unpadded": true
+                      },
+                      "conversation_id": {
+                        "type": "string",
+                        "minLength": 36,
+                        "maxLength": 36,
+                        "unpadded": true
+                      },
+                      "preset_id": {
+                        "type": "string",
+                        "minLength": 39,
+                        "maxLength": 39,
+                        "unpadded": true
+                      },
+                      "preset_revision": {
+                        "type": "string",
+                        "minLength": 36,
+                        "maxLength": 36,
+                        "unpadded": true
+                      },
+                      "conversation_authority_agent_provider_id": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 255,
+                        "unpadded": true
+                      },
+                      "conversation_authority_agent_provider_plugin_id": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 255,
+                        "unpadded": true
+                      },
+                      "accepted_event_id": {
+                        "type": "string",
+                        "minLength": 36,
+                        "maxLength": 36,
+                        "unpadded": true
+                      },
+                      "claimed_generation_id": {
+                        "type": "string",
+                        "minLength": 36,
+                        "maxLength": 36,
+                        "unpadded": true
+                      }
+                    },
+                    "required": [
+                      "schema_version",
+                      "turn_id",
+                      "conversation_id",
+                      "preset_id",
+                      "preset_revision",
+                      "conversation_authority_agent_provider_id",
+                      "conversation_authority_agent_provider_plugin_id",
+                      "accepted_event_id",
+                      "claimed_generation_id"
+                    ],
+                    "additionalProperties": false
+                  },
+                  "branespace.conversation_context.v1": {
+                    "type": "object",
+                    "properties": {
+                      "schema_version": {
+                        "type": "integer",
+                        "const": 1
+                      },
+                      "truncated": {
+                        "type": "boolean"
+                      },
+                      "messages": {
+                        "type": "array",
+                        "items": {
+                          "type": "object",
+                          "properties": {
+                            "role": {
+                              "type": "string",
+                              "enum": [
+                                "user",
+                                "assistant"
+                              ],
+                              "minLength": 1,
+                              "unpadded": true
+                            },
+                            "content": {
+                              "type": "array",
+                              "items": {
+                                "type": "object",
+                                "properties": {
+                                  "type": {
+                                    "type": "string",
+                                    "const": "text",
+                                    "minLength": 1,
+                                    "unpadded": true
+                                  },
+                                  "text": {
+                                    "type": "string",
+                                    "minLength": 1,
+                                    "maxLength": 262144
+                                  }
+                                },
+                                "required": [
+                                  "type",
+                                  "text"
+                                ],
+                                "additionalProperties": false
+                              },
+                              "minItems": 1,
+                              "maxItems": 64
+                            }
+                          },
+                          "required": [
+                            "role",
+                            "content"
+                          ],
+                          "additionalProperties": false
+                        },
+                        "maxItems": 64
+                      }
+                    },
+                    "required": [
+                      "schema_version",
+                      "truncated",
+                      "messages"
+                    ],
+                    "additionalProperties": false
+                  },
+                  "branespace.operation_workspace.v1": {
+                    "type": "object",
+                    "properties": {
+                      "schema_version": {
+                        "type": "integer",
+                        "const": 1
+                      },
+                      "working_directory": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 16384,
+                        "unpadded": true
+                      },
+                      "input_directory": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 16384,
+                        "unpadded": true
+                      },
+                      "output_directory": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 16384,
+                        "unpadded": true
+                      },
+                      "input_files": {
+                        "type": "array",
+                        "items": {
+                          "type": "string",
+                          "minLength": 1,
+                          "maxLength": 255,
+                          "unpadded": true
+                        },
+                        "maxItems": 8
+                      },
+                      "output_limits": {
+                        "type": "object",
+                        "properties": {
+                          "max_files": {
+                            "type": "integer",
+                            "const": 4
+                          },
+                          "max_file_bytes": {
+                            "type": "integer",
+                            "const": 786432
+                          },
+                          "max_aggregate_bytes": {
+                            "type": "integer",
+                            "const": 2097152
+                          }
+                        },
+                        "required": [
+                          "max_files",
+                          "max_file_bytes",
+                          "max_aggregate_bytes"
+                        ],
+                        "additionalProperties": false
+                      }
+                    },
+                    "required": [
+                      "schema_version",
+                      "working_directory",
+                      "input_directory",
+                      "output_directory",
+                      "input_files",
+                      "output_limits"
+                    ],
+                    "additionalProperties": false
+                  }
+                },
+                "required": [
+                  "branespace.conversation_turn.v1",
+                  "branespace.conversation_context.v1",
+                  "branespace.operation_workspace.v1"
+                ],
+                "additionalProperties": false
+              }
+            },
+            "required": [
+              "schema_version",
+              "goal",
+              "metadata"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "response_schema": {
+          "schema_id": "agent.run.provider_result.v1",
+          "schema_language": "branespace.closed_json_schema.v1",
+          "schema": {
+            "type": "object",
+            "properties": {
+              "schema_version": {
+                "type": "integer",
+                "const": 1
+              },
+              "output": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string",
+                      "const": "text"
+                    },
+                    "text": {
+                      "type": "string",
+                      "minLength": 1
+                    }
+                  },
+                  "required": [
+                    "type",
+                    "text"
+                  ],
+                  "additionalProperties": false
+                },
+                "minItems": 1
+              }
+            },
+            "required": [
+              "schema_version",
+              "output"
+            ],
+            "additionalProperties": false
+          }
+        }
+      },
+      {
+        "contract_id": "agent.run.sequential.conversation_contextual_function_tools_trusted_host.v4",
+        "capability_name": "agent.run",
+        "semantic_profile": {
+          "profile_id": "agent.run.semantics.sequential.conversation_contextual_function_tools_trusted_host.v4",
+          "media_type": "text/markdown;charset=utf-8",
+          "document": "# agent.run.semantics.sequential.conversation_contextual_function_tools_trusted_host.v4\n\n- Effect: one synchronous, serial, non-resumable durable conversation Run retaining exact Job, Run, Move, worker, currentness and uncertainty ownership.\n- Input and output: agent.run.request.sequential_conversation_contextual.v4 and agent.run.provider_result.v1 remain byte-exact. Only the current submitted turn is operative. Goal, history, Memory, skills, artifacts, workspace and observations remain context.\n- Model: exclusively model.infer.contextual_tools.v4 with model.infer.response.tools.v2, exact provider/model compatibility, separate egress authority, required explicit Engine instructions and unchanged private accepted-artifact custody. Zero-artifact requests remain in this contract.\n- Catalogue: the host seals one ordered union of the saved finite function-tool definitions and available exact Run-bound computer, image, Web, artifact-acquisition and skill-read roles. Saved bindings retain their identities. Native aliases are host presentation bindings, never synthetic saved tools, independent providers or new grants. The catalogue digest commits both the saved binding set and Agent Run binding.\n- Proposals: exactly one saved-tool proposal retains opaque custody handles, or one typed native operation proposal retains its unchanged arguments and host correlation until consumed by its exact existing callback. No unrelated callback can consume a pending proposal. Assistant output is final text, never an Engine-private effect-action envelope.\n- Execution: Engine strategy chooses and invokes proposals; Core dispatches only through the existing exact selected owner. Providerless critical tool-use authority applies only to existing saved tools. Computer, image, Web, acquisition and skill owners retain their exact contracts, permissions, approvals, per-owner limits, provenance, byte custody and failure semantics. No duplicate journal or generic invoker is added.\n- Exchange: the host correlates all model-facing callable proposals and owner-confirmed results in one ordered untrusted exchange. Fresh source/model disclosure and settlement readback precede release; Engine text cannot fabricate owner evidence. Image/artifact bytes remain in existing private custody. Native known failures remain terminal; uncertain effects stop without settlement fabrication or replay.\n- Strategy: Memory, response construction, computer predicates and stopping preferences remain independently owned. Skills remain inert Run-bound guidance. Expanded representation limits confer no extra effects and do not replace per-owner invocation budgets or captured/current model-round policy.\n- Compatibility: no implicit Profile migration, copied grant, model fallback, effect-grammar fallback, provider-selected routing, ambient registry, parallel effects or durable continuation. All prior package bytes and meanings remain exact.\n"
         },
         "request_schema": {
           "schema_id": "agent.run.request.sequential_conversation_contextual.v4",

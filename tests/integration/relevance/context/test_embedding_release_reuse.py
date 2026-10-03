@@ -161,38 +161,38 @@ class EmbeddingReleaseReuseWorkflowTests(unittest.TestCase):
         self.assertLess(response.status_code, 300, response.text)
         return response.json()
 
-    def route(self):
+    def route(self, source_plugin_id=MESSAGES):
         routes = self.request("GET", API + "/maintenance-authorizations")["routes"]
-        return next(item for item in routes if item["source_plugin_id"] == MESSAGES)
+        return next(item for item in routes if item["source_plugin_id"] == source_plugin_id)
 
-    def index(self):
+    def index(self, source_plugin_id=MESSAGES):
         return next(
             item
             for item in self.request("GET", API + "/indexes")["indexes"]
-            if item["source_plugin_id"] == MESSAGES
+            if item["source_plugin_id"] == source_plugin_id
         )
 
-    def authorize_maintenance(self):
-        missing = self.route().get("embedding_permission")
+    def authorize_maintenance(self, source_plugin_id=MESSAGES):
+        missing = self.route(source_plugin_id).get("embedding_permission")
         if missing:
             self.request(
                 "POST",
                 API + "/embedding-authorizations/grant",
                 json={
-                    "source_plugin_id": MESSAGES,
+                    "source_plugin_id": source_plugin_id,
                     "authority_scope_digest": missing["authority_scope_digest"],
                     "embedding_binding_digest": missing["binding_digest"],
                     "authorize_exact_scope": True,
                 },
             )
-        route = self.route()
+        route = self.route(source_plugin_id)
         self.assertIn(route["state"], ("permission_needed", "authorized"), route)
         if route["state"] == "permission_needed":
             self.request(
                 "POST",
                 API + "/maintenance-authorizations/grant",
                 json={
-                    "source_plugin_id": MESSAGES,
+                    "source_plugin_id": source_plugin_id,
                     "authority_scope_digest": route["authority_scope_digest"],
                     "authorize_exact_scope": True,
                 },
@@ -250,6 +250,21 @@ class EmbeddingReleaseReuseWorkflowTests(unittest.TestCase):
             (purpose, int(size))
             for purpose, size in (line.split(":") for line in path.read_text().splitlines())
         )
+
+    def generation_material(self, record):
+        path = plugin_database_path(self.home, plugin_id=VECTOR)
+        with closing(connect_database(path)) as connection:
+            return tuple(
+                tuple(row)
+                for row in connection.execute(
+                    "SELECT d.target_brane_id,d.facet_id,d.evidence_digest,d.vector_data "
+                    "FROM relevance_local_vector_documents d "
+                    "JOIN relevance_local_vector_generations g "
+                    "ON g.projection_key=d.projection_key AND g.index_generation=d.index_generation "
+                    "WHERE g.target_generation_digest=? ORDER BY d.target_brane_id,d.facet_id",
+                    (record.authorization.target_generation.digest,),
+                )
+            )
 
     def upgrade(self, transform=lambda source: source):
         self.close_mount()
@@ -420,6 +435,116 @@ class EmbeddingReleaseReuseWorkflowTests(unittest.TestCase):
 
     def test_compatible_conversation_source_release_seeds_and_promotes_without_embedding(self):
         self._upgrade_projection_participant(MESSAGES, "core.conversations")
+
+    def test_unchanged_domain_source_settings_save_reuses_vectors_with_fresh_grants(self):
+        crm = "ai.branespace.crm.simple"
+        source = Path(os.environ["BRANESPACE_RELEVANCE_PLUGIN_ROOT"]) / "crm.simple"
+        if not (source / "plugin.json").is_file():
+            self.skipTest("requires explicit real crm.simple source beside relevance.local_vector")
+        self.close_mount()
+        shutil.copytree(
+            CORE_PLUGIN_SOURCE_ROOT / "core.domain_records", self.catalog / "core.domain_records"
+        )
+        shutil.copytree(
+            source,
+            self.catalog / "crm.simple",
+            ignore=shutil.ignore_patterns(".git", ".venv", "__pycache__", "node_modules"),
+        )
+        install_enable_activate_plugin(self.home, crm, self.catalog)
+        self.mount()
+        account = next(
+            item
+            for item in self.request("GET", "/api/v1/domain-record-types")["record_types"]
+            if item["record_type_id"] == "crm.account.v1"
+        )
+        action = str(uuid4())
+        self.request(
+            "POST",
+            "/api/v1/domain-records/create",
+            headers={"Idempotency-Key": action},
+            json={
+                "declaring_plugin_id": crm,
+                "record_type_id": account["record_type_id"],
+                "declaration_digest": account["declaration_digest"],
+                "action_id": action,
+                "document": {"name": "Disposable related account", "lifecycle_stage": "prospect"},
+            },
+        )
+        self.authorize_maintenance(crm)
+        self.drive()
+        self.assertEqual(self.index(crm)["state"], "ready", self.index(crm))
+        original = self.maintenance.service.read_recovery_record(self.index(crm)["job_id"])
+        vectors, calls = self.vectors(), self.fixture.provider_call_count
+        material = self.generation_material(original)
+        self.assertTrue(material)
+        document_batches = tuple(
+            item for item in self.embedding_batches() if item[0] == "retrieval_document"
+        )
+        saved = replace_plugin_settings(
+            home=self.home,
+            plugin_source_roots=(self.catalog,),
+            plugin_id=crm,
+            settings={"storage_mode": "local"},
+            expected_revision=None,
+            command_origin="local.cli",
+        )
+        self.assertIsNotNone(saved.revision)
+        pending = self.route(crm)
+        self.assertEqual(pending["state"], "permission_needed", pending)
+        self.assertNotEqual(
+            pending["authority_scope_digest"],
+            original.authorization.payload["maintenance_authority_scope_digest"],
+        )
+        self.drive()
+        self.assertEqual(self.fixture.provider_call_count, calls)
+        self.assertEqual(self.vectors(), vectors)
+        self.authorize_query()
+        query = dict(focus_session_id=self.focus, source_plugin_ids=[crm], max_results=8)
+        with closing(connect_database(database_path(self.home))) as connection:
+            operations_before = connection.execute(
+                "SELECT count(*) FROM relevance_query_operations"
+            ).fetchone()[0]
+        unavailable = self.request("POST", API + "/query", json=query)
+        self.assertEqual(unavailable["state"], "unavailable")
+        self.assertEqual(unavailable["results"], [])
+        self.assertEqual(
+            [
+                (route["source_plugin_id"], route["failure_code"])
+                for route in unavailable["routes"]["failed"]
+            ],
+            [(crm, "relevance.ranking_unavailable")],
+        )
+        with closing(connect_database(database_path(self.home))) as connection:
+            self.assertEqual(
+                connection.execute("SELECT count(*) FROM relevance_query_operations").fetchone()[0],
+                operations_before,
+            )
+        self.assertEqual(self.fixture.provider_call_count, calls)
+        self.assertEqual(self.vectors(), vectors)
+        self.authorize_maintenance(crm)
+        self.assertFalse(self.index(crm)["needs_reindex"], self.index(crm))
+        self.drive()
+        self.assertEqual(self.index(crm)["state"], "ready", self.index(crm))
+        successor = self.maintenance.service.read_recovery_record(self.index(crm)["job_id"])
+        self.assertNotEqual(successor.job_id, original.job_id)
+        self.assertEqual(successor.base_generation.job_id, original.job_id)
+        self.assertEqual(
+            successor.ranking_descriptor.vector_space_digest,
+            original.ranking_descriptor.vector_space_digest,
+        )
+        self.assertEqual(self.generation_material(successor), material)
+        self.assertEqual(self.fixture.provider_call_count, calls)
+        self.authorize_query()
+        self.assertTrue(self.request("POST", API + "/query", json=query)["results"])
+        self.close_mount()
+        self.mount()
+        self.assertEqual(self.index(crm)["state"], "ready", self.index(crm))
+        self.assertEqual(self.index(crm)["job_id"], successor.job_id)
+        self.assertTrue(self.request("POST", API + "/query", json=query)["results"])
+        self.assertEqual(
+            tuple(item for item in self.embedding_batches() if item[0] == "retrieval_document"),
+            document_batches,
+        )
 
     def test_combined_compatible_releases_retain_vectors_without_embedding(self):
         original = self.maintenance.service.read_recovery_record(self.index()["job_id"])

@@ -1,6 +1,6 @@
 import { render } from "solid-js/web";
 import { afterEach, describe, expect, test, vi } from "vitest";
-import type { PluginSettingsOperations } from "../../../contracts/plugins/pluginSettings";
+import type { JsonValue, PluginSettingsOperations, PluginSettingsSnapshot } from "../../../contracts/plugins/pluginSettings";
 import { ModuleSettingsForm } from "./ModuleSettingsForm";
 
 const disposers: (() => void)[] = [];
@@ -139,6 +139,74 @@ describe("module settings draft integrity", () => {
     expect(operations.replacePluginSettings).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
       expectedRevision: "revision-1", settings: { retained: "Keep" },
     }));
+  });
+
+  test("an optional routing response budget saves omission, restores custom tokens and clears without minimum clamping", async () => {
+    let saved: Record<string, JsonValue> = { retained: "Keep" };
+    let revision = 1;
+    const snapshot = (): PluginSettingsSnapshot => ({
+      pluginId, pluginVersion: "1.0.0", manifestDigest: `sha256:${"a".repeat(64)}`,
+      revision: `revision-${revision}`, settings: saved,
+      createdAt: "2026-10-01T10:00:00Z", updatedAt: "2026-10-01T10:00:00Z",
+    });
+    const operations = {
+      listPluginSettings: vi.fn<PluginSettingsOperations["listPluginSettings"]>(async () => ({
+        snapshots: [snapshot()], limit: 100, returnedCount: 1,
+      })),
+      replacePluginSettings: vi.fn<PluginSettingsOperations["replacePluginSettings"]>(async request => {
+        saved = { ...request.settings }; revision += 1;
+        return snapshot();
+      }),
+    } satisfies PluginSettingsOperations;
+    const schema: JsonValue = { type: "object", properties: { max_output_tokens: {
+      type: "integer", minimum: 1, title: "Routing response budget (tokens)",
+      description: "Provider default when empty. Enter a custom maximum for the routing response.",
+    } } };
+    function mount() {
+      const host = document.createElement("div"); document.body.append(host);
+      const dispose = render(() => <ModuleSettingsForm pluginId={pluginId} operations={operations}
+        schema={schema} signal={new AbortController().signal} />, host);
+      disposers.push(dispose);
+      return { host, field: host.querySelector<HTMLInputElement>('input[aria-label="Routing response budget (tokens)"]')!,
+        save: host.querySelector<HTMLButtonElement>('button[type="submit"]')! };
+    }
+    let form = mount();
+    await waitFor(() => !form.save.disabled);
+    expect(form.host.textContent).toContain("Provider default when empty.");
+    expect(form.field.value).toBe("");
+    form.field.focus(); form.field.blur();
+    expect(form.field.value).toBe("");
+    expect(form.field.getAttribute("aria-invalid")).not.toBe("true");
+    form.save.click();
+    await waitFor(() => !form.save.disabled && operations.replacePluginSettings.mock.calls.length === 1);
+    expect(saved).toEqual({ retained: "Keep" });
+
+    form.field.focus(); setValue(form.field, "8192"); form.field.blur();
+    expect(form.field.value).toBe("8192");
+    form.save.click();
+    await waitFor(() => !form.save.disabled && operations.replacePluginSettings.mock.calls.length === 2);
+    expect(saved).toEqual({ retained: "Keep", max_output_tokens: 8192 });
+    disposers.pop()!(); form.host.remove();
+    form = mount();
+    await waitFor(() => !form.save.disabled);
+    expect(form.field.value).toBe("8192");
+
+    form.field.focus(); setValue(form.field, ""); form.field.blur();
+    expect(form.field.value).toBe("");
+    expect(form.field.getAttribute("aria-invalid")).not.toBe("true");
+    expect(saved.max_output_tokens).toBe(8192);
+    form.save.click();
+    await waitFor(() => !form.save.disabled && operations.replacePluginSettings.mock.calls.length === 3);
+    expect(saved).toEqual({ retained: "Keep" });
+    expect(operations.replacePluginSettings).toHaveBeenLastCalledWith(expect.objectContaining({
+      expectedRevision: "revision-3", settings: { retained: "Keep" },
+    }));
+    disposers.pop()!(); form.host.remove();
+    form = mount();
+    await waitFor(() => !form.save.disabled);
+    form.field.focus(); form.field.blur();
+    expect(form.field.value).toBe("");
+    expect(operations.replacePluginSettings).toHaveBeenCalledTimes(3);
   });
 
   test.each([

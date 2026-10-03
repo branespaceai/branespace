@@ -2,6 +2,7 @@ import { webcrypto } from "node:crypto";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 
 import { createTrustedShellSession } from "./trustedShellSession";
+import { createStableShellAuthorityController } from "./stableShellAuthority";
 import type { BrowserBindingOperations } from "./browserBindingClient";
 
 const ACTIVE_AT = "2026-08-02T10:00:00Z";
@@ -163,6 +164,7 @@ describe("trusted Web Shell session expiry", () => {
       "revokeRelevanceMaintenanceAuthorization",
       "revokeRememberedToolConsent",
       "revokeRemoteCatalog",
+      "routingProfiles",
       "saveRemoteClientSelection",
       "selectExternalDomainRecordAuthority",
       "selectLocalDomainRecordAuthority",
@@ -180,11 +182,23 @@ describe("trusted Web Shell session expiry", () => {
       "updateConnection",
       "updatePluginRegistry",
       "updateRemoteSource",
+      "updateSetup",
     ]);
 
     expect(Object.keys(session.commands.nativeStats ?? {})).toEqual(["readTokenUsage"]);
     expect(fetchImpl).not.toHaveBeenCalled();
     session.invalidate();
+  });
+
+  test("real update setup command group survives stable facade construction with scope metadata separate", async () => {
+    const fetchImpl = vi.fn<typeof fetch>();
+    const session = await trustedSession(fetchImpl);
+    const authority = createStableShellAuthorityController(session);
+    expect(authority.snapshot().preferenceScope).toBe("app_home:/tmp/brane-home");
+    expect(Object.keys(authority.commands.updateSetup)).toEqual(["inspectUpdateSetup"]);
+    expect(session.commands.updateSetup).not.toHaveProperty("preferenceScope");
+    expect(fetchImpl).not.toHaveBeenCalled();
+    authority.dispose();
   });
 
   test("reads native usage through retained authority and refuses dispatch after expiry", async () => {

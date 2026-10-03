@@ -4,14 +4,109 @@ import type { SequentialCompositionPresetV5 } from "../../../contracts/onboardin
 import { RequestScope } from "../lifecycle/requests";
 import { buildWorkspace } from "../workspace/view";
 import { ProfileSelectionController } from "./selection";
+import { COMPOSER_PROFILE_STORAGE_KEY } from "./preference";
 
 const disposers: (() => void)[] = [];
 afterEach(() => {
   for (const dispose of disposers.splice(0).reverse()) dispose();
   document.body.replaceChildren();
+  vi.restoreAllMocks();
+  window.localStorage.removeItem(COMPOSER_PROFILE_STORAGE_KEY);
 });
 
 describe("Profile selection owner", () => {
+  test("remembers deliberate choices across new views without replacing a warm view or saving automatic defaults", async () => {
+    const first = fixture();
+    first.controller.startRequestedRefresh();
+    await settle(() => !first.controller.loading);
+    expect(localStorage.getItem(COMPOSER_PROFILE_STORAGE_KEY)).toBeNull();
+    const second = fixture();
+    second.controller.startRequestedRefresh();
+    await settle(() => !second.controller.loading);
+    await second.controller.chooseProfile("second");
+    expect(localStorage.getItem(COMPOSER_PROFILE_STORAGE_KEY)).toBe("second");
+    first.controller.requestRefresh();
+    await settle(() => !first.controller.loading);
+    expect(first.controller.selectedProfile?.preset.presetId).toBe("first");
+
+    second.controller.dispose();
+    const reopened = fixture();
+    reopened.operations.listSequentialCompositionPresets.mockResolvedValue({
+      defaultPresetId: "first", presets: [sequential("first"), { ...sequential("second"), revision: "new-revision" }],
+    });
+    reopened.controller.startRequestedRefresh();
+    await settle(() => !reopened.controller.loading);
+    expect(reopened.elements.profile.trigger.value).toBe("second");
+    expect(reopened.controller.selectedProfile?.preset.revision).toBe("new-revision");
+    expect(reopened.operations.inspectModelOnlyRunAuthority).toHaveBeenCalledOnce();
+    expect(reopened.operations.grantModelOnlyRunAuthority).not.toHaveBeenCalled();
+
+    reopened.controller.requestRefresh("first");
+    await settle(() => !reopened.controller.loading);
+    expect(reopened.controller.selectedProfile?.preset.presetId).toBe("first");
+    expect(localStorage.getItem(COMPOSER_PROFILE_STORAGE_KEY)).toBe("second");
+  });
+
+  test("a missing remembered profile uses the current default only after a successful catalog read", async () => {
+    localStorage.setItem(COMPOSER_PROFILE_STORAGE_KEY, "removed");
+    const setup = fixture();
+    setup.operations.listSequentialCompositionPresets.mockRejectedValueOnce(new Error("offline"));
+    setup.controller.startRequestedRefresh();
+    await settle(() => !setup.controller.loading);
+    expect(setup.controller.selectedProfile).toBeUndefined();
+    expect(localStorage.getItem(COMPOSER_PROFILE_STORAGE_KEY)).toBe("removed");
+    await setup.controller.retryProfiles();
+    expect(setup.controller.selectedProfile?.preset.presetId).toBe("first");
+    expect(localStorage.getItem(COMPOSER_PROFILE_STORAGE_KEY)).toBe("removed");
+  });
+
+  test("retains an unavailable remembered profile for review instead of substituting another model", async () => {
+    localStorage.setItem(COMPOSER_PROFILE_STORAGE_KEY, "second");
+    const setup = fixture();
+    setup.operations.listSequentialCompositionPresets.mockResolvedValue({
+      defaultPresetId: "first", presets: [sequential("first"), {
+        ...sequential("second"), availability: "unavailable", availabilityReason: "Review this profile.",
+      }],
+    });
+    setup.controller.startRequestedRefresh();
+    await settle(() => !setup.controller.loading);
+    expect(setup.elements.profile.trigger.value).toBe("second");
+    expect(setup.controller.currentAuthorityIsActive()).toBe(false);
+    expect(setup.operations.listProviderAccountModels).not.toHaveBeenCalled();
+    expect(setup.operations.grantModelOnlyRunAuthority).not.toHaveBeenCalled();
+  });
+
+  test.each(["", " second ", "x".repeat(513)])("ignores malformed stored preference %s", async value => {
+    localStorage.setItem(COMPOSER_PROFILE_STORAGE_KEY, value);
+    const setup = fixture();
+    setup.controller.startRequestedRefresh();
+    await settle(() => !setup.controller.loading);
+    expect(setup.elements.profile.trigger.value).toBe("first");
+  });
+
+  test("blocked browser storage does not prevent loading or choosing a profile", async () => {
+    vi.spyOn(Storage.prototype, "getItem").mockImplementation(() => { throw new DOMException("Blocked", "SecurityError"); });
+    vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => { throw new DOMException("Full", "QuotaExceededError"); });
+    const setup = fixture();
+    setup.controller.startRequestedRefresh();
+    await settle(() => !setup.controller.loading);
+    await setup.controller.chooseProfile("second");
+    expect(setup.elements.profile.trigger.value).toBe("second");
+    expect(setup.controller.loading).toBe(false);
+  });
+
+  test("unknown selections and disposed views cannot overwrite the remembered choice", async () => {
+    const setup = fixture();
+    setup.controller.startRequestedRefresh();
+    await settle(() => !setup.controller.loading);
+    await setup.controller.chooseProfile("second");
+    await setup.controller.chooseProfile("foreign-profile");
+    expect(setup.elements.profile.trigger.value).toBe("second");
+    setup.controller.dispose();
+    await setup.controller.chooseProfile("first");
+    expect(localStorage.getItem(COMPOSER_PROFILE_STORAGE_KEY)).toBe("second");
+  });
+
   test("keeps loaded profile and model observations when returning to a warm view", async () => {
     const setup = fixture();
     setup.controller.startRequestedRefresh();

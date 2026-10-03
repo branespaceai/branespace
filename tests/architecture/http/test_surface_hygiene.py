@@ -574,6 +574,46 @@ class ArchitectureBoundaryTests(unittest.TestCase):
         )
         # Dedicated local operator setup; the closed operation set is not a generic invoker.
         allowed_routes[("features/governance/channel_setup/routes.py", "/command", "post")] = 1
+        allowed_routes.update(
+            {
+                ("features/agents/agent_debugger/routes.py", "/{preset_id}/capture", "put"): 1,
+                ("features/agents/agent_debugger/routes.py", "/{preset_id}/clear", "post"): 1,
+                (
+                    "features/extensions/plugin_views/routes.py",
+                    "/plugin-view-results/read",
+                    "post",
+                ): 1,
+                (
+                    "features/notifications/routes.py",
+                    "/notifications/{notification_id}/attention",
+                    "post",
+                ): 1,
+                ("features/onboarding/routes.py", "/native-tool-options/query", "post"): 1,
+                ("features/onboarding/routes.py", "/native-tool-options/check", "post"): 1,
+            }
+        )
+        # ADR-171 keeps routing configuration, disclosure consent and submission
+        # on their dedicated trusted conversation surfaces.
+        allowed_routes.update(
+            {
+                ("features/agents/routing_profiles/routes.py", path, method): 1
+                for path, method in (
+                    ("", "post"),
+                    ("/{profile_id}", "put"),
+                    ("/{profile_id}", "delete"),
+                    ("/{profile_id}/authorize", "post"),
+                )
+            }
+        )
+        allowed_routes.update(
+            {
+                ("features/agents/agent_sessions/routing_routes.py", path, "post"): 1
+                for path in (
+                    "/api/v1/agent-sessions/{session_id}/routing-turns",
+                    "/api/v1/agent-sessions/{session_id}/routing-turns/{attempt_id}/cancel",
+                )
+            }
+        )
         observed_allowed_routes = {}
         observed_optional_allowed_routes = {}
         offenders = []
@@ -619,7 +659,7 @@ class ArchitectureBoundaryTests(unittest.TestCase):
             sum(
                 len(registered_http_route_path_methods(path)) for path in http_route_source_paths()
             ),
-            241,
+            270,  # Includes the read-only update-setup owner projection.
         )
         self.assertEqual(
             tuple(

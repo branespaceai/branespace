@@ -75,6 +75,10 @@ class RelevanceHostProjectionMaintenanceWorker:
 
     def start(self) -> None:
         with self._lock:
+            if self._stop.is_set():
+                raise RelevanceMaintenanceWorkerUnavailable(
+                    "a stopped relevance maintenance worker cannot be restarted."
+                )
             if self._thread is not None:
                 if self._thread.is_alive():
                     return
@@ -94,8 +98,21 @@ class RelevanceHostProjectionMaintenanceWorker:
 
         self._wake.set()
 
-    def stop(self, *, timeout_seconds: float = 5.0) -> None:
-        if (
+    def begin_shutdown(self) -> None:
+        """Fence subsequent callbacks without interrupting an admitted attempt."""
+
+        with self._lock:
+            self._stop.set()
+        self._wake.set()
+
+    def stop(self, *, timeout_seconds: float | None = 5.0) -> None:
+        """Join the owner; ``None`` waits for actual callback settlement.
+
+        A join timeout is not a provider execution deadline: it cannot cancel
+        an in-flight synchronous call or prove that unloading is safe.
+        """
+
+        if timeout_seconds is not None and (
             type(timeout_seconds) not in {int, float}
             or isinstance(timeout_seconds, bool)
             or not 0 < float(timeout_seconds) <= 60.0
@@ -103,13 +120,12 @@ class RelevanceHostProjectionMaintenanceWorker:
             raise RelevanceMaintenanceWorkerUnavailable(
                 "relevance maintenance worker stop timeout is unavailable."
             )
+        self.begin_shutdown()
         with self._lock:
             thread = self._thread
         if thread is None:
             return
-        self._stop.set()
-        self._wake.set()
-        thread.join(float(timeout_seconds))
+        thread.join(None if timeout_seconds is None else float(timeout_seconds))
         if thread.is_alive():
             raise RelevanceMaintenanceWorkerUnavailable(
                 "relevance maintenance worker did not stop before its deadline."
@@ -141,6 +157,11 @@ class RelevanceHostProjectionMaintenanceWorker:
             self._wake.clear()
 
     def _cycle(self) -> bool:
+        # Admission and shutdown share a lock, but callbacks run outside it so
+        # a slow provider cannot block the nonblocking admission fence.
+        with self._lock:
+            if self._stop.is_set():
+                return False
         try:
             self._reconcile()
         except Exception:
@@ -152,7 +173,10 @@ class RelevanceHostProjectionMaintenanceWorker:
         attempts = 0
         more_work = False
         try:
-            while attempts < self._max_attempts_per_cycle and not self._stop.is_set():
+            while attempts < self._max_attempts_per_cycle:
+                with self._lock:
+                    if self._stop.is_set():
+                        break
                 more_work = self._run_once()
                 if type(more_work) is not bool:
                     raise RelevanceMaintenanceWorkerUnavailable(

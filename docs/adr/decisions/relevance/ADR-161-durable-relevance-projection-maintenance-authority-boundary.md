@@ -23,6 +23,8 @@ Accepted on 2026-09-04 with provider-pure planning and Core custody, without per
 In-place amended on 2026-09-30 with owner approval: completed projection reuse
 depends on proved semantic compatibility, not release-byte equality alone.
 Current execution authority, historical custody and unresolved effects stay exact.
+In-place amended on 2026-10-01 with owner approval: proved semantically neutral
+source-settings revisions may reuse a completed Core-local base under fresh authority.
 
 Amends: ADR-013, ADR-118, ADR-121, ADR-156, ADR-157, ADR-158
 
@@ -34,8 +36,7 @@ source adapters own materialization, providers own indexes and model-free compac
 
 ## Context
 
-ADR-156/158 leave maintenance ownership open. Core-local data needs one host
-projection; shared and plugin-local sources index beside canonical authority.
+ADR-156/158 leave maintenance ownership open. Core-local data needs one host projection; shared and plugin-local sources index beside canonical authority.
 Job truth, restart custody and transactions require these distinct owners.
 
 ## Decision
@@ -141,15 +142,12 @@ physical index cleanup lags.
 
 ### Authority-Local Maintenance
 
-The connection-backed authority owns its durable ledger, lease, retries, projection,
-checkpoints and promotion. A canonical write may atomically enqueue a bounded
-identity/revision marker, never run embedding, ranking or index construction.
+The connection-backed authority owns its durable ledger, lease, retries, projection, checkpoints and promotion.
+A canonical write may atomically enqueue a bounded identity/revision marker, never run embedding, ranking or index construction.
 Branespace clients never independently scan, mirror, queue, or rebuild that corpus.
 
-Core invokes only selected `relevance.query.v1` under the exact route, connection,
-disclosure and grant. It validates canonical-corpus, indexed-through, generation,
-readiness, coverage and freshness claims. Core may retain last-observed status,
-never an authority-local Job, checkpoint, vector, document or fallback index.
+Core invokes only selected `relevance.query.v1` under the exact route, connection, disclosure and grant. It validates canonical-corpus, indexed-through, generation,
+readiness, coverage and freshness claims. Core may retain last-observed status, never an authority-local Job, checkpoint, vector, document or fallback index.
 
 External scheduling, storage, models and credentials remain provider-owned.
 Source, connection or route selection grants no paid indexing, query-content egress
@@ -157,9 +155,8 @@ or downstream model use; each requires separately explicit configuration and aut
 
 ### Plugin-Local Authority-Owned Worker
 
-ADR-158's connectionless `plugin_local_provider + authority_local_provider`
-route is now eligible for persistent maintenance through these distinct
-runtime identities:
+ADR-158's connectionless `plugin_local_provider + authority_local_provider` route
+is now eligible for persistent maintenance through these distinct runtime identities:
 
 ```text
 worker facet             relevance.projection.plugin_local.worker.v1
@@ -167,9 +164,8 @@ provider context         relevance.projection.plugin_local.provider_context.v1
 database facet           relevance.projection.plugin_local.database_maintenance.v1
 ```
 
-The source plugin owns records, projection and private durable work in its one
-migration-current database. Record transactions may append or coalesce bounded
-work for that revision; asynchronous indexing cannot change the record operation outcome.
+The source plugin owns records, projection and private durable work in its one migration-current database.
+Record transactions may append or coalesce bounded work for that revision; asynchronous indexing cannot change the record operation outcome.
 
 The host may lend process time to one exact activated worker facet. Before each
 bounded attempt, application composition proves the selected mode, source and
@@ -202,7 +198,7 @@ reconcilable, never blindly reapplied under a new operation identity.
 
 Unproved route, authority, release, facet, recipe, vector space, privacy, permission
 or settings drift fences new attempts and result release. Only the completed-base
-compatibility rule below admits release changes. Dormant generations cannot answer;
+compatibility rule below admits proved neutral drift. Dormant generations cannot answer;
 maintenance failure never disables CRUD, changes authority or revives an older dataset.
 
 ### Completed Projection Compatibility
@@ -215,7 +211,7 @@ ranking recipe. Source changes still follow canonical revisions and tombstones.
 
 Canonical Job authorization and the promoted record prove historical source and
 relevance-owner coordinates. Reconstruction preserves unchanged non-release
-authority facts; dropping privacy or tenant commitments is forbidden. Current
+authority facts except proved settings revisions below; dropping privacy or tenant commitments is forbidden. Current
 runtime integrity remains verified. Model identity or dimensions alone is insufficient.
 ADR-121's text proof and ADR-157's separate multimodal proof verify successful
 embedding activation provenance and current/historical stages. They retain the
@@ -224,6 +220,14 @@ the stored digest; all other semantic leaves must agree. Current pure recipe rev
 must accept the exact retained ranking descriptor without corpus scans or model calls.
 A different current recipe is typed incompatibility only after response, target, space
 and generation validation; exceptions or malformed responses prove no recipe change.
+
+For a Core-local source, settings revision alone is not a semantic change.
+Canonical Job creation and settings events prove its historical revision or
+absence, and agree with the current settings projection. That revision must reconstruct
+historical authority, privacy and tenant digests exactly for the same current Core-local mode, source and corpus.
+Facets, materialization, embedding and ranking semantics still need the proof above.
+This includes an explicit save of the default, never remote/local fallback, copying or
+synchronization. Current settings still fence authority and require the fresh Job and grants below.
 
 Same-route queries may use that exact promoted generation with freshly resolved
 current bindings and grants. A source or relevance-owner route change requires
@@ -254,29 +258,26 @@ that rebuilding is necessary. Authority-local owners retain their own maintenanc
 | Authority-local provider | Its own durable work, lease, projection, checkpoint, promotion, query, and score semantics |
 | Source authority | Canonical branes/records, revisions, eligibility, permission, and tombstones |
 
-These two paths admit no generic scheduler, worker pool, outbox, database service,
-event subscriber, model router, vector store or cross-authority transaction.
+These two paths admit no generic scheduler, worker pool, outbox, database service, event subscriber, model router, vector store or cross-authority transaction.
 
 ### Amendments To Existing Boundaries
 
 ADR-156's open maintenance placement becomes exhaustive: Core Jobs only for
-host-local projections; authority-local work stays authority-owned. Its route
-currentness rule now admits only the proved completed-base release handoff above.
+host-local projections; authority-local work stays authority-owned. Route currentness
+admits only the proved completed-base release or neutral-settings handoff above.
 
 ADR-158's deferral becomes the exact plugin-local worker/database contexts above;
 record and read-only query contexts stay distinct and require actual implementation
 and current registration. ADR-118/121/157 separate verified execution provenance
 from compatible retained vector semantics only as bounded above.
 
-ADR-013 is amended only to permit the selected relevance provider's derived
-projection, idempotency receipts, and durable work state in its own private
+ADR-013 is amended only to permit the selected relevance provider's derived projection, idempotency receipts, and durable work state in its own private
 database through the exact operation-scoped maintenance facets above. This
 creates no new canonical shared truth and no ambient database authority.
 
 ### Explicit Non-Goals
 
-This decision chooses no index/ranking algorithm, model, database, queue, trigger,
-scheduler, batch size, endpoint, UI, deployment, benchmark or provider. It admits
+This decision chooses no index/ranking algorithm, model, database, queue, trigger, scheduler, batch size, endpoint, UI, deployment, benchmark or provider. It admits
 no global vector store, plugin vector injection, client remote backfill/mirror,
 synchronous indexing requirement, generic background API, provider-written Core
 checkpoint, Core-written remote checkpoint, query-time maintenance, Agent context,
@@ -294,7 +295,6 @@ presentation authority or automatic fallback.
 
 ## Consequences
 
-Host-local work gains restart-safe fences; shared authorities index once and
-plugin-local sources need no invented connection. Queries expose coverage without
+Host-local work gains restart-safe fences; shared authorities index once and plugin-local sources need no invented connection. Queries expose coverage without
 copying remote truth. Costs include two recovery models, cross-database idempotency,
 narrow contexts, compatibility and status proof. Performance remains empirical.

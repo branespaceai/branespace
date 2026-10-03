@@ -218,12 +218,14 @@ class FunctionToolWebTurn:
         read_requests=(),
         response_construction=None,
         model_input_capture=None,
+        _routing_attempt_id=None,
     ):
         self._home = resolve_home(home)
         self._roots, self._mounted = tuple(plugin_source_roots), mounted_runtime
         self._catalog, self._presenters = remote_catalog, presenter_registry
         self._computer_gates = computer_process_gates
         self._model_input_capture = model_input_capture
+        self._routing_attempt_id = _routing_attempt_id
         self._computer_presenter = None
         self._artifact_presenter = None
         self._live_control = None
@@ -499,6 +501,7 @@ class FunctionToolWebTurn:
                     attachment_egress_confirmed=self._attachment_egress_confirmed,
                     generation_id=generation,
                     idempotency_key=self._idempotency_key,
+                    _routing_attempt_id=self._routing_attempt_id,
                 )
                 self._blocks = None
                 with self._condition:

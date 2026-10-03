@@ -92,6 +92,7 @@ from branespace.kernel.domain.substrate.branes import Relation
 from branespace.kernel.domain.tools.agent.authority.scopes import (
     INSTRUCTION_CONTEXT_FUNCTION_TOOLS_PROFILE,
     OPTIONAL_CONTEXT_FUNCTION_TOOLS_PROFILE,
+    UNIFIED_FUNCTION_TOOLS_PROFILE,
 )
 from branespace.kernel.domain.tools.agent.execution.artifact_acquisition_facts import (
     ACQUISITION_INTENT_EVENT_TYPE,
@@ -357,6 +358,7 @@ def _move_evidence(
         if metadata["execution_profile"] not in {
             OPTIONAL_CONTEXT_FUNCTION_TOOLS_PROFILE,
             INSTRUCTION_CONTEXT_FUNCTION_TOOLS_PROFILE,
+            UNIFIED_FUNCTION_TOOLS_PROFILE,
         }:
             raise SequentialInspectionStructuralInvalid(
                 "computer artifact acquisition is not admitted by this profile."

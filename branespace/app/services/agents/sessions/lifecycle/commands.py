@@ -323,6 +323,7 @@ class AgentSessionService:
         authority_scope: str,
         idempotency_key: str,
         actor_id: str | None = AGENT_SESSION_ACTOR_ID,
+        _routing_attempt_id=None,
     ) -> AgentSessionTurnSubmissionResult:
         from branespace.app.services.agents.sessions.lifecycle.submission import _submit_turn
 
@@ -344,6 +345,7 @@ class AgentSessionService:
             authority_scope=authority_scope,
             idempotency_key=idempotency_key,
             actor_id=actor_id,
+            _routing_attempt_id=_routing_attempt_id,
         )[0]
 
     def cancel_turn(

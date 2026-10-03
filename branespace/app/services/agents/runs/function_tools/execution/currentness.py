@@ -90,6 +90,7 @@ from branespace.kernel.domain.tools.agent.authority.initial_consent import (
 from branespace.kernel.domain.tools.agent.authority.scopes import (
     INSTRUCTION_CONTEXT_FUNCTION_TOOLS_PROFILE,
     OPTIONAL_CONTEXT_FUNCTION_TOOLS_PROFILE,
+    UNIFIED_FUNCTION_TOOLS_PROFILE,
 )
 from branespace.kernel.domain.tools.agent.values.primitives import require_correlation_id
 
@@ -491,6 +492,7 @@ class FunctionToolRunCurrentness:
             if self._profile.record.document.execution_profile not in {
                 OPTIONAL_CONTEXT_FUNCTION_TOOLS_PROFILE,
                 INSTRUCTION_CONTEXT_FUNCTION_TOOLS_PROFILE,
+                UNIFIED_FUNCTION_TOOLS_PROFILE,
             }:
                 raise FunctionToolSessionUnavailable("function_tool_session_native_unavailable")
             return

@@ -26,6 +26,8 @@ from branespace.kernel.domain.tools.agent.authority.scopes import (
     MODEL_TOOLS_SCOPE_ID,
     OPTIONAL_CONTEXT_FUNCTION_TOOLS_PROFILE,
     OPTIONAL_CONTEXT_MODEL_TOOLS_SCOPE_ID,
+    UNIFIED_FUNCTION_TOOLS_PROFILE,
+    UNIFIED_MODEL_TOOLS_SCOPE_ID,
     FunctionToolContextEgressAuthorityScope,
     McpAuthorityScope,
     ModelToolsAuthorityScope,
@@ -447,6 +449,11 @@ class SavedToolBindingAuthorityTests(unittest.TestCase):
                 (True, True),
                 "agent.run.request.sequential_conversation_contextual.v4",
             ),
+            (
+                UNIFIED_FUNCTION_TOOLS_PROFILE,
+                (True, True),
+                "agent.run.request.sequential_conversation_contextual.v4",
+            ),
         ):
             with self.subTest(profile=profile):
                 self.assertEqual(function_tool_request_schema_id(profile), request)
@@ -508,6 +515,49 @@ class SavedToolBindingAuthorityTests(unittest.TestCase):
         self.assertEqual(
             requirement.digest,
             "sha256:971f8292c9d3595e99d8de169bac584e80a7f23a1c730db13114c2a24b72307b",
+        )
+
+    def test_unified_profile_requires_exact_new_model_scope_and_preserves_saved_context(self):
+        bindings = SavedToolBindingSet((SavedToolBinding(typed_binding_payload()),))
+        current = model_scope(bindings, UNIFIED_FUNCTION_TOOLS_PROFILE)
+        self.assertEqual(current.schema_id, UNIFIED_MODEL_TOOLS_SCOPE_ID)
+        self.assertEqual(
+            current.payload["tool_context"]["model_contract_id"], "model.infer.contextual_tools.v4"
+        )
+        for profile in (
+            FUNCTION_TOOLS_PROFILE,
+            CONTEXTUAL_FUNCTION_TOOLS_PROFILE,
+            OPTIONAL_CONTEXT_FUNCTION_TOOLS_PROFILE,
+            INSTRUCTION_CONTEXT_FUNCTION_TOOLS_PROFILE,
+        ):
+            with self.subTest(profile=profile):
+                old = model_scope(bindings, profile)
+                self.assertNotEqual(current.digest, old.digest)
+                for key in ("saved_profile_tool_binding_set_digest", "tool_definition_set_digest"):
+                    self.assertEqual(
+                        current.payload["tool_context"][key], old.payload["tool_context"][key]
+                    )
+                with self.assertRaises(AgentToolContractValidationError):
+                    ModelToolsAuthorityScope(old.schema_id, current.payload)
+                with self.assertRaises(AgentToolContractValidationError):
+                    ModelToolsAuthorityScope(current.schema_id, old.payload)
+        requirement = AgentRunSequentialRuntimeRequirementDescriptor(
+            provider_id="ai.example.agent",
+            provider_plugin_id="ai.example",
+            execution_profile=UNIFIED_FUNCTION_TOOLS_PROFILE,
+        )
+        self.assertEqual(
+            requirement.payload["model_contract_id"], "model.infer.contextual_tools.v4"
+        )
+        previous = AgentRunSequentialRuntimeRequirementDescriptor(
+            provider_id="ai.example.agent",
+            provider_plugin_id="ai.example",
+            execution_profile=INSTRUCTION_CONTEXT_FUNCTION_TOOLS_PROFILE,
+        )
+        ignored = {"execution_profile", "model_contract_id", "model_contract_digest"}
+        self.assertEqual(
+            {key: value for key, value in requirement.payload.items() if key not in ignored},
+            {key: value for key, value in previous.payload.items() if key not in ignored},
         )
 
     def test_optional_agent_package_keeps_artifacts_host_private_and_legacy_shape(self):

@@ -167,6 +167,7 @@ class ServerLifespanFailClosedShutdownTests(unittest.IsolatedAsyncioTestCase):
                 "runtime.reconcile",
                 "relevance.start",
                 "wake.start",
+                "relevance.begin_shutdown",
                 "computer.begin_shutdown",
                 "relevance.stop",
                 "wake.stop",

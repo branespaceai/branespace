@@ -58,6 +58,7 @@ def resolve_oauth_discovery_source(
     callback_uri,
     connection_id=None,
     consumer_class="remote_mcp",
+    _source_inputs=None,
 ):
     """The caller holds the mounted-generation fence around this exact writer.
 
@@ -77,6 +78,7 @@ def resolve_oauth_discovery_source(
         callback_uri=callback_uri,
         connection_id=connection_id,
         consumer_class=consumer_class,
+        _source_inputs=_source_inputs,
     )
 
 

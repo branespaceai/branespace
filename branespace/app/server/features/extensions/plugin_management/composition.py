@@ -691,6 +691,7 @@ def plugin_list_projection_from_result(
                 lifecycle_state=entry.lifecycle_state,
                 enabled=entry.enabled,
                 activated=entry.activated,
+                installed_release_activated=entry.installed_release_activated,
                 runtime_loaded=entry.runtime_loaded,
                 source_only=entry.source_only,
             )

@@ -284,6 +284,8 @@ class RepositoryArchitecturePolicyTests(unittest.TestCase):
                         "import ComputerExecutionProviderContext",
                         "from branespace.plugin_api.runtime.provider_failure_v1 "
                         "import CapabilityProviderFailure",
+                        "from branespace.plugin_api.runtime.agent_tool_contributions_v1."
+                        "model_arguments import normalize_tool_arguments_json, ToolArgumentsJSONError",
                         "from branespace.plugin_api.contracts.tools.image_generate_v1 "
                         "import ImageGenerationRequest",
                         "from branespace.plugin_api.contracts.tools.image_generate_v2 "

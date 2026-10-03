@@ -6,6 +6,15 @@ Date: 2026-08-29
 
 Accepted
 
+Owner-approved in-place Web amendments on 2026-10-03, coordinated with ADR-081/159:
+replace fixed action-count rejection with a configurable finite request budget;
+preserve validated final answers using completed actions, discarding known unsuccessful
+or unfinished action evidence without retry or completion fabrication.
+
+Amended by ADR-159 on 2026-10-02 only for additive unified-callable v4 model
+presentation and correlation. Existing role ownership, approvals, grants, limits,
+byte custody and historical packages retain their meanings.
+
 Amended in place on 2026-09-29, with ADR-131 and ADR-159, for live native-tool
 discovery and explicit, one-use local-operator compatibility checks. Existing
 Agent grants, contract packages and role schemas remain exact.
@@ -40,11 +49,8 @@ digests with new effects, types, costs and provenance; direct SDK calls would
 bypass Core routing, policy, connection custody, validation and Moves. Raster
 artifacts and untrusted search evidence require distinct custody and contracts.
 
-Ordinary conversations and OpenAI are concrete consumers. The admission gate
-is met because public contracts, authority, roles, profile identities, egress
-and artifact custody change. Deferral, hidden tools, trusted-host reconstruction
-and explicit capabilities have different safety and portability tradeoffs;
-the choice is independent of any prompt, model family, endpoint or provider.
+Ordinary conversations and OpenAI are concrete consumers. Separate capabilities
+preserve contracts, authority, egress and artifact custody; hidden tools do not.
 
 ## Decision
 
@@ -205,14 +211,12 @@ compatibility, preset availability, new binding, preparation, or dispatch. A sep
 recognize an existing durable record only from its complete exact historical package coordinates; doing so confers no
 current authority. Core never mixes a historical component with the current text-v4/contextual-v5 pair.
 
-The Engine alone interprets and decomposes the current goal, determines causal
-tool need, supplies bounded prompts/queries, consumes typed observations,
-verifies and replans. Core detects no picture/search words, synthesizes no tools,
-chooses no queries, rewrites no prompts and infers no intent. The Engine gets
-only typed callbacks, never a registry, provider id, service locator or generic invoker.
-Prior conversation, Memory, artifacts, roles and earlier results remain evidence;
-they cannot independently trigger search, images, retry, mutation or publication.
-Only the current submitted user turn is operative.
+The Engine interprets and decomposes the current goal, supplies bounded inputs,
+consumes typed observations, verifies and replans. Core infers no intent,
+synthesizes no tools, chooses no queries and rewrites no prompts. The Engine gets
+typed callbacks, never a registry, provider id, service locator or generic invoker.
+Only the current submitted user turn is operative; prior conversation, Memory,
+artifacts, roles and results are evidence and cannot independently trigger effects.
 
 ### Provider Compatibility Is Explicit
 
@@ -223,17 +227,12 @@ the bounded compatibility declaration for each exact capability/model pair and
 must reject a declared unsupported pair before sending content. Unverified
 pairs admit only the explicit synthetic check above.
 
-An independent Web-search provider declares support for its own exact search
-targets/contracts, never importing or enumerating leaf-provider models. Core
-binds that target; the Engine receives only the typed callback. An Ollama leaf
-and Brave search retain separate providers, connections, grants, effects and provenance.
-
-For either same-provider or independent routes, provider compatibility alone
-does not make a connection-bound option ready. The host also resolves the exact
-activated connection-type owner, its exact available global default, and the
-presence of every secret requirement declared by that type. This is a
-non-authorizing availability check: it never reads a secret value, returns a
-ref, passes connection data to the Engine, or repairs an incomplete connection.
+Independent search providers declare their own exact targets/contracts and never
+import or enumerate leaf-provider models. Core binds the target; Ollama and Brave
+retain separate providers, connections, grants, effects and provenance. Readiness requires
+the exact activated connection-type owner, available global default and all declared
+credentials. Inspection is non-authorizing: it reads no secret value or ref,
+exposes no connection data to the Engine and never repairs an incomplete connection.
 
 An official provider may implement both capabilities through a provider-native
 multi-output API internally, but it exposes only the selected public contract
@@ -241,16 +240,22 @@ per invocation. One public `image.generate` invocation forces at most one
 provider-native image-generation call. Image dimensions remain provider-local,
 not a Core request field; the initial official provider fixes its request to
 1024 by 1024 pixels so output and cost remain bounded before response
-validation. One public `web.search` invocation may
-perform at most eight provider-internal search, page-open, or page-find actions
-under one explicit built-in-tool budget; those internal actions do not become
-additional Branespace capabilities, Moves, or grants. A provider may consume a
-bounded provider stream internally for transport liveness, but intermediate
-events and partial payloads do not cross the plugin boundary. It returns only
-the final bounded typed result, with no unrelated model output or
-provider-native tool object. Provider-specific endpoint paths, parameters,
-SDKs, citations, image blocks, safety metadata, and source extraction stay in
-the plugin.
+validation. A native Web adapter resolves one explicit positive integer action budget from
+validated provider-owned settings, with a declared default and finite range. It covers
+search, page-open and page-find actions, fixed before dispatch through settings/currentness.
+It is a requested provider limit, not proof of provider-side cost enforcement.
+An adapter must preserve a fully completed, validated answer when returned
+action records exceed the requested budget. A completed response and answer, at least
+one completed native Web action, valid sources and existing byte bounds are required.
+Known unsuccessful or unfinished action records are excluded from source collection;
+their statuses remain unchanged. Unknown or malformed statuses fail validation.
+The provider records overruns and discarded action counts with closed numeric diagnostics and host correlation;
+raw queries, URLs, native identifiers and response content remain excluded. A usable answer
+does not certify every attempted action completed. Missing answers, transport timeouts and
+incomplete response envelopes still fail; intermediate events and partial payloads do not cross
+the plugin boundary. An overrun authorizes no automatic retry, extra request or budget extension;
+neither does discarding an action. These actions remain inside one invocation, Move and grant.
+Only the final bounded typed result is released. Native protocols and source extraction stay plugin-local.
 
 ### Image Bytes Converge At Existing Artifact Publication
 
@@ -271,13 +276,11 @@ computer/workspace limits and independent-source contracts/validation stay exact
 
 ### Search Results Are Bounded Untrusted Evidence
 
-Only validated answers and ordered source records reach the live Engine as
-untrusted evidence; final responses may include ordinary Markdown links. URLs
-confer no browser, network, computer, instruction, citation-correctness or truth
-authority. Core neither fetches, executes, silently enriches nor stores them in a
-new source database. Conversation truth records what the Agent said, not proof
-of linked claims. A durable research-source/citation graph requires separately
-admitted ownership and a contract.
+Only validated answers and ordered sources reach the Engine as untrusted evidence; final text may
+include Markdown links. URLs confer no browser, network, computer, instruction, citation-correctness
+or truth authority. Core does not fetch, execute, enrich or separately store sources. Conversation
+truth records what the Agent said, not verified claims; a research-source/citation graph needs
+separately admitted ownership and a contract.
 
 ## Alternatives Considered
 
@@ -291,10 +294,7 @@ admitted ownership and a contract.
 
 ## Consequences
 
-A compatible model in an ordinary durable Agent conversation can use native raster generation and bounded
-provider-mediated Web search. Core remains outside prompt routing; the Engine gains no ambient capability access.
-Raster bytes reuse durable artifacts and Shell previews; search evidence stays bounded and explicitly untrusted.
-
+Core remains outside prompt routing; the Engine gains no ambient capability access.
 The cost is additive image v2/Agent identities, exact grants and roles, compatibility evidence, Run-scoped image custody
 and typed observations; predecessors remain readable. Audio, video, file search, code interpreters, browser automation,
 arbitrary functions, source archives, citation graphs, parallel tools and generic discovery remain out.

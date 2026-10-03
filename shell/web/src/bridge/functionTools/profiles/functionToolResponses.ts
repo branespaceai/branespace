@@ -2,6 +2,7 @@ import {
   CONTEXTUAL_FUNCTION_TOOLS,
   OPTIONAL_CONTEXT_FUNCTION_TOOLS,
   INSTRUCTION_CONTEXT_FUNCTION_TOOLS,
+  UNIFIED_FUNCTION_TOOLS,
   FUNCTION_TOOL_FAMILY,
   TEXT_FUNCTION_TOOLS,
   type FunctionToolCompositionOptions,
@@ -48,7 +49,7 @@ export function functionToolOneOf<const T extends string>(
   return value as T;
 }
 export const functionToolProfileKind = (value: unknown) =>
-  functionToolOneOf(value, [TEXT_FUNCTION_TOOLS, CONTEXTUAL_FUNCTION_TOOLS, OPTIONAL_CONTEXT_FUNCTION_TOOLS, INSTRUCTION_CONTEXT_FUNCTION_TOOLS]);
+  functionToolOneOf(value, [TEXT_FUNCTION_TOOLS, CONTEXTUAL_FUNCTION_TOOLS, OPTIONAL_CONTEXT_FUNCTION_TOOLS, INSTRUCTION_CONTEXT_FUNCTION_TOOLS, UNIFIED_FUNCTION_TOOLS]);
 export function functionToolInteger(
   value: unknown,
   minimum: number,
@@ -180,6 +181,7 @@ export function parseFunctionToolOptions(value: unknown): FunctionToolOptions {
       "model.infer.contextual_tools.v1",
       "model.infer.contextual_tools.v2",
       "model.infer.contextual_tools.v3",
+      "model.infer.contextual_tools.v4",
     ]),
     presetId: nullable(record.preset_id, functionToolProfileId),
     presetRevision: nullable(record.preset_revision, functionToolRevision),

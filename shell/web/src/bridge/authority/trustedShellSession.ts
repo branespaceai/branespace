@@ -1,3 +1,5 @@
+import { createUpdateSetupOperations } from "../permissions/updateSetupClient";
+import type { UpdateSetupOperations } from "../../contracts/plugins/updateSetup";
 import { createRelevanceIndexOperations } from "../relevance/reindexClient";
 import type { RelevanceIndexOperations } from "../../contracts/relevance/reindex";
 import { createNativeStatsOperations } from "../models/tokenUsageClient";
@@ -51,6 +53,8 @@ import { signOAuthPresenterProof } from "../../presenter/oauthPresenterProof";
 import { createRemoteToolOperations } from "../connections/remoteToolClient";
 import { signStaticMcpRecipientProof } from "../../presenter/staticMcpRecipientProof";
 import { createFunctionToolProfileOperations } from "../functionTools/profiles/functionToolClient";
+import { createRoutingProfileOperations } from "../routing/routingProfileClient";
+import type { RoutingProfileOperations } from "../../contracts/routing/routingProfiles";
 import { createFunctionToolGrantOperations } from "../functionTools/authority/functionToolGrantClient";
 import { createFunctionToolConversationHost } from "../functionTools/execution/functionToolRunClient";
 import {
@@ -135,10 +139,14 @@ export interface TrustedCommandOperations
     Partial<BrowserBindingOperations> {
   readonly nativeStats?: NativeStatsOperations;
   readonly agentDebugger?: AgentDebuggerOperations;
+  readonly updateSetup: UpdateSetupOperations;
+  readonly routingProfiles: RoutingProfileOperations;
 }
 
 export interface TrustedShellSession {
   readonly commands: TrustedCommandOperations;
+  /** Non-secret, stable browser preference namespace. Never grants authority. */
+  readonly preferenceScope?: string;
   readonly runtimeGenerationId: string | undefined;
   readonly supervisorLifetimeId: string | undefined;
   isActive(): boolean;
@@ -169,6 +177,7 @@ export function createTrustedShellSession(
   presenterKey: CryptoKey,
   options: TrustedSessionOptions = {},
 ): TrustedShellSession {
+  const preferenceScope = presenterMetadata.authorityScope;
   const presenterExpiresAt = Date.parse(presenterMetadata.expiresAt);
   if (!Number.isFinite(presenterExpiresAt)) {
     throw new Error("Web Shell presenter expiry is invalid.");
@@ -571,6 +580,8 @@ export function createTrustedShellSession(
       },
     }),
     ...createFunctionToolProfileOperations(routeClient),
+    updateSetup: createUpdateSetupOperations(routeClient, () => functionToolParent().metadata),
+    routingProfiles: createRoutingProfileOperations(routeClient, () => functionToolParent().metadata),
     ...functionToolGrants,
     ...domainRecordAuthorities,
     ...createRelevanceAuthorizationOperations(routeClient),
@@ -612,6 +623,7 @@ export function createTrustedShellSession(
 
   return Object.freeze({
     commands,
+    preferenceScope,
     runtimeGenerationId: options.runtimeGenerationId,
     supervisorLifetimeId: options.supervisorLifetimeId,
     isActive,

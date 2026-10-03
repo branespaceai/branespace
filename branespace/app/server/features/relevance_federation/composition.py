@@ -24,6 +24,7 @@ from branespace.app.services.relevance.query.coordinator import (
     RelevanceLanePreparationState,
 )
 from branespace.app.services.relevance.query.federation import RelevanceFederationState
+from branespace.kernel.domain.extensions.relevance_declarations import RelevanceRouteKind
 from branespace.surfaces.http.features.relevance.relevance_federation.contracts import (
     RelevanceAuthorizationEndpointConflict,
     RelevanceAuthorizationEndpointNotFound,
@@ -131,9 +132,13 @@ class AppRelevanceFederationEndpoint:
                 focus_turn_id=focus_turn_id,
                 max_results=max_results,
                 caller_coordinate=caller_coordinate,
-                **({} if source_plugin_ids is None else {
-                    "source_plugin_ids": source_plugin_ids,
-                }),
+                **(
+                    {}
+                    if source_plugin_ids is None
+                    else {
+                        "source_plugin_ids": source_plugin_ids,
+                    }
+                ),
             )
         except Exception:
             raise RelevanceFederationEndpointUnavailable from None
@@ -185,6 +190,30 @@ class AppRelevanceFederationEndpoint:
                 raise RelevanceFederationEndpointNeedsAttention
             if all(lane.reason_code == _SCOPED_GRANT_UNAVAILABLE for lane in enabled_lanes):
                 raise RelevanceFederationEndpointPermissionNeeded
+            if (
+                result.federation.state is RelevanceFederationState.UNAVAILABLE
+                and all(
+                    lane.route_kind is RelevanceRouteKind.HOST_LOCAL_PROJECTION
+                    and lane.state is RelevanceCoordinationLaneState.PREPARATION_UNAVAILABLE
+                    and lane.request is None
+                    and lane.reason_code
+                    in {
+                        RelevanceLanePreparationState.RANKING_UNAVAILABLE.value,
+                        RelevanceLanePreparationState.SCOPED_GRANT_UNAVAILABLE.value,
+                        RelevanceLanePreparationState.INDEXING_PENDING.value,
+                        RelevanceLanePreparationState.QUERY_BUSY.value,
+                    }
+                    for lane in enabled_lanes
+                )
+                and any(
+                    lane.reason_code == RelevanceLanePreparationState.RANKING_UNAVAILABLE.value
+                    for lane in enabled_lanes
+                )
+            ):
+                # Preserve known local index prerequisites for owner inspection.
+                # An unavailable federation has no results and grants no retry or
+                # rebuild authority; it does not infer why an index is not ready.
+                return RelevanceFederationEndpointProjection(payload=result.federation.payload)
             raise RelevanceFederationEndpointUnavailable
         if result.federation.state is RelevanceFederationState.UNAVAILABLE:
             raise RelevanceFederationEndpointUnavailable

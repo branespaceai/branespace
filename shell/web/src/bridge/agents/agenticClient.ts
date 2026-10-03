@@ -210,9 +210,11 @@ export function createAgenticHostOperations(
     sessionWorkspace,
     bindAgenticView(attribution: AgenticViewAttribution, receipts: AgenticViewReceiptCustody = {}): AgenticViewOperations {
       const exactAttribution = validateAttribution(attribution);
+      const routed = functionTools?.bindRoutingView?.(exactAttribution);
       const viewOperations: AgenticViewOperations = {
         skills: Object.freeze({ list: createSkillOperations(client).list }),
-        functionTools: functionTools?.bindView(exactAttribution),
+        functionTools: routed?.functionTools ?? functionTools?.bindView(exactAttribution),
+        ...(routed ? { routing: routed.routing } : {}),
         responseConstruction: presenterAuthority ? createResponseConstructionOperations(client, presenterAuthority, () => active) : undefined,
         importLocalArtifact(options) {
           return importLocalArtifact(client, options.input, options.signal);

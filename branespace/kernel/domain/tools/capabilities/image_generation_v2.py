@@ -80,10 +80,32 @@ _MEDIA_TYPE_EXTENSIONS = {
 _RASTER_EXTENSIONS = tuple(
     extension for extensions in _MEDIA_TYPE_EXTENSIONS.values() for extension in extensions
 )
+_DISPLAY_NAME_REASONS = frozenset(
+    {
+        "filename_type",
+        "filename_empty",
+        "filename_not_nfc",
+        "filename_padded",
+        "filename_not_basename",
+        "filename_non_printable",
+        "filename_raster_suffix",
+        "filename_utf8_limit",
+    }
+)
 
 
 class ImageGenerationContractValidationError(ValueError):
     """Raised when image.generate payload data violates the closed v2 contract."""
+
+    def __init__(self, *args: object, reason_code: str | None = None) -> None:
+        super().__init__(*args)
+        # Diagnostic metadata only; it neither changes validation nor enters the
+        # public request, result or tool-observation contracts.
+        self.reason_code = (
+            reason_code
+            if type(reason_code) is str and reason_code in _DISPLAY_NAME_REASONS
+            else None
+        )
 
 
 @dataclass(frozen=True, slots=True, repr=False)
@@ -343,21 +365,33 @@ def _validate_provider_trace(value: Any) -> None:
 
 def _display_name(value: Any, field_name: str) -> str:
     if type(value) is not str:
-        raise ImageGenerationContractValidationError(f"{field_name} must be a string.")
+        raise ImageGenerationContractValidationError(
+            f"{field_name} must be a string.", reason_code="filename_type"
+        )
     normalized = unicodedata.normalize("NFC", value)
-    if (
-        not normalized
-        or normalized != value
-        or not is_capability_contract_unpadded(normalized)
-        or normalized in {".", ".."}
-        or "/" in normalized
-        or "\\" in normalized
-        or any(not character.isprintable() for character in normalized)
-        or not normalized.casefold().endswith(_RASTER_EXTENSIONS)
-    ):
-        raise ImageGenerationContractValidationError(f"{field_name} is invalid.")
+    # Retain the existing rejection order and values. Never repair a model's
+    # filename by normalizing, truncating, stripping paths or adding a suffix.
+    reason = None
+    if not normalized:
+        reason = "filename_empty"
+    elif normalized != value:
+        reason = "filename_not_nfc"
+    elif not is_capability_contract_unpadded(normalized):
+        reason = "filename_padded"
+    elif normalized in {".", ".."} or "/" in normalized or "\\" in normalized:
+        reason = "filename_not_basename"
+    elif any(not character.isprintable() for character in normalized):
+        reason = "filename_non_printable"
+    elif not normalized.casefold().endswith(_RASTER_EXTENSIONS):
+        reason = "filename_raster_suffix"
+    if reason is not None:
+        raise ImageGenerationContractValidationError(
+            f"{field_name} is invalid.", reason_code=reason
+        )
     if len(normalized.encode("utf-8")) > IMAGE_GENERATE_MAX_DISPLAY_NAME_UTF8_BYTES:
-        raise ImageGenerationContractValidationError(f"{field_name} is too long.")
+        raise ImageGenerationContractValidationError(
+            f"{field_name} is too long.", reason_code="filename_utf8_limit"
+        )
     return normalized
 
 

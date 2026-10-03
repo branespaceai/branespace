@@ -57,7 +57,7 @@ describe("Plugin update and activation recovery", () => {
     const { host, action } = mount(plugin(), registry("0.9.0"));
     button(host, "Check for updates").click();
     await vi.waitFor(() => expect(host.textContent).toContain("No newer versions found"));
-    expect(host.querySelector(".plugin-card .br-badge")).toBeNull();
+    expect(host.querySelector(".plugin-card .br-badge:not(.plugin-activation-badge)")).toBeNull();
     expect(host.textContent).not.toContain("Installed version is newer");
     openDetails(host);
     const dialog = document.body.querySelector(".plugin-detail-dialog")!;
@@ -70,7 +70,7 @@ describe("Plugin update and activation recovery", () => {
   test("shows a new registry version with no local source as unavailable for installation", async () => {
     const { host, action } = mount(plugin(), registry("2.0.0"));
     button(host, "Check for updates").click();
-    await vi.waitFor(() => expect(host.querySelector(".plugin-card .br-badge")?.textContent).toBe("New version"));
+    await vi.waitFor(() => expect(host.querySelector(".plugin-card .br-badge:not(.plugin-activation-badge)")?.textContent).toBe("New version"));
     openDetails(host);
     const dialog = document.body.querySelector(".plugin-detail-dialog")!;
     expect(dialog.textContent).toContain("not available from a configured local source");
@@ -126,9 +126,9 @@ describe("Plugin update and activation recovery", () => {
     const entry = plugin();
     const { host, setInventory } = mount(entry, registry("2.0.0"));
     button(host, "Check for updates").click();
-    await vi.waitFor(() => expect(host.querySelector(".plugin-card .br-badge")?.textContent).toBe("New version"));
+    await vi.waitFor(() => expect(host.querySelector(".plugin-card .br-badge:not(.plugin-activation-badge)")?.textContent).toBe("New version"));
     setInventory(inventory({ ...entry, version: "2.0.0", sourceVersion: "2.0.0", lifecycleVersion: "2.0.0" }));
-    expect(host.querySelector(".plugin-card .br-badge")).toBeNull();
+    expect(host.querySelector(".plugin-card .br-badge:not(.plugin-activation-badge)")).toBeNull();
     expect(host.textContent).not.toContain("Update check complete");
   });
 });

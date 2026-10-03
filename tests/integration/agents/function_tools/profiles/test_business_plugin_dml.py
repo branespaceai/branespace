@@ -12,7 +12,7 @@ import shutil
 import unittest
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
-from dataclasses import replace
+from dataclasses import fields, replace
 from threading import Barrier, local
 from types import SimpleNamespace
 from unittest.mock import patch
@@ -522,6 +522,172 @@ class BusinessPluginCoordinatorTests(unittest.TestCase):
             preset_id=record.preset_id,
             expected_revision=record.revision,
         )
+
+    def _business_grant_http(self, arguments):
+        from fastapi.testclient import TestClient
+
+        from branespace.app.server.features.agents.sequential_agent_run_composition_presets import (
+            function_tool_grants,
+        )
+        from branespace.app.services.governance.local_access.web_shell_presenter import (
+            InMemoryWebShellPresenterRegistry,
+            WebShellPresenterBootstrap,
+        )
+        from branespace.surfaces.http.application.asgi import create_asgi_app
+        from tests.integration.agents.function_tools.profiles.test_http_presets import (
+            AUTHORIZATION,
+            PATH,
+            services,
+        )
+        from tests.support.http.fakes import FakeAuthorityVerifier
+
+        origin, scope = "http://127.0.0.1:18873", f"app_home:{arguments['home']}"
+        generation = arguments["mounted_runtime"].computer_resources.host_generation_id
+        authority = dict(
+            host_generation_id=generation,
+            shell_origin=origin,
+            actor_id="local.node.operator",
+            authority_scope=scope,
+        )
+        registry = InMemoryWebShellPresenterRegistry(**authority)
+        self.addCleanup(registry.close)
+        session = registry.redeem(
+            bootstrap=WebShellPresenterBootstrap(handoff_code=registry.handoff_code), **authority
+        )
+        endpoint = function_tool_grants.AppFunctionToolGrantReviews(
+            **{key: arguments[key] for key in ("home", "plugin_source_roots", "mounted_runtime")},
+            remote_catalog=None,
+            presenter_registry=registry,
+            shell_origin=origin,
+        )
+        self.addCleanup(endpoint.close)
+        headers = AUTHORIZATION | {"Branespace-Presenter-Session-Id": session.presenter_session_id}
+        client = TestClient(
+            create_asgi_app(
+                services=services(endpoint, verifier=FakeAuthorityVerifier(authority_scope=scope))
+            ),
+            headers=headers,
+        )
+        self.addCleanup(client.close)
+        query = dict(
+            expected_revision=arguments["expected_revision"],
+            computer_allowance=16,
+            delegation_lifetime_seconds=1800,
+        )
+        surface = dict(
+            authority_scope=scope,
+            shell_origin=None,
+            presenter_session_id=session.presenter_session_id,
+        )
+        return (
+            client,
+            f"{PATH}/{arguments['preset_id']}/grant-requirements",
+            query,
+            endpoint,
+            surface,
+        )
+
+    def test_saved_service_change_reaches_profile_review_without_writes_or_effects(self):
+        from branespace.app.services.agents.tools.preparation.profile import (
+            FunctionToolProfileToolsChanged,
+        )
+        from branespace.app.services.extensions.management.settings import replace_plugin_settings
+        from branespace.app.services.extensions.management.update_setup.service import (
+            UpdateSetupInspection,
+        )
+
+        arguments = self._business_profile_arguments()
+        client, path, query, endpoint, surface = self._business_grant_http(arguments)
+        response = client.get(path, params=query)
+        self.assertEqual(response.status_code, 200, response.text)
+        replace_plugin_settings(
+            home=arguments["home"],
+            plugin_source_roots=arguments["plugin_source_roots"],
+            plugin_id="ai.branespace.crm.simple",
+            settings={"storage_mode": "local"},
+            expected_revision=None,
+            command_origin="local.cli",
+        )
+        with closing(connect_database(database_path(arguments["home"]))) as database:
+            before = database.serialize()
+            record = SQLiteSequentialAgentRunCompositionPresetStore(database).get(
+                arguments["preset_id"]
+            )
+        setup = UpdateSetupInspection(
+            **{key: arguments[key] for key in ("home", "plugin_source_roots", "mounted_runtime")},
+            function_tool_reviews=endpoint,
+        )
+        with patch("socket.getaddrinfo", side_effect=AssertionError("Review performed DNS")):
+            response = client.get(path, params=query)
+            self.assertEqual(response.status_code, 409, response.text)
+            self.assertEqual(response.json(), {"detail": "profile_tools_changed"})
+            with self.assertRaises(FunctionToolProfileToolsChanged):
+                prepare_function_tool_profile(**arguments)
+            self.assertEqual(
+                setup._agent(record, 16, 1800, surface),
+                ("profile_review", "profile_binding_changed"),
+            )
+            with patch(
+                "branespace.app.services.agents.tools.preparation.services.prepare_domain_record_service",
+                side_effect=ValueError("fixture unavailable, not proven binding drift"),
+            ):
+                unavailable = client.get(path, params=query)
+                self.assertEqual(unavailable.status_code, 503, unavailable.text)
+                self.assertEqual(
+                    setup._agent(record, 16, 1800, surface), ("unavailable", "review_required")
+                )
+        with closing(connect_database(database_path(arguments["home"]))) as database:
+            self.assertEqual(database.serialize(), before)
+        self.assertEqual(self.f.owner.harness.requests(), [])
+        self.assertFalse(self.f.owner.harness.computer_calls.exists())
+
+        # Explicitly select the fresh current bindings and save through the same
+        # command owner as the editor; the failed review never does this itself.
+        from branespace.app.services.agents.sequential_presets.function_tools import (
+            FunctionToolPresetService,
+        )
+
+        document = record.document
+        with closing(
+            FunctionToolPresetService(
+                **{
+                    key: arguments[key]
+                    for key in ("home", "plugin_source_roots", "mounted_runtime")
+                }
+            )
+        ) as presets:
+            options = presets.tool_options(
+                model_provider_id=document.model_provider_id,
+                model_id=document.model_id,
+                execution_profile=document.execution_profile,
+                preset_id=record.preset_id,
+                preset_revision=record.revision,
+            )
+            current = presets.replace(
+                preset_id=record.preset_id,
+                expected_revision=record.revision,
+                document={
+                    **{
+                        field.name: getattr(document, field.name)
+                        for field in fields(document)
+                        if field.name not in {"computer_selection_id", "function_tool_bindings"}
+                    },
+                    "memory_mode": document.memory_mode.value,
+                    "computer_resource_reference": self.f.owner.profile.computer_resource_reference,
+                },
+                tool_options_snapshot_id=options.tool_options_snapshot_id,
+                tool_binding_ids=[
+                    item.binding_id
+                    for item in options.options
+                    if item.public_name in {"crm_dml", "erp_dml"}
+                ],
+                **fixture.ORIGIN,
+            ).preset
+        self.assertNotEqual(current.revision, record.revision)
+        response = client.get(path, params=query | {"expected_revision": current.revision})
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(self.f.owner.harness.requests(), [])
+        self.assertFalse(self.f.owner.harness.computer_calls.exists())
 
     def test_business_profile_checks_reuse_metadata_inside_writer_but_read_live_authority(self):
         from branespace.app.services.agents.tools.preparation import services

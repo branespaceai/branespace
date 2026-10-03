@@ -102,6 +102,17 @@ risks, Run limits and consent disclosures visible; use standard disclosures for
 existing grants, remembered approvals and profile metadata. An uncertain change
 keeps its warning and explicit review action visible and never shows completion.
 
+Tool repair continues in the same guided review after **Save and review
+permissions**. Show the changed selections against the saved profile, group them
+by connection or integration, and collapse unchanged selections. Comparison
+metadata describes differences; it never authorizes a replacement. A confirmed
+save proceeds to one permission inspection for that exact saved revision, with
+the existing explicit Allow action. A failed inspection preserves the successful
+save and offers review again; an uncertain save never advances to approval.
+Return to the originating conversation, router or update setup without sending
+the draft. Router destinations retain their explicitly saved revision until the
+user reviews and saves a new routing selection.
+
 Wizard warnings belong near the bottom, centered horizontally, above Back/Next
 with balanced margins. They remain readable without being interleaved with the
 step's form fields. While the final action runs, show a circular spinner in
@@ -214,6 +225,51 @@ Do not restore the redundant All Settings → Settings tab or a compiled Agentic
 Engine settings screen. System → Modules is the generic entry to declared
 plugin settings. Custom plugin views retain their separate verified boundary.
 
+## Plugin updates and finishing setup
+
+**Update all** presents one confirmation listing the exact available source
+releases and each plugin's installed-to-new version. Include the actions needed
+to preserve its prior enabled and active state; do not enable a previously
+disabled plugin. Registry announcements alone are not installable source
+material. Source or lifecycle drift requires a fresh review.
+
+Restore activation from Core's successful activation history for the enabled
+installed release. A newly discovered source version makes current-source
+activation false even before installation; that flag and mounted runtime state
+cannot substitute for the installed release's history. The reviewed batch still
+activates and verifies the new release through the normal lifecycle commands.
+
+Run the approved lifecycle actions sequentially through the existing command
+controls. Each action retains its own reconciliation hold and exact generation
+verification before the next action starts. Stop on a rejection or uncertain
+outcome, preserve completed results, and offer the existing inspection/recovery
+action. Do not replay a mutation, roll back completed updates, or treat page
+reload as permission to continue. This composes the existing
+[lifecycle commands](../../../../../docs/adr/decisions/surfaces/ADR-040-local-http-command-authority-and-bounded-idempotency-registry.md)
+and [runtime reconciliation](../../../../../docs/adr/decisions/surfaces/ADR-164-supervisor-owned-controlled-runtime-generation-rollover.md).
+
+**Finish update setup** is one shared UIKit wizard over Core's current combined
+readiness projection. Skip ready items, show one primary next action, and open
+the existing module settings, Profile editor or permission review for the exact
+affected item. Recheck readiness after returning from each action; opening an
+editor or closing a review is not proof of completion. Read-only refresh never
+runs compatibility probes or inference, edits a Profile, or grants permissions.
+Keep unavailable information distinct from an actionable configuration or
+permission requirement. **Later** leaves remaining work visible without changing
+its status. The wizard owns navigation only: existing owners retain configuration,
+bindings and grants, and successful updates do not imply finished setup.
+
+Keep **Resume update setup** separate from the explicit **Check all setup**
+action. Remember verified updated plugin IDs in browser-local storage scoped to
+the Shell origin and Core home, including when the user chooses **Later** or
+reloads. This is a disposable navigation hint, never cached readiness or approval.
+An absent hint must not silently turn an update review into a full setup scan.
+An activated plugin's **Review update setup** action also permits checking an
+earlier update whose browser hint is unavailable. Show required reviews first
+and unavailable checks separately; unavailable checks are not requests for more
+permission. Connection review must make retained credential references clear
+without claiming that a referenced secret has been verified in the vault.
+
 ## Overview, health, and recovery
 
 Overview should show useful facts and standard charts, without developer-facing
@@ -272,14 +328,19 @@ preserves failure history and explains that a new attempt may repeat model work.
   particles. Revalidate changed projections in the background without replaying
   loading skeletons. Retained stale particles must be visibly labelled and have
   their navigation, actions and media fenced until current results arrive.
-- Generic related-item read failures have a five-second presentation grace.
-  Recovery before that interval ends produces no alert; an unannounced old
-  failure stays quiet while its replacement read is pending. Once shown, keep
-  the notice stable through a retry until a current result supersedes it.
-  Track conversations, records and source failures independently and discard
-  their timers when leaving the conversation. Known permission, source setup
-  and indexing problems remain immediately actionable. This grace changes
-  presentation only: it neither proves a cause nor authorizes another request.
+- Generic failures of optional related-item reads use a quiet info icon, never
+  a composer alert. Place it beside Minimum relevance when that control is visible,
+  otherwise at the left of the related-items panel; the conversation owner keeps
+  a composer-adjacent fallback when the spatial enhancement is absent. Its tooltip
+  names the affected lane, for example “Related records unavailable”. Clicking
+  opens the standard dialog with the current explanation and an explicit refresh
+  for that lane only. Disable refresh while it is pending. Keep the failure
+  inspectable through refresh without treating it as a new failure or recovery.
+  The five-second presentation grace remains: recovery before it ends produces
+  no icon, and an unannounced old failure stays quiet during its replacement read.
+  Track conversations and records independently and discard view-owned timers
+  on disposal. Known permission, source setup and indexing problems remain
+  immediately actionable warnings. Presentation never authorizes another request.
 - Distinguish incomplete coverage from a failed check. Exact owner-reported
   query contention, indexing in progress, or proved source refresh pending
   belongs in the existing Related disclosure or reader coverage controls with
@@ -287,7 +348,7 @@ preserves failure history and explains that a new attempt may repeat model work.
   Keep successful sources visible; do not turn pending sources into a composer
   warning or silently claim complete coverage. A mixed response does not permit
   automatic repetition of its already dispatched queries. Generic query failures
-  use the normal failure notice and retry availability; offer Review indexing
+  use the quiet details control and explicit refresh; offer Review indexing
   only when an owner-defined indexing problem actually requires attention.
 
 ## Themes, assets, and verification

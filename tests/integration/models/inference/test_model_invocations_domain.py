@@ -135,6 +135,39 @@ class ModelInvocationEventDomainTests(unittest.TestCase):
                         with self.assertRaises(ModelInvocationValidationError):
                             builder(**(base | rejected))
 
+    def test_unified_model_event_requires_v4_scope_and_v2_response(self) -> None:
+        selected = {
+            "request_schema_id": "model.infer.request.contextual_tools.v4",
+            "response_schema_id": "model.infer.response.tools.v2",
+            "authority_scope_schema_id": "model.infer.contextual_tools.authority_scope.v4",
+        }
+        for builder, parser, base in (
+            (
+                model_invocation_started_payload,
+                parse_model_invocation_started_payload,
+                started_kwargs(),
+            ),
+            (
+                model_invocation_terminal_payload,
+                parse_model_invocation_terminal_payload,
+                terminal_kwargs("completed"),
+            ),
+        ):
+            with self.subTest(builder=builder.__name__):
+                payload = builder(**(base | selected))
+                self.assertEqual(parser(payload), payload)
+                self.assertEqual(set(payload), set(builder(**base)))
+                for changed in (
+                    {"response_schema_id": "model.infer.response.tools.v1"},
+                    {
+                        "authority_scope_schema_id": "model.infer.contextual_tools.authority_scope.v3"
+                    },
+                    {"request_schema_id": "model.infer.request.contextual_tools.v3"},
+                    {"request_schema_id": "model.infer.request.contextual_tools.v5"},
+                ):
+                    with self.assertRaises(ModelInvocationValidationError):
+                        builder(**(base | selected | changed))
+
     def test_allows_colon_model_ids_and_sha256_authority_digest(self) -> None:
         payload = model_invocation_started_payload(
             **{**started_kwargs(), "selected_model_id": "qwen3:8b"}

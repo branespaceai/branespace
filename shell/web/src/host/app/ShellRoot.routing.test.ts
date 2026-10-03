@@ -23,6 +23,7 @@ vi.mock("./SurfaceHost", async () => {
       recoveryRegion?: unknown;
       workspaceCommands?: unknown;
       workspaceAuthorityState?: string;
+      updateSetupPreferenceScope?: string;
       reconcileManagedRuntime?: ManagedRuntimeReconciler;
     }) => {
     const marker = document.createElement("div");
@@ -44,6 +45,7 @@ vi.mock("./SurfaceHost", async () => {
         props.workspaceCommands === undefined ? "unavailable" : "available";
       marker.dataset.workspaceAuthorityState =
         props.workspaceAuthorityState ?? "suspended";
+      marker.dataset.preferenceScope = props.updateSetupPreferenceScope ?? "";
       (marker as HTMLElement & { workspaceCommands?: unknown }).workspaceCommands =
         props.workspaceCommands;
       (marker as HTMLElement & { reconcileManagedRuntime?: ManagedRuntimeReconciler }).reconcileManagedRuntime =
@@ -109,6 +111,12 @@ describe("ShellRoot application routing", () => {
     expect(host.textContent).not.toContain("branespace.ai");
     expect(host.textContent).not.toContain("Your personal AI operating space");
     expect(host.querySelector("[data-shell-surface-host]")).not.toBeNull();
+  });
+
+  it("passes only the session preference namespace separately from update commands", () => {
+    const session = { ...fakeTrustedSession(), preferenceScope: "app_home:/tmp/test-home" };
+    const host = renderShell("/", { state: "redeemed", session });
+    expect(host.querySelector<HTMLElement>("[data-shell-surface-host]")?.dataset.preferenceScope).toBe("app_home:/tmp/test-home");
   });
 
   it("renders a command-free recovery panel for a persisted runtime hold", () => {

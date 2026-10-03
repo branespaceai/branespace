@@ -86,7 +86,122 @@ with an explicit limited-history flag. Request detail outside that Move prefix
 is unavailable even if its independent capture has not expired; the snapshot
 capacity does not enlarge the canonical history window.
 
-### Explicit instruction selection (amended 2026-09-30)
+### Unified callable model representation (amended 2026-10-02)
+
+Only `agent.run.sequential.conversation_contextual_function_tools_trusted_host.v4`
+uses `model.infer.contextual_tools.v4`, semantic profile
+`model.infer.semantics.contextual_tools.v4`, request
+`model.infer.request.contextual_tools.v4`, and response
+`model.infer.response.tools.v2`. Agent request
+`agent.run.request.sequential_conversation_contextual.v4` and provider result
+remain byte-exact. Model request fields equal v3 with schema_version 4; model
+response fields equal tools v1 with schema_version 2 and the proposal limit below.
+Instructions, current goal, optional accepted artifacts and model selection keep
+v3 custody. Assistant output in v4 is final text, never an effect-action envelope.
+
+The ordered six-field definitions retain the exact saved `tool_0001` through
+`tool_0032` definitions/digests. At most five host-bound native definitions use
+`operation_0001` through `operation_0005`; the provider contract assigns these
+aliases no operation meaning. The catalogue has at most 37 entries, ordered
+lexically by unique alias, with at most 1 MiB canonical encoded definition bytes.
+Each native schema is a canonical closed object schema, at most 16 KiB, using the
+existing closed capability schema language with every string/array explicitly
+bounded, string lengths at most 524288 and arrays at most 256 elements. The
+schema digest uses `agent.operation.arguments_schema.v1`; its five non-digest
+definition fields use `agent.run.sequential.bound_operation_definition.v1`.
+Both use the existing SHA-256 over canonical JSON `{protocol, value}` convention.
+Saved schemas and six-field definition semantics are unchanged.
+
+`agent.tool.unified_definition_set.v1` hashes exactly
+`{saved_profile_tool_binding_set_digest, agent_run_binding_digest, tool_definitions}`
+under the same convention. The first two are exact digests, the second commits
+the host's Run binding including retained roles. A model request validates digest
+syntax; only trusted host preparation proves those coordinates and membership.
+No Engine or model-provider supplied route, resource or authority is admitted.
+
+One `tool_exchange` retains existing proposal/success/failure field shapes and
+schema_version 1, ordered unique correlations, complete proposal/result pairs,
+standalone rejected-proposal observations and stop semantics. It permits at most
+1024 entries and 16777216 canonical encoded bytes. Saved aliases retain their old
+65536-byte argument/result and schema limits. Native arguments admit at most
+524288 UTF-8 bytes and native canonical JSON results at most 3145728 UTF-8 bytes.
+The generic model response proposal admits up to 524288 argument bytes; Core
+independently enforces the selected alias's schema/limit before any effect.
+Native successes are canonical JSON typed owner observations, never artifact
+bytes; native failure frames remain closed, content-free and terminal (`stop`).
+A proposal-stage malformed rejection retains the existing bounded recovery rules.
+Uncertainty is not an exchange success or known failure and permits no replay.
+Entry/byte bounds are transport bounds, never new per-owner invocation authority.
+
+The public model leaf is
+`branespace.plugin_api.contracts.models.infer_contextual_tools_v4`; it exports
+request/response/proposal values and catalogue/schema validation helpers. The
+optional Engine SDK `agent_tool_execution_context_v1.unified` returns a typed
+`ValidatedOperationProposal(operation, arguments, model_call_id)` for native
+roles. It is consumed by its exact existing bound callback, with unchanged
+arguments and a single pending proposal; unrelated callbacks cannot consume it.
+The instruction-aware inference operation remains the only v4 model callback;
+its existing model_input_selection.v3 instruction/context lineage is reused.
+Plugin proposals retain their opaque saved-tool handles. Provider adapters see
+one catalogue and correlated exchange, map representation locally and return no
+native call IDs. Mixed/multiple proposals reject wholly before dispatch.
+
+### Optional provider argument normalization (clarified 2026-10-03)
+
+`branespace.plugin_api.runtime.agent_tool_contributions_v1.model_arguments`
+exports only `normalize_tool_arguments_json(raw: str, *, max_bytes: int) -> str`
+and `ToolArgumentsJSONError`, a content-free `ValueError` subclass. This pure,
+optional provider SDK has no I/O, model calls, schema discovery, authority or
+effect dispatch. It is not installed in Core's proposal-admission parser.
+OpenAI native argument strings and Ollama string-valued native arguments are
+concrete consumers; already parsed provider objects keep their existing path.
+
+The caller must first prove one complete native response containing exactly one
+function proposal. Mixed output, multiple calls and incomplete response status
+remain malformed evidence. The helper consumes one complete object document;
+it never extracts a prefix or combines documents. `max_bytes` is an exact integer
+from 1 through 2097152 and bounds strict UTF-8 input and output. Object-root depth
+starts at zero and is at most 64; at most 65536 keys and values may be visited.
+Each provider selects a bounded native-representation limit within that ceiling.
+A reversible codec may expand native bytes, such as explicit omission sentinels;
+the decoded portable response and selected-tool arguments retain their original
+byte limits. The SDK ceiling grants no larger decoded value or effect authority.
+
+Only these lexical changes are admitted: quoting object keys that match
+`[A-Za-z_$][A-Za-z0-9_$]*`, removing a trailing comma immediately before an
+already present object/array closing delimiter, and removing one sole enclosing
+plain or `json` Markdown fence. JSON whitespace surrounding the document or
+fence may be removed. String and numeric lexemes, key order and internal
+whitespace otherwise remain exact. The result is JSON text, not a canonical
+value or schema-admitted proposal. No defaults, value coercion, field omission,
+key renaming, fabricated delimiter, partial-value completion or schema inference
+is permitted. Duplicate decoded keys, including collisions after key quoting or
+Unicode-escape decoding, reject. Comments, concatenated documents, truncation,
+non-JSON literals such as `NaN`/`Infinity`, invalid Unicode and unknown material
+reject with a content-free error; argument fragments never become diagnostics.
+For example, `{x:123,}` may become `{"x":123}`; `{x:123}{x:123}` and `{x:123`
+both reject, without a dispatched prefix or guessed closing delimiter.
+
+Strict native schema codecs remain provider-private and reversible. An optional
+original property that cannot contain null may use a required native nullable
+property whose null exclusively means omission; decoding restores that exact
+omission before the portable proposal. Required values, explicit nulls, nested
+objects/arrays, enums and constants retain their original meanings. An optional
+null-valued property cannot use the same sentinel for absence and present null;
+an ambiguous codec is unavailable. The same exact codec maps retained argument
+exchange back to the native representation without changing Core's transcript.
+Original definitions, schema/digest checks, package bytes and compatibility,
+duplicate-key rejection, approval arguments and selected-owner validation stay
+unchanged. Failure grants no provider retry, fallback, effect or extra budget.
+
+The Engine retains ownership of bounded model correction for proved no-effect
+proposal failures and its private consecutive-correction limit. Exhausting that
+limit leaves only finalization and the existing required completion review,
+within the captured model allowance. This never relaxes stop recovery or retries
+a dispatched or uncertain effect. A correction that produces no valid final
+response can still fail the Run; no unchecked draft substitutes for mandatory review.
+
+## Explicit instruction selection (amended 2026-09-30)
 
 Only additive `model.infer.contextual_tools.v3`, semantic profile
 `model.infer.semantics.contextual_tools.v3`, uses request schema
@@ -2332,6 +2447,23 @@ requested preparation may use independently admitted current canonical metadata
 without treating the uncertain POST result as success. No incomplete prefix,
 elapsed timeout or client error can become readiness evidence, release an
 unresolved credential fence or authorize another possibly dispatched operation.
+
+The coordinated ADR-159/171 2026-10-02 local routing clarification composes this
+same command after the canonical decision selects one exact Agent Profile and
+before its ordinary turn submission. The original trusted-Shell presenter and
+`local.http` origin remain mandatory; no remote principal is impersonated.
+Only that Profile's distinct selected source/connection targets are eligible,
+under their current exact catalog grants and unchanged saved gateway choices.
+The routing attempt and target determine stable catalog command keys. The host
+checks current Profile, presenter, cancellation, deadline and canonical saved
+lineage before refresh, and checks them again after the result before submitting.
+Pending or unknown operations block refresh even if an older observation is
+fresh. The original routing deadline is never restarted or extended. An already
+admitted catalog or credential operation keeps its existing owner, finite bounds
+and uncertainty fences; expiration or cancellation of routing cannot prove that
+work stopped. Only a closed preflight result before ordinary submission can
+establish that no turn was submitted. Generic handoff failure and historical
+unknown receipts retain their uncertainty, without automatic replay or fallback.
 
 The coordinated ADR-159/170 2026-09-27 remote preflight amendment extends only
 this new-preparation path to a fresh ordinary task message on one exact live
@@ -5629,6 +5761,715 @@ packages; all reused request/response schema coordinates keep their exact bytes.
     "request_schema_digest": "sha256:79055aefd821fc262606b1da6912f604efe956593d108aa0a19b5ba0a16c5929",
     "response_schema_digest": "sha256:90b957e4e57683ab7a47983d34e295988913642f4e01d333a5acc19c6ad28d70",
     "contract_digest": "sha256:b0674ce7bc57e2819e693d73493199dd8db38030076a64c677e78e826975c7fc"
+  },
+  {
+    "steward_plugin_id": "ai.branespace.core.models",
+    "package": {
+      "contract_id": "model.infer.contextual_tools.v4",
+      "capability_name": "model.infer",
+      "semantic_profile": {
+        "profile_id": "model.infer.semantics.contextual_tools.v4",
+        "media_type": "text/markdown;charset=utf-8",
+        "document": "# model.infer.semantics.contextual_tools.v4\n\n- Effect: one separately authorized bound-model inference returns assistant final text, exactly one unified callable proposal, or sanitized malformed-proposal evidence. This capability never invokes effects.\n- Input: unchanged v3 contextual input and required explicit Engine instructions, with zero to eight real accepted artifacts and no placeholder bytes. Instructions map to the provider instruction channel on every call; context, definitions and results never become instructions.\n- Catalogue: one ordered list of at most 37 closed six-field definitions, at most 1048576 canonical encoded bytes. Saved tool_0001 through tool_0032 definitions and digests remain exact. At most five operation_0001 through operation_0005 definitions use bounded canonical closed object schemas; their meanings and execution owners are not provider concerns. The host alone seals membership and a catalogue digest committing the saved binding set and exact Agent Run binding.\n- Exchange: one ordered correlated proposal/success/failure history, at most 1024 entries and 16777216 canonical encoded bytes. Saved aliases retain existing per-item schema, argument and result bounds. Native arguments are at most 524288 UTF-8 bytes; native success is canonical JSON typed owner observation of at most 3145728 UTF-8 bytes. Only owner-confirmed settlement enters result custody. Native known failure is terminal; uncertain effects never become success or known-failure frames.\n- Representation: the selected model-provider adapter owns native function or explicitly supported validated representation of this same complete catalogue and exchange. It preserves definitions, argument schemas, result ordering and correlations, and returns no provider-native call IDs. It knows no Engine-private action grammar, concrete operation meanings or execution routes.\n- Output: schema_version 2 selects assistant_text plus stop_reason, one proposal with arguments_json at most 524288 UTF-8 bytes, or one malformed_reason. Mixed, duplicate, missing and multiple proposals produce bounded malformed evidence with no prefix dispatch. Host admission separately enforces exact selected-alias limits, arguments and authority. Assistant text is never an effect action in the v4 Agent profile.\n- Authority: model inference selects no tool provider, connection, resource, grant, approval, Move or retry. Existing owner-specific execution budgets, policy, currentness and fresh model-result disclosure remain independently host-owned. Transport bounds confer no effects.\n- Failure: no provider exception, native call identifier, raw diagnostic, credential, hidden reasoning or partial response crosses the contract. No silent fallback, migration or reinterpretation of old packages is admitted.\n"
+      },
+      "request_schema": {
+        "schema_id": "model.infer.request.contextual_tools.v4",
+        "schema_language": "branespace.closed_json_schema.v1",
+        "schema": {
+          "type": "object",
+          "properties": {
+            "schema_version": {
+              "type": "integer",
+              "const": 4
+            },
+            "input": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "type": {
+                    "type": "string",
+                    "enum": [
+                      "text",
+                      "artifact"
+                    ]
+                  },
+                  "text": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "artifact_id": {
+                    "type": "string",
+                    "minLength": 36,
+                    "maxLength": 36,
+                    "unpadded": true
+                  },
+                  "artifact_version_id": {
+                    "type": "string",
+                    "minLength": 36,
+                    "maxLength": 36,
+                    "unpadded": true
+                  },
+                  "content_object_id": {
+                    "type": "string",
+                    "minLength": 64,
+                    "maxLength": 64,
+                    "unpadded": true
+                  },
+                  "display_name": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 255,
+                    "unpadded": true
+                  },
+                  "media_type": {
+                    "type": "string",
+                    "minLength": 3,
+                    "maxLength": 127,
+                    "unpadded": true
+                  },
+                  "size_bytes": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 16777216
+                  },
+                  "encoding": {
+                    "type": "string",
+                    "const": "base64"
+                  },
+                  "data": {
+                    "type": "string",
+                    "minLength": 1,
+                    "unpadded": true
+                  }
+                },
+                "required": [
+                  "type"
+                ],
+                "additionalProperties": false
+              },
+              "minItems": 1,
+              "maxItems": 16
+            },
+            "generation": {
+              "type": "object",
+              "properties": {
+                "max_output_tokens": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 262144
+                }
+              },
+              "required": [],
+              "additionalProperties": false
+            },
+            "model": {
+              "type": "object",
+              "properties": {
+                "requested_model_id": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 255
+                }
+              },
+              "required": [],
+              "additionalProperties": false
+            },
+            "metadata": {
+              "type": "object",
+              "properties": {},
+              "required": [],
+              "additionalProperties": false
+            },
+            "tool_definitions": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "tool_alias": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 64
+                  },
+                  "public_name": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 128
+                  },
+                  "public_description": {
+                    "type": "string",
+                    "minLength": 0,
+                    "maxLength": 2048
+                  },
+                  "arguments_schema_digest": {
+                    "type": "string",
+                    "minLength": 71,
+                    "maxLength": 71
+                  },
+                  "arguments_schema_canonical_json": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 16384
+                  },
+                  "definition_digest": {
+                    "type": "string",
+                    "minLength": 71,
+                    "maxLength": 71
+                  }
+                },
+                "required": [
+                  "tool_alias",
+                  "public_name",
+                  "public_description",
+                  "arguments_schema_digest",
+                  "arguments_schema_canonical_json",
+                  "definition_digest"
+                ],
+                "additionalProperties": false
+              },
+              "minItems": 0,
+              "maxItems": 37
+            },
+            "tool_definition_set_digest": {
+              "type": "string",
+              "minLength": 71,
+              "maxLength": 71
+            },
+            "tool_exchange": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "schema_version": {
+                    "type": "integer",
+                    "const": 1
+                  },
+                  "kind": {
+                    "type": "string",
+                    "enum": [
+                      "proposal",
+                      "success",
+                      "failure"
+                    ]
+                  },
+                  "model_call_id": {
+                    "type": "string",
+                    "minLength": 36,
+                    "maxLength": 36
+                  },
+                  "tool_alias": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 64
+                  },
+                  "arguments_canonical_json": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 524288
+                  },
+                  "settlement": {
+                    "type": "string",
+                    "enum": [
+                      "succeeded",
+                      "failed"
+                    ]
+                  },
+                  "content_class": {
+                    "type": "string",
+                    "enum": [
+                      "text",
+                      "canonical_json",
+                      "text_and_canonical_json"
+                    ]
+                  },
+                  "text_content": {
+                    "type": "string",
+                    "minLength": 0,
+                    "maxLength": 65536
+                  },
+                  "canonical_json_content": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 3145728
+                  },
+                  "failure_kind": {
+                    "type": "string",
+                    "enum": [
+                      "rejected",
+                      "unavailable",
+                      "failed"
+                    ]
+                  },
+                  "effect_certainty": {
+                    "type": "string",
+                    "enum": [
+                      "no_effect",
+                      "confirmed_effect"
+                    ]
+                  },
+                  "stage": {
+                    "type": "string",
+                    "enum": [
+                      "proposal",
+                      "admission",
+                      "dispatch",
+                      "response"
+                    ]
+                  },
+                  "recovery": {
+                    "type": "string",
+                    "enum": [
+                      "continue",
+                      "repair",
+                      "disable_tool",
+                      "stop"
+                    ]
+                  },
+                  "diagnostic_code": {
+                    "type": "string",
+                    "enum": [
+                      "unknown_tool_alias",
+                      "invalid_arguments_json",
+                      "arguments_schema_invalid",
+                      "arguments_limit_exceeded",
+                      "proposal_batch_unsupported",
+                      "proposal_mixed_output",
+                      "proposal_missing_output",
+                      "proposal_malformed",
+                      "tool_unavailable",
+                      "binding_drifted",
+                      "authority_denied",
+                      "approval_denied",
+                      "approval_expired",
+                      "presenter_unavailable",
+                      "budget_exhausted",
+                      "catalog_stale",
+                      "authorization_required",
+                      "authorization_reconciliation_required",
+                      "credential_reflection_blocked",
+                      "provider_unavailable",
+                      "provider_failed",
+                      "response_invalid",
+                      "dispatch_not_started",
+                      "tool_rejected",
+                      "tool_failed"
+                    ]
+                  }
+                },
+                "required": [
+                  "schema_version",
+                  "kind",
+                  "model_call_id",
+                  "tool_alias"
+                ],
+                "additionalProperties": false
+              },
+              "minItems": 0,
+              "maxItems": 1024
+            },
+            "instructions": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 262144
+            }
+          },
+          "required": [
+            "schema_version",
+            "input",
+            "tool_definitions",
+            "tool_definition_set_digest",
+            "tool_exchange",
+            "instructions"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "response_schema": {
+        "schema_id": "model.infer.response.tools.v2",
+        "schema_language": "branespace.closed_json_schema.v1",
+        "schema": {
+          "type": "object",
+          "properties": {
+            "schema_version": {
+              "type": "integer",
+              "const": 2
+            },
+            "response_kind": {
+              "type": "string",
+              "enum": [
+                "assistant",
+                "tool_proposal",
+                "malformed_proposal"
+              ]
+            },
+            "assistant_text": {
+              "type": "string",
+              "minLength": 0,
+              "maxLength": 65536
+            },
+            "proposal": {
+              "type": "object",
+              "properties": {
+                "tool_alias": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 64
+                },
+                "arguments_json": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 524288
+                }
+              },
+              "required": [
+                "tool_alias",
+                "arguments_json"
+              ],
+              "additionalProperties": false
+            },
+            "malformed_reason": {
+              "type": "string",
+              "enum": [
+                "proposal_batch_unsupported",
+                "proposal_mixed_output",
+                "proposal_missing_output",
+                "proposal_malformed"
+              ]
+            },
+            "stop_reason": {
+              "type": "string",
+              "enum": [
+                "complete",
+                "max_output_tokens",
+                "provider_stopped"
+              ]
+            }
+          },
+          "required": [
+            "schema_version",
+            "response_kind"
+          ],
+          "additionalProperties": false
+        }
+      }
+    },
+    "semantic_profile_digest": "sha256:d0de626cb253176eb38dca40d6a3748372121c404365196256ab0f5d070c2a00",
+    "request_schema_digest": "sha256:53373de7ee4db6766c2e263e83b2473538842ed85187efb758621eb70b732597",
+    "response_schema_digest": "sha256:f607e51a114e2666e71363a6ff515c09a4809b7bc4bd070bdb9de759f40205d4",
+    "contract_digest": "sha256:66c2c222f29dea6ffb045925d4c53b5ad84dfa0a21cc862ec9d0ac07385cd395"
+  },
+  {
+    "steward_plugin_id": "ai.branespace.core.agent_runtime",
+    "package": {
+      "contract_id": "agent.run.sequential.conversation_contextual_function_tools_trusted_host.v4",
+      "capability_name": "agent.run",
+      "semantic_profile": {
+        "profile_id": "agent.run.semantics.sequential.conversation_contextual_function_tools_trusted_host.v4",
+        "media_type": "text/markdown;charset=utf-8",
+        "document": "# agent.run.semantics.sequential.conversation_contextual_function_tools_trusted_host.v4\n\n- Effect: one synchronous, serial, non-resumable durable conversation Run retaining exact Job, Run, Move, worker, currentness and uncertainty ownership.\n- Input and output: agent.run.request.sequential_conversation_contextual.v4 and agent.run.provider_result.v1 remain byte-exact. Only the current submitted turn is operative. Goal, history, Memory, skills, artifacts, workspace and observations remain context.\n- Model: exclusively model.infer.contextual_tools.v4 with model.infer.response.tools.v2, exact provider/model compatibility, separate egress authority, required explicit Engine instructions and unchanged private accepted-artifact custody. Zero-artifact requests remain in this contract.\n- Catalogue: the host seals one ordered union of the saved finite function-tool definitions and available exact Run-bound computer, image, Web, artifact-acquisition and skill-read roles. Saved bindings retain their identities. Native aliases are host presentation bindings, never synthetic saved tools, independent providers or new grants. The catalogue digest commits both the saved binding set and Agent Run binding.\n- Proposals: exactly one saved-tool proposal retains opaque custody handles, or one typed native operation proposal retains its unchanged arguments and host correlation until consumed by its exact existing callback. No unrelated callback can consume a pending proposal. Assistant output is final text, never an Engine-private effect-action envelope.\n- Execution: Engine strategy chooses and invokes proposals; Core dispatches only through the existing exact selected owner. Providerless critical tool-use authority applies only to existing saved tools. Computer, image, Web, acquisition and skill owners retain their exact contracts, permissions, approvals, per-owner limits, provenance, byte custody and failure semantics. No duplicate journal or generic invoker is added.\n- Exchange: the host correlates all model-facing callable proposals and owner-confirmed results in one ordered untrusted exchange. Fresh source/model disclosure and settlement readback precede release; Engine text cannot fabricate owner evidence. Image/artifact bytes remain in existing private custody. Native known failures remain terminal; uncertain effects stop without settlement fabrication or replay.\n- Strategy: Memory, response construction, computer predicates and stopping preferences remain independently owned. Skills remain inert Run-bound guidance. Expanded representation limits confer no extra effects and do not replace per-owner invocation budgets or captured/current model-round policy.\n- Compatibility: no implicit Profile migration, copied grant, model fallback, effect-grammar fallback, provider-selected routing, ambient registry, parallel effects or durable continuation. All prior package bytes and meanings remain exact.\n"
+      },
+      "request_schema": {
+        "schema_id": "agent.run.request.sequential_conversation_contextual.v4",
+        "schema_language": "branespace.closed_json_schema.v1",
+        "schema": {
+          "type": "object",
+          "properties": {
+            "schema_version": {
+              "type": "integer",
+              "const": 1
+            },
+            "goal": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "type": {
+                    "type": "string",
+                    "const": "text"
+                  },
+                  "text": {
+                    "type": "string",
+                    "minLength": 1
+                  }
+                },
+                "required": [
+                  "type",
+                  "text"
+                ],
+                "additionalProperties": false
+              },
+              "minItems": 1
+            },
+            "metadata": {
+              "type": "object",
+              "properties": {
+                "branespace.conversation_turn.v1": {
+                  "type": "object",
+                  "properties": {
+                    "schema_version": {
+                      "type": "integer",
+                      "const": 1
+                    },
+                    "turn_id": {
+                      "type": "string",
+                      "minLength": 36,
+                      "maxLength": 36,
+                      "unpadded": true
+                    },
+                    "conversation_id": {
+                      "type": "string",
+                      "minLength": 36,
+                      "maxLength": 36,
+                      "unpadded": true
+                    },
+                    "preset_id": {
+                      "type": "string",
+                      "minLength": 39,
+                      "maxLength": 39,
+                      "unpadded": true
+                    },
+                    "preset_revision": {
+                      "type": "string",
+                      "minLength": 36,
+                      "maxLength": 36,
+                      "unpadded": true
+                    },
+                    "conversation_authority_agent_provider_id": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 255,
+                      "unpadded": true
+                    },
+                    "conversation_authority_agent_provider_plugin_id": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 255,
+                      "unpadded": true
+                    },
+                    "accepted_event_id": {
+                      "type": "string",
+                      "minLength": 36,
+                      "maxLength": 36,
+                      "unpadded": true
+                    },
+                    "claimed_generation_id": {
+                      "type": "string",
+                      "minLength": 36,
+                      "maxLength": 36,
+                      "unpadded": true
+                    }
+                  },
+                  "required": [
+                    "schema_version",
+                    "turn_id",
+                    "conversation_id",
+                    "preset_id",
+                    "preset_revision",
+                    "conversation_authority_agent_provider_id",
+                    "conversation_authority_agent_provider_plugin_id",
+                    "accepted_event_id",
+                    "claimed_generation_id"
+                  ],
+                  "additionalProperties": false
+                },
+                "branespace.conversation_context.v1": {
+                  "type": "object",
+                  "properties": {
+                    "schema_version": {
+                      "type": "integer",
+                      "const": 1
+                    },
+                    "truncated": {
+                      "type": "boolean"
+                    },
+                    "messages": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "role": {
+                            "type": "string",
+                            "enum": [
+                              "user",
+                              "assistant"
+                            ],
+                            "minLength": 1,
+                            "unpadded": true
+                          },
+                          "content": {
+                            "type": "array",
+                            "items": {
+                              "type": "object",
+                              "properties": {
+                                "type": {
+                                  "type": "string",
+                                  "const": "text",
+                                  "minLength": 1,
+                                  "unpadded": true
+                                },
+                                "text": {
+                                  "type": "string",
+                                  "minLength": 1,
+                                  "maxLength": 262144
+                                }
+                              },
+                              "required": [
+                                "type",
+                                "text"
+                              ],
+                              "additionalProperties": false
+                            },
+                            "minItems": 1,
+                            "maxItems": 64
+                          }
+                        },
+                        "required": [
+                          "role",
+                          "content"
+                        ],
+                        "additionalProperties": false
+                      },
+                      "maxItems": 64
+                    }
+                  },
+                  "required": [
+                    "schema_version",
+                    "truncated",
+                    "messages"
+                  ],
+                  "additionalProperties": false
+                },
+                "branespace.operation_workspace.v1": {
+                  "type": "object",
+                  "properties": {
+                    "schema_version": {
+                      "type": "integer",
+                      "const": 1
+                    },
+                    "working_directory": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 16384,
+                      "unpadded": true
+                    },
+                    "input_directory": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 16384,
+                      "unpadded": true
+                    },
+                    "output_directory": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 16384,
+                      "unpadded": true
+                    },
+                    "input_files": {
+                      "type": "array",
+                      "items": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 255,
+                        "unpadded": true
+                      },
+                      "maxItems": 8
+                    },
+                    "output_limits": {
+                      "type": "object",
+                      "properties": {
+                        "max_files": {
+                          "type": "integer",
+                          "const": 4
+                        },
+                        "max_file_bytes": {
+                          "type": "integer",
+                          "const": 786432
+                        },
+                        "max_aggregate_bytes": {
+                          "type": "integer",
+                          "const": 2097152
+                        }
+                      },
+                      "required": [
+                        "max_files",
+                        "max_file_bytes",
+                        "max_aggregate_bytes"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "schema_version",
+                    "working_directory",
+                    "input_directory",
+                    "output_directory",
+                    "input_files",
+                    "output_limits"
+                  ],
+                  "additionalProperties": false
+                }
+              },
+              "required": [
+                "branespace.conversation_turn.v1",
+                "branespace.conversation_context.v1",
+                "branespace.operation_workspace.v1"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "required": [
+            "schema_version",
+            "goal",
+            "metadata"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "response_schema": {
+        "schema_id": "agent.run.provider_result.v1",
+        "schema_language": "branespace.closed_json_schema.v1",
+        "schema": {
+          "type": "object",
+          "properties": {
+            "schema_version": {
+              "type": "integer",
+              "const": 1
+            },
+            "output": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "type": {
+                    "type": "string",
+                    "const": "text"
+                  },
+                  "text": {
+                    "type": "string",
+                    "minLength": 1
+                  }
+                },
+                "required": [
+                  "type",
+                  "text"
+                ],
+                "additionalProperties": false
+              },
+              "minItems": 1
+            }
+          },
+          "required": [
+            "schema_version",
+            "output"
+          ],
+          "additionalProperties": false
+        }
+      }
+    },
+    "semantic_profile_digest": "sha256:88fabb73b8c17616f97726975b846649071b522b5f8a82c2f7c42a5ad0c45e6d",
+    "request_schema_digest": "sha256:79055aefd821fc262606b1da6912f604efe956593d108aa0a19b5ba0a16c5929",
+    "response_schema_digest": "sha256:90b957e4e57683ab7a47983d34e295988913642f4e01d333a5acc19c6ad28d70",
+    "contract_digest": "sha256:a5d4528908c959b79323e39997bff8018e1eb19c5865e413a8855025d33fc7aa"
   }
 ]
 ```

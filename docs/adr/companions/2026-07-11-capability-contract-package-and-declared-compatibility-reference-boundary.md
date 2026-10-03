@@ -297,7 +297,7 @@ Allowed keys:
 type minLength maxLength const enum unpadded
 ```
 
-Lengths are optional integers from 0 through 1048576. When both exist,
+Lengths are optional integers from 0 through 3145728 (ADR-159, 2026-10-02). When both exist,
 `minLength <= maxLength`. `const` is a string. `enum` is a non-empty unique
 list of strings. `const` and `enum` are mutually exclusive. `unpadded`, when
 present, is exactly `true`. Fixed values must satisfy all declared constraints.

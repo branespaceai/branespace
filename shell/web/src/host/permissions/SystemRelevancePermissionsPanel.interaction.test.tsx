@@ -9,7 +9,7 @@ import {
   type RelevanceMaintenanceAuthorizationInspection,
   type RelevanceAuthorizationOperations,
 } from "../../contracts/relevance/relevanceAuthorizations";
-import { SystemRelevancePermissionsPanel } from "./SystemRelevancePermissionsPanel";
+import { SystemRelevancePermissionsPanel, type RelevanceRouteNavigationRequest } from "./SystemRelevancePermissionsPanel";
 
 const SESSION_ID = "11111111-1111-4111-8111-111111111111";
 const SOURCE_PLUGIN_ID = "ai.example.records";
@@ -26,6 +26,74 @@ describe("System relevance permissions panel", () => {
     document.body.replaceChildren();
     vi.restoreAllMocks();
     vi.unstubAllGlobals();
+  });
+
+  test("setup opens only the requested indexing source and returns without granting", async () => {
+    const onRouteClose = vi.fn();
+    const api = operations({ inspectRelevanceMaintenanceAuthorizations: vi.fn().mockResolvedValue(maintenanceInspection("permission_needed")) });
+    const host = mount(api, undefined, true, { routeRequest: { id: "index", category: "maintenance", sourcePluginId: SOURCE_PLUGIN_ID }, onRouteClose });
+    await waitFor(() => host.querySelector('[role="dialog"]')?.textContent?.includes("Authorize host-managed indexing"));
+    expect(api.inspectRelevanceAuthorizations).not.toHaveBeenCalled();
+    expect(api.grantRelevanceMaintenanceAuthorization).not.toHaveBeenCalled();
+    button(host, "Back to setup").click();
+    expect(onRouteClose).toHaveBeenCalledOnce();
+    expect(host.querySelector('[role="dialog"]')).toBeNull();
+  });
+
+  test("setup uses its explicit conversation instead of the active conversation", async () => {
+    const focus = { sessionId: "22222222-2222-4222-8222-222222222222" };
+    const api = operations({ inspectRelevanceAuthorizations: vi.fn().mockResolvedValue(inspection("permission_needed", "query_content")) });
+    const host = mount(api, undefined, true, { routeRequest: { id: "query", category: "query", sourcePluginId: SOURCE_PLUGIN_ID, focus } });
+    await waitFor(() => host.querySelector('[role="dialog"]')?.textContent?.includes("Authorize exact route"));
+    expect(api.inspectRelevanceAuthorizations).toHaveBeenCalledExactlyOnceWith({ focus, signal: expect.any(AbortSignal) });
+    expect(api.grantRelevanceAuthorization).not.toHaveBeenCalled();
+  });
+
+  test("missing setup conversation never borrows the active conversation", async () => {
+    const onRouteClose = vi.fn();
+    const api = operations({});
+    const host = mount(api, undefined, true, { routeRequest: { id: "query", category: "query", sourcePluginId: SOURCE_PLUGIN_ID }, onRouteClose });
+    await waitFor(() => host.textContent?.includes("This conversation is unavailable"));
+    expect(api.inspectRelevanceAuthorizations).not.toHaveBeenCalled();
+    button(host, "Back to setup").click(); expect(onRouteClose).toHaveBeenCalledOnce();
+  });
+
+  test("missing setup source keeps a return action instead of selecting another source", async () => {
+    const onRouteClose = vi.fn();
+    const api = operations({ inspectRelevanceMaintenanceAuthorizations: vi.fn().mockResolvedValue(maintenanceInspection("permission_needed")) });
+    const host = mount(api, undefined, false, { routeRequest: { id: "missing", category: "maintenance", sourcePluginId: "missing-source" }, onRouteClose });
+    await waitFor(() => host.textContent?.includes("The selected module’s permission route could not be read"));
+    expect(host.querySelector('[role="dialog"]')?.textContent).not.toContain("Authorize host-managed indexing");
+    button(host, "Back to setup").click(); expect(onRouteClose).toHaveBeenCalledOnce();
+  });
+
+  test("changing setup requests fences a pending confirmation and rereads the route", async () => {
+    const focus = { sessionId: SESSION_ID };
+    const [request, setRequest] = createSignal<RelevanceRouteNavigationRequest>({ id: "first", category: "query", sourcePluginId: SOURCE_PLUGIN_ID, focus });
+    const api = operations({ inspectRelevanceAuthorizations: vi.fn().mockResolvedValue(inspection("permission_needed", "query_content")) });
+    const host = mount(api, undefined, true, { get routeRequest() { return request(); } });
+    await waitFor(() => host.querySelector('[role="dialog"]')?.textContent?.includes("Authorize exact route"));
+    button(host, "Authorize exact route").click();
+    expect(host.textContent).toContain("Confirm authorization");
+    setRequest({ ...request(), id: "second" });
+    await waitFor(() => vi.mocked(api.inspectRelevanceAuthorizations).mock.calls.length === 2 && host.querySelector('[role="dialog"]')?.textContent?.includes("Authorize exact route"));
+    expect(host.textContent).not.toContain("Confirm authorization");
+    expect(api.grantRelevanceAuthorization).not.toHaveBeenCalled();
+  });
+
+  test("a setup module-settings detour does not finish the parent review", async () => {
+    const onRouteClose = vi.fn(); const onOpenModuleSettings = vi.fn();
+    const api = operations({ inspectRelevanceMaintenanceAuthorizations: vi.fn().mockResolvedValue({ routes: [{
+      sourcePluginId: SOURCE_PLUGIN_ID, state: "unavailable", reasonCode: "relevance.maintenance.settings_release_stale",
+      settingsReview: { pluginId: "example.vector", savedVersion: "1.0.0", currentVersion: "1.1.0" },
+    }] }) });
+    const host = mount(api, undefined, false, { routeRequest: { id: "index-settings", category: "maintenance", sourcePluginId: SOURCE_PLUGIN_ID }, onRouteClose, onOpenModuleSettings });
+    await waitFor(() => host.querySelector('[role="dialog"]')?.textContent?.includes("Open module settings"));
+    button(host, "Open module settings").click();
+    expect(onOpenModuleSettings).toHaveBeenCalledExactlyOnceWith("example.vector");
+    expect(onRouteClose).not.toHaveBeenCalled();
+    expect(host.querySelector('[role="dialog"]')).toBeNull();
+    expect(api.grantRelevanceMaintenanceAuthorization).not.toHaveBeenCalled();
   });
 
   test("an explicit category request overrides the retained tab and search", async () => {

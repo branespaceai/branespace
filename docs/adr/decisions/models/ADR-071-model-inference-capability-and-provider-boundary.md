@@ -6,6 +6,10 @@ Date: 2026-07-01
 
 Accepted
 
+Amended by ADR-159 on 2026-10-02 only for additive unified-callable v4 model
+presentation and correlation. Existing role ownership, approvals, grants, limits,
+byte custody and historical packages retain their meanings.
+
 Amended by ADR-159's owner-approved 2026-09-30 temporary-debugger amendment:
 explicit local opt-in may copy prepared portable Agent requests into bounded,
 expiring process memory. This separate diagnostic owner changes no model contract,

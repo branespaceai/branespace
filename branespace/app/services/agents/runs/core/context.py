@@ -25,6 +25,10 @@ class AgentRunContextUnavailable(RuntimeError):
     """Raised when an agent-run operation callback is outside its active scope."""
 
 
+class AgentRunConversationHistoryAuthorityDenied(AgentRunContextUnavailable):
+    """Host-owned history authority failed before the next custody boundary."""
+
+
 @dataclass(frozen=True, slots=True)
 class AgentRunOperationBindingContext:
     schema_version: int
@@ -115,6 +119,7 @@ class BoundModelControllerSnapshot:
     attempt: AgentRunBoundModelAttemptResult | None
     conversation_history_read: bool = False
     conversation_history_message_ids: tuple[str, ...] = ()
+    conversation_history_failure_state: str | None = None
 
 
 class BoundModelAttemptController:
@@ -131,6 +136,7 @@ class BoundModelAttemptController:
         "_history_authority_revalidator",
         "_history_content_blocks",
         "_history_current_request_blocks",
+        "_history_failure_state",
         "_history_handles",
         "_history_materialization_authority_revalidator",
         "_history_message_ids",
@@ -166,6 +172,7 @@ class BoundModelAttemptController:
         self._history_authority_revalidator = conversation_history_authority_revalidator
         self._history_content_blocks: tuple[Mapping[str, str], ...] = ()
         self._history_handles: tuple[str, ...] = ()
+        self._history_failure_state: str | None = None
         self._history_materialization_authority_revalidator = (
             conversation_history_materialization_authority_revalidator
         )
@@ -192,6 +199,8 @@ class BoundModelAttemptController:
 
     def read_bounded_conversation_history(self) -> AgentRunConversationHistorySnapshot:
         with self._lock:
+            if self._history_failure_state is not None:
+                raise AgentRunContextUnavailable(BOUND_MODEL_UNAVAILABLE_REASON) from None
             if (
                 not self._active
                 or not self._history_active
@@ -238,11 +247,13 @@ class BoundModelAttemptController:
                 messages=messages,
                 truncated=source.truncated,
             )
-        except AgentRunContextUnavailable:
-            raise
-        except Exception:
+        except Exception as exc:
             with self._lock:
-                self._cardinality_violated = True
+                self._history_failure_state = (
+                    "authority_denied"
+                    if isinstance(exc, AgentRunConversationHistoryAuthorityDenied)
+                    else "unavailable"
+                )
             raise AgentRunContextUnavailable(BOUND_MODEL_UNAVAILABLE_REASON) from None
         finally:
             with self._lock:
@@ -255,7 +266,7 @@ class BoundModelAttemptController:
         conversation_history_handles: tuple[str, ...] = (),
     ) -> BoundModelInferenceInvocationResult:
         with self._lock:
-            if not self._active:
+            if not self._active or self._history_failure_state is not None:
                 raise AgentRunContextUnavailable(BOUND_MODEL_UNAVAILABLE_REASON) from None
             if (
                 self._cardinality_violated
@@ -316,6 +327,7 @@ class BoundModelAttemptController:
                     conversation_history_message_ids=(
                         self._history_message_ids if self._attempt is not None else ()
                     ),
+                    conversation_history_failure_state=self._history_failure_state,
                 )
             return self._frozen_snapshot
 

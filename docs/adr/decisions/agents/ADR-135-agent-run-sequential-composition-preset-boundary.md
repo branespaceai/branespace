@@ -6,6 +6,11 @@ Date: 2026-08-23
 
 Accepted
 
+Amended by ADR-171 on 2026-10-01 for a separate routing Profile family whose
+candidates may reference exact current function-tool Profile revisions.
+Existing executable documents, defaults, grants and Run bindings stay exact;
+routing does not select legacy sequential families or alter an active Run.
+
 Accepted on 2026-08-23 after the owner required durable user profiles to
 select the agent engine, inference provider and model, optional Memory
 architecture, and trusted-host computer resource.

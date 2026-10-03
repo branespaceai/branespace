@@ -202,7 +202,9 @@ class RelevanceMaintenanceAuthorizationCeremony:
             raise TypeError("relevance maintenance authorization planner is unavailable")
         self._planner = planner
 
-    def inspect(self) -> RelevanceMaintenanceAuthorizationInspection:
+    def inspect(
+        self, *, source_plugin_ids: frozenset[str] | None = None
+    ) -> RelevanceMaintenanceAuthorizationInspection:
         try:
             sources, records_by_plugin = self._planner.source_catalogs()
         except RelevanceHostProjectionMaintenanceUnavailable as exc:
@@ -211,6 +213,8 @@ class RelevanceMaintenanceAuthorizationCeremony:
             ) from exc
         routes: list[RelevanceMaintenanceAuthorizationRouteInspection] = []
         for source in sources:
+            if source_plugin_ids is not None and source.source_plugin_id not in source_plugin_ids:
+                continue
             if not any(
                 route.kind is RelevanceRouteKind.HOST_LOCAL_PROJECTION
                 for route in source.relevance_routes
@@ -281,7 +285,11 @@ class RelevanceMaintenanceAuthorizationCeremony:
         if authorize_exact_scope is not True:
             raise RelevanceAuthorizationCeremonyRejected("Exact model access was not authorized.")
         route = next(
-            (route for route in self.inspect().routes if route.source_plugin_id == source_plugin_id),
+            (
+                route
+                for route in self.inspect().routes
+                if route.source_plugin_id == source_plugin_id
+            ),
             None,
         )
         if route is None:

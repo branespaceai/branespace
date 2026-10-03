@@ -13,11 +13,14 @@ export const OPTIONAL_CONTEXT_FUNCTION_TOOLS =
   "agent.run.sequential.conversation_contextual_function_tools_trusted_host.v2";
 export const INSTRUCTION_CONTEXT_FUNCTION_TOOLS =
   "agent.run.sequential.conversation_contextual_function_tools_trusted_host.v3";
+export const UNIFIED_FUNCTION_TOOLS =
+  "agent.run.sequential.conversation_contextual_function_tools_trusted_host.v4";
 export type FunctionToolExecutionProfile =
   | typeof TEXT_FUNCTION_TOOLS
   | typeof CONTEXTUAL_FUNCTION_TOOLS
   | typeof OPTIONAL_CONTEXT_FUNCTION_TOOLS
-  | typeof INSTRUCTION_CONTEXT_FUNCTION_TOOLS;
+  | typeof INSTRUCTION_CONTEXT_FUNCTION_TOOLS
+  | typeof UNIFIED_FUNCTION_TOOLS;
 
 export interface FunctionToolOption {
   readonly bindingId: string;
@@ -55,7 +58,8 @@ export interface FunctionToolOptions {
     | "model.infer.tools.v1"
     | "model.infer.contextual_tools.v1"
     | "model.infer.contextual_tools.v2"
-    | "model.infer.contextual_tools.v3";
+    | "model.infer.contextual_tools.v3"
+    | "model.infer.contextual_tools.v4";
   readonly presetId: string | null;
   readonly presetRevision: string | null;
   readonly options: readonly FunctionToolOption[];

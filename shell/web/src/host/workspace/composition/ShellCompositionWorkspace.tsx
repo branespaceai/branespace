@@ -114,6 +114,7 @@ export function ShellCompositionWorkspace(
           onForkResponse: forkAgenticResponse,
           onNavigateSemanticTarget: navigateToAgenticSemanticTarget,
           onOpenFunctionToolProfileDetails: props.onOpenFunctionToolProfileDetails,
+          onOpenRoutingProfileDetails: props.onOpenRoutingProfileDetails,
           onOpenRunControls: props.onOpenRunControls,
           runControls: props.runControls,
         });

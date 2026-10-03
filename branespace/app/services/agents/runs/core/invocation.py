@@ -28,6 +28,7 @@ from branespace.kernel.domain.agents.runs.agent_run_primitives import (
     AGENT_RUN_PLUGIN_INITIATOR_KIND,
     AgentRunContractValidationError,
     agent_run_execution_profile_is_contextual,
+    agent_run_execution_profile_uses_conversation_history,
 )
 from branespace.kernel.domain.governance.commands import (
     LOCAL_CLI_COMMAND_ORIGIN,
@@ -251,9 +252,22 @@ def _prepare_agent_run_invocation(
             reason=NOT_ROUTED_REASON,
         )
 
+    from .model_authority import (
+        AUTHORITY_SERVICE_UNAVAILABLE_REASON,
+        AgentRunModelAuthorityRejected,
+        AgentRunModelAuthorityUnavailable,
+        require_prepared_agent_run_conversation_history_authority,
+    )
+
     try:
         require_exact_agent_run_grants(app_home=app_home, prepared=prepared)
-    except AgentRunAuthorityUnavailable:
+        if agent_run_execution_profile_uses_conversation_history(execution_profile):
+            require_prepared_agent_run_conversation_history_authority(
+                home=app_home,
+                runtime_snapshot=runtime,
+                prepared=prepared,
+            )
+    except AgentRunAuthorityUnavailable, AgentRunModelAuthorityRejected:
         return invocation_result(
             app_home=app_home,
             decision=decision,
@@ -263,6 +277,17 @@ def _prepare_agent_run_invocation(
             model_id=model_id,
             state="admission_denied",
             reason=ADMISSION_DENIED_REASON,
+        )
+    except AgentRunModelAuthorityUnavailable:
+        return invocation_result(
+            app_home=app_home,
+            decision=decision,
+            caller_plugin_id=caller_plugin_id,
+            agent_provider_id=agent_provider_id,
+            model_provider_id=model_provider_id,
+            model_id=model_id,
+            state="unavailable",
+            reason=AUTHORITY_SERVICE_UNAVAILABLE_REASON,
         )
 
     return _PreparedAgentRunInvocation(

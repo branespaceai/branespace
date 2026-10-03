@@ -24,7 +24,7 @@ afterEach(() => {
   vi.useRealTimers();
   vi.restoreAllMocks();
 });
-function fixture() {
+function fixture(options: { reviewAfterSave?: boolean; reviewFailure?: Error } = {}) {
   const operations = {
     refreshFunctionToolCatalogs: vi.fn<FunctionToolGrantOperations["refreshFunctionToolCatalogs"]>().mockResolvedValue(undefined),
     listRememberedToolConsents: vi.fn().mockResolvedValue({ approvals: [], nextCursor: null }),
@@ -49,6 +49,7 @@ function fixture() {
         duplicate: false,
       }),
   };
+  if (options.reviewFailure) operations.inspectFunctionToolGrants.mockRejectedValue(options.reviewFailure);
   const [current, setOperations] = createSignal<
     FunctionToolGrantOperations | undefined
   >(operations);
@@ -84,6 +85,7 @@ function fixture() {
           onOpenRunControls={openSettings}
           onReviewTools={reviewTools}
           onOpenConnectionTools={openConnectionTools}
+          reviewAfterSave={options.reviewAfterSave}
         />
       ),
       host,
@@ -124,6 +126,53 @@ function memoryReview(version: "v4" | "v5", egress: "none" | "external_provider"
 }
 
 describe("Profile permission review", () => {
+  test("continues a confirmed save with one exact permission review and still requires explicit Allow", async () => {
+    const { host, operations } = fixture({ reviewAfterSave: true });
+    await flush();
+    expect(host.textContent).toContain("Profile changes saved.");
+    expect(host.textContent).toContain("Your draft has not been sent.");
+    expect(operations.inspectFunctionToolGrants).toHaveBeenCalledOnce();
+    expect(operations.inspectFunctionToolGrants).toHaveBeenCalledWith(expect.objectContaining({
+      presetId: GRANT_PROFILE.presetId, expectedRevision: GRANT_PROFILE.revision,
+    }));
+    expect(operations.authorizeFunctionToolGrants).not.toHaveBeenCalled();
+    expect(authorizeButton(host).textContent).toBe("Allow 4 permissions");
+    authorizeButton(host).click(); await flush();
+    expect(operations.authorizeFunctionToolGrants).toHaveBeenCalledOnce();
+  });
+
+  test("ordinary opening does not start catalog or permission review", async () => {
+    const { operations } = fixture();
+    await flush();
+    expect(operations.refreshFunctionToolCatalogs).not.toHaveBeenCalled();
+    expect(operations.inspectFunctionToolGrants).not.toHaveBeenCalled();
+    expect(operations.authorizeFunctionToolGrants).not.toHaveBeenCalled();
+  });
+
+  test("a failed post-save permission check preserves saved status and waits for explicit retry", async () => {
+    const { host, operations } = fixture({ reviewAfterSave: true, reviewFailure: new Error("Unavailable") });
+    await flush();
+    expect(host.textContent).toContain("Profile changes saved.");
+    expect(host.textContent).toContain("Permissions could not be reviewed.");
+    expect(host.textContent).not.toContain("Access allowed");
+    expect(operations.inspectFunctionToolGrants).toHaveBeenCalledOnce();
+    expect(operations.authorizeFunctionToolGrants).not.toHaveBeenCalled();
+    operations.inspectFunctionToolGrants.mockResolvedValue(GRANT_REVIEW);
+    reviewButton(host).click(); await flush();
+    expect(operations.inspectFunctionToolGrants).toHaveBeenCalledTimes(2);
+    expect(authorizeButton(host).textContent).toBe("Allow 4 permissions");
+  });
+
+  test("post-save review does not repeat after an authority service replacement", async () => {
+    const { host, operations, setOperations } = fixture({ reviewAfterSave: true });
+    await flush();
+    setOperations(undefined); await flush();
+    setOperations(operations); await flush();
+    expect(operations.inspectFunctionToolGrants).toHaveBeenCalledOnce();
+    expect(host.textContent).not.toContain("Access allowed");
+    expect(operations.authorizeFunctionToolGrants).not.toHaveBeenCalled();
+  });
+
   test.each(["none", "external_provider"] as const)("v5 explicitly discloses future Memory flows with %s sharing before the single new permission", async egress => {
     const { host, operations, setProfile } = fixture();
     setProfile({ ...GRANT_PROFILE, memoryMode: "bound", memoryPluginId: "fixture.memory",

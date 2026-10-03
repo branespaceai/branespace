@@ -22,6 +22,8 @@ from branespace.kernel.domain.tools.agent.authority.scopes import (
     MODEL_TOOLS_SCOPE_ID,
     OPTIONAL_CONTEXT_FUNCTION_TOOLS_PROFILE,
     OPTIONAL_CONTEXT_MODEL_TOOLS_SCOPE_ID,
+    UNIFIED_FUNCTION_TOOLS_PROFILE,
+    UNIFIED_MODEL_TOOLS_SCOPE_ID,
     ModelToolsAuthorityScope,
     ToolUseAuthorityScope,
 )
@@ -189,6 +191,7 @@ class RunToolCustody:
                 CONTEXTUAL_FUNCTION_TOOLS_PROFILE: CONTEXTUAL_MODEL_TOOLS_SCOPE_ID,
                 OPTIONAL_CONTEXT_FUNCTION_TOOLS_PROFILE: OPTIONAL_CONTEXT_MODEL_TOOLS_SCOPE_ID,
                 INSTRUCTION_CONTEXT_FUNCTION_TOOLS_PROFILE: INSTRUCTION_CONTEXT_MODEL_TOOLS_SCOPE_ID,
+                UNIFIED_FUNCTION_TOOLS_PROFILE: UNIFIED_MODEL_TOOLS_SCOPE_ID,
             }[scope.payload["execution_profile"]]
             if (
                 scope.payload != expected.payload

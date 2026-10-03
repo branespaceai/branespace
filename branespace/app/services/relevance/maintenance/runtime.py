@@ -85,7 +85,10 @@ class RelevanceHostProjectionMaintenanceRuntime:
         reconcile_existing_indexing_failures(self.service)
         self.worker.start()
 
-    def stop(self, *, timeout_seconds: float = 5.0) -> None:
+    def begin_shutdown(self) -> None:
+        self.worker.begin_shutdown()
+
+    def stop(self, *, timeout_seconds: float | None = 5.0) -> None:
         self.worker.stop(timeout_seconds=timeout_seconds)
 
     def wake(self) -> None:

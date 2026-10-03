@@ -157,9 +157,14 @@ class ProductionRelevanceComposition:
             self.query_service._settlement_recovery.stop()
             raise
 
+    def begin_shutdown(self) -> None:
+        self.maintenance_runtime.begin_shutdown()
+
     def stop(self) -> None:
         try:
-            self.maintenance_runtime.stop()
+            # The next runtime may only mount after the current indexing owner
+            # settles. Five seconds of joining is not a provider deadline.
+            self.maintenance_runtime.stop(timeout_seconds=None)
         finally:
             self.query_service._settlement_recovery.stop()
 

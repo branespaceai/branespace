@@ -25,8 +25,14 @@ from branespace.surfaces.http.features.agents.agent_sessions.contracts import Ag
 from branespace.surfaces.http.features.agents.agent_sessions.function_tool_contracts import (
     FunctionToolWebEndpoint,
 )
+from branespace.surfaces.http.features.agents.agent_sessions.routing_contracts import (
+    RoutingSubmissionEndpoint,
+)
 from branespace.surfaces.http.features.agents.response_construction_selection.contracts import (
     ResponseConstructionSelectionEndpoint,
+)
+from branespace.surfaces.http.features.agents.routing_profiles.contracts import (
+    RoutingProfilesEndpoint,
 )
 from branespace.surfaces.http.features.agents.sequential_presets.contracts import (
     SequentialAgentRunCompositionPresetEndpoint,
@@ -63,6 +69,7 @@ from branespace.surfaces.http.features.extensions.plugin_runtime.contracts impor
     PluginRuntimeInspectionReader,
 )
 from branespace.surfaces.http.features.extensions.plugin_views.contracts import PluginViewEndpoint
+from branespace.surfaces.http.features.extensions.update_setup.contracts import UpdateSetupEndpoint
 from branespace.surfaces.http.features.feedback.contracts import FeedbackEndpoint
 from branespace.surfaces.http.features.governance.agent_run_policy.contracts import (
     AgentRunPolicyEndpoint,
@@ -171,6 +178,9 @@ class HttpServices:
     agent_session_endpoint: AgentSessionEndpoint | None = None
     agent_debugger_endpoint: AgentDebuggerEndpoint | None = None
     function_tool_web_endpoint: FunctionToolWebEndpoint | None = None
+    routing_submission_endpoint: RoutingSubmissionEndpoint | None = None
+    update_setup_endpoint: UpdateSetupEndpoint | None = None
+    routing_profiles_endpoint: RoutingProfilesEndpoint | None = None
     function_tool_inspection_endpoint: FunctionToolInspectionEndpoint | None = None
     artifact_import_endpoint: ArtifactImportEndpoint | None = None
     brane_registry_reader: BraneRegistryReader | None = None

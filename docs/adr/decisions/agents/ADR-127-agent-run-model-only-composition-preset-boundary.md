@@ -6,6 +6,11 @@ Date: 2026-08-20
 
 Accepted
 
+Amended by ADR-171 on 2026-10-01 to admit the separately revisioned
+`profile.routing.preset.v1` family and exact references to this family's saved
+Profiles. Model-only documents, defaults, grants and execution remain unchanged;
+routing selection neither creates authority nor rewrites a target revision.
+
 Accepted on 2026-08-20 after the owner selected Agentic composition presets as
 the first saved profile family.
 

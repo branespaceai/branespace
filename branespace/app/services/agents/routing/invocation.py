@@ -1,0 +1,311 @@
+"""One admitted selection, with revocable custody and an exact optional classifier."""
+
+from __future__ import annotations
+
+import json
+from contextlib import closing
+from dataclasses import dataclass
+from threading import current_thread
+from time import monotonic_ns
+from uuid import UUID, uuid5
+
+from branespace.app.services.agents.routing_profiles.authority import (
+    require_routing_profile_authority,
+)
+from branespace.app.services.extensions.runtime import runtime_admission_unavailable_reason
+from branespace.app.services.governance.capabilities.invocation_preflights.queries import (
+    decide_capability_invocation_command,
+)
+from branespace.app.services.models.inference.bound_invocations import (
+    _invoke_presealed_structured_model_inference,
+    _preseal_model_inference_child,
+)
+from branespace.data_layer.sqlite.agents.routing_presets.store import SQLiteRoutingProfileStore
+from branespace.data_layer.sqlite.database.manager import connect_readonly_database, database_path
+from branespace.data_layer.sqlite.extensions.plugin_settings.store import SQLitePluginSettingsStore
+from branespace.kernel.domain.agents.routing.contract import (
+    ProfileRoutingRequest,
+    ProfileRoutingResponse,
+    validate_profile_routing_classifier_prompt,
+    validate_profile_routing_response_for_request,
+)
+from branespace.kernel.domain.capabilities.capability_routing import CapabilityRouteRequest
+from branespace.kernel.domain.governance.commands import LOCAL_HTTP_COMMAND_ORIGIN
+from branespace.kernel.services.capabilities.routing import CapabilityRoutePolicy
+
+from .inspection import inspect_router_binding
+
+
+@dataclass(frozen=True, slots=True)
+class RoutingInvocationResult:
+    state: str
+    target_alias: str | None = None
+    reason_code: str | None = None
+    router_invocation_id: str | None = None
+    classifier_invocation_id: str | None = None
+
+
+def classifier_invocation_id(invocation_id: str) -> str:
+    """A planned child can be joined to its canonical model events after a crash."""
+    return str(uuid5(UUID(invocation_id), "classifier"))
+
+
+class _RoutingStopped(RuntimeError):
+    pass
+
+
+def invoke_profile_route(
+    *,
+    app_home,
+    mounted_runtime,
+    profile,
+    task_text_blocks,
+    context_text_blocks,
+    previous_target_alias,
+    attachments,
+    deadline_ns,
+    cancellation,
+    invocation_id,
+    plugin_source_roots=(),
+    vault=None,
+) -> RoutingInvocationResult:
+    """The caller owns reservation and settlement; this owner never dispatches a target."""
+    context = None
+    try:
+        UUID(invocation_id)
+        if type(deadline_ns) is not int or mounted_runtime is None:
+            raise ValueError
+        binding = inspect_router_binding(
+            app_home, profile.document.router_provider_id, plugin_source_roots, mounted_runtime
+        )
+        request = ProfileRoutingRequest(
+            {
+                "schema_version": 1,
+                "task_text": "\n\n".join(task_text_blocks),
+                "context_text": "\n\n".join(context_text_blocks),
+                "candidates": [
+                    {"alias": item.alias, "label": item.alias, "description": item.description}
+                    for item in profile.document.candidates
+                ],
+                "attachments": list(attachments),
+                "previous_alias": previous_target_alias or "",
+            }
+        )
+        with mounted_runtime.open_operation_scope() as scope:
+            context = _RoutingContext(
+                home=app_home,
+                roots=plugin_source_roots,
+                mounted=mounted_runtime,
+                profile=profile,
+                binding=binding,
+                request=request,
+                deadline=deadline_ns,
+                cancellation=cancellation,
+                invocation_id=invocation_id,
+                vault=vault,
+                scope=scope,
+            )
+            context.require_current()
+            try:
+                raw = scope._run_while_active(
+                    lambda: binding.route._handler_callable(request, context=context)
+                )
+                context.require_current()
+                if context.failure is not None:
+                    raise _RoutingStopped
+                response = (
+                    raw if type(raw) is ProfileRoutingResponse else ProfileRoutingResponse(raw)
+                )
+                validate_profile_routing_response_for_request(request, response)
+                return RoutingInvocationResult(
+                    state=response.outcome,
+                    target_alias=response.target_alias or None,
+                    router_invocation_id=invocation_id,
+                    classifier_invocation_id=context.child_id if context.used else None,
+                )
+            finally:
+                context.close()
+    except Exception:
+        if cancellation.is_set():
+            state, reason = "cancelled", "routing_cancelled"
+        elif context is not None and context.failure is not None:
+            state, reason = context.failure
+        elif monotonic_ns() >= deadline_ns:
+            state, reason = "outcome_unknown", "routing_deadline"
+        else:
+            state, reason = "failed", "routing_unavailable"
+        return RoutingInvocationResult(
+            state=state,
+            reason_code=reason,
+            router_invocation_id=invocation_id,
+            classifier_invocation_id=(
+                context.child_id if context is not None and context.used else None
+            ),
+        )
+
+
+class _RoutingContext:
+    def __init__(
+        self,
+        *,
+        home,
+        roots,
+        mounted,
+        profile,
+        binding,
+        request,
+        deadline,
+        cancellation,
+        invocation_id,
+        vault,
+        scope,
+    ):
+        self.home, self.roots, self.mounted = home, roots, mounted
+        self.profile, self.binding, self.request = profile, binding, request
+        self.deadline, self.cancellation, self.scope = deadline, cancellation, scope
+        self.child_id, self.vault = classifier_invocation_id(invocation_id), vault
+        self.owner = current_thread()
+        self.active, self.used, self.failure = True, False, None
+
+    def _live(self):
+        if not self.active or current_thread() is not self.owner:
+            self._fail("failed", "routing_context_expired")
+        if self.failure is not None:
+            raise _RoutingStopped("Routing context is unavailable.")
+        self.scope.ensure_active()
+        if self.cancellation.is_set():
+            self._fail("cancelled", "routing_cancelled")
+        if monotonic_ns() >= self.deadline:
+            self._fail("outcome_unknown" if self.used else "failed", "routing_deadline")
+
+    def _fail(self, state, reason):
+        if self.failure is None:
+            self.failure = (state, reason)
+        raise _RoutingStopped("Routing context is unavailable.")
+
+    @property
+    def plugin_settings(self):
+        self._live()
+        return self.binding.plugin_settings
+
+    @property
+    def classifier_available(self):
+        self._live()
+        return self.binding.classifier is not None
+
+    def require_current(self):
+        self._live()
+        binding = self.binding
+        binding.require_runtime_current(self.home, self.roots)
+        if (
+            runtime_admission_unavailable_reason(
+                binding.runtime, caller_plugin_id=binding.plugin_id
+            )
+            is not None
+        ):
+            self._fail("failed", "routing_runtime_changed")
+        with closing(connect_readonly_database(database_path(self.home))) as connection:
+            if SQLiteRoutingProfileStore(connection).get(self.profile.profile_id) != self.profile:
+                self._fail("failed", "routing_profile_changed")
+            settings = SQLitePluginSettingsStore(connection).get(plugin_id=binding.plugin_id)
+            if (None if settings is None else settings.revision) != binding.settings_revision:
+                self._fail("failed", "routing_settings_changed")
+            require_routing_profile_authority(connection, record=self.profile, binding=binding)
+        # Dedicated host admission uses the original caller's exact disclosure
+        # grant. Optional routing is not a dependency of ordinary conversations.
+        decision = CapabilityRoutePolicy(binding.runtime.active_capabilities).decide(
+            CapabilityRouteRequest(capability_name="profile.route", provider_id=binding.provider_id)
+        )
+        command = decide_capability_invocation_command(command_origin=LOCAL_HTTP_COMMAND_ORIGIN)
+        if decision.selected_provider is None or not command.allowed:
+            self._fail("failed", "routing_authority_denied")
+
+    def invoke_bound_classifier(self, prompt, /, *, max_output_tokens=None):
+        try:
+            self._live()
+            if self.used:
+                self._fail("failed", "routing_classifier_already_used")
+            # Consume the single attempt before validating its arguments. A plugin
+            # cannot catch a malformed request and use that to retry classifier egress.
+            self.used = True
+            validate_profile_routing_classifier_prompt(prompt)
+            if max_output_tokens is not None and (
+                type(max_output_tokens) is not int or max_output_tokens <= 0
+            ):
+                self._fail("failed", "routing_classifier_invalid")
+            self.require_current()
+            classifier = self.binding.classifier
+            if classifier is None:
+                self._fail("failed", "routing_classifier_unavailable")
+            route = classifier.route
+            child = _preseal_model_inference_child(
+                caller_activation=self.binding.route._activation,
+                provider=route._provider,
+                provider_activation=route._activation,
+                provider_contract=route._sidecar,
+                authority_scope=classifier.authority_scope,
+                loading_result=self.binding.runtime,
+                app_home=self.home,
+                plugin_source_roots=self.roots,
+                mounted_runtime=self.mounted,
+            )
+            result = _invoke_presealed_structured_model_inference(
+                app_home=self.home,
+                plugin_source_roots=self.roots,
+                child=child,
+                text_inputs=(prompt,),
+                result_schema_canonical_json=_result_schema(self.request),
+                max_result_bytes=2_048,
+                # Omission leaves generation defaults with the model provider.
+                # The small admitted decision remains bounded independently.
+                max_output_tokens=max_output_tokens,
+                command_origin=LOCAL_HTTP_COMMAND_ORIGIN,
+                vault=self.vault,
+                pre_provider_revalidation=self._revalidate_for_model,
+                invocation_id=self.child_id,
+            )
+            if result.invocation_state != "succeeded" or result.response is None:
+                self._fail(
+                    "outcome_unknown" if result.invocation_state == "outcome_unknown" else "failed",
+                    "routing_classifier_" + result.invocation_state,
+                )
+            self.require_current()
+            response = ProfileRoutingResponse(result.response.value)
+            validate_profile_routing_response_for_request(self.request, response)
+            return response
+        except Exception:
+            if self.failure is None:
+                self.failure = ("failed", "routing_classifier_invalid")
+            raise _RoutingStopped("Routing classifier is unavailable.") from None
+
+    def _revalidate_for_model(self):
+        try:
+            self.require_current()
+        except Exception:
+            return "unavailable"
+        return None
+
+    def close(self):
+        self.active = False
+        self.request = None
+        self.vault = None
+
+
+def _result_schema(request):
+    return json.dumps(
+        {
+            "type": "object",
+            "additionalProperties": False,
+            "properties": {
+                "schema_version": {"type": "integer", "enum": [1]},
+                "outcome": {"type": "string", "enum": ["selected", "uncertain"]},
+                "target_alias": {
+                    "type": "string",
+                    "enum": [""] + [c["alias"] for c in request.candidates],
+                },
+            },
+            "required": ["schema_version", "outcome", "target_alias"],
+        },
+        sort_keys=True,
+        separators=(",", ":"),
+    )

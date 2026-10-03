@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import math
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from pathlib import Path
@@ -64,8 +65,12 @@ class ConnectionContractResolutionUnavailable(ConnectionContractResolutionError)
     """Raised when activated connection contracts cannot be read safely."""
 
 
-OBJECT_SCHEMA_KEYWORDS = frozenset({"type", "additionalProperties", "properties", "required"})
-PRIMITIVE_SCHEMA_KEYWORDS = frozenset({"type"})
+SCHEMA_ANNOTATIONS = frozenset({"title", "description", "default"})
+OBJECT_SCHEMA_KEYWORDS = (
+    frozenset({"type", "additionalProperties", "properties", "required"}) | SCHEMA_ANNOTATIONS
+)
+PRIMITIVE_SCHEMA_KEYWORDS = frozenset({"type"}) | SCHEMA_ANNOTATIONS
+NUMBER_SCHEMA_KEYWORDS = PRIMITIVE_SCHEMA_KEYWORDS | {"minimum", "maximum"}
 STRING_SCHEMA_KEYWORDS = PRIMITIVE_SCHEMA_KEYWORDS | {"minLength", "maxLength"}
 SUPPORTED_SCHEMA_TYPES = frozenset({"string", "integer", "number", "boolean", "object"})
 
@@ -262,7 +267,10 @@ def _validate_closed_object(
     value: Mapping[str, Any],
     schema: Mapping[str, Any],
     field_path: str,
+    _schema_validated: bool = False,
 ) -> dict[str, Any]:
+    if not _schema_validated:
+        _validate_property_schema(schema=schema, field_path=field_path)
     _reject_unsupported_schema_keywords(
         schema,
         allowed_keywords=OBJECT_SCHEMA_KEYWORDS,
@@ -280,7 +288,6 @@ def _validate_closed_object(
         properties = {}
     if not isinstance(properties, Mapping):
         raise ConnectionContractResolutionError(f"{field_path} schema properties must be object.")
-    _validate_declared_property_schemas(properties=properties, field_path=field_path)
 
     required = _required_fields(schema, field_path=field_path)
     _validate_required_fields_are_declared(
@@ -334,6 +341,8 @@ def _validate_property_schema(*, schema: Mapping[str, Any], field_path: str) -> 
         if property_type == "object"
         else STRING_SCHEMA_KEYWORDS
         if property_type == "string"
+        else NUMBER_SCHEMA_KEYWORDS
+        if property_type in ("integer", "number")
         else PRIMITIVE_SCHEMA_KEYWORDS
     )
     _reject_unsupported_schema_keywords(
@@ -343,6 +352,32 @@ def _validate_property_schema(*, schema: Mapping[str, Any], field_path: str) -> 
     )
     if not isinstance(property_type, str) or property_type not in SUPPORTED_SCHEMA_TYPES:
         raise ConnectionContractResolutionError(f"{field_path} schema type is not supported.")
+    for keyword in ("title", "description"):
+        if keyword in schema:
+            if type(schema[keyword]) is not str:
+                raise ConnectionContractResolutionError(
+                    f"{field_path} schema annotation must be text."
+                )
+            try:
+                schema[keyword].encode("utf-8")
+            except UnicodeEncodeError:
+                raise ConnectionContractResolutionError(
+                    f"{field_path} schema annotation is invalid."
+                ) from None
+    if property_type in ("integer", "number"):
+        for keyword in ("minimum", "maximum"):
+            if keyword in schema and (
+                type(schema[keyword]) not in {int, float}
+                or type(schema[keyword]) is float
+                and not math.isfinite(schema[keyword])
+            ):
+                raise ConnectionContractResolutionError(
+                    f"{field_path} schema numeric bound is invalid."
+                )
+        if "minimum" in schema and "maximum" in schema and schema["minimum"] > schema["maximum"]:
+            raise ConnectionContractResolutionError(
+                f"{field_path} schema numeric bounds are reversed."
+            )
     if property_type == "string":
         for keyword in ("minLength", "maxLength"):
             if keyword in schema and (type(schema[keyword]) is not int or schema[keyword] < 0):
@@ -375,6 +410,12 @@ def _validate_property_schema(*, schema: Mapping[str, Any], field_path: str) -> 
             properties=nested_properties,
             field_path=field_path,
         )
+    if "default" in schema:
+        # Validate inert metadata against the same schema; never populate an omitted setting.
+        default = _validate_property_value(
+            value=schema["default"], schema=schema, field_path=field_path
+        )
+        _validate_settings_contain_no_raw_secrets({"default": default})
 
 
 def _validate_required_fields_are_declared(
@@ -413,7 +454,6 @@ def _validate_property_value(
     schema: Mapping[str, Any],
     field_path: str,
 ) -> Any:
-    _validate_property_schema(schema=schema, field_path=field_path)
     property_type = schema.get("type")
     if property_type == "string":
         if not isinstance(value, str):
@@ -425,13 +465,21 @@ def _validate_property_value(
                 f"{field_path} string length is outside its declared bounds."
             )
         return value
-    if property_type == "integer":
-        if not isinstance(value, int) or isinstance(value, bool):
-            raise ConnectionContractResolutionError(f"{field_path} must be an integer.")
-        return value
-    if property_type == "number":
-        if not isinstance(value, int | float) or isinstance(value, bool):
-            raise ConnectionContractResolutionError(f"{field_path} must be a number.")
+    if property_type in ("integer", "number"):
+        valid_types = {int} if property_type == "integer" else {int, float}
+        if type(value) not in valid_types or type(value) is float and not math.isfinite(value):
+            raise ConnectionContractResolutionError(
+                f"{field_path} must be a finite {property_type}."
+            )
+        if (
+            "minimum" in schema
+            and value < schema["minimum"]
+            or "maximum" in schema
+            and value > schema["maximum"]
+        ):
+            raise ConnectionContractResolutionError(
+                f"{field_path} number is outside its declared bounds."
+            )
         return value
     if property_type == "boolean":
         if not isinstance(value, bool):
@@ -440,7 +488,9 @@ def _validate_property_value(
     if property_type == "object":
         if not isinstance(value, Mapping):
             raise ConnectionContractResolutionError(f"{field_path} must be an object.")
-        return _validate_closed_object(value=value, schema=schema, field_path=field_path)
+        return _validate_closed_object(
+            value=value, schema=schema, field_path=field_path, _schema_validated=True
+        )
     raise ConnectionContractResolutionError(f"{field_path} schema type is not supported.")
 
 

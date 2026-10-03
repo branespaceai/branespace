@@ -42,7 +42,9 @@ from branespace.kernel.domain.substrate.json_values import to_json_compatible
 from branespace.kernel.domain.tools.agent.authority.scopes import (
     CONTEXTUAL_FUNCTION_TOOLS_PROFILE,
     FUNCTION_TOOLS_PROFILE,
+    INSTRUCTION_CONTEXT_FUNCTION_TOOLS_PROFILE,
     OPTIONAL_CONTEXT_FUNCTION_TOOLS_PROFILE,
+    UNIFIED_FUNCTION_TOOLS_PROFILE,
     FunctionToolContextEgressAuthorityScope,
     ModelToolsAuthorityScope,
 )
@@ -124,6 +126,8 @@ class FunctionToolSessionV2Tests(unittest.TestCase):
             FUNCTION_TOOLS_PROFILE,
             CONTEXTUAL_FUNCTION_TOOLS_PROFILE,
             OPTIONAL_CONTEXT_FUNCTION_TOOLS_PROFILE,
+            INSTRUCTION_CONTEXT_FUNCTION_TOOLS_PROFILE,
+            UNIFIED_FUNCTION_TOOLS_PROFILE,
         ):
             binding = SequentialAgentRunBinding(function_session_binding(profile))
             seed = replace(_scope_seed(binding), execution_profile=profile)
@@ -166,6 +170,8 @@ class FunctionToolSessionV2Tests(unittest.TestCase):
             FUNCTION_TOOLS_PROFILE,
             CONTEXTUAL_FUNCTION_TOOLS_PROFILE,
             OPTIONAL_CONTEXT_FUNCTION_TOOLS_PROFILE,
+            INSTRUCTION_CONTEXT_FUNCTION_TOOLS_PROFILE,
+            UNIFIED_FUNCTION_TOOLS_PROFILE,
         ):
             binding = SequentialAgentRunBinding(function_session_binding(profile))
             seed = replace(_scope_seed(binding), execution_profile=profile)
@@ -618,6 +624,8 @@ class FunctionToolSessionV2Tests(unittest.TestCase):
             FUNCTION_TOOLS_PROFILE,
             CONTEXTUAL_FUNCTION_TOOLS_PROFILE,
             OPTIONAL_CONTEXT_FUNCTION_TOOLS_PROFILE,
+            INSTRUCTION_CONTEXT_FUNCTION_TOOLS_PROFILE,
+            UNIFIED_FUNCTION_TOOLS_PROFILE,
         ):
             requirement = AgentRunSequentialRuntimeRequirementDescriptor(
                 provider_id="fixture.agent",

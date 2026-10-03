@@ -1,0 +1,38 @@
+/** Current owner facts only; inspecting never updates settings or permissions. */
+export type UpdateSetupOwnerKind = "plugin_settings" | "connection" | "basic_profile" | "agent_profile" | "routing_profile" | "semantic_indexing" | "conversation_relevance";
+export type UpdateSetupState = "ready" | "settings_review" | "connection_review" | "profile_review" | "permissions" | "unavailable";
+export interface UpdateSetupTarget {
+  readonly kind: UpdateSetupOwnerKind;
+  readonly pluginId: string | null;
+  readonly connectionId: string | null;
+  readonly connectionTypeId: string | null;
+  readonly profileId: string | null;
+  readonly profileRevision: string | null;
+  readonly family: string | null;
+  readonly sourcePluginId: string | null;
+  readonly focusSessionId: string | null;
+  readonly focusTurnId: string | null;
+}
+export interface UpdateSetupItem {
+  readonly ownerKind: UpdateSetupOwnerKind;
+  readonly ownerId: string;
+  readonly displayName: string;
+  readonly state: UpdateSetupState;
+  readonly reasonCodes: readonly string[];
+  readonly dependencyPluginIds: readonly string[];
+  readonly target: UpdateSetupTarget;
+}
+export interface UpdateSetupSnapshot {
+  readonly complete: boolean;
+  readonly checkedOwnerCount: number;
+  readonly items: readonly UpdateSetupItem[];
+}
+export interface UpdateSetupOperations {
+  inspectUpdateSetup(options?: {
+    readonly updatedPluginIds?: readonly string[];
+    readonly computerAllowance?: number;
+    readonly delegationLifetimeSeconds?: number;
+    readonly focus?: { readonly sessionId: string; readonly turnId?: string };
+    readonly signal?: AbortSignal;
+  }): Promise<UpdateSetupSnapshot>;
+}

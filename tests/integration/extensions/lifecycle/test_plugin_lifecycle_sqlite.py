@@ -3,8 +3,10 @@ from __future__ import annotations
 import tempfile
 import unittest
 from contextlib import closing
+from dataclasses import replace
 from pathlib import Path
 
+from branespace.app.services.extensions.management.lifecycle.queries import plugin_list_entry
 from branespace.bootstrap.home.paths import ensure_home
 from branespace.data_layer.sqlite.database.manager import (
     connect_database,
@@ -15,11 +17,18 @@ from branespace.data_layer.sqlite.extensions.plugins.store import SQLitePluginLi
 from branespace.data_layer.sqlite.substrate.events.store import SQLiteEventStore
 from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
 from branespace.kernel.domain.extensions.plugins import (
+    PLUGIN_ACTIVATION_FAILED_EVENT_TYPE,
+    PLUGIN_ACTIVATION_SUCCEEDED_EVENT_TYPE,
+    PLUGIN_EVENT_SOURCE,
     PluginLifecycleState,
     PluginLifecycleValidationError,
     PluginManifest,
 )
 from branespace.kernel.services.capabilities.registry import ActiveCapabilityRegistry
+from branespace.kernel.services.extensions.plugins.activation import (
+    activation_statuses_from_events,
+    manifest_contract_digest,
+)
 from branespace.kernel.services.extensions.plugins.lifecycle import PluginLifecycleService
 from branespace.kernel.services.extensions.plugins.source_catalog import (
     SourcePluginDiscovery,
@@ -28,6 +37,79 @@ from branespace.kernel.services.extensions.plugins.source_catalog import (
 
 
 class PluginLifecycleSQLiteIntegrationTests(unittest.TestCase):
+    def test_installed_activation_history_rejects_inactive_or_unmatched_latest_outcomes(
+        self,
+    ) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            app_home = ensure_home(Path(tmpdir) / ".branespace")
+            initialize_database(app_home)
+            with closing(connect_database(database_path(app_home))) as connection:
+                events = SQLiteEventStore(connection)
+                service = PluginLifecycleService(
+                    lifecycle=SQLitePluginLifecycleStore(connection),
+                    events=events,
+                    transactions=SQLiteUnitOfWork(connection),
+                )
+                catalog = source_catalog_with(plugin_id="ai.branespace.fixture.provider")
+                source = catalog.records[0]
+                installed = service.install_from_source_catalog(
+                    plugin_id=source.manifest.id, source_catalog=catalog, actor_id=None
+                )
+                enabled = service.enable_plugin(plugin_id=installed.plugin_id, actor_id=None)
+                payload = {
+                    "plugin_id": installed.plugin_id,
+                    "name": installed.name,
+                    "version": installed.version,
+                    "manifest_path": installed.manifest_path,
+                    "manifest_digest": manifest_contract_digest(source.manifest),
+                }
+                events.append(
+                    event_type=PLUGIN_ACTIVATION_SUCCEEDED_EVENT_TYPE,
+                    actor_id=None,
+                    source=PLUGIN_EVENT_SOURCE,
+                    payload=payload,
+                )
+                statuses = activation_statuses_from_events(events.list_events())
+                success = statuses[installed.plugin_id]
+
+                def projected(record, outcomes):
+                    return plugin_list_entry(
+                        plugin_id=installed.plugin_id,
+                        source_record=source,
+                        lifecycle_record=record,
+                        lifecycle_unavailable=False,
+                        activation_statuses=outcomes,
+                        runtime_loaded_plugin_ids=frozenset((installed.plugin_id,)),
+                    ).installed_release_activated
+
+                self.assertTrue(projected(enabled, statuses))
+                for label, record, outcome in (
+                    ("uninstalled", None, success),
+                    ("installed", installed, success),
+                    ("disabled", replace(enabled, state=PluginLifecycleState.DISABLED), success),
+                    ("wrong plugin", enabled, replace(success, plugin_id="ai.branespace.other")),
+                    ("wrong version", enabled, replace(success, version="0.2.0")),
+                    ("wrong path", enabled, replace(success, manifest_path="/other/plugin.json")),
+                    ("missing", enabled, None),
+                ):
+                    with self.subTest(label=label):
+                        outcomes = {} if outcome is None else {installed.plugin_id: outcome}
+                        self.assertFalse(projected(record, outcomes))
+
+                events.append(
+                    event_type=PLUGIN_ACTIVATION_FAILED_EVENT_TYPE,
+                    actor_id=None,
+                    source=PLUGIN_EVENT_SOURCE,
+                    payload={
+                        **payload,
+                        "failure_code": "activation_manifest_invalid",
+                        "failure_detail": "fixture rejection",
+                    },
+                )
+                self.assertFalse(
+                    projected(enabled, activation_statuses_from_events(events.list_events()))
+                )
+
     def test_install_enable_disable_round_trip_appends_events(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             app_home = ensure_home(Path(tmpdir) / ".branespace")

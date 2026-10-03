@@ -24,6 +24,7 @@ from branespace.kernel.domain.models.model_inference_tools import (
     MODEL_INFER_CONTEXTUAL_TOOLS_CONTRACT_ID,
     MODEL_INFER_CONTEXTUAL_TOOLS_V2_CONTRACT_ID,
     MODEL_INFER_CONTEXTUAL_TOOLS_V3_CONTRACT_ID,
+    MODEL_INFER_CONTEXTUAL_TOOLS_V4_CONTRACT_ID,
     MODEL_INFER_TOOLS_CONTRACT_ID,
 )
 from branespace.kernel.domain.tools.agent.declarations.bindings import (
@@ -53,10 +54,14 @@ OPTIONAL_CONTEXT_FUNCTION_TOOLS_PROFILE = (
 INSTRUCTION_CONTEXT_FUNCTION_TOOLS_PROFILE = (
     "agent.run.sequential.conversation_contextual_function_tools_trusted_host.v3"
 )
+UNIFIED_FUNCTION_TOOLS_PROFILE = (
+    "agent.run.sequential.conversation_contextual_function_tools_trusted_host.v4"
+)
 MODEL_TOOLS_SCOPE_ID = "model.infer.tools.authority_scope.v1"
 CONTEXTUAL_MODEL_TOOLS_SCOPE_ID = "model.infer.contextual_tools.authority_scope.v1"
 OPTIONAL_CONTEXT_MODEL_TOOLS_SCOPE_ID = "model.infer.contextual_tools.authority_scope.v2"
 INSTRUCTION_CONTEXT_MODEL_TOOLS_SCOPE_ID = "model.infer.contextual_tools.authority_scope.v3"
+UNIFIED_MODEL_TOOLS_SCOPE_ID = "model.infer.contextual_tools.authority_scope.v4"
 TOOL_USE_SCOPE_ID = "agent.run.tool_use.authority_scope.v1"
 CONTEXT_EGRESS_SCOPE_ID = "agent.run.conversation_context_egress_authority_scope.v3"
 STABLE_CONTEXT_EGRESS_SCOPE_ID = "agent.run.conversation_context_egress_authority_scope.v4"
@@ -86,6 +91,10 @@ _PROFILE_MODEL = {
     INSTRUCTION_CONTEXT_FUNCTION_TOOLS_PROFILE: (
         INSTRUCTION_CONTEXT_MODEL_TOOLS_SCOPE_ID,
         MODEL_INFER_CONTEXTUAL_TOOLS_V3_CONTRACT_ID,
+    ),
+    UNIFIED_FUNCTION_TOOLS_PROFILE: (
+        UNIFIED_MODEL_TOOLS_SCOPE_ID,
+        MODEL_INFER_CONTEXTUAL_TOOLS_V4_CONTRACT_ID,
     ),
 }
 _AGENT_PROVIDER_FIELDS = frozenset(
@@ -170,6 +179,7 @@ def function_tool_profile_accepts_artifacts(execution_profile: str, has_artifact
     return execution_profile in {
         OPTIONAL_CONTEXT_FUNCTION_TOOLS_PROFILE,
         INSTRUCTION_CONTEXT_FUNCTION_TOOLS_PROFILE,
+        UNIFIED_FUNCTION_TOOLS_PROFILE,
     } or has_artifacts == (execution_profile == CONTEXTUAL_FUNCTION_TOOLS_PROFILE)
 
 

@@ -327,6 +327,7 @@ class PluginListEntryProjection:
     activated: bool
     runtime_loaded: bool
 
+    installed_release_activated: bool = False
     summary: str | None = None
     description: str | None = None
     runtime_reconciliation_required: bool | None = None

@@ -15,6 +15,9 @@ export interface PluginLifecycleProjection {
   readonly lifecycleState: string | null;
   readonly enabled: boolean | null;
   readonly activated: boolean;
+  /** Enabled installed release has a matching successful activation in history;
+   * this does not admit the currently discovered source or mounted runtime. */
+  readonly installedReleaseActivated?: boolean;
   readonly runtimeLoaded: boolean;
   readonly runtimeReconciliationRequired?: boolean | null;
   readonly preflightState: string | null;

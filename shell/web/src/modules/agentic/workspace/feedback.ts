@@ -23,6 +23,9 @@ export function renderNotice(
   if (resultSection !== null) {
     resultSection.hidden = false;
     resultSection.classList.add("agentic-result-card--notice");
+    // A notice replaces this surface's result, including facts from an earlier
+    // turn. Those identities do not describe the current notice or attempt.
+    resultSection.querySelector(":scope > .agentic-facts")?.replaceChildren();
   }
   const existing = target.firstElementChild;
   if (target.children.length === 1 && existing?.classList.contains(`agentic-notice--${state}`) &&

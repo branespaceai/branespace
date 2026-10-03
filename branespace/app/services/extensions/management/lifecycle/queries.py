@@ -251,6 +251,10 @@ def plugin_list_entry(
         lifecycle_state=None if lifecycle_record is None else lifecycle_record.state.value,
         enabled=enabled,
         activated=activated,
+        installed_release_activated=installed_release_activation_succeeded(
+            lifecycle_record=lifecycle_record,
+            activation_statuses=activation_statuses,
+        ),
         activation_failure_code=activation_failure_code,
         runtime_loaded=plugin_id in runtime_loaded_plugin_ids,
         source_only=(
@@ -259,6 +263,28 @@ def plugin_list_entry(
             and plugin_id not in runtime_loaded_plugin_ids
             and is_source_only_contract_manifest(source_record.manifest)
         ),
+    )
+
+
+def installed_release_activation_succeeded(
+    *,
+    lifecycle_record: PluginLifecycleRecord | None,
+    activation_statuses: Mapping[str, PluginActivationStatus],
+) -> bool:
+    """Project prior admission for update planning, never current runtime authority.
+
+    A newer source manifest cannot erase the installed release's phase history.
+    Compare exact saved identities without resolving paths against changed files.
+    """
+    if lifecycle_record is None or lifecycle_record.state is not PluginLifecycleState.ENABLED:
+        return False
+    status = activation_statuses.get(lifecycle_record.plugin_id)
+    return (
+        status is not None
+        and status.activated
+        and status.plugin_id == lifecycle_record.plugin_id
+        and status.version == lifecycle_record.version
+        and status.manifest_path == lifecycle_record.manifest_path
     )
 
 

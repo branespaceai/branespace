@@ -51,10 +51,18 @@ from branespace.app.services.agents.runs.sequential.execution.host.session_value
 from branespace.app.services.agents.runs.sequential.execution.lifecycle.lifecycle_types import (
     SequentialMoveRole,
 )
+from branespace.app.services.agents.tools.unified_execution.catalogue import (
+    bound_operation_definitions,
+)
+from branespace.app.services.agents.tools.unified_execution.custody import (
+    IPC_OPERATIONS,
+    RunOperationCustody,
+)
 from branespace.kernel.domain.agents.sequential.contracts.sequential_worker_contracts import (
     AgentRunSequentialMemoryRecallSizeShadow,
 )
 from branespace.kernel.domain.extensions.runtime import Move, MoveState
+from branespace.kernel.domain.tools.agent.authority.scopes import UNIFIED_FUNCTION_TOOLS_PROFILE
 from branespace.kernel.domain.tools.agent.values.json_values import bounded_json_value
 
 _OPERATIONS = frozenset(
@@ -102,6 +110,30 @@ class _DeferredFunctionToolModelFrame:
         raise TypeError("function_tool_model_frame_is_nonserializable")
 
 
+class _DeferredUnifiedComputerFrame:
+    """Identity-only bridge; computer bytes stay in their owner's custody."""
+
+    __slots__ = ("_host", "_ordinal")
+
+    def __init__(self, host, ordinal):
+        self._host, self._ordinal = host, ordinal
+
+    def materialize_for_callback_delivery(self):
+        return self._host._materialize_computer_frame(self, self._ordinal)
+
+    def __repr__(self):
+        return "<private undelivered unified computer frame>"
+
+    def __copy__(self):
+        raise TypeError("unified_computer_frame_is_identity_only")
+
+    def __deepcopy__(self, memo):
+        raise TypeError("unified_computer_frame_is_identity_only")
+
+    def __reduce_ex__(self, protocol):
+        raise TypeError("unified_computer_frame_is_nonserializable")
+
+
 class FunctionToolWorkerHostSession(_SequentialHostExecutionCoordination):
     """One host on the owning Run thread; local cancellation may revoke it."""
 
@@ -147,6 +179,30 @@ class FunctionToolWorkerHostSession(_SequentialHostExecutionCoordination):
         self._currentness, self._callbacks = currentness, callbacks
         self._native = native_roles
         self._skill_resources = skill_resources
+        self._unified = None
+        if identity.execution_profile == UNIFIED_FUNCTION_TOOLS_PROFILE:
+            native = native_roles
+            operations = bound_operation_definitions(
+                computer=native is not None and native._computer is not None,
+                image=native is not None and SequentialMoveRole.IMAGE_GENERATION in native._roles,
+                web=native is not None and SequentialMoveRole.WEB_SEARCH in native._roles,
+                acquisition=native is not None and native._artifact_acquisition is not None,
+                skills=skill_resources is not None and bool(skill_resources._skills),
+            )
+            bound = callbacks._model._bound
+            if bound.unified_custody is not None or callbacks._unified is not None:
+                raise SequentialAgentWorkerHostSessionUnavailable(_UNAVAILABLE)
+            self._unified = RunOperationCustody(
+                saved_bindings=bound.document.function_tool_bindings,
+                run_binding_digest=identity.binding_digest,
+                operations=operations,
+                image_model_id=(
+                    currentness._profile.image_generation.binding.payload["model_id"]
+                    if currentness._profile.image_generation is not None
+                    else None
+                ),
+            )
+            bound.unified_custody = callbacks._unified = self._unified
         self._run = currentness._run
         self._session_id = currentness._session_id
         self._worker_generation_id = currentness._worker_generation
@@ -160,6 +216,7 @@ class FunctionToolWorkerHostSession(_SequentialHostExecutionCoordination):
         self._memory_recalled = False
         self._operation_active = self._pending_frame = None
         self._delivery_active = self._deferred_model = None
+        self._deferred_computer = None
         self._semantic_operations = self._delivered_frames = 0
         self._frozen = self._cancellation_revoked = self._poisoned = self._outcome_unknown = False
         self._freeze_proof = None
@@ -394,6 +451,32 @@ class FunctionToolWorkerHostSession(_SequentialHostExecutionCoordination):
             ),
         )
 
+    def _materialize_computer_frame(self, custody, ordinal):
+        with self._lock:
+            pending = self._deferred_computer
+            if (
+                get_ident() != self._owner_thread_id
+                or self._frozen
+                or pending is None
+                or pending[0] is not custody
+                or self._delivery_active != ("computer_execution", ordinal)
+                or self._pending_frame is None
+                or self._pending_frame[:2] != self._delivery_active
+                or self._unified is None
+            ):
+                raise SequentialAgentWorkerHostSessionUnavailable(_UNAVAILABLE)
+            self._currentness._require_live_worker(allow_ready=False)
+            self._deferred_computer = None
+            _, deferred, payload, prefix = pending
+            result = deferred.materialize_for_callback_delivery()
+            self._unified.stage_result(
+                operation="computer_execution",
+                payload=payload,
+                result=result,
+                completed_prefix=prefix,
+            )
+            return result
+
     def acquire_computer_artifact(self, *, operation_ordinal, payload):
         if self._native is None:
             raise SequentialAgentWorkerHostSessionUnavailable(_UNAVAILABLE)
@@ -438,7 +521,19 @@ class FunctionToolWorkerHostSession(_SequentialHostExecutionCoordination):
             raise SequentialAgentWorkerHostSessionUnavailable(_UNAVAILABLE)
         try:
             self._currentness._require_live_worker(allow_ready=False)
-            value = _json_object(bounded_json_value(payload, maximum_bytes=524_288))
+            maximum_payload = (
+                524_288 + 4096
+                if self._unified is not None and operation in IPC_OPERATIONS
+                else 524_288
+            )
+            value = _json_object(bounded_json_value(payload, maximum_bytes=maximum_payload))
+            unified_operation = False
+            if self._unified is not None and operation in IPC_OPERATIONS:
+                unified_operation = self._callbacks._protocol.admit_operation_callback(
+                    operation, value
+                )
+                if unified_operation:
+                    self._unified.require_operation(operation, value)
             result = invoke(value)
             try:
                 with self._currentness._transactions.transaction():
@@ -449,6 +544,17 @@ class FunctionToolWorkerHostSession(_SequentialHostExecutionCoordination):
                 with self._lock:
                     self._outcome_unknown = True
                 raise
+            if unified_operation:
+                if operation == "computer_execution":
+                    # Materialization belongs to the current delivery window, after
+                    # the computer owner's final one-use custody checks.
+                    custody = _DeferredUnifiedComputerFrame(self, ordinal)
+                    self._deferred_computer = (custody, result, value, prefix)
+                    result = custody
+                else:
+                    self._unified.stage_result(
+                        operation=operation, payload=value, result=result, completed_prefix=prefix
+                    )
             with self._lock:
                 if self._frozen:
                     raise SequentialAgentWorkerHostSessionUnavailable(_UNAVAILABLE)
@@ -504,6 +610,13 @@ class FunctionToolWorkerHostSession(_SequentialHostExecutionCoordination):
                 self._delivery_active = None
                 self._pending_frame = None
                 if sent:
+                    if (
+                        self._unified is not None
+                        and operation in IPC_OPERATIONS
+                        and self._callbacks._protocol.pending_operation is not None
+                    ):
+                        self._unified.acknowledge()
+                        self._callbacks._protocol.settle_operation_callback()
                     self._delivered_frames += 1
                 else:
                     self._outcome_unknown |= self._callbacks.failure_kind in {
@@ -615,11 +728,14 @@ class FunctionToolWorkerHostSession(_SequentialHostExecutionCoordination):
             return self._outcome_unknown
 
     def _clear_content(self):
+        if self._unified is not None:
+            self._unified.close()
         self._memory_text, self._memory_move = (), None
         self._base_text = self._original_input = None
         self._transient_text.clear()
         self._skill_resources = None
         self._deferred_model = None
+        self._deferred_computer = None
 
     def __repr__(self):
         return "<private function-tool worker host session>"

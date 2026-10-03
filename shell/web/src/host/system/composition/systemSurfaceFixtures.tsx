@@ -459,7 +459,17 @@ function jsonResponse(value: unknown): Response {
 }
 
 function clickButton(root: ParentNode, label: string): void {
-  buttonByLabel(root, label).click();
+  const item = [...root.querySelectorAll<HTMLElement>('[role="menuitem"]')]
+    .find((candidate) => candidate.textContent?.trim() === label);
+  if (item) {
+    item.focus();
+    item.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+    return;
+  }
+  const button = buttonByLabel(root, label);
+  if (["menu", "true"].includes(button.getAttribute("aria-haspopup") ?? "")) {
+    button.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true }));
+  } else button.click();
 }
 
 function profileCategoryTabs(root: ParentNode): HTMLElement {

@@ -50,6 +50,13 @@ interface SystemPluginsPanelProps {
   error: string | undefined;
   loading: boolean;
   busyPluginId: string | undefined;
+  updateBatchRunning?: boolean;
+  localUpdateCount?: number;
+  onUpdateAll?: () => void;
+  pendingUpdateSetup?: boolean;
+  onResumeUpdateSetup?: () => void;
+  onCheckAllSetup?: () => void;
+  onReviewPluginUpdateSetup?: (pluginId: string) => void;
   lifecycleError: string | undefined;
   lifecycleStatus: string | undefined;
   runtimeVerificationRetryAvailable: boolean;
@@ -471,6 +478,19 @@ export function SystemPluginsPanel(props: SystemPluginsPanelProps) {
               </Button>
             )}
           </UiTooltip>
+          <Show when={props.onUpdateAll && (props.localUpdateCount ?? 0) > 0}>
+            <Button variant="primary" type="button" disabled={!props.authorityAvailable || props.loading
+              || props.error !== undefined || props.busyPluginId !== undefined || props.updateBatchRunning}
+              onClick={props.onUpdateAll}>Update all ({props.localUpdateCount})</Button>
+          </Show>
+          <Show when={props.pendingUpdateSetup && props.onResumeUpdateSetup}>
+            <Button variant="quiet" type="button" disabled={!props.authorityAvailable || props.updateBatchRunning
+              || props.busyPluginId !== undefined} onClick={props.onResumeUpdateSetup}>Resume update setup</Button>
+          </Show>
+          <Show when={props.onCheckAllSetup}>
+            <Button variant="quiet" type="button" disabled={!props.authorityAvailable || props.updateBatchRunning
+              || props.busyPluginId !== undefined} onClick={props.onCheckAllSetup}>Check all setup</Button>
+          </Show>
           <UiTooltip label="Installed shows plugins with a Branespace lifecycle record. Available shows plugins not currently installed from Branespace's configured source inventory. Source presence is distinct from installation, activation, and process-local runtime load. Activation stages the exact release. Supervised installed and development launches reconnect automatically after a changed enable, disable, activation, or replacement command. An unsupervised development server may require a restart.">
             {(descriptionId) => (
               <Button variant="quiet"
@@ -533,14 +553,19 @@ export function SystemPluginsPanel(props: SystemPluginsPanelProps) {
                   }</Show>
                 </>}
                 onOpen={(origin) => openPluginDetails(plugin, origin)}
-                actions={pluginLifecycleActions(plugin).map((operation) => ({
+                actions={[...pluginLifecycleActions(plugin).map((operation) => ({
                   label: props.busyPluginId === plugin.pluginId ? "Working…"
                     : operation === "activate" && props.activationConfirmation === plugin.pluginId
                       ? (plugin.activated ? "Confirm reload" : "Confirm activation") : lifecycleOperationLabel(operation, plugin),
-                  disabled: !props.authorityAvailable || props.loading || props.error !== undefined || props.busyPluginId !== undefined
+                  disabled: !props.authorityAvailable || props.loading || props.error !== undefined || props.busyPluginId !== undefined || props.updateBatchRunning
                     || !pluginLifecycleOperationAvailable(plugin, operation),
                   onSelect: () => props.onAction(plugin, operation),
-                }))}
+                })), ...(plugin.installed === true && plugin.activated === true && props.onReviewPluginUpdateSetup ? [{
+                  label: "Review update setup",
+                  disabled: !props.authorityAvailable || props.loading || props.error !== undefined
+                    || props.busyPluginId !== undefined || props.updateBatchRunning === true,
+                  onSelect: () => props.onReviewPluginUpdateSetup?.(plugin.pluginId),
+                }] : [])]}
                 actionNote={plugin.preflightState !== "eligible" && pluginLifecycleActions(plugin).includes("activate")
                   ? "Activation needs attention. Open details for the reason and next steps." : undefined}>
                 <Show when={plugin.summary}><p class="plugin-card__lifecycle">{pluginLifecycleSummary(plugin, props.inventory)}</p></Show>
@@ -583,7 +608,7 @@ export function SystemPluginsPanel(props: SystemPluginsPanelProps) {
             catalogDetail={catalogDetail()}
             catalogLoading={catalogDetailLoading()}
             catalogError={catalogDetailError()}
-            authorityAvailable={props.authorityAvailable}
+            authorityAvailable={props.authorityAvailable && !props.updateBatchRunning}
             loading={props.loading}
             inventoryError={props.error}
             busyPluginId={props.busyPluginId}

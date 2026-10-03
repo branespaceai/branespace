@@ -6,6 +6,11 @@ Date: 2026-07-06
 
 Accepted
 
+Amended by ADR-171 on 2026-10-01 for plugin-owned pre-execution selection from
+an exact saved Profile candidate set. The plugin proposes an alias; host
+admission still produces the operation plan. No ambient downstream routing,
+registry discovery, inferred permission or active-Run substitution is added.
+
 Clarified on 2026-07-14 for direct surface initiation and plugin-contributed
 operation UI.
 

@@ -79,6 +79,7 @@ from branespace.kernel.domain.substrate.objects import (
 from branespace.kernel.domain.tools.agent.authority.scopes import (
     INSTRUCTION_CONTEXT_FUNCTION_TOOLS_PROFILE,
     OPTIONAL_CONTEXT_FUNCTION_TOOLS_PROFILE,
+    UNIFIED_FUNCTION_TOOLS_PROFILE,
 )
 from branespace.kernel.ports.substrate.transactions import TransactionError
 
@@ -409,6 +410,7 @@ def _read_acquired_artifacts(app_home, record):
         not in {
             OPTIONAL_CONTEXT_FUNCTION_TOOLS_PROFILE,
             INSTRUCTION_CONTEXT_FUNCTION_TOOLS_PROFILE,
+            UNIFIED_FUNCTION_TOOLS_PROFILE,
         }
         or record.job_id is None
         or record.run_id is None

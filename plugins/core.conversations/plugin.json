@@ -1,7 +1,7 @@
 {
   "id": "ai.branespace.core.conversations",
   "name": "Core Conversations",
-  "version": "0.2.5",
+  "version": "0.2.6",
   "type": "feature",
   "entrypoints": {},
   "capabilities": {
@@ -530,6 +530,7 @@
     ]
   },
   "brane_types": [
+    "core.conversation.routing_attempt.v1",
     "core.conversation",
     "core.message",
     "core.conversation.turn",
@@ -540,6 +541,8 @@
     "channel.review"
   ],
   "relation_types": [
+    "core.conversation.routing_attempt.conversation",
+    "core.conversation.routing_attempt.turn",
     "core.conversation.has_message",
     "core.message.has_content_object",
     "core.message.used_as_model_invocation_input",
@@ -563,6 +566,7 @@
     "core.conversation.turn.acquired_artifact_version"
   ],
   "event_types": [
+    "kernel.profile_routing.attempt.updated",
     "kernel.conversation.session.renamed",
     "kernel.conversation.session.archived",
     "kernel.conversation.session.restored",
@@ -582,6 +586,7 @@
     "kernel.conversation.turn.artifact_disclosure_admitted"
   ],
   "projections": [
+    "conversation_routing_attempts",
     "conversation_agent_turns",
     "conversation_agent_sessions",
     "conversation_agent_turn_attachments",

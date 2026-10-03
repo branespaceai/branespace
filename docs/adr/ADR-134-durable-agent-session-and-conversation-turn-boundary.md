@@ -6,6 +6,12 @@ Date: 2026-08-22
 
 Accepted
 
+Amended by ADR-171 on 2026-10-01 for one idempotent routing decision before
+ordinary turn acceptance. A routing reservation shares the conversation busy
+fence; the selected routing Profile and actual executable Profile remain
+distinct. Durable handoff reuses an exact decision/receipt, never reroutes or
+replays uncertain dispatch. Existing turn and Agent lifecycles are unchanged.
+
 Amended by ADR-170 on 2026-09-25 for a locally paired remote channel route and
 host-owned, route-bound single-use approval presenter. Existing grants remain
 conjunctive; remote access and outbound disclosure require separate local

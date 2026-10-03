@@ -118,3 +118,33 @@ test("invalid queries never dispatch and an unavailable read is never retried", 
   );
   expect(f.get).toHaveBeenCalledTimes(1);
 });
+
+test("native activity is bounded metadata and unknown outcomes cannot become success", async () => {
+  const f = fixture();
+  const native = { kind: "web_search", succeeded: 1, unsuccessful: 0, unresolved: 0 };
+  f.get.mockResolvedValueOnce({ ...receiptPageResponse(), native_tool_activity: [native] });
+  expect((await f.operations.getTurnReceipts(query)).nativeToolActivity).toEqual([native]);
+  const base = { ...receiptPageResponse(), state: "outcome_unknown", run_classification: "outcome_unknown",
+    completed_with_tool_limitations: false };
+  const pending = { ...native, succeeded: 0, unresolved: 1 };
+  f.get.mockResolvedValueOnce({ ...base, native_tool_activity: [pending] });
+  expect((await f.operations.getTurnReceipts(query)).nativeToolActivity).toEqual([pending]);
+  for (const invalid of [
+    { ...base, native_tool_activity: [{ ...native, kind: "model_inference" }] },
+    { ...base, native_tool_activity: [{ ...native, arguments: "private" }] },
+    { ...base, native_tool_activity: [native, native] },
+    { ...base, native_tool_activity: Array(5).fill(native) },
+    { ...base, native_tool_activity: [{ ...native, succeeded: -1 }] },
+    { ...base, native_tool_activity: [{ ...native, succeeded: 0 }] },
+    { ...base, native_tool_activity: [{ ...native, succeeded: 1.5 }] },
+    { ...base, native_tool_activity: [{ ...native, succeeded: Number.MAX_SAFE_INTEGER }] },
+    { ...base, native_tool_activity: [{ ...pending, unresolved: 2 }] },
+    { ...base, native_tool_activity: [pending, { ...pending, kind: "image_generation" }] },
+    { ...receiptPageResponse(), native_tool_activity: [pending] },
+    { ...receiptPageResponse(), native_tool_activity: [{ ...native, unsuccessful: 1 }] },
+  ]) {
+    f.get.mockResolvedValueOnce(invalid);
+    await expect(f.operations.getTurnReceipts(query)).rejects.toThrow();
+  }
+  expect(f.mutation).not.toHaveBeenCalled();
+});

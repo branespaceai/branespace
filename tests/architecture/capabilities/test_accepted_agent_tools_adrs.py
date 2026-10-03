@@ -802,7 +802,7 @@ class AcceptedAgentToolsAdrTests(unittest.TestCase):
                     self.assertNotIn(placeholder, mechanical)
 
     def test_new_packages_match_their_frozen_component_and_package_digests(self) -> None:
-        counts = {159: 10, 160: 4}
+        counts = {159: 12, 160: 4}
         identities = set()
         for number, count in counts.items():
             rows = json_section(number, "Frozen public package inventory")
@@ -902,7 +902,12 @@ class AcceptedAgentToolsAdrTests(unittest.TestCase):
                 continue
             schema = package["request_schema"]["schema"]
             self.assertFalse(schema["additionalProperties"])
-            for field, count in (("tool_definitions", 32), ("tool_exchange", 64)):
+            limits = (
+                (37, 1024)
+                if package["contract_id"] == "model.infer.contextual_tools.v4"
+                else (32, 64)
+            )
+            for field, count in zip(("tool_definitions", "tool_exchange"), limits, strict=True):
                 self.assertIn(field, schema["required"])
                 array = schema["properties"][field]
                 self.assertEqual(array["maxItems"], count)

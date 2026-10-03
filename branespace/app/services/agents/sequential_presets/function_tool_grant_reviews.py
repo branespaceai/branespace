@@ -94,6 +94,10 @@ class FunctionToolGrantReviews:
     def inspect(self, **values) -> FunctionToolGrantReview:
         return self._call("inspect", values)
 
+    def inspect_status(self, **values) -> FunctionToolGrantReview:
+        """Read current requirements without retaining an actionable review."""
+        return self._call("inspect_status", values)
+
     def authorize_all(self, **values):
         return self._call("authorize_all", values)
 
@@ -173,9 +177,11 @@ class FunctionToolGrantReviews:
         authority_scope = values.pop("authority_scope")
         origin = values.pop("shell_origin")
         presenter = values.pop("presenter_session_id")
-        self._require_presenter(authority_scope, origin, presenter, mutation=action != "inspect")
-        if action == "inspect":
-            return self._inspect(presenter=presenter, **values)
+        self._require_presenter(
+            authority_scope, origin, presenter, mutation=action not in {"inspect", "inspect_status"}
+        )
+        if action in {"inspect", "inspect_status"}:
+            return self._inspect(presenter=presenter, retain_review=action == "inspect", **values)
         preset_id = values.pop("preset_id")
         if action == "authorize_all":
             review = self._reviews.get(values.get("grant_requirements_snapshot_id"))
@@ -233,8 +239,9 @@ class FunctionToolGrantReviews:
         expected_revision,
         computer_allowance,
         delegation_lifetime_seconds,
+        retain_review=True,
     ):
-        if len(self._reviews) >= _MAX_REVIEWS:
+        if retain_review and len(self._reviews) >= _MAX_REVIEWS:
             raise FunctionToolAuthorityUnavailable("function_tool_grant_review_capacity")
         with self._prepared_authority(
             presenter=presenter,
@@ -252,11 +259,16 @@ class FunctionToolGrantReviews:
                 computer_allowance,
                 delegation_lifetime_seconds,
             )
-            metadata = authority._detach_review(inspection.grant_requirements_snapshot_id)
+            metadata = (
+                authority._detach_review(inspection.grant_requirements_snapshot_id)
+                if retain_review
+                else None
+            )
         # Publish only after all operation-local preparation has been released.
-        self._reviews[inspection.grant_requirements_snapshot_id] = _Review(
-            metadata, result, presenter, metadata.snapshot.deadline
-        )
+        if metadata is not None:
+            self._reviews[inspection.grant_requirements_snapshot_id] = _Review(
+                metadata, result, presenter, metadata.snapshot.deadline
+            )
         return result
 
     @contextmanager

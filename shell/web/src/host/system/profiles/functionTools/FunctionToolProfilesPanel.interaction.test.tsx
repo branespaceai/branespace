@@ -287,7 +287,7 @@ describe("function-tool profiles in Settings", () => {
     await vi.waitFor(() => expect(current.profiles.listFunctionToolOptions).toHaveBeenCalledOnce());
     await vi.waitFor(() => expect(button(current.host, "Next").disabled).toBe(false));
     button(current.host, "Next").click();
-    button(current.host, "Finish").click();
+    button(current.host, "Save and review permissions").click();
     await vi.waitFor(() => expect(current.host.textContent).toContain("Inspect saved profiles"));
     button(current.host, "Inspect saved profiles").click();
     await vi.waitFor(() => expect(current.host.querySelector(".function-tool-editor")).toBeNull());
@@ -316,14 +316,14 @@ describe("function-tool profiles in Settings", () => {
     button(current.host, "Fetch image and Web tools").click();
     await vi.waitFor(() => expect(button(current.host, "Fetch image and Web tools").disabled).toBe(false));
     button(current.host, "Next").click();
-    button(current.host, "Finish").click();
+    button(current.host, "Save and review permissions").click();
     await vi.waitFor(() => expect(current.profiles.replaceFunctionToolProfile).toHaveBeenCalledOnce());
     expect(current.old.listNativeToolOptions).toHaveBeenCalledOnce();
     expect(current.old.checkNativeToolCompatibility).not.toHaveBeenCalled();
     expect(current.grants.authorizeFunctionToolGrants).not.toHaveBeenCalled();
   });
 
-  test("a navigation recovery save refreshes the same profile and notifies the composer once", async () => {
+  test("a navigation recovery save refreshes the profile and a later return refreshes composer readiness", async () => {
     const profile = fixtureProfile({ functionToolBindings: [{ ...TOOL_OPTIONS[0]!, ordinal: 1 }] });
     const current = fixture([profile], [], undefined, { id: 32, target: {
       presetId: profile.presetId, expectedRevision: profile.revision, mode: "tools", computerAllowance: 16, delegationLifetimeSeconds: 1800,
@@ -332,11 +332,15 @@ describe("function-tool profiles in Settings", () => {
     await vi.waitFor(() => expect(current.profiles.listFunctionToolOptions).toHaveBeenCalledOnce());
     await vi.waitFor(() => expect(button(current.host, "Next").disabled).toBe(false));
     button(current.host, "Next").click();
-    button(current.host, "Finish").click();
+    button(current.host, "Save and review permissions").click();
     await vi.waitFor(() => expect(current.changed).toHaveBeenCalledOnce());
-    expect(current.closeDetails).toHaveBeenCalledOnce();
+    expect(current.closeDetails).not.toHaveBeenCalled();
     expect(current.profiles.replaceFunctionToolProfile).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ presetId: profile.presetId, expectedRevision: profile.revision }));
     expect(current.host.querySelectorAll(`[data-profile-id="${profile.presetId}"]`)).toHaveLength(1);
+    await vi.waitFor(() => expect(button(current.host, "Back to conversation").disabled).toBe(false));
+    button(current.host, "Back to conversation").click();
+    expect(current.closeDetails).toHaveBeenCalledOnce();
+    expect(current.changed).toHaveBeenCalledTimes(2);
     expect(current.profiles.createFunctionToolProfile).not.toHaveBeenCalled();
     expect(current.grants.authorizeFunctionToolGrants).not.toHaveBeenCalled();
   });
@@ -631,7 +635,7 @@ describe("function-tool profiles in Settings", () => {
     await vi.waitFor(() => expect(button(document.body, "Create profile").disabled).toBe(false));
     button(document.body, "Create profile").click();
     expect([...host.querySelectorAll(".profile-type-cards strong")].map((item) => item.textContent))
-      .toEqual(["Basic Inference", "Agent"]);
+      .toEqual(["Basic Inference", "Agent", "Router"]);
     document.body.querySelector<HTMLInputElement>('input[value="sequential"]')!.click();
     change(host, "Profile name", DRAFT.displayName);
     change(host, "Agent provider", DRAFT.agentProviderId);

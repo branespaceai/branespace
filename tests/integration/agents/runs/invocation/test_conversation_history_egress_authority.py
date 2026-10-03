@@ -1,12 +1,13 @@
 from __future__ import annotations
 
+import json
 import tempfile
 import unittest
 import uuid
 from collections.abc import Callable
 from contextlib import closing
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 from branespace.app.services.agents.runs.core import (
     grant_agent_run_model_authority,
@@ -32,12 +33,22 @@ from branespace.data_layer.sqlite.governance.permissions.scoped_store import (
 )
 from branespace.data_layer.sqlite.substrate.events.store import SQLiteEventStore
 from branespace.kernel.domain.agents.runs.agent_run_primitives import (
+    AGENT_RUN_SINGLE_MOVE_CONVERSATION_HISTORY_CONTEXTUAL_EXECUTION_PROFILE,
     AGENT_RUN_SINGLE_MOVE_CONVERSATION_HISTORY_MODEL_ONLY_EXECUTION_PROFILE,
 )
 from branespace.kernel.domain.agents.sessions.conversation_history_authority import (
     CONVERSATION_HISTORY_EGRESS_AUTHORITY_SCOPE_SCHEMA_ID,
 )
 from branespace.kernel.domain.governance.commands import LOCAL_HTTP_COMMAND_ORIGIN
+from branespace.kernel.domain.models.model_inference import (
+    MODEL_INFER_CONTRACT_DIGEST,
+    MODEL_INFER_CONTRACT_ID,
+    MODEL_INFER_CONTRACT_STEWARD_PLUGIN_ID,
+)
+from branespace.kernel.domain.models.model_inference_contextual import (
+    MODEL_INFER_CONTEXTUAL_CONTRACT_DIGEST,
+    MODEL_INFER_CONTEXTUAL_CONTRACT_ID,
+)
 from branespace.kernel.domain.models.model_invocations import (
     MODEL_INVOCATION_STARTED_EVENT_TYPE,
 )
@@ -75,15 +86,16 @@ class ConversationHistoryEgressAuthorityIntegrationTests(unittest.TestCase):
                 plugin_source_roots=(source_root,),
             )
 
+            history_source = Mock(wraps=_history_source(app_home))
             result = _invoke_history_run(
                 app_home,
                 source_root,
-                conversation_history_source=_history_source(app_home),
+                conversation_history_source=history_source,
                 runtime=runtime,
             )
 
-            self.assertEqual(result.invocation_state, "failed", result)
-            self.assertIsNone(result.child_model_invocation_id)
+            _assert_history_admission_denied(self, result)
+            history_source.assert_not_called()
             _assert_model_provider_uncalled(self, app_home, call_log)
 
     def test_old_completed_only_grant_cannot_disclose_terminal_requests(self):
@@ -111,16 +123,54 @@ class ConversationHistoryEgressAuthorityIntegrationTests(unittest.TestCase):
                 AGENT_SESSION_HISTORY_LIMIT_CONTRACT_DIGEST=LEGACY_SELECTION_DIGEST,
             ):
                 self.assertTrue(_grant_history_pair(home, runtime).conjunction_active)
+            history_source = Mock(wraps=_history_source(home))
             blocked = _invoke_history_run(
-                home, sources, runtime=runtime, conversation_history_source=_history_source(home)
+                home, sources, runtime=runtime, conversation_history_source=history_source
             )
-            self.assertEqual(blocked.invocation_state, "failed")
+            _assert_history_admission_denied(self, blocked)
+            history_source.assert_not_called()
             _assert_model_provider_uncalled(self, home, call_log)
             self.assertTrue(_grant_history_pair(home, runtime).conjunction_active)
             recovered = _invoke_history_run(
                 home, sources, runtime=runtime, conversation_history_source=_history_source(home)
             )
             self.assertEqual(recovered.invocation_state, "succeeded")
+            self.assertEqual(call_log.read_text(), "called\n")
+
+    def test_contextual_history_grant_does_not_authorize_model_only_history(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            sources, call_log = root / "plugins", root / "calls.log"
+            _write_history_fixture_plugins(sources, call_log=call_log)
+            home = initialized_home(root)
+            _activate_history_fixture(home, sources)
+            runtime = load_plugin_runtime_providers(home=home, plugin_source_roots=(sources,))
+            granted = _grant_history_pair(
+                home,
+                runtime,
+                execution_profile=(
+                    AGENT_RUN_SINGLE_MOVE_CONVERSATION_HISTORY_CONTEXTUAL_EXECUTION_PROFILE
+                ),
+            )
+            self.assertTrue(granted.conjunction_active)
+            self.assertEqual(
+                tuple(item.state for item in granted.required_grants), ("active", "active")
+            )
+
+            history_source = Mock(wraps=_history_source(home))
+            blocked = _invoke_history_run(
+                home, sources, runtime=runtime, conversation_history_source=history_source
+            )
+            _assert_history_admission_denied(self, blocked)
+            history_source.assert_not_called()
+            _assert_model_provider_uncalled(self, home, call_log)
+
+            self.assertTrue(_grant_history_pair(home, runtime).conjunction_active)
+            recovered = _invoke_history_run(
+                home, sources, runtime=runtime, conversation_history_source=_history_source(home)
+            )
+            self.assertEqual(recovered.invocation_state, "succeeded", recovered)
+            self.assertEqual(recovered.model_input_message_ids, (HISTORY_MESSAGE_ID,))
             self.assertEqual(call_log.read_text(), "called\n")
 
     def test_atomic_leaf_and_history_grant_pair_permits_history_run(self) -> None:
@@ -155,6 +205,57 @@ class ConversationHistoryEgressAuthorityIntegrationTests(unittest.TestCase):
             self.assertEqual(result.invocation_state, "succeeded", result)
             self.assertEqual(result.model_input_message_ids, (HISTORY_MESSAGE_ID,))
             self.assertEqual(call_log.read_text(encoding="utf-8"), "called\n")
+
+    def test_history_authority_reader_failure_is_unavailable_before_run(self) -> None:
+        from branespace.app.services.agents.runs.core import model_authority
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            sources, call_log = root / "plugins", root / "calls.log"
+            _write_history_fixture_plugins(sources, call_log=call_log)
+            home = initialized_home(root)
+            _activate_history_fixture(home, sources)
+            runtime = load_plugin_runtime_providers(home=home, plugin_source_roots=(sources,))
+            _grant_history_pair(home, runtime)
+            history_source = Mock(wraps=_history_source(home))
+
+            with patch.object(
+                model_authority,
+                "require_prepared_agent_run_conversation_history_authority",
+                side_effect=model_authority.AgentRunModelAuthorityUnavailable("fixture failure"),
+            ):
+                result = _invoke_history_run(
+                    home, sources, runtime=runtime, conversation_history_source=history_source
+                )
+
+            self.assertEqual(result.invocation_state, "unavailable", result)
+            self.assertEqual(
+                result.invocation_reason, model_authority.AUTHORITY_SERVICE_UNAVAILABLE_REASON
+            )
+            _assert_run_not_started(self, result)
+            history_source.assert_not_called()
+            _assert_model_provider_uncalled(self, home, call_log)
+
+    def test_history_source_failure_after_admission_is_bound_model_unavailable(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            sources, call_log = root / "plugins", root / "calls.log"
+            _write_history_fixture_plugins(sources, call_log=call_log)
+            home = initialized_home(root)
+            _activate_history_fixture(home, sources)
+            runtime = load_plugin_runtime_providers(home=home, plugin_source_roots=(sources,))
+            _grant_history_pair(home, runtime)
+            history_source = Mock(side_effect=RuntimeError("fixture source failure"))
+
+            result = _invoke_history_run(
+                home, sources, runtime=runtime, conversation_history_source=history_source
+            )
+
+            self.assertEqual(result.invocation_state, "failed", result)
+            self.assertEqual(result.invocation_reason, "bound_model_unavailable")
+            self.assertIsNotNone(result.run_id)
+            history_source.assert_called_once()
+            _assert_model_provider_uncalled(self, home, call_log)
 
     def test_revoke_or_scope_drift_after_materialization_denies_before_callback(
         self,
@@ -226,6 +327,13 @@ class ConversationHistoryEgressAuthorityIntegrationTests(unittest.TestCase):
                 )
 
                 self.assertEqual(result.invocation_state, "failed", result)
+                self.assertEqual(
+                    result.invocation_reason,
+                    "bound_model_authority_denied"
+                    if mutation == "revoke"
+                    else "bound_model_unavailable",
+                )
+                self.assertIsNotNone(result.run_id)
                 _assert_model_provider_uncalled(self, app_home, call_log)
 
     def test_strict_child_fence_denies_revocation_after_outer_check_before_handler(
@@ -277,6 +385,8 @@ class ConversationHistoryEgressAuthorityIntegrationTests(unittest.TestCase):
 
             self.assertTrue(fence_entered)
             self.assertEqual(result.invocation_state, "failed", result)
+            self.assertEqual(result.invocation_reason, "bound_model_authority_denied")
+            self.assertIsNotNone(result.run_id)
             self.assertFalse(call_log.exists())
             with closing(connect_database(database_path(app_home))) as connection:
                 events = SQLiteEventStore(connection).list_events()
@@ -342,7 +452,7 @@ def _history_source(
     return read
 
 
-def _grant_history_pair(app_home: Path, runtime):
+def _grant_history_pair(app_home: Path, runtime, *, execution_profile: str = HISTORY_PROFILE):
     return grant_agent_run_model_authority(
         home=app_home,
         runtime_snapshot=runtime,
@@ -353,8 +463,21 @@ def _grant_history_pair(app_home: Path, runtime):
         model_provider_id=MODEL_PROVIDER_ID,
         expected_model_provider_plugin_id=MODEL_PLUGIN_ID,
         model_id=MODEL_ID,
-        execution_profile=HISTORY_PROFILE,
+        execution_profile=execution_profile,
     )
+
+
+def _assert_history_admission_denied(case: unittest.TestCase, result) -> None:
+    case.assertEqual(result.invocation_state, "admission_denied", result)
+    case.assertEqual(result.invocation_reason, "exact agent run authority is required.")
+    _assert_run_not_started(case, result)
+
+
+def _assert_run_not_started(case: unittest.TestCase, result) -> None:
+    case.assertIsNone(result.job_id)
+    case.assertIsNone(result.run_id)
+    case.assertIsNone(result.move_id)
+    case.assertIsNone(result.child_model_invocation_id)
 
 
 def _assert_model_provider_uncalled(
@@ -377,6 +500,11 @@ def _activate_history_fixture(app_home: Path, source_root: Path) -> None:
 
 def _write_history_fixture_plugins(source_root: Path, *, call_log: Path) -> None:
     source_root.mkdir(parents=True, exist_ok=True)
+    contracts_dir = source_root / "core.models"
+    contracts_dir.mkdir()
+    (contracts_dir / "plugin.json").write_bytes(
+        (Path(__file__).resolve().parents[5] / "plugins/core.models/plugin.json").read_bytes()
+    )
     _write_history_model_plugin(source_root, call_log=call_log)
     _write_history_agent_plugin(source_root)
 
@@ -388,9 +516,32 @@ def _write_history_model_plugin(source_root: Path, *, call_log: Path) -> None:
         plugin_dir,
         plugin_id=MODEL_PLUGIN_ID,
         entrypoint=f"{module_name}:register",
-        provides=[{"name": "model.infer", "risk_class": "high"}],
+        provides=[
+            {
+                "name": "model.infer",
+                "risk_class": "high",
+                "contract_references": [
+                    {
+                        "steward_plugin_id": MODEL_INFER_CONTRACT_STEWARD_PLUGIN_ID,
+                        "contract_id": contract_id,
+                        "contract_digest": contract_digest,
+                    }
+                    for contract_id, contract_digest in (
+                        (MODEL_INFER_CONTRACT_ID, MODEL_INFER_CONTRACT_DIGEST),
+                        (
+                            MODEL_INFER_CONTEXTUAL_CONTRACT_ID,
+                            MODEL_INFER_CONTEXTUAL_CONTRACT_DIGEST,
+                        ),
+                    )
+                ],
+            }
+        ],
         requires=[],
     )
+    manifest_path = plugin_dir / "plugin.json"
+    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    manifest["runtime_artifacts"] = [f"{module_name}.py"]
+    manifest_path.write_text(json.dumps(manifest) + "\n", encoding="utf-8")
     (plugin_dir / f"{module_name}.py").write_text(
         "\n".join(
             (
@@ -412,6 +563,16 @@ def _write_history_model_plugin(source_root: Path, *, call_log: Path) -> None:
                 "        risk_class='high',",
                 "        handler=handle,",
                 "    )",
+                "    for contract_id, contract_digest in (",
+                f"        ({MODEL_INFER_CONTRACT_ID!r}, {MODEL_INFER_CONTRACT_DIGEST!r}),",
+                f"        ({MODEL_INFER_CONTEXTUAL_CONTRACT_ID!r}, {MODEL_INFER_CONTEXTUAL_CONTRACT_DIGEST!r}),",
+                "    ):",
+                "        registration.declare_provider_contract(",
+                f"            provider_id={MODEL_PROVIDER_ID!r},",
+                f"            steward_plugin_id={MODEL_INFER_CONTRACT_STEWARD_PLUGIN_ID!r},",
+                "            contract_id=contract_id,",
+                "            contract_digest=contract_digest,",
+                "        )",
                 "    registration.declare_model_inference_authority(",
                 f"        provider_id={MODEL_PROVIDER_ID!r},",
                 "        provider_class='deterministic_test',",
@@ -474,6 +635,11 @@ def _write_history_agent_plugin(source_root: Path) -> None:
                 "    registration.declare_agent_run_model_requirement(",
                 f"        provider_id={AGENT_PROVIDER_ID!r},",
                 f"        execution_profile={HISTORY_PROFILE!r},",
+                "    )",
+                "    registration.declare_agent_run_model_requirement(",
+                f"        provider_id={AGENT_PROVIDER_ID!r},",
+                "        execution_profile="
+                f"{AGENT_RUN_SINGLE_MOVE_CONVERSATION_HISTORY_CONTEXTUAL_EXECUTION_PROFILE!r},",
                 "    )",
                 "",
             )

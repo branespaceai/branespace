@@ -17,6 +17,16 @@ import {
 import type { TrustedShellSession } from "./trustedShellSession";
 
 describe("stable Shell authority controller", () => {
+  test("publishes non-secret preference scope across same-active-state replacement outside commands", () => {
+    const first = fakeSession("first"), second = fakeSession("second");
+    const controller = createStableShellAuthorityController({ ...first.session, preferenceScope: "home-one" });
+    const observed = vi.fn(); controller.subscribe(observed);
+    expect(controller.snapshot()).toMatchObject({ state: "active", preferenceScope: "home-one" });
+    expect(controller.commands).not.toHaveProperty("preferenceScope");
+    controller.installSession({ ...second.session, preferenceScope: "home-two" });
+    expect(observed).toHaveBeenLastCalledWith({ generation: 2, state: "active", preferenceScope: "home-two" });
+    controller.dispose();
+  });
   test("keeps command and view-operation identities stable across generations", async () => {
     const first = fakeSession("first");
     const controller = createStableShellAuthorityController(first.session);

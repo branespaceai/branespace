@@ -127,6 +127,11 @@
   line-height: 1.45;
 }
 
+.spatial-related-status-anchor {
+  position: absolute; top: .5rem; left: .5rem; z-index: 12; pointer-events: auto;
+}
+.spatial-reader-semantic-filter > .related-read-status-button { margin-inline-start: .5rem; }
+
 .spatial-semantic-loading {
   position: absolute;
   z-index: 3;

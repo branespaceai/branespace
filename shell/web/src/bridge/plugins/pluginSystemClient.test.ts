@@ -119,6 +119,42 @@ describe("Activated connection catalog bridge", () => {
 });
 
 describe("plugin runtime inventory bridge", () => {
+  test("keeps installed-release activation history separate from current source and runtime activation", async () => {
+    const documents = inventoryDocuments();
+    const entry = (documents["/api/v1/plugins"] as { entries: Record<string, unknown>[] }).entries[0]!;
+    Object.assign(entry, { activated: false, installed_release_activated: true, runtime_loaded: false });
+    const operations = createPluginInventoryOperations(routeClient(async path => documents[path]));
+    await expect(operations.inspectPluginInventory()).resolves.toMatchObject({ entries: [{
+      activated: false, installedReleaseActivated: true, runtimeLoaded: false,
+    }] });
+    delete entry.installed_release_activated;
+    expect((await operations.inspectPluginInventory()).entries[0]?.installedReleaseActivated).toBeUndefined();
+  });
+
+  test.each(["true", 1, null, {}, []])("rejects malformed installed-release activation evidence %j", async value => {
+    const documents = inventoryDocuments();
+    const entry = (documents["/api/v1/plugins"] as { entries: Record<string, unknown>[] }).entries[0]!;
+    entry.installed_release_activated = value;
+    const operations = createPluginInventoryOperations(routeClient(async path => documents[path]));
+    await expect(operations.inspectPluginInventory()).rejects.toThrow("Installed release activation state is invalid");
+  });
+
+  test("rejects installed-release activation evidence for a disabled plugin", async () => {
+    const documents = inventoryDocuments();
+    const entry = (documents["/api/v1/plugins"] as { entries: Record<string, unknown>[] }).entries[0]!;
+    Object.assign(entry, { activated: false, installed_release_activated: true, enabled: false, lifecycle_state: "disabled" });
+    const operations = createPluginInventoryOperations(routeClient(async path => documents[path]));
+    await expect(operations.inspectPluginInventory()).rejects.toThrow("installed release activation state is inconsistent");
+  });
+
+  test("rejects current activation without matching installed-release activation", async () => {
+    const documents = inventoryDocuments();
+    const entry = (documents["/api/v1/plugins"] as { entries: Record<string, unknown>[] }).entries[0]!;
+    Object.assign(entry, { activated: true, installed_release_activated: false });
+    const operations = createPluginInventoryOperations(routeClient(async path => documents[path]));
+    await expect(operations.inspectPluginInventory()).rejects.toThrow("installed release activation state is inconsistent");
+  });
+
   test("retains the exact runtime generation and complete activated identities", async () => {
     const documents = inventoryDocuments();
     const get = vi.fn<TrustedRouteClient["get"]>(async (path) => documents[path]);

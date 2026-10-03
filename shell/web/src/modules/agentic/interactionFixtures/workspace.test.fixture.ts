@@ -1,4 +1,5 @@
 import { pdfPreviewMocks } from "./pdfPreviewMock.test.fixture";
+import { COMPOSER_PROFILE_STORAGE_KEY } from "../profiles/preference";
 import type { AgenticViewOperations, ModelOnlyCompositionPresetCatalog, AgentSessionView, ImportedLocalArtifact, AgenticHostOperations, AgenticRuntimeOperations, AgentSessionSummary } from "../../../contracts/agents/agentic";
 import type { RunRequestControlsSource } from "../../../contracts/agents/runRequestControls";
 import type { AgenticModuleBindings } from "../workspace/module";
@@ -14,6 +15,8 @@ import type { FrontendModuleContext, FrontendViewContext, Disposable } from "../
 
 export interface RenderOptions {
   readonly functionTools?: AgenticViewOperations["functionTools"];
+  readonly routing?: AgenticViewOperations["routing"];
+  readonly onOpenRoutingProfileDetails?: AgenticModuleBindings["onOpenRoutingProfileDetails"];
   readonly responseConstruction?: AgenticViewOperations["responseConstruction"];
   readonly runControls?: RunRequestControlsSource;
   readonly onOpenFunctionToolProfileDetails?: AgenticModuleBindings["onOpenFunctionToolProfileDetails"];
@@ -202,6 +205,7 @@ export function createWorkspaceFixture() {
     document.body.replaceChildren();
     vi.useRealTimers();
     vi.unstubAllGlobals();
+    window.localStorage.removeItem(COMPOSER_PROFILE_STORAGE_KEY);
   });
 
   async function renderAgentic(options: RenderOptions = {}) {
@@ -210,6 +214,7 @@ export function createWorkspaceFixture() {
       options.submitModelOnlyRun ?? vi.fn(async () => completedSubmission());
     const operations: AgenticViewOperations = {
       functionTools: options.functionTools,
+      routing: options.routing,
       responseConstruction: options.responseConstruction,
       importLocalArtifact:
         options.importLocalArtifact ??
@@ -355,6 +360,7 @@ export function createWorkspaceFixture() {
         computerAllowance: 16, delegationLifetimeSeconds: 1800, responseOperators: null,
       }).source,
       onOpenFunctionToolProfileDetails: options.onOpenFunctionToolProfileDetails,
+      onOpenRoutingProfileDetails: options.onOpenRoutingProfileDetails,
       onOpenRunControls: options.onOpenRunControls,
       onForkResponse: options.onForkResponse,
       subscribeAgentSessionSummary: options.subscribeAgentSessionSummary,

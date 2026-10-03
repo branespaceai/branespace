@@ -1,3 +1,5 @@
+import { humanizeCapability } from "../../../ui/providerLabels";
+export { humanizeCapability, providerDisplayName, providerOptionLabel } from "../../../ui/providerLabels";
 import { Badge, Button, DialogWindow } from "@brane-uikit";
 import { Show, createContext, createSignal, useContext, type JSX } from "solid-js";
 
@@ -37,71 +39,6 @@ export function computerOptionLabel(option: {
     .map(humanizeCapability)
     .join(" · ");
   return fallback || `Computer ${shortIdentity(option.resourceReference)}`;
-}
-
-export function providerDisplayName(
-  providerId: string,
-  pluginId: string,
-): string {
-  const haystack = `${providerId} ${pluginId}`.toLowerCase();
-  if (haystack.includes("openai")) return "OpenAI";
-  if (haystack.includes("ollama")) return "Ollama";
-  if (haystack.includes("agentic_engine")) {
-    return "Branespace Agentic Engine";
-  }
-  const meaningfulParts = pluginId
-    .split(".")
-    .filter(
-      (part) =>
-        part !== "ai" &&
-        part !== "branespace" &&
-        part !== "provider" &&
-        part !== "core",
-    )
-    .slice(-2);
-  const providerTail = providerId.split(".").at(-1);
-  if (
-    providerTail &&
-    providerTail !== "default" &&
-    !meaningfulParts.includes(providerTail)
-  ) {
-    meaningfulParts.push(providerTail);
-  }
-  return humanizeCapability(meaningfulParts.join(".") || providerId);
-}
-
-export function providerOptionLabel(
-  provider: { readonly providerId: string; readonly providerPluginId: string },
-  peers: readonly {
-    readonly providerId: string;
-    readonly providerPluginId: string;
-  }[],
-): string {
-  const base = providerDisplayName(
-    provider.providerId,
-    provider.providerPluginId,
-  );
-  if (
-    provider.providerPluginId === "ai.branespace.core.agentic_engine" &&
-    provider.providerId === "ai.branespace.core.agentic_engine.agent_run.sequential_trusted_host"
-  ) {
-    return `${base} — Full agentic engine`;
-  }
-  const duplicateCount = peers.filter(
-    (peer) =>
-      providerDisplayName(peer.providerId, peer.providerPluginId) === base,
-  ).length;
-  if (duplicateCount < 2) return base;
-  const suffix = provider.providerId.split(".").at(-1);
-  return suffix ? `${base} — ${humanizeCapability(suffix)}` : base;
-}
-
-export function humanizeCapability(value: string): string {
-  return value
-    .split(/[._-]+/u)
-    .filter(Boolean)
-    .map((part) => part[0]?.toUpperCase() + part.slice(1))
-    .join(" ");
 }
 
 export function ProfileError(props: { message: string }): JSX.Element {

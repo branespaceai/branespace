@@ -45,6 +45,42 @@ import {
 describe("SystemSurface Core projection boundary", () => {
   setupSystemSurfaceFixtures();
 
+  test.each([true, false])("separates update resume, full checks and the activated=%s plugin review", async activated => {
+    fetchMock.mockImplementation(async input => {
+      const path = new URL(String(input), "http://localhost").pathname;
+      const body = readProjection(path, { restartPending: true });
+      if (path === "/api/v1/plugins") (body as { entries: { activated: boolean }[] }).entries[0]!.activated = activated;
+      return jsonResponse(body);
+    });
+    const [pending, setPending] = createSignal(false);
+    const resume = vi.fn(), checkAll = vi.fn(), review = vi.fn();
+    const operations = lifecycleOperations({});
+    const host = document.createElement("div"); document.body.append(host);
+    activeDisposers.push(render(() => <SystemSurface pluginLifecycle={operations} pluginSettings={undefined}
+      pendingUpdateSetup={pending()} onResumeUpdateSetup={resume} onCheckAllSetup={checkAll}
+      onReviewPluginUpdateSetup={review} />, host));
+    await waitFor(() => document.body.textContent?.includes("Example plugin"));
+    clickButton(host, "Plugins");
+    expect(document.body.textContent).not.toContain("Resume update setup");
+    clickButton(host, "Check all setup"); expect(checkAll).toHaveBeenCalledOnce();
+    setPending(true); clickButton(host, "Resume update setup"); expect(resume).toHaveBeenCalledOnce();
+    buttonByLabel(document.body, "Actions and details for Example plugin").dispatchEvent(
+      new PointerEvent("pointerdown", { button: 0, pointerType: "mouse", bubbles: true }),
+    );
+    await Promise.resolve();
+    const item = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')]
+      .find(value => value.textContent?.trim() === "Review update setup");
+    if (activated) {
+      expect(item).toBeTruthy(); item!.focus();
+      item!.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
+      expect(review).toHaveBeenCalledExactlyOnceWith(PLUGIN_ID);
+    } else {
+      expect(item).toBeUndefined(); expect(review).not.toHaveBeenCalled();
+    }
+    expect(operations.activatePlugin).not.toHaveBeenCalled();
+    expect(operations.installPlugin).not.toHaveBeenCalled();
+  });
+
   test("keeps Refresh in the dialog header across closing and reopening", async () => {
     const [open, setOpen] = createSignal(true);
     const [headerMount, setHeaderMount] = createSignal<HTMLElement>();
@@ -494,7 +530,7 @@ describe("SystemSurface Core projection boundary", () => {
     expect(details?.textContent).toContain("SourceYes");
     expect(details?.textContent).toContain("InstalledNo");
     expect(details?.textContent).toContain("EnabledNo");
-    expect(details?.textContent).toContain("ActivatedNo");
+    expect(details?.textContent).toContain("ActivationNot installed");
     expect(details?.textContent).toContain("RuntimeNot loaded");
     buttonByLabel(details!, "Close plugin details").click();
     await Promise.resolve();
@@ -552,7 +588,7 @@ describe("SystemSurface Core projection boundary", () => {
       ? document.getElementById(createDescriptionId)
       : null;
     createProfile.dispatchEvent(new FocusEvent("focusin", { bubbles: true }));
-    await waitFor(() => createTooltip?.textContent?.includes("Basic Inference or Agent"));
+    await waitFor(() => createTooltip?.textContent?.includes("Basic Inference, Agent or Router"));
     expect(
       document.body.querySelector('button[aria-label="About run profiles"]'),
     ).toBeNull();

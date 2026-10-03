@@ -12,10 +12,10 @@ same-scope host-local read-only recovery restores availability, never old outcom
 Amended by ADR-166 on 2026-09-10 for shared feedback and provider-owned interpretation.
 Amended by ADR-158 on 2026-09-04: prepublication v1 adds authority kind and conditional
 connection presence for plugin-local host-local or connectionless authority-local routes.
-Amended by ADR-161 on 2026-09-04: Core owns host-local Jobs; authority-local providers
-own their equivalent, including bounded plugin-local maintenance workers and databases.
+Amended by ADR-161 on 2026-09-04: Core owns host-local Jobs; authority-local providers own their equivalent, including bounded plugin-local maintenance workers and databases.
 Amended by ADR-161 on 2026-09-30: proved completed projection compatibility permits
 release changes under current authority; missing proof never establishes a need to rebuild.
+Amended by ADR-161 on 2026-10-01: canonical settings history may prove neutral source-settings revisions for the same Core-local dataset; fresh route authority and Jobs remain required, without copying, synchronization or fallback.
 
 Amends: ADR-004, ADR-064, ADR-140, ADR-151, ADR-154, ADR-155
 Builds on ADR-010, ADR-013, ADR-023, ADR-028, ADR-034, ADR-040, ADR-065, ADR-074,

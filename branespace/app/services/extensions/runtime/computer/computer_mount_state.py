@@ -40,7 +40,6 @@ from branespace.kernel.domain.computer.resources.resource_descriptors import (
     ComputerResourceInspectionRecord,
     ComputerResourceMountedSeal,
     computer_resource_physical_lock_id,
-    inspect_computer_resource,
 )
 from branespace.kernel.domain.computer.resources.resource_primitives import (
     COMPUTER_RESOURCE_MAX_MOUNTED_DESCRIPTORS,
@@ -56,6 +55,7 @@ from branespace.kernel.domain.computer.resources.resource_selections import (
 
 from ..facets.computer_facets import ComputerProviderRuntimeFacet
 from ..mounted.scopes import PluginRuntimeOperationScopeRegistry
+from . import computer_catalog_metadata
 from .computer_resource_identity import (
     _SHA256_DIGEST_PATTERN,
     _canonical_uuid,
@@ -363,29 +363,13 @@ class _ComputerMountCatalogState:
                     MOUNTED_COMPUTER_RESOURCES_UNAVAILABLE_REASON
                 ) from None
 
+    def selection_provider_plugin_id(self, selection_id: ComputerSelectionId) -> str | None:
+        return computer_catalog_metadata.selection_provider_plugin_id(self, selection_id)
+
     def _inspection_records(
         self, *, durable_quarantine_ids: frozenset[str]
     ) -> tuple[ComputerResourceInspectionRecord, ...]:
-        with self._lock:
-            self._ensure_running_locked()
-            self._ensure_initialized_locked()
-            quarantine_ids = self._effective_quarantine_locked(durable_quarantine_ids)
-            records = (
-                inspect_computer_resource(
-                    resource.mounted_resource.descriptor,
-                    resource_quarantined=resource.binding.physical_resource_lock_id
-                    in quarantine_ids,
-                    handler_present=resource.facet.handler_registered,
-                    supervisor_available=not self._supervisor_tainted
-                    and (not self._host_identity_invalidated)
-                    and (not resource.contribution_invalidated)
-                    and (not resource.identity_invalidated)
-                    and resource.binding.physical_resource_lock_id not in quarantine_ids
-                    and self._observe_ready_proxy_for_inspection_locked(resource),
-                )
-                for resource in self._resources_by_reference.values()
-            )
-            return tuple(sorted(records, key=lambda record: record.descriptor.resource_reference))
+        return computer_catalog_metadata.inspection_records(self, durable_quarantine_ids)
 
     def _resolve_current_selection_id_for_resource_reference(
         self,

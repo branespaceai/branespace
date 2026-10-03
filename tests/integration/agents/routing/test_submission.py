@@ -1,0 +1,437 @@
+"""Actual routing/turn persistence with a synthetic decision and no provider effects."""
+
+import sqlite3
+import tempfile
+import unittest
+from pathlib import Path
+from threading import Event
+from types import SimpleNamespace
+from unittest.mock import patch
+
+from branespace.app.server.features.agents.agent_sessions.composition import AppAgentSessionEndpoint
+from branespace.app.server.features.agents.agent_sessions.routing import AppRoutingSessionEndpoint
+from branespace.app.services.agents.routing.invocation import RoutingInvocationResult
+from branespace.kernel.domain.agents.presets.routing_presets import RoutingProfileCandidate
+from branespace.surfaces.http.features.agents.agent_sessions.contracts import (
+    AgentSessionEndpointRejected,
+)
+from branespace.surfaces.http.features.agents.agent_sessions.routing_contracts import (
+    RoutingSubmissionRejected,
+    RoutingSubmissionUnavailable,
+)
+from branespace.surfaces.http.features.agents.agent_sessions.routing_schemas import (
+    RoutingSubmissionResponse,
+)
+from branespace.surfaces.http.features.agents.agent_sessions.schemas import (
+    AgentSessionTurnSubmissionResponse,
+)
+from tests.support.agents.runs.session_service import AUTHORITY_SCOPE, configured_service
+
+_OWNER = "branespace.app.server.features.agents.agent_sessions.routing"
+_INVOKE = "branespace.app.services.agents.routing.invocation.invoke_profile_route"
+
+
+class RoutingSubmissionTests(unittest.TestCase):
+    def setUp(self):
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.service, preset, revision = configured_service(Path(temporary.name))
+        self.session = self.service.create_session(
+            command_origin="local.http",
+            authority_scope=AUTHORITY_SCOPE,
+            idempotency_key="routing-session",
+        ).session.session_id
+        self.sessions = AppAgentSessionEndpoint(service=self.service, worker=None)
+        self.tools = SimpleNamespace(require_surface=lambda **surface: surface)
+        self.owner = self.make_owner()
+        self.addCleanup(self.owner.close)
+        self.candidate = RoutingProfileCandidate(
+            "basic",
+            "agent.run.composition_preset.model_only.v1",
+            preset,
+            revision,
+            "Simple inference",
+        )
+        self.profile = SimpleNamespace(
+            profile_id="preset_" + "a" * 32,
+            revision="rev_" + "b" * 32,
+            status="active",
+            document=SimpleNamespace(
+                router_provider_id="ai.example.router.default",
+                candidates=(self.candidate,),
+                fallback_alias=None,
+            ),
+        )
+        self.surface = dict(
+            authority_scope=AUTHORITY_SCOPE,
+            shell_origin="http://127.0.0.1:5173",
+            presenter_session_id="00000000-0000-4000-8000-000000000148",
+        )
+        self.command = dict(
+            session_id=self.session,
+            router_profile_id=self.profile.profile_id,
+            expected_revision=self.profile.revision,
+            text_blocks=("task",),
+            idempotency_key="routed-request",
+            computer_allowance=1,
+            delegation_lifetime_seconds=60,
+            **self.surface,
+        )
+        self.started, self.release = Event(), Event()
+        self.calls = []
+        self.result = RoutingInvocationResult("selected", target_alias="basic")
+        for name, value in (
+            (_OWNER + ".inspect_router_binding", SimpleNamespace(classifier=None)),
+            (_OWNER + ".routing_context", ((), None)),
+            (
+                "branespace.app.services.agents.routing_profiles.authority.require_routing_profile_authority",
+                (),
+            ),
+        ):
+            self.enterContext(patch(name, return_value=value))
+        self.enterContext(
+            patch.object(AppRoutingSessionEndpoint, "_profile", return_value=self.profile)
+        )
+        self.enterContext(patch(_INVOKE, side_effect=self.invoke))
+        self.addCleanup(self.release.set)
+
+    def make_owner(self):
+        return AppRoutingSessionEndpoint(
+            app_home=self.service.app_home,
+            plugin_source_roots=(),
+            mounted_runtime=None,
+            session_endpoint=self.sessions,
+            function_tool_endpoint=self.tools,
+        )
+
+    def invoke(self, **kwargs):
+        self.calls.append(kwargs["invocation_id"])
+        self.started.set()
+        if not self.release.wait(5):
+            raise RuntimeError("test release timeout")
+        return self.result
+
+    def wait(self):
+        with self.owner._lock:
+            threads = [thread for _, thread, _ in self.owner._owners.values()]
+        self.release.set()
+        for thread in threads:
+            thread.join(5)
+            self.assertFalse(thread.is_alive())
+        return self.owner.read_submission(
+            session_id=self.session, idempotency_key="routed-request", **self.surface
+        )
+
+    def test_quick_accept_duplicate_and_poll_dispatch_one_exact_target(self):
+        accepted = self.owner.submit(**self.command)
+        self.assertEqual(accepted["state"], "reserved")
+        self.assertTrue(self.started.wait(5))
+        duplicate = self.owner.submit(**self.command)
+        self.assertEqual(duplicate["attempt_id"], accepted["attempt_id"])
+        final = self.wait()
+        self.assertEqual(final["state"], "submitted")
+        self.assertEqual(len(self.calls), 1)
+        self.assertEqual(final["submission"].turn.selection.preset_id, self.candidate.preset_id)
+        self.assertEqual(final["router_profile_id"], self.profile.profile_id)
+        again = self.owner.submit(**self.command)
+        self.assertEqual(again["submission"].turn.turn_id, final["submission"].turn.turn_id)
+        self.assertEqual(len(self.calls), 1)
+        parsed = RoutingSubmissionResponse(
+            **{
+                **final,
+                "submission": AgentSessionTurnSubmissionResponse.from_projection(
+                    final["submission"]
+                ),
+            }
+        )
+        self.assertEqual(parsed.selected_target.alias, "basic")
+
+    def test_changed_input_original_key_rejects_without_second_classifier(self):
+        self.owner.submit(**self.command)
+        self.assertTrue(self.started.wait(5))
+        with self.assertRaises(RoutingSubmissionRejected):
+            self.owner.submit(**{**self.command, "text_blocks": ("changed",)})
+        self.wait()
+        self.assertEqual(len(self.calls), 1)
+
+    def test_cancel_during_classification_never_submits_target(self):
+        receipt = self.owner.submit(**self.command)
+        self.assertTrue(self.started.wait(5))
+        cancelled = self.owner.cancel(
+            session_id=self.session,
+            attempt_id=receipt["attempt_id"],
+            idempotency_key="cancel-router",
+            **self.surface,
+        )
+        self.assertEqual(cancelled["state"], "classifying")
+        final = self.wait()
+        self.assertEqual(final["state"], "cancelled")
+        self.assertEqual(self.service.get_session(session_id=self.session).turns, ())
+
+    def test_unknown_classifier_never_falls_back_or_replays(self):
+        self.profile.document.fallback_alias = "basic"
+        self.result = RoutingInvocationResult("outcome_unknown", reason_code="classifier_unknown")
+        self.owner.submit(**self.command)
+        self.assertTrue(self.started.wait(5))
+        final = self.wait()
+        self.assertEqual(final["state"], "outcome_unknown")
+        self.assertIsNone(final["selected_target"])
+        self.owner.submit(**self.command)
+        self.assertEqual(len(self.calls), 1)
+        self.assertEqual(self.service.get_session(session_id=self.session).turns, ())
+
+    def test_only_valid_uncertainty_uses_explicit_fallback(self):
+        self.profile.document.fallback_alias = "basic"
+        self.result = RoutingInvocationResult("uncertain")
+        self.owner.submit(**self.command)
+        self.assertTrue(self.started.wait(5))
+        final = self.wait()
+        self.assertEqual(final["state"], "submitted")
+        self.assertTrue(self.owner._read(final["attempt_id"]).used_fallback)
+
+    def test_classifier_output_limit_persists_reason_without_target_fallback_or_replay(self):
+        self.profile.document.fallback_alias = "basic"
+        self.result = RoutingInvocationResult(
+            "failed", reason_code="routing_classifier_max_output_tokens"
+        )
+        self.owner.submit(**self.command)
+        self.assertTrue(self.started.wait(5))
+        final = self.wait()
+        self.assertEqual(final["state"], "failed")
+        self.assertEqual(final["reason_code"], "routing_classifier_max_output_tokens")
+        self.assertIsNone(final["selected_target"])
+        self.assertIsNone(final["submission"])
+        replay = self.owner.submit(**self.command)
+        self.assertEqual(replay["attempt_id"], final["attempt_id"])
+        self.assertEqual(len(self.calls), 1)
+        self.assertEqual(self.service.get_session(session_id=self.session).turns, ())
+
+    def test_restart_preserves_unknown_and_old_owner_cannot_dispatch(self):
+        self.owner.submit(**self.command)
+        self.assertTrue(self.started.wait(5))
+        restarted = self.make_owner()
+        self.addCleanup(restarted.close)
+        prior = restarted.read_submission(
+            session_id=self.session, idempotency_key="routed-request", **self.surface
+        )
+        self.assertEqual(prior["state"], "outcome_unknown")
+        self.wait()
+        self.assertEqual(self.service.get_session(session_id=self.session).turns, ())
+        self.assertEqual(restarted.submit(**self.command)["state"], "outcome_unknown")
+        self.assertEqual(len(self.calls), 1)
+
+    def test_reservation_commit_ack_loss_never_classifies_and_exact_readback_closes_it(self):
+        commits = []
+
+        class LostAcknowledgement(sqlite3.Connection):
+            def execute(self, sql, parameters=()):
+                result = super().execute(sql, parameters)
+                if sql == "COMMIT":
+                    commits.append(sql)
+                    if len(commits) == 1:
+                        raise OSError("synthetic commit acknowledgement loss")
+                return result
+
+        def open_existing(path):
+            connection = sqlite3.connect(
+                f"{path.as_uri()}?mode=rw",
+                uri=True,
+                autocommit=True,
+                factory=LostAcknowledgement,
+            )
+            connection.row_factory = sqlite3.Row
+            connection.execute("PRAGMA foreign_keys = ON")
+            return connection
+
+        with (
+            patch(_OWNER + ".connect_database", side_effect=open_existing),
+            self.assertRaises(RoutingSubmissionUnavailable),
+        ):
+            self.owner.submit(**self.command)
+        final = self.owner.read_submission(
+            session_id=self.session, idempotency_key="routed-request", **self.surface
+        )
+        self.assertEqual(final["state"], "failed")
+        self.assertEqual(final["reason_code"], "routing_start_unavailable")
+        self.assertEqual(commits, ["COMMIT", "COMMIT"])
+        self.assertEqual(self.owner.submit(**self.command)["attempt_id"], final["attempt_id"])
+        self.assertEqual(self.calls, [])
+        self.assertEqual(self.service.get_session(session_id=self.session).turns, ())
+
+    def test_proved_target_rejection_is_failed_without_fallback_or_new_classifier(self):
+        self.owner.submit(**self.command)
+        self.assertTrue(self.started.wait(5))
+        with patch.object(self.sessions, "submit_turn", side_effect=AgentSessionEndpointRejected()):
+            final = self.wait()
+        self.assertEqual(final["state"], "failed")
+        self.assertEqual(final["reason_code"], "routing_target_rejected")
+        self.assertEqual(self.owner.submit(**self.command)["state"], "failed")
+        self.assertEqual(len(self.calls), 1)
+        self.assertEqual(self.service.get_session(session_id=self.session).turns, ())
+
+    def test_target_ack_loss_preserves_atomically_committed_submission(self):
+        original = self.sessions.submit_turn
+
+        def lost_response(**command):
+            original(**command)
+            raise OSError("synthetic lost target response")
+
+        self.owner.submit(**self.command)
+        self.assertTrue(self.started.wait(5))
+        with patch.object(self.sessions, "submit_turn", side_effect=lost_response):
+            final = self.wait()
+        self.assertEqual(final["state"], "submitted")
+        self.assertEqual(len(self.service.get_session(session_id=self.session).turns), 1)
+        self.assertEqual(self.owner.submit(**self.command)["state"], "submitted")
+        self.assertEqual(len(self.calls), 1)
+
+    def test_poll_deadline_keeps_uncertainty_and_late_selection_cannot_dispatch(self):
+        receipt = self.owner.submit(**self.command)
+        self.assertTrue(self.started.wait(5))
+        with self.owner._lock:
+            cancellation, thread, _ = self.owner._owners[receipt["attempt_id"]]
+            self.owner._owners[receipt["attempt_id"]] = cancellation, thread, 0
+        expired = self.owner.read_submission(
+            session_id=self.session, idempotency_key="routed-request", **self.surface
+        )
+        self.assertEqual(expired["state"], "outcome_unknown")
+        self.assertEqual(expired["reason_code"], "routing_deadline_exceeded")
+        self.assertEqual(self.wait()["state"], "outcome_unknown")
+        self.assertEqual(self.service.get_session(session_id=self.session).turns, ())
+
+    def test_revoked_router_authority_at_handoff_never_accepts_target(self):
+        self.owner.submit(**self.command)
+        self.assertTrue(self.started.wait(5))
+        with patch(
+            "branespace.app.services.agents.routing_profiles.authority.require_routing_profile_authority",
+            side_effect=ValueError("synthetic revoked authority"),
+        ):
+            final = self.wait()
+        self.assertEqual(final["state"], "failed")
+        self.assertEqual(self.service.get_session(session_id=self.session).turns, ())
+
+    def test_generic_target_unavailable_stays_unknown_without_replay(self):
+        self.owner.submit(**self.command)
+        self.assertTrue(self.started.wait(5))
+        with patch.object(self.sessions, "submit_turn", side_effect=RuntimeError("private canary")):
+            final = self.wait()
+        self.assertEqual(final["state"], "outcome_unknown")
+        self.assertEqual(final["reason_code"], "routing_execution_unavailable")
+        self.assertEqual(self.owner.submit(**self.command)["state"], "outcome_unknown")
+        self.assertEqual(len(self.calls), 1)
+
+    def test_closed_catalog_failure_never_enters_ordinary_target_or_replays(self):
+        from branespace.app.services.agents.routing.catalog_readiness import (
+            RoutingCatalogPreflightFailed,
+        )
+
+        self.candidate = RoutingProfileCandidate(
+            "basic",
+            "agent.run.composition_preset.sequential_function_tools_trusted_host.v1",
+            self.candidate.preset_id,
+            self.candidate.preset_revision,
+            "Selected Agent",
+        )
+        self.profile.document.candidates = (self.candidate,)
+        self.owner.submit(**self.command)
+        self.assertTrue(self.started.wait(5))
+        with (
+            patch(
+                "branespace.app.services.agents.routing_profiles.candidates.resolve_routing_candidates",
+                return_value=(SimpleNamespace(record=None),),
+            ),
+            patch.object(
+                self.owner,
+                "_prepare_catalogs",
+                side_effect=RoutingCatalogPreflightFailed("outcome_unknown"),
+            ) as preflight,
+            patch.object(self.owner, "_dispatch") as dispatch,
+        ):
+            final = self.wait()
+            again = self.owner.submit(**self.command)
+        self.assertEqual(final["state"], "outcome_unknown")
+        self.assertEqual(final["reason_code"], "routing_catalog_outcome_unknown")
+        self.assertIsNone(final["submission"])
+        self.assertEqual(again["attempt_id"], final["attempt_id"])
+        self.assertEqual(len(self.calls), 1)
+        self.assertEqual(preflight.call_count, 1)
+        dispatch.assert_not_called()
+        self.assertEqual(self.service.get_session(session_id=self.session).turns, ())
+
+    def test_target_preflight_rechecks_cancel_deadline_presenter_and_exact_profile(self):
+        from branespace.app.services.agents.routing.catalog_readiness import (
+            RoutingCatalogPreflightFailed,
+        )
+        from branespace.app.services.agents.routing_profiles.candidates import (
+            resolve_routing_candidates,
+        )
+
+        selected = resolve_routing_candidates(self.service.app_home, (self.candidate,))[0]
+        record = SimpleNamespace(
+            attempt_id="guarded-attempt",
+            state="dispatching",
+            cancellation_requested=False,
+            selected_target="exact-target",
+            router_profile_id=self.profile.profile_id,
+            router_profile_revision=self.profile.revision,
+        )
+        for mutation in ("cancel", "deadline", "presenter", "profile"):
+            with self.subTest(mutation=mutation):
+                cancellation = Event()
+                clock = [1]
+
+                def refresh(
+                    _catalog,
+                    *,
+                    require_current,
+                    mutation=mutation,
+                    cancellation=cancellation,
+                    clock=clock,
+                    **_,
+                ):
+                    require_current()
+                    if mutation == "cancel":
+                        cancellation.set()
+                    elif mutation == "deadline":
+                        clock[0] = 10
+                    elif mutation == "presenter":
+                        surface_check.side_effect = RuntimeError("revoked presenter")
+                    else:
+                        profile_check.side_effect = RoutingSubmissionRejected()
+                    require_current()
+
+                with (
+                    patch.object(self.owner, "_read", return_value=record),
+                    patch.object(
+                        self.owner, "require_surface", return_value=self.surface
+                    ) as surface_check,
+                    patch.object(
+                        self.owner, "_profile", return_value=self.profile
+                    ) as profile_check,
+                    patch(_OWNER + ".time.monotonic_ns", side_effect=lambda clock=clock: clock[0]),
+                    patch(_OWNER + ".refresh_routed_catalogs", side_effect=refresh),
+                    self.assertRaises((RoutingCatalogPreflightFailed, RuntimeError)) as caught,
+                ):
+                    self.owner._prepare_catalogs(
+                        record,
+                        self.profile,
+                        self.candidate,
+                        selected,
+                        self.surface,
+                        cancellation,
+                        10,
+                    )
+                if mutation != "presenter":
+                    self.assertEqual(
+                        caught.exception.reason_code,
+                        {
+                            "cancel": "routing_catalog_cancelled",
+                            "deadline": "routing_catalog_preparation_expired",
+                            "profile": "routing_catalog_tools_changed",
+                        }[mutation],
+                    )
+                self.assertEqual(self.service.get_session(session_id=self.session).turns, ())
+
+
+if __name__ == "__main__":
+    unittest.main()

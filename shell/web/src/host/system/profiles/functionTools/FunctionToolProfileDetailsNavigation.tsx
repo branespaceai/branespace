@@ -27,6 +27,7 @@ export function FunctionToolProfileDetailsNavigation(props: {
   readonly providers?: AgenticProviderCatalog;
   readonly memoryManagement?: ProfileMemoryManagement;
   readonly onSaved?: (profile: FunctionToolProfile) => void;
+  readonly onReviewFinished?: () => void;
   readonly onInspectSaved?: () => void;
   readonly defaultPresetId?: string | null;
   readonly runControls?: RunRequestControlsSource;
@@ -39,10 +40,12 @@ export function FunctionToolProfileDetailsNavigation(props: {
   const [error, setError] = createSignal<string>();
   const [busy, setBusy] = createSignal(false);
   const [editingTools, setEditingTools] = createSignal(false);
+  const [reviewAfterSave, setReviewAfterSave] = createSignal(false);
   const [actionHost, setActionHost] = createSignal<HTMLDivElement>();
   let active: AbortController | undefined;
   let closeButton: HTMLButtonElement | undefined;
   let sequence = 0;
+  let savedDuringReview = false;
 
   createEffect(() => {
     const navigation = props.request;
@@ -54,6 +57,8 @@ export function FunctionToolProfileDetailsNavigation(props: {
     setError(undefined);
     setLoading(false);
     setEditingTools(false);
+    setReviewAfterSave(false);
+    savedDuringReview = false;
     setBusy(false);
     if (!navigation) return;
     queueMicrotask(() => {
@@ -137,21 +142,34 @@ export function FunctionToolProfileDetailsNavigation(props: {
   }
 
   function close() {
-    if (!busy()) props.onClose();
+    if (busy()) return;
+    if (savedDuringReview) props.onReviewFinished?.();
+    props.onClose();
   }
 
   function reviewTools() {
     const navigation = props.request;
     const operations = props.operations;
-    if (!navigation || !operations || busy() || loading()) return;
+    const current = profile();
+    if (!navigation || !operations || !current || busy() || loading()) return;
     const version = ++sequence;
     active?.abort();
     const controller = (active = new AbortController());
     setProfile(undefined);
+    setReviewAfterSave(false);
     setError(undefined);
     setLoading(true);
-    void read({ ...navigation, target: { ...navigation.target, mode: "tools" } },
+    void read({ ...navigation, target: { ...navigation.target, expectedRevision: current.revision, mode: "tools" } },
       operations, controller, version);
+  }
+
+  function savedTools(saved: FunctionToolProfile) {
+    if (!props.request || saved.presetId !== profile()?.presetId || saved.status !== "active") return;
+    setProfile(saved);
+    savedDuringReview = true;
+    setReviewAfterSave(true);
+    setEditingTools(false);
+    props.onSaved?.(saved);
   }
 
   return (
@@ -196,6 +214,7 @@ export function FunctionToolProfileDetailsNavigation(props: {
                   onOpenConnectionTools={props.onOpenConnectionTools}
                   onGrantBusyChange={setBusy}
                   onReviewTools={reviewTools}
+                  reviewAfterSave={reviewAfterSave()}
                   grantActionHost={actionHost()}
                   onReturn={close}
                 />
@@ -203,11 +222,12 @@ export function FunctionToolProfileDetailsNavigation(props: {
                 <FunctionToolProfileEditor
                   preset={current()}
                   initialStep="tools"
+                  reviewPermissionsAfterSave
                   services={props.services ?? { profiles: props.operations, remoteTools: undefined, connections: undefined }}
                   nativeToolOperations={props.nativeToolOperations}
                   providers={props.providers}
                   memoryManagement={props.memoryManagement}
-                  onSaved={(saved) => { props.onSaved?.(saved); props.onClose(); }}
+                  onSaved={savedTools}
                   onInspectSaved={() => (props.onInspectSaved ?? props.onClose)()}
                   onCancel={close}
                   onBusyChange={setBusy}

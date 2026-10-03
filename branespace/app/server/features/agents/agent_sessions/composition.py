@@ -412,6 +412,7 @@ class AppAgentSessionEndpoint:
         shell_origin: str | None = None,
         authority_scope: str,
         idempotency_key: str,
+        _routing_attempt_id=None,
     ) -> AgentSessionTurnSubmissionProjection:
         try:
             run_limits = None if run_defaults is None else captured_run_limits(run_defaults)
@@ -488,6 +489,7 @@ class AppAgentSessionEndpoint:
                 command_origin="local.http",
                 authority_scope=authority_scope,
                 idempotency_key=idempotency_key,
+                _routing_attempt_id=_routing_attempt_id,
             )
         except AgentSessionBusy as exc:
             raise AgentSessionEndpointBusy(str(exc)) from None

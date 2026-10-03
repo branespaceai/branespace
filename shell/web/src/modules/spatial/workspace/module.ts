@@ -113,9 +113,10 @@ class SpatialFallbackController implements Disposable {
     readonly context: ExtensionMountContext<AgenticSpatialSurfaceV3>,
     readonly options: SpatialModuleOptions
   ) {
-    this.chrome = new SpatialChrome(container, this.#abort.signal, () => {
-      surface.refreshSemanticNeighborhood?.();
-      this.#records.invalidateDomainRecordProjection();
+    this.chrome = new SpatialChrome(container, this.#abort.signal, lane => {
+      if (this.#disposed || !surface.isActive()) return;
+      if (lane !== "records") surface.refreshSemanticNeighborhood?.();
+      if (lane !== "conversations") this.#records.invalidateDomainRecordProjection();
     }, () => this.scheduleLayout(), surface.composerRoot, surface.recoveryNotice, options.sourceName);
     this.#feedbackVisibility = new FeedbackVisibility(() => {
       if (this.#disposed) return;
@@ -397,7 +398,8 @@ class SpatialFallbackController implements Disposable {
       this.#perspective.fullSpatial,
       this.surface.getSemanticFocus !== undefined && this.surface.getSemanticFocus() === undefined,
         this.surface.getSemanticNeighborhoodProblem?.(),
-      this.surface.refreshSemanticNeighborhood !== undefined || this.options.semanticRecords?.() !== undefined,
+      { conversations: this.surface.isActive() && this.surface.refreshSemanticNeighborhood !== undefined,
+        records: this.surface.isActive() && this.options.semanticRecords?.() !== undefined },
       this.surface.getSemanticFocus?.()?.sessionId,
     );
   }

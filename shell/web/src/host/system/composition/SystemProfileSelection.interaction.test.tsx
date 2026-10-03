@@ -101,8 +101,10 @@ describe("saved Agent model selection", () => {
     const base = sequentialCompositionOptions();
     const listOptions = vi.fn<OnboardingOperations["listSequentialCompositionOptions"]>()
       .mockImplementation(async input => ({ ...base, modelOptions: [{ ...base.modelOptions[0]!, modelId: input.exactModel?.modelId ?? "suggested-model" }] }));
-    const listModelOptions = vi.fn().mockResolvedValue({ state: "ready", providerClass: "cloud_api", options: [{ modelId: "suggested-model", availability: "available" }] });
-    const listProviderAccountModels = vi.fn().mockResolvedValue({ state: "ready", models: [
+    const identity = { state: "ready", requestedProviderId: preset.modelProviderId, providerId: preset.modelProviderId,
+      providerPluginId: "fixture.model.plugin", capabilityName: "model.infer", providerClass: "cloud_api" };
+    const listModelOptions = vi.fn().mockResolvedValue({ ...identity, options: [{ modelId: "suggested-model", availability: "available" }] });
+    const listProviderAccountModels = vi.fn().mockResolvedValue({ ...identity, models: [
       { modelId: "account-new-model", classification: "adapter_supported" },
       { modelId: "unknown-account-model", classification: "account_available" },
     ] });

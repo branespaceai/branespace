@@ -149,6 +149,7 @@ class AppFunctionToolWebEndpoint:
         attachment_egress_confirmed=False,
         read_requests=(),
         response_construction=None,
+        _routing_attempt_id=None,
         **surface,
     ):
         with self._lifecycle_admission.agent_activity(), _errors():
@@ -172,6 +173,8 @@ class AppFunctionToolWebEndpoint:
                 idempotency_key=key,
                 **surface,
             )
+            if _routing_attempt_id is not None:
+                command["_routing_attempt_id"] = require_correlation_id(_routing_attempt_id)
             digest = hashlib.sha256(canonical_json_bytes(command)).digest()
             with self._lock:
                 if self._closed:

@@ -7,9 +7,6 @@ from dataclasses import dataclass
 from branespace.app.services.governance.connections.catalog.authority import (
     RemoteCatalogAuthorityUnavailable,
 )
-from branespace.app.services.governance.connections.catalog.bindings import (
-    _require_saved_binding_metadata,
-)
 from branespace.app.services.governance.connections.catalog.discovery import (
     RemoteCatalogDiscovery,
     RemoteCatalogDiscoveryOutcomeUnknown,
@@ -17,7 +14,7 @@ from branespace.app.services.governance.connections.catalog.discovery import (
     RemoteCatalogObservationChanged,
 )
 from branespace.app.services.governance.connections.catalog.saved_observations import (
-    saved_binding_observation,
+    selected_binding_observations as _observations,
 )
 from branespace.data_layer.sqlite.agents.sequential_presets.store import (
     SQLiteSequentialAgentRunCompositionPresetStore,
@@ -71,29 +68,6 @@ def _already_recorded(admission):
             authority.admission(admission.binding.route_id, admission.message.external_id)
             is not None
         )
-
-
-def _observations(catalog, bindings):
-    """Join exact saved lineage even when its readiness has expired; never renew it."""
-    observations = {}
-    for binding in bindings:
-        value = binding.payload
-        key = (value["observed_catalog_revision"], value["remote_client_options_snapshot_id"])
-        if key not in observations:
-            with closing(connect_readonly_database(catalog._path)) as db:
-                _, readiness_revision, _, _ = SQLiteCatalogOperationStore(
-                    db, transactions=SQLiteUnitOfWork(db)
-                ).saved_observation_with_readiness_and_authorization(key[0])
-            observations[key] = saved_binding_observation(
-                catalog,
-                key[0],
-                key[1],
-                maintenance=True,
-                readiness_revision=readiness_revision,
-                require_readiness=False,
-            )
-        _require_saved_binding_metadata(binding, observations[key])
-    return tuple(observations.values())
 
 
 def _fresh(observations):

@@ -57,7 +57,18 @@ class AcceptedNativeToolAdrTests(unittest.TestCase):
             "agent.run.image_generation_provider",
             "agent.run.web_search_provider",
             "An account model listing proves only",
-            "at most eight provider-internal search, page-open, or page-find actions",
+            "one explicit positive integer action budget",
+            "validated provider-owned settings, with a declared default and finite range",
+            "not proof of provider-side cost enforcement",
+            "preserve a fully completed, validated answer",
+            "action records exceed the requested budget",
+            "closed numeric diagnostics and host correlation",
+            "at least one completed native Web action",
+            "Known unsuccessful or unfinished action records are excluded from source collection",
+            "their statuses remain unchanged",
+            "Unknown or malformed statuses fail validation",
+            "Missing answers, transport timeouts and incomplete response envelopes still fail",
+            "An overrun authorizes no automatic retry, extra request or budget extension",
             "intermediate events and partial payloads do not cross",
             "Only the safe display name, media type, size, and digest cross",
             "Search Results Are Bounded Untrusted Evidence",
@@ -88,6 +99,7 @@ class AcceptedNativeToolAdrTests(unittest.TestCase):
         for clause in required_clauses:
             with self.subTest(clause=clause):
                 self.assertIn(clause, normalized)
+        self.assertNotIn("perform at most eight provider-internal", normalized)
 
         reciprocal = {
             "004": "`image_generate_v2` leaf",
@@ -106,6 +118,8 @@ class AcceptedNativeToolAdrTests(unittest.TestCase):
             with self.subTest(number=number):
                 self.assertIn("Amended by ADR-148 on 2026-08-29", records[number])
                 self.assertIn(clause, " ".join(records[number].split()))
+        for number in ("081", "159"):
+            self.assertIn("ADR-148's owner-approved 2026-10-03", records[number])
 
     def test_register_and_security_policy_name_the_closed_boundary(self) -> None:
         register = (ADR_DIRECTORY / "README.md").read_text(encoding="utf-8")
@@ -113,6 +127,11 @@ class AcceptedNativeToolAdrTests(unittest.TestCase):
         security = (ADR_DIRECTORY.parent.parent / ".github/SECURITY.md").read_text(encoding="utf-8")
 
         self.assertIn("ADR-147 -> ADR-148", register)
+        self.assertIn("ADR-148's owner-approved 2026-10-03 Web-budget amendment", register)
+        self.assertIn("Fully completed, validated answers remain usable", security)
+        self.assertIn("its status is not rewritten", security)
+        self.assertIn("all-actions-completed", register)
+        self.assertIn("another request, automatic retry, wider grant or budget extension", security)
         reserved = {int(number) for number, _, _ in adr_records()}
         reserved.update(int(number) for number, _, _, _ in legacy_records())
         next_number = max(reserved) + 1

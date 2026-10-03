@@ -64,6 +64,7 @@ def empty_page():
         "known_attempt_count": 0,
         "known_unsuccessful_count": 0,
         "completed_with_tool_limitations": False,
+        "native_tool_activity": [],
         "items": [],
         "next_after_sequence": None,
     }
@@ -135,6 +136,49 @@ class FunctionToolHttpInspectionTests(unittest.TestCase):
                 self.assertEqual(response.status_code, 401)
                 self.assertEqual(response.headers["cache-control"], "no-store")
         self.endpoint.turn_receipts.assert_not_called()
+
+    def test_native_activity_is_a_closed_bounded_read_only_summary(self):
+        activity = {"kind": "web_search", "succeeded": 1, "unsuccessful": 0, "unresolved": 0}
+        page = empty_page() | {
+            "state": "completed",
+            "run_classification": "completed",
+            "job_id": IDENTITY,
+            "run_id": IDENTITY,
+            "invocation_id": IDENTITY,
+            "native_tool_activity": [activity],
+        }
+        self.endpoint.turn_receipts.return_value = page
+        response = self.client.get(TURN_PATH)
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(response.json()["native_tool_activity"], [activity])
+        self.assertEqual(response.json()["known_attempt_count"], 0)
+        pending = activity | {"succeeded": 0, "unresolved": 1}
+        self.endpoint.turn_receipts.return_value = page | {
+            "state": "outcome_unknown",
+            "run_classification": "outcome_unknown",
+            "native_tool_activity": [pending],
+        }
+        response = self.client.get(TURN_PATH)
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(response.json()["native_tool_activity"], [pending])
+        for activities in (
+            [activity, activity],
+            [activity] * 5,
+            [activity | {"result": "private"}],
+            [activity | {"kind": "model_inference"}],
+            [activity | {"succeeded": -1}],
+            [activity | {"succeeded": 0}],
+            [activity | {"succeeded": True}],
+            [activity | {"unsuccessful": 1}],
+            [pending],
+        ):
+            with self.subTest(activities=activities):
+                self.endpoint.turn_receipts.return_value = page | {
+                    "native_tool_activity": activities
+                }
+                response = self.client.get(TURN_PATH)
+                self.assertEqual(response.status_code, 503)
+                self.assertNotIn("private", response.text)
 
     def test_malformed_mismatched_and_failing_results_do_not_publish_partial_metadata(self):
         for value in (

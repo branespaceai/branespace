@@ -34,6 +34,10 @@ class AppFunctionToolGrantReviews:
     def __init__(self, **configuration):
         self._service = FunctionToolGrantReviews(**configuration)
 
+    def inspect_status(self, **query):
+        """Internal read-only composition, without retaining an actionable review."""
+        return self._service.inspect_status(**query)
+
     def inspect_grant_requirements(self, **query):
         with _errors():
             result = self._service.inspect(**query)

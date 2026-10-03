@@ -1,5 +1,7 @@
+import { ProfileDetails, profileStatus, familyLabel, familyDefaultLabel } from "./RunProfileDetails";
+export { ProfileDetails, familyLabel, familyDefaultLabel } from "./RunProfileDetails";
 import { Badge, Button } from "@brane-uikit";
-import { For, Show, createMemo, createSignal, onCleanup } from "solid-js";
+import { For, Show, createEffect, createMemo, createSignal, onCleanup, untrack, type JSX } from "solid-js";
 import { Portal } from "solid-js/web";
 
 import type {
@@ -14,21 +16,18 @@ import {
   ProfileError,
   ProfileDialog,
   providerDisplayName,
-  shortIdentity,
 } from "../catalog/SystemProfilePresentation";
-import { ProfileDisclosure, ProfileIconAction } from "../configuration/ProfileControls";
+import { ProfileIconAction } from "../configuration/ProfileControls";
+import type { ProfileAccessReview } from "../../../permissions/profileAccessReview";
 import { SystemRunProfileEditor } from "./SystemRunProfileEditor";
 import type { NativeToolBindings } from "../configuration/NativeToolFields";
-import { UiAlert, UiAsyncButton, UiKeyValueTable, UiTooltip } from "../../../ui/UiPrimitives";
+import { UiAlert, UiAsyncButton, UiTooltip } from "../../../ui/UiPrimitives";
 import type {
   FunctionToolProfile,
-  FunctionToolProfileOperations,
   AgentToolSelection,
 } from "../../../../contracts/functionTools/functionTools";
-import { FunctionToolProfileTools } from "../functionTools/FunctionToolProfileTools";
-import { FunctionToolGrantPanel } from "../../../permissions/FunctionToolGrantPanel";
 import { withDeadline } from "../../../../composition/lifecycle";
-import type { FunctionToolCatalogReadinessError, FunctionToolGrantOperations } from "../../../../contracts/functionTools/functionToolGrants";
+import type { FunctionToolCatalogReadinessError } from "../../../../contracts/functionTools/functionToolGrants";
 import type {
   FunctionToolProfileServices,
   FunctionToolProfilesController,
@@ -38,6 +37,9 @@ import type { ProfileMemoryManagement } from "../configuration/ProfileMemoryFiel
 import type { RunRequestControlsSource } from "../../../../contracts/agents/runRequestControls";
 import type { AgentDebuggerOperations } from "../../../../contracts/agents/agentDebugger";
 import { AgentDebuggerDialog } from "../debugger/AgentDebuggerDialog";
+
+import type { RoutingCandidate, RoutingTargetFamily } from "../../../../contracts/routing/routingProfiles";
+import type { ProfileRunType } from "../configuration/ProfileWizard";
 
 export type RunFamily = "model-only" | "sequential";
 type RunProfileFamily = RunFamily | "function-tools";
@@ -63,8 +65,31 @@ type EditorState =
   | { readonly mode: "create"; readonly family: RunProfileFamily }
   | { readonly mode: "edit"; readonly profile: RunProfile; readonly initialStep?: "tools" };
 
+export interface SetupProfileRequest {
+  readonly id: string;
+  readonly profileId: string;
+  readonly expectedRevision: string;
+  readonly family: RoutingTargetFamily | "profile.routing.preset.v1";
+  readonly mode: "edit" | "permissions";
+}
+
+export interface RunProfileDetailsRequest {
+  readonly id: number;
+  readonly candidate: RoutingCandidate;
+  readonly onAccessReview: (review: ProfileAccessReview) => void;
+}
+
 interface SystemRunProfilesPanelProps extends SystemProfilesControllerProps {
   readonly runProfiles: readonly RunProfile[];
+  readonly additionalRows?: () => JSX.Element;
+  readonly additionalCount?: number;
+  readonly additionalTotal?: number;
+  readonly onCreateRouter?: (name: string) => void;
+  readonly createRequest?: { readonly id: number; readonly family: Exclude<ProfileRunType, "routing">; readonly name: string };
+  readonly detailsRequest?: RunProfileDetailsRequest;
+  readonly setupProfileRequest?: SetupProfileRequest;
+  readonly onSetupProfileClose?: () => void;
+  readonly onDetailsClose?: (profileChanged?: boolean) => void;
   readonly query?: string;
   readonly functionTools?: FunctionToolProfileServices;
   readonly agentDebugger?: AgentDebuggerOperations;
@@ -86,7 +111,98 @@ export function SystemRunProfilesPanel(props: SystemRunProfilesPanelProps) {
   const [makeDefault, setMakeDefault] = createSignal(true);
   const [functionEditorBusy, setFunctionEditorBusy] = createSignal(false);
   const [grantBusy, setGrantBusy] = createSignal(false);
+  const [detailsNavigation, setDetailsNavigation] = createSignal<RunProfileDetailsRequest>();
+  const [reviewAfterSave, setReviewAfterSave] = createSignal(false);
+  let destinationProfileChanged = false;
+  const [grantActionHost, setGrantActionHost] = createSignal<HTMLElement>();
+  let detailsAccessReview: ProfileAccessReview | undefined;
   let dialogOrigin: HTMLElement | undefined;
+  const [setupNavigation, setSetupNavigation] = createSignal<SetupProfileRequest>();
+  const [setupLoading, setSetupLoading] = createSignal(false);
+  const [setupError, setSetupError] = createSignal<string>();
+  let setupGeneration = 0;
+  let setupPending: AbortController | undefined;
+  createEffect(() => {
+    const request = props.setupProfileRequest;
+    const operations = props.operations;
+    const tools = props.functionTools?.profiles;
+    const generation = ++setupGeneration;
+    setupPending?.abort();
+    untrack(() => {
+      if (setupNavigation()) { setEditor(undefined); setDetailsProfile(undefined); }
+      setSetupNavigation(undefined); setSetupError(undefined); setSetupLoading(false);
+      setReviewAfterSave(false); destinationProfileChanged = false;
+      if (!request || request.family === "profile.routing.preset.v1") return;
+      setSetupNavigation(request);
+      const pending = setupPending = new AbortController();
+      setSetupLoading(true);
+      const read = request.family === "agent.run.composition_preset.model_only.v1"
+        ? operations?.listCompositionPresets({ signal: pending.signal }).then(catalog => {
+          const preset = catalog.presets.find(item => item.presetId === request.profileId);
+          return preset ? { family: "model-only" as const, preset, isDefault: catalog.defaultPresetId === preset.presetId } : undefined;
+        })
+        : tools?.inspectFunctionToolProfile({ presetId: request.profileId, signal: pending.signal }).then(preset =>
+          ({ family: "function-tools" as const, preset, isDefault: controller.sequentialPresets()?.defaultPresetId === preset.presetId }));
+      void withDeadline<RunProfile | undefined>(read ?? Promise.reject(new Error("unavailable")), 8_000, "Saved profile").then(profile => {
+        if (generation !== setupGeneration || pending.signal.aborted) return;
+        if (!profile || profile.preset.presetId !== request.profileId || profile.preset.revision !== request.expectedRevision ||
+            (profile.family === "function-tools" && (profile.preset.family !== request.family || profile.preset.status !== "active"))) {
+          setSetupError("This profile changed. Return to setup to inspect its current saved revision."); return;
+        }
+        if (request.mode === "edit") openEdit(profile); else setDetailsProfile(profile);
+      }).catch(() => {
+        if (generation === setupGeneration) setSetupError("The saved profile could not be read. Reconnect or return to setup to try again.");
+      }).finally(() => { pending.abort(); if (generation === setupGeneration) setSetupLoading(false); });
+    });
+  });
+  onCleanup(() => { setupGeneration += 1; setupPending?.abort(); });
+  function closeSetup() {
+    setupGeneration += 1; setupPending?.abort();
+    setSetupNavigation(undefined); setSetupError(undefined); setSetupLoading(false);
+    props.onSetupProfileClose?.();
+  }
+  const hasParentNavigation = () => !!detailsNavigation() || !!setupNavigation();
+  const returnLabel = () => setupNavigation() ? "Back to setup" : "Back to router";
+  createEffect(() => {
+    const request = props.createRequest;
+    if (!request) return;
+    untrack(() => { openCreate(request.family); controller.setCompositionDisplayName(request.name); });
+  });
+  createEffect(() => {
+    const request = props.detailsRequest;
+    if (!request) { if (untrack(detailsNavigation)) { setDetailsNavigation(undefined); setDetailsProfile(undefined); setEditor(undefined); setReviewAfterSave(false); } return; }
+    const selected = props.runProfiles.find(item => item.preset.presetId === request.candidate.presetId && (item.family === "model-only" ? "agent.run.composition_preset.model_only.v1" : item.preset.family) === request.candidate.family && item.preset.revision === request.candidate.presetRevision);
+    untrack(() => {
+      const state = editor();
+      if (detailsNavigation() === request && ((state && editorInitialStep(state) === "tools") || reviewAfterSave())) return;
+      if (detailsNavigation() && detailsNavigation() !== request) setEditor(undefined);
+      if (detailsNavigation() !== request) detailsAccessReview = undefined;
+      destinationProfileChanged = false;
+      setReviewAfterSave(false);
+      setDetailsNavigation(request);
+      if (selected) setDetailsProfile(selected);
+      else {
+        request.onAccessReview({ presetId: request.candidate.presetId, presetRevision: request.candidate.presetRevision, state: "unavailable", scope: request.candidate.family === "agent.run.composition_preset.model_only.v1" ? "text" : "profile" });
+        closeDetails();
+      }
+    });
+  });
+  function closeDetails() {
+    if (detailsAccessReview?.state === "checking") reportAccess({ ...detailsAccessReview, state: "unavailable" });
+    detailsAccessReview = undefined;
+    setDetailsProfile(undefined);
+    setReviewAfterSave(false);
+    if (setupNavigation()) closeSetup();
+    else if (detailsNavigation()) { setDetailsNavigation(undefined); props.onDetailsClose?.(destinationProfileChanged); }
+    else restoreOrigin();
+    destinationProfileChanged = false;
+  }
+  function reportAccess(review: ProfileAccessReview) {
+    detailsAccessReview = review;
+    const navigation = detailsNavigation();
+    if (navigation?.candidate.presetId === review.presetId && navigation.candidate.presetRevision === review.presetRevision)
+      navigation.onAccessReview(review);
+  }
 
   const profiles = () => props.runProfiles.filter(profile =>
     [profile.preset.displayName, profile.preset.modelId, familyLabel(profile.family), providerDisplayName(profile.preset.modelProviderId, profile.preset.modelProviderPluginId)]
@@ -211,7 +327,8 @@ export function SystemRunProfilesPanel(props: SystemRunProfilesPanelProps) {
     setEditor({ mode: "create", family });
   }
 
-  function selectCreateFamily(family: RunProfileFamily) {
+  function selectCreateFamily(family: ProfileRunType) {
+    if (family === "routing") { const name = controller.compositionDisplayName(); setEditor(undefined); props.onCreateRouter?.(name); return; }
     const name = controller.compositionDisplayName();
     resetEditor();
     controller.setCompositionDisplayName(name);
@@ -223,6 +340,7 @@ export function SystemRunProfilesPanel(props: SystemRunProfilesPanelProps) {
     if (!profileCanBeEdited(profile)) return;
     if (event) rememberOrigin(event);
     clearErrors();
+    setReviewAfterSave(false);
     if (profile.family === "function-tools") {
       setEditor({ mode: "edit", profile, initialStep });
       return;
@@ -259,13 +377,32 @@ export function SystemRunProfilesPanel(props: SystemRunProfilesPanelProps) {
 
   function closeEditor() {
     setEditor(undefined);
-    restoreOrigin();
+    if (setupNavigation()) closeSetup(); else restoreOrigin();
   }
 
   function dismissEditor() {
     if (functionEditorBusy()) return;
     clearErrors();
-    closeEditor();
+    const state = editor();
+    if (state?.mode === "edit" && state.initialStep === "tools") {
+      setEditor(undefined); setDetailsProfile(state.profile);
+    } else closeEditor();
+  }
+
+  function savedToolProfile(profile: FunctionToolProfile) {
+    const state = editor();
+    if (state?.mode === "edit" && state.profile.family === "function-tools" && (state.initialStep === "tools" || setupNavigation()) && state.profile.preset.presetId === profile.presetId) {
+      const navigation = detailsNavigation();
+      if (navigation && navigation.candidate.presetRevision !== profile.revision) {
+        destinationProfileChanged = true;
+        navigation.onAccessReview({ presetId: navigation.candidate.presetId, presetRevision: navigation.candidate.presetRevision, state: "unavailable", scope: "profile" });
+      }
+      setReviewAfterSave(true);
+      setDetailsProfile({ family: "function-tools", preset: profile, isDefault: state.profile.isDefault });
+      setEditor(undefined);
+    } else closeEditor();
+    props.functionProfiles.saved(profile);
+    void controller.refreshPresets();
   }
 
   function closeDelete() {
@@ -354,7 +491,7 @@ export function SystemRunProfilesPanel(props: SystemRunProfilesPanelProps) {
         {(mount) => (
           <Portal mount={mount()}>
             <UiTooltip
-              label="Create a Basic Inference or Agent profile. Add MCP connections and tools to any Agent profile, including one you already use. Deleting a profile preserves run and conversation history."
+              label="Create a Basic Inference, Agent or Router profile. Add MCP connections and tools to any Agent profile, including one you already use. Deleting a profile preserves run and conversation history."
               enterDelayMs={180}
             >
               {(descriptionId) => (
@@ -384,13 +521,13 @@ export function SystemRunProfilesPanel(props: SystemRunProfilesPanelProps) {
         </For>
 
         <Show
-          when={profiles().length > 0}
+          when={profiles().length + (props.additionalCount ?? 0) > 0}
           fallback={
             <Show when={!controller.presetsLoading()}>
               <div class="profile-inventory__empty">
-                <strong>{props.runProfiles.length ? "No matching profiles" : "No run profiles yet"}</strong>
+                <strong>{(props.runProfiles.length + (props.additionalTotal ?? 0)) ? "No matching profiles" : "No run profiles yet"}</strong>
                 <p>
-                  {props.runProfiles.length ? "Try a different name, provider or model." : "Create a Basic Inference or Agent profile. You can add Memory and tools later."}
+                  {(props.runProfiles.length + (props.additionalTotal ?? 0)) ? "Try a different name, provider or model." : "Create a Basic Inference, Agent or Router profile. You can add Memory and tools later."}
                 </p>
               </div>
             </Show>
@@ -449,12 +586,13 @@ export function SystemRunProfilesPanel(props: SystemRunProfilesPanelProps) {
                     />
                   )}
                 </For>
+                {props.additionalRows?.()}
               </tbody>
             </table>
           </div>
         </Show>
 
-        <p class="profile-inventory__count">Run profiles: {profiles().length}{props.query?.trim() ? ` of ${props.runProfiles.length}` : ""}{props.functionProfiles.nextAfter() ? "+" : ""}</p>
+        <p class="profile-inventory__count">Run profiles: {profiles().length + (props.additionalCount ?? 0)}{props.query?.trim() ? ` of ${props.runProfiles.length + (props.additionalTotal ?? 0)}` : ""}{props.functionProfiles.nextAfter() ? "+" : ""}</p>
         <Show
           when={
             props.functionProfiles.error() &&
@@ -528,17 +666,14 @@ export function SystemRunProfilesPanel(props: SystemRunProfilesPanelProps) {
                 <FunctionToolProfileEditor
                   preset={functionPreset(state())}
                   initialStep={editorInitialStep(state())}
+                  reviewPermissionsAfterSave={editorInitialStep(state()) === "tools" || !!setupNavigation()}
                   services={props.functionTools}
                   nativeToolOperations={props.operations}
                   providers={controller.agenticProviders()}
                   memoryManagement={props.memoryManagement}
                   draftName={controller.compositionDisplayName()}
                   onNameChange={controller.setCompositionDisplayName}
-                  onSaved={(profile) => {
-                    props.functionProfiles.saved(profile);
-                    void controller.refreshPresets();
-                    closeEditor();
-                  }}
+                  onSaved={savedToolProfile}
                   onInspectSaved={() => {
                     props.functionProfiles.inspectUncertainSave();
                     closeEditor();
@@ -554,6 +689,13 @@ export function SystemRunProfilesPanel(props: SystemRunProfilesPanelProps) {
           )}
         </Show>
 
+        <Show when={setupLoading() || setupError()}>
+          <ProfileDialog title="Saved profile" description="Review the exact profile selected in setup." closeLabel="Close setup profile" onClose={closeSetup}
+            footer={<Button variant="secondary" onClick={closeSetup}>Back to setup</Button>}>
+            <Show when={setupLoading()}><p role="status">Reading saved profile…</p></Show>
+            <Show when={setupError()}>{message => <ProfileError message={message()} />}</Show>
+          </ProfileDialog>
+        </Show>
         <Show when={detailsProfile()}>
           {(profile) => (
             <ProfileDialog
@@ -561,38 +703,42 @@ export function SystemRunProfilesPanel(props: SystemRunProfilesPanelProps) {
               description={`${familyLabel(profile().family)} profile details`}
               closeLabel="Close profile details"
               locked={grantBusy()}
-              onClose={() => {
-                setDetailsProfile(undefined);
-                restoreOrigin();
-              }}
+              onClose={closeDetails}
+              footer={hasParentNavigation() ? <div class="profile-access-footer" ref={setGrantActionHost}>
+                <Show when={profile().family === "sequential"}><Button variant="secondary" onClick={closeDetails}>{returnLabel()}</Button></Show>
+              </div> : undefined}
             >
               <ProfileDetails
                 profile={profile()}
+                agenticHost={props.agenticHost}
                 functionTools={props.functionTools?.profiles}
                 grants={props.functionTools?.grants}
                 runControls={props.runControls}
                 onOpenRunControls={props.onOpenRunControls}
-                onOpenConnectionTools={props.onOpenConnectionTools ? target => { setDetailsProfile(undefined); props.onOpenConnectionTools?.(target); } : undefined}
+                onOpenConnectionTools={props.onOpenConnectionTools ? target => { if (setupNavigation()) setDetailsProfile(undefined); else closeDetails(); props.onOpenConnectionTools?.(target); } : undefined}
                 onGrantBusyChange={setGrantBusy}
+                onAccessReview={detailsNavigation() ? reportAccess : undefined}
+                basicInputScope={setupNavigation() ? "text" : undefined}
+                reviewAfterSave={reviewAfterSave()}
+                grantActionHost={hasParentNavigation() ? grantActionHost() : undefined}
+                onReturn={hasParentNavigation() ? closeDetails : undefined}
+                returnLabel={returnLabel()}
                 onReviewTools={() => {
                   const current = profile();
                   setDetailsProfile(undefined);
                   openEdit(current, undefined, "tools");
                 }}
               />
-              <div class="profile-subdialog__actions">
+              <Show when={!hasParentNavigation()}><div class="profile-subdialog__actions">
                 <Button variant="secondary"
                   class="system-action"
                   type="button"
                   disabled={grantBusy()}
-                  onClick={() => {
-                    setDetailsProfile(undefined);
-                    restoreOrigin();
-                  }}
+                  onClick={closeDetails}
                 >
                   Done
                 </Button>
-              </div>
+              </div></Show>
             </ProfileDialog>
           )}
         </Show>
@@ -652,27 +798,6 @@ export function SystemRunProfilesPanel(props: SystemRunProfilesPanelProps) {
   );
 }
 
-function profileStatus(profile: RunProfile) {
-  const { availability, availabilityReason } = profile.preset;
-  // A saved tool profile's listing does not inspect permissions. Its normal
-  // placeholder describes an active profile, not a failed availability check.
-  const activeToolProfile = profile.family === "function-tools"
-    && profile.preset.status === "active"
-    && availability === "indeterminate"
-    && availabilityReason === "function_tool_run_review_required";
-  if (availability === "available" || activeToolProfile)
-    return { label: "Active", state: "active", message: undefined };
-  if (availability === "unavailable")
-    return {
-      label: "Unavailable", state: "unavailable",
-      message: "This profile is unavailable. Review its settings, plugins and connections.",
-    };
-  return {
-    label: "Unknown", state: "unknown",
-    message: "This profile’s status could not be determined. Refresh profiles to try again.",
-  };
-}
-
 function RunProfileRow(props: {
   readonly profile: RunProfile;
   readonly busy: boolean;
@@ -716,132 +841,6 @@ function RunProfileRow(props: {
   </tr>;
 }
 
-export function ProfileDetails(props: {
-  readonly profile: RunProfile;
-  readonly functionTools?: FunctionToolProfileOperations;
-  readonly grants?: FunctionToolGrantOperations;
-  readonly onGrantBusyChange?: (busy: boolean) => void;
-  readonly runControls?: RunRequestControlsSource;
-  readonly onOpenRunControls?: () => void;
-  readonly onOpenConnectionTools?: (target: NonNullable<FunctionToolCatalogReadinessError["target"]>) => void;
-  readonly onReviewTools?: () => void;
-  readonly defaultKnown?: boolean;
-  readonly grantActionHost?: HTMLElement;
-  readonly onReturn?: () => void;
-}) {
-  const [setupError, setSetupError] = createSignal<string>();
-  let setupSequence = 0;
-  let setupRequest: AbortController | undefined;
-  onCleanup(() => { setupSequence += 1; setupRequest?.abort(); });
-  async function openConnectionTools(target: NonNullable<FunctionToolCatalogReadinessError["target"]>) {
-    const profile = props.profile;
-    const operations = props.functionTools;
-    if (profile.family !== "function-tools" || !operations || !props.onOpenConnectionTools) return;
-    const expected = ++setupSequence;
-    setupRequest?.abort();
-    const active = (setupRequest = new AbortController());
-    setSetupError(undefined);
-    try {
-      const current = await withDeadline(operations.inspectFunctionToolProfile({ presetId: profile.preset.presetId, signal: active.signal }), 8_000, "Profile details");
-      if (expected !== setupSequence || active.signal.aborted || props.profile.preset !== profile.preset || props.functionTools !== operations) return;
-      if (current.presetId !== profile.preset.presetId || current.revision !== profile.preset.revision || current.status !== "active" ||
-          !current.functionToolBindings.some(tool => tool.sourceClass === "remote_mcp" && tool.sourceId === target.sourceId &&
-            tool.connectionId === target.connectionId)) {
-        setSetupError("This profile changed. Close its details and review the current profile before opening connection setup.");
-        return;
-      }
-      props.onOpenConnectionTools?.(target);
-    } catch {
-      if (expected === setupSequence && props.profile.preset === profile.preset) setSetupError("The selected profile could not be verified. Review its current details before opening connection setup.");
-    } finally { active.abort(); }
-  }
-  const preset = () => props.profile.preset;
-  const status = () => profileStatus(props.profile);
-  const Details = () => <>
-      <UiKeyValueTable label="Profile details" compact>
-        <tr><th scope="row">Family</th><td>{familyLabel(props.profile.family)}</td></tr>
-        <tr><th scope="row">Status</th><td>{status().label}</td></tr>
-        <Show when={props.defaultKnown !== false}>
-          <tr><th scope="row">Family default</th><td>{props.profile.isDefault ? "Yes" : "No"}</td></tr>
-        </Show>
-        <tr><th scope="row">Model</th><td>{preset().modelId}</td></tr>
-        <Show when={props.profile.family !== "model-only"}>
-          <tr><th scope="row">Memory</th><td>
-              {props.profile.family !== "model-only" &&
-              props.profile.preset.memoryMode === "bound"
-                ? `Collection · ${props.profile.preset.memoryScopeId}`
-                : "Off"}
-            </td></tr>
-          <Show when={props.profile.family !== "function-tools"}><tr><th scope="row">Computer</th><td>
-              {props.profile.family !== "model-only"
-                ? shortIdentity(computerProfileIdentity(props.profile.preset))
-                : "—"}
-            </td></tr></Show>
-        </Show>
-      </UiKeyValueTable>
-      <Show when={status().message}>
-        {(message) => (
-          <UiAlert severity="warning">
-            {message()}
-          </UiAlert>
-        )}
-      </Show>
-      <Show when={props.profile.family !== "function-tools" && profileHasNativeToolBindings(props.profile)}>
-        <p class="profile-wizard__hint">Native-tool bindings are preserved when you save profile edits.</p>
-      </Show>
-      <Show
-        when={
-          props.profile.family === "function-tools"
-            ? props.profile.preset
-            : undefined
-        }
-      >
-        {(profile) => (
-          <FunctionToolProfileTools profile={profile()} operations={props.functionTools} />
-        )}
-      </Show>
-      <ProfileDisclosure title="Technical identifiers" class="profile-technical-details">
-        <UiKeyValueTable label="Technical identifiers" compact>
-          <tr><th scope="row">Profile ID</th><td>{preset().presetId}</td></tr>
-          <tr><th scope="row">Agent provider</th><td>{preset().agentProviderId}</td></tr>
-          <tr><th scope="row">Agent plugin</th><td>{preset().agentProviderPluginId}</td></tr>
-          <tr><th scope="row">Model provider</th><td>{preset().modelProviderId}</td></tr>
-          <tr><th scope="row">Model plugin</th><td>{preset().modelProviderPluginId}</td></tr>
-          <tr><th scope="row">Revision</th><td>{preset().revision}</td></tr>
-          <Show when={preset().availabilityReason}>
-            {(reason) => <tr><th scope="row">Status reason</th><td>{reason()}</td></tr>}
-          </Show>
-          <Show when={props.profile.family === "function-tools" ? props.profile.preset : undefined}>
-            {(profile) => <tr><th scope="row">Computer selection</th><td>{computerProfileIdentity(profile())}</td></tr>}
-          </Show>
-        </UiKeyValueTable>
-      </ProfileDisclosure>
-  </>;
-  return (
-    <div class="profile-details">
-      <Show when={setupError()}>{message => <UiAlert severity="warning">{message()}</UiAlert>}</Show>
-      <Show when={props.profile.family === "function-tools" ? props.profile.preset : undefined}>
-        {(profile) => (
-          <FunctionToolGrantPanel
-            profile={profile()}
-            operations={props.grants}
-            runControls={props.runControls}
-            onOpenRunControls={props.onOpenRunControls}
-            onReviewTools={props.onReviewTools}
-            onOpenConnectionTools={props.onOpenConnectionTools ? openConnectionTools : undefined}
-            onBusyChange={props.onGrantBusyChange}
-            actionHost={props.grantActionHost}
-            onReturn={props.onReturn}
-          />
-        )}
-      </Show>
-      <Show when={props.onReturn} fallback={<Details />}>
-        <ProfileDisclosure title="Profile details"><Details /></ProfileDisclosure>
-      </Show>
-    </div>
-  );
-}
-
 function editorInitialStep(state: EditorState) {
   return state.mode === "edit" ? state.initialStep : undefined;
 }
@@ -879,22 +878,6 @@ function profileIsHistoricalReadOnly(profile: RunProfile): boolean {
   );
 }
 
-function profileHasNativeToolBindings(profile: RunProfile): boolean {
-  return (
-    profile.family !== "model-only" &&
-    (profile.preset.imageGenerationProviderId !== null ||
-      profile.preset.webSearchProviderId !== null)
-  );
-}
-
-function computerProfileIdentity(
-  preset: SequentialCompositionPreset | FunctionToolProfile,
-): string {
-  return "computerSelectionId" in preset
-    ? preset.computerSelectionId
-    : preset.computerResourceReference;
-}
-
 const PROFILE_AUTHORITY_ERROR =
   "Trusted command authority is required to create or change profiles. Saved profiles remain readable.";
 
@@ -916,14 +899,4 @@ function editorDescription(state: EditorState): string {
   return state.mode === "create"
     ? "Set up the way your agent works, one step at a time."
     : `Review and update ${state.profile.preset.displayName}.`;
-}
-
-export function familyLabel(family: RunProfileFamily): string {
-  return family === "model-only" ? "Basic Inference" : "Agent";
-}
-
-export function familyDefaultLabel(family: RunProfileFamily): string {
-  return family === "model-only"
-    ? "Default for Basic Inference"
-    : "Default for Agent runs";
 }

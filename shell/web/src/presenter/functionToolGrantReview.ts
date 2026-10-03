@@ -3,6 +3,7 @@ import {
   CONTEXTUAL_FUNCTION_TOOLS,
   OPTIONAL_CONTEXT_FUNCTION_TOOLS,
   INSTRUCTION_CONTEXT_FUNCTION_TOOLS,
+  UNIFIED_FUNCTION_TOOLS,
   TEXT_FUNCTION_TOOLS,
   type FunctionToolProfile,
 } from "../contracts/functionTools/functionTools";
@@ -28,6 +29,9 @@ export function functionToolGrantReviewMatchesProfile(
       break;
     case INSTRUCTION_CONTEXT_FUNCTION_TOOLS:
       modelScope = "model.infer.contextual_tools.authority_scope.v3";
+      break;
+    case UNIFIED_FUNCTION_TOOLS:
+      modelScope = "model.infer.contextual_tools.authority_scope.v4";
       break;
     default:
       return false;

@@ -6,6 +6,11 @@ Date: 2026-07-11
 
 Accepted
 
+Amended by ADR-159 on 2026-10-02 solely to permit closed string declaration
+lengths up to 3145728 for additive unified-callable result representation.
+Every existing package field limit, digest, instance budget and authority stays
+exact; this declaration ceiling never enlarges an existing request or response.
+
 Amended by ADR-153 on 2026-09-19 for its opt-in v2 installed-view consumer:
 exact declared operation references intersect activated source and runtime
 sidecars, and bounded request/response instance validation is enforced before

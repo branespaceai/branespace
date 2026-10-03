@@ -2,6 +2,7 @@
 
 import tempfile
 import unittest
+from contextlib import contextmanager
 from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
@@ -32,6 +33,7 @@ from branespace.data_layer.sqlite.database.manager import (
     database_path,
     initialize_database,
 )
+from branespace.data_layer.sqlite.extensions.plugin_settings.store import SQLitePluginSettingsStore
 from branespace.data_layer.sqlite.extensions.runtime.store import SQLiteRuntimeStore
 from branespace.data_layer.sqlite.governance.permissions.scoped_store import (
     SQLiteScopedPermissionGrantStore,
@@ -41,6 +43,10 @@ from branespace.data_layer.sqlite.relevance.projections.store import (
 )
 from branespace.data_layer.sqlite.substrate.events.store import SQLiteEventStore
 from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
+from branespace.kernel.domain.extensions.plugin_settings import (
+    PluginSettingsSchemaArtifact,
+    ValidatedPluginSettingsDocument,
+)
 from branespace.kernel.domain.extensions.relevance_declarations import (
     RelevanceQueryMode,
     RelevanceRouteKind,
@@ -56,6 +62,8 @@ from branespace.kernel.domain.relevance.host_projection_jobs import (
     RelevanceHostProjectionJobAuthorization,
     RelevanceHostProjectionJobMetadata,
 )
+from branespace.kernel.services.extensions.plugin_settings.service import PluginSettingsService
+from branespace.kernel.services.extensions.runtime.service import RuntimeService
 from tests.integration.relevance.maintenance import test_coordination_sqlite as coordination
 from tests.integration.relevance.maintenance._fixtures import NOW, digest, metadata
 from tests.unit.app.services.plugin_runtime.test_relevance_provider_facets import activated_fixture
@@ -73,7 +81,7 @@ from tests.unit.relevance.test_host_projection_maintenance_authority import _sco
 
 
 class SourceReleaseCompatibilityTests(unittest.TestCase):
-    def setUp(self):
+    def setUp(self, *, saved_settings=False):
         directory = tempfile.TemporaryDirectory()
         self.addCleanup(directory.cleanup)
         self.home = Path(directory.name)
@@ -87,7 +95,10 @@ class SourceReleaseCompatibilityTests(unittest.TestCase):
         )
         self.grants = SQLiteScopedPermissionGrantStore(self.connection)
         self.source = source()
-        self.selected = selected(self.source.authority, "local", None)
+        initial = self.save_settings(self.source) if saved_settings else None
+        self.selected = selected(
+            self.source.authority, "local", None if initial is None else initial.revision
+        )
         self.mounted = mounted_runtime(
             provider_plugin_id="ai.branespace.relevance.local_vector",
             app_home=self.home,
@@ -156,8 +167,15 @@ class SourceReleaseCompatibilityTests(unittest.TestCase):
             maintenance_authority_scope_digest=self.scope.digest,
         )
         with self.transactions.transaction() as transaction:
-            job = self.runtime.create_job(
-                job_type=RELEVANCE_HOST_PROJECTION_JOB_TYPE, payload=job_metadata.payload
+            job = RuntimeService(
+                runtime=self.runtime,
+                events=SQLiteEventStore(self.connection),
+                transactions=self.transactions,
+            ).create_job_in_current_transaction(
+                scope=transaction,
+                job_type=RELEVANCE_HOST_PROJECTION_JOB_TYPE,
+                payload=job_metadata.payload,
+                actor_id="local.node.operator",
             )
             record = self.store.create(
                 scope=transaction,
@@ -318,9 +336,172 @@ class SourceReleaseCompatibilityTests(unittest.TestCase):
             self.connection.execute("SELECT COUNT(*) FROM events").fetchone()[0], events
         )
 
-    def test_current_settings_revision_change_is_not_release_compatibility(self):
-        with self.assertRaises(RelevanceSourceSemanticsChanged):
+    def test_unproved_current_settings_revision_is_unavailable(self):
+        self.assertIsNone(
             self.prove(selected_value=replace(self.selected, settings_revision="changed"))
+        )
+
+    def save_settings(self, source_value, *, mode="local"):
+        store = SQLitePluginSettingsStore(self.connection)
+        current = store.get(plugin_id=source_value.source_plugin_id)
+        artifact = PluginSettingsSchemaArtifact(
+            plugin_id=source_value.source_plugin_id,
+            plugin_version=source_value.source_plugin_version,
+            manifest_digest=source_value.source_manifest_digest,
+            schema={"type": "object"},
+        )
+        return PluginSettingsService(
+            settings=store,
+            events=SQLiteEventStore(self.connection),
+            transactions=self.transactions,
+        ).replace(
+            schema_artifact=artifact,
+            document=ValidatedPluginSettingsDocument(
+                settings={"storage_mode": mode}, model_selectors=()
+            ),
+            expected_revision=None if current is None else current.revision,
+            actor_id="local.node.operator",
+            current_schema_artifact=lambda: artifact,
+        )
+
+    def test_first_explicit_local_settings_save_preserves_exact_source_semantics(self):
+        saved = self.save_settings(self.current)
+        selected_value = replace(self.selected, settings_revision=saved.revision)
+        before = self.connection.serialize()
+        proof = self.prove(selected_value=selected_value)
+        self.assertIs(type(proof), RelevancePromotedSourceCompatibility)
+        self.assertEqual(proof.previous_scope, self.scope)
+        self.assertNotEqual(
+            proof.current_scope_facts.authority_binding_digest, self.scope.authority_binding_digest
+        )
+        self.assertNotEqual(
+            proof.current_scope_facts.privacy_scope_digest, self.scope.privacy_scope_digest
+        )
+        self.assertEqual(self.connection.serialize(), before)
+
+    def arranged(self, *, saved_settings=False):
+        fixture = SourceReleaseCompatibilityTests()
+        fixture.setUp(saved_settings=saved_settings)
+        self.addCleanup(fixture.doCleanups)
+        return fixture
+
+    def test_exact_non_null_historical_settings_revision_survives_resave(self):
+        fixture = self.arranged(saved_settings=True)
+        saved = fixture.save_settings(fixture.current)
+        proof = fixture.prove(
+            selected_value=replace(fixture.selected, settings_revision=saved.revision)
+        )
+        self.assertIs(type(proof), RelevancePromotedSourceCompatibility)
+        self.assertNotEqual(fixture.selected.settings_revision, saved.revision)
+        self.assertEqual(proof.previous_scope, fixture.scope)
+        # A second unchanged save still uses the canonical endpoint at Job creation.
+        again = fixture.save_settings(fixture.current)
+        self.assertIsNotNone(
+            fixture.prove(
+                selected_value=replace(fixture.selected, settings_revision=again.revision)
+            )
+        )
+
+    def test_mode_round_trip_never_changes_the_retained_core_local_dataset(self):
+        self.save_settings(self.current, mode="remote")
+        saved = self.save_settings(self.current)
+        self.assertIsNotNone(
+            self.prove(selected_value=replace(self.selected, settings_revision=saved.revision))
+        )
+
+    @contextmanager
+    def corrupt_canonical_evidence(self):
+        # Disposable corruption probe: restore the append-only schema before reads.
+        triggers = self.connection.execute(
+            "SELECT sql FROM sqlite_master WHERE type = 'trigger' "
+            "AND name IN ('events_no_update', 'events_no_delete')"
+        ).fetchall()
+        with self.transactions.transaction():
+            self.connection.execute("DROP TRIGGER events_no_update")
+            self.connection.execute("DROP TRIGGER events_no_delete")
+            try:
+                yield
+            finally:
+                for row in triggers:
+                    self.connection.execute(row["sql"])
+
+    def test_missing_duplicate_or_mismatched_job_event_is_unavailable(self):
+        for defect in ("missing", "duplicate", "payload", "source"):
+            with self.subTest(defect=defect):
+                fixture = self.arranged()
+                saved = fixture.save_settings(fixture.current)
+                event = fixture.connection.execute(
+                    "SELECT * FROM events WHERE event_type = 'kernel.job.created'"
+                ).fetchone()
+                with fixture.corrupt_canonical_evidence():
+                    if defect == "missing":
+                        fixture.connection.execute(
+                            "DELETE FROM events WHERE id = ?", (event["id"],)
+                        )
+                    elif defect == "duplicate":
+                        from branespace.data_layer.sqlite.serialization.json_codec import (
+                            decode_json,
+                        )
+
+                        SQLiteEventStore(fixture.connection).append(
+                            event_type=event["event_type"],
+                            actor_id=None,
+                            source=event["source"],
+                            payload=decode_json(event["payload_json"]),
+                        )
+                    elif defect == "payload":
+                        fixture.connection.execute(
+                            "UPDATE events SET payload_json = json_set(payload_json, '$.payload', json('{}')) "
+                            "WHERE id = ?",
+                            (event["id"],),
+                        )
+                    else:
+                        fixture.connection.execute(
+                            "UPDATE events SET source = 'foreign' WHERE id = ?", (event["id"],)
+                        )
+                self.assertIsNone(
+                    fixture.prove(
+                        selected_value=replace(fixture.selected, settings_revision=saved.revision)
+                    )
+                )
+
+    def test_invalid_settings_endpoint_or_projection_cannot_prove_reuse(self):
+        for defect in (
+            "missing_event",
+            "previous_revision",
+            "source",
+            "projection",
+            "missing_projection",
+        ):
+            with self.subTest(defect=defect):
+                fixture = self.arranged(saved_settings=True)
+                saved = fixture.save_settings(fixture.current)
+                with fixture.corrupt_canonical_evidence():
+                    if defect == "missing_event":
+                        fixture.connection.execute(
+                            "DELETE FROM events WHERE id = ?", (saved.revision,)
+                        )
+                    elif defect == "previous_revision":
+                        fixture.connection.execute(
+                            "UPDATE events SET payload_json = json_set(payload_json, '$.previous_revision', 'foreign') "
+                            "WHERE id = ?",
+                            (saved.revision,),
+                        )
+                    elif defect == "source":
+                        fixture.connection.execute(
+                            "UPDATE events SET source = 'foreign' WHERE id = ?", (saved.revision,)
+                        )
+                    elif defect == "projection":
+                        fixture.connection.execute(
+                            "UPDATE settings SET value_json = json_set(value_json, '$.settings.storage_mode', 'remote')"
+                        )
+                    else:
+                        fixture.connection.execute("DELETE FROM settings")
+                self.assertIsNone(
+                    fixture.prove(
+                        selected_value=replace(fixture.selected, settings_revision=saved.revision)
+                    )
+                )
 
     def test_changed_materialization_recipe_is_not_release_compatibility(self):
         facets = (

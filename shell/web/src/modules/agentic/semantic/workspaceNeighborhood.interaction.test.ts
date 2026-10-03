@@ -14,6 +14,31 @@ import { SpatialRelevanceQueryError, SpatialRelevanceIndexingPending } from "../
 describe("Agentic workspace interaction boundary", () => {
   const { disposers, renderAgentic } = createWorkspaceFixture();
 
+  test("keeps optional check details available without Spatial and dismisses them on deactivation", async () => {
+    const result = deferred<SpatialSemanticNeighborhood>();
+    const query = vi.fn<NonNullable<AgenticViewOperations["querySpatialSemanticNeighborhood"]>>(() => result.promise);
+    const durableSession = sessionWithTurn(emptySession(), completedSessionTurn(["Find related work."], completedSubmission()));
+    // This fixture has no Spatial contribution: only the conversation owner's outlet is mounted.
+    const { host, controller, getSpatialSurface } = await renderAgentic({ durableSession, querySpatialSemanticNeighborhood: query });
+    await waitFor(() => query.mock.calls.length === 1);
+    vi.useFakeTimers();
+    result.reject(new ApiClientError("Unavailable", "http", 503));
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(getSpatialSurface().getSemanticNeighborhoodProblem?.()).toBe("unavailable");
+    const trigger = host.querySelector<HTMLButtonElement>(".related-read-status-button")!;
+    expect(trigger.hidden).toBe(false);
+    expect(trigger.closest<HTMLElement>(".related-read-status-fallback")?.hidden).toBe(false);
+    expect(host.querySelector(".spatial-enhancement")).toBeNull();
+    expect(host.textContent).not.toContain("Related conversations could not be checked.");
+    trigger.click();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(document.querySelector('[role="dialog"]')?.textContent).toContain("Related conversations could not be checked.");
+    await controller.deactivate?.();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(document.querySelector('[role="dialog"]')).toBeNull();
+    expect(trigger.getAttribute("aria-expanded")).toBe("false");
+    expect(query).toHaveBeenCalledOnce();
+  });
 
   test("refreshes session A's semantic neighborhood when session B completes without reloading A", async () => {
     const sessionA = sessionWithTurn(

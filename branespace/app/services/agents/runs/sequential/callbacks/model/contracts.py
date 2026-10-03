@@ -51,8 +51,10 @@ from branespace.kernel.domain.models.model_inference_tools import (
     MODEL_INFER_CONTEXTUAL_TOOLS_REQUEST_SCHEMA_ID,
     MODEL_INFER_CONTEXTUAL_TOOLS_V2_REQUEST_SCHEMA_ID,
     MODEL_INFER_CONTEXTUAL_TOOLS_V3_REQUEST_SCHEMA_ID,
+    MODEL_INFER_CONTEXTUAL_TOOLS_V4_REQUEST_SCHEMA_ID,
     MODEL_INFER_TOOLS_REQUEST_SCHEMA_ID,
     MODEL_INFER_TOOLS_RESPONSE_SCHEMA_ID,
+    MODEL_INFER_UNIFIED_TOOLS_RESPONSE_SCHEMA_ID,
 )
 from branespace.kernel.domain.substrate.branes import Relation, RelationParticipant
 from branespace.kernel.domain.substrate.events import Event
@@ -62,6 +64,7 @@ from branespace.kernel.domain.tools.agent.authority.scopes import (
     FUNCTION_TOOLS_PROFILE,
     INSTRUCTION_CONTEXT_FUNCTION_TOOLS_PROFILE,
     OPTIONAL_CONTEXT_FUNCTION_TOOLS_PROFILE,
+    UNIFIED_FUNCTION_TOOLS_PROFILE,
 )
 from branespace.kernel.ports.substrate.secrets import SecretVault
 from branespace.kernel.ports.substrate.transactions import TransactionScope
@@ -168,6 +171,7 @@ class SequentialAgentModelCallbackIdentity:
             CONTEXTUAL_FUNCTION_TOOLS_PROFILE,
             OPTIONAL_CONTEXT_FUNCTION_TOOLS_PROFILE,
             INSTRUCTION_CONTEXT_FUNCTION_TOOLS_PROFILE,
+            UNIFIED_FUNCTION_TOOLS_PROFILE,
         }:
             raise ValueError("remote initiator requires the function-tool Run owner.")
         if not remote and (
@@ -463,6 +467,7 @@ def model_inference_intent_payload(
             CONTEXTUAL_FUNCTION_TOOLS_PROFILE: MODEL_INFER_CONTEXTUAL_TOOLS_REQUEST_SCHEMA_ID,
             OPTIONAL_CONTEXT_FUNCTION_TOOLS_PROFILE: MODEL_INFER_CONTEXTUAL_TOOLS_V2_REQUEST_SCHEMA_ID,
             INSTRUCTION_CONTEXT_FUNCTION_TOOLS_PROFILE: MODEL_INFER_CONTEXTUAL_TOOLS_V3_REQUEST_SCHEMA_ID,
+            UNIFIED_FUNCTION_TOOLS_PROFILE: MODEL_INFER_CONTEXTUAL_TOOLS_V4_REQUEST_SCHEMA_ID,
         }[identity.execution_profile]
         if function_tools
         else (
@@ -495,7 +500,9 @@ def model_inference_intent_payload(
             "model_authority_scope_digest": identity.model_authority_scope_digest,
             "request_schema_id": request_schema,
             "response_schema_id": (
-                MODEL_INFER_TOOLS_RESPONSE_SCHEMA_ID
+                MODEL_INFER_UNIFIED_TOOLS_RESPONSE_SCHEMA_ID
+                if identity.execution_profile == UNIFIED_FUNCTION_TOOLS_PROFILE
+                else MODEL_INFER_TOOLS_RESPONSE_SCHEMA_ID
                 if function_tools
                 else MODEL_INFER_RESPONSE_SCHEMA_ID
             ),
@@ -538,7 +545,8 @@ def validate_layout_for_identity(
     if type(layout) is not SequentialAgentResolvedModelLayout:
         raise TypeError("layout must be an exact resolved model layout.")
     if bool(layout.instruction_references) != (
-        identity.execution_profile == INSTRUCTION_CONTEXT_FUNCTION_TOOLS_PROFILE
+        identity.execution_profile
+        in {INSTRUCTION_CONTEXT_FUNCTION_TOOLS_PROFILE, UNIFIED_FUNCTION_TOOLS_PROFILE}
     ):
         raise SequentialAgentModelCallbackUnavailable("unavailable")
     if (

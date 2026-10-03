@@ -24,6 +24,8 @@ from branespace.kernel.domain.tools.agent.authority.scopes import (
     OPTIONAL_CONTEXT_FUNCTION_TOOLS_PROFILE,
     OPTIONAL_CONTEXT_MODEL_TOOLS_SCOPE_ID,
     RESULT_DISCLOSURE_CLASS,
+    UNIFIED_FUNCTION_TOOLS_PROFILE,
+    UNIFIED_MODEL_TOOLS_SCOPE_ID,
     ModelToolsAuthorityScope,
     ToolUseAuthorityScope,
 )
@@ -206,6 +208,7 @@ def _common(value: Mapping[str, Any], schema_id: str) -> None:
         FUNCTION_TOOLS_PROFILE,
         CONTEXTUAL_FUNCTION_TOOLS_PROFILE,
         INSTRUCTION_CONTEXT_FUNCTION_TOOLS_PROFILE,
+        UNIFIED_FUNCTION_TOOLS_PROFILE,
         OPTIONAL_CONTEXT_FUNCTION_TOOLS_PROFILE,
     ):
         _invalid()
@@ -318,6 +321,7 @@ class ToolOperationApproval:
             CONTEXTUAL_FUNCTION_TOOLS_PROFILE: "model.infer.contextual_tools.authority_scope.v1",
             OPTIONAL_CONTEXT_FUNCTION_TOOLS_PROFILE: OPTIONAL_CONTEXT_MODEL_TOOLS_SCOPE_ID,
             INSTRUCTION_CONTEXT_FUNCTION_TOOLS_PROFILE: INSTRUCTION_CONTEXT_MODEL_TOOLS_SCOPE_ID,
+            UNIFIED_FUNCTION_TOOLS_PROFILE: UNIFIED_MODEL_TOOLS_SCOPE_ID,
         }[value["execution_profile"]]
         if model["authority_scope_schema_id"] != expected_scope:
             _invalid()

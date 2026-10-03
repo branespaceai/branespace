@@ -13,9 +13,15 @@ from branespace.app.runtime.agent_worker.context import (
     _freeze_request,
     _freeze_settings,
 )
+from branespace.app.services.agents.tools.execution.protocol import (
+    OPERATION_CALLBACKS,
+    operation_proposal_from_frame,
+    require_operation_callback,
+)
 from branespace.kernel.domain.agents.sequential.contracts.sequential_requirements import (
     AGENT_RUN_FUNCTION_TOOL_EXECUTION_PROFILES,
 )
+from branespace.kernel.domain.agents.skills.skill_resources import validate_skill_result
 from branespace.kernel.domain.capabilities.contract_encoding import canonical_json_bytes
 from branespace.kernel.domain.computer.resources.artifact_acquisition import (
     ComputerArtifactAcquisitionRequest,
@@ -28,6 +34,7 @@ from branespace.kernel.domain.models.model_inference_tools import ModelAssistant
 from branespace.kernel.domain.tools.agent.authority.scopes import (
     INSTRUCTION_CONTEXT_FUNCTION_TOOLS_PROFILE,
     OPTIONAL_CONTEXT_FUNCTION_TOOLS_PROFILE,
+    UNIFIED_FUNCTION_TOOLS_PROFILE,
 )
 from branespace.kernel.domain.tools.agent.declarations.arguments import AgentToolArgumentsSchema
 from branespace.kernel.domain.tools.agent.declarations.definitions import (
@@ -58,6 +65,9 @@ from branespace.kernel.domain.tools.agent.values.json_values import (
 from branespace.kernel.domain.tools.agent.values.primitives import (
     require_correlation_id,
     require_digest,
+)
+from branespace.plugin_api.runtime.agent_tool_execution_context_v1.unified import (
+    UnifiedToolModelCallbackResult,
 )
 
 # Retained private callers omit this metadata; explicit values never use a fallback.
@@ -125,6 +135,9 @@ class _AgentRunFunctionToolWorkerContext(_AgentRunSequentialWorkerContext):
         "_tool_definition_digest",
         "_tools_stopped",
         "_computer_artifact_acquisition_available",
+        "_pending_operation",
+        "_operation_correlations",
+        "_skill_ids",
     )
     _allowed_profiles = AGENT_RUN_FUNCTION_TOOL_EXECUTION_PROFILES
     _native_tool_profiles = AGENT_RUN_FUNCTION_TOOL_EXECUTION_PROFILES
@@ -152,6 +165,7 @@ class _AgentRunFunctionToolWorkerContext(_AgentRunSequentialWorkerContext):
             not in (
                 OPTIONAL_CONTEXT_FUNCTION_TOOLS_PROFILE,
                 INSTRUCTION_CONTEXT_FUNCTION_TOOLS_PROFILE,
+                UNIFIED_FUNCTION_TOOLS_PROFILE,
             )
         ):
             raise _ContextProtocolViolation("computer artifact acquisition is unavailable.")
@@ -171,6 +185,9 @@ class _AgentRunFunctionToolWorkerContext(_AgentRunSequentialWorkerContext):
         object.__setattr__(self, "_function_handles", set())
         object.__setattr__(self, "_transcript_handle", ToolTranscriptHandle())
         object.__setattr__(self, "_pending_tool", None)
+        object.__setattr__(self, "_pending_operation", None)
+        object.__setattr__(self, "_operation_correlations", set())
+        object.__setattr__(self, "_skill_ids", frozenset())
         object.__setattr__(self, "_model_call_count", 0)
         object.__setattr__(self, "_maximum_model_rounds", maximum_model_rounds)
         object.__setattr__(self, "_last_proposal_ordinal", 0)
@@ -228,15 +245,36 @@ class _AgentRunFunctionToolWorkerContext(_AgentRunSequentialWorkerContext):
         return self._perform(reject, callback=True)
 
     def _exchange_once(self, operation, body):
+        unified = self.execution_profile == UNIFIED_FUNCTION_TOOLS_PROFILE
+        operation_callback = unified and operation in OPERATION_CALLBACKS
+        if operation_callback:
+            if self._tools_stopped or self._pending_tool is not None:
+                raise _ContextProtocolViolation("function tool continuation is unavailable.")
+            if not (operation == "skill_read" and self._model_call_count == 0):
+                if self._pending_operation is None:
+                    raise _ContextProtocolViolation("unified operation proposal is missing.")
+                require_operation_callback(self._pending_operation, operation, body)
         if operation in (
             "computer_execution",
             "image_generation",
             "web_search",
             "memory_recall",
             "computer_artifact_acquisition",
-        ) and (self._tools_stopped or self._pending_tool is not None):
+        ) and (
+            self._tools_stopped
+            or self._pending_tool is not None
+            or (self._pending_operation is not None and not operation_callback)
+        ):
             raise _ContextProtocolViolation("function tool continuation is unavailable.")
-        return super()._exchange_once(operation, body)
+        result = super()._exchange_once(operation, body)
+        if unified and operation == "skill_catalog":
+            validate_skill_result(operation, result)
+            object.__setattr__(
+                self, "_skill_ids", frozenset(item["id"] for item in result["skills"])
+            )
+        if operation_callback:
+            object.__setattr__(self, "_pending_operation", None)
+        return result
 
     def invoke_bound_tool_model_inference(self, *, layout, generation, transcript=None):
         return self._invoke_tool_model(
@@ -268,11 +306,13 @@ class _AgentRunFunctionToolWorkerContext(_AgentRunSequentialWorkerContext):
         def operation():
             instruction_call = operation_name == "tool_model_instruction_inference"
             if instruction_call != (
-                self.execution_profile == INSTRUCTION_CONTEXT_FUNCTION_TOOLS_PROFILE
+                self.execution_profile
+                in (INSTRUCTION_CONTEXT_FUNCTION_TOOLS_PROFILE, UNIFIED_FUNCTION_TOOLS_PROFILE)
             ):
                 raise _ContextProtocolViolation("function tool model profile is invalid.")
             if (
                 self._pending_tool is not None
+                or self._pending_operation is not None
                 or self._model_call_count >= self._maximum_model_rounds
             ):
                 raise _ContextProtocolViolation("function tool model ordering is invalid.")
@@ -306,6 +346,7 @@ class _AgentRunFunctionToolWorkerContext(_AgentRunSequentialWorkerContext):
             pending = self._pending_tool
             if (
                 pending is None
+                or self._pending_operation is not None
                 or self._tools_stopped
                 or type(proposal) is not ToolProposalHandle
                 or type(tool) is not ToolHandle
@@ -378,9 +419,31 @@ class _AgentRunFunctionToolWorkerContext(_AgentRunSequentialWorkerContext):
 
         return self._perform(operation, callback=True)
 
-    def _model_result(self, result: Any) -> ToolModelCallbackResult:
+    def _model_result(
+        self, result: Any
+    ) -> ToolModelCallbackResult | UnifiedToolModelCallbackResult:
         common = {"schema_id", "schema_version", "response_kind", "transcript_ordinal"}
         kind = result.get("response_kind")
+        unified = self.execution_profile == UNIFIED_FUNCTION_TOOLS_PROFILE
+        if kind == "operation_proposal":
+            if not unified or self._tools_stopped:
+                raise _ContextProtocolViolation("unified operation proposal is unavailable.")
+            proposal = operation_proposal_from_frame(result)
+            available = {
+                "computer.execute": self.computer_plan["allowance_total"] > 0,
+                "image.generate": self.image_generation_available,
+                "web.search": self.web_search_available,
+                "computer.acquire_artifact": self.computer_artifact_acquisition_available,
+                "skill.read": proposal.arguments.get("skill_id") in self._skill_ids,
+            }
+            if (
+                not available[proposal.operation]
+                or proposal.model_call_id in self._operation_correlations
+            ):
+                raise _ContextProtocolViolation("unified operation proposal is unavailable.")
+            self._operation_correlations.add(proposal.model_call_id)
+            object.__setattr__(self, "_pending_operation", proposal)
+            return UnifiedToolModelCallbackResult(proposal, self._transcript_handle)
         fields = {
             "assistant": {"assistant_text", "stop_reason"},
             "tool_proposal": {
@@ -410,6 +473,11 @@ class _AgentRunFunctionToolWorkerContext(_AgentRunSequentialWorkerContext):
             object.__setattr__(self, "_last_proposal_ordinal", ordinal)
             if kind == "rejected":
                 output = ToolObservation(value["observation"])
+                if unified:
+                    call = output.payload["model_call_id"]
+                    if call in self._operation_correlations:
+                        raise _ContextProtocolViolation("function tool correlation was reused.")
+                    self._operation_correlations.add(call)
                 if output.payload["recovery"] == "stop":
                     object.__setattr__(self, "_tools_stopped", True)
             else:
@@ -427,9 +495,14 @@ class _AgentRunFunctionToolWorkerContext(_AgentRunSequentialWorkerContext):
                     ToolProposalHandle(), tool.handle, schema.validate_arguments(arguments)
                 )
                 call = require_correlation_id(value["model_call_id"])
+                if unified:
+                    if call in self._operation_correlations:
+                        raise _ContextProtocolViolation("function tool correlation was reused.")
+                    self._operation_correlations.add(call)
                 self._function_handles.add(output.handle)
                 object.__setattr__(self, "_pending_tool", (output, ordinal, call))
-        return ToolModelCallbackResult(output, self._transcript_handle)
+        wrapper = UnifiedToolModelCallbackResult if unified else ToolModelCallbackResult
+        return wrapper(output, self._transcript_handle)
 
     def _raise_for_function_callback_error(self, value: Mapping[str, Any], role: str) -> None:
         if value.get("schema_id") == "agent.run.sequential.callback_error.v2":
@@ -443,12 +516,22 @@ class _AgentRunFunctionToolWorkerContext(_AgentRunSequentialWorkerContext):
         self._function_handles.clear()
         object.__setattr__(self, "_definitions", ())
         object.__setattr__(self, "_pending_tool", None)
+        object.__setattr__(self, "_pending_operation", None)
+        self._operation_correlations.clear()
+        object.__setattr__(self, "_skill_ids", frozenset())
 
     def _revoke_locked(self) -> None:
         super()._revoke_locked()
         self._erase_function_handles()
 
     def _freeze_after_handler_return(self):
+        with self._lock:
+            if (
+                self.execution_profile == UNIFIED_FUNCTION_TOOLS_PROFILE
+                and self._pending_operation is not None
+            ):
+                self._revoke_locked()
+                raise _ContextProtocolViolation("unified operation proposal was not consumed.")
         snapshot = super()._freeze_after_handler_return()
         self._erase_function_handles()
         return snapshot

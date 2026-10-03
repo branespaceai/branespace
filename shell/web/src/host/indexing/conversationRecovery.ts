@@ -1,11 +1,13 @@
 import type { Disposable } from "../../composition/contracts";
 import type { ConversationRecoveryOutlet, IndexingNoticeSource } from "../../contracts/relevance/recovery";
 import { feedbackNotice } from "../ui/feedbackNotice";
+import { RelatedReadStatus } from "./relatedReadStatus";
 import "./conversationRecovery.css";
 
 /** One conversation alert combines independent index and retrieval observations. */
 export class ConversationRecoveryNotice implements ConversationRecoveryOutlet {
   readonly element = document.createElement("div");
+  readonly relatedReads: RelatedReadStatus;
   readonly #notice = feedbackNotice("", "warning");
   readonly #heading = document.createElement("strong");
   readonly #message = this.#notice.querySelector<HTMLElement>(".agentic-notice__message")!;
@@ -16,6 +18,8 @@ export class ConversationRecoveryNotice implements ConversationRecoveryOutlet {
   #error = false;
 
   constructor(private readonly source?: IndexingNoticeSource) {
+    this.relatedReads = new RelatedReadStatus(() => { if (this.relatedReads) this.render(); },
+      () => this.element.nextElementSibling?.querySelector<HTMLElement>("textarea, button, [tabindex='0']") ?? undefined);
     this.element.className = "conversation-recovery spatial-status";
     const content = document.createElement("div");
     content.className = "spatial-status__content";
@@ -27,7 +31,7 @@ export class ConversationRecoveryNotice implements ConversationRecoveryOutlet {
     this.#review.addEventListener("click", () => source?.review(this.#message.textContent !== ""));
     content.append(this.#heading, this.#message, this.#actions);
     this.#notice.append(content);
-    this.element.append(this.#notice);
+    this.element.append(this.#notice, this.relatedReads.fallback);
     this.#subscription = source?.subscribe(() => this.render());
     this.render();
   }
@@ -41,6 +45,7 @@ export class ConversationRecoveryNotice implements ConversationRecoveryOutlet {
 
   dispose(): void {
     this.#subscription?.dispose();
+    this.relatedReads.dispose();
     this.element.remove();
   }
 
@@ -67,8 +72,9 @@ export class ConversationRecoveryNotice implements ConversationRecoveryOutlet {
     actions.forEach((action, index) => {
       if (this.#actions.children[index] !== action) this.#actions.insertBefore(action, this.#actions.children[index] ?? null);
     });
-    this.element.hidden = count === 0 && this.#message.hidden;
-    if (this.element.hidden) this.#notice.remove();
+    const warningHidden = count === 0 && this.#message.hidden;
+    this.element.hidden = warningHidden && !this.relatedReads.visibleInFallback;
+    if (warningHidden) this.#notice.remove();
     else if (!this.#notice.parentElement) this.element.append(this.#notice);
   }
 }

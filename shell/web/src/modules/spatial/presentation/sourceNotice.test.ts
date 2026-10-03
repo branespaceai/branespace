@@ -72,7 +72,7 @@ describe("semantic source notices", () => {
   );
 });
 
-describe("generic semantic warning stability", () => {
+describe("generic semantic status stability", () => {
   const cleanups: Array<() => void> = [];
   afterEach(() => {
     for (const cleanup of cleanups.splice(0)) cleanup();
@@ -100,11 +100,15 @@ describe("generic semantic warning stability", () => {
       toggleSelection: vi.fn(), syncRendererInteraction: vi.fn(),
     });
     cleanups.push(() => { cards.dispose(); media.dispose(); chrome.dispose(); abort.abort(); });
-    const update = (value: SpatialViewProjection, problem?: "unavailable" | "permission_needed" | "source_unavailable" | "indexing_needs_attention", session = "conversation", canRetry = true) => {
+    const update = (value: SpatialViewProjection, problem?: "unavailable" | "permission_needed" | "source_unavailable" | "indexing_needs_attention", session = "conversation", canRetry: boolean | { conversations: boolean; records: boolean } = true) => {
       cards.sync(value);
-      chrome.updateStatus(value, "reader-only", false, false, problem, canRetry, session);
+      chrome.updateStatus(value, "reader-only", false, false, problem, typeof canRetry === "boolean" ? { conversations: canRetry, records: canRetry } : canRetry, session);
     };
-    return { chrome, retry, update };
+    const details = () => {
+      container.querySelector<HTMLButtonElement>(".related-read-status-button")!.click();
+      return document.querySelector<HTMLElement>(".related-read-status-details")!;
+    };
+    return { chrome, retry, update, details };
   }
 
   test("quietly absorbs a recovered generic failure without changing freshness or requesting another read", async () => {
@@ -122,7 +126,7 @@ describe("generic semantic warning stability", () => {
   });
 
   test("tracks conversation and record failures independently without resetting on repeated renders", async () => {
-    const { chrome, retry, update } = fixture();
+    const { chrome, retry, update, details } = fixture();
     update(projection([], "complete"), "unavailable");
     await vi.advanceTimersByTimeAsync(3_000);
     update(projection([], "unavailable"), "unavailable");
@@ -130,17 +134,18 @@ describe("generic semantic warning stability", () => {
     update(projection([], "unavailable"), "unavailable");
     expect(chrome.status.hidden).toBe(true);
     await vi.advanceTimersByTimeAsync(1);
-    expect(chrome.status.textContent).toContain("Related conversations could not be checked.");
-    expect(chrome.status.textContent).not.toContain("Related records");
+    expect(details().textContent).toContain("Related conversations could not be checked.");
+    expect(details().textContent).not.toContain("Related records");
     await vi.advanceTimersByTimeAsync(3_000);
-    expect(chrome.status.textContent).toContain("Related conversations and Related records could not be checked.");
+    expect(details().textContent).toContain("Related records could not be checked.");
     update({ ...projection([], "unavailable"), domainRecordFreshness: "refreshing" }, "unavailable");
-    expect(chrome.status.hidden).toBe(false);
+    expect(chrome.status.hidden).toBe(true);
+    expect(details().textContent).toContain("Checking…");
     expect(retry).not.toHaveBeenCalled();
   });
 
   test("does not announce a retained failure during active recovery or let another lane's refresh mask a settled failure", async () => {
-    const { chrome, update } = fixture();
+    const { chrome, update, details } = fixture();
     const failed = projection([], "unavailable");
     update(failed);
     await vi.advanceTimersByTimeAsync(4_000);
@@ -151,7 +156,7 @@ describe("generic semantic warning stability", () => {
     await vi.advanceTimersByTimeAsync(4_999);
     expect(chrome.status.hidden).toBe(true);
     await vi.advanceTimersByTimeAsync(1);
-    expect(chrome.status.textContent).toContain("Related records could not be checked");
+    expect(details().textContent).toContain("Related records could not be checked");
   });
 
   test.each(["permission_needed", "source_unavailable", "indexing_needs_attention"] as const)("keeps definite %s immediately actionable while a generic failure is settling", problem => {
@@ -163,11 +168,11 @@ describe("generic semantic warning stability", () => {
   });
 
   test("keeps a definite permission explanation beside an already visible generic failure", async () => {
-    const { chrome, update } = fixture();
+    const { chrome, update, details } = fixture();
     update(projection([], "unavailable"));
     await vi.advanceTimersByTimeAsync(5_000);
     update(projection([], "unavailable"), "permission_needed");
-    expect(chrome.status.textContent).toContain("Related records could not be checked");
+    expect(details().textContent).toContain("Related records could not be checked");
     expect(chrome.status.textContent).toContain("Allow access to your selected sources in Settings → Permissions");
     expect(chrome.status.querySelector(".spatial-relevance-permissions")).not.toBeNull();
   });
@@ -188,7 +193,7 @@ describe("generic semantic warning stability", () => {
   });
 
   test("settles unknown partial-source failures independently while exposing known source permissions", async () => {
-    const { chrome, update } = fixture();
+    const { chrome, update, details } = fixture();
     const failed = { sourcePluginId: "example.crm", state: "failed", failureCode: "relevance.unknown" } as const;
     update(projection([failed]));
     expect(chrome.status.hidden).toBe(true);
@@ -197,25 +202,25 @@ describe("generic semantic warning stability", () => {
     expect(chrome.status.textContent).toContain("Permission to search Inventory");
     expect(chrome.status.textContent).not.toContain("Customer records could not be checked");
     await vi.advanceTimersByTimeAsync(2_000);
-    expect(chrome.status.textContent).toContain("Related items from Customer records could not be checked");
+    expect(details().textContent).toContain("Related items from Customer records could not be checked");
     expect(chrome.status.textContent).toContain("Permission to search Inventory");
     update({ ...projection([failed]), domainRecordFreshness: "refreshing" });
-    expect(chrome.status.textContent).toContain("Related items from Customer records could not be checked");
+    expect(details().textContent).toContain("Related items from Customer records could not be checked");
     expect(chrome.status.textContent).not.toContain("Permission to search Inventory");
     update(projection([], "complete"));
     expect(chrome.status.hidden).toBe(true);
   });
 
   test("applies the same finite grace to unexplained partial coverage and invalid projections", async () => {
-    const { chrome, update } = fixture();
+    const { chrome, update, details } = fixture();
     update(projection([]));
     expect(chrome.status.hidden).toBe(true);
     await vi.advanceTimersByTimeAsync(5_000);
-    expect(chrome.status.textContent).toContain("Some related records could not be checked");
+    expect(details().textContent).toContain("Some related records could not be checked");
     update({ ...projection([], "complete"), neighborhoodProjectionAvailable: false });
     expect(chrome.status.hidden).toBe(true);
     await vi.advanceTimersByTimeAsync(5_000);
-    expect(chrome.status.textContent).toContain("The related-item view could not be displayed");
+    expect(details().textContent).toContain("The related-item view could not be displayed");
     update(projection([], "complete"));
     expect(chrome.status.hidden).toBe(true);
   });
@@ -309,10 +314,10 @@ describe("generic semantic warning stability", () => {
   test.each(["relevance.invocation.source_no_longer_current", "relevance.invocation.provider_failed", "relevance.invocation.deadline_exceeded"])(
     "does not treat ambiguous or dispatched %s as pending",
     async failureCode => {
-      const { chrome, retry, update } = fixture();
+      const { chrome, retry, update, details } = fixture();
       update(projection([{ sourcePluginId: "example.crm", state: "failed", failureCode }]), undefined, "conversation", false);
       await vi.advanceTimersByTimeAsync(5_000);
-      expect(chrome.status.textContent).toContain("Related items from Customer records could not be checked.");
+      expect(details().textContent).toContain("Related items from Customer records could not be checked.");
       expect(chrome.alternativeSourceCoverage.hidden).toBe(true);
       expect(chrome.status.querySelector(".spatial-retrieval-retry")).toBeNull();
       expect(retry).not.toHaveBeenCalled();
@@ -320,17 +325,36 @@ describe("generic semantic warning stability", () => {
   );
 
   test("offers explicit retry for a real generic partial failure without inventing an indexing cause", async () => {
-    const { chrome, retry, update } = fixture();
+    const { chrome, retry, update, details } = fixture();
     update(projection([
       { sourcePluginId: "example.crm", state: "failed", failureCode: "relevance.invocation.provider_failed" },
     ]));
     await vi.advanceTimersByTimeAsync(5_000);
-    expect(chrome.status.textContent).toContain("Related items from Customer records could not be checked.");
+    expect(details().textContent).toContain("Related items from Customer records could not be checked.");
     expect(chrome.indexingSetup.hidden).toBe(true);
-    const action = chrome.status.querySelector<HTMLButtonElement>(".spatial-retrieval-retry");
+    const action = details().querySelector<HTMLButtonElement>("button");
     expect(action).not.toBeNull();
     action!.click();
+    expect(retry).toHaveBeenCalledExactlyOnceWith("records");
+    update({ ...projection([
+      { sourcePluginId: "example.crm", state: "failed", failureCode: "relevance.invocation.provider_failed" },
+    ]), domainRecordFreshness: "refreshing" });
+    action!.click();
     expect(retry).toHaveBeenCalledOnce();
+    expect(chrome.status.hidden).toBe(true);
+  });
+
+  test("only offers refresh for the lane with an available owner", async () => {
+    const { retry, update, details } = fixture();
+    update(projection([], "unavailable"), "unavailable", "conversation", { conversations: true, records: false });
+    await vi.advanceTimersByTimeAsync(5_000);
+    const buttons = [...details().querySelectorAll<HTMLButtonElement>("section button")];
+    const records = buttons.find(button => button.textContent === "Refresh related records")!;
+    const conversations = buttons.find(button => button.textContent === "Refresh related conversations")!;
+    expect(records.hidden).toBe(true);
+    expect(records.disabled).toBe(true);
+    conversations.click();
+    expect(retry).toHaveBeenCalledExactlyOnceWith("conversations");
   });
 });
 

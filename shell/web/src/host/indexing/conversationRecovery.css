@@ -15,6 +15,14 @@
 .conversation-recovery .spatial-status__content { display: grid; gap: .75rem; min-width: 0; }
 .conversation-recovery .spatial-status__actions { display: flex; flex-wrap: wrap; gap: .5rem; }
 .conversation-recovery .spatial-status__actions:empty { display: none; }
+.related-read-status-fallback { display: flex; justify-content: flex-start; }
+.related-read-status-fallback[hidden], .related-read-status-button[hidden] { display: none !important; }
+.related-read-status-button {
+  width: 2rem; height: 2rem; min-width: 2rem; padding: .35rem; flex: none;
+  border-radius: 50%; color: var(--br-text-muted); pointer-events: auto;
+}
+.related-read-status-details { display: grid; gap: 1rem; }
+.related-read-status-details p { margin: .4rem 0 .75rem; }
 @media (max-width: 760px) {
   .conversation-recovery.spatial-status--composer { width: calc(100% - 1rem); margin-block: .5rem; }
 }

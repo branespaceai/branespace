@@ -6,6 +6,10 @@ Date: 2026-09-09
 
 Accepted
 
+Amended by ADR-159 on 2026-10-02 only for additive unified-callable v4 model
+presentation and correlation. Existing role ownership, approvals, grants, limits,
+byte custody and historical packages retain their meanings.
+
 Accepted after the owner approved plugin-packaged portable skills, automatic
 availability across Profiles, explicit `$` and `/` invocation, and implementation
 in R&D mode. Acceptance does not claim implementation or release qualification.

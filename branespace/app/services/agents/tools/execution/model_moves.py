@@ -97,6 +97,7 @@ from branespace.kernel.domain.models.model_invocations import (
 from branespace.kernel.domain.tools.agent.authority.scopes import (
     INSTRUCTION_CONTEXT_FUNCTION_TOOLS_PROFILE,
     OPTIONAL_CONTEXT_FUNCTION_TOOLS_PROFILE,
+    UNIFIED_FUNCTION_TOOLS_PROFILE,
 )
 from branespace.kernel.domain.tools.agent.execution.artifact_acquisition_facts import (
     COMPUTER_ARTIFACT_ACQUISITION_MOVE_TYPE,
@@ -233,7 +234,7 @@ class FunctionToolModelMoves:
                 layout.text_inputs,
                 self._bound.artifacts,
                 generation,
-                (),
+                None,
                 text_composition=layout.text_composition,
                 instructions="\n\n".join(layout.instruction_texts)
                 if layout.instruction_texts
@@ -423,6 +424,7 @@ class FunctionToolModelMoves:
         if self._bound.identity.execution_profile in {
             OPTIONAL_CONTEXT_FUNCTION_TOOLS_PROFILE,
             INSTRUCTION_CONTEXT_FUNCTION_TOOLS_PROFILE,
+            UNIFIED_FUNCTION_TOOLS_PROFILE,
         }:
             move_types = (*move_types, COMPUTER_ARTIFACT_ACQUISITION_MOVE_TYPE)
         moves = tuple(self._store.list_moves_for_run(self._bound.identity.run_id))

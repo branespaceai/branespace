@@ -47,6 +47,31 @@ class ArchitectureBoundaryTests(unittest.TestCase):
                 "__init__.py",
                 "response_selection.py",
             },
+            # ADR-171 has a small selection owner and an independent Profile
+            # configuration owner; neither is an Agent execution implementation.
+            Path("app/services/agents/routing"): {
+                "__init__.py",
+                "catalog_readiness.py",
+                "inspection.py",
+                "invocation.py",
+                "submission_context.py",
+            },
+            Path("app/services/agents/routing_profiles"): {
+                "__init__.py",
+                "authority.py",
+                "candidates.py",
+                "commands.py",
+                "errors.py",
+                "reviews.py",
+                "service.py",
+            },
+            Path("app/services/agents/debugging"): {
+                "attribution.py",
+                "capture.py",
+                "history.py",
+                "projection.py",
+                "values.py",
+            },
             Path("app/services/governance/computer_delegation_policy"): {
                 "__init__.py",
                 "service.py",
@@ -262,6 +287,7 @@ class ArchitectureBoundaryTests(unittest.TestCase):
                 "queries_v2.py",
             },
             "extensions/runtime/computer": {
+                "computer_catalog_metadata.py",
                 "computer_challenge_preparation_handoff.py",
                 "computer_mount_state.py",
                 "computer_mounts.py",
@@ -595,6 +621,7 @@ class ArchitectureBoundaryTests(unittest.TestCase):
                 "preset_selection.py",
             },
             "runtime": {
+                "function_tool_closed_presentation.py",
                 "function_tool_execution.py",
                 "function_tool_preparation.py",
                 "function_tool_run_binding.py",

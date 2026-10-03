@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import hashlib
 import unittest
+from dataclasses import replace
 
 from branespace.app.server.features.relevance_federation import (
     AppRelevanceFederationEndpoint,
@@ -46,6 +47,9 @@ from branespace.surfaces.http.features.relevance.relevance_federation.contracts 
     RelevanceFederationEndpointNoEnabledRoutes,
     RelevanceFederationEndpointPermissionNeeded,
     RelevanceFederationEndpointUnavailable,
+)
+from branespace.surfaces.http.features.relevance.relevance_federation.schemas import (
+    RelevanceFederationResponse,
 )
 from tests.contract.relevance._query_v1_test_support import (
     _authority_query_request,
@@ -142,6 +146,77 @@ class AppRelevanceFederationEndpointTests(unittest.TestCase):
             _query(AppRelevanceFederationEndpoint(query_service=_QueryService(denied)))
         with self.assertRaises(RelevanceFederationEndpointUnavailable):
             _query(AppRelevanceFederationEndpoint(query_service=_QueryService(unavailable)))
+
+    def test_missing_local_index_preserves_each_known_prerequisite_without_results(self) -> None:
+        for reason in (
+            "relevance.ranking_unavailable",
+            "relevance.scoped_grant_unavailable",
+            "relevance.indexing_pending",
+            "relevance.query_busy",
+        ):
+            with self.subTest(reason=reason):
+                result = _index_prerequisite_result(reason)
+                service = _QueryService(result)
+                projection = _query(AppRelevanceFederationEndpoint(query_service=service))
+                payload = RelevanceFederationResponse.from_projection(projection)
+                self.assertEqual(payload.state, "unavailable")
+                self.assertEqual(payload.results, [])
+                self.assertIsNone(payload.focus_version_id)
+                self.assertEqual(
+                    [
+                        (route.source_plugin_id, route.failure_code)
+                        for route in payload.routes.failed
+                    ],
+                    [
+                        (_SOURCE_PLUGIN_ID, "relevance.ranking_unavailable"),
+                        ("example.other", reason),
+                    ],
+                )
+                self.assertEqual(len(service.calls), 1)
+
+    def test_index_prerequisite_does_not_hide_unknown_failed_or_external_work(self) -> None:
+        preparation = RelevanceCoordinationLaneState.PREPARATION_UNAVAILABLE
+        for reason, state in (
+            ("relevance.preparation_unavailable", preparation),
+            (
+                "relevance.invocation.provider_failed",
+                RelevanceCoordinationLaneState.INVOCATION_FAILED,
+            ),
+            (
+                "relevance.invocation.outcome_unknown",
+                RelevanceCoordinationLaneState.INVOCATION_FAILED,
+            ),
+            ("relevance.ranking_unavailable", RelevanceCoordinationLaneState.INVOCATION_FAILED),
+        ):
+            with self.subTest(reason=reason, state=state):
+                result = _index_prerequisite_result(reason, state=state)
+                with self.assertRaises(RelevanceFederationEndpointUnavailable):
+                    _query(AppRelevanceFederationEndpoint(query_service=_QueryService(result)))
+        result = _index_prerequisite_result("relevance.ranking_unavailable")
+        for lane in (
+            replace(
+                result.lanes[1],
+                request=RelevanceQueryRequest.from_payload(_authority_query_request()),
+            ),
+            replace(result.lanes[1], route_kind=RelevanceRouteKind.AUTHORITY_LOCAL_PROVIDER),
+            RelevanceCoordinatedLane(
+                source_plugin_id="example.other",
+                authority_id=None,
+                authority_mode_id=None,
+                route_kind=None,
+                state=RelevanceCoordinationLaneState.DISCOVERY_UNAVAILABLE,
+                reason_code="relevance.route_unavailable",
+            ),
+        ):
+            with self.subTest(
+                state=lane.state, route=lane.route_kind, request=lane.request is not None
+            ):
+                mixed = replace(result, lanes=(result.lanes[0], lane))
+                with self.assertRaises(RelevanceFederationEndpointUnavailable):
+                    _query(AppRelevanceFederationEndpoint(query_service=_QueryService(mixed)))
+        mismatched = replace(result, federation=_accepted_result().federation)
+        with self.assertRaises(RelevanceFederationEndpointUnavailable):
+            _query(AppRelevanceFederationEndpoint(query_service=_QueryService(mismatched)))
 
 
 class AppRelevanceAuthorizationEndpointTests(unittest.TestCase):
@@ -520,6 +595,44 @@ def _route(
         route_kind=route_kind,
         route_coordinate_digest=_digest("coordinate"),
         request_route_digest=request_route_digest,
+    )
+
+
+def _index_prerequisite_result(
+    reason: str,
+    *,
+    state: RelevanceCoordinationLaneState = RelevanceCoordinationLaneState.PREPARATION_UNAVAILABLE,
+) -> RelevanceCoordinationResult:
+    route = _route(route_kind=RelevanceRouteKind.HOST_LOCAL_PROJECTION)
+    other = replace(route, source_plugin_id="example.other", authority_id="example.other/supabase")
+    return RelevanceCoordinationResult(
+        lanes=tuple(
+            RelevanceCoordinatedLane(
+                source_plugin_id=item.source_plugin_id,
+                authority_id=item.authority_id,
+                authority_mode_id=item.authority_mode_id,
+                route_kind=item.route_kind,
+                state=lane_state,
+                reason_code=code,
+            )
+            for item, code, lane_state in (
+                (
+                    route,
+                    "relevance.ranking_unavailable",
+                    RelevanceCoordinationLaneState.PREPARATION_UNAVAILABLE,
+                ),
+                (other, reason, state),
+            )
+        ),
+        federation=federate_relevance_lanes(
+            (
+                RelevanceFederationLaneOutcome(
+                    route=route, failure_code="relevance.ranking_unavailable"
+                ),
+                RelevanceFederationLaneOutcome(route=other, failure_code=reason),
+            ),
+            max_results=4,
+        ),
     )
 
 

@@ -1,3 +1,4 @@
+import type { OpenRoutingProfileDetails } from "../../../contracts/routing/profileNavigation";
 import type { AgenticHostOperations } from "../../../contracts/agents/agentic";
 import type { RunRequestControlsSource } from "../../../contracts/agents/runRequestControls";
 import type { FeedbackOperations } from "../../../contracts/feedback/feedback";
@@ -47,6 +48,7 @@ export interface ShellCompositionWorkspaceProps {
   sourceName?: (pluginId: string) => string | undefined;
   onOpenRelevancePermissions?: (category: "query" | "maintenance") => void;
   onOpenFunctionToolProfileDetails?: OpenFunctionToolProfileDetails;
+  onOpenRoutingProfileDetails?: OpenRoutingProfileDetails;
   onOpenRunControls?: () => void;
   runControls?: RunRequestControlsSource;
   onUtilityStateChange?: (state: WorkspaceUtilityState) => void;

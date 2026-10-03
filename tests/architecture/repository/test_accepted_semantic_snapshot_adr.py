@@ -294,6 +294,14 @@ class AcceptedRelevanceAdrTests(unittest.TestCase):
             "without corpus scans or model calls",
             "typed incompatibility only after response, target, space and generation validation",
             "exceptions or malformed responses prove no recipe change",
+            "For a Core-local source, settings revision alone is not a semantic change",
+            "Canonical Job creation and settings events prove its historical revision or absence",
+            "agree with the current settings projection",
+            "historical authority, privacy and tenant digests exactly for the same current "
+            "Core-local mode, source and corpus",
+            "Facets, materialization, embedding and ranking semantics still need the proof above",
+            "never remote/local fallback, copying or synchronization",
+            "Current settings still fence authority and require the fresh Job and grants below",
             "Same-route queries may use that exact promoted generation",
             "fresh current-route Job and generation, seeded model-free",
             "provider must validate the sealed handoff and its stored format",
@@ -326,6 +334,14 @@ class AcceptedRelevanceAdrTests(unittest.TestCase):
             "In-place amended on 2026-09-30 with owner approval",
             markdown_section(records["161"], "Status"),
         )
+        self.assertIn(
+            "In-place amended on 2026-10-01 with owner approval",
+            markdown_section(records["161"], "Status"),
+        )
+        self.assertIn(
+            "Amended by ADR-161 on 2026-10-01",
+            markdown_section(records["156"], "Status"),
+        )
         multimodal = _normalized_relevance_decision("157")
         for clause in (
             "substituting only its verified artifact leaf",
@@ -341,6 +357,11 @@ class AcceptedRelevanceAdrTests(unittest.TestCase):
         self.assertIn("coordinated with ADR-118/121/156/157", spine)
         self.assertIn("unavailable proof is not evidence of required reindexing", spine)
         self.assertIn("No new ADR, companion, vector relabeling", spine)
+        self.assertIn(
+            "owner-approved 2026-10-01 amendment admits proved semantically neutral source-settings",
+            spine,
+        )
+        self.assertIn("current grants and a fresh route Job remain mandatory", spine)
 
     def test_facade_register_and_numbering_are_current(self) -> None:
         facade = (

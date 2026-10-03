@@ -44,6 +44,9 @@ class _LifecycleRelevanceMaintenanceWorker:
     def start(self) -> None:
         self.events.append("relevance.start")
 
+    def begin_shutdown(self) -> None:
+        self.events.append("relevance.begin_shutdown")
+
     def stop(self) -> None:
         self.events.append("relevance.stop")
 

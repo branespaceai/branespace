@@ -28,6 +28,7 @@ export function createDialogController(options: {
   role?: DialogWindowProps["role"];
   dismissOnOutside?: boolean;
   restoreFocus?: boolean;
+  onCloseAutoFocus?: DialogWindowProps["onCloseAutoFocus"];
   initialFocus?: () => HTMLElement | undefined;
   headerActions?: DialogWindowProps["headerActions"];
 }): DialogController {

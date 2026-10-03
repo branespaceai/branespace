@@ -4,6 +4,7 @@ import type { FunctionToolGrantRequirement } from "../contracts/functionTools/fu
 import {
   CONTEXTUAL_FUNCTION_TOOLS,
   INSTRUCTION_CONTEXT_FUNCTION_TOOLS,
+  UNIFIED_FUNCTION_TOOLS,
   OPTIONAL_CONTEXT_FUNCTION_TOOLS,
   TEXT_FUNCTION_TOOLS,
   type FunctionToolProfile,
@@ -16,6 +17,7 @@ describe("Profile permission readiness", () => {
     [CONTEXTUAL_FUNCTION_TOOLS, "model.infer.contextual_tools.authority_scope.v1"],
     [OPTIONAL_CONTEXT_FUNCTION_TOOLS, "model.infer.contextual_tools.authority_scope.v2"],
     [INSTRUCTION_CONTEXT_FUNCTION_TOOLS, "model.infer.contextual_tools.authority_scope.v3"],
+    [UNIFIED_FUNCTION_TOOLS, "model.infer.contextual_tools.authority_scope.v4"],
   ] as const;
 
   test.each(profileScopes)("requires the exact model authority scope for %s", (executionProfile, expectedScope) => {

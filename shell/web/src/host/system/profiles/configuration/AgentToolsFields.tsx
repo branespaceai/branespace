@@ -1,6 +1,6 @@
 import { Show, createEffect, createSignal, onCleanup, onMount } from "solid-js";
 import {
-  TEXT_FUNCTION_TOOLS, OPTIONAL_CONTEXT_FUNCTION_TOOLS, INSTRUCTION_CONTEXT_FUNCTION_TOOLS,
+  TEXT_FUNCTION_TOOLS, OPTIONAL_CONTEXT_FUNCTION_TOOLS, INSTRUCTION_CONTEXT_FUNCTION_TOOLS, UNIFIED_FUNCTION_TOOLS,
   type AgentToolSelection, type FunctionToolExecutionProfile, type FunctionToolOptions,
 } from "../../../../contracts/functionTools/functionTools";
 import type { FunctionToolProfileServices } from "../functionTools/functionToolProfilesController";
@@ -129,7 +129,8 @@ export function AgentToolsFields(props: {
     <ProfileDisclosure title="Conversation inputs" class="function-tool-input-options">
     <div class="profile-editor-fields">
       <ProfileSelect label="Conversation inputs for tools" value={profile()} disabled={props.disabled || loading() || catalogBusy()}
-        options={[{ value: INSTRUCTION_CONTEXT_FUNCTION_TOOLS, label: "Text and files (recommended)" },
+        options={[{ value: UNIFIED_FUNCTION_TOOLS, label: "Unified tools, text and files" },
+          { value: INSTRUCTION_CONTEXT_FUNCTION_TOOLS, label: "Text and files" },
           { value: TEXT_FUNCTION_TOOLS, label: "Messages" }, { value: OPTIONAL_CONTEXT_FUNCTION_TOOLS, label: "Text and files" }]}
         onChange={value => setProfile(value as FunctionToolExecutionProfile)} />
     </div>

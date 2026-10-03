@@ -74,6 +74,7 @@ export function ShellRoot(props: ShellRootProps) {
           runtimeKind: import.meta.env.DEV ? "development" : "installed",
         });
   const initialAuthoritySnapshot = authority?.snapshot();
+  const [preferenceScope, setPreferenceScope] = createSignal(initialAuthoritySnapshot?.preferenceScope);
   const [authorityState, setAuthorityState] = createSignal<ShellAuthorityState>(
     initialAuthoritySnapshot?.state ?? "unpaired",
   );
@@ -94,6 +95,7 @@ export function ShellRoot(props: ShellRootProps) {
     if (authority !== undefined) {
       unsubscribeAuthority = authority.subscribe((snapshot) => {
         setAuthorityState(snapshot.state);
+        setPreferenceScope(snapshot.preferenceScope);
         setRecoveryGuidance(snapshot.recoveryGuidance);
         if (snapshot.recoveryNotice !== undefined) {
           setRecoveryNotice(snapshot.recoveryNotice);
@@ -142,6 +144,7 @@ export function ShellRoot(props: ShellRootProps) {
     ) : (
       <ProductShell
         commands={commandOperations()}
+        preferenceScope={preferenceScope()}
         reconcileManagedRuntime={authority?.reconcileManagedRuntime}
         recoveryRegion={recoveryRegion()}
         workspaceCommands={authority?.commands}
@@ -241,6 +244,7 @@ interface ShellApplicationProps {
 }
 
 interface ProductShellProps extends ShellApplicationProps {
+  preferenceScope?: string;
   reconcileManagedRuntime: ManagedRuntimeReconciler | undefined;
   workspaceCommands: TrustedCommandOperations | undefined;
   workspaceAuthorityState: "active" | "locked" | "suspended";
@@ -269,6 +273,9 @@ function ProductShell(props: ProductShellProps) {
           connections={props.commands}
           remoteTools={props.commands}
           functionToolProfiles={props.commands}
+          updateSetup={props.commands?.updateSetup}
+          updateSetupPreferenceScope={props.preferenceScope}
+          routingProfiles={props.commands?.routingProfiles}
           functionToolGrants={props.commands}
           browserBindings={props.commands}
           domainRecordAuthorities={props.commands}

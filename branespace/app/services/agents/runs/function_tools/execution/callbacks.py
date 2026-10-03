@@ -41,6 +41,9 @@ from branespace.app.services.agents.tools.execution.local import (
 )
 from branespace.app.services.agents.tools.execution.model_moves import FunctionToolModelMoves
 from branespace.app.services.agents.tools.execution.protocol import FunctionToolProtocolState
+from branespace.app.services.agents.tools.unified_execution.diagnostics import (
+    report_proposal_rejection,
+)
 from branespace.app.services.governance.connections.execution.tools import (
     RemoteFunctionToolExecutor,
 )
@@ -54,12 +57,15 @@ from branespace.data_layer.sqlite.agents.delegations.tool_invocations import (
     ToolInvocationPersistenceError,
 )
 from branespace.kernel.domain.capabilities.contract_encoding import canonical_json_bytes
+from branespace.kernel.domain.governance.agent_run_policy import HISTORICAL_MAXIMUM_MODEL_ROUNDS
 from branespace.kernel.domain.models.model_inference_tools import (
     ModelAssistantOutput,
     ModelMalformedProposal,
     ModelToolProposal,
+    ModelUnifiedToolProposal,
 )
 from branespace.kernel.domain.tools.agent.authority.approvals import ToolOperationApproval
+from branespace.kernel.domain.tools.agent.authority.scopes import UNIFIED_FUNCTION_TOOLS_PROFILE
 from branespace.kernel.domain.tools.agent.execution.exchange import ModelToolObservationFrame
 from branespace.kernel.domain.tools.agent.execution.worker_values import (
     ToolInvocationResult,
@@ -141,8 +147,15 @@ class FunctionToolWorkerCallbacks:
         self._custody = custody
         self._definitions = custody.worker_definitions()
         self._protocol = FunctionToolProtocolState(
-            [item.definition.payload for item in self._definitions]
+            [item.definition.payload for item in self._definitions],
+            maximum_model_rounds=(
+                custody._maximum_model_rounds
+                if bound.identity.execution_profile == UNIFIED_FUNCTION_TOOLS_PROFILE
+                else HISTORICAL_MAXIMUM_MODEL_ROUNDS
+            ),
+            unified=bound.identity.execution_profile == UNIFIED_FUNCTION_TOOLS_PROFILE,
         )
+        self._unified = None
         self._thread, self._closed, self._busy = current_thread(), Event(), False
         self._last_operation = 0
         self._host_attached = False
@@ -229,6 +242,35 @@ class FunctionToolWorkerCallbacks:
         self._model_result = None
         try:
             response = result.response.result
+            if type(response) is ModelMalformedProposal:
+                report_proposal_rejection(
+                    source_model_move_id=result.move.id, stage="provider_response"
+                )
+            if type(response) is ModelUnifiedToolProposal:
+                if self._unified is None:
+                    raise ValueError("unified_tool_custody_unavailable")
+                if self._unified.contains(response.tool_alias):
+                    try:
+                        frame = self._unified.admit(
+                            proposal=response,
+                            source_model_move_id=result.move.id,
+                            selected_entry_count=len(self._custody._transcript),
+                        )
+                    except ValueError, TypeError:
+                        response = ModelMalformedProposal("proposal_malformed")
+                    else:
+                        self._protocol.observe_operation_model(frame)
+                        self._check()
+                        return frame
+                else:
+                    try:
+                        response = ModelToolProposal(response.tool_alias, response.arguments_json)
+                    except ValueError, TypeError:
+                        report_proposal_rejection(
+                            source_model_move_id=result.move.id,
+                            stage="function_proposal_conversion",
+                        )
+                        response = ModelMalformedProposal("proposal_malformed")
             frame = {
                 "schema_id": "agent.run.sequential.model_callback_result.v2",
                 "schema_version": 2,
@@ -504,6 +546,8 @@ class FunctionToolWorkerCallbacks:
 
     def close(self):
         self._closed.set()
+        if current_thread() is self._thread and self._unified is not None:
+            self._unified.close()
         self._rejections.close()
         self._presenter.close()
         self._executor.close()

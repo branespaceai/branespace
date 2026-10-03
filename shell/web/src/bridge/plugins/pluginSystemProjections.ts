@@ -123,7 +123,7 @@ function parsePluginList(value: unknown) {
         "enabled",
         "activated",
         "runtime_loaded",
-        ...["summary", "description", "runtime_reconciliation_required", "source_only"].filter(key => Object.hasOwn(item, key)),
+        ...["summary", "description", "runtime_reconciliation_required", "source_only", "installed_release_activated"].filter(key => Object.hasOwn(item, key)),
       ]);
       const parsed = {
         pluginId: requirePluginId(item.plugin_id),
@@ -153,6 +153,8 @@ function parsePluginList(value: unknown) {
         lifecycleState: requireNullableLifecycleState(item.lifecycle_state),
         enabled: requireNullableBoolean(item.enabled, "Enabled state"),
         activated: requireBoolean(item.activated, "Activated state"),
+        installedReleaseActivated: Object.hasOwn(item, "installed_release_activated")
+          ? requireBoolean(item.installed_release_activated, "Installed release activation state") : undefined,
         runtimeLoaded: requireBoolean(item.runtime_loaded, "Runtime state"),
         runtimeReconciliationRequired: Object.hasOwn(item, "runtime_reconciliation_required")
           ? requireNullableBoolean(item.runtime_reconciliation_required, "Runtime reconciliation state") : null,
@@ -701,12 +703,17 @@ function requirePluginListEntryCoherence(
     readonly lifecycleState: string | null;
     readonly enabled: boolean | null;
     readonly activated: boolean;
+    readonly installedReleaseActivated?: boolean;
     readonly runtimeLoaded: boolean;
     readonly runtimeReconciliationRequired: boolean | null;
   },
   manifestPath: string | null,
   lifecycleError: string | null,
 ): void {
+  if ((entry.installedReleaseActivated && (entry.installed !== true || entry.enabled !== true || entry.lifecycleState !== "enabled"))
+    || (entry.activated && entry.installedReleaseActivated === false)) {
+    throw new TypeError("Plugin list installed release activation state is inconsistent.");
+  }
   if (entry.sourceOnly && (!entry.sourceDiscovered || entry.activated || entry.runtimeLoaded)) {
     throw new TypeError("Plugin list source-only state is inconsistent.");
   }

@@ -79,6 +79,21 @@ class FunctionToolReceiptItemsResponse(StrictSchema):
     next_after_sequence: PositiveSigned64 | None
 
 
+class NativeToolActivityResponse(StrictSchema):
+    kind: Literal[
+        "web_search", "image_generation", "computer_execution", "computer_artifact_acquisition"
+    ]
+    succeeded: NonnegativeSigned64
+    unsuccessful: NonnegativeSigned64
+    unresolved: Annotated[int, Field(strict=True, ge=0, le=1)]
+
+    @model_validator(mode="after")
+    def nonempty(self):
+        if self.succeeded + self.unsuccessful + self.unresolved == 0:
+            raise ValueError("native_tool_activity_empty")
+        return self
+
+
 class FunctionToolTurnReceiptPageResponse(FunctionToolReceiptItemsResponse):
     schema_id: Literal["conversation.turn.tool_receipt_page.v1"]
     schema_version: ExactOne
@@ -94,9 +109,19 @@ class FunctionToolTurnReceiptPageResponse(FunctionToolReceiptItemsResponse):
     known_attempt_count: NonnegativeSigned64
     known_unsuccessful_count: NonnegativeSigned64
     completed_with_tool_limitations: bool
+    native_tool_activity: Annotated[list[NativeToolActivityResponse], Field(max_length=4)]
 
     @model_validator(mode="after")
     def summary(self):
+        if (
+            len({item.kind for item in self.native_tool_activity}) != len(self.native_tool_activity)
+            or sum(item.unresolved for item in self.native_tool_activity) > 1
+            or self.job_id is None
+            and self.native_tool_activity
+            or self.run_classification == "completed"
+            and any(item.unresolved or item.unsuccessful for item in self.native_tool_activity)
+        ):
+            raise ValueError("native_tool_activity_invalid")
         if (
             self.known_unsuccessful_count > self.known_attempt_count
             or len(self.items) > self.known_attempt_count

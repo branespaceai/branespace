@@ -33,7 +33,7 @@ export function SystemRunProfileEditor(props: {
   readonly agenticHostAvailable: boolean;
   readonly controller: SystemProfilesController;
   readonly memoryManagement?: ProfileMemoryManagement;
-  readonly onFamilyChange: (family: RunFamily) => void;
+  readonly onFamilyChange: (family: ProfileRunType) => void;
   readonly functionTools?: FunctionToolProfileServices;
   readonly preset?: SequentialCompositionPreset;
   readonly onBusyChange?: (busy: boolean) => void;
@@ -155,7 +155,7 @@ export function SystemRunProfileEditor(props: {
   }
   function changeFamily(family: ProfileRunType) {
     setStep("basics");
-    props.onFamilyChange(family === "model-only" ? "model-only" : "sequential");
+    props.onFamilyChange(family);
   }
   return (
     <ProfileWizard

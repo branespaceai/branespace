@@ -1,4 +1,6 @@
 import type { AgenticViewAttribution } from "../../../contracts/agents/agentic";
+import type { RoutingConversationOperations } from "../../../contracts/routing/routingRuns";
+import { createRoutingConversationOperations } from "../../routing/routingRunClient";
 import { FunctionToolProfileToolsChangedError, type FunctionToolGrantOperations } from "../../../contracts/functionTools/functionToolGrants";
 import type {
   FunctionToolConversationOperations,
@@ -55,6 +57,10 @@ export interface FunctionToolConversationHost {
   bindView(
     attribution: AgenticViewAttribution,
   ): FunctionToolConversationOperations;
+  bindRoutingView?(attribution: AgenticViewAttribution): {
+    readonly functionTools: FunctionToolConversationOperations;
+    readonly routing: RoutingConversationOperations;
+  };
   clear(): void;
 }
 interface OwnedTurn {
@@ -157,8 +163,7 @@ export function createFunctionToolConversationHost(
     return turn;
   }
 
-  return {
-    bindView(_attribution) {
+  function bindView(_attribution: AgenticViewAttribution) {
       const owner = {};
       let active = true;
       function requireView() {
@@ -208,6 +213,28 @@ export function createFunctionToolConversationHost(
         pendingSubmissions.delete(owner);
         return submitted;
       }
+      const routing = createRoutingConversationOperations(client, {
+        current() { requireView(); return current(); },
+        adopt(submitted, selection) {
+          requireView();
+          const parent = current(), turn = submitted.turn, existing = turns.get(turn.turnId);
+          if (turn.selection.presetId !== selection.presetId || turn.selection.presetRevision !== selection.presetRevision || pendingSubmissions.has(owner)) throw unavailable();
+          if (existing) {
+            if (existing.owner !== owner || existing.parentId !== parent.metadata.presenterSessionId || existing.generation !== parent.generation || existing.selection.sessionId !== turn.sessionId || JSON.stringify(existing.selection) !== JSON.stringify({ ...selection, sessionId: turn.sessionId, turnId: turn.turnId })) throw unavailable();
+            return;
+          }
+          for (const [id, previous] of turns) if (previous.terminal) { wipe(previous); turns.delete(id); }
+          if (turns.size + pendingSubmissions.size >= MAX_TURNS) throw unavailable();
+          turns.set(turn.turnId, {
+            owner, parentId: parent.metadata.presenterSessionId, generation: parent.generation,
+            selection: structuredClone({ ...selection, sessionId: turn.sessionId, turnId: turn.turnId }),
+            jobId: null, runId: null, initialRevision: 0, operationRevision: 0,
+            initial: null, operation: null, artifact: createComputerArtifactApprovalState(), presenterTask: null,
+            descriptor: null, key: null, terminal: false, toolReady: false, toolApprovalsStopped: false,
+            initialQuery: false, operationQuery: false, decisions: new Map(),
+          });
+        },
+      });
       async function ensurePresenter(turn: OwnedTurn, signal?: AbortSignal): Promise<void> {
         stillCurrent(turn);
         if (!turn.toolReady || turn.jobId === null || turn.runId === null) throw unavailable();
@@ -702,6 +729,7 @@ export function createFunctionToolConversationHost(
         },
         clear() {
           active = false;
+          routing.clear();
           pendingSubmissions.delete(owner);
           for (const [id, turn] of turns) {
             if (turn.owner === owner) {
@@ -711,8 +739,11 @@ export function createFunctionToolConversationHost(
           }
         },
       };
-      return Object.freeze(operations);
-    },
+      return Object.freeze({ functionTools: Object.freeze(operations), routing });
+  }
+  return {
+    bindView(attribution) { return bindView(attribution).functionTools; },
+    bindRoutingView: bindView,
     clear() {
       retired = true;
       for (const turn of turns.values()) wipe(turn);

@@ -11,5 +11,18 @@ export interface IndexingNoticeSource {
 /** Same-realm conversation outlet. Actions are UI controls, never authority. */
 export interface ConversationRecoveryOutlet {
   readonly element: HTMLElement;
+  readonly relatedReads?: RelatedReadStatusOutlet;
   updateRelatedContext(message: string, error: boolean, actions: readonly HTMLButtonElement[]): void;
+}
+
+/** Optional background coverage, separate from actionable conversation warnings. */
+export interface RelatedReadStatusOutlet {
+  readonly button: HTMLButtonElement;
+  update(lane: "conversations" | "records" | "view", observation: {
+    readonly message: string;
+    readonly refreshing: boolean;
+    readonly retry?: () => void;
+  } | undefined): void;
+  place(anchor?: HTMLElement): void;
+  dismiss(): void;
 }

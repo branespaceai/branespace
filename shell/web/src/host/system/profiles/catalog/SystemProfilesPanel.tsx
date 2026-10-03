@@ -1,3 +1,7 @@
+import type { RoutingProfileOperations } from "../../../../contracts/routing/routingProfiles";
+import type { RoutingProfileNavigationRequest } from "../../../../contracts/routing/profileNavigation";
+import type { ProfileRunType } from "../configuration/ProfileWizard";
+import { createRoutingProfiles } from "../routing/RoutingProfiles";
 import { Tabs } from "@brane-uikit";
 import type { AgentDebuggerOperations } from "../../../../contracts/agents/agentDebugger";
 import type { MemoryRebuildOperations } from "../../../../contracts/memory/memoryRebuild";
@@ -11,7 +15,7 @@ import {
   SystemMemoryCollectionsPanel,
   type MemoryCollectionChoice,
 } from "../../memory/SystemMemoryCollectionsPanel";
-import { Show, createEffect, createMemo, createSignal, untrack } from "solid-js";
+import { Show, createEffect, createMemo, createSignal, on, untrack } from "solid-js";
 
 import {
   createSystemProfilesController,
@@ -19,16 +23,23 @@ import {
 } from "./systemProfilesController";
 import { SystemProfileSecondaryPanels } from "./SystemProfileSecondaryPanels";
 import { ProfileHelpTip } from "./SystemProfilePresentation";
-import { SystemRunProfilesPanel, type RunProfile } from "../runs/SystemRunProfilesPanel";
+import { SystemRunProfilesPanel, type RunProfile, type RunProfileDetailsRequest, type SetupProfileRequest } from "../runs/SystemRunProfilesPanel";
 import { ProfileIconAction, ProfileTextField } from "../configuration/ProfileControls";
 import {
   createFunctionToolProfilesController,
   type FunctionToolProfileServices,
 } from "../functionTools/functionToolProfilesController";
 
+export type { SetupProfileRequest } from "../runs/SystemRunProfilesPanel";
+
 export function SystemProfilesPanel(
   props: SystemProfilesControllerProps & {
     readonly functionTools?: FunctionToolProfileServices;
+    readonly routingProfiles?: RoutingProfileOperations;
+    readonly routingDetailsRequest?: RoutingProfileNavigationRequest;
+    readonly setupProfileRequest?: SetupProfileRequest;
+    readonly onSetupProfileClose?: () => void;
+    readonly onOpenModuleSettings?: (pluginId: string) => void;
     readonly agentDebugger?: AgentDebuggerOperations;
     readonly memoryRebuilds?: MemoryRebuildOperations;
     readonly pluginSettings?: PluginSettingsOperations;
@@ -47,7 +58,7 @@ export function SystemProfilesPanel(
   const [query, setQuery] = createSignal("");
   const [inspectingSavedRequest, setInspectingSavedRequest] = createSignal<number>();
   createEffect(() => {
-    if (props.profileDetailsRequest) controller.setAgenda("run");
+    if (props.profileDetailsRequest || props.setupProfileRequest) controller.setAgenda("run");
   });
   createEffect(() => { if (props.capabilityContractsRequest !== undefined) controller.setAgenda("contracts"); });
   const functionProfiles = createFunctionToolProfilesController({
@@ -56,6 +67,26 @@ export function SystemProfilesPanel(
     },
     onChanged: () => props.onRunProfilesChanged?.(),
   });
+  const [routingCreateRequest, setRoutingCreateRequest] = createSignal<{ id: number; family: Exclude<ProfileRunType, "routing">; name: string }>();
+  const [destinationRequest, setDestinationRequest] = createSignal<RunProfileDetailsRequest>();
+  const routingRequest = createMemo<RoutingProfileNavigationRequest | undefined>(() => {
+    const setup = props.setupProfileRequest;
+    return setup?.family === "profile.routing.preset.v1"
+      ? { id: setup.id, target: { profileId: setup.profileId, expectedRevision: setup.expectedRevision } }
+      : props.routingDetailsRequest;
+  });
+  createEffect(on(routingRequest, () => setDestinationRequest(undefined)));
+  let routingRequestId = 0;
+  const routing = createRoutingProfiles({
+    get operations() { return props.routingProfiles; }, get query() { return query(); },
+    get request() { return routingRequest(); },
+    get requestMode() { return props.setupProfileRequest?.family === "profile.routing.preset.v1" ? props.setupProfileRequest.mode : undefined; },
+    onNavigationClose: () => props.setupProfileRequest?.family === "profile.routing.preset.v1" ? props.onSetupProfileClose?.() : props.onProfileDetailsClose?.(), onChanged: props.onRunProfilesChanged,
+    onOpenModuleSettings: props.onOpenModuleSettings,
+    onOpenDestination: (candidate, onAccessReview) => setDestinationRequest({ id: ++routingRequestId, candidate, onAccessReview }),
+    onSelectFamily: (family, name) => setRoutingCreateRequest({ id: ++routingRequestId, family, name }),
+  });
+  createEffect(() => { if (props.routingDetailsRequest) controller.setAgenda("run"); });
   let previousRefreshRevision = props.refreshRevision ?? 0;
   createEffect(() => {
     const revision = props.refreshRevision ?? 0;
@@ -65,6 +96,7 @@ export function SystemProfilesPanel(
       void controller.refreshProviders();
       void controller.refreshPresets();
       void functionProfiles.refresh();
+      void routing.controller.refresh();
     });
   });
   const runProfiles = createMemo<readonly RunProfile[]>(() => {
@@ -169,7 +201,7 @@ export function SystemProfilesPanel(
       <ProfileIconAction icon="reset" label="Refresh profiles" tooltip="Refresh saved profiles and available providers"
        busy={loadingLabel() !== undefined || functionProfiles.loading()}
        disabled={loadingLabel() !== undefined || busyPresetId() !== undefined || functionProfiles.busy()}
-       onClick={() => { void refreshProviders(); void refreshPresets(); void functionProfiles.refresh(); }} />
+       onClick={() => { void refreshProviders(); void refreshPresets(); void functionProfiles.refresh(); void routing.controller.refresh(); }} />
     </>
    );
 
@@ -190,6 +222,7 @@ export function SystemProfilesPanel(
           functionProfiles.saved(profile);
           void controller.refreshPresets();
         }}
+        onReviewFinished={props.onRunProfilesChanged}
         onInspectSaved={() => {
           setInspectingSavedRequest(props.profileDetailsRequest?.id);
           functionProfiles.inspectUncertainSave();
@@ -236,6 +269,9 @@ export function SystemProfilesPanel(
         <SystemRunProfilesPanel
           {...props}
           controller={controller}
+          additionalRows={routing.rows} additionalCount={routing.count()} additionalTotal={routing.total()}
+          onCreateRouter={name => routing.create(name)} createRequest={routingCreateRequest()} detailsRequest={destinationRequest()}
+          onDetailsClose={changed => { setDestinationRequest(undefined); routing.destinationReturned(changed); }}
           functionProfiles={functionProfiles}
           runProfiles={runProfiles()}
           query={query()}
@@ -248,6 +284,7 @@ export function SystemProfilesPanel(
             embeddingProfiles: embeddingPresets()?.presets ?? [],
           }}
         />
+        {routing.dialogs()}
       </Tabs.Content>
 
       <SystemProfileSecondaryPanels

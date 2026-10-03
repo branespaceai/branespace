@@ -31,11 +31,20 @@ interface PendingRouteAction {
   readonly embeddingBindingDigest?: string;
 }
 
+export interface RelevanceRouteNavigationRequest {
+  readonly id: string;
+  readonly category: PermissionKind;
+  readonly sourcePluginId: string;
+  readonly focus?: RelevanceAuthorizationFocus;
+}
+
 interface SystemRelevancePermissionsPanelProps {
   readonly active: boolean;
   readonly authorityAvailable: boolean;
   readonly operations: RelevanceAuthorizationOperations | undefined;
   readonly focus: RelevanceAuthorizationFocus | undefined;
+  readonly routeRequest?: RelevanceRouteNavigationRequest;
+  readonly onRouteClose?: () => void;
   readonly categoryRequest?: { readonly id: number; readonly category: PermissionKind };
   readonly moduleName?: (pluginId: string) => string | undefined;
   readonly onAuthorizationChanged?: () => void;
@@ -50,7 +59,7 @@ export function SystemRelevancePermissionsPanel(
 ) {
   // Workspace polling replaces snapshots even when the authorization focus is
   // unchanged. Only a different session or turn requires a new inspection.
-  const authorizationFocus = createMemo(() => props.focus, undefined, {
+  const authorizationFocus = createMemo(() => props.routeRequest ? props.routeRequest.focus : props.focus, undefined, {
     equals: (previous, next) => previous?.sessionId === next?.sessionId
       && previous?.turnId === next?.turnId,
   });
@@ -69,7 +78,7 @@ export function SystemRelevancePermissionsPanel(
   const [queryError, setQueryError] = createSignal<string>();
   const [maintenanceError, setMaintenanceError] = createSignal<string>();
   const [status, setStatus] = createSignal<string>();
-  const [section, setSection] = createSignal<PermissionKind>(props.focus ? "query" : "maintenance");
+  const [section, setSection] = createSignal<PermissionKind>(authorizationFocus() ? "query" : "maintenance");
   const [search, setSearch] = createSignal("");
   const [selected, setSelected] = createSignal<PermissionSelection>();
   const [feedbackOwner, setFeedbackOwner] = createSignal<PermissionSelection>();
@@ -78,10 +87,10 @@ export function SystemRelevancePermissionsPanel(
   const loading = () => queryLoading() || maintenanceLoading();
   const busy = () => busySourcePluginId() !== undefined;
   const locked = (kind: PermissionKind) => !canManage() || busy() || needsRefresh()
-    || (kind === "query" ? queryLoading() || !!queryError() || !props.focus : maintenanceLoading() || !!maintenanceError());
+    || (kind === "query" ? queryLoading() || !!queryError() || !authorizationFocus() : maintenanceLoading() || !!maintenanceError());
   createEffect(() => props.onReadinessChanged?.({
     busy: busy() || loading(),
-    ready: canManage() && !!props.focus && !busy() && !loading() && !needsRefresh() &&
+    ready: canManage() && !!authorizationFocus() && !busy() && !loading() && !needsRefresh() &&
       !queryError() && !maintenanceError() && !error() &&
       routes().length > 0 && maintenanceRoutes().length > 0 &&
       routes().every(route => ["authorized", "not_declared", "not_participating"].includes(route.state)) &&
@@ -93,8 +102,16 @@ export function SystemRelevancePermissionsPanel(
     : maintenanceRoutes().map(route => ({ kind: "maintenance", route })));
   const visibleRoutes = createMemo(() => currentRoutes().filter(({ route }) =>
     `${moduleLabel(route.sourcePluginId)} ${route.sourcePluginId} ${route.destinationId ?? ""}`.toLowerCase().includes(search().trim().toLowerCase())));
+  const [closedRouteRequest, setClosedRouteRequest] = createSignal<string>();
+  const requestedRoute = () => props.active && props.routeRequest?.id !== closedRouteRequest() ? props.routeRequest : undefined;
+  createEffect(() => {
+    const request = props.routeRequest;
+    if (!request) return;
+    setSection(request.category); setSearch(""); setSelected(undefined); setPendingAction(undefined);
+  });
   const selectedRoute = createMemo<PermissionRoute | undefined>(() => {
-    const selection = selected();
+    const request = requestedRoute();
+    const selection = request ? { kind: request.category, sourcePluginId: request.sourcePluginId } : selected();
     if (!selection) return;
     if (selection.kind === "query") {
       const route = routes().find(item => item.sourcePluginId === selection.sourcePluginId);
@@ -107,13 +124,20 @@ export function SystemRelevancePermissionsPanel(
     && selectedRoute()?.route.sourcePluginId === feedbackOwner()?.sourcePluginId && feedbackOwner() !== undefined;
   const selectedPending = () => pendingAction()?.kind === selectedRoute()?.kind
     && pendingAction()?.sourcePluginId === selectedRoute()?.route.sourcePluginId ? pendingAction() : undefined;
-  function closeDetails() { if (!busy()) { setSelected(undefined); setPendingAction(undefined); } }
+  function closeDetails() { dismissDetails(true); }
+  function leaveDetails() { dismissDetails(false); }
+  function dismissDetails(returnToSetup: boolean) {
+    if (busy()) return;
+    setSelected(undefined); setPendingAction(undefined);
+    const request = requestedRoute();
+    if (request) { setClosedRouteRequest(request.id); if (returnToSetup) props.onRouteClose?.(); }
+  }
   function changeSection(value: string) { if (!busy()) { setSection(value as PermissionKind); setSearch(""); } }
 
   let previousCategoryRequest: number | undefined;
   createEffect(() => {
     const request = props.categoryRequest;
-    if (!props.active || busy() || !request || request.id === previousCategoryRequest) return;
+    if (props.routeRequest || !props.active || busy() || !request || request.id === previousCategoryRequest) return;
     previousCategoryRequest = request.id;
     setSection(request.category);
     setSearch("");
@@ -138,9 +162,7 @@ export function SystemRelevancePermissionsPanel(
 
   createEffect(() => {
     const focus = authorizationFocus();
-    const focusKey = focus === undefined
-      ? ""
-      : `${focus.sessionId}/${focus.turnId ?? ""}`;
+    const focusKey = `${props.routeRequest?.id ?? ""}/${focus?.sessionId ?? ""}/${focus?.turnId ?? ""}`;
     const operations = props.operations;
     const active = props.active;
 
@@ -203,7 +225,7 @@ export function SystemRelevancePermissionsPanel(
 
   async function refresh(
     operations = props.operations,
-    focus = props.focus,
+    focus = authorizationFocus(),
     preserveMutationFeedback = false,
   ): Promise<boolean> {
     if (operations === undefined || !canManage()) return false;
@@ -342,7 +364,7 @@ export function SystemRelevancePermissionsPanel(
     route: RelevanceAuthorizationRoute,
   ): Promise<void> {
     const operations = props.operations;
-    const focus = props.focus;
+    const focus = authorizationFocus();
     const pending = pendingAction();
     if (
       operations === undefined ||
@@ -489,7 +511,7 @@ export function SystemRelevancePermissionsPanel(
       } catch {
         // Presentation listeners cannot change a confirmed Core outcome.
       }
-      await refresh(operations, props.focus, true);
+      await refresh(operations, authorizationFocus(), true);
     } catch (caught) {
       if (sequence !== mutationSequence) return;
       const mutationError =
@@ -538,7 +560,7 @@ export function SystemRelevancePermissionsPanel(
           }</Show>
           <Show when={visibleRoutes().length > 0} fallback={<Show when={canManage() && !(kind === "query" ? queryLoading() || queryError() : maintenanceLoading() || maintenanceError())}>
             <p class="system-empty">{search().trim() ? "No permission routes match your search."
-              : kind === "query" && !props.focus ? "No active conversation. Open a conversation to review the sources that can rank its content."
+              : kind === "query" && !authorizationFocus() ? "No active conversation. Open a conversation to review the sources that can rank its content."
               : kind === "query" ? "No activated source exposes a relevance route for this conversation."
               : "No local source currently offers semantic indexing."}</p>
           </Show>}>
@@ -562,11 +584,22 @@ export function SystemRelevancePermissionsPanel(
         </Tabs.Content>
       }</For>
     </Tabs>
+    <Show when={requestedRoute() && !selectedRoute()}>
+      <DialogWindow title="Review permission" size="medium" closeLabel="Close permission details" onClose={closeDetails}
+        footer={<Button variant="secondary" onClick={closeDetails}>Back to setup</Button>}>
+        <Show when={loading()} fallback={<UiAlert severity="warning" title="Permission route unavailable">
+          {!canManage() ? "Reconnect to review this permission."
+            : requestedRoute()?.category === "query" && !authorizationFocus() ? "This conversation is unavailable. Return to setup to inspect its current permissions."
+            : "The selected module’s permission route could not be read. Return to setup or refresh permissions to try again."}
+        </UiAlert>}><p role="status">Reading permissions…</p></Show>
+        <Button variant="secondary" disabled={!canManage() || loading()} onClick={() => void refresh()}>Refresh permissions</Button>
+      </DialogWindow>
+    </Show>
     <Show when={selectedRoute()}>{selection => <DialogWindow title={`${moduleLabel(selection().route.sourcePluginId)} permission`}
       size="medium" closeLabel="Close permission details" closeDisabled={busy()} onClose={closeDetails}
       headerActions={<PermissionIconAction label="Refresh permission details" icon="reset" tooltip="Reload permissions before reviewing this exact scope"
         busy={loading()} disabled={!canManage() || loading() || busy()} onClick={() => void refresh()} />}
-      footer={<Show when={(dialogOwnsFeedback() && (error() || status())) || selectedPending()
+      footer={<Show when={requestedRoute() || (dialogOwnsFeedback() && (error() || status())) || selectedPending()
         || (selection().kind === "maintenance" && (selection().route as RelevanceMaintenanceAuthorizationRoute).embeddingPermission)
         || selection().route.state === "permission_needed" || selection().route.state === "authorized"
         || (selection().route.state === "unavailable" && (props.onOpenDataAuthority || props.onOpenPlugins || props.onOpenModuleSettings))}>
@@ -582,12 +615,13 @@ export function SystemRelevancePermissionsPanel(
             : "Further acquisition, embedding, publication, and query release for this exact scope will be fenced."}
         </UiAlert>}</Show>
         <div class="relevance-permission-actions">
+          <Show when={requestedRoute()}><Button variant="secondary" disabled={busy()} onClick={closeDetails}>Back to setup</Button></Show>
           <Show when={props.onOpenModuleSettings && selection().kind === "maintenance" && (selection().route as RelevanceMaintenanceAuthorizationRoute).settingsReview}>{review =>
-            <Button variant="primary" disabled={busy()} onClick={() => { const pluginId = review().pluginId; closeDetails(); props.onOpenModuleSettings?.(pluginId); }}>Open module settings</Button>
+            <Button variant="primary" disabled={busy()} onClick={() => { const pluginId = review().pluginId; leaveDetails(); props.onOpenModuleSettings?.(pluginId); }}>Open module settings</Button>
           }</Show>
           <Show when={selection().route.state === "unavailable" && !(selection().kind === "maintenance" && ((selection().route as RelevanceMaintenanceAuthorizationRoute).embeddingPermission || (props.onOpenModuleSettings && (selection().route as RelevanceMaintenanceAuthorizationRoute).settingsReview)))}>
-            <Show when={props.onOpenDataAuthority}><Button variant="secondary" disabled={busy()} onClick={() => { closeDetails(); props.onOpenDataAuthority?.(); }}>Data locations</Button></Show>
-            <Show when={props.onOpenPlugins}><Button variant="secondary" disabled={busy()} onClick={() => { closeDetails(); props.onOpenPlugins?.(); }}>Plugins Manager</Button></Show>
+            <Show when={props.onOpenDataAuthority}><Button variant="secondary" disabled={busy()} onClick={() => { leaveDetails(); props.onOpenDataAuthority?.(); }}>Data locations</Button></Show>
+            <Show when={props.onOpenPlugins}><Button variant="secondary" disabled={busy()} onClick={() => { leaveDetails(); props.onOpenPlugins?.(); }}>Plugins Manager</Button></Show>
           </Show>
           <Show when={selectedPending()} fallback={<>
             <Show when={selection().kind === "maintenance" ? (selection().route as RelevanceMaintenanceAuthorizationRoute).embeddingPermission : undefined}>
@@ -595,7 +629,7 @@ export function SystemRelevancePermissionsPanel(
             </Show>
             <Show when={selection().kind === "query" && selection().route.state === "authorized"
               && maintenanceRoutes().some(route => route.sourcePluginId === selection().route.sourcePluginId && route.state !== "authorized")}>
-              <Button variant="primary" disabled={busy()} onClick={() => { closeDetails(); changeSection("maintenance"); }}>Review semantic indexing</Button>
+              <Button variant="primary" disabled={busy()} onClick={() => { leaveDetails(); changeSection("maintenance"); }}>Review semantic indexing</Button>
             </Show>
             <Show when={selection().route.state === "permission_needed" || selection().route.state === "authorized"}>
               <Button variant={selection().route.state === "authorized" ? "quiet" : "primary"} class={selection().route.state === "authorized" ? "relevance-permission-action--danger" : undefined}
@@ -625,7 +659,7 @@ export function SystemRelevancePermissionsPanel(
       <RelevancePermissionDetails selection={selection()} moduleName={moduleLabel(selection().route.sourcePluginId)}
         settingsModuleName={selection().kind === "maintenance" && (selection().route as RelevanceMaintenanceAuthorizationRoute).settingsReview
           ? moduleLabel((selection().route as RelevanceMaintenanceAuthorizationRoute).settingsReview!.pluginId) : undefined}
-        focus={props.focus} reviewing={selectedPending() !== undefined} />
+        focus={authorizationFocus()} reviewing={selectedPending() !== undefined} />
     </DialogWindow>}</Show>
   </section>;
 }

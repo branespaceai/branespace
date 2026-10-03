@@ -90,7 +90,7 @@ class CapabilityContractDeclarationCountLimitTests(unittest.TestCase):
         self.assertEqual(MAX_CAPABILITY_CONTRACT_SCHEMA_ENUM_MEMBERS, 128)
         self.assertEqual(MAX_CAPABILITY_CONTRACT_PROPERTY_NAME_BYTES, 128)
         self.assertEqual(MAX_CAPABILITY_CONTRACT_ENUM_STRING_BYTES, 4_096)
-        self.assertEqual(MAX_CAPABILITY_CONTRACT_STRING_LENGTH, 1_048_576)
+        self.assertEqual(MAX_CAPABILITY_CONTRACT_STRING_LENGTH, 3_145_728)
         self.assertEqual(MAX_CAPABILITY_CONTRACT_ARRAY_ITEMS, 10_000)
         self.assertEqual(MAX_VERSION_COMPONENT, 2_147_483_647)
         self.assertEqual(SIGNED_64_MIN, -(2**63))

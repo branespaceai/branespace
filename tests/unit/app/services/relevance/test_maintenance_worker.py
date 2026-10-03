@@ -3,6 +3,7 @@ from __future__ import annotations
 import threading
 import time
 import unittest
+from concurrent.futures import ThreadPoolExecutor
 from types import SimpleNamespace
 
 from branespace.app.services.relevance.maintenance.contracts import (
@@ -13,10 +14,105 @@ from branespace.app.services.relevance.maintenance.service import (
 )
 from branespace.app.services.relevance.maintenance.worker import (
     RelevanceHostProjectionMaintenanceWorker,
+    RelevanceMaintenanceWorkerUnavailable,
 )
 
 
 class RelevanceHostProjectionMaintenanceWorkerTests(unittest.TestCase):
+    def test_shutdown_drains_only_the_admitted_callback(self) -> None:
+        for phase in ("reconcile", "run_once"):
+            with self.subTest(phase=phase):
+                self._assert_shutdown_drains_callback(phase)
+
+    def _assert_shutdown_drains_callback(self, phase: str) -> None:
+        with ThreadPoolExecutor(max_workers=1) as executor:
+            entered = threading.Event()
+            release = threading.Event()
+            calls: list[str] = []
+
+            def callback(name: str) -> None:
+                calls.append(name)
+                if name == phase:
+                    entered.set()
+                    if not release.wait(2):
+                        raise AssertionError("test did not release the admitted callback")
+
+            def run_once() -> bool:
+                callback("run_once")
+                return True
+
+            worker = RelevanceHostProjectionMaintenanceWorker(
+                reconcile=lambda: callback("reconcile"), run_once=run_once
+            )
+            try:
+                worker.start()
+                self.assertTrue(entered.wait(1))
+                worker.begin_shutdown()
+                worker.wake()
+                stopped = executor.submit(worker.stop, timeout_seconds=None)
+                with self.assertRaises(TimeoutError):
+                    stopped.result(timeout=0.03)
+                self.assertTrue(worker.snapshot.running)
+                release.set()
+                stopped.result(timeout=1)
+                self.assertFalse(worker.snapshot.running)
+                self.assertEqual(
+                    calls,
+                    ["reconcile"] if phase == "reconcile" else ["reconcile", "run_once"],
+                )
+            finally:
+                release.set()
+                worker.stop(timeout_seconds=1)
+
+    def test_bounded_stop_does_not_claim_a_live_callback_has_settled(self) -> None:
+        entered = threading.Event()
+        release = threading.Event()
+
+        def run_once() -> bool:
+            entered.set()
+            release.wait(2)
+            return True
+
+        worker = RelevanceHostProjectionMaintenanceWorker(reconcile=lambda: None, run_once=run_once)
+        try:
+            worker.start()
+            self.assertTrue(entered.wait(1))
+            with self.assertRaisesRegex(RelevanceMaintenanceWorkerUnavailable, "deadline"):
+                worker.stop(timeout_seconds=0.01)
+            self.assertTrue(worker.snapshot.running)
+        finally:
+            release.set()
+            worker.stop(timeout_seconds=1)
+        self.assertFalse(worker.snapshot.running)
+        self.assertEqual(worker.snapshot.attempts_completed, 1)
+
+    def test_shutdown_before_start_cannot_be_reversed_by_start_or_wake(self) -> None:
+        for stop in (lambda worker: worker.begin_shutdown(), lambda worker: worker.stop()):
+            calls: list[str] = []
+            worker = RelevanceHostProjectionMaintenanceWorker(
+                reconcile=lambda calls=calls: calls.append("reconcile"), run_once=lambda: False
+            )
+            stop(worker)
+            worker.wake()
+            with self.assertRaises(RelevanceMaintenanceWorkerUnavailable):
+                worker.start()
+            worker.stop(timeout_seconds=None)
+            self.assertFalse(worker.snapshot.running)
+            self.assertEqual(calls, [])
+
+    def test_invalid_stop_timeout_does_not_fence_the_worker(self) -> None:
+        for timeout in (False, 0, -1, 61, float("inf"), float("nan"), "5"):
+            worker = RelevanceHostProjectionMaintenanceWorker(
+                reconcile=lambda: None, run_once=lambda: False
+            )
+            with self.subTest(timeout=timeout):
+                with self.assertRaises(RelevanceMaintenanceWorkerUnavailable):
+                    worker.stop(timeout_seconds=timeout)
+                try:
+                    worker.start()
+                finally:
+                    worker.stop(timeout_seconds=1)
+
     def test_progress_drains_in_bounded_cycles_without_an_idle_poll_delay(self) -> None:
         reconciled = threading.Event()
         drained = threading.Event()

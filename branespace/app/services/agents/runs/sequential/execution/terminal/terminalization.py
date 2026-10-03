@@ -65,6 +65,7 @@ from branespace.kernel.domain.substrate.events import Event
 from branespace.kernel.domain.tools.agent.authority.scopes import (
     INSTRUCTION_CONTEXT_FUNCTION_TOOLS_PROFILE,
     OPTIONAL_CONTEXT_FUNCTION_TOOLS_PROFILE,
+    UNIFIED_FUNCTION_TOOLS_PROFILE,
 )
 from branespace.kernel.domain.tools.agent.execution.artifact_acquisition_facts import (
     COMPUTER_ARTIFACT_ACQUISITION_MOVE_TYPE,
@@ -553,6 +554,7 @@ class SequentialAgentRunTerminalizer:
         if metadata["execution_profile"] in {
             OPTIONAL_CONTEXT_FUNCTION_TOOLS_PROFILE,
             INSTRUCTION_CONTEXT_FUNCTION_TOOLS_PROFILE,
+            UNIFIED_FUNCTION_TOOLS_PROFILE,
         }:
             move_types = move_types | {COMPUTER_ARTIFACT_ACQUISITION_MOVE_TYPE}
         if any(move.move_type not in move_types for move in moves):

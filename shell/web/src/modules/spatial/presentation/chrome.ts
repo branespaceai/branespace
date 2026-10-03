@@ -11,15 +11,12 @@ import {
   type SpatialViewProjection
 } from "./projection";
 const SPATIAL_PERSPECTIVE_LABEL = "Semantic 3D spatial perspective";
-const GENERIC_WARNING_STABILITY_MS = 5_000;
 let readerSemanticLayerSequence = 0;
 /** Owns the fixed view chrome and its live status announcements. */
 export class SpatialChrome {
   #hasPresentedSemanticParticles = false;
   #disposed = false;
   #conversationId: string | undefined;
-  #latestStatus: Parameters<SpatialChrome["updateStatus"]> | undefined;
-  readonly #genericFailures = new Map<string, { visible: boolean; timer?: number }>();
   readonly root = element("section", "spatial-enhancement");
   readonly atmosphere = element("div", "spatial-atmosphere");
   readonly toolbar = element("div", "spatial-toolbar");
@@ -44,7 +41,7 @@ export class SpatialChrome {
   readonly sourcePlugins = button("Open plugins", "spatial-control spatial-source-plugins");
   readonly #localNotice: ConversationRecoveryNotice | undefined;
   readonly status: HTMLElement;
-  readonly #retryButton = button("Try again", "spatial-control spatial-retrieval-retry");
+  readonly relatedStatusAnchor = element("div", "spatial-related-status-anchor");
   readonly field = element("div", "spatial-field");
   readonly readerSemanticLayer = element("div", "spatial-reader-semantic-layer");
   // Opened applications are not children of ranking-owned cards. This region
@@ -77,7 +74,7 @@ export class SpatialChrome {
   constructor(
     private readonly container: HTMLElement,
     private readonly signal: AbortSignal,
-    retry: () => void,
+    private readonly retry: (lane?: "conversations" | "records") => void,
     private readonly requestLayout: () => void,
     private readonly composer?: HTMLElement,
     private readonly recoveryNotice?: AgenticSpatialSurfaceV3["recoveryNotice"],
@@ -85,15 +82,15 @@ export class SpatialChrome {
   ) {
     this.#localNotice = recoveryNotice ? undefined : new ConversationRecoveryNotice();
     this.status = recoveryNotice?.element ?? this.#localNotice!.element;
-    this.#retryButton.addEventListener("click", retry, { signal });
-    this.readerSourceRefresh.addEventListener("click", retry, { signal });
-    this.alternativeSourceRefresh.addEventListener("click", retry, { signal });
-    signal.addEventListener("abort", () => this.clearGenericFailures(), { once: true });
+    this.readerSourceRefresh.addEventListener("click", () => retry("records"), { signal });
+    this.alternativeSourceRefresh.addEventListener("click", () => retry("records"), { signal });
   }
 
   dispose(): void {
     this.#disposed = true;
+    this.relatedReads?.dismiss();
     this.clearGenericFailures();
+    this.relatedReads?.place();
     this.recoveryNotice?.updateRelatedContext("", false, []);
     this.#localNotice?.dispose();
     if (this.recoveryNotice) {
@@ -177,6 +174,15 @@ export class SpatialChrome {
       this.live
     );
     this.container.append(this.root);
+    this.root.append(this.relatedStatusAnchor);
+    this.placeRelatedStatus();
+  }
+
+  private get relatedReads() { return (this.recoveryNotice ?? this.#localNotice)?.relatedReads; }
+
+  placeRelatedStatus(besideSlider = false): void {
+    this.relatedReads?.place(this.root.hidden ? undefined :
+      besideSlider ? this.readerSemanticFilter : this.relatedStatusAnchor);
   }
 
   updateStatus(
@@ -185,19 +191,15 @@ export class SpatialChrome {
     fullSpatial: boolean,
     emptyConversation: boolean,
     messageProblem: ReturnType<NonNullable<AgenticSpatialSurfaceV3["getSemanticNeighborhoodProblem"]>>,
-    canRetry: boolean,
+    canRetry: { conversations: boolean; records: boolean },
     conversationId?: string,
   ): void {
     if (this.#disposed || this.signal.aborted) return;
-    if (this.#conversationId !== conversationId || emptyConversation) this.clearGenericFailures();
+    if (this.#conversationId !== conversationId || emptyConversation) {
+      this.relatedReads?.dismiss();
+      this.clearGenericFailures();
+    }
     this.#conversationId = conversationId;
-    this.#latestStatus = [projection, rendererState, fullSpatial, emptyConversation, messageProblem, canRetry, conversationId];
-    const observedFailures = new Set<string>();
-    const showGeneric = (identity: string, refreshing = false) => {
-      if (emptyConversation) return false;
-      observedFailures.add(identity);
-      return this.stableGenericFailure(identity, refreshing);
-    };
     // Use the declared composer anchor so notices participate in its layout,
     // including the centered reader and the narrower spatial reader column.
     const docked = !fullSpatial && !!this.composer?.parentElement;
@@ -233,9 +235,8 @@ export class SpatialChrome {
     this.status.dataset.semanticState = projectionsAvailable ? freshness : "unavailable";
     this.status.dataset.rendererState = rendererState;
     const recordProblem = projection.domainRecordRelevanceState;
-    const sourceObservations = semanticSourceNotice(projection, this.sourceName);
-    const sources = semanticSourceNotice(projection, this.sourceName,
-      identity => showGeneric(`records:${identity}`, projection.domainRecordFreshness === "refreshing"));
+    const sourceObservations = semanticSourceNotice(projection, this.sourceName, () => true);
+    const sources = semanticSourceNotice(projection, this.sourceName, () => false);
     const pending = emptyConversation ? "" : sources.pending;
     this.root.dataset.sourcePending = String(pending !== "");
     for (const coverage of [this.readerSourceCoverage, this.alternativeSourceCoverage]) {
@@ -244,7 +245,7 @@ export class SpatialChrome {
     }
     for (const refresh of [this.readerSourceRefresh, this.alternativeSourceRefresh]) {
       refresh.hidden = pending === "";
-      refresh.disabled = !canRetry || projection.domainRecordFreshness === "refreshing";
+      refresh.disabled = !canRetry.records || projection.domainRecordFreshness === "refreshing";
     }
     const sourceUnavailable = messageProblem === "source_unavailable";
     this.sourcePlugins.hidden = emptyConversation || !sourceUnavailable;
@@ -264,88 +265,58 @@ export class SpatialChrome {
       relevancePending: pending !== "",
       indexingAttention: !emptyConversation && (indexingNeedsAttention || sources.indexing),
       permissionNeeded: !emptyConversation && permissionNeeded,
-      sourceUnavailable: !emptyConversation && (sourceUnavailable || sources.failure),
+      sourceUnavailable: !emptyConversation && (sourceUnavailable || sourceObservations.failure),
       providerGrantMissing: (projection.providerBodies ?? []).some((body) => body.grantState !== "active"),
       turns: projection.turnFacts ?? [],
     }));
     this.toolbar.hidden = !this.#hasPresentedSemanticParticles;
-    // This grace concerns presentation stability only. It neither confirms a
-    // failure's cause nor changes freshness, authority, or query retry policy.
-    const conversationFailure = messageProblem === "unavailable" &&
-      showGeneric("conversations", projection.neighborhoodFreshness === "refreshing");
     const recordFailure = recordProblem === "unavailable" && sourceObservations.message === "" &&
-      sourceObservations.pending === "" &&
-      showGeneric("records", projection.domainRecordFreshness === "refreshing");
+      sourceObservations.pending === "";
     const projectionFailure = !projectionsAvailable && !sourceUnavailable && !generalPermissionNeeded &&
-      !indexingNeedsAttention && showGeneric("projection", freshness === "refreshing");
-    const failure = conversationFailure || recordFailure || projectionFailure ||
-      sources.failure;
-    for (const [identity, observation] of this.#genericFailures) {
-      if (!observedFailures.has(identity)) {
-        window.clearTimeout(observation.timer);
-        this.#genericFailures.delete(identity);
-      }
+      !indexingNeedsAttention;
+    if (!this.recoveryNotice?.relatedReads) {
+      this.relatedReads?.update("conversations", !emptyConversation && messageProblem === "unavailable" ? {
+        message: "Related conversations could not be checked.",
+        refreshing: projection.neighborhoodFreshness === "refreshing",
+        ...(canRetry.conversations ? { retry: () => this.retry("conversations") } : {}),
+      } : undefined);
     }
-    const unavailableSources = [
-      ...(conversationFailure ? ["Related conversations"] : []),
-      ...(recordFailure ? ["Related records"] : []),
-    ];
+    this.relatedReads?.update("records", !emptyConversation && (recordFailure || sourceObservations.failure) ? {
+      message: sourceObservations.failureMessage || "Related records could not be checked.",
+      refreshing: projection.domainRecordFreshness === "refreshing",
+      ...(canRetry.records ? { retry: () => this.retry("records") } : {}),
+    } : undefined);
+    this.relatedReads?.update("view", !emptyConversation && projectionFailure ? {
+      message: "The related-item view could not be displayed.", refreshing: freshness === "refreshing",
+    } : undefined);
     const message = emptyConversation
       ? ""
       : indexingNeedsAttention
         ? "Semantic indexing needs attention. You can continue chatting. Review indexing to see the current status and next step."
-        : failure
-          ? unavailableSources.length > 0
-            ? `${unavailableSources.join(" and ")} could not be checked.`
-            : sources.message === "" ? "The related-item view could not be displayed." : ""
-          : generalPermissionNeeded
+        : generalPermissionNeeded
             ? "Allow access to your selected sources in Settings → Permissions to load related items."
             : "";
     const actions = [
       ...(!this.sourcePlugins.hidden ? [this.sourcePlugins] : []),
       ...(!this.indexingSetup.hidden ? [this.indexingSetup] : []),
       ...(!this.relevancePermissions.hidden ? [this.relevancePermissions] : []),
-      ...(failure && !indexingNeedsAttention && canRetry ? [this.#retryButton] : []),
     ];
     (this.recoveryNotice ?? this.#localNotice)!.updateRelatedContext(
       emptyConversation ? "" : [
         sourceUnavailable ? "The source plugin for related conversations is unavailable. Review its installation and active release in Plugins." : "",
-        generalPermissionNeeded && (failure || indexingNeedsAttention)
+        generalPermissionNeeded && indexingNeedsAttention
           ? "Allow access to your selected sources in Settings → Permissions to load related items." : "",
         message, sources.message,
       ].filter(Boolean).join(" "),
-      failure && !indexingNeedsAttention, actions,
+      false, actions,
     );
     this.requestLayout();
   }
 
-  private stableGenericFailure(identity: string, refreshing: boolean): boolean {
-    const current = this.#genericFailures.get(identity);
-    if (current?.visible) return true;
-    // A retained failure is not a new settled observation while recovery runs.
-    // Already visible failures remain stable until a successful result clears them.
-    if (refreshing) {
-      window.clearTimeout(current?.timer);
-      this.#genericFailures.delete(identity);
-      return false;
-    }
-    if (current === undefined) {
-      const observation: { visible: boolean; timer?: number } = { visible: false };
-      observation.timer = window.setTimeout(() => {
-        if (this.#disposed || this.signal.aborted || this.#genericFailures.get(identity) !== observation) return;
-        observation.visible = true;
-        observation.timer = undefined;
-        if (this.#latestStatus !== undefined) this.updateStatus(...this.#latestStatus);
-      }, GENERIC_WARNING_STABILITY_MS);
-      this.#genericFailures.set(identity, observation);
-    }
-    return false;
-  }
-
   private clearGenericFailures(): void {
-    for (const observation of this.#genericFailures.values()) window.clearTimeout(observation.timer);
-    this.#genericFailures.clear();
-    this.#latestStatus = undefined;
+    this.relatedReads?.update("records", undefined);
+    this.relatedReads?.update("view", undefined);
+    if (!this.recoveryNotice?.relatedReads) this.relatedReads?.update("conversations", undefined);
   }
 
   /**

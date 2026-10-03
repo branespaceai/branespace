@@ -9,6 +9,8 @@ import { PermissionPromptabilityPanel } from "./PermissionPromptabilityPanel";
 const fetchPromptability = vi.fn<TrustedCommandOperations["fetchPermissionPromptability"]>();
 const recoverGate = vi.fn<TrustedCommandOperations["recoverPermissionGate"]>();
 const commands: TrustedCommandOperations = {
+  updateSetup: { inspectUpdateSetup: vi.fn() },
+  routingProfiles: { listProfiles: vi.fn(), inspectProfile: vi.fn(), createProfile: vi.fn(), replaceProfile: vi.fn(), deleteProfile: vi.fn(), listChoices: vi.fn(), review: vi.fn(), authorize: vi.fn() },
   listChannelSetup: vi.fn(),
   channelSetupCommand: vi.fn(),
   listNotifications: vi.fn(),

@@ -13,6 +13,7 @@ import {
   CONTEXTUAL_FUNCTION_TOOLS,
   OPTIONAL_CONTEXT_FUNCTION_TOOLS,
   INSTRUCTION_CONTEXT_FUNCTION_TOOLS,
+  UNIFIED_FUNCTION_TOOLS,
   TEXT_FUNCTION_TOOLS,
   FunctionToolProfileMutationError,
   type FunctionToolCompositionOptions,
@@ -46,6 +47,7 @@ import { providerDisplayName } from "../catalog/SystemProfilePresentation";
 import { UiAlert } from "../../../ui/UiPrimitives";
 import { NativeToolFields, nativeToolBindings, nativeToolLabel } from "../configuration/NativeToolFields";
 import type { OnboardingOperations } from "../../../../contracts/onboarding/onboarding";
+import { FunctionToolChangeReview } from "./FunctionToolChangeReview";
 
 export function FunctionToolProfileEditor(props: {
   readonly preset?: FunctionToolProfile;
@@ -61,6 +63,7 @@ export function FunctionToolProfileEditor(props: {
   readonly onNameChange?: (value: string) => void;
   readonly memoryManagement?: ProfileMemoryManagement;
   readonly initialStep?: "tools";
+  readonly reviewPermissionsAfterSave?: boolean;
 }) {
   const [name, setName] = createSignal(
     props.preset?.displayName ?? props.draftName ?? "",
@@ -482,6 +485,7 @@ export function FunctionToolProfileEditor(props: {
       editing={!!props.preset}
       busy={busy() || catalogBusy() || nativeRequestBusy() || choicesLoading() || toolsLoading()}
       canFinish={canSave()}
+      finishLabel={props.reviewPermissionsAfterSave ? "Save and review permissions" : undefined}
       onFinish={() => void save()}
       onCancel={props.onCancel}
       finishIssue="Load and review your selected tools, or remove tools you no longer need."
@@ -525,7 +529,8 @@ export function FunctionToolProfileEditor(props: {
       <section hidden={step() !== "model"}>
         <div class="profile-editor-fields">
           <ProfileSelect label="Input support" ariaLabel="Function-tool input support" required value={profile()} disabled={disabled() || catalogBusy()}
-            options={[{ value: INSTRUCTION_CONTEXT_FUNCTION_TOOLS, label: "Text and files (recommended)" },
+            options={[{ value: UNIFIED_FUNCTION_TOOLS, label: "Unified tools, text and files" },
+              { value: INSTRUCTION_CONTEXT_FUNCTION_TOOLS, label: "Text and files" },
               { value: TEXT_FUNCTION_TOOLS, label: "Text conversation" },
               { value: OPTIONAL_CONTEXT_FUNCTION_TOOLS, label: "Text and files" },
               ...(props.preset?.executionProfile === CONTEXTUAL_FUNCTION_TOOLS
@@ -622,6 +627,10 @@ export function FunctionToolProfileEditor(props: {
         />
       </section>
       <section hidden={step() !== "review"}>
+        <Show when={props.preset}>{saved => <FunctionToolChangeReview
+          saved={saved().functionToolBindings} selected={selected()}
+          connectionLabels={connectionLabels()} comparisonReady={fresh() && !toolsLoading() && !catalogBusy()}
+        />}</Show>
         <ProfileReview
           items={[
             { label: "Profile", value: name() },
@@ -665,8 +674,9 @@ export function FunctionToolProfileEditor(props: {
           ]}
         />
         <p class="profile-wizard__hint">
-          Choose this profile when starting a conversation run. Saving does not
-          grant tool permissions or authorize tool arguments.
+          {props.reviewPermissionsAfterSave
+            ? "Next, review and allow any permissions this saved profile needs. Saving does not grant access or send your draft."
+            : "Choose this profile when starting a conversation run. Saving does not grant tool permissions or authorize tool arguments."}
         </p>
         <p class="system-muted">Current tool availability is checked when you save.</p>
       </section>

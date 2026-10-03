@@ -15,6 +15,7 @@ import {
 import {
   CONTEXTUAL_FUNCTION_TOOLS,
   INSTRUCTION_CONTEXT_FUNCTION_TOOLS,
+  UNIFIED_FUNCTION_TOOLS,
   OPTIONAL_CONTEXT_FUNCTION_TOOLS,
   TEXT_FUNCTION_TOOLS,
 } from "../../../contracts/functionTools/functionTools";
@@ -114,6 +115,7 @@ describe("function-tool Profile bridge", () => {
     [CONTEXTUAL_FUNCTION_TOOLS, "model.infer.contextual_tools.v1"],
     [OPTIONAL_CONTEXT_FUNCTION_TOOLS, "model.infer.contextual_tools.v2"],
     [INSTRUCTION_CONTEXT_FUNCTION_TOOLS, "model.infer.contextual_tools.v3"],
+    [UNIFIED_FUNCTION_TOOLS, "model.infer.contextual_tools.v4"],
   ] as const)("uses exact contract pair %s / %s and no default mutation", async (executionProfile, modelContractId) => {
     const { client, operations } = bridge();
     client.get
@@ -288,6 +290,8 @@ describe("function-tool Profile bridge", () => {
       [CONTEXTUAL_FUNCTION_TOOLS, "model.infer.contextual_tools.v2"],
       [INSTRUCTION_CONTEXT_FUNCTION_TOOLS, "model.infer.contextual_tools.v2"],
       [OPTIONAL_CONTEXT_FUNCTION_TOOLS, "model.infer.contextual_tools.v3"],
+      [UNIFIED_FUNCTION_TOOLS, "model.infer.contextual_tools.v3"],
+      [INSTRUCTION_CONTEXT_FUNCTION_TOOLS, "model.infer.contextual_tools.v4"],
     ] as const) {
       client.get.mockResolvedValueOnce(wireOptions({ modelContractId }));
       await expect(operations.listFunctionToolOptions({

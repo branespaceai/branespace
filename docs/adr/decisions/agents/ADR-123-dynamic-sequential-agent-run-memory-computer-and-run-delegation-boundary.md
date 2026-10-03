@@ -6,6 +6,10 @@ Date: 2026-07-26
 
 Accepted
 
+Amended by ADR-159 on 2026-10-02 only for additive unified-callable v4 model
+presentation and correlation. Existing role ownership, approvals, grants, limits,
+byte custody and historical packages retain their meanings.
+
 Amended by ADR-159's owner-approved 2026-09-30 temporary-debugger amendment:
 previously enabled local diagnostic copies may remain until their bounded expiry,
 independently of unchanged execution-custody erasure. They are prepared requests,

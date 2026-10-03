@@ -509,12 +509,16 @@ describe("generic record spatial projection", () => {
         .domainRecordRelevanceState).toBe("unavailable");
       expect(document.body.querySelector<HTMLElement>(".spatial-status")?.hidden).toBe(true);
       await vi.advanceTimersByTimeAsync(5_000);
-      expect(document.body.querySelector(".spatial-status")?.textContent)
+      const icon = document.body.querySelector<HTMLButtonElement>(".related-read-status-button")!;
+      expect(icon.hidden).toBe(false);
+      expect(icon.getAttribute("aria-label")).toBe("Related records unavailable");
+      icon.click();
+      expect(document.body.querySelector(".related-read-status-details")?.textContent)
         .toContain("Related records could not be checked.");
     } finally { vi.useRealTimers(); }
     semanticRecords.queryPagedSpatialSemanticRecordNeighborhood
       .mockResolvedValueOnce(relevanceProjection("complete"));
-    document.body.querySelector<HTMLButtonElement>(".spatial-retrieval-retry")?.click();
+    document.body.querySelector<HTMLButtonElement>(".related-read-status-details button")?.click();
     await waitFor(() => document.body.querySelector<HTMLElement>(".spatial-enhancement")?.dataset
       .domainRecordRelevanceState === "complete");
     expect(semanticRecords.queryPagedSpatialSemanticRecordNeighborhood).toHaveBeenCalledTimes(9);

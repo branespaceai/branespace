@@ -50,8 +50,10 @@ from branespace.kernel.domain.models.model_inference_tools import (
     MODEL_INFER_CONTEXTUAL_TOOLS_REQUEST_SCHEMA_ID,
     MODEL_INFER_CONTEXTUAL_TOOLS_V2_REQUEST_SCHEMA_ID,
     MODEL_INFER_CONTEXTUAL_TOOLS_V3_REQUEST_SCHEMA_ID,
+    MODEL_INFER_CONTEXTUAL_TOOLS_V4_REQUEST_SCHEMA_ID,
     MODEL_INFER_TOOLS_REQUEST_SCHEMA_ID,
     MODEL_INFER_TOOLS_RESPONSE_SCHEMA_ID,
+    MODEL_INFER_UNIFIED_TOOLS_RESPONSE_SCHEMA_ID,
 )
 from branespace.kernel.domain.tools.agent.authority.scopes import (
     CONTEXTUAL_FUNCTION_TOOLS_PROFILE,
@@ -62,6 +64,8 @@ from branespace.kernel.domain.tools.agent.authority.scopes import (
     MODEL_TOOLS_SCOPE_ID,
     OPTIONAL_CONTEXT_FUNCTION_TOOLS_PROFILE,
     OPTIONAL_CONTEXT_MODEL_TOOLS_SCOPE_ID,
+    UNIFIED_FUNCTION_TOOLS_PROFILE,
+    UNIFIED_MODEL_TOOLS_SCOPE_ID,
 )
 
 AGENT_RUN_SEQUENTIAL_MAX_COMPUTER_ALLOWANCE = MAX_EXACT_INTEGER
@@ -422,7 +426,7 @@ def validate_agent_run_sequential_model_input_selection_payload(payload: Any) ->
         enum(
             "execution_profile",
             value["execution_profile"],
-            {INSTRUCTION_CONTEXT_FUNCTION_TOOLS_PROFILE}
+            {INSTRUCTION_CONTEXT_FUNCTION_TOOLS_PROFILE, UNIFIED_FUNCTION_TOOLS_PROFILE}
             if instructed
             else {
                 FUNCTION_TOOLS_PROFILE,
@@ -433,7 +437,10 @@ def validate_agent_run_sequential_model_input_selection_payload(payload: Any) ->
     else:
         schema(value, AGENT_RUN_SEQUENTIAL_MODEL_INPUT_SELECTION_SCHEMA_ID)
     common_durable_identity(value)
-    if not instructed and value["execution_profile"] == INSTRUCTION_CONTEXT_FUNCTION_TOOLS_PROFILE:
+    if not instructed and value["execution_profile"] in {
+        INSTRUCTION_CONTEXT_FUNCTION_TOOLS_PROFILE,
+        UNIFIED_FUNCTION_TOOLS_PROFILE,
+    }:
         raise AgentRunSequentialContractValidationError(
             "instruction profile requires selection v3."
         )
@@ -531,12 +538,20 @@ def validate_agent_run_sequential_model_inference_intent_payload(payload: Any) -
             MODEL_INFER_CONTEXTUAL_TOOLS_V3_REQUEST_SCHEMA_ID,
             INSTRUCTION_CONTEXT_MODEL_TOOLS_SCOPE_ID,
         ),
+        UNIFIED_FUNCTION_TOOLS_PROFILE: (
+            MODEL_INFER_CONTEXTUAL_TOOLS_V4_REQUEST_SCHEMA_ID,
+            UNIFIED_MODEL_TOOLS_SCOPE_ID,
+        ),
     }.get(value["execution_profile"])
     if tool_contract is not None:
         request, authority = tool_contract
         literal("request_schema_id", value["request_schema_id"], request)
         literal(
-            "response_schema_id", value["response_schema_id"], MODEL_INFER_TOOLS_RESPONSE_SCHEMA_ID
+            "response_schema_id",
+            value["response_schema_id"],
+            MODEL_INFER_UNIFIED_TOOLS_RESPONSE_SCHEMA_ID
+            if value["execution_profile"] == UNIFIED_FUNCTION_TOOLS_PROFILE
+            else MODEL_INFER_TOOLS_RESPONSE_SCHEMA_ID,
         )
         literal(
             "model_authority_scope_schema_id", value["model_authority_scope_schema_id"], authority

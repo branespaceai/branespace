@@ -2,11 +2,14 @@ import { Button, Combobox, Icon, Select } from "@brane-uikit";
 import { Show, createEffect, createMemo, createSignal, onCleanup, onMount, untrack } from "solid-js";
 import type { AgenticProvider, AgenticProviderCatalog, AgenticViewOperations, ModelOption } from "../../contracts/agents/agentic";
 import type { JsonValue } from "../../contracts/plugins/pluginSettings";
+import { discoverInferenceModels, modelOptionChoice } from "../models/discovery";
 import { UiAsyncButton } from "./UiPrimitives";
+import { providerDisplayName, providerOptionLabel } from "./providerLabels";
 
 export interface CapabilityModelOptionsOperations {
   listProviders(options?: { signal?: AbortSignal }): Promise<AgenticProviderCatalog>;
   listModelOptions: AgenticViewOperations["listModelOptions"];
+  listProviderAccountModels: AgenticViewOperations["listProviderAccountModels"];
   listEmbeddingModelOptions: AgenticViewOperations["listEmbeddingModelOptions"];
 }
 
@@ -31,7 +34,7 @@ export function modelSelectorCapability(field: Record<string, JsonValue>): Model
   return annotation.capability;
 }
 
-interface Choice { value: string; label: string; disabled?: boolean }
+interface Choice { value: string; label: string; description?: string; disabled?: boolean }
 
 export function CapabilityModelSelector(props: {
   label: string;
@@ -53,26 +56,30 @@ export function CapabilityModelSelector(props: {
   const [providersLoaded, setProvidersLoaded] = createSignal(false);
   const [providersBusy, setProvidersBusy] = createSignal(false);
   const [models, setModels] = createSignal<readonly ModelOption[]>([]);
-  const [modelsLoaded, setModelsLoaded] = createSignal(false);
   const [modelsBusy, setModelsBusy] = createSignal(false);
   const [notice, setNotice] = createSignal<string>();
   const [touched, setTouched] = createSignal(false);
-  const providerId = () => object(props.value) && typeof props.value.provider_id === "string" ? props.value.provider_id : "";
+  const [query, setQuery] = createSignal("");
+  const [modelSearchActive, setModelSearchActive] = createSignal(false);
+  const providerId = createMemo(() => object(props.value) && typeof props.value.provider_id === "string" ? props.value.provider_id : "");
   const modelId = () => object(props.value) && typeof props.value.model_id === "string" ? props.value.model_id : "";
   const currentProvider = () => providers().find(provider => provider.providerId === providerId());
   const providerOptions = createMemo<Choice[]>(() => {
-    const choices = providers().map(provider => ({ value: provider.providerId, label: provider.providerId }));
+    const choices = providers().map(provider => ({ value: provider.providerId, label: providerOptionLabel(provider, providers()) }));
     return providerId() && !choices.some(choice => choice.value === providerId())
-      ? [{ value: providerId(), label: `${providerId()} (unavailable)`, disabled: true }, ...choices] : choices;
+      ? [{ value: providerId(), label: `${providerDisplayName(providerId(), providerId())} (unavailable)`, disabled: true }, ...choices] : choices;
   });
   const modelOptions = createMemo<Choice[]>(() => {
-    const choices = models().map(model => ({ value: model.modelId, label: model.modelId, disabled: model.availability !== "available" }));
-    return modelId() && !choices.some(choice => choice.value === modelId())
-      ? [{ value: modelId(), label: modelId(), disabled: true }, ...choices] : choices;
+    const choices: Choice[] = models().map(modelOptionChoice);
+    for (const candidate of [modelId(), query().trim()]) {
+      if (candidate && !choices.some(choice => choice.value === candidate))
+        choices.push({ value: candidate, label: candidate, description: "Exact model ID · compatibility unconfirmed" });
+    }
+    return choices;
   });
   const issue = () => {
     if (providersLoaded() && providerId() && !currentProvider()) return "The saved provider is unavailable for this capability.";
-    if (modelsLoaded() && modelId() && !models().some(model => model.modelId === modelId() && model.availability === "available"))
+    if (models().some(model => model.modelId === modelId() && modelOptionChoice(model).disabled))
       return "The saved model is unavailable. Choose an available model or review the provider connection.";
     if (touched() && (props.required || props.value !== undefined) && (!providerId() || !modelId()))
       return "Choose a provider and model.";
@@ -84,7 +91,7 @@ export function CapabilityModelSelector(props: {
   createEffect(() => {
     providerId(); props.capability; props.operations;
     modelController?.abort(); modelController = undefined;
-    setModels([]); setModelsLoaded(false); setModelsBusy(false); setNotice(undefined);
+    setModels([]); setQuery(""); setModelSearchActive(false); setModelsBusy(false); setNotice(undefined);
   });
   createEffect(() => modelInput?.setCustomValidity(issue() ?? ""));
 
@@ -117,15 +124,18 @@ export function CapabilityModelSelector(props: {
     const timer = window.setTimeout(() => controller.abort(), 15_000);
     setModelsBusy(true); setNotice(undefined);
     try {
-      const result = await (capability === "model.infer" ? props.operations.listModelOptions : props.operations.listEmbeddingModelOptions)(provider.providerId, { signal: controller.signal });
+      const result = await (capability === "model.infer"
+        ? discoverInferenceModels(props.operations, provider.providerId, controller.signal)
+        : props.operations.listEmbeddingModelOptions(provider.providerId, { signal: controller.signal }));
       if (controller.signal.aborted || modelController !== controller) return;
       if (result.state !== "ready" || result.requestedProviderId !== provider.providerId || result.providerId !== provider.providerId ||
           result.providerPluginId !== provider.providerPluginId || result.capabilityName !== capability) throw new Error("options_unavailable");
-      setModels(result.options); setModelsLoaded(true);
+      setModels(result.options);
+      if ("warning" in result && typeof result.warning === "string") setNotice(result.warning);
     } catch {
       if (modelController === controller) {
-        setModels([]); setModelsLoaded(false);
-        setNotice("Models could not be fetched. Check the provider connection, then try again.");
+        setModels([]);
+        setNotice("Models could not be fetched. Check the provider connection, then try again, or enter an exact model ID. Your saved selection has been kept.");
       }
     } finally {
       window.clearTimeout(timer);
@@ -152,17 +162,21 @@ export function CapabilityModelSelector(props: {
       </Select>
       <Combobox<Choice> class="br-field" options={modelOptions()} optionValue={option => `model:${encodeURIComponent(option.value)}`} optionTextValue="label" optionLabel="label" optionDisabled="disabled"
         value={modelOptions().find(option => option.value === modelId()) ?? null}
-        onChange={option => { if (!props.disabled && option && !option.disabled && models().some(model => model.modelId === option.value && model.availability === "available"))
-          props.onChange({ provider_id: providerId(), model_id: option.value }); }}
+        onChange={option => { if (!props.disabled && currentProvider() && option && !option.disabled) {
+          setModelSearchActive(false); props.onChange({ provider_id: providerId(), model_id: option.value });
+        } }} onInputChange={setQuery}
         disabled={props.disabled || !currentProvider()} required={props.required || props.value !== undefined} validationState={issue() ? "invalid" : "valid"}
-        placeholder="Fetch models to choose…" triggerMode="focus" allowsEmptyCollection placement="bottom-start" sameWidth
-        onOpenChange={open => { if (open) outside = false; }}
-        defaultFilter={(item, query) => query === modelId() || item.label.toLowerCase().includes(query.toLowerCase())}
+        placeholder="Fetch models or enter an exact model ID…" triggerMode="focus" allowsEmptyCollection placement="bottom-start" sameWidth
+        onOpenChange={open => { if (open) outside = false; else setModelSearchActive(false); }}
+        defaultFilter={(item, query) => (!modelSearchActive() && query === modelId()) || item.label.toLowerCase().includes(query.toLowerCase())}
         itemComponent={item => <Combobox.Item item={item.item} class="br-menu-item" data-value={item.item.rawValue.value}>
-          <Combobox.ItemLabel>{item.item.rawValue.label}</Combobox.ItemLabel><Combobox.ItemIndicator><Icon name="check" /></Combobox.ItemIndicator>
+          <Combobox.ItemLabel>{item.item.rawValue.label}<Show when={item.item.rawValue.description}>{description => <> · {description()}</>}</Show></Combobox.ItemLabel><Combobox.ItemIndicator><Icon name="check" /></Combobox.ItemIndicator>
         </Combobox.Item>}>
         <Combobox.Label class="br-label">Model</Combobox.Label>
-        <Combobox.Control class="br-combobox"><Combobox.Input ref={modelInput} class="br-combobox__input" aria-label={`${props.label} model`} onBlur={() => setTouched(true)} />
+        <Combobox.Control class="br-combobox"><Combobox.Input ref={modelInput} class="br-combobox__input" aria-label={`${props.label} model`} onBlur={() => setTouched(true)}
+          onInput={event => { if (!props.disabled && currentProvider()) {
+            setModelSearchActive(true); props.onChange({ provider_id: providerId(), model_id: event.currentTarget.value });
+          } }} />
           <Combobox.Trigger class="br-combobox__trigger" aria-label={`Show ${props.label.toLowerCase()} models`}><Icon name="chevron" /></Combobox.Trigger></Combobox.Control>
         <Combobox.ErrorMessage class="br-error">{issue()}</Combobox.ErrorMessage>
         <Combobox.Portal mount={owner()}><Combobox.Content class="br-popup br-select-popup" onInteractOutside={event => { if (!event.defaultPrevented) outside = true; }}

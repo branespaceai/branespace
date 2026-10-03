@@ -1,7 +1,7 @@
 {
   "id": "ai.branespace.core.models",
   "name": "Core Models",
-  "version": "0.1.6",
+  "version": "0.1.7",
   "type": "feature",
   "entrypoints": {},
   "capabilities": {
@@ -2531,6 +2531,395 @@
                     "type": "string",
                     "minLength": 1,
                     "maxLength": 65536
+                  }
+                },
+                "required": [
+                  "tool_alias",
+                  "arguments_json"
+                ],
+                "additionalProperties": false
+              },
+              "malformed_reason": {
+                "type": "string",
+                "enum": [
+                  "proposal_batch_unsupported",
+                  "proposal_mixed_output",
+                  "proposal_missing_output",
+                  "proposal_malformed"
+                ]
+              },
+              "stop_reason": {
+                "type": "string",
+                "enum": [
+                  "complete",
+                  "max_output_tokens",
+                  "provider_stopped"
+                ]
+              }
+            },
+            "required": [
+              "schema_version",
+              "response_kind"
+            ],
+            "additionalProperties": false
+          }
+        }
+      },
+      {
+        "contract_id": "model.infer.contextual_tools.v4",
+        "capability_name": "model.infer",
+        "semantic_profile": {
+          "profile_id": "model.infer.semantics.contextual_tools.v4",
+          "media_type": "text/markdown;charset=utf-8",
+          "document": "# model.infer.semantics.contextual_tools.v4\n\n- Effect: one separately authorized bound-model inference returns assistant final text, exactly one unified callable proposal, or sanitized malformed-proposal evidence. This capability never invokes effects.\n- Input: unchanged v3 contextual input and required explicit Engine instructions, with zero to eight real accepted artifacts and no placeholder bytes. Instructions map to the provider instruction channel on every call; context, definitions and results never become instructions.\n- Catalogue: one ordered list of at most 37 closed six-field definitions, at most 1048576 canonical encoded bytes. Saved tool_0001 through tool_0032 definitions and digests remain exact. At most five operation_0001 through operation_0005 definitions use bounded canonical closed object schemas; their meanings and execution owners are not provider concerns. The host alone seals membership and a catalogue digest committing the saved binding set and exact Agent Run binding.\n- Exchange: one ordered correlated proposal/success/failure history, at most 1024 entries and 16777216 canonical encoded bytes. Saved aliases retain existing per-item schema, argument and result bounds. Native arguments are at most 524288 UTF-8 bytes; native success is canonical JSON typed owner observation of at most 3145728 UTF-8 bytes. Only owner-confirmed settlement enters result custody. Native known failure is terminal; uncertain effects never become success or known-failure frames.\n- Representation: the selected model-provider adapter owns native function or explicitly supported validated representation of this same complete catalogue and exchange. It preserves definitions, argument schemas, result ordering and correlations, and returns no provider-native call IDs. It knows no Engine-private action grammar, concrete operation meanings or execution routes.\n- Output: schema_version 2 selects assistant_text plus stop_reason, one proposal with arguments_json at most 524288 UTF-8 bytes, or one malformed_reason. Mixed, duplicate, missing and multiple proposals produce bounded malformed evidence with no prefix dispatch. Host admission separately enforces exact selected-alias limits, arguments and authority. Assistant text is never an effect action in the v4 Agent profile.\n- Authority: model inference selects no tool provider, connection, resource, grant, approval, Move or retry. Existing owner-specific execution budgets, policy, currentness and fresh model-result disclosure remain independently host-owned. Transport bounds confer no effects.\n- Failure: no provider exception, native call identifier, raw diagnostic, credential, hidden reasoning or partial response crosses the contract. No silent fallback, migration or reinterpretation of old packages is admitted.\n"
+        },
+        "request_schema": {
+          "schema_id": "model.infer.request.contextual_tools.v4",
+          "schema_language": "branespace.closed_json_schema.v1",
+          "schema": {
+            "type": "object",
+            "properties": {
+              "schema_version": {
+                "type": "integer",
+                "const": 4
+              },
+              "input": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string",
+                      "enum": [
+                        "text",
+                        "artifact"
+                      ]
+                    },
+                    "text": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "artifact_id": {
+                      "type": "string",
+                      "minLength": 36,
+                      "maxLength": 36,
+                      "unpadded": true
+                    },
+                    "artifact_version_id": {
+                      "type": "string",
+                      "minLength": 36,
+                      "maxLength": 36,
+                      "unpadded": true
+                    },
+                    "content_object_id": {
+                      "type": "string",
+                      "minLength": 64,
+                      "maxLength": 64,
+                      "unpadded": true
+                    },
+                    "display_name": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 255,
+                      "unpadded": true
+                    },
+                    "media_type": {
+                      "type": "string",
+                      "minLength": 3,
+                      "maxLength": 127,
+                      "unpadded": true
+                    },
+                    "size_bytes": {
+                      "type": "integer",
+                      "minimum": 0,
+                      "maximum": 16777216
+                    },
+                    "encoding": {
+                      "type": "string",
+                      "const": "base64"
+                    },
+                    "data": {
+                      "type": "string",
+                      "minLength": 1,
+                      "unpadded": true
+                    }
+                  },
+                  "required": [
+                    "type"
+                  ],
+                  "additionalProperties": false
+                },
+                "minItems": 1,
+                "maxItems": 16
+              },
+              "generation": {
+                "type": "object",
+                "properties": {
+                  "max_output_tokens": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 262144
+                  }
+                },
+                "required": [],
+                "additionalProperties": false
+              },
+              "model": {
+                "type": "object",
+                "properties": {
+                  "requested_model_id": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 255
+                  }
+                },
+                "required": [],
+                "additionalProperties": false
+              },
+              "metadata": {
+                "type": "object",
+                "properties": {},
+                "required": [],
+                "additionalProperties": false
+              },
+              "tool_definitions": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "tool_alias": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 64
+                    },
+                    "public_name": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 128
+                    },
+                    "public_description": {
+                      "type": "string",
+                      "minLength": 0,
+                      "maxLength": 2048
+                    },
+                    "arguments_schema_digest": {
+                      "type": "string",
+                      "minLength": 71,
+                      "maxLength": 71
+                    },
+                    "arguments_schema_canonical_json": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 16384
+                    },
+                    "definition_digest": {
+                      "type": "string",
+                      "minLength": 71,
+                      "maxLength": 71
+                    }
+                  },
+                  "required": [
+                    "tool_alias",
+                    "public_name",
+                    "public_description",
+                    "arguments_schema_digest",
+                    "arguments_schema_canonical_json",
+                    "definition_digest"
+                  ],
+                  "additionalProperties": false
+                },
+                "minItems": 0,
+                "maxItems": 37
+              },
+              "tool_definition_set_digest": {
+                "type": "string",
+                "minLength": 71,
+                "maxLength": 71
+              },
+              "tool_exchange": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "schema_version": {
+                      "type": "integer",
+                      "const": 1
+                    },
+                    "kind": {
+                      "type": "string",
+                      "enum": [
+                        "proposal",
+                        "success",
+                        "failure"
+                      ]
+                    },
+                    "model_call_id": {
+                      "type": "string",
+                      "minLength": 36,
+                      "maxLength": 36
+                    },
+                    "tool_alias": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 64
+                    },
+                    "arguments_canonical_json": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 524288
+                    },
+                    "settlement": {
+                      "type": "string",
+                      "enum": [
+                        "succeeded",
+                        "failed"
+                      ]
+                    },
+                    "content_class": {
+                      "type": "string",
+                      "enum": [
+                        "text",
+                        "canonical_json",
+                        "text_and_canonical_json"
+                      ]
+                    },
+                    "text_content": {
+                      "type": "string",
+                      "minLength": 0,
+                      "maxLength": 65536
+                    },
+                    "canonical_json_content": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 3145728
+                    },
+                    "failure_kind": {
+                      "type": "string",
+                      "enum": [
+                        "rejected",
+                        "unavailable",
+                        "failed"
+                      ]
+                    },
+                    "effect_certainty": {
+                      "type": "string",
+                      "enum": [
+                        "no_effect",
+                        "confirmed_effect"
+                      ]
+                    },
+                    "stage": {
+                      "type": "string",
+                      "enum": [
+                        "proposal",
+                        "admission",
+                        "dispatch",
+                        "response"
+                      ]
+                    },
+                    "recovery": {
+                      "type": "string",
+                      "enum": [
+                        "continue",
+                        "repair",
+                        "disable_tool",
+                        "stop"
+                      ]
+                    },
+                    "diagnostic_code": {
+                      "type": "string",
+                      "enum": [
+                        "unknown_tool_alias",
+                        "invalid_arguments_json",
+                        "arguments_schema_invalid",
+                        "arguments_limit_exceeded",
+                        "proposal_batch_unsupported",
+                        "proposal_mixed_output",
+                        "proposal_missing_output",
+                        "proposal_malformed",
+                        "tool_unavailable",
+                        "binding_drifted",
+                        "authority_denied",
+                        "approval_denied",
+                        "approval_expired",
+                        "presenter_unavailable",
+                        "budget_exhausted",
+                        "catalog_stale",
+                        "authorization_required",
+                        "authorization_reconciliation_required",
+                        "credential_reflection_blocked",
+                        "provider_unavailable",
+                        "provider_failed",
+                        "response_invalid",
+                        "dispatch_not_started",
+                        "tool_rejected",
+                        "tool_failed"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "schema_version",
+                    "kind",
+                    "model_call_id",
+                    "tool_alias"
+                  ],
+                  "additionalProperties": false
+                },
+                "minItems": 0,
+                "maxItems": 1024
+              },
+              "instructions": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 262144
+              }
+            },
+            "required": [
+              "schema_version",
+              "input",
+              "tool_definitions",
+              "tool_definition_set_digest",
+              "tool_exchange",
+              "instructions"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "response_schema": {
+          "schema_id": "model.infer.response.tools.v2",
+          "schema_language": "branespace.closed_json_schema.v1",
+          "schema": {
+            "type": "object",
+            "properties": {
+              "schema_version": {
+                "type": "integer",
+                "const": 2
+              },
+              "response_kind": {
+                "type": "string",
+                "enum": [
+                  "assistant",
+                  "tool_proposal",
+                  "malformed_proposal"
+                ]
+              },
+              "assistant_text": {
+                "type": "string",
+                "minLength": 0,
+                "maxLength": 65536
+              },
+              "proposal": {
+                "type": "object",
+                "properties": {
+                  "tool_alias": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 64
+                  },
+                  "arguments_json": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 524288
                   }
                 },
                 "required": [

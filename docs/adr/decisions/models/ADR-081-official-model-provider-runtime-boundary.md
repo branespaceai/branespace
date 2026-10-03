@@ -6,6 +6,18 @@ Date: 2026-07-04
 
 Accepted
 
+ADR-148's owner-approved 2026-10-03 in-place Web amendments replace the fixed
+action-count guard with a finite configurable request budget and admit validated
+final answers supported by completed actions when other action records are discarded.
+Completed response/answer and native-execution evidence remain required; discarded
+statuses are not rewritten. Content-free counts record overruns and discarded actions.
+Provider cost enforcement is not guaranteed. Existing result bounds, authority,
+public contracts and no-retry rules remain unchanged.
+
+Amended by ADR-159 on 2026-10-02 only for additive unified-callable v4 model
+presentation and correlation. Existing role ownership, approvals, grants, limits,
+byte custody and historical packages retain their meanings.
+
 Amended by ADR-159's owner-approved 2026-09-30 instruction-separation amendment:
 providers claiming exact `model.infer.contextual_tools.v3` map its instructions
 to their native instruction channel, preserving context and tool exchange.

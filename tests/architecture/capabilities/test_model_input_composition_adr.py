@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import ast
+import inspect
 import json
 import re
 import unittest
@@ -270,6 +272,80 @@ class TemporaryDebuggerAdrTests(unittest.TestCase):
         ):
             with self.subTest(clause=clause):
                 self.assertIn(clause, self.section)
+
+
+class ModelArgumentNormalizationAdrTests(unittest.TestCase):
+    def test_optional_sdk_clarification_keeps_the_existing_owner_and_companion(self):
+        owner = next(ADR_DIRECTORY.rglob("ADR-159-*.md")).read_text()
+        self.assertEqual(adr_status(owner), "Accepted")
+        self.assertLess(len(owner.splitlines()), 450)
+        self.assertEqual(owner.count("Normative companion:"), 1)
+        self.assertIn("Clarified 2026-10-03 with owner authorization", owner)
+        self.assertIn(
+            "2026-10-03 argument-normalization clarification",
+            markdown_section((ADR_DIRECTORY / "README.md").read_text(), "Current Decision Spine"),
+        )
+        companion = (
+            ADR_DIRECTORY / "companions/2026-09-06-profile-bound-agent-tools-v1-contract.md"
+        ).read_text()
+        section = " ".join(
+            companion.split(
+                "### Optional provider argument normalization (clarified 2026-10-03)\n", 1
+            )[1]
+            .split("\n## ", 1)[0]
+            .split()
+        )
+        for boundary in (
+            "not installed in Core's proposal-admission parser",
+            "never extracts a prefix or combines documents",
+            "Duplicate decoded keys",
+            "an ambiguous codec is unavailable",
+            "no unchecked draft substitutes for mandatory review",
+        ):
+            with self.subTest(boundary=boundary):
+                self.assertIn(boundary, section)
+
+    def test_sdk_has_only_the_exact_pure_public_surface(self):
+        from branespace.plugin_api.runtime.agent_tool_contributions_v1 import model_arguments
+
+        self.assertEqual(
+            model_arguments.__all__,
+            ("ToolArgumentsJSONError", "normalize_tool_arguments_json"),
+        )
+        self.assertTrue(issubclass(model_arguments.ToolArgumentsJSONError, ValueError))
+        self.assertEqual(
+            tuple(inspect.signature(model_arguments.normalize_tool_arguments_json).parameters),
+            ("raw", "max_bytes"),
+        )
+        tree = ast.parse(inspect.getsource(model_arguments))
+        imports = {
+            name
+            for node in ast.walk(tree)
+            for name in (
+                [alias.name for alias in node.names]
+                if isinstance(node, ast.Import)
+                else [node.module]
+                if isinstance(node, ast.ImportFrom)
+                else []
+            )
+        }
+        self.assertLessEqual(imports, {"__future__", "json", "re"})
+
+    def test_optional_normalization_does_not_relax_core_json_admission(self):
+        from branespace.kernel.domain.tools.agent.values.json_values import parse_bounded_json
+        from branespace.kernel.domain.tools.agent.values.primitives import (
+            AgentToolContractValidationError,
+        )
+        from branespace.plugin_api.runtime.agent_tool_contributions_v1.model_arguments import (
+            normalize_tool_arguments_json,
+        )
+
+        source = "{x:123,}"
+        with self.assertRaises(AgentToolContractValidationError):
+            parse_bounded_json(source)
+        normalized = normalize_tool_arguments_json(source, max_bytes=64)
+        self.assertEqual(normalized, '{"x":123}')
+        self.assertEqual(parse_bounded_json(normalized), {"x": 123})
 
 
 if __name__ == "__main__":

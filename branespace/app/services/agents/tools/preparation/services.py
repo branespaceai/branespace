@@ -17,6 +17,10 @@ from branespace.app.services.extensions.domain_records.tool_service import (
 from branespace.kernel.domain.tools.agent.declarations.policy import EFFECT_ORDER, RISK_ORDER
 
 
+class ToolHostServiceBindingChanged(ValueError):
+    """A current, fully prepared service differs from the Profile's saved binding."""
+
+
 @dataclass(frozen=True, slots=True)
 class PreparedToolServices:
     services: tuple[tuple[str, Any], ...]
@@ -97,7 +101,7 @@ def prepare_tool_services(
             binding.payload["schema_version"] != 2
             or tuple(binding.payload["host_service_bindings"]) != result.bindings
         ):
-            raise ValueError("tool_host_service_binding_changed")
+            raise ToolHostServiceBindingChanged("tool_host_service_binding_changed")
     return result
 
 

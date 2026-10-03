@@ -1,3 +1,5 @@
+import type { RoutingProfileOperations } from "../../contracts/routing/routingProfiles";
+import type { OpenRoutingProfileDetails } from "../../contracts/routing/profileNavigation";
 import type { RelevanceIndexOperations } from "../../contracts/relevance/reindex";
 import { createIndexingController } from "../indexing/controller";
 import { IndexingDialog } from "../indexing/IndexingDialog";
@@ -28,6 +30,9 @@ import type { DomainRecordOperations } from "../../contracts/records/domainRecor
 import type { SpatialSemanticRecordOperations } from "../../contracts/relevance/spatial";
 import type { BundledSystemModuleRegistration } from "../../composition/systemModules";
 import type { PluginSettingsOperations } from "../../contracts/plugins/pluginSettings";
+import type { UpdateSetupItem, UpdateSetupOperations } from "../../contracts/plugins/updateSetup";
+import { createUpdateSetupController } from "../system/updateSetup/controller";
+import { FinishUpdateSetup } from "../system/updateSetup/FinishUpdateSetup";
 import type {
   ManagedRuntimeReconciler,
   PluginLifecycleOperations,
@@ -78,6 +83,8 @@ interface SurfaceHostProps {
   agentDebugger?: AgentDebuggerOperations;
   defaultConnectionCredentials?: DefaultConnectionCredentialOperations;
   pluginSettings: PluginSettingsOperations | undefined;
+  updateSetup?: UpdateSetupOperations;
+  updateSetupPreferenceScope?: string;
   memoryRebuilds?: MemoryRebuildOperations;
   pluginLifecycle: PluginLifecycleOperations | undefined;
   reconcileManagedRuntime?: ManagedRuntimeReconciler;
@@ -94,6 +101,7 @@ interface SurfaceHostProps {
   connections?: ConnectionOperations | undefined;
   remoteTools?: RemoteToolOperations | undefined;
   functionToolProfiles?: FunctionToolProfileOperations | undefined;
+  routingProfiles?: RoutingProfileOperations;
   functionToolGrants?: FunctionToolGrantOperations | undefined;
   browserBindings?: Partial<BrowserBindingOperations> | undefined;
   domainRecordAuthorities?: DomainRecordAuthorityOperations | undefined;
@@ -117,6 +125,7 @@ export function ProductSurfaceHost(props: SurfaceHostProps) {
     return view ? {
       listProviders: agenticRuntimeOperations.listProviders,
       listModelOptions: (providerId, options) => view.listModelOptions(providerId, options),
+      listProviderAccountModels: (providerId, options) => view.listProviderAccountModels(providerId, options),
       listEmbeddingModelOptions: (providerId, options) => view.listEmbeddingModelOptions(providerId, options),
     } : undefined;
   });
@@ -157,6 +166,23 @@ export function ProductSurfaceHost(props: SurfaceHostProps) {
       error: undefined,
       loading: true,
     });
+  let completeSetupStep: (() => void) | undefined;
+  const updateSetup = createUpdateSetupController({
+    preferenceScope: () => props.updateSetupPreferenceScope,
+    operations: () => props.updateSetup,
+    controls: () => props.runControls,
+    enabled: () => props.workspaceAuthorityState !== "locked" && props.workspaceAuthorityState !== "suspended" && !workspaceState().safeMode,
+    focus: () => relevanceAuthorizationFocus(),
+    onOpen: openUpdateSetupStep,
+  });
+  createEffect(() => {
+    props.updateSetup; props.workspaceAuthorityState;
+    // Review handles belong to one live authority. Return and inspect afresh
+    // after replacement rather than keeping a child bound to the old client.
+    if (completeSetupStep) {
+      setSystemOpen(false); setSystemSectionRequest(undefined); finishSetupStep();
+    }
+  });
   const indexing = createIndexingController({
     relevance: () => props.relevanceIndexes,
     memory: () => props.memoryRebuilds,
@@ -215,6 +241,7 @@ export function ProductSurfaceHost(props: SurfaceHostProps) {
   });
   onCleanup(() => {
     disposed = true;
+    finishSetupStep();
     finishProfileDetails("cancelled");
     removePopupMenuListeners();
     removeSystemThemeListener();
@@ -268,6 +295,21 @@ export function ProductSurfaceHost(props: SurfaceHostProps) {
     return completion;
   };
 
+  const openRoutingProfileDetails: OpenRoutingProfileDetails = target => {
+    if (disposed || props.workspaceAuthorityState === "locked" || props.workspaceAuthorityState === "suspended") return Promise.resolve("cancelled");
+    finishProfileDetails("cancelled");
+    const authority = props.workspaceCommands ?? props.agenticHost;
+    const operations = props.routingProfiles;
+    const authorityState = props.workspaceAuthorityState;
+    const completion = new Promise<"closed" | "cancelled">(resolve => {
+      completeProfileDetails = outcome => resolve(!disposed && authority === (props.workspaceCommands ?? props.agenticHost) && operations === props.routingProfiles && authorityState === props.workspaceAuthorityState ? outcome : "cancelled");
+    });
+    profileDetailsOrigin = document.activeElement instanceof HTMLElement ? document.activeElement : undefined;
+    setSystemSectionRequest({ id: ++systemSectionRequestId, section: "profiles", routingDetails: { ...target } });
+    setSystemOpen(true); closeSystemMenu();
+    return completion;
+  };
+
   function finishProfileDetails(outcome: "closed" | "cancelled"): void {
     const complete = completeProfileDetails;
     completeProfileDetails = undefined;
@@ -275,17 +317,73 @@ export function ProductSurfaceHost(props: SurfaceHostProps) {
   }
 
   function openDeclaredModuleSettings(pluginId: string): void {
-    closeSystemSettings(false);
+    closeSystemSettings(false, false);
     closeSystemMenu();
     setModuleNavigationUnavailable(false);
     setDeclaredModuleRequest({ id: ++moduleRequestId, pluginId });
+  }
+
+  function finishSetupStep(): void {
+    const complete = completeSetupStep;
+    completeSetupStep = undefined;
+    complete?.();
+  }
+
+  function openUpdateSetup(pluginIds?: readonly string[]): void {
+    closeSystemSettings(false); closeSystemMenu();
+    updateSetup.open(pluginIds);
+  }
+
+  function checkAllSetup(): void {
+    closeSystemSettings(false); closeSystemMenu();
+    updateSetup.openAll();
+  }
+
+  function reviewPluginUpdateSetup(pluginId: string): void {
+    closeSystemSettings(false); closeSystemMenu();
+    updateSetup.chooseUpdate([pluginId]);
+  }
+
+  function openUpdateSetupStep(item: UpdateSetupItem): Promise<void> {
+    closeSystemSettings(false);
+    const target = item.target;
+    return new Promise<void>((resolve, reject) => {
+      completeSetupStep = resolve;
+      if (target.kind === "plugin_settings" && target.pluginId) {
+        openDeclaredModuleSettings(target.pluginId);
+      } else if (target.kind === "connection" && target.connectionId && target.connectionTypeId) {
+        setSystemSectionRequest({ id: ++systemSectionRequestId, section: "connections", connectionReviewRequest: {
+          id: systemSectionRequestId, connectionId: target.connectionId, connectionTypeId: target.connectionTypeId,
+        } });
+        setSystemOpen(true);
+      } else if (target.profileId && target.profileRevision && (
+        target.family === "agent.run.composition_preset.model_only.v1" ||
+        target.family === "agent.run.composition_preset.sequential_function_tools_trusted_host.v1" ||
+        target.family === "profile.routing.preset.v1")) {
+        setSystemSectionRequest({ id: ++systemSectionRequestId, section: "profiles", setupProfileRequest: {
+          id: String(systemSectionRequestId), profileId: target.profileId, expectedRevision: target.profileRevision,
+          family: target.family, mode: item.state === "profile_review" ? "edit" : "permissions",
+        } });
+        setSystemOpen(true);
+      } else if (target.sourcePluginId) {
+        setSystemSectionRequest({ id: ++systemSectionRequestId, section: "permissions", routeRequest: {
+          id: String(systemSectionRequestId), sourcePluginId: target.sourcePluginId,
+          category: item.ownerKind === "semantic_indexing" ? "maintenance" : "query",
+          focus: target.focusSessionId ? { sessionId: target.focusSessionId, turnId: target.focusTurnId ?? undefined } : undefined,
+        } });
+        setSystemOpen(true);
+      } else {
+        completeSetupStep = undefined;
+        reject(new Error("The setup owner has no current review target."));
+      }
+    });
   }
 
   function openRunControls(): void {
     moduleSettingsOrigin = systemOpen()
       ? profileDetailsOrigin ?? systemSummary
       : document.activeElement instanceof HTMLElement ? document.activeElement : undefined;
-    closeSystemSettings(false);
+    closeSystemSettings(false, false);
     setRunControlsOpen(true);
   }
 
@@ -299,13 +397,14 @@ export function ProductSurfaceHost(props: SurfaceHostProps) {
     closeSystemMenu();
   }
 
-  function closeSystemSettings(restoreFocus = true): void {
+  function closeSystemSettings(restoreFocus = true, completeSetup = true): void {
     if (!systemOpen()) return;
     setSystemOpen(false);
     const origin = profileDetailsOrigin;
     profileDetailsOrigin = undefined;
     setSystemSectionRequest(undefined);
     finishProfileDetails("closed");
+    if (completeSetup) finishSetupStep();
     if (restoreFocus) window.setTimeout(() => {
       if (!disposed && !systemOpen()) (origin?.isConnected ? origin : systemSummary)?.focus();
     }, 0);
@@ -384,7 +483,7 @@ export function ProductSurfaceHost(props: SurfaceHostProps) {
           <DeclaredModuleHost
             indexing={indexing}
             moduleRequest={declaredModuleRequest()}
-            onModuleRequestUnavailable={() => setModuleNavigationUnavailable(true)}
+            onModuleRequestUnavailable={() => { setModuleNavigationUnavailable(true); finishSetupStep(); }}
             inventory={moduleInventoryState().inventory}
             inventoryError={moduleInventoryState().error}
             inventoryLoading={moduleInventoryState().loading}
@@ -397,7 +496,7 @@ export function ProductSurfaceHost(props: SurfaceHostProps) {
             domainRecords={props.domainRecords}
             onOpenConnections={() => openSystemSection("connections")}
             onRequestCloseMenu={closeSystemMenu}
-            onRequestRestoreFocus={() => systemSummary?.focus()}
+            onRequestRestoreFocus={() => { if (completeSetupStep) finishSetupStep(); else systemSummary?.focus(); }}
             renderMenu={(declaredItems, declaredEmpty) => <SystemModuleHost
               moduleRequest={moduleRequest()}
               onModuleRequestUnavailable={() => {
@@ -502,6 +601,7 @@ export function ProductSurfaceHost(props: SurfaceHostProps) {
               openSystemSection("permissions", category)
             }
             onOpenFunctionToolProfileDetails={openFunctionToolProfileDetails}
+            onOpenRoutingProfileDetails={openRoutingProfileDetails}
             onOpenRunControls={openRunControls}
             runControls={props.runControls}
             onUtilityStateChange={setWorkspaceState}
@@ -541,7 +641,7 @@ export function ProductSurfaceHost(props: SurfaceHostProps) {
 
       <Show when={runControlsOpen()}>
         <RunControlsDialog operations={props.runControlOperations}
-          onClose={() => { setRunControlsOpen(false); moduleSettingsOrigin?.focus(); }}
+          onClose={() => { setRunControlsOpen(false); if (completeSetupStep) finishSetupStep(); else moduleSettingsOrigin?.focus(); }}
           onOpenCapabilityContracts={() => {
             setRunControlsOpen(false);
             openSystemSection("profiles");
@@ -578,6 +678,12 @@ export function ProductSurfaceHost(props: SurfaceHostProps) {
           coreConfigurationRevision={coreConfigurationRevision()}
           onClose={closeSystemSettings}
           pluginLifecycle={props.pluginLifecycle}
+          onPluginChangesSettled={openUpdateSetup}
+          onPluginChangeVerified={(pluginId) => updateSetup.rememberUpdate([pluginId])}
+          pendingUpdateSetup={updateSetup.hasPendingUpdate()}
+          onResumeUpdateSetup={() => openUpdateSetup()}
+          onCheckAllSetup={checkAllSetup}
+          onReviewPluginUpdateSetup={reviewPluginUpdateSetup}
           reconcileManagedRuntime={props.reconcileManagedRuntime}
           nativeStats={props.nativeStats}
           pluginSettings={props.pluginSettings}
@@ -586,6 +692,7 @@ export function ProductSurfaceHost(props: SurfaceHostProps) {
           connections={props.connections}
           remoteTools={props.remoteTools}
           functionToolProfiles={props.functionToolProfiles}
+          routingProfiles={props.routingProfiles}
           agentDebugger={props.agentDebugger}
           functionToolGrants={props.functionToolGrants}
           browserBindings={props.browserBindings}
@@ -601,6 +708,7 @@ export function ProductSurfaceHost(props: SurfaceHostProps) {
           }}
         />
       </DialogWindow>
+      <FinishUpdateSetup controller={updateSetup} />
       </>}
       </OperationalStatus>
     </div>

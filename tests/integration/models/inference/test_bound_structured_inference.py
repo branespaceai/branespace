@@ -5,6 +5,7 @@ import unittest
 from dataclasses import replace
 from pathlib import Path
 from unittest.mock import patch
+from uuid import UUID, uuid4
 
 from branespace.app.services.models.inference import bound_invocations as bound
 from branespace.kernel.domain.governance.commands import LOCAL_CLI_COMMAND_ORIGIN
@@ -71,6 +72,53 @@ def _complete(value=_VALUE):
 
 
 class BoundStructuredInferenceTests(unittest.TestCase):
+    def test_host_reserved_invocation_identity_reaches_the_actual_model_events(self):
+        with tempfile.TemporaryDirectory() as directory:
+            fixture, runtime = _structured_fixture(Path(directory))
+            calls = []
+
+            def handler(_request):
+                calls.append(True)
+                return _complete()
+
+            selected = str(uuid4())
+            with patch.object(
+                bound,
+                "load_plugin_runtime_providers",
+                return_value=_runtime_with_model_handler(runtime, handler),
+            ):
+                result = _invoke(fixture, invocation_id=selected)
+                self.assertEqual(result.invocation_state, "succeeded")
+                self.assertEqual(len(calls), 1)
+                self.assertEqual(
+                    [event.payload["invocation_id"] for event in _model_events(fixture)],
+                    [selected, selected],
+                )
+                result = _invoke(fixture)
+                self.assertEqual(result.invocation_state, "succeeded")
+            events = _model_events(fixture)
+            generated = events[-1].payload["invocation_id"]
+            self.assertEqual(str(UUID(generated)), generated)
+            self.assertNotEqual(generated, selected)
+            self.assertEqual(events[-2].payload["invocation_id"], generated)
+            self.assertEqual(len(calls), 2)
+
+    def test_invalid_host_invocation_identity_fails_before_currentness_events_or_provider(self):
+        with tempfile.TemporaryDirectory() as directory:
+            fixture, _runtime = _structured_fixture(Path(directory))
+            for identity in ("", "not-a-uuid", "AA000000-0000-4000-8000-000000000001", 1, False):
+                with (
+                    self.subTest(identity=identity),
+                    patch.object(bound, "_inspect_current_inference_child") as inspect,
+                    patch.object(bound, "_invoke_typed_model_inference_provider") as invoke,
+                ):
+                    result = _invoke(fixture, invocation_id=identity)
+                    self.assertEqual(result.invocation_state, "unavailable")
+                    self.assertIsNone(result.response)
+                    inspect.assert_not_called()
+                    invoke.assert_not_called()
+                    self.assertEqual(_model_events(fixture), ())
+
     def test_structured_terminal_schema_and_fixed_reasons_round_trip(self):
         for outcome in ("max_output_tokens", "provider_stopped", "refused"):
             with self.subTest(outcome=outcome):

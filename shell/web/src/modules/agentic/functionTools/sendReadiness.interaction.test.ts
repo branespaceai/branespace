@@ -54,6 +54,38 @@ describe("Agentic workspace interaction boundary", () => {
     expect(tools.decideInitial).not.toHaveBeenCalled();
   });
 
+  test("returning from repaired-profile permissions refreshes readiness after the save already replaced its selection", async () => {
+    const tools = functionToolOperations();
+    tools.inspectFunctionToolGrants.mockRejectedValue(new FunctionToolProfileToolsChangedError());
+    const navigation = deferred<"closed" | "cancelled">();
+    const open = vi.fn(() => navigation.promise);
+    let invalidate!: (preferred?: string) => void;
+    const { host, operations } = await renderAgentic({ functionTools: tools, onOpenFunctionToolProfileDetails: open,
+      subscribeCoreConfigurationInvalidation(listener) { invalidate = listener; return { dispose() {} }; },
+      sequentialCatalog: { defaultPresetId: CONVERSATION_TOOL_PROFILE.presetId, presets: [] } });
+    await waitFor(() => !!queryButton(host, "Review profile tools"));
+    const goal = host.querySelector<HTMLTextAreaElement>(".agentic-field--goal textarea")!;
+    goal.value = "Keep this draft through repair and permissions."; goal.dispatchEvent(new Event("input", { bubbles: true }));
+    queryButton(host, "Review profile tools")!.click();
+    expect(open).toHaveBeenCalledOnce();
+    const saved = { ...CONVERSATION_TOOL_PROFILE, revision: `rev_${"f".repeat(32)}` };
+    tools.listFunctionToolProfiles.mockResolvedValue({ presets: [saved], limit: 50, returnedCount: 1, nextAfterPresetId: null });
+    tools.inspectFunctionToolGrants.mockResolvedValue({ ...GRANT_REVIEW, presetRevision: saved.revision });
+    invalidate(saved.presetId);
+    await waitFor(() => host.textContent?.includes("4 permissions need review"));
+    expect(queryButton(host, "Send")?.disabled).toBe(true);
+    tools.inspectFunctionToolGrants.mockResolvedValue({ ...ACTIVE_GRANT_REVIEW, presetRevision: saved.revision });
+    // The host publishes a separate read-only invalidation when the explicit
+    // permission flow returns; saving alone happened before permission Allow.
+    invalidate(); navigation.resolve("closed");
+    await waitFor(() => queryButton(host, "Send")?.disabled === false);
+    expect(host.textContent).not.toContain("4 permissions need review");
+    expect(goal.value).toBe("Keep this draft through repair and permissions.");
+    expect(tools.inspectFunctionToolGrants).toHaveBeenLastCalledWith(expect.objectContaining({ expectedRevision: saved.revision }));
+    expect(tools.submit).not.toHaveBeenCalled(); expect(operations.submitAgentSessionTurn).not.toHaveBeenCalled();
+    expect(tools.decideInitial).not.toHaveBeenCalled();
+  });
+
   test.each(["submit", "receipt"] as const)("known tool change from an old %s cannot invalidate a repaired profile selected during the request", async phase => {
     const tools = functionToolOperations();
     const reply = deferred<never>();

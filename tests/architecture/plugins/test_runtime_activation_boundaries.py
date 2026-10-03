@@ -97,7 +97,8 @@ class ArchitectureBoundaryTests(unittest.TestCase):
                 str(path),
             )
         # ADR-159 adds a profile-specific child facade over the existing guarded
-        # transport. It has no service composition or persistence dependencies.
+        # transport. V4 shares only its inert sequencing/value validators; it
+        # has no service composition or persistence dependencies.
         context_path = PACKAGE_ROOT / "app/services/agents/tools/execution/worker_context.py"
         self.assertTrue(
             all(
@@ -106,6 +107,15 @@ class ArchitectureBoundaryTests(unittest.TestCase):
                 or imports_forbidden_prefix(
                     imported, ("branespace.app.runtime.agent_worker.context",)
                 )
+                or imported
+                in {
+                    "branespace.app.services.agents.tools.execution.protocol",
+                    "branespace.app.services.agents.tools.execution.protocol.OPERATION_CALLBACKS",
+                    "branespace.app.services.agents.tools.execution.protocol.operation_proposal_from_frame",
+                    "branespace.app.services.agents.tools.execution.protocol.require_operation_callback",
+                    "branespace.plugin_api.runtime.agent_tool_execution_context_v1.unified",
+                    "branespace.plugin_api.runtime.agent_tool_execution_context_v1.unified.UnifiedToolModelCallbackResult",
+                }
                 for imported in imported_module_names(context_path)
             )
         )

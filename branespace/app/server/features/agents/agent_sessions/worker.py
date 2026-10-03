@@ -869,6 +869,27 @@ def _safe_agent_run_failure(
     # Projection reasons cross a plugin/provider boundary. Only Core-owned,
     # bounded reason codes are safe to persist in a user-visible conversation;
     # arbitrary provider text may contain credentials or response content.
+    if (
+        projection.invocation_state == "admission_denied"
+        and projection.invocation_reason == "exact agent run authority is required."
+        and projection.result_state not in {"completed", "outcome_unknown"}
+        and not any(
+            (
+                projection.job_id,
+                projection.run_id,
+                projection.move_id,
+                projection.child_model_invocation_id,
+                projection.model_invocation_terminal_event_id,
+            )
+        )
+    ):
+        return (
+            "agent_run_authority_denied",
+            "Profile access is not active. In System → Settings → Profiles, "
+            "review conversation permissions: Text for messages "
+            "without files, or Text and selected files for messages with files. "
+            "Submit a new turn. No Agent Run started.",
+        )
     for candidate in (projection.invocation_reason, projection.result_reason):
         if candidate is not None and candidate in _SAFE_AGENT_RUN_FAILURE_REASONS:
             return candidate, _SAFE_AGENT_RUN_FAILURE_REASONS[candidate]

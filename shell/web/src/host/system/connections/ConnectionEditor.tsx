@@ -165,6 +165,8 @@ export function ConnectionEditor(props: {
     },
   ];
   function choose(value: string) {
+    // Catalogue refreshes can emit selection callbacks without a user choice.
+    if (original || locked() || value === typeId()) return;
     setTypeId(value);
     const declaration = props.declarations.find(
       (item) => item.connectionTypeId === value,
@@ -309,11 +311,13 @@ export function ConnectionEditor(props: {
         </>
       }
     >
-      <section hidden={step() !== "type"} class="connection-editor__fields">
-        <ConnectionSelect label="Service" ariaLabel="Connection service" required
-          value={typeId()} disabled={!!original || locked()} onChange={choose}
-          placeholder="Choose a service" options={props.declarations.map(item => ({ value: item.connectionTypeId, label: item.displayName }))} />
-      </section>
+      <Show when={!original}>
+        <section hidden={step() !== "type"} class="connection-editor__fields">
+          <ConnectionSelect label="Service" ariaLabel="Connection service" required
+            value={typeId()} disabled={locked()} onChange={choose}
+            placeholder="Choose a service" options={props.declarations.map(item => ({ value: item.connectionTypeId, label: item.displayName }))} />
+        </section>
+      </Show>
       <section
         hidden={step() !== "details"}
         class="connection-editor__fields"
@@ -371,7 +375,7 @@ export function ConnectionEditor(props: {
                   <p>
                     {requirement.displayName}:{" "}
                     {refs()[requirement.name]
-                      ? "Saved in the local vault"
+                      ? "Saved credential reference retained. You do not need to enter it again."
                       : "Not configured"}
                   </p>
                 }

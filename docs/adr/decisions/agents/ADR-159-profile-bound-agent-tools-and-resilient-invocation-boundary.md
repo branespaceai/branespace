@@ -5,6 +5,16 @@ Date: 2026-09-06
 ## Status
 Accepted
 
+ADR-148's owner-approved 2026-10-03 in-place Web amendments separate the configurable
+request budget from result validation and permit discarding unsuccessful action evidence
+when a completed response and validated final answer retain completed native Web evidence.
+Overruns and discarded actions use content-free diagnostics and authorize no retry or
+completion fabrication. Unified callable presentation, Run budgets, exact role authority
+and public packages are unchanged.
+
+Amended in place on 2026-10-02 with owner approval: additive contextual-function-tools v4 presents one host-sealed callable catalogue and correlated exchange through provider-owned model representation. Existing role owners retain authority, effects and settlement; old packages remain byte-exact. Coordinates ADR-071/081/117/123/136/148/165. ADR-117 raises only its schema string-declaration ceiling to 3145728; existing package and instance limits stay exact. Clarified 2026-10-03 with owner authorization: providers may opt into one pure public SDK for bounded lexical normalization of complete argument objects, while reversible native schema codecs remain provider-owned and Core admission stays strict.
+
+
 Amended in place on 2026-09-30 with owner approval, coordinating ADR-071/123:
 explicit local debugger capture may retain bounded process-memory diagnostic
 copies separately from execution custody; editable guidance remains plugin settings.
@@ -29,7 +39,7 @@ Clarified 2026-09-26: acknowledged result disclosure does not renew or require i
 Amended in place on 2026-09-26 with owner approval: the exact-material decision below coordinates ADR-122/123/136 for optional computer-artifact acquisition during contextual-tools v2 Runs. Existing packages, initial-input grants and uncertain outcomes retain their meanings.
 
 Amended by ADR-170 on 2026-09-25 for a locally paired remote route and host-owned single-use presenter. Existing grants remain conjunctive; remote access/outbound disclosure need separate local authorization and inherit no local CLI/Web authority.
-Further amended with ADR-170: the 2026-09-27 remote preflight amendment below extends only new-task catalog readiness.
+Further amended with ADR-170: the 2026-09-27 remote preflight amendment below extends only new-task catalog readiness. Clarified on 2026-10-02 with ADR-171 for existing local preflight before routed Agent submission.
 
 Current selection follows ADR-138’s owner-approved 2026-09-24 text-selection amendment. Fresh exact context authority includes failed/cancelled requests; historical scopes/events, unfinished-output exclusion and uncertain-effect recovery remain unchanged.
 
@@ -44,7 +54,7 @@ Amended by ADR-165 on 2026-09-09 for plugin-declared skills and optional Run-bou
 
 Normative companion: docs/adr/companions/2026-09-06-profile-bound-agent-tools-v1-contract.md
 
-Amends: ADR-004, ADR-010, ADR-016, ADR-028, ADR-034, ADR-040, ADR-064, ADR-071, ADR-074, ADR-079, ADR-081, ADR-116, ADR-117, ADR-118, ADR-121, ADR-122, ADR-123, ADR-125, ADR-131, ADR-134, ADR-135, ADR-136, ADR-138, ADR-145, ADR-146, ADR-147, ADR-148, ADR-150, ADR-154, ADR-163
+Amends: ADR-004, ADR-010, ADR-016, ADR-028, ADR-034, ADR-040, ADR-064, ADR-071, ADR-074, ADR-079, ADR-081, ADR-116, ADR-117, ADR-118, ADR-121, ADR-122, ADR-123, ADR-125, ADR-131, ADR-134, ADR-135, ADR-136, ADR-138, ADR-145, ADR-146, ADR-147, ADR-148, ADR-150, ADR-154, ADR-163, ADR-165
 
 Amended by ADR-160 for OAuth authorization, custody and policy joins (2026-09-06), static-MCP response commitments (2026-09-08),
 typed-resource dispatch commitments in the existing invocation journal (2026-09-09), and reviewed public-client URL onboarding (2026-09-11). The further 2026-09-11 amendment admits root HTTPS resources and standard OAuth discovery/client identity. Exact destination, consent and credential-use fences remain mandatory; no same-Run replay is added.
@@ -75,22 +85,19 @@ Typed integrations and custom MCP catalogs need model-native function proposals;
 
 ## Decision
 
+### Unified model-facing callable catalogue
+
+The additive v4 Agent profile binds `model.infer.contextual_tools.v4` and one catalogue derived from the saved tool set and exact Run-bound native roles. Core seals definition provenance and proposal/result correlation; model-provider plugins own representation. Neither providers nor Engine-authored display text select execution routes. The same model decision sees every admitted callable, including independent search; it returns one proposal, assistant final output, or bounded malformed evidence.
+
+Core routes a native proposal only to its existing exact computer, image, Web, artifact-acquisition or skill-read owner. Existing owner grants, approvals, limits, metadata-only provenance, byte custody and terminal-failure semantics remain; no synthetic saved binding, duplicate effect journal, generic capability invoker or second authority is introduced. Engine strategy still chooses and invokes the typed proposal. V4 assistant text never supplies an effect action; older Engine-private action grammars remain unchanged in their original profiles.
+
+The host pairs native observations with their source proposal only after owner-confirmed settlement. Results remain untrusted, source-bound and subject to fresh model disclosure; possible unconfirmed effects stop without a success/failure fabrication or replay. Skills remain inert, Run-bound guidance under ADR-165; image/artifact bytes remain outside the callable result exchange. Per-owner invocation budgets and current model-round policy stay independent; larger representation bounds confer no additional effects.
+
+This supersedes the instruction amendment's tool-unification exclusion only for v4. Exact compatibility and newly reviewed scope are required; no implicit migration, copied grants or fallback reinterprets old requests. A provider may use native functions or an explicitly supported validated representation under this same contract, never infer execution authority from it. Optional SDK normalization may only repair the companion's bounded lexical forms within one complete native argument object; it cannot select a proposal prefix, complete truncation, infer values or perform effects. Native strict-schema codecs must reverse to the exact original schema's values and omission semantics before Core's unchanged validation; ambiguous encodings fail closed. The existing companion fixes additive identities, digest preimages, limits and this opt-in SDK seam. A provider-only Engine-action conversion was rejected because it would retain split result history or require another provenance channel; the cost of one host-owned catalogue is explicit custody and disclosure integration.
+
 ### Explicit Engine instructions
 
-`model.infer.contextual_tools.v3` and matching
-`agent.run.sequential.conversation_contextual_function_tools_trusted_host.v3`
-separate explicit Engine instructions in planning and finalization from context:
-goal, history, Memory, skills, workspace facts, drafts and tool evidence. Core validates
-selections and records content-free lineage, never deriving instruction status from
-markers, position or handle type. Trusted Engine authorship is no malicious-plugin
-containment or injection immunity. Providers own native mapping, not Core wire roles.
-Unsupported combinations reject before dispatch without flattening, continuation or retry.
-Contextual-tools v2 context, artifact/acquisition custody, tools, exchange, responses,
-effects and authority remain exact. Old packages, callbacks, facts and Profiles stay
-immutable; explicit v3 replacement needs existing review, without copied grants or
-rewritten Runs. Explicit migration removes flattened-text ambiguity without coupling
-strategy to native protocols. Tool unification and continuation remain excluded;
-ADR-165 skill guidance stays non-authoritative.
+`model.infer.contextual_tools.v3` and matching `agent.run.sequential.conversation_contextual_function_tools_trusted_host.v3` separate explicit Engine instructions in planning and finalization from context: goal, history, Memory, skills, workspace facts, drafts and tool evidence. Core validates selections and records content-free lineage, never deriving instruction status from markers, position or handle type. Trusted Engine authorship is no malicious-plugin containment or injection immunity. Providers own native mapping, not Core wire roles. Unsupported combinations reject before dispatch without flattening, continuation or retry. Contextual-tools v2 context, artifact/acquisition custody, tools, exchange, responses, effects and authority remain exact. Old packages, callbacks, facts and Profiles stay immutable; explicit v3 replacement needs existing review, without copied grants or rewritten Runs. Explicit migration removes flattened-text ambiguity without coupling strategy to native protocols. Tool unification and continuation remain excluded; ADR-165 skill guidance stays non-authoritative.
 
 ### Explicit temporary debugger capture
 
@@ -229,8 +236,8 @@ No saved identity, grant, consent, historical Run or already issued deadline cha
 The tradeoff is unobserved remote change remaining undetected for the original Run lifetime. MCP has no atomic schema precondition;
 per-call rediscovery adds latency and failure points without removing that race. The companion fixes the admission and retained-lineage checks.
 
-The further 2026-09-13 preflight amendment permits trusted Shell discovery before requested new Runs or permission reviews for selected sources with expired, unavailable or at most 60 seconds' readiness under active exact catalog grants.
-Page loads, GETs, timers and tool calls do not discover. Pending/unknown discovery blocks dispatch; uncertain results stop without automatic retry.
+The further 2026-09-13 preflight amendment permits trusted Shell discovery before requested new Runs or permission reviews; the 2026-10-02 ADR-171 clarification includes local routed Agent submissions under the original presenter.
+Only selected sources with expired, unavailable or at most 60 seconds' readiness under active exact catalog grants qualify. Page loads, GETs, timers and tool calls do not discover. Pending/unknown discovery blocks dispatch; uncertain results stop without automatic retry.
 The owner-approved 2026-10-01 clarification permits one fresh exact review after Core proves OAuth renewal succeeded and review expiry preceded any catalog reservation.
 The original preparation budget, unchanged selection/grant and at-most-one discovery remain; the expired review is not extended. Other conflicts stop, and unresolved outcomes direct users to the exact connection's recovery workflow.
 The companion preserves independent metadata admission, exact joins, the 300-second new-admission window and no grant, Profile save, consent or Run renewal.

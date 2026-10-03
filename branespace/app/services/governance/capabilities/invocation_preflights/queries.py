@@ -97,6 +97,7 @@ _GENERIC_CAPABILITY_INVOCATION_EXCLUSIONS = frozenset(
         IMAGE_GENERATE_CAPABILITY_NAME,
         WEB_SEARCH_CAPABILITY_NAME,
         "agent.run.tool_use",
+        "profile.route",
         "mcp.catalog.read",
         "mcp.tool.invoke",
         "connection.authorization.oauth.metadata.read",

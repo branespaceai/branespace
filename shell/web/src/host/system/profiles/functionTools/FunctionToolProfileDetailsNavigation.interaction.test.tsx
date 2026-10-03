@@ -75,6 +75,7 @@ function fixture(options: {
   );
   const onClose = vi.fn(() => setRequest(undefined));
   const onSaved = vi.fn();
+  const onReviewFinished = vi.fn();
   const onInspectSaved = vi.fn();
   const savedDefaults = { revision: 1, policyRevision: 1, selectionRevision: 1, controls: {
     computerAllowance: 3, delegationLifetimeSeconds: 420, responseOperators: null,
@@ -93,13 +94,13 @@ function fixture(options: {
     <FunctionToolProfileDetailsNavigation request={request()} operations={currentOperations()}
       grants={grants} defaultPresetId={PRESET_ID} onClose={onClose}
       nativeToolOperations={nativeToolOperations}
-      onSaved={onSaved} onInspectSaved={onInspectSaved}
+      onSaved={onSaved} onReviewFinished={onReviewFinished} onInspectSaved={onInspectSaved}
       runControls={runControls} onOpenRunControls={openSettings} onOpenConnectionTools={openConnectionTools} />
   );
   disposers.push(render(() => options.modalParent ? (
     <DialogWindow title="Settings fixture" onClose={parentEscape}>{content()}</DialogWindow>
   ) : content(), mount));
-  return { host: document.body, mount, operations, grants, nativeToolOperations, onClose, onSaved, onInspectSaved, parentEscape, setRequest, setOperations, runControls, openSettings, openConnectionTools };
+  return { host: document.body, mount, operations, grants, nativeToolOperations, onClose, onSaved, onReviewFinished, onInspectSaved, parentEscape, setRequest, setOperations, runControls, openSettings, openConnectionTools };
 }
 
 function button(host: HTMLElement, name: string) {
@@ -233,10 +234,14 @@ describe("conversation navigation to exact tool profile details", () => {
     current.operations.listFunctionToolOptions.mockResolvedValue({ ...OPTIONS, snapshotId,
       presetId: profile.presetId, presetRevision: profile.revision, options: [{ ...TOOL_OPTIONS[0]!, bindingId }] });
     current.operations.replaceFunctionToolProfile.mockResolvedValue({ preset: saved, changed: true });
+    current.grants.inspectFunctionToolGrants.mockResolvedValue({ ...GRANT_REVIEW, presetRevision: saved.revision,
+      computerAllowance: 3, delegationLifetimeSeconds: 420, requirements: GRANT_REVIEW.requirements.map(item => ({
+        ...item, toolBindingId: item.toolBindingId === null ? null : saved.functionToolBindings[0]!.bindingId,
+      })) });
     await vi.waitFor(() => expect(current.operations.listFunctionToolOptions).toHaveBeenCalledOnce());
     await vi.waitFor(() => expect(button(current.host, "Next").disabled).toBe(false));
     button(current.host, "Next").click();
-    button(current.host, "Finish").click();
+    button(current.host, "Save and review permissions").click();
     await vi.waitFor(() => expect(current.onSaved).toHaveBeenCalledExactlyOnceWith(saved));
     expect(current.operations.listFunctionToolOptions).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
       modelProviderId: profile.modelProviderId, modelId: profile.modelId, presetId: profile.presetId, presetRevision: profile.revision,
@@ -246,9 +251,62 @@ describe("conversation navigation to exact tool profile details", () => {
       modelProviderId: profile.modelProviderId, modelProviderPluginId: profile.modelProviderPluginId, modelId: profile.modelId,
     }));
     expect(current.operations.createFunctionToolProfile).not.toHaveBeenCalled();
-    expect(current.onClose).toHaveBeenCalledOnce();
+    expect(current.onClose).not.toHaveBeenCalled();
+    await vi.waitFor(() => expect(button(current.host, "Allow 4 permissions").disabled).toBe(false));
+    expect(current.grants.inspectFunctionToolGrants).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ presetId: saved.presetId, expectedRevision: saved.revision }));
+    expect(current.grants.refreshFunctionToolCatalogs).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ presetId: saved.presetId, expectedRevision: saved.revision }));
     expect(current.grants.authorizeFunctionToolGrants).not.toHaveBeenCalled();
+    current.grants.authorizeFunctionToolGrants.mockResolvedValue({ presetId: saved.presetId, presetRevision: saved.revision, operation: "authorize_all", duplicate: false });
+    button(current.host, "Allow 4 permissions").click();
+    await vi.waitFor(() => expect(current.host.textContent).toContain("Access allowed"));
+    expect(current.grants.authorizeFunctionToolGrants).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ presetId: saved.presetId, expectedPresetRevision: saved.revision }));
+    expect(current.onReviewFinished).not.toHaveBeenCalled();
+    button(current.host, "Back to conversation").click();
+    expect(current.onClose).toHaveBeenCalledOnce();
+    expect(current.onReviewFinished).toHaveBeenCalledOnce();
+  });
+
+  test("a post-save tool block reopens tools for the newly saved revision", async () => {
+    const profile = fixtureProfile({ functionToolBindings: [{ ...TOOL_OPTIONS[0]!, ordinal: 1 }] });
+    const saved = { ...profile, revision: `rev_${"f".repeat(32)}` };
+    const current = fixture({ request: { ...REQUEST, target: { ...REQUEST.target, mode: "tools" } }, inspection: Promise.resolve(profile) });
+    current.operations.replaceFunctionToolProfile.mockResolvedValue({ preset: saved, changed: true });
+    current.grants.inspectFunctionToolGrants.mockRejectedValue(new FunctionToolProfileToolsChangedError());
+    await vi.waitFor(() => expect(button(current.host, "Next").disabled).toBe(false));
+    button(current.host, "Next").click(); button(current.host, "Save and review permissions").click();
+    await vi.waitFor(() => expect(current.host.textContent).toContain("Tools or their model provider changed."));
+    expect(current.onClose).not.toHaveBeenCalled();
+    current.operations.inspectFunctionToolProfile.mockResolvedValue(saved);
+    button(current.host, "Review profile tools").click();
+    await vi.waitFor(() => expect(current.operations.listFunctionToolOptions).toHaveBeenLastCalledWith(expect.objectContaining({ presetRevision: saved.revision })));
+    expect(current.host.textContent).not.toContain("changed since it was selected");
+    expect(current.grants.authorizeFunctionToolGrants).not.toHaveBeenCalled();
+    await vi.waitFor(() => expect(button(current.host, "Cancel").disabled).toBe(false));
+    button(current.host, "Cancel").click(); button(current.host, "Close setup").click();
+    expect(current.onReviewFinished).toHaveBeenCalledOnce();
+  });
+
+  test.each(["unknown save", "closed", "authority replaced"] as const)("%s cannot continue into permissions from a late repair save", async scenario => {
+    const profile = fixtureProfile({ functionToolBindings: [{ ...TOOL_OPTIONS[0]!, ordinal: 1 }] });
+    const saved = { ...profile, revision: `rev_${"f".repeat(32)}` };
+    const current = fixture({ request: { ...REQUEST, target: { ...REQUEST.target, mode: "tools" } }, inspection: Promise.resolve(profile) });
+    const pending = deferred<{ preset: FunctionToolProfile; changed: boolean }>();
+    current.operations.replaceFunctionToolProfile.mockReturnValue(pending.promise);
+    await vi.waitFor(() => expect(button(current.host, "Next").disabled).toBe(false));
+    button(current.host, "Next").click(); button(current.host, "Save and review permissions").click();
+    await vi.waitFor(() => expect(current.operations.replaceFunctionToolProfile).toHaveBeenCalledOnce());
+    if (scenario === "unknown save") pending.reject(new Error("Lost save response"));
+    else {
+      if (scenario === "closed") current.setRequest(undefined); else current.setOperations(undefined);
+      pending.resolve({ preset: saved, changed: true });
+    }
+    await flush();
+    expect(current.onSaved).not.toHaveBeenCalled();
+    expect(current.grants.inspectFunctionToolGrants).not.toHaveBeenCalled();
     expect(current.grants.refreshFunctionToolCatalogs).not.toHaveBeenCalled();
+    expect(current.grants.authorizeFunctionToolGrants).not.toHaveBeenCalled();
+    expect(current.host.textContent).not.toContain("Profile changes saved.");
+    if (scenario === "unknown save") expect(current.host.textContent).toContain("Core may have saved this change.");
   });
 
   test("provider-change recovery explicitly fetches and checks both saved native roles before saving", async () => {
@@ -296,7 +354,7 @@ describe("conversation navigation to exact tool profile details", () => {
       }));
     }
     button(current.host, "Next").click();
-    button(current.host, "Finish").click();
+    button(current.host, "Save and review permissions").click();
     await vi.waitFor(() => expect(current.onSaved).toHaveBeenCalledExactlyOnceWith(saved));
     expect(current.operations.replaceFunctionToolProfile).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
       presetId: profile.presetId, expectedRevision: profile.revision, snapshotId: OPTIONS.snapshotId,
@@ -338,7 +396,7 @@ describe("conversation navigation to exact tool profile details", () => {
       options: [{ ...tools[0]!, bindingId: "66666666-6666-4666-8666-666666666666", reviewDigest: `sha256:${"6".repeat(64)}`, publicDescription: "Updated description." }, tools[1]!, tools[2]!],
     });
     await vi.waitFor(() => expect(current.host.textContent).toContain("Needs review"));
-    const selected = [...current.host.querySelectorAll(".function-tool-selected > li")];
+    const selected = [...current.host.querySelectorAll(".function-tool-selected-details .function-tool-selected > li")];
     expect(selected).toHaveLength(3);
     expect(selected[0]!.textContent).toContain("Needs review");
     expect(selected[1]!.textContent).not.toContain("Needs review");
@@ -348,7 +406,7 @@ describe("conversation navigation to exact tool profile details", () => {
     expect(current.host.querySelector<HTMLInputElement>('input[aria-label="Select tool Tool 2"]')!.checked).toBe(true);
     expect(current.host.querySelector<HTMLInputElement>('input[aria-label="Select tool Tool 3"]')!.checked).toBe(true);
     changed.click();
-    expect(current.host.querySelectorAll(".function-tool-selected > li")).toHaveLength(3);
+    expect(current.host.querySelectorAll(".function-tool-selected-details .function-tool-selected > li")).toHaveLength(3);
     expect(current.host.textContent).not.toContain("Needs review");
     expect(current.operations.replaceFunctionToolProfile).not.toHaveBeenCalled();
     expect(current.grants.authorizeFunctionToolGrants).not.toHaveBeenCalled();

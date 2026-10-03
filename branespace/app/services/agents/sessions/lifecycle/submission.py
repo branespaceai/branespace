@@ -58,6 +58,7 @@ from branespace.data_layer.sqlite.agents.composition_presets.store import (
     SQLiteAgentRunCompositionPresetStore,
 )
 from branespace.data_layer.sqlite.agents.conversation_turns.store import SQLiteAgentSessionTurnStore
+from branespace.data_layer.sqlite.agents.routing.attempts import SQLiteRoutingAttemptStore
 from branespace.data_layer.sqlite.agents.sequential_presets.store import (
     SQLiteSequentialAgentRunCompositionPresetStore,
 )
@@ -73,6 +74,7 @@ from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfW
 from branespace.kernel.domain.agents.presets.composition_presets import (
     AgentRunCompositionPresetStatus,
 )
+from branespace.kernel.domain.agents.routing.attempts import RoutingAttemptConflict
 from branespace.kernel.domain.agents.sessions.session_run_limits import (
     SequentialConversationRunLimits,
     accepted_turn_event_payload,
@@ -160,6 +162,7 @@ def submit_function_tool_web_turn(
     idempotency_key,
     attachments=(),
     attachment_egress_confirmed=False,
+    _routing_attempt_id=None,
 ) -> tuple[AgentSessionTurnSubmissionResult, AgentSessionTurnRecord | None]:
     """Accept and claim using the presenter's exact host-owned live preparation."""
     from branespace.app.services.agents.sessions.runtime.function_tool_preparation import (
@@ -184,6 +187,7 @@ def submit_function_tool_web_turn(
             web_roles=roles,
             attachments=attachments,
             attachment_egress_confirmed=attachment_egress_confirmed,
+            _routing_attempt_id=_routing_attempt_id,
         )
     except FunctionToolRunRolesUnavailable:
         raise AgentSessionConflict(
@@ -233,6 +237,7 @@ def _submit_function_tool_turn(
     web_roles=None,
     attachments=(),
     attachment_egress_confirmed=False,
+    _routing_attempt_id=None,
 ):
     from branespace.app.services.agents.tools.preparation.profile import (
         FunctionToolProfileUnavailable,
@@ -267,6 +272,7 @@ def _submit_function_tool_turn(
                     _function_tool_profile=profile,
                     _function_tool_web_roles=web_roles,
                     _function_tool_generation_id=generation_id,
+                    _routing_attempt_id=_routing_attempt_id,
                 )
             )
     except FunctionToolProfileUnavailable:
@@ -298,6 +304,7 @@ def _submit_turn(
     _function_tool_web_roles=None,
     _function_tool_generation_id=None,
     _remote_admission=None,
+    _routing_attempt_id=None,
 ) -> tuple[AgentSessionTurnSubmissionResult, AgentSessionTurnRecord | None]:
     from branespace.app.services.governance.remote_channels.dtos import _ChannelTurnAdmission
 
@@ -531,7 +538,9 @@ def _submit_turn(
                         ):
                             raise AgentSessionConflict("remote input identity is already in use.")
                         _remote_admission.record(
-                            connection, transactions, transaction_scope,
+                            connection,
+                            transactions,
+                            transaction_scope,
                             now=now_value,
                             result_event_id=original.id,
                         )
@@ -668,6 +677,29 @@ def _submit_turn(
                     raise AgentSessionNotFound("agent session was not found.")
                 if turns.active_for_conversation(session_id) is not None:
                     raise AgentSessionBusy("this session already has a queued or running turn.")
+                routing = SQLiteRoutingAttemptStore(connection)
+                if _routing_attempt_id is not None:
+                    routing_session = turns.get_session(session_id)
+                    if routing_session is None or routing_session.archived:
+                        raise AgentSessionConflict("routing conversation is no longer active.")
+                try:
+                    routing_attempt = routing.require_target(
+                        attempt_id=_routing_attempt_id,
+                        session_id=session_id,
+                        family=(
+                            "agent.run.composition_preset.sequential_function_tools_trusted_host.v1"
+                            if function_tools
+                            else "agent.run.composition_preset.model_only.v1"
+                        ),
+                        preset_id=selection.preset_id,
+                        preset_revision=selection.preset_revision,
+                        submitted_content_object_id=input_object_id.value,
+                        idempotency_key=idempotency_key,
+                    )
+                except RoutingAttemptConflict as error:
+                    raise AgentSessionBusy(
+                        "this session has an active routing submission."
+                    ) from error
 
                 _require_current_attachment_graph(
                     connection,
@@ -803,7 +835,9 @@ def _submit_turn(
                 )
                 if remote:
                     _remote_admission.record(
-                        connection, transactions, transaction_scope,
+                        connection,
+                        transactions,
+                        transaction_scope,
                         now=now_value,
                         result_event_id=accepted_event.id,
                     )
@@ -817,6 +851,8 @@ def _submit_turn(
                     trace_event_sequence=accepted_event.sequence,
                     now=idempotency_now,
                 )
+                if routing_attempt is not None:
+                    routing.advance(routing_attempt, state="submitted", turn_id=record.turn_id)
                 if function_tools:
                     record = claim_turn_in_current_transaction(
                         turns=turns,

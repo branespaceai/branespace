@@ -55,6 +55,7 @@ from branespace.kernel.domain.agents.sequential.contracts.sequential_requirement
     FUNCTION_TOOLS_PROFILE,
     INSTRUCTION_CONTEXT_FUNCTION_TOOLS_PROFILE,
     OPTIONAL_CONTEXT_FUNCTION_TOOLS_PROFILE,
+    UNIFIED_FUNCTION_TOOLS_PROFILE,
 )
 from branespace.kernel.domain.governance.commands import CommandDescriptor, CommandRequest
 from branespace.kernel.domain.governance.permissions import RiskClass
@@ -95,6 +96,7 @@ _MODEL_CONTRACTS = {
     CONTEXTUAL_FUNCTION_TOOLS_PROFILE: "model.infer.contextual_tools.v1",
     OPTIONAL_CONTEXT_FUNCTION_TOOLS_PROFILE: "model.infer.contextual_tools.v2",
     INSTRUCTION_CONTEXT_FUNCTION_TOOLS_PROFILE: "model.infer.contextual_tools.v3",
+    UNIFIED_FUNCTION_TOOLS_PROFILE: "model.infer.contextual_tools.v4",
 }
 
 

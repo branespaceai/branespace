@@ -31,6 +31,15 @@ Amended by ADR-159 on 2026-09-06: generic envelopes, preflight, direct/prepared 
 
 Amended by ADR-160 on 2026-09-06: all four fixed OAuth effects are excluded from generic invocation and payload tracing; their dedicated initiator/caller envelopes produce only closed metadata effect traces, never secret protocol material.
 
+Amended by ADR-171 on 2026-10-01: `profile.route` uses dedicated host-owned
+admission with an exact scoped disclosure grant, original host conversation
+principal, active registered provider and risk, command policy and current
+trusted conversation custody. Its inert conversation stewardship manifest is
+not a runtime participant.
+Generic invocation and payload tracing reject it. This optional path creates no
+mandatory routing-provider dependency for ordinary conversations and no
+synthetic activation or unscoped grant.
+
 ## Context
 
 ADR-028 establishes command-aware routing, selected-provider admission, and

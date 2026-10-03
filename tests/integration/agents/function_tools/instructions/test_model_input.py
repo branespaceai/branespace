@@ -11,6 +11,7 @@ from functools import partial
 from uuid import uuid4
 
 from branespace.app.services.agents.runs.sequential.callbacks.model.contracts import (
+    AGENT_RUN_MODEL_INFERENCE_INTENT_EVENT_TYPE,
     SEQUENTIAL_MODEL_INPUT_SELECTION_EVENT_TYPE,
     SequentialAgentModelCallbackUnavailable,
     SequentialAgentModelLayoutReference,
@@ -20,6 +21,7 @@ from branespace.app.services.agents.runs.sequential.execution.lifecycle.lifecycl
     SequentialMoveOutcomeUnknown,
 )
 from branespace.kernel.domain.agents.sequential.contracts.sequential_lifecycle_contracts import (
+    validate_agent_run_sequential_model_inference_intent_payload,
     validate_agent_run_sequential_model_input_selection_payload,
 )
 from branespace.kernel.domain.extensions.runtime import MoveState
@@ -27,6 +29,7 @@ from branespace.kernel.domain.substrate.json_values import to_json_compatible
 from branespace.kernel.domain.tools.agent.authority.scopes import (
     INSTRUCTION_CONTEXT_FUNCTION_TOOLS_PROFILE,
     OPTIONAL_CONTEXT_FUNCTION_TOOLS_PROFILE,
+    UNIFIED_FUNCTION_TOOLS_PROFILE,
 )
 from tests.integration.agents.function_tools.execution import test_model_moves as fixture
 
@@ -183,6 +186,52 @@ class InstructionModelInputTests(unittest.TestCase):
         ):
             with self.subTest(updates=updates), self.assertRaises(ValueError):
                 validate_agent_run_sequential_model_input_selection_payload(value | updates)
+
+    def test_unified_selection_retains_explicit_instruction_provenance(self):
+        harness = self.harness()
+        harness.invoke(layout=selected_layout())
+        event = harness.events.list_events_by_type(
+            event_types=(SEQUENTIAL_MODEL_INPUT_SELECTION_EVENT_TYPE,)
+        )[0]
+        value = to_json_compatible(event.payload)
+        value["execution_profile"] = UNIFIED_FUNCTION_TOOLS_PROFILE
+        # This checks the durable closed shape, not authority to execute a Run.
+        self.assertEqual(validate_agent_run_sequential_model_input_selection_payload(value), value)
+        for changed in (
+            {"instruction_entries": []},
+            {"instruction_entries": [{"position": 1, "kind": "base", "handle_ordinal": 0}]},
+            {"execution_profile": OPTIONAL_CONTEXT_FUNCTION_TOOLS_PROFILE},
+            {"schema_id": "agent.run.sequential.model_input_selection.v2", "schema_version": 2},
+        ):
+            with self.subTest(changed=changed), self.assertRaises(ValueError):
+                validate_agent_run_sequential_model_input_selection_payload(value | changed)
+        legacy = dict(value)
+        legacy.pop("instruction_entries")
+        legacy.update(schema_id="agent.run.sequential.model_input_selection.v2", schema_version=2)
+        with self.assertRaises(ValueError):
+            validate_agent_run_sequential_model_input_selection_payload(legacy)
+
+        intent = to_json_compatible(
+            harness.events.list_events_by_type(
+                event_types=(AGENT_RUN_MODEL_INFERENCE_INTENT_EVENT_TYPE,)
+            )[0].payload
+        )
+        intent.update(
+            execution_profile=UNIFIED_FUNCTION_TOOLS_PROFILE,
+            request_schema_id="model.infer.request.contextual_tools.v4",
+            response_schema_id="model.infer.response.tools.v2",
+            model_authority_scope_schema_id="model.infer.contextual_tools.authority_scope.v4",
+        )
+        self.assertEqual(
+            validate_agent_run_sequential_model_inference_intent_payload(intent), intent
+        )
+        for changed in (
+            {"response_schema_id": "model.infer.response.tools.v1"},
+            {"model_authority_scope_schema_id": "model.infer.contextual_tools.authority_scope.v3"},
+            {"request_schema_id": "model.infer.request.contextual_tools.v3"},
+        ):
+            with self.subTest(changed=changed), self.assertRaises(ValueError):
+                validate_agent_run_sequential_model_inference_intent_payload(intent | changed)
 
     def test_revocation_still_prevents_instruction_disclosure(self):
         harness = self.harness()

@@ -1,0 +1,15 @@
+@layer br.layout {
+  .update-setup { display: grid; gap: 1rem; }
+  .update-setup h3, .update-setup h4, .update-setup p { margin: 0; }
+  .update-setup__hint, .update-setup__state { color: var(--br-text-muted); font-size: .85rem; }
+  .update-setup__steps { display: grid; gap: .5rem; list-style: none; padding: 0; margin: 0; }
+  .update-setup__step { width: 100%; justify-content: flex-start; text-align: start; gap: .75rem; white-space: normal; }
+  .update-setup__step[aria-current="step"] { background: var(--br-surface); outline: 1px solid var(--br-border); }
+  .update-setup__step strong, .update-setup__state { display: block; }
+  .update-setup__number { flex-shrink: 0; border: 1px solid var(--br-border); border-radius: 50%; padding: .2rem .6rem; }
+  .update-setup__group { display: grid; gap: .75rem; }
+  .update-setup__unavailable { border-block-start: 1px solid var(--br-border); padding-block-start: 1rem; }
+  .update-setup__detail { display: grid; gap: .5rem; border-block-start: 1px solid var(--br-border); padding-block-start: 1rem; }
+  .update-setup__actions, .update-setup__primary-actions { display: flex; gap: .75rem; align-items: center; flex-wrap: wrap; }
+  .update-setup__actions { width: 100%; justify-content: space-between; }
+}

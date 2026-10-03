@@ -2,11 +2,13 @@ import type {
   FunctionToolReceipt,
   FunctionToolReceiptOperations,
   FunctionToolReceiptPage,
+  NativeToolActivity,
 } from "../../../contracts/functionTools/functionToolReceipts";
 import {
   CONTEXTUAL_FUNCTION_TOOLS,
   OPTIONAL_CONTEXT_FUNCTION_TOOLS,
   INSTRUCTION_CONTEXT_FUNCTION_TOOLS,
+  UNIFIED_FUNCTION_TOOLS,
   TEXT_FUNCTION_TOOLS,
 } from "../../../contracts/functionTools/functionTools";
 import {
@@ -61,6 +63,7 @@ function parsePage(
     "known_attempt_count",
     "known_unsuccessful_count",
     "completed_with_tool_limitations",
+    "native_tool_activity",
     "items",
     "next_after_sequence",
   ]);
@@ -70,7 +73,9 @@ function parsePage(
     r.session_id !== sessionId ||
     r.turn_id !== turnId ||
     !Array.isArray(r.items) ||
-    r.items.length > limit
+    r.items.length > limit ||
+    !Array.isArray(r.native_tool_activity) ||
+    r.native_tool_activity.length > 4
   )
     throw invalid();
   const page: FunctionToolReceiptPage = {
@@ -91,6 +96,7 @@ function parsePage(
       CONTEXTUAL_FUNCTION_TOOLS,
       OPTIONAL_CONTEXT_FUNCTION_TOOLS,
       INSTRUCTION_CONTEXT_FUNCTION_TOOLS,
+      UNIFIED_FUNCTION_TOOLS,
     ]),
     jobId: nullableUuid(r.job_id),
     runId: nullableUuid(r.run_id),
@@ -114,6 +120,7 @@ function parsePage(
       "Tool limitations",
     ),
     items: r.items.map(parseReceipt),
+    nativeToolActivity: r.native_tool_activity.map(parseNativeActivity),
     nextAfterSequence:
       r.next_after_sequence === null ? null : positive(r.next_after_sequence),
   };
@@ -126,6 +133,11 @@ function parsePage(
     attempts.add(item.attemptId);
   }
   if (
+    new Set(page.nativeToolActivity.map((item) => item.kind)).size !== page.nativeToolActivity.length ||
+    page.nativeToolActivity.reduce((sum, item) => sum + item.unresolved, 0) > 1 ||
+    (page.jobId === null && page.nativeToolActivity.length > 0) ||
+    (page.runClassification === "completed" &&
+      page.nativeToolActivity.some((item) => item.unresolved > 0 || item.unsuccessful > 0)) ||
     page.knownUnsuccessfulCount > page.knownAttemptCount ||
     page.items.length > page.knownAttemptCount ||
     page.items.filter((item) => item.settlement === "failed").length >
@@ -144,7 +156,26 @@ function parsePage(
       (page.items.length === 0 || page.nextAfterSequence !== previous))
   )
     throw invalid();
+  count(page.nativeToolActivity.reduce(
+    (sum, item) => sum + item.succeeded + item.unsuccessful + item.unresolved,
+    page.knownAttemptCount,
+  ));
   return page;
+}
+
+function parseNativeActivity(value: unknown): NativeToolActivity {
+  const r = requireExactRecord(value, ["kind", "succeeded", "unsuccessful", "unresolved"]);
+  const item = {
+    kind: choice(r.kind, [
+      "web_search", "image_generation", "computer_execution", "computer_artifact_acquisition",
+    ]),
+    succeeded: count(r.succeeded),
+    unsuccessful: count(r.unsuccessful),
+    unresolved: count(r.unresolved),
+  };
+  if (item.unresolved > 1 || item.succeeded + item.unsuccessful + item.unresolved === 0)
+    throw invalid();
+  return item;
 }
 
 function parseReceipt(value: unknown): FunctionToolReceipt {

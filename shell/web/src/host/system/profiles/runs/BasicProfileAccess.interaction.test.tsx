@@ -1,0 +1,102 @@
+import { createSignal } from "solid-js";
+import { render } from "solid-js/web";
+import { afterEach, describe, expect, test, vi } from "vitest";
+import type { AgenticHostOperations, AgenticViewOperations, ModelOnlyRunAuthority } from "../../../../contracts/agents/agentic";
+import type { CompositionPreset } from "../../../../contracts/onboarding/onboarding";
+import { chooseProfileOption, profileControl } from "../configuration/profileTestControls";
+import { ProfileDetails } from "./SystemRunProfilesPanel";
+import { BasicProfileAccess } from "./BasicProfileAccess";
+
+const profile: CompositionPreset = { presetId: "basic", revision: "r1", displayName: "Writing", agentProviderId: "engine", agentProviderPluginId: "engine-plugin", modelProviderId: "model", modelProviderPluginId: "model-plugin", modelId: "writer", availability: "available", availabilityReason: null };
+const authority: ModelOnlyRunAuthority = {
+  operation: "inspect", state: "missing", reason: "Missing", agentProviderId: "engine", agentProviderPluginId: "engine-plugin", modelProviderId: "model", modelProviderPluginId: "model-plugin", modelId: "writer", providerClass: "cloud_api", dataEgressClass: "external", connectionTypeId: null,
+  callerPluginId: "engine-plugin", capabilityName: "model.infer", riskClass: "high", executionProfile: "agent.run.single_move.conversation_history.model_only.v1", bindingDigest: "binding",
+  requiredGrants: [{ kind: "leaf_model", state: "missing", authorityScopeSchemaId: "model.infer.authority_scope.v1", authorityScopeDigest: "model-scope" }, { kind: "conversation_history", state: "missing", authorityScopeSchemaId: "agent.run.conversation_context_egress_authority_scope.v2", authorityScopeDigest: "context-scope" }],
+  conjunctionActive: false, alreadyGranted: false, reactivated: false, grantFound: false, alreadyRevoked: false,
+};
+const allowed: ModelOnlyRunAuthority = { ...authority, state: "active", conjunctionActive: true, requiredGrants: authority.requiredGrants.map(item => ({ ...item, state: "active" })) };
+const disposers: (() => void)[] = [];
+afterEach(() => { disposers.splice(0).forEach(dispose => dispose()); document.body.replaceChildren(); vi.restoreAllMocks(); });
+function fixture() {
+  const granted = new Set<string>();
+  const view = {
+    listModelOnlyCompositionPresets: vi.fn(async () => ({ defaultPresetId: null, presets: [profile] })),
+    inspectModelOnlyRunAuthority: vi.fn<AgenticViewOperations["inspectModelOnlyRunAuthority"]>(async ({ selection }) => ({ ...(granted.has(selection.executionProfile) ? allowed : authority), executionProfile: selection.executionProfile })),
+    grantModelOnlyRunAuthority: vi.fn<AgenticViewOperations["grantModelOnlyRunAuthority"]>(async ({ selection }) => { granted.add(selection.executionProfile); return { ...allowed, operation: "grant", executionProfile: selection.executionProfile }; }),
+  };
+  const host = { bindAgenticView: vi.fn(() => view as unknown as AgenticViewOperations) } as unknown as AgenticHostOperations;
+  return { view, host, granted };
+}
+function mount(component: () => import("solid-js").JSX.Element) { const node = document.createElement("div"); document.body.append(node); disposers.push(render(component, node)); }
+function button(label: string) { const element = [...document.body.querySelectorAll<HTMLButtonElement>("button")].find(item => (item.getAttribute("aria-label") ?? item.textContent?.trim()) === label); if (!element) throw new Error(`Missing ${label}`); return element; }
+async function ready() { await vi.waitFor(() => expect(document.body.textContent).toContain("Conversation context")); }
+const allow = "Allow model and conversation access";
+
+describe("Basic destination independent authority", () => {
+  test("existing Basic details expose exact model and history review, with mutation only on explicit consent", async () => {
+    const { view, host } = fixture();
+    mount(() => <ProfileDetails profile={{ family: "model-only", preset: profile, isDefault: false }} agenticHost={host} />);
+    await ready(); expect(document.body.textContent).toContain("external"); expect(view.grantModelOnlyRunAuthority).not.toHaveBeenCalled();
+    button(allow).click();
+    await vi.waitFor(() => expect(document.body.textContent).toContain("Model and conversation access is allowed for Text."));
+    expect(view.grantModelOnlyRunAuthority).toHaveBeenCalledExactlyOnceWith({ selection: { agentProviderId: "engine", expectedAgentProviderPluginId: "engine-plugin", modelProviderId: "model", expectedModelProviderPluginId: "model-plugin", modelId: "writer", executionProfile: "agent.run.single_move.conversation_history.model_only.v1" }, signal: expect.any(AbortSignal) });
+    expect(view.inspectModelOnlyRunAuthority).toHaveBeenCalledTimes(3);
+  });
+  test("selected files use their separate contextual lane and never inherit a text-only grant", async () => {
+    const { view, host } = fixture();
+    view.inspectModelOnlyRunAuthority.mockImplementation(async ({ selection }) => ({ ...(selection.executionProfile.endsWith("model_only.v1") ? allowed : authority), executionProfile: selection.executionProfile }));
+    mount(() => <BasicProfileAccess profile={profile} host={host} />); await ready();
+    expect(document.body.textContent).toContain("access is allowed");
+    chooseProfileOption(profileControl(document.body, "Conversation input"), "files");
+    await vi.waitFor(() => expect(document.body.textContent).toContain(allow));
+    expect(document.body.textContent).toContain("including the files selected for the prompt");
+    expect(view.grantModelOnlyRunAuthority).not.toHaveBeenCalled();
+    button(allow).click(); await vi.waitFor(() => expect(view.grantModelOnlyRunAuthority).toHaveBeenCalledOnce());
+    expect(view.grantModelOnlyRunAuthority.mock.calls[0]![0].selection.executionProfile).toBe("agent.run.single_move.conversation_history.contextual.v1");
+  });
+  test("a files approval names its exact scope and leaves text conversation access missing", async () => {
+    const { view, host } = fixture();
+    const onAccessReview = vi.fn();
+    mount(() => <BasicProfileAccess profile={profile} host={host} onAccessReview={onAccessReview} />); await ready();
+    chooseProfileOption(profileControl(document.body, "Conversation input"), "files");
+    await vi.waitFor(() => expect(button(allow).disabled).toBe(false));
+    button(allow).click();
+    await vi.waitFor(() => expect(document.body.textContent).toContain("Model and conversation access is allowed for Text and selected files."));
+    expect(onAccessReview).toHaveBeenLastCalledWith(expect.objectContaining({ scope: "text_and_files", state: "allowed" }));
+    chooseProfileOption(profileControl(document.body, "Conversation input"), "text");
+    await vi.waitFor(() => expect(button(allow).disabled).toBe(false));
+    expect(document.body.textContent).not.toContain("access is allowed");
+    expect(onAccessReview).toHaveBeenLastCalledWith(expect.objectContaining({ scope: "text", state: "needs_permission" }));
+    expect(view.grantModelOnlyRunAuthority).toHaveBeenCalledOnce();
+  });
+  test("a changed saved destination refuses the grant before invoking it", async () => {
+    const { view, host } = fixture(); mount(() => <BasicProfileAccess profile={profile} host={host} />); await ready();
+    view.listModelOnlyCompositionPresets.mockResolvedValue({ defaultPresetId: null, presets: [{ ...profile, revision: "r2" }] });
+    button(allow).click(); await vi.waitFor(() => expect(document.body.textContent).toContain("Access could not be confirmed"));
+    expect(view.grantModelOnlyRunAuthority).not.toHaveBeenCalled();
+  });
+  test("changed exact permission scopes require a fresh explicit decision", async () => {
+    const { view, host } = fixture(); mount(() => <BasicProfileAccess profile={profile} host={host} />); await ready();
+    view.inspectModelOnlyRunAuthority.mockResolvedValue({ ...authority, bindingDigest: "changed-binding" });
+    button(allow).click(); await vi.waitFor(() => expect(document.body.textContent).toContain("exact permissions changed"));
+    expect(view.grantModelOnlyRunAuthority).not.toHaveBeenCalled();
+  });
+  test("an uncertain grant is never repeated and requires readback", async () => {
+    const { view, host } = fixture(); view.grantModelOnlyRunAuthority.mockRejectedValue(new Error("lost response"));
+    mount(() => <BasicProfileAccess profile={profile} host={host} />); await ready(); button(allow).click();
+    await vi.waitFor(() => expect(document.body.textContent).toContain("command was not repeated"));
+    expect(view.grantModelOnlyRunAuthority).toHaveBeenCalledOnce();
+    view.inspectModelOnlyRunAuthority.mockResolvedValue(allowed); button("Refresh destination permissions").click();
+    await vi.waitFor(() => expect(document.body.textContent).toContain("access is allowed")); expect(view.grantModelOnlyRunAuthority).toHaveBeenCalledOnce();
+  });
+  test("a late post-grant confirmation cannot overwrite a replacement destination review", async () => {
+    const { view, host } = fixture(); let finish!: (value: ModelOnlyRunAuthority) => void;
+    view.inspectModelOnlyRunAuthority.mockResolvedValueOnce(authority).mockResolvedValueOnce(authority).mockImplementationOnce(() => new Promise(resolve => { finish = resolve; })).mockResolvedValue(authority);
+    const [current, setCurrent] = createSignal(profile);
+    mount(() => <BasicProfileAccess profile={current()} host={host} />); await ready(); button(allow).click();
+    await vi.waitFor(() => expect(view.inspectModelOnlyRunAuthority).toHaveBeenCalledTimes(3));
+    const replacement = { ...profile, revision: "r2" }; view.listModelOnlyCompositionPresets.mockResolvedValue({ defaultPresetId: null, presets: [replacement] }); setCurrent(replacement);
+    await vi.waitFor(() => expect(view.inspectModelOnlyRunAuthority).toHaveBeenCalledTimes(4)); finish(allowed); await new Promise(resolve => window.setTimeout(resolve, 0));
+    expect(document.body.textContent).not.toContain("Model and conversation access is allowed for Text."); expect(button(allow).disabled).toBe(false);
+  });
+});

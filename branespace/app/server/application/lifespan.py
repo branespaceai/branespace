@@ -64,6 +64,8 @@ class _MemoryWakeLifecycle(Protocol):
 class _RelevanceMaintenanceLifecycle(Protocol):
     def start(self) -> object: ...
 
+    def begin_shutdown(self) -> None: ...
+
     def stop(self) -> object: ...
 
 
@@ -126,6 +128,7 @@ class AppServerLifespan:
         runtime_ready_reconciliation: Callable[[], None] | None = None,
         function_tool_presets_close: Callable[[], None] | None = None,
         function_tool_runs_close: Callable[[], None] | None = None,
+        routing_close: Callable[[], None] | None = None,
         agent_debugger_close: Callable[[], None] | None = None,
         agent_debugger_prune: Callable[[], None] | None = None,
         oauth_setup_close: Callable[[], None] | None = None,
@@ -163,6 +166,8 @@ class AppServerLifespan:
         self._runtime_ready_reconciliation = runtime_ready_reconciliation
         self._function_tool_presets_close = function_tool_presets_close
         self._function_tool_runs_close = function_tool_runs_close
+        self._routing_close = routing_close
+        self._routing_closed = routing_close is None
         self._agent_debugger_close = agent_debugger_close
         self._agent_debugger_prune = agent_debugger_prune
         self._agent_debugger_expiry_handle: asyncio.TimerHandle | None = None
@@ -182,6 +187,7 @@ class AppServerLifespan:
         self._sequential_custody_settled = sequential_http_challenge_custody is None
         self._sequential_execution_lanes_closed = sequential_http_execution_lanes is None
         self._memory_wake_stopped = memory_wake_worker is None
+        self._relevance_maintenance_admission_fenced = relevance_maintenance_worker is None
         self._relevance_maintenance_worker_stopped = relevance_maintenance_worker is None
         self._agent_session_worker_stopped = agent_session_worker is None
         self._channel_admission_fenced = channel_host_supervisor is None
@@ -246,6 +252,22 @@ class AppServerLifespan:
 
     def _fence_admission(self, *, request_custody_shutdown: bool) -> None:
         admission_fence_error: BaseException | None = None
+
+        if not self._relevance_maintenance_admission_fenced:
+            try:
+                self._relevance_maintenance_worker.begin_shutdown()
+            except BaseException as error:
+                admission_fence_error = error
+            else:
+                self._relevance_maintenance_admission_fenced = True
+
+        if not self._routing_closed:
+            try:
+                self._routing_close()
+            except BaseException as error:
+                admission_fence_error = error
+            else:
+                self._routing_closed = True
 
         if self._agent_debugger_expiry_handle is not None:
             self._agent_debugger_expiry_handle.cancel()

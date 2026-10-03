@@ -22,6 +22,7 @@ from branespace.kernel.domain.extensions.runtime import (
 from branespace.kernel.domain.tools.agent.authority.scopes import (
     INSTRUCTION_CONTEXT_FUNCTION_TOOLS_PROFILE,
     OPTIONAL_CONTEXT_FUNCTION_TOOLS_PROFILE,
+    UNIFIED_FUNCTION_TOOLS_PROFILE,
 )
 from branespace.kernel.ports.extensions.runtime import RuntimeStore
 from branespace.kernel.ports.substrate.transactions import (
@@ -615,6 +616,7 @@ class SequentialAgentMoveLifecycleOwner:
             ) not in {
                 OPTIONAL_CONTEXT_FUNCTION_TOOLS_PROFILE,
                 INSTRUCTION_CONTEXT_FUNCTION_TOOLS_PROFILE,
+                UNIFIED_FUNCTION_TOOLS_PROFILE,
             }:
                 raise _unavailable()
             if not self._active:

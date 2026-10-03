@@ -51,8 +51,10 @@ from branespace.kernel.domain.models.model_inference_tools import (
     MODEL_INFER_CONTEXTUAL_TOOLS_REQUEST_SCHEMA_ID,
     MODEL_INFER_CONTEXTUAL_TOOLS_V2_REQUEST_SCHEMA_ID,
     MODEL_INFER_CONTEXTUAL_TOOLS_V3_REQUEST_SCHEMA_ID,
+    MODEL_INFER_CONTEXTUAL_TOOLS_V4_REQUEST_SCHEMA_ID,
     MODEL_INFER_TOOLS_REQUEST_SCHEMA_ID,
     MODEL_INFER_TOOLS_RESPONSE_SCHEMA_ID,
+    MODEL_INFER_UNIFIED_TOOLS_RESPONSE_SCHEMA_ID,
 )
 from branespace.kernel.domain.models.model_invocations import (
     MODEL_DELEGATION_PROVENANCE_FAILED_REASON,
@@ -387,6 +389,8 @@ def record_model_invocation_terminal_event_in_current_transaction(
 
 
 def _response_schema_id(request_schema_id: str) -> str:
+    if request_schema_id == MODEL_INFER_CONTEXTUAL_TOOLS_V4_REQUEST_SCHEMA_ID:
+        return MODEL_INFER_UNIFIED_TOOLS_RESPONSE_SCHEMA_ID
     if request_schema_id == MODEL_INFER_STRUCTURED_REQUEST_SCHEMA_ID:
         return MODEL_INFER_STRUCTURED_RESPONSE_SCHEMA_ID
     if request_schema_id in (

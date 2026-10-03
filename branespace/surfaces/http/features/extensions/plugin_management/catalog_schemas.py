@@ -490,6 +490,7 @@ class PluginListEntryResponse(BaseModel):
     lifecycle_state: str | None
     enabled: bool | None
     activated: bool
+    installed_release_activated: bool
     runtime_loaded: bool
     runtime_reconciliation_required: bool | None = None
     source_only: bool = False
@@ -514,6 +515,7 @@ class PluginListEntryResponse(BaseModel):
             lifecycle_state=entry.lifecycle_state,
             enabled=entry.enabled,
             activated=entry.activated,
+            installed_release_activated=entry.installed_release_activated,
             runtime_loaded=entry.runtime_loaded,
             runtime_reconciliation_required=entry.runtime_reconciliation_required,
             source_only=entry.source_only,

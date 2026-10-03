@@ -8,6 +8,7 @@ import {
   CONTEXTUAL_FUNCTION_TOOLS,
   OPTIONAL_CONTEXT_FUNCTION_TOOLS,
   INSTRUCTION_CONTEXT_FUNCTION_TOOLS,
+  UNIFIED_FUNCTION_TOOLS,
 } from "../../../contracts/functionTools/functionTools";
 import type { WebShellPresenterSessionMetadata } from "../../../contracts/authority/shellAuthority";
 import {
@@ -155,7 +156,7 @@ export function parseFunctionToolInitial(
     turn.preset_id !== selection.presetId ||
     turn.preset_revision !== selection.presetRevision ||
     !["disabled", "bound"].includes(plan.memory_mode as string) ||
-    ![TEXT_FUNCTION_TOOLS, CONTEXTUAL_FUNCTION_TOOLS, OPTIONAL_CONTEXT_FUNCTION_TOOLS, INSTRUCTION_CONTEXT_FUNCTION_TOOLS].includes(
+    ![TEXT_FUNCTION_TOOLS, CONTEXTUAL_FUNCTION_TOOLS, OPTIONAL_CONTEXT_FUNCTION_TOOLS, INSTRUCTION_CONTEXT_FUNCTION_TOOLS, UNIFIED_FUNCTION_TOOLS].includes(
       plan.execution_profile as never,
     ) ||
     fingerprint !==

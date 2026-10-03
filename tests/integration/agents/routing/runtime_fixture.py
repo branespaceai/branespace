@@ -1,0 +1,363 @@
+"""Disposable mounted router and structured leaf; no live providers or homes."""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import os
+import shutil
+import tempfile
+from contextlib import closing
+from dataclasses import asdict
+from pathlib import Path
+from threading import Event
+from time import monotonic_ns
+from uuid import uuid4
+
+from branespace.app.services.agents.composition_presets import create_agent_run_composition_preset
+from branespace.app.services.agents.routing.inspection import inspect_router_binding
+from branespace.app.services.agents.routing.invocation import invoke_profile_route
+from branespace.app.services.agents.routing_profiles.authority import routing_profile_grant_requests
+from branespace.app.services.agents.routing_profiles.reviews import RoutingProfileReviews
+from branespace.app.services.agents.routing_profiles.service import RoutingProfiles
+from branespace.app.services.extensions.management.lifecycle.commands import (
+    activate_plugin,
+    enable_plugin,
+    install_plugin,
+)
+from branespace.app.services.extensions.management.settings.commands import replace_plugin_settings
+from branespace.app.services.extensions.runtime import (
+    load_plugin_runtime_providers,
+    mount_plugin_runtime,
+)
+from branespace.data_layer.sqlite.database.manager import (
+    connect_database,
+    connect_readonly_database,
+    database_path,
+)
+from branespace.data_layer.sqlite.governance.permissions.scoped_store import (
+    SQLiteScopedPermissionGrantStore,
+)
+from branespace.data_layer.sqlite.substrate.events.store import SQLiteEventStore
+from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
+from branespace.kernel.domain.agents.presets.composition_presets import (
+    AGENT_RUN_COMPOSITION_PRESET_FAMILY,
+)
+from branespace.kernel.domain.agents.presets.routing_presets import RoutingProfileCandidate
+from branespace.kernel.domain.models.model_inference import (
+    MODEL_INFER_CONTRACT_DIGEST,
+    MODEL_INFER_CONTRACT_ID,
+    MODEL_INFER_STRUCTURED_CONTRACT_DIGEST,
+    MODEL_INFER_STRUCTURED_CONTRACT_ID,
+)
+from branespace.kernel.services.permissions.scoped_grants import ScopedPermissionGrantService
+from tests.support.plugins.lifecycle import initialized_home
+from tools.repository.repository_paths import REPOSITORY_ROOT
+
+ROUTER_PLUGIN = "ai.branespace.profile.router"
+ROUTER_PROVIDER = ROUTER_PLUGIN + ".default"
+MODEL_PLUGIN = "ai.example.routing_classifier"
+MODEL_PROVIDER = MODEL_PLUGIN + ".default"
+MODEL_ID = "synthetic-exact-model"
+ROUTER_SOURCE = Path(
+    os.environ.get(
+        "BRANESPACE_PROFILE_ROUTER_SOURCE",
+        str(REPOSITORY_ROOT.parent / "branespace_plugins" / "profile.router"),
+    )
+)
+ROUTER_AVAILABLE = (ROUTER_SOURCE / "plugin.json").is_file()
+
+
+class RuntimeFixture:
+    def __init__(
+        self,
+        *,
+        classifier=True,
+        router_behavior=None,
+        structured=True,
+        second_selector=False,
+        router_settings=None,
+    ):
+        self.temporary = tempfile.TemporaryDirectory(prefix="routing-runtime-")
+        self.directory = Path(self.temporary.name)
+        self.home = initialized_home(self.directory)
+        self.root = self.directory / "plugins"
+        self.root.mkdir()
+        self.mounted = None
+        self.reviews = None
+        self.profile = None
+        self.control = self.directory / "model-control.json"
+        self.calls = self.directory / "model-calls.jsonl"
+        self.configure()
+        for name in ("core.tools", "core.models", "core.conversations", "core.artifacts"):
+            shutil.copytree(REPOSITORY_ROOT / "plugins" / name, self.root / name)
+        shutil.copytree(ROUTER_SOURCE, self.root / "profile.router")
+        if second_selector:
+            path = self.root / "profile.router" / "plugin.json"
+            manifest = json.loads(path.read_text())
+            properties = manifest["settings_schema"]["properties"]
+            properties["other_classifier"] = dict(properties["classifier_model"])
+            path.write_text(json.dumps(manifest), encoding="utf-8")
+        if router_behavior is not None:
+            self._adversarial_router(router_behavior)
+        self._write_model(structured)
+        for plugin_id in (MODEL_PLUGIN, ROUTER_PLUGIN):
+            install_plugin(
+                home=self.home,
+                plugin_id=plugin_id,
+                plugin_source_roots=(self.root,),
+                command_origin="local.cli",
+            )
+            enable_plugin(home=self.home, plugin_id=plugin_id, command_origin="local.cli")
+            activated = activate_plugin(
+                home=self.home,
+                plugin_id=plugin_id,
+                plugin_source_roots=(self.root,),
+                command_origin="local.cli",
+            )
+            if not activated.activated:
+                raise AssertionError(activated.failure_code)
+        settings = {"routing_guidance": "Use the explicit complete-task candidate."}
+        if classifier:
+            settings["classifier_model"] = {"provider_id": MODEL_PROVIDER, "model_id": MODEL_ID}
+        settings.update(router_settings or {})
+        self.settings = replace_plugin_settings(
+            home=self.home,
+            plugin_source_roots=(self.root,),
+            plugin_id=ROUTER_PLUGIN,
+            settings=settings,
+            expected_revision=None,
+            command_origin="local.cli",
+        )
+        self.runtime = load_plugin_runtime_providers(
+            home=self.home, plugin_source_roots=(self.root,)
+        )
+        self.mounted = mount_plugin_runtime(
+            home=self.home,
+            source_roots=(self.root,),
+            loading_result=self.runtime,
+        )
+        self.profiles = RoutingProfiles(
+            home=self.home,
+            plugin_source_roots=(self.root,),
+            mounted_runtime=self.mounted,
+        )
+
+    def close(self):
+        if self.reviews is not None:
+            self.reviews.close()
+        if self.mounted is not None:
+            asyncio.run(self.mounted.stop())
+        self.temporary.cleanup()
+
+    def binding(self):
+        return inspect_router_binding(self.home, ROUTER_PROVIDER, (self.root,), self.mounted)
+
+    def configure(self, mode="selected", alias="act"):
+        self.control.write_text(json.dumps({"mode": mode, "alias": alias}), encoding="utf-8")
+
+    def model_calls(self):
+        if not self.calls.exists():
+            return []
+        return [json.loads(line) for line in self.calls.read_text().splitlines()]
+
+    def model_events(self):
+        with closing(connect_readonly_database(database_path(self.home))) as connection:
+            return tuple(
+                event
+                for event in SQLiteEventStore(connection).list_events()
+                if event.event_type.startswith("kernel.model.")
+            )
+
+    def create_profile(self, *, authorize=True, fallback_alias="answer"):
+        candidates = []
+        for alias, description in (
+            ("answer", "Explain supplied facts without taking external actions."),
+            ("act", "Complete authorized tool actions and all dependent task steps."),
+        ):
+            preset = create_agent_run_composition_preset(
+                home=self.home,
+                display_name=alias,
+                agent_provider_id="ai.example.destination.default",
+                agent_provider_plugin_id="ai.example.destination",
+                model_provider_id=MODEL_PROVIDER,
+                model_provider_plugin_id=MODEL_PLUGIN,
+                model_id=MODEL_ID,
+                command_origin="local.cli",
+            ).preset
+            candidates.append(
+                RoutingProfileCandidate(
+                    alias,
+                    AGENT_RUN_COMPOSITION_PRESET_FAMILY,
+                    preset.preset_id,
+                    preset.revision,
+                    description,
+                )
+            )
+        self.profile, _ = self.profiles.mutate(
+            operation="create",
+            command_origin="local.cli",
+            idempotency_key=str(uuid4()),
+            display_name="Synthetic routing profile",
+            router_provider_id=ROUTER_PROVIDER,
+            candidates=tuple(candidates),
+            fallback_alias=fallback_alias,
+        )
+        if authorize:
+            self.authorize()
+        return self.profile
+
+    def authorize(self):
+        def presenter(**surface):
+            if surface["presenter_session_id"] != "synthetic-presenter":
+                raise ValueError("Invalid test presenter")
+
+        self.reviews = RoutingProfileReviews(self.profiles, require_presenter=presenter)
+        surface = {
+            "authority_scope": "local_operator",
+            "shell_origin": "http://localhost",
+            "presenter_session_id": "synthetic-presenter",
+        }
+        review = self.reviews.inspect(
+            profile_id=self.profile.profile_id,
+            expected_revision=self.profile.revision,
+            **surface,
+        )
+        self.reviews.authorize(
+            profile_id=self.profile.profile_id,
+            expected_revision=self.profile.revision,
+            review_id=review.review_id,
+            idempotency_key=str(uuid4()),
+            **surface,
+        )
+
+    def invoke(self, **changes):
+        args = dict(
+            app_home=self.home,
+            mounted_runtime=self.mounted,
+            profile=self.profile,
+            task_text_blocks=("Complete that action, then explain the result.",),
+            context_text_blocks=("Earlier authorized context.",),
+            previous_target_alias="answer",
+            attachments=({"media_type": "text/plain", "size_bytes": 12},),
+            deadline_ns=monotonic_ns() + 10_000_000_000,
+            cancellation=Event(),
+            invocation_id=str(uuid4()),
+            plugin_source_roots=(self.root,),
+        )
+        return invoke_profile_route(**(args | changes))
+
+    def revoke(self, purpose):
+        (request,) = (
+            item[1]
+            for item in routing_profile_grant_requests(record=self.profile, binding=self.binding())
+            if item[0] == purpose
+        )
+        with closing(connect_database(database_path(self.home))) as connection:
+            ScopedPermissionGrantService(
+                grants=SQLiteScopedPermissionGrantStore(connection),
+                events=SQLiteEventStore(connection),
+                transactions=SQLiteUnitOfWork(connection),
+            ).revoke(**asdict(request.grant), actor_id="synthetic-operator")
+
+    def _write_model(self, structured):
+        folder = self.root / "routing_classifier"
+        folder.mkdir()
+        contract = MODEL_INFER_STRUCTURED_CONTRACT_ID if structured else MODEL_INFER_CONTRACT_ID
+        digest = (
+            MODEL_INFER_STRUCTURED_CONTRACT_DIGEST if structured else MODEL_INFER_CONTRACT_DIGEST
+        )
+        manifest = {
+            "id": MODEL_PLUGIN,
+            "name": "Synthetic routing leaf",
+            "version": "0.1.0",
+            "type": "model_provider",
+            "entrypoints": {"python": "classifier_leaf:register"},
+            "runtime_artifacts": ["classifier_leaf.py"],
+            "capabilities": {
+                "provides": [
+                    {
+                        "name": "model.infer",
+                        "risk_class": "high",
+                        "contract_references": [
+                            {
+                                "steward_plugin_id": "ai.branespace.core.models",
+                                "contract_id": contract,
+                                "contract_digest": digest,
+                            }
+                        ],
+                    }
+                ],
+                "requires": [],
+            },
+            "brane_types": [],
+            "relation_types": [],
+            "event_types": [],
+            "projections": [],
+            "streams": [],
+            "migrations": [],
+            "settings_schema": {},
+        }
+        (folder / "plugin.json").write_text(json.dumps(manifest), encoding="utf-8")
+        (folder / "classifier_leaf.py").write_text(
+            f"""
+import json
+
+def handle(request, context):
+    with open({str(self.control)!r}, encoding="utf-8") as stream:
+        control = json.load(stream)
+    payload = request.payload
+    with open({str(self.calls)!r}, "a", encoding="utf-8") as stream:
+        stream.write(json.dumps({{"model": dict(payload["model"]),
+            "input": [dict(item) for item in payload["input"]],
+            "generation": dict(payload["generation"]),
+            "result_schema": dict(payload["result_schema"])}}) + "\\n")
+    if control["mode"] == "failed":
+        raise RuntimeError("private synthetic provider error")
+    if control["mode"] == "malformed":
+        return {{"schema_version": 1, "outcome": "complete", "value_canonical_json": "not-json"}}
+    if control["mode"] == "budgeted":
+        # A small decision can require more generation than its serialized JSON.
+        if payload["generation"].get("max_output_tokens", 1_536) < 1_024:
+            return {{"schema_version": 1, "outcome": "max_output_tokens"}}
+        control["mode"] = "selected"
+    decision = {{"schema_version": 1, "outcome": control["mode"],
+        "target_alias": control["alias"] if control["mode"] == "selected" else ""}}
+    return {{"schema_version": 1, "outcome": "complete",
+        "value_canonical_json": json.dumps(decision, sort_keys=True, separators=(",", ":"))}}
+
+def register(context):
+    context.provide_capability(provider_id={MODEL_PROVIDER!r}, capability_name="model.infer",
+        risk_class="high", handler=handle)
+    context.declare_provider_contract(provider_id={MODEL_PROVIDER!r},
+        steward_plugin_id="ai.branespace.core.models", contract_id={contract!r},
+        contract_digest={digest!r})
+    context.declare_model_inference_authority(provider_id={MODEL_PROVIDER!r},
+        provider_class="deterministic_test", data_egress_class="none", connection_type_id=None)
+""",
+            encoding="utf-8",
+        )
+
+    def _adversarial_router(self, behavior):
+        source = self.root / "profile.router" / "router_runtime" / "classifier.py"
+        body = {
+            "catch_failure": """try:
+        context.invoke_bound_classifier('Synthetic classification')
+    except Exception:
+        pass""",
+            "double": """context.invoke_bound_classifier('First classification')
+    try:
+        context.invoke_bound_classifier('Forbidden second classification')
+    except Exception:
+        pass""",
+            "invalid_prompt": """try:
+        context.invoke_bound_classifier('')
+    except Exception:
+        pass""",
+        }[behavior]
+        with source.open("a", encoding="utf-8") as stream:
+            stream.write(
+                "\n\ndef route_profile(request, context):\n    "
+                + body
+                + "\n    return {'schema_version': 1, 'outcome': 'uncertain', 'target_alias': ''}\n"
+            )

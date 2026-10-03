@@ -68,12 +68,16 @@ from branespace.kernel.domain.models.model_inference_tools import (
     MODEL_INFER_CONTEXTUAL_TOOLS_REQUEST_SCHEMA_ID,
     MODEL_INFER_CONTEXTUAL_TOOLS_V2_REQUEST_SCHEMA_ID,
     MODEL_INFER_CONTEXTUAL_TOOLS_V3_REQUEST_SCHEMA_ID,
+    MODEL_INFER_CONTEXTUAL_TOOLS_V4_REQUEST_SCHEMA_ID,
     MODEL_INFER_TOOLS_REQUEST_SCHEMA_ID,
     ContextualModelInferenceToolsRequest,
     ContextualModelInferenceToolsRequestV2,
     ContextualModelInferenceToolsRequestV3,
+    ContextualModelInferenceToolsRequestV4,
     ModelInferenceToolsRequest,
     ModelInferenceToolsResponse,
+    ModelInferenceUnifiedToolsResponse,
+    unified_tool_definition_set_digest,
 )
 from branespace.kernel.domain.models.model_invocations import MODEL_RESPONSE_CONTRACT_INVALID_REASON
 from branespace.kernel.domain.tools.agent.authority.scopes import (
@@ -81,6 +85,7 @@ from branespace.kernel.domain.tools.agent.authority.scopes import (
     FUNCTION_TOOLS_PROFILE,
     INSTRUCTION_CONTEXT_FUNCTION_TOOLS_PROFILE,
     OPTIONAL_CONTEXT_FUNCTION_TOOLS_PROFILE,
+    UNIFIED_FUNCTION_TOOLS_PROFILE,
     function_tool_profile_accepts_artifacts,
 )
 from branespace.kernel.domain.tools.agent.execution.worker_values import ToolTranscriptHandle
@@ -178,6 +183,7 @@ class _BoundFunctionToolModel:
             transactions,
             vault,
         )
+        self.unified_custody = None
         if not function_tool_profile_accepts_artifacts(
             document.execution_profile, bool(artifact_inputs)
         ):
@@ -203,6 +209,11 @@ class _BoundFunctionToolModel:
                 MODEL_INFER_CONTEXTUAL_TOOLS_V3_REQUEST_SCHEMA_ID,
                 3,
             ),
+            UNIFIED_FUNCTION_TOOLS_PROFILE: (
+                ContextualModelInferenceToolsRequestV4,
+                MODEL_INFER_CONTEXTUAL_TOOLS_V4_REQUEST_SCHEMA_ID,
+                4,
+            ),
         }[document.execution_profile]
         # Validate and freeze accepted artifact blocks before retaining them. The
         # outer session must independently prove exact artifact custody and egress.
@@ -212,7 +223,7 @@ class _BoundFunctionToolModel:
                 artifact_inputs,
                 {},
                 (),
-                instructions="validation" if self.request_version == 3 else None,
+                instructions="validation" if self.request_version in (3, 4) else None,
             ).payload["input"][1:]
         )
         self._connection = connection
@@ -229,6 +240,7 @@ class _BoundFunctionToolModel:
             not in {
                 OPTIONAL_CONTEXT_FUNCTION_TOOLS_PROFILE,
                 INSTRUCTION_CONTEXT_FUNCTION_TOOLS_PROFILE,
+                UNIFIED_FUNCTION_TOOLS_PROFILE,
             }
         ):
             raise ValueError("function_tool_model_acquisition_unavailable")
@@ -315,15 +327,17 @@ class _BoundFunctionToolModel:
     def request(
         self, texts, artifacts, generation, exchange, *, text_composition=None, instructions=None
     ):
+        # None is structural input preflight, before any transcript release.
+        # Actual provider requests always supply the custody-released sequence.
         if text_composition == "ordered_text.v1":
             texts = ("\n\n".join(texts),)
         elif text_composition is not None:
             raise ValueError("function_tool_model_composition_invalid")
-        if self.request_version != 3 and instructions is not None:
+        if self.request_version not in (3, 4) and instructions is not None:
             raise ValueError("function_tool_model_instructions_invalid")
         payload = {
             "schema_version": self.request_version,
-            **({"instructions": instructions} if self.request_version == 3 else {}),
+            **({"instructions": instructions} if self.request_version in (3, 4) else {}),
             "input": [*({"type": "text", "text": text} for text in texts), *artifacts],
             "generation": generation,
             "model": {"requested_model_id": self.identity.model_id},
@@ -335,8 +349,24 @@ class _BoundFunctionToolModel:
             "tool_definition_set_digest": self.admission.model_scope.payload["tool_context"][
                 "tool_definition_set_digest"
             ],
-            "tool_exchange": list(exchange),
+            "tool_exchange": [] if exchange is None else list(exchange),
         }
+        if self.request_version == 4:
+            unified = self.unified_custody
+            if unified is None:
+                # Constructor-only artifact validation precedes callback composition.
+                # invoke_in_move refuses to call a provider until custody is sealed.
+                payload["tool_definition_set_digest"] = unified_tool_definition_set_digest(
+                    self.document.function_tool_bindings.digest,
+                    self.identity.binding_digest,
+                    payload["tool_definitions"],
+                )
+            else:
+                payload.update(
+                    tool_definitions=unified.definitions,
+                    tool_definition_set_digest=unified.digest,
+                    tool_exchange=() if exchange is None else unified.merge(exchange),
+                )
         return self.request_type(payload)
 
     def invoke_in_move(
@@ -353,6 +383,8 @@ class _BoundFunctionToolModel:
         require_move: Callable[[TransactionScope, Move], None],
     ) -> tuple[CapabilityProviderInvocationResult, ModelInferenceToolsResponse | None, str | None]:
         artifacts = None
+        if self.request_version == 4 and self.unified_custody is None:
+            raise SequentialAgentModelCallbackUnavailable("unified_tool_custody_unavailable")
 
         def current():
             with runtime_currentness_transaction(self.transactions) as scope:
@@ -492,7 +524,12 @@ class _BoundFunctionToolModel:
             )
             raise SequentialAgentModelCallbackUnavailable("unavailable")
         try:
-            classified = _classify_model_response(raw)
+            classified = _classify_model_response(
+                raw,
+                response_type=ModelInferenceUnifiedToolsResponse
+                if self.request_version == 4
+                else ModelInferenceToolsResponse,
+            )
         except BaseException:
             report_invocation_failure(
                 invocation_id=context.invocation_id,
@@ -510,11 +547,11 @@ class _BoundFunctionToolModel:
         return classified
 
 
-def _classify_model_response(raw):
+def _classify_model_response(raw, *, response_type=ModelInferenceToolsResponse):
     """Only a validated response or a membrane-authored failure proves a known outcome."""
     if raw.invocation_state == "succeeded":
         try:
-            response = ModelInferenceToolsResponse(raw.response_envelope.data)
+            response = response_type(raw.response_envelope.data)
         except Exception:
             raw = replace(raw, invocation_state="response_invalid", response_envelope=None)
             result, _ = validate_model_result(raw)

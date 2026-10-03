@@ -49,6 +49,9 @@ from branespace.app.services.agents.tools.preparation.model import (
     PreparedFunctionToolModel,
     prepare_function_tool_model,
 )
+from branespace.app.services.agents.tools.preparation.services import (
+    ToolHostServiceBindingChanged,
+)
 from branespace.app.services.agents.tools.preparation.snapshot import (
     _ProfileMetadataCacheIneligible,
     _ProfileMetadataSnapshot,
@@ -331,6 +334,7 @@ def prepare_function_tool_profile(
         RemoteFunctionToolCatalogChanged,
         FunctionToolModelToolsChanged,
         NativeToolCompatibilityReviewRequired,
+        ToolHostServiceBindingChanged,
     ):
         raise FunctionToolProfileToolsChanged("profile_tools_changed") from None
     except RemoteFunctionToolPreparationExpired:

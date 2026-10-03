@@ -1,3 +1,5 @@
+import type { RoutingProfileOperations } from "../../../contracts/routing/routingProfiles";
+import type { RoutingProfileDetailsRequest } from "../../../contracts/routing/profileNavigation";
 import { SYSTEM_SECTIONS, SystemPanel, SystemPluginTabs, type SystemSection } from "./SystemTabs";
 export type { SystemSection } from "./SystemTabs";
 import type { NativeStatsOperations } from "../../../contracts/statistics/tokenUsage";
@@ -59,22 +61,24 @@ import type {
 } from "../../../contracts/relevance/relevanceAuthorizations";
 import { RegistryManager } from "../plugins/RegistryManager";
 import { SystemBrowsersPanel } from "../browsers/SystemBrowsersPanel";
-import { SystemConnectionsPanel, type ConnectionToolsSetupRequest } from "../connections/SystemConnectionsPanel";
+import { SystemConnectionsPanel, type ConnectionToolsSetupRequest, type ConnectionReviewRequest } from "../connections/SystemConnectionsPanel";
 import { SystemDomainRecordAuthoritiesPanel } from "../recordAuthorities/SystemDomainRecordAuthoritiesPanel";
 import { SystemHealthPanel } from "../status/SystemHealthPanel";
 import { SystemOverviewPanel } from "../status/SystemOverviewPanel";
-import { SystemRelevancePermissionsPanel } from "../../permissions/SystemRelevancePermissionsPanel";
+import { SystemRelevancePermissionsPanel, type RelevanceRouteNavigationRequest } from "../../permissions/SystemRelevancePermissionsPanel";
 import {
   SystemPluginsPanel,
   lifecycleOperationLabel,
 } from "../plugins/SystemPluginsPanel";
-import { SystemProfilesPanel } from "../profiles/catalog/SystemProfilesPanel";
+import { SystemProfilesPanel, type SetupProfileRequest } from "../profiles/catalog/SystemProfilesPanel";
 import { SystemSkillsPanel } from "../skills/SystemSkillsPanel";
 import { UiCloseIcon as CloseIcon, UiRefreshIcon as RefreshIcon, UiTooltip } from "../../ui/UiPrimitives";
 import {
   pluginRuntimeInventoryMatchesCandidate,
 } from "../plugins/pluginRuntimeReconciliation";
 import { pluginActivationRepair } from "../plugins/pluginLifecyclePresentation";
+import { PluginUpdateBatchDialog } from "../plugins/PluginUpdateCheckPanel";
+import { createPluginUpdateBatch, localPluginUpdates } from "./pluginUpdateBatch";
 
 const MANAGED_RUNTIME_GENERATION_UNCHANGED_MESSAGE =
   "No replacement runtime appeared. Branespace did not retry the command and cannot safely continue on the current runtime. Restart Branespace before continuing.";
@@ -83,9 +87,13 @@ export interface SystemSectionRequest {
   readonly id: number;
   readonly section: SystemSection;
   readonly profileDetails?: FunctionToolProfileDetailsRequest;
+  readonly routingDetails?: RoutingProfileDetailsRequest;
   readonly pluginId?: string;
   readonly profileCategory?: "contracts";
   readonly permissionCategory?: "query" | "maintenance";
+  readonly setupProfileRequest?: SetupProfileRequest;
+  readonly routeRequest?: RelevanceRouteNavigationRequest;
+  readonly connectionReviewRequest?: ConnectionReviewRequest;
 }
 
 export interface SystemInventoryState {
@@ -120,6 +128,7 @@ interface SystemSurfaceProps {
   connections?: ConnectionOperations;
   remoteTools?: RemoteToolOperations;
   functionToolProfiles?: FunctionToolProfileOperations;
+  routingProfiles?: RoutingProfileOperations;
   functionToolGrants?: FunctionToolGrantOperations;
   browserBindings?: Partial<BrowserBindingOperations>;
   domainRecordAuthorities?: DomainRecordAuthorityOperations;
@@ -131,6 +140,12 @@ interface SystemSurfaceProps {
   onInventoryStateChange?: (state: SystemInventoryState) => void;
   onRunProfilesChanged?: () => void;
   onRelevanceAuthorizationChanged?: () => void;
+  onPluginChangesSettled?: (pluginIds: readonly string[]) => void;
+  onPluginChangeVerified?: (pluginId: string) => void;
+  pendingUpdateSetup?: boolean;
+  onResumeUpdateSetup?: () => void;
+  onCheckAllSetup?: () => void;
+  onReviewPluginUpdateSetup?: (pluginId: string) => void;
 }
 
 export function SystemSurface(props: SystemSurfaceProps) {
@@ -172,6 +187,19 @@ export function SystemSurface(props: SystemSurfaceProps) {
     props.coreConfigurationRevision ?? 0;
   let previousPluginLifecycle = props.pluginLifecycle;
   let previouslyVisible = props.visible !== false;
+  const updateBatch = createPluginUpdateBatch({
+    readInventory: async () => {
+      const controller = new AbortController();
+      const timeout = window.setTimeout(() => controller.abort(), QUERY_DEADLINE_MS);
+      try { return await fetchPluginInventory({ signal: controller.signal }); }
+      catch { return undefined; }
+      finally { window.clearTimeout(timeout); }
+    },
+    execute: (plugin, operation) => runPluginLifecycle(plugin, operation, true),
+    onSettled: (pluginIds) => props.onPluginChangesSettled?.(pluginIds),
+    onVerified: (pluginId) => props.onPluginChangeVerified?.(pluginId),
+    canSettle: () => !managedRuntimeReconciliationPending() && props.pluginLifecycle !== undefined,
+  });
 
   onMount(() => {
     void refreshSystem();
@@ -317,13 +345,15 @@ export function SystemSurface(props: SystemSurfaceProps) {
   async function runPluginLifecycle(
     plugin: PluginLifecycleProjection,
     operation: PluginLifecycleOperation,
-  ) {
+    reviewedBatch = false,
+  ): Promise<PluginInventory | undefined> {
     const operations = props.pluginLifecycle;
-    if (operations === undefined || lifecycleBusyPluginId() !== undefined) {
+    if (operations === undefined || lifecycleBusyPluginId() !== undefined || (!reviewedBatch && updateBatch.running())) {
       return;
     }
     if (
       operation === "activate" &&
+      !reviewedBatch &&
       activationConfirmation() !== plugin.pluginId
     ) {
       setActivationConfirmation(plugin.pluginId);
@@ -351,6 +381,7 @@ export function SystemSurface(props: SystemSurfaceProps) {
     retryManagedRuntimeVerification = undefined;
     setManagedRuntimeRetryAvailable(false);
     let keepManagedHold = false;
+    let verifiedInventory: PluginInventory | undefined;
     let verify: (
       reader: PluginInventoryOperations,
       runtimeGenerationId: string,
@@ -392,6 +423,7 @@ export function SystemSurface(props: SystemSurfaceProps) {
           operation,
           result,
         );
+        if (verified) verifiedInventory = refreshed;
         return verified;
       };
       let result: PluginLifecycleMutationResult | undefined;
@@ -446,6 +478,7 @@ export function SystemSurface(props: SystemSurfaceProps) {
           repair ? `${repair.title}. ${repair.nextStep}` : result.failureDetail ??
             `Branespace rejected activation (${result.failureCode ?? "unknown failure"}).`,
         );
+        return;
       } else if (result.runtimeReconciliation === "managed_reconnect") {
         setLifecycleFeedbackPluginId(plugin.pluginId);
         setLifecycleStatus(
@@ -462,6 +495,15 @@ export function SystemSurface(props: SystemSurfaceProps) {
         setLifecycleStatus(
           `${lifecycleOperationLabel(operation, plugin)} completed for ${plugin.pluginId}.${restart}`,
         );
+      }
+      if (runtimeResolution === "full_restart_recovered" || result?.runtimeReconciliation === "manual_development_restart") return;
+      const current = verifiedInventory ?? inventory();
+      if (current && pluginRuntimeInventoryMatchesCandidate(current, current.runtimeGenerationId, plugin, operation, result)) {
+        if (!reviewedBatch && operation !== "disable") {
+          props.onPluginChangeVerified?.(plugin.pluginId);
+          if (operation === "activate") props.onPluginChangesSettled?.([plugin.pluginId]);
+        }
+        return current;
       }
     } catch (error) {
       if (sequence !== lifecycleSequence) {
@@ -495,9 +537,13 @@ export function SystemSurface(props: SystemSurfaceProps) {
                 kind: "verification",
                 verify,
               });
+              if (reviewedBatch && outcome.resolution === "verified" && verifiedInventory) {
+                updateBatch.recordVerified(plugin.pluginId);
+              }
               retryManagedRuntimeVerification = undefined;
               setManagedRuntimeRetryAvailable(false);
               setManagedRuntimeReconciliationPending(false);
+              if (reviewedBatch) updateBatch.settle();
               if (outcome.resolution === "full_restart_recovered") {
                 setLifecycleStatus(outcome.recoveryNotice.message);
               } else if (outcome.responseLost) {
@@ -510,6 +556,10 @@ export function SystemSurface(props: SystemSurfaceProps) {
                 );
               }
               await refreshSystem();
+              if (outcome.resolution === "verified" && verifiedInventory && !reviewedBatch && operation !== "disable") {
+                props.onPluginChangeVerified?.(plugin.pluginId);
+                if (operation === "activate") props.onPluginChangesSettled?.([plugin.pluginId]);
+              }
             } catch (retryError) {
               setLifecycleStatus(undefined);
               if (retryError instanceof ManagedRuntimeGenerationUnchangedError) {
@@ -561,7 +611,7 @@ export function SystemSurface(props: SystemSurfaceProps) {
           type="button"
           aria-label="Refresh system settings"
           aria-describedby={descriptionId}
-          disabled={systemLoading() || managedRuntimeReconciliationPending()}
+          disabled={systemLoading() || managedRuntimeReconciliationPending() || updateBatch.running()}
           onClick={() => void refreshSystem()}
         >
           <RefreshIcon />
@@ -661,6 +711,13 @@ export function SystemSurface(props: SystemSurfaceProps) {
             error={inventoryError()}
             loading={systemLoading()}
             busyPluginId={lifecycleBusyPluginId()}
+            updateBatchRunning={updateBatch.running()}
+            localUpdateCount={inventoryError() ? 0 : localPluginUpdates(inventory()).length}
+            onUpdateAll={() => updateBatch.review(inventory())}
+            pendingUpdateSetup={props.pendingUpdateSetup}
+            onResumeUpdateSetup={props.onResumeUpdateSetup}
+            onCheckAllSetup={props.onCheckAllSetup}
+            onReviewPluginUpdateSetup={props.onReviewPluginUpdateSetup}
             lifecycleError={lifecycleError()}
             lifecycleStatus={lifecycleStatus()}
             runtimeVerificationRetryAvailable={managedRuntimeRetryAvailable()}
@@ -696,6 +753,8 @@ export function SystemSurface(props: SystemSurfaceProps) {
           catalogLoading={systemLoading()}
           refreshRevision={props.coreConfigurationRevision ?? 0}
           setupRequest={section() === "connections" ? connectionSetupRequest() : undefined}
+          reviewRequest={props.visible !== false && section() === "connections" ? props.sectionRequest?.connectionReviewRequest : undefined}
+          onReviewClose={props.onClose}
           onOpenProfiles={() => setSection("profiles")}
           onOpenPlugins={() => setSection("plugins")}
         />
@@ -725,6 +784,8 @@ export function SystemSurface(props: SystemSurfaceProps) {
           authorityAvailable={props.relevanceAuthorizations !== undefined}
           operations={props.relevanceAuthorizations}
           focus={props.relevanceAuthorizationFocus}
+          routeRequest={props.visible !== false && section() === "permissions" ? props.sectionRequest?.routeRequest : undefined}
+          onRouteClose={props.onClose}
           categoryRequest={props.sectionRequest?.section === "permissions" && props.sectionRequest.permissionCategory
             ? { id: props.sectionRequest.id, category: props.sectionRequest.permissionCategory } : undefined}
           moduleName={moduleName}
@@ -737,6 +798,8 @@ export function SystemSurface(props: SystemSurfaceProps) {
 
       <SystemPanel id="profiles" active={section() === "profiles"}>
         <SystemProfilesPanel
+          setupProfileRequest={props.visible !== false && section() === "profiles" ? props.sectionRequest?.setupProfileRequest : undefined}
+          onSetupProfileClose={props.onClose}
           refreshRevision={props.coreConfigurationRevision}
           runControls={props.runControls}
           runControlOperations={props.runControlOperations}
@@ -750,6 +813,10 @@ export function SystemSurface(props: SystemSurfaceProps) {
           profileDetailsRequest={props.visible !== false && section() === "profiles" && props.sectionRequest?.id !== consumedProfileDetailsRequest() && props.sectionRequest?.profileDetails
             ? { id: props.sectionRequest.id, target: props.sectionRequest.profileDetails } : undefined}
           onProfileDetailsClose={props.onClose}
+          routingProfiles={props.routingProfiles}
+          onOpenModuleSettings={props.onOpenModuleSettings}
+          routingDetailsRequest={props.visible !== false && section() === "profiles" && props.sectionRequest?.id !== consumedProfileDetailsRequest() && props.sectionRequest?.routingDetails
+            ? { id: String(props.sectionRequest.id), target: props.sectionRequest.routingDetails } : undefined}
           memoryRebuilds={props.memoryRebuilds}
           pluginSettings={props.pluginSettings}
           settingsCatalog={settingsCatalog()}
@@ -763,6 +830,9 @@ export function SystemSurface(props: SystemSurfaceProps) {
           onRunProfilesChanged={props.onRunProfilesChanged}
         />
       </SystemPanel>
+      <Show when={updateBatch.state()}>{(batch) => <PluginUpdateBatchDialog
+        state={batch()} onConfirm={() => void updateBatch.start()} onClose={updateBatch.close}
+      />}</Show>
     </Tabs>
   );
 }

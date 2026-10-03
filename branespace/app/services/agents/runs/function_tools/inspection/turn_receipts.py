@@ -13,6 +13,9 @@ from branespace.app.services.agents.runs.function_tools.inspection.runs import (
 from branespace.app.services.agents.runs.function_tools.inspection.turn_facts import (
     require_function_tool_turn,
 )
+from branespace.app.services.agents.runs.sequential.execution.lifecycle.lifecycle_types import (
+    SequentialMoveRole,
+)
 from branespace.app.services.agents.runs.sequential.inspection.sqlite import (
     SEQUENTIAL_SQLITE_INSPECTION_VOCABULARY,
 )
@@ -22,6 +25,7 @@ from branespace.data_layer.sqlite.agents.delegations.function_tool_inspection im
 )
 from branespace.data_layer.sqlite.database.manager import database_path
 from branespace.kernel.domain.agents.sessions.session_turns import AgentSessionTurnState
+from branespace.kernel.domain.extensions.runtime import MoveState
 from branespace.kernel.domain.substrate.json_values import freeze_json_like
 from branespace.kernel.domain.tools.agent.values.primitives import (
     SIGNED_64_MAX,
@@ -79,9 +83,35 @@ def read_function_tool_turn_receipts(
                 "completed_with_tool_limitations": turn.state is AgentSessionTurnState.COMPLETED
                 and classification == "completed"
                 and unsuccessful > 0,
+                "native_tool_activity": [] if run_rows is None else native_tool_activity(run_rows),
                 "items": [] if page is None else list(page.items),
                 "next_after_sequence": None if page is None else page.next_after_sequence,
             }
         )
     except Exception:
         raise FunctionToolReceiptsUnavailable("function_tool_turn_receipts_unavailable") from None
+
+
+def native_tool_activity(rows):
+    """Summarize validated Moves, independently of receipt and Move pagination.
+
+    These are display counts, not new settlements or execution authority.
+    Model/Memory work and receipt-backed tool Moves are deliberately excluded.
+    """
+    counts = {(kind, state): count for kind, state, count in rows.move_state_counts}
+    result = []
+    for role in (
+        SequentialMoveRole.WEB_SEARCH,
+        SequentialMoveRole.IMAGE_GENERATION,
+        SequentialMoveRole.COMPUTER_EXECUTION,
+        SequentialMoveRole.COMPUTER_ARTIFACT_ACQUISITION,
+    ):
+        item = {
+            "kind": role.value,
+            "succeeded": counts.get((role.move_type, MoveState.COMPLETED), 0),
+            "unsuccessful": counts.get((role.move_type, MoveState.FAILED), 0),
+            "unresolved": counts.get((role.move_type, MoveState.RUNNING), 0),
+        }
+        if item["succeeded"] + item["unsuccessful"] + item["unresolved"]:
+            result.append(item)
+    return result

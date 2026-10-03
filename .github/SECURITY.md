@@ -29,6 +29,26 @@ computer output, or other sensitive user data.
 
 ## Current trust boundaries
 
+- ADR-148 separates a finite configured Web action request budget from response
+  validation. A provider-side action or cost ceiling cannot be guaranteed by
+  that request. Fully completed, validated answers remain usable after an
+  observed overrun, which is recorded with closed numeric diagnostics only.
+  Completed response/answer, at least one completed native Web action, valid sources
+  and transport bounds remain required. Known unsuccessful or unfinished action
+  evidence may be discarded with content-free counts; its status is not rewritten
+  or certified successful. Unknown statuses, incomplete envelopes and transport
+  timeouts still fail. Neither overruns nor discarded actions authorize
+  another request, automatic retry, wider grant or budget extension.
+
+- ADR-171 admits separately authorized pre-execution routing to a finite set of
+  exact saved executable Profiles. Router input is bounded task/recent text and
+  attachment metadata; artifact bytes, Memory and raw tool results are excluded.
+  Optional classifier inference requires its own exact recipient disclosure and
+  model grant. A routing result grants no destination effect authority. Only a
+  valid uncertain result may use the configured fallback; failed or uncertain
+  dispatch never does. Durable reservations/decisions retain content-free
+  provenance and idempotent acceptance, not automatic replay or a hidden Agent.
+
 - ADR-159 permits explicit local capture of prepared portable Agent requests for
   one exact Profile revision. Copies remain only in bounded, expiring process
   memory, independently of execution custody; clearing/disabling is synchronous

@@ -1,7 +1,7 @@
 {
   "id": "ai.branespace.core.tools",
   "name": "Core Explicit Tools",
-  "version": "0.1.2",
+  "version": "0.1.3",
   "type": "feature",
   "entrypoints": {},
   "capabilities": {
@@ -468,6 +468,141 @@
               "status",
               "request_commitment_digest",
               "dispatch_evidence"
+            ],
+            "additionalProperties": false
+          }
+        }
+      },
+      {
+        "contract_id": "profile.route.v1",
+        "capability_name": "profile.route",
+        "semantic_profile": {
+          "profile_id": "profile.route.semantics.v1",
+          "media_type": "text/markdown;charset=utf-8",
+          "document": "# profile.route.semantics.v1\n\n- Purpose: one pre-execution decision selects one alias from the host-sealed exact candidate Profile set or returns valid uncertainty; it neither invokes a Profile nor returns an inference answer.\n- Request: exact version-one task_text, context_text, candidates, attachments and previous_alias. Task and authorized recent canonical context are bounded to 262144 and 65536 UTF-8 bytes; an empty or whitespace-only task requires at least one attachment.\n- Candidates: one to 32 closed alias/label/description objects. Aliases are unique, nonempty and unpadded, at most 64 UTF-8 bytes; labels are nonempty and unpadded at most 128 bytes; descriptions are at most 4096 bytes. A nonempty previous_alias must be an exact candidate alias and conveys no authority.\n- Attachments: zero to eight metadata-only media_type/size_bytes objects, with the contextual input bounds of 127 media-type bytes, 16777216 bytes per item and in aggregate. No names, paths, content, credentials, Memory or executable target configuration are disclosed.\n- Result: exact schema_version, outcome and target_alias; selected requires one exact request alias, uncertain requires an empty target_alias. Unknown fields, invented aliases, malformed values and nonfinite numbers are rejected; all text consists of Unicode scalar values. Byte limits are additional to schema character bounds.\n- Classifier: the live host context exposes immutable plugin_settings and at most one optional invoke_bound_classifier(prompt) attempt against the captured, separately authorized model.infer.structured.v1 leaf. The nonempty, non-whitespace prompt is at most 524288 UTF-8 bytes; its result uses this same closed response and exact candidate membership. There is no provider, model, schema or authority override.\n- Custody: host admission binds the exact routing Profile, router release/settings, candidate revisions, input disclosure and optional classifier authority. A repeated callback, malformed callback, authority failure, provider failure or uncertain classifier effect poisons the routing operation even if caught; handler completion revokes callback custody.\n- Uncertainty: only a validated uncertain result may use the already configured exact fallback candidate. Provider failures, timeout, cancellation, malformed output and unknown outcomes cannot trigger fallback, rerouting or automatic replay.\n- Separation: the host durably records content-free decision provenance and independently admits the selected executable Profile under its existing current grants and approvals. Routing grants authorize no destination effect, recursion, generic dispatcher, registry access, credential access or direct cross-plugin call.\n"
+        },
+        "request_schema": {
+          "schema_id": "profile.route.request.v1",
+          "schema_language": "branespace.closed_json_schema.v1",
+          "schema": {
+            "type": "object",
+            "properties": {
+              "schema_version": {
+                "type": "integer",
+                "const": 1
+              },
+              "task_text": {
+                "type": "string",
+                "minLength": 0,
+                "maxLength": 262144
+              },
+              "context_text": {
+                "type": "string",
+                "minLength": 0,
+                "maxLength": 65536
+              },
+              "candidates": {
+                "type": "array",
+                "minItems": 1,
+                "maxItems": 32,
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "alias": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 64,
+                      "unpadded": true
+                    },
+                    "label": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 128,
+                      "unpadded": true
+                    },
+                    "description": {
+                      "type": "string",
+                      "minLength": 0,
+                      "maxLength": 4096
+                    }
+                  },
+                  "required": [
+                    "alias",
+                    "label",
+                    "description"
+                  ],
+                  "additionalProperties": false
+                }
+              },
+              "attachments": {
+                "type": "array",
+                "minItems": 0,
+                "maxItems": 8,
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "media_type": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 127
+                    },
+                    "size_bytes": {
+                      "type": "integer",
+                      "minimum": 0,
+                      "maximum": 16777216
+                    }
+                  },
+                  "required": [
+                    "media_type",
+                    "size_bytes"
+                  ],
+                  "additionalProperties": false
+                }
+              },
+              "previous_alias": {
+                "type": "string",
+                "minLength": 0,
+                "maxLength": 64
+              }
+            },
+            "required": [
+              "schema_version",
+              "task_text",
+              "context_text",
+              "candidates",
+              "attachments",
+              "previous_alias"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "response_schema": {
+          "schema_id": "profile.route.response.v1",
+          "schema_language": "branespace.closed_json_schema.v1",
+          "schema": {
+            "type": "object",
+            "properties": {
+              "schema_version": {
+                "type": "integer",
+                "const": 1
+              },
+              "outcome": {
+                "type": "string",
+                "enum": [
+                  "selected",
+                  "uncertain"
+                ]
+              },
+              "target_alias": {
+                "type": "string",
+                "minLength": 0,
+                "maxLength": 64
+              }
+            },
+            "required": [
+              "schema_version",
+              "outcome",
+              "target_alias"
             ],
             "additionalProperties": false
           }

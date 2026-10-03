@@ -1,3 +1,5 @@
+import { RoutingProfileSelection, routingSelectionValue } from "../routing/profiles";
+import type { OpenRoutingProfileDetails } from "../../../contracts/routing/profileNavigation";
 import type { AgentRunAuthorityGrantKind, AgenticViewOperations, ModelOnlyCompositionPreset, ModelOnlyRunAuthority, ProviderAccountModel } from "../../../contracts/agents/agentic";
 import type { RunRequestControls } from "../../../contracts/agents/runRequestControls";
 import type { OpenFunctionToolProfileDetails } from "../../../contracts/functionTools/profileNavigation";
@@ -10,6 +12,8 @@ import { agentSessionExecutionProfile, authorityInspectionRequiresProfileRepair,
 import { commandError, mutationOutcomeMayBeUnknown, queryError } from "../workspace/feedback";
 import { type SelectableSequentialProfile, profileSupportsSequentialRun, selectableSequentialProfiles, renderPresetCatalog, renderSelectedProfile, renderUnavailableProfileGuidance } from "./catalog";
 
+import { savedComposerProfile, saveComposerProfile } from "./preference";
+
 const QUERY_DEADLINE_MS = 8_000;
 const MODEL_CATALOG_DEADLINE_MS = 12_000;
 
@@ -17,7 +21,7 @@ type ProfileOperations = Pick<AgenticViewOperations,
   | "listSequentialCompositionPresets" | "listModelOnlyCompositionPresets"
   | "listProviderAccountModels" | "listModelOptions" | "functionTools"
   | "inspectModelOnlyRunAuthority" | "grantModelOnlyRunAuthority"
-  | "revokeModelOnlyRunAuthority"
+  | "revokeModelOnlyRunAuthority" | "routing"
 >;
 
 export type FunctionToolProfileReadiness = Pick<FunctionToolProfileControls,
@@ -38,12 +42,14 @@ export interface ProfileSelectionOptions {
   readonly onLoaded: () => void;
   readonly getRunControls?: () => RunRequestControls | undefined;
   readonly onOpenProfileDetails?: OpenFunctionToolProfileDetails;
+  readonly onOpenRoutingProfileDetails?: OpenRoutingProfileDetails;
   readonly onOpenRunControls?: () => void;
 }
 
 /** Owns saved Profile selection, exact model checks, and its authorization state. */
 export class ProfileSelectionController {
   readonly #operations: ProfileOperations | undefined;
+  readonly routing: RoutingProfileSelection;
   #elements: WorkspaceElements | undefined;
   #profileChoices: readonly SelectableSequentialProfile[] = [];
   #selectedProfile: SelectableSequentialProfile | undefined;
@@ -64,6 +70,8 @@ export class ProfileSelectionController {
 
   constructor(readonly options: ProfileSelectionOptions) {
     this.#operations = options.operations;
+    this.routing = new RoutingProfileSelection({ operations: options.operations?.routing?.profiles, request: options.request,
+      getElements: () => this.#elements, onChange: options.onChange, openDetails: options.onOpenRoutingProfileDetails });
   }
 
   mount(elements: WorkspaceElements): void {
@@ -96,7 +104,7 @@ export class ProfileSelectionController {
 
   async retryProfiles(): Promise<void> {
     if (this.#disposed || this.#profileLoading || !this.options.isActive()) return;
-    await this.refreshPresets(this.#selectedProfile?.preset.presetId);
+    await this.refreshPresets(this.routing.value ?? this.#selectedProfile?.preset.presetId);
   }
 
   refreshDeferredAuthorityWhenIdle(): void {
@@ -113,6 +121,7 @@ export class ProfileSelectionController {
 
   dispose(): void {
     this.#disposed = true;
+    this.routing.dispose();
     this.#functionToolProfiles?.dispose();
     this.#functionToolProfiles = undefined;
     this.#elements = undefined;
@@ -174,6 +183,10 @@ export class ProfileSelectionController {
     if (elements === undefined || this.#disposed) {
       return;
     }
+    // An explicit refresh target or this view's selection takes precedence.
+    // Only an unselected view inherits the browser's last deliberate choice.
+    preferredPresetId ??= this.routing.value ?? this.#selectedProfile?.preset.presetId
+      ?? savedComposerProfile();
     const loadingSequence = this.beginProfileLoading("Loading profiles…");
     if (operations === undefined) {
       elements.status.textContent = "Session unavailable";
@@ -189,7 +202,7 @@ export class ProfileSelectionController {
     elements.status.textContent = "Connecting";
     try {
       const listSequential = operations.listSequentialCompositionPresets;
-      const [modelRead, sequentialRead, toolRead] = await Promise.allSettled([
+      const [modelRead, sequentialRead, toolRead, routingRead] = await Promise.allSettled([
         operations.listModelOnlyCompositionPresets({ signal: request.signal }),
         typeof listSequential === "function"
           ? listSequential({ signal: request.signal })
@@ -197,6 +210,7 @@ export class ProfileSelectionController {
         operations.functionTools
           ? listConversationFunctionToolProfiles(operations.functionTools, request.signal)
           : Promise.resolve([] as readonly FunctionToolProfile[]),
+        this.routing.load(request.signal),
       ]);
       if (sequence !== this.#presetSequence || this.#disposed) {
         return;
@@ -204,7 +218,7 @@ export class ProfileSelectionController {
       const catalog = modelRead.status === "fulfilled" ? modelRead.value : null;
       const sequentialCatalog = sequentialRead.status === "fulfilled" ? sequentialRead.value : null;
       const toolProfiles = toolRead.status === "fulfilled" ? toolRead.value : null;
-      const failures = [modelRead, sequentialRead, toolRead].filter(read => read.status === "rejected");
+      const failures = [modelRead, sequentialRead, toolRead, routingRead].filter(read => read.status === "rejected");
       const defaultPresetId = sequentialCatalog?.defaultPresetId ?? null;
       this.#profileChoices = [
         ...(catalog !== null && sequentialCatalog !== null
@@ -223,8 +237,10 @@ export class ProfileSelectionController {
               : preset.availabilityReason,
           }))),
       ];
-      if (this.#profileChoices.length === 0 && failures.length > 0) throw failures[0]!.reason;
+      if (this.#profileChoices.length === 0 && this.routing.menuOptions.length === 0 && failures.length > 0) throw failures[0]!.reason;
       const previousId = this.#selectedProfile?.preset.presetId;
+      const routingId = this.routing.menuOptions.find(item => item.value === preferredPresetId || item.value === routingSelectionValue(preferredPresetId ?? ""))?.value
+        ?? (preferredPresetId === undefined ? this.routing.value : undefined);
       const exactPreferredChoice = this.#profileChoices.find(
         (choice) => choice.preset.presetId === preferredPresetId,
       );
@@ -249,7 +265,9 @@ export class ProfileSelectionController {
         preferredDefaultChoice === undefined &&
         preferredCompanionChoices.length > 1;
       let selectedId: string | null | undefined;
-      if (preferredCompanionIsAmbiguous ||
+      if (routingId !== undefined) {
+        selectedId = routingId;
+      } else if (preferredCompanionIsAmbiguous ||
         (failures.length > 0 && preferredPresetId !== undefined && preferredChoice === undefined)) {
         selectedId = null;
       } else if (preferredChoice !== undefined) {
@@ -268,7 +286,7 @@ export class ProfileSelectionController {
         elements,
         this.#profileChoices,
         defaultPresetId,
-        selectedId,
+        selectedId, this.routing.menuOptions,
       );
       await this.selectProfile(selectedId ?? "", loadingSequence);
       if (
@@ -300,6 +318,14 @@ export class ProfileSelectionController {
       request.finish();
       this.finishProfileLoading(loadingSequence);
     }
+  }
+
+  async chooseProfile(presetId: string): Promise<void> {
+    if (this.#disposed || this.#elements === undefined ||
+      !this.#profileChoices.some(choice => choice.preset.presetId === presetId) &&
+      !this.routing.menuOptions.some(choice => choice.value === presetId)) return;
+    saveComposerProfile(presetId);
+    await this.selectProfile(presetId);
   }
 
   async selectProfile(
@@ -341,6 +367,7 @@ export class ProfileSelectionController {
           availabilityReason: this.#selectedProfile.availabilityReason,
         }
         : undefined;
+      const routingRead = this.routing.select(presetId);
       const permissionRead = this.#functionToolProfiles?.select(toolProfile);
       if (toolProfile !== undefined) {
         // The saved selection is available synchronously. Typing need not wait
@@ -350,6 +377,8 @@ export class ProfileSelectionController {
         return;
       }
       await permissionRead;
+      await routingRead;
+      if (this.routing.selected) { this.options.onChange(); return; }
       if (this.#selectedProfile?.availability === "available") {
         renderAuthorityPending(
           elements,

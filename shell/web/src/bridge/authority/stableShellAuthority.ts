@@ -39,6 +39,7 @@ export type ShellAuthorityState =
 export interface ShellAuthoritySnapshot {
   readonly generation: number;
   readonly state: ShellAuthorityState;
+  readonly preferenceScope?: string;
   readonly recoveryNotice?: FullRestartRecoveryNotice;
   readonly recoveryGuidance?: ShellAuthorityRecoveryGuidance;
 }
@@ -156,6 +157,7 @@ export function createStableShellAuthorityController(
     return Object.freeze({
       generation,
       state,
+      ...(active?.session.preferenceScope === undefined ? {} : { preferenceScope: active.session.preferenceScope }),
       ...(pendingRecoveryNotice === undefined
         ? {}
         : { recoveryNotice: pendingRecoveryNotice }),

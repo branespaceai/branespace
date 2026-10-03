@@ -43,8 +43,14 @@ from branespace.surfaces.http.features.agents.agent_sessions.function_tool_route
 from branespace.surfaces.http.features.agents.agent_sessions.routes import (
     router as agent_sessions_router,
 )
+from branespace.surfaces.http.features.agents.agent_sessions.routing_routes import (
+    router as routing_submission_router,
+)
 from branespace.surfaces.http.features.agents.response_construction_selection.routes import (
     router as response_construction_selection_router,
+)
+from branespace.surfaces.http.features.agents.routing_profiles.routes import (
+    router as routing_profiles_router,
 )
 from branespace.surfaces.http.features.agents.sequential_presets.function_tool_grant_routes import (
     router as function_tool_grants_router,
@@ -88,6 +94,9 @@ from branespace.surfaces.http.features.extensions.plugin_runtime.routes import (
 )
 from branespace.surfaces.http.features.extensions.plugin_views.routes import (
     router as plugin_views_router,
+)
+from branespace.surfaces.http.features.extensions.update_setup.routes import (
+    router as update_setup_router,
 )
 from branespace.surfaces.http.features.feedback.routes import router as feedback_router
 from branespace.surfaces.http.features.governance.agent_run_policy.routes import (
@@ -244,6 +253,9 @@ def create_asgi_app(*, services: HttpServices) -> FastAPI:
     app.include_router(channel_setup_router)
     app.include_router(response_construction_selection_router)
     app.include_router(function_tool_web_router)
+    app.include_router(routing_submission_router)
+    app.include_router(routing_profiles_router)
+    app.include_router(update_setup_router)
     app.include_router(artifact_imports_router)
     app.include_router(branes_router)
     app.include_router(browser_binding_router)

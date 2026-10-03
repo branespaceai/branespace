@@ -21,7 +21,10 @@ from branespace.app.runtime.agent_worker.semantic_protocol import (
     _AgentRunSequentialWorkerOperationResult,
     _AgentRunSequentialWorkerSemanticAffinity,
 )
-from branespace.app.services.agents.tools.execution.protocol import FunctionToolProtocolState
+from branespace.app.services.agents.tools.execution.protocol import (
+    OPERATION_CALLBACKS,
+    FunctionToolProtocolState,
+)
 from branespace.kernel.domain.agents.sequential.contracts.sequential_requirements import (
     AGENT_RUN_FUNCTION_TOOL_EXECUTION_PROFILES,
     AGENT_RUN_SEQUENTIAL_CONVERSATION_CONTEXTUAL_TOOLS_TRUSTED_HOST_EXECUTION_PROFILE,
@@ -40,6 +43,7 @@ from branespace.kernel.domain.substrate.json_values import to_json_compatible
 from branespace.kernel.domain.tools.agent.authority.scopes import (
     INSTRUCTION_CONTEXT_FUNCTION_TOOLS_PROFILE,
     OPTIONAL_CONTEXT_FUNCTION_TOOLS_PROFILE,
+    UNIFIED_FUNCTION_TOOLS_PROFILE,
 )
 from branespace.kernel.domain.tools.agent.execution.artifact_acquisition import (
     COMPUTER_ARTIFACT_CALLBACK_ERROR_SCHEMA_ID,
@@ -382,6 +386,21 @@ def _admit_operation_request(
     payload = to_json_compatible(request.payload)
     if type(payload) is not dict:
         raise ValueError("sequential agent worker operation payload is invalid.")
+    profile = semantic_input.provider_context["execution_profile"]
+    if profile == UNIFIED_FUNCTION_TOOLS_PROFILE:
+        if state.function_tools is None:
+            state.function_tools = FunctionToolProtocolState(
+                semantic_input.provider_context["tool_definitions"],
+                maximum_model_rounds=semantic_input.provider_context["maximum_model_rounds"],
+                unified=profile == UNIFIED_FUNCTION_TOOLS_PROFILE,
+            )
+        if request.operation in OPERATION_CALLBACKS:
+            state.function_tools.admit_operation_callback(request.operation, payload)
+        elif (
+            request.operation == "memory_recall"
+            and state.function_tools.pending_operation is not None
+        ):
+            raise ValueError("unified operation proposal is pending.")
     if request.operation in ("skill_catalog", "skill_read"):
         from branespace.kernel.domain.agents.skills.skill_resources import (
             SKILL_EXECUTION_PROFILES,
@@ -415,6 +434,7 @@ def _admit_operation_request(
             not in (
                 OPTIONAL_CONTEXT_FUNCTION_TOOLS_PROFILE,
                 INSTRUCTION_CONTEXT_FUNCTION_TOOLS_PROFILE,
+                UNIFIED_FUNCTION_TOOLS_PROFILE,
             )
             or semantic_input.provider_context.get("computer_artifact_acquisition_available")
             is not True
@@ -429,8 +449,8 @@ def _admit_operation_request(
         if request.operation in _TOOL_MODEL_OPERATIONS and (
             (request.operation == "tool_model_instruction_inference")
             != (
-                semantic_input.provider_context["execution_profile"]
-                == INSTRUCTION_CONTEXT_FUNCTION_TOOLS_PROFILE
+                profile
+                in (INSTRUCTION_CONTEXT_FUNCTION_TOOLS_PROFILE, UNIFIED_FUNCTION_TOOLS_PROFILE)
             )
         ):
             raise ValueError("function tool model profile is invalid.")
@@ -438,6 +458,7 @@ def _admit_operation_request(
             state.function_tools = FunctionToolProtocolState(
                 semantic_input.provider_context["tool_definitions"],
                 maximum_model_rounds=semantic_input.provider_context["maximum_model_rounds"],
+                unified=profile == UNIFIED_FUNCTION_TOOLS_PROFILE,
             )
         state.function_tools.admit(request.operation, payload)
         if request.operation != "tool_use":
@@ -535,6 +556,13 @@ def _validate_and_record_operation_result(
     if request.operation in _FUNCTION_TOOL_OPERATIONS:
         if state.function_tools is None:
             raise ValueError("function tool protocol custody is missing.")
+        if (
+            semantic_input.provider_context["execution_profile"] == UNIFIED_FUNCTION_TOOLS_PROFILE
+            and request.operation == "tool_model_instruction_inference"
+            and payload.get("response_kind") == "operation_proposal"
+        ):
+            state.function_tools.observe_operation_model(payload)
+            return result
         state.function_tools.observe(request.operation, payload)
         return result
     try:
@@ -569,6 +597,13 @@ def _validate_and_record_operation_result(
             raise ValueError("sequential agent worker operation response is invalid.")
     except TypeError, ValueError:
         return _failed_operation_result(request, reason="response_invalid")
+    if (
+        semantic_input.provider_context["execution_profile"] == UNIFIED_FUNCTION_TOOLS_PROFILE
+        and request.operation in OPERATION_CALLBACKS
+        and state.function_tools is not None
+        and state.function_tools.pending_operation is not None
+    ):
+        state.function_tools.settle_operation_callback()
     return result
 
 

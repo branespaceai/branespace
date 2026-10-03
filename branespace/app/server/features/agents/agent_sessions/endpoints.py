@@ -1,0 +1,85 @@
+"""Compose ordinary conversation admission and its optional routing entry point."""
+
+from branespace.app.services.agents import sessions as agent_sessions
+
+from ..routing_profiles import AppRoutingProfilesEndpoint
+from .composition import AppAgentSessionEndpoint
+from .routing import AppRoutingSessionEndpoint
+from .worker import AgentSessionWorker
+
+
+def compose_session_endpoints(
+    *,
+    app_home,
+    source_roots,
+    mounted_runtime,
+    database_is_current,
+    service,
+    command,
+    sequential_runner,
+    agent_run_endpoints,
+    activity_hub,
+    authority_scope,
+    lifecycle_admission,
+    presenter_registry,
+    shell_origin,
+):
+    function_tool_endpoint = agent_run_endpoints["function_tool_web_endpoint"]
+    remote_tools = agent_run_endpoints["remote_tool_endpoint"]
+    worker = (
+        AgentSessionWorker(
+            service=service,
+            command=command,
+            sequential_runner=sequential_runner,
+            authority_scope=authority_scope,
+            generation_id=mounted_runtime.computer_resources.host_generation_id,
+            activity_hub=activity_hub,
+        )
+        if database_is_current
+        else None
+    )
+    session = AppAgentSessionEndpoint(
+        service=service,
+        worker=worker,
+        sequential_control=sequential_runner,
+        function_tool_control=function_tool_endpoint,
+        activity_hub=activity_hub,
+        provider_failure_code_reader=agent_sessions.AgentSessionProviderFailureCodeReader(
+            app_home=app_home
+        ),
+        lifecycle_admission=lifecycle_admission,
+    )
+    profiles = AppRoutingProfilesEndpoint(
+        home=app_home,
+        plugin_source_roots=source_roots,
+        mounted_runtime=mounted_runtime,
+        presenter_registry=presenter_registry,
+        shell_origin=shell_origin,
+    )
+    routing = (
+        AppRoutingSessionEndpoint(
+            app_home=app_home,
+            plugin_source_roots=source_roots,
+            mounted_runtime=mounted_runtime,
+            session_endpoint=session,
+            function_tool_endpoint=function_tool_endpoint,
+            remote_catalog=None if remote_tools is None else remote_tools.catalog,
+        )
+        if database_is_current
+        else None
+    )
+
+    def close():
+        if routing is not None:
+            routing.close()
+        profiles.close()
+
+    return (
+        worker,
+        {
+            "agent_session_endpoint": session,
+            "routing_profiles_endpoint": profiles,
+            "routing_submission_endpoint": routing,
+        },
+        close,
+    )

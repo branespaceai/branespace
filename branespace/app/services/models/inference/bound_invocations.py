@@ -5,7 +5,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from enum import StrEnum
 from pathlib import Path
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 from branespace.app.services.extensions.runtime import (
     ActivatedPluginManifestDigest,
@@ -302,6 +302,7 @@ def _invoke_presealed_structured_model_inference(
     command_origin: str,
     vault: SecretVault | None,
     pre_provider_revalidation: Callable[[], str | None],
+    invocation_id: str | None = None,
 ) -> _BoundModelInferenceInvocationResult:
     """Invoke an exact structured child and release only a complete validated result."""
 
@@ -316,6 +317,7 @@ def _invoke_presealed_structured_model_inference(
         vault=vault,
         pre_provider_revalidation=pre_provider_revalidation,
         structured_result=(result_schema_canonical_json, max_result_bytes),
+        invocation_id=invocation_id,
     )
 
 
@@ -331,10 +333,12 @@ def _invoke_presealed_child(
     command_origin: str,
     vault: SecretVault | None,
     pre_provider_revalidation: Callable[[], str | None],
+    invocation_id: str | None = None,
 ) -> _BoundModelInferenceInvocationResult:
     """Invoke one exact child without accepting route or model overrides."""
 
     try:
+        invocation_id = _child_invocation_id(invocation_id)
         if not isinstance(app_home, Path):
             raise ValueError
         resolved_home = resolve_home(app_home)
@@ -383,6 +387,7 @@ def _invoke_presealed_child(
             request=request,
             command_origin=command_origin,
             vault=vault,
+            invocation_id=invocation_id,
         )
         event_context = _event_context(
             request_envelope=prepared.request_envelope,
@@ -752,9 +757,10 @@ def _prepared_child_invocation(
     | ModelInferenceStructuredRequest,
     command_origin: str,
     vault: SecretVault | None,
+    invocation_id: str | None = None,
 ) -> PreparedCapabilityProviderInvocation:
     request_envelope = CapabilityInvocationRequestEnvelope(
-        invocation_id=str(uuid4()),
+        invocation_id=_child_invocation_id(invocation_id),
         command_name=CAPABILITY_INVOCATION_COMMAND,
         command_origin=command_origin,
         caller_plugin_id=child.caller_activation.plugin_id,
@@ -790,6 +796,17 @@ def _prepared_child_invocation(
         operation_binding_context=child.binding_context,
         runtime_loading_result=runtime,
     )
+
+
+def _child_invocation_id(value: str | None) -> str:
+    if value is None:
+        return str(uuid4())
+    try:
+        if type(value) is not str or str(UUID(value)) != value:
+            raise ValueError
+    except ValueError:
+        raise ValueError(_BOUND_INFERENCE_UNAVAILABLE_REASON) from None
+    return value
 
 
 def _replace_runtime(

@@ -1,3 +1,6 @@
+import { RoutingTurnController } from "../routing/submission";
+import { RoutingProvenance } from "../routing/provenance";
+import type { OpenRoutingProfileDetails } from "../../../contracts/routing/profileNavigation";
 import type { IndexingNoticeSource } from "../../../contracts/relevance/recovery";
 import { ConversationRecoveryNotice } from "../../../host/indexing/conversationRecovery";
 import { isSendShortcut } from "@brane-uikit";
@@ -53,6 +56,7 @@ export interface AgenticModuleBindings {
   readonly commands: AgenticHostOperations | undefined;
   readonly runControls?: RunRequestControlsSource;
   readonly onOpenFunctionToolProfileDetails?: OpenFunctionToolProfileDetails;
+  readonly onOpenRoutingProfileDetails?: OpenRoutingProfileDetails;
   readonly onOpenRunControls?: () => void;
   readonly subscribeAgentSessionSummary?: (
     sessionId: string,
@@ -144,6 +148,8 @@ class AgenticWorkspaceController implements FrontendViewController {
   readonly #neighborhood: SpatialNeighborhoodController;
   readonly #spatialSurface: SpatialSurfacePublisher;
   #turns: TurnSubmissionController | undefined;
+  #routingTurn: RoutingTurnController | undefined;
+  #routingProvenance: RoutingProvenance | undefined;
   #projection: SessionActivityProjection | undefined;
   #renderedSession: AgentSessionView | undefined;
   #artifactPresentation: ArtifactPresentationController | undefined;
@@ -185,30 +191,31 @@ class AgenticWorkspaceController implements FrontendViewController {
     const onChange = () => this.updateCommandAvailability();
     this.#profiles = new ProfileSelectionController({
       operations: this.#operations, request, isActive,
-      isRunning: () => this.#turns?.running ?? false,
-      isUncertain: () => this.#turns?.uncertain ?? false,
+      isRunning: () => this.#turns?.running === true || this.#routingTurn?.running === true,
+      isUncertain: () => this.#turns?.uncertain === true || this.#routingTurn?.pending === true,
       hasActiveTurn: () => getSession()?.summary.activeTurnId != null,
       attachmentCount: () => this.#artifacts?.submissionAttachmentCount() ?? 0,
-      abortControlsCheck: () => this.#turns?.abortControlsCheck(), onChange,
+      abortControlsCheck: () => { this.#turns?.abortControlsCheck(); this.#routingTurn?.abortControlsCheck(); }, onChange,
       onLoaded: () => { const selected = getSession(); if (selected) this.#neighborhood.refresh(selected); },
       ...(bindings.runControls ? { getRunControls: () => bindings.runControls?.getSnapshot()?.controls } : {}),
       onOpenProfileDetails: bindings.onOpenFunctionToolProfileDetails,
+      onOpenRoutingProfileDetails: bindings.onOpenRoutingProfileDetails,
       onOpenRunControls: bindings.onOpenRunControls,
     });
     this.#artifacts = new ArtifactCompositionController({
       operations: this.#operations, getElements, getSession,
       getSelectedProfile: () => this.#profiles.selectedProfile,
-      isRunning: () => this.#turns?.running ?? false,
+      isRunning: () => this.#turns?.running === true || this.#routingTurn?.running === true,
       isAuthorityChanging: () => this.#profiles.authorityChanging,
-      isUncertain: () => this.#turns?.uncertain ?? false,
+      isUncertain: () => this.#turns?.uncertain === true || this.#routingTurn?.pending === true,
       isDisposed, request,
       onAttachmentCountChanged: (previous) => this.#profiles.invalidateAuthorityForAttachmentProfileTransition(previous),
       onProjectionChanged: (view) => this.renderProjection(view), onChange,
     });
     this.#session = new SessionController({
       operations: this.#operations, sessionId: this.#sessionId, getElements, isDisposed, isActive,
-      isUncertain: () => this.#turns?.uncertain ?? false, request,
-      recoveryPollDelay: () => this.#turns?.reconciliationDelayMs ?? SESSION_ACTIVE_POLL_MS,
+      isUncertain: () => this.#turns?.uncertain === true || this.#routingTurn?.checkingReceipt === true, request,
+      recoveryPollDelay: () => this.#routingTurn?.checkingReceipt ? 1_500 : this.#turns?.reconciliationDelayMs ?? SESSION_ACTIVE_POLL_MS,
       onSelected: (view) => this.applySessionProjection(view),
       onActivity: (activity) => {
         this.#projection?.applySessionActivity(activity);
@@ -217,7 +224,7 @@ class AgenticWorkspaceController implements FrontendViewController {
         if (activity.kind.startsWith("tool_")) this.#spatialSurface.notify();
       },
       activityCursors: () => this.#projection?.activityCursors ?? new Map(),
-      recoverSubmission: () => this.#turns?.recoverSubmission() ?? Promise.resolve(),
+      recoverSubmission: async () => { await Promise.all([this.#turns?.recoverSubmission(), this.#routingTurn?.recover()]); },
       onReadFailed: () => this.#neighborhood.sessionReadFailed(), onChange,
     });
     this.#approval = new ComputerApprovalController({
@@ -240,7 +247,14 @@ class AgenticWorkspaceController implements FrontendViewController {
       candidateGeneration: spatialCandidateGeneration, queryLane: spatialNeighborhoodQueryLane,
       abortSignal: context.abortSignal, isActive, isDisposed,
       isProfileLoading: () => this.#profiles.loading, getSession, request,
-      onChange: () => this.#spatialSurface?.notify(),
+      onChange: () => {
+        this.#recoveryNotice?.relatedReads.update("conversations", this.#neighborhood.problem === "unavailable" ? {
+          message: "Related conversations could not be checked.",
+          refreshing: this.#neighborhood.freshness === "refreshing",
+          retry: () => this.#neighborhood.invalidate(),
+        } : undefined);
+        this.#spatialSurface?.notify();
+      },
     });
     const media = new SpatialMessagePresentationReader({
       sessionId: this.#sessionId, readTurn: this.#operations?.getAgentSessionTurn,
@@ -274,7 +288,7 @@ class AgenticWorkspaceController implements FrontendViewController {
       throw new Error("Agentic workspace was closed before mount.");
     }
     const elements = buildWorkspace(this.context.view.id,
-      (value) => void this.#profiles.selectProfile(value), () => this.#profiles.retryProfiles());
+      (value) => void this.#profiles.chooseProfile(value), () => this.#profiles.retryProfiles());
     this.#elements = elements;
     this.#artifactPresentation = new ArtifactPresentationController({
       elements,
@@ -326,6 +340,20 @@ class AgenticWorkspaceController implements FrontendViewController {
         this.#resizeComposer?.();
       },
     });
+    this.#routingTurn = new RoutingTurnController({
+      operations: this.#operations?.routing, profiles: this.#profiles.routing,
+      runControls: this.bindings.runControls, onOpenRunControls: this.bindings.onOpenRunControls, sessionId: this.#sessionId,
+      session: this.#session, artifacts: this.#artifacts, functionToolRun: this.#functionToolRun,
+      getElements: () => this.#elements, request: (deadline) => this.#requests.request(deadline),
+      onChange: () => this.updateCommandAvailability(), onFollow: () => this.#projection?.follow(),
+      onDraftAccepted: () => {
+        this.context.view.state = { schemaVersion: 1, sessionId: this.#sessionId };
+        this.#resizeComposer?.();
+      },
+    });
+    this.#routingProvenance = new RoutingProvenance({ operations: this.#operations?.routing, viewId: this.context.view.id,
+      sessionId: this.#sessionId, request: (deadline) => this.#requests.request(deadline),
+      openDetails: this.bindings.onOpenRoutingProfileDetails });
     elements.goal.value = this.#initialDraftText;
     container.append(elements.root);
     this.#recoveryNotice = new ConversationRecoveryNotice(this.bindings.indexingNotice);
@@ -426,7 +454,8 @@ class AgenticWorkspaceController implements FrontendViewController {
       "submit",
       (event) => {
         event.preventDefault();
-        void this.#turns?.submit();
+        if (this.#profiles.routing.selected) void this.#routingTurn?.submit();
+        else void this.#turns?.submit();
       },
       { signal: this.#lifecycle.signal },
     );
@@ -437,7 +466,10 @@ class AgenticWorkspaceController implements FrontendViewController {
     );
     elements.cancelTurn.addEventListener(
       "click",
-      () => void this.#turns?.cancelActiveTurn(),
+      () => {
+        if (this.#routingTurn?.pending || this.#routingTurn?.checkingControls) void this.#routingTurn.cancel();
+        else void this.#turns?.cancelActiveTurn();
+      },
       { signal: this.#lifecycle.signal },
     );
     elements.approveOperation.addEventListener(
@@ -502,6 +534,7 @@ class AgenticWorkspaceController implements FrontendViewController {
   }
   deactivate(): void {
     this.#active = false;
+    this.#recoveryNotice?.relatedReads.dismiss();
     this.#elements?.profile.close();
     this.#functionToolRun?.setActive(false);
     this.#functionToolReceipts?.setActive(false);
@@ -523,6 +556,8 @@ class AgenticWorkspaceController implements FrontendViewController {
     this.#functionToolReceipts = undefined;
     this.#functionToolRun = undefined;
     this.#turns?.dispose();
+    this.#routingTurn?.dispose();
+    this.#routingProvenance?.dispose();
     this.#projection?.dispose();
     this.#artifactPresentation?.dispose();
     this.#artifactPresentation = undefined;
@@ -556,6 +591,7 @@ class AgenticWorkspaceController implements FrontendViewController {
     if (elements) {
       this.#renderedSession = view;
       this.#projection?.renderSessionProjection(elements, view);
+      this.#routingProvenance?.decorate(elements.history);
     }
   }
   private applySessionProjection(selected: AgentSessionView): void {
@@ -583,12 +619,16 @@ class AgenticWorkspaceController implements FrontendViewController {
       clearNode(elements.resultFacts);
       this.#turns.renderSubmissionReconciliationNotice();
     }
+    if (this.#routingTurn?.pending) {
+      this.#routingTurn.renderNotice();
+      if (this.#routingTurn.checkingReceipt) this.#session.scheduleSessionPoll(1_500);
+    }
     const pendingApproval = this.#approval.pending || this.#responseConstruction?.pending === true;
     elements.sessionStatus.textContent = pendingApproval ? "Waiting for approval." : sessionStatusText(selected.summary);
     elements.sessionStatus.hidden = true;
     elements.sessionStatus.removeAttribute("title");
     elements.sessionStatus.removeAttribute("aria-busy");
-    elements.status.textContent = this.#turns?.uncertain ? "Waiting for confirmation" : pendingApproval ? "Waiting for approval" : selected.summary.activeTurnState === null ? "Ready" : "Working";
+    elements.status.textContent = this.#routingTurn?.terminalUnknown ? "Routing outcome unconfirmed" : (this.#turns?.uncertain || this.#routingTurn?.pending) ? "Waiting for confirmation" : pendingApproval ? "Waiting for approval" : selected.summary.activeTurnState === null ? "Ready" : "Working";
     this.#neighborhood.refresh(selected);
     this.#spatialSurface.notify();
     this.updateCommandAvailability();
@@ -629,15 +669,18 @@ class AgenticWorkspaceController implements FrontendViewController {
     const authorityAvailable = this.#operations !== undefined;
     const sessionsAvailable =
       durableSessionOperations(this.#operations) !== undefined;
-    const presetSelected = this.#profiles.selectedProfile !== undefined;
-    const modelSelected = this.#profiles.selectedModelId !== undefined;
-    const authorityActive = this.#profiles.currentAuthorityIsActive();
+    const routingProfile = this.#profiles.routing.selected;
+    const routing = routingProfile !== undefined;
+    const presetSelected = routing || this.#profiles.selectedProfile !== undefined;
+    const modelSelected = routing || this.#profiles.selectedModelId !== undefined;
+    const authorityActive = routing ? this.#profiles.routing.canSubmit : this.#profiles.currentAuthorityIsActive();
     const canPrepareTools = this.#profiles.toolProfiles?.canPrepareForRun === true;
     const authorityHasActiveGrant = authorityHasAnyActiveGrant(this.#profiles.authority);
     const functionProfile = this.#profiles.selectedProfile?.preset.family === FUNCTION_TOOL_FAMILY;
     if (functionProfile) elements.runDetails.hidden = !this.#profiles.toolProfiles?.requiresAttention;
-    const sequentialReady = this.#profiles.selectedSequentialPreset() !== undefined || (functionProfile && this.#operations?.functionTools !== undefined);
+    const sequentialReady = routing || this.#profiles.selectedSequentialPreset() !== undefined || (functionProfile && this.#operations?.functionTools !== undefined);
     const locked =
+      this.#routingTurn?.running || this.#routingTurn?.pending ||
       this.#turns?.checkingControls ||
       this.#turns?.running ||
       this.#profiles.loading ||
@@ -672,12 +715,13 @@ class AgenticWorkspaceController implements FrontendViewController {
     for (const remove of elements.attachmentList.querySelectorAll("button")) {
       remove.disabled = locked;
     }
-    const checking = this.#turns?.checkingControls || this.#turns?.checkingTools;
+    const routingCancel = this.#routingTurn?.canCancel;
+    const checking = routingCancel || this.#turns?.checkingControls || this.#turns?.checkingTools;
     const stopping = this.#session.selected?.summary.activeTurnState === "cancellation_requested";
     elements.cancelTurn.hidden = !checking && !sessionActive;
-    elements.cancelTurn.disabled = !authorityAvailable ||
+    elements.cancelTurn.disabled = !authorityAvailable || (this.#routingTurn?.pending === true && !routingCancel) ||
       (!checking && (!sessionActive || this.#turns?.cancelling || stopping));
-    setCancelActionLabel(elements.cancelTurn, this.#turns?.checkingTools ? "Cancel tool check"
+    setCancelActionLabel(elements.cancelTurn, this.#routingTurn?.checkingControls ? "Cancel controls check" : routingCancel ? "Stop routing" : this.#turns?.checkingTools ? "Cancel tool check"
       : this.#turns?.checkingControls ? "Cancel controls check"
         : this.#turns?.cancelling ? "Requesting stop…" : stopping ? "Stopping when safe…" : "Stop");
     elements.run.hidden = !elements.cancelTurn.hidden;
@@ -706,7 +750,7 @@ class AgenticWorkspaceController implements FrontendViewController {
             : this.#profiles.authorityProfileRepairRequired
               ? "Review this run profile in System → Profiles"
               : !(functionProfile ? canPrepareTools : authorityActive)
-                ? functionProfile ? "Review this profile’s tool permissions" : "Authorize this exact profile before sending"
+                ? routing ? "Review routing access and destination Profiles" : functionProfile ? "Review this profile’s tool permissions" : "Authorize this exact profile before sending"
                 : functionProfile && this.#profiles.selectedProfile?.preset.executionProfile === CONTEXTUAL_FUNCTION_TOOLS && this.#artifacts.submissionAttachments().length === 0
                   ? "This older file Profile needs an attachment. Edit and save it in Settings → Profiles to make files optional."
                   : textProfileHasFiles

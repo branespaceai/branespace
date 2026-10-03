@@ -378,11 +378,22 @@ class IndexingAttentionHttpTests(unittest.TestCase):
                             self.assertEqual(
                                 response.json(), {"detail": "relevance.indexing_pending"}
                             )
+                    if status == 200:
+                        self._assert_index_unavailable(response)
             create.assert_not_called()
             invoke.assert_not_called()
         self.binding_resolver.assert_not_called()
         self.provider_call.assert_not_called()
         self.assertEqual(tuple(self.connection.iterdump()), before)
+
+    def _assert_index_unavailable(self, response):
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(response.json()["state"], "unavailable")
+        self.assertEqual(response.json()["results"], [])
+        self.assertEqual(
+            response.json()["routes"]["failed"][0]["failure_code"],
+            "relevance.ranking_unavailable",
+        )
 
     def test_frozen_source_reports_attention_through_both_real_pipelines_without_effects(self):
         frozen = self._freeze()
@@ -418,7 +429,7 @@ class IndexingAttentionHttpTests(unittest.TestCase):
                         host_source_coordinate=coordinate,
                     ),
                 )
-                self._assert_read_only_responses(((FEDERATION_PATH, 503), (SPATIAL_PATH, 503)))
+                self._assert_read_only_responses(((FEDERATION_PATH, 200), (SPATIAL_PATH, 503)))
         other_source = replace(self.source, source_plugin_id="example.other")
         other_resolution = resolve_relevance_route(
             source=other_source,
@@ -439,7 +450,7 @@ class IndexingAttentionHttpTests(unittest.TestCase):
         self.assertEqual(self.store.get(promoted.job_id), promoted)
 
     def test_active_build_remains_pending_and_missing_index_remains_unavailable(self):
-        self._assert_read_only_responses(((FEDERATION_PATH, 503), (SPATIAL_PATH, 503)))
+        self._assert_read_only_responses(((FEDERATION_PATH, 200), (SPATIAL_PATH, 503)))
         self._create()
         self._assert_read_only_responses(((FEDERATION_PATH, 425), (SPATIAL_PATH, 425)))
 
@@ -510,7 +521,7 @@ class IndexingAttentionHttpTests(unittest.TestCase):
                 host_source_coordinate=coordinate,
             ),
         )
-        self._assert_read_only_responses(((FEDERATION_PATH, 503), (SPATIAL_PATH, 503)))
+        self._assert_read_only_responses(((FEDERATION_PATH, 200), (SPATIAL_PATH, 503)))
         self.assertEqual(self.store.get(promoted.job_id), promoted)
 
     def _prepare_incremental_wait(self):
@@ -546,7 +557,9 @@ class IndexingAttentionHttpTests(unittest.TestCase):
         # Only exact grant and mounted-facet facts are fixtures. The real owner
         # thread is held before its next poll, with no successor Job admitted.
         owner._active_authority_scopes = Mock(
-            return_value=(SimpleNamespace(digest=self.coordinate.maintenance_authority_scope_digest),)
+            return_value=(
+                SimpleNamespace(digest=self.coordinate.maintenance_authority_scope_digest),
+            )
         )
         owner._require_authorization = Mock()
         owner._planner._worker_for_route = Mock(return_value=object())
@@ -576,12 +589,17 @@ class IndexingAttentionHttpTests(unittest.TestCase):
         self.service._host_local_maintenance_pending = runtime.incremental_maintenance_pending
         return promoted, runtime, entered, release
 
-    def _assert_incremental_read_only_responses(self, status):
+    def _assert_incremental_read_only_responses(self, status, *, federation_status=None):
         before = tuple(self.connection.iterdump())
         with patch.object(self.service, "_create_operation") as create:
             for path in (FEDERATION_PATH, SPATIAL_PATH):
                 response = self._post(path)
-                self.assertEqual(response.status_code, status, response.text)
+                expected = federation_status if path == FEDERATION_PATH else None
+                self.assertEqual(
+                    response.status_code, status if expected is None else expected, response.text
+                )
+                if expected == 200:
+                    self._assert_index_unavailable(response)
                 if status == 425:
                     self.assertEqual(response.headers["retry-after"], "2")
             create.assert_not_called()
@@ -590,14 +608,14 @@ class IndexingAttentionHttpTests(unittest.TestCase):
     def test_authorized_incremental_catchup_is_pending_before_worker_admission(self):
         promoted, runtime, entered, release = self._prepare_incremental_wait()
         # Constructing an owner does not prove it is actually scheduling work.
-        self._assert_incremental_read_only_responses(503)
+        self._assert_incremental_read_only_responses(503, federation_status=200)
         runtime.worker.start()
         self.assertTrue(entered.wait(2))
         self._assert_incremental_read_only_responses(425)
         self.assertEqual(self.store.get(promoted.job_id), promoted)
         release.set()
         runtime.worker.stop()
-        self._assert_incremental_read_only_responses(503)
+        self._assert_incremental_read_only_responses(503, federation_status=200)
 
     def test_incremental_wait_requires_current_target_grants_and_worker_facet(self):
         _, runtime, entered, _ = self._prepare_incremental_wait()
@@ -607,17 +625,17 @@ class IndexingAttentionHttpTests(unittest.TestCase):
         owner = runtime.service
         scopes = owner._active_authority_scopes.return_value
         owner._active_authority_scopes.return_value = ()
-        self._assert_incremental_read_only_responses(503)
+        self._assert_incremental_read_only_responses(503, federation_status=200)
         owner._active_authority_scopes.return_value = scopes
-        owner._active_authority_scopes.side_effect = (
-            RelevanceHostProjectionMaintenanceUnavailable("scope enumeration unavailable")
+        owner._active_authority_scopes.side_effect = RelevanceHostProjectionMaintenanceUnavailable(
+            "scope enumeration unavailable"
         )
-        self._assert_incremental_read_only_responses(503)
+        self._assert_incremental_read_only_responses(503, federation_status=200)
         owner._active_authority_scopes.side_effect = None
         owner._planner._worker_for_route.side_effect = (
             RelevanceHostProjectionMaintenanceUnavailable("runtime changed")
         )
-        self._assert_incremental_read_only_responses(503)
+        self._assert_incremental_read_only_responses(503, federation_status=200)
         owner._planner._worker_for_route.side_effect = None
         for reason in ("embedding target changed", "model permission revoked"):
             with self.subTest(reason=reason):
@@ -671,7 +689,7 @@ class IndexingAttentionHttpTests(unittest.TestCase):
         with patch.object(self.service, "_create_operation") as create:
             response = self._post(FEDERATION_PATH)
             self.assertEqual(len(admitted), 1)
-            self.assertEqual(response.status_code, 503, response.text)
+            self._assert_index_unavailable(response)
             create.assert_not_called()
 
     def _admit_successor_from_request_thread(self, *, promote=False, metadata=None):
@@ -714,7 +732,7 @@ class IndexingAttentionHttpTests(unittest.TestCase):
             expected_target_revision=successor.checkpoint.target_revision,
             now=NOW,
         )
-        self._assert_incremental_read_only_responses(503)
+        self._assert_incremental_read_only_responses(503, federation_status=200)
 
     def test_incremental_wait_never_conceals_an_unknown_successor(self):
         _, runtime, entered, _ = self._prepare_incremental_wait()
@@ -738,7 +756,7 @@ class IndexingAttentionHttpTests(unittest.TestCase):
         for reason, state, request, status in (
             ("relevance.query_busy", lane.state, None, 425),
             ("relevance.scoped_grant_unavailable", lane.state, None, 503),
-            ("relevance.ranking_unavailable", lane.state, None, 503),
+            ("relevance.ranking_unavailable", lane.state, None, 200),
             (ATTENTION_REASON, lane.state, None, 423),
             (
                 "relevance.indexing_pending",

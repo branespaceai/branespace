@@ -50,6 +50,7 @@ from branespace.kernel.domain.tools.agent.authority.scopes import (
     FUNCTION_TOOLS_PROFILE,
     INSTRUCTION_CONTEXT_FUNCTION_TOOLS_PROFILE,
     OPTIONAL_CONTEXT_FUNCTION_TOOLS_PROFILE,
+    UNIFIED_FUNCTION_TOOLS_PROFILE,
 )
 from branespace.kernel.domain.tools.agent.declarations.bindings import (
     SavedToolBinding,
@@ -164,6 +165,7 @@ _PROFILE_REQUEST_SCHEMAS = {
     INSTRUCTION_CONTEXT_FUNCTION_TOOLS_PROFILE: (
         "agent.run.request.sequential_conversation_contextual.v4"
     ),
+    UNIFIED_FUNCTION_TOOLS_PROFILE: ("agent.run.request.sequential_conversation_contextual.v4"),
 }
 
 

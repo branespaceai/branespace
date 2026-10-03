@@ -11,7 +11,7 @@ export function semanticSourceNotice(
   projection: SpatialViewProjection,
   sourceName?: (pluginId: string) => string | undefined,
   showGenericNotice?: (identity: string) => boolean,
-): { message: string; pending: string; failure: boolean; permissions: boolean; indexing: boolean } {
+): { message: string; failureMessage: string; pending: string; failure: boolean; permissions: boolean; indexing: boolean } {
   const current = projection.domainRecordNeighborhood;
   const isCurrent = current?.schemaId === SPATIAL_RELEVANCE_RECORD_NEIGHBORHOOD_SCHEMA_ID &&
     (projection.domainRecordFreshness === "current" || projection.domainRecordFreshness === "unavailable") &&
@@ -25,7 +25,7 @@ export function semanticSourceNotice(
   const observations = isCurrent || retainedRefresh ? current.sourceDiagnostics ?? [] : [];
   if ((isCurrent || retainedRefresh) && current.federationState === "partial" && observations.length === 0) {
     const visible = showGenericNotice?.("canonical-records") ?? true;
-    return { message: visible ? "Some related records could not be checked." : "", pending: "", failure: visible,
+    return { message: visible ? "Some related records could not be checked." : "", failureMessage: visible ? "Some related records could not be checked." : "", pending: "", failure: visible,
       permissions: false, indexing: false };
   }
   const groups = new Map<NoticeKind, string[]>();
@@ -38,6 +38,7 @@ export function semanticSourceNotice(
     groups.set(kind, sources);
   }
   const messages: string[] = [];
+  const failures: string[] = [];
   let pending = "";
   for (const [kind, sources] of groups) {
     const label = sourceLabels(sources, sourceName);
@@ -47,12 +48,16 @@ export function semanticSourceNotice(
       case "pending": pending = `Related items from ${label} have not been checked yet. Results may be incomplete.`; break;
       case "index_attention": messages.push(`Indexing needs attention for ${label}.`); break;
       case "incomplete": messages.push(`Some related items from ${label} may be missing.`); break;
-      case "unavailable": messages.push(`Related items from ${label} could not be checked.`); break;
+      case "unavailable": {
+        const message = `Related items from ${label} could not be checked.`;
+        messages.push(message); failures.push(message); break;
+      }
       case "not_included": messages.push(`${label} ${plural ? "are" : "is"} not included in related items.`); break;
     }
   }
   return {
     message: messages.join(" "),
+    failureMessage: failures.join(" "),
     pending,
     failure: groups.has("unavailable"),
     permissions: groups.has("permission"),

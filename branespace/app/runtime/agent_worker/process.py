@@ -20,6 +20,7 @@ from uuid import uuid4
 from branespace.app.runtime.agent_worker.context import (
     _build_agent_run_sequential_worker_context,
 )
+from branespace.app.runtime.agent_worker.diagnostics import capture_worker_failure
 from branespace.app.runtime.agent_worker.protocol import (
     _CLOSE_KIND,
     _HANDSHAKE_MAX_WAIT_NS,
@@ -68,6 +69,7 @@ from branespace.kernel.domain.capabilities.contract_encoding import canonical_js
 from branespace.kernel.domain.substrate.json_values import to_json_compatible
 from branespace.kernel.domain.tools.agent.authority.scopes import (
     INSTRUCTION_CONTEXT_FUNCTION_TOOLS_PROFILE,
+    UNIFIED_FUNCTION_TOOLS_PROFILE,
 )
 
 __all__: tuple[str, ...] = ()
@@ -105,6 +107,7 @@ _FUNCTION_WORKER_API_LEAVES = frozenset(
     }
 )
 _INSTRUCTION_WORKER_API_LEAF = "branespace.plugin_api.runtime.agent_model_input_v2"
+_UNIFIED_WORKER_API_LEAF = "branespace.plugin_api.runtime.agent_tool_execution_context_v1.unified"
 
 
 def _worker_main(
@@ -150,8 +153,13 @@ def _worker_main(
         if launch.recipe.execution_profile in AGENT_RUN_FUNCTION_TOOL_EXECUTION_PROFILES:
             for leaf in sorted(_FUNCTION_WORKER_API_LEAVES):
                 _IMPORT_MODULE(leaf)
-        if launch.recipe.execution_profile == INSTRUCTION_CONTEXT_FUNCTION_TOOLS_PROFILE:
+        if launch.recipe.execution_profile in (
+            INSTRUCTION_CONTEXT_FUNCTION_TOOLS_PROFILE,
+            UNIFIED_FUNCTION_TOOLS_PROFILE,
+        ):
             _IMPORT_MODULE(_INSTRUCTION_WORKER_API_LEAF)
+        if launch.recipe.execution_profile == UNIFIED_FUNCTION_TOOLS_PROFILE:
+            _IMPORT_MODULE(_UNIFIED_WORKER_API_LEAF)
         manifest_path = str(snapshot.root_path / "plugin.json")
         with runtime_import_scope(
             launch.recipe.staged_module_name,
@@ -193,6 +201,7 @@ def _worker_main(
                 identity=identity,
                 handler=handler,
                 allowed_modules=allowed_modules,
+                provenance=lambda: _ARTIFACT_PROVENANCE(finder),
             )
         return 0
     except BaseException:
@@ -213,6 +222,7 @@ def _run_ready_session(
     identity: _AgentRunSequentialWorkerIdentity,
     handler: FunctionType,
     allowed_modules: tuple[str, ...],
+    provenance=None,
 ) -> None:
     semantic_input = _receive_semantic_start_or_close(control, identity)
     if semantic_input is None:
@@ -225,6 +235,7 @@ def _run_ready_session(
         semantic_input=semantic_input,
         handler=handler,
         allowed_modules=allowed_modules,
+        provenance=provenance,
     )
     _receive_close(control, identity, deadline_monotonic_ns=None)
     deadline = _MONOTONIC_NS() + _HANDSHAKE_MAX_WAIT_NS
@@ -267,6 +278,7 @@ def _invoke_semantic_handler(
     semantic_input: AgentRunSequentialWorkerSemanticInput,
     handler: FunctionType,
     allowed_modules: tuple[str, ...],
+    provenance=None,
 ) -> None:
     affinity = semantic_input.affinity
     operation_ordinal = 0
@@ -303,7 +315,17 @@ def _invoke_semantic_handler(
 
     context: Any = None
 
-    def fail(reason: str) -> None:
+    def fail(reason: str, error=None) -> None:
+        diagnostics = None
+        with suppress(BaseException):
+            if error is not None:
+                diagnostics = capture_worker_failure(
+                    error,
+                    artifact_paths=identity.runtime_artifact_paths,
+                    code_artifact_paths=()
+                    if provenance is None
+                    else provenance().code_artifact_paths,
+                )
         if context is not None:
             with suppress(BaseException):
                 context._revoke()
@@ -312,6 +334,7 @@ def _invoke_semantic_handler(
             identity,
             affinity,
             reason=reason,
+            diagnostics=diagnostics,
             deadline_monotonic_ns=None,
         )
 
@@ -344,16 +367,16 @@ def _invoke_semantic_handler(
             exchange=exchange,
             **tool_arguments,
         )
-    except BaseException:
-        fail("worker_protocol_invalid")
+    except BaseException as error:
+        fail("worker_protocol_invalid", error)
         return
     try:
         with _restricted_plugin_imports(
             allowed_modules, execution_profile=identity.execution_profile
         ):
             raw_result = handler(request, context)
-    except BaseException:
-        fail("worker_protocol_invalid" if protocol_invalid else "worker_failed")
+    except BaseException as error:
+        fail("worker_protocol_invalid" if protocol_invalid else "worker_failed", error)
         return
     if protocol_invalid:
         fail("worker_protocol_invalid")
@@ -362,13 +385,13 @@ def _invoke_semantic_handler(
         snapshot = context._freeze_after_handler_return()
         if not snapshot.frozen or snapshot.in_flight or snapshot.live_handle_count:
             raise ValueError("sequential agent worker context did not freeze.")
-    except BaseException:
-        fail("worker_protocol_invalid")
+    except BaseException as error:
+        fail("worker_protocol_invalid", error)
         return
     try:
         provider_result = _validated_provider_result(raw_result)
-    except BaseException:
-        fail("agent_result_invalid")
+    except BaseException as error:
+        fail("agent_result_invalid", error)
         return
     _send_final_result(
         control,
@@ -490,11 +513,19 @@ def _restricted_plugin_imports(
             resolved = _RESOLVE_NAME("." * level + name, package)
         root = resolved.partition(".")[0]
         public_leaf = (
-            execution_profile in AGENT_RUN_FUNCTION_TOOL_EXECUTION_PROFILES
-            and resolved in _FUNCTION_WORKER_API_LEAVES
-        ) or (
-            execution_profile == INSTRUCTION_CONTEXT_FUNCTION_TOOLS_PROFILE
-            and resolved == _INSTRUCTION_WORKER_API_LEAF
+            (
+                execution_profile in AGENT_RUN_FUNCTION_TOOL_EXECUTION_PROFILES
+                and resolved in _FUNCTION_WORKER_API_LEAVES
+            )
+            or (
+                execution_profile
+                in (INSTRUCTION_CONTEXT_FUNCTION_TOOLS_PROFILE, UNIFIED_FUNCTION_TOOLS_PROFILE)
+                and resolved == _INSTRUCTION_WORKER_API_LEAF
+            )
+            or (
+                execution_profile == UNIFIED_FUNCTION_TOOLS_PROFILE
+                and resolved == _UNIFIED_WORKER_API_LEAF
+            )
         )
         if (
             not public_leaf

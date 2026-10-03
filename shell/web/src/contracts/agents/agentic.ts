@@ -587,6 +587,7 @@ export type SpatialSemanticNeighborhoodQueryOptions =
     };
 
 export interface AgenticViewOperations {
+  readonly routing?: import("../routing/routingRuns").RoutingConversationOperations;
   readonly skills?: Pick<import("./skills").SkillOperations, "list">;
   readonly functionTools?: FunctionToolConversationOperations;
   readonly responseConstruction?: import("./responseConstruction").ResponseConstructionOperations;

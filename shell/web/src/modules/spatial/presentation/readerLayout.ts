@@ -99,6 +99,7 @@ export class SpatialReaderLayout {
   }
 
   hideReaderSemanticFallback(): void {
+    this.chrome.placeRelatedStatus();
     this.cards.setReaderClusterExpanded();
     this.chrome.readerSemanticLayer.hidden = this.chrome.readerContextualLayer.hidden;
     this.chrome.readerSemanticFooter.hidden = true;
@@ -241,6 +242,7 @@ export class SpatialReaderLayout {
     }
     this.chrome.readerSemanticLayer.style.gridTemplateColumns = "";
     this.chrome.readerSemanticFooter.hidden = true;
+    this.chrome.placeRelatedStatus();
     for (const card of [
       ...this.cards.messages.values(),
       ...this.cards.records.values(),
@@ -508,6 +510,7 @@ export class SpatialReaderLayout {
       focused.focus({ preventScroll: true });
     this.chrome.readerSemanticFooter.style.gridColumn = "1 / -1";
     this.chrome.readerSemanticFooter.hidden = false;
+    this.chrome.placeRelatedStatus(true);
     const hasContinuation = this.callbacks.hasMessageContinuation() ||
       this.callbacks.hasDomainRecordContinuation();
     const countText = (candidates.length === loadedCount

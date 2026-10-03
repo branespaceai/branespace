@@ -1,0 +1,376 @@
+import { describe, expect, test, vi } from "vitest";
+import { ApiClientError } from "../../../bridge/transport/apiClient";
+import type { RoutingConversationOperations, RoutingSubmission } from "../../../contracts/routing/routingRuns";
+import type { RoutingProfile, RoutingProfileReview } from "../../../contracts/routing/routingProfiles";
+import { createWorkspaceFixture } from "../interactionFixtures/workspace.test.fixture";
+import { queryButton, selectComposerProfile, waitFor, deferred, mockObjectUrls } from "../interactionFixtures/browser.test.fixture";
+import { completedArtifactImport, completedSessionTurn, completedSubmission, emptySession, functionToolSessionTurn, sessionWithTurn, SESSION_ID } from "../interactionFixtures/sessions.test.fixture";
+import { functionToolOperations } from "../../../../test-support/functionToolConversation";
+import { routingSelectionValue } from "./profiles";
+import { COMPOSER_PROFILE_STORAGE_KEY } from "../profiles/preference";
+import { runControlsFixture } from "../interactionFixtures/profiles.test.fixture";
+
+const profile: RoutingProfile = {
+  family: "profile.routing.preset.v1", profileId: "router-one", revision: "router-revision", status: "active",
+  displayName: "Choose for me", routerProviderId: "router", routerPluginId: "router-plugin",
+  routerManifestDigest: "manifest", routerRuntimeArtifactRevision: "artifact", routerSettingsRevision: null,
+  candidates: [{ alias: "general", family: "agent.run.composition_preset.model_only.v1", presetId: "basic", presetRevision: "revision", description: "General tasks" }],
+  fallbackAlias: null, createdAt: "2026-10-01T00:00:00Z", updatedAt: "2026-10-01T00:00:00Z", deletedAt: null,
+};
+const review: RoutingProfileReview = { profile, reviewId: "review", expiresInSeconds: 60,
+  requirements: [{ role: "routing_disclosure", callerPluginId: "conversations", capabilityName: "profile.route", riskClass: "high",
+    authorityScopeSchemaId: "scope", authorityScopeDigest: "digest", grantStatus: "active", grantRevision: 1, destination: "router", dataEgressClass: "local" }],
+  destinations: [{ ...profile.candidates[0]!, displayName: "General", state: "current", reason: null, permissionReviewPath: "profiles" }],
+};
+function receipt(state: RoutingSubmission["state"]): RoutingSubmission {
+  return { attemptId: "attempt", sessionId: SESSION_ID, routerProfileId: profile.profileId, routerProfileRevision: profile.revision,
+    revision: 1, state, reasonCode: null, selectedTarget: state === "submitted" ? profile.candidates[0]! : null,
+    routerInvocationId: "router-invocation", classifierInvocationId: null,
+    submission: state === "submitted" ? { turn: completedSessionTurn(["Please help"], completedSubmission()), duplicate: false } : null };
+}
+function routing() {
+  return {
+    profiles: {
+      listProfiles: vi.fn(async () => ({ profiles: [profile], limit: 100, returnedCount: 1, nextAfterProfileId: null })),
+      inspectProfile: vi.fn(), createProfile: vi.fn(), replaceProfile: vi.fn(), deleteProfile: vi.fn(), listChoices: vi.fn(),
+      review: vi.fn(async () => review), authorize: vi.fn(),
+    },
+    submit: vi.fn<RoutingConversationOperations["submit"]>(async () => receipt("submitted")),
+    recover: vi.fn<RoutingConversationOperations["recover"]>(async () => null),
+    cancel: vi.fn<RoutingConversationOperations["cancel"]>(async () => receipt("cancelled")),
+    inspectTurn: vi.fn<RoutingConversationOperations["inspectTurn"]>(async () => receipt("submitted")), acknowledgeUnknown: vi.fn(), clear: vi.fn(),
+  } satisfies RoutingConversationOperations;
+}
+function writeGoal(host: HTMLElement) {
+  const goal = host.querySelector<HTMLTextAreaElement>("textarea")!;
+  goal.value = "Please help"; goal.dispatchEvent(new Event("input", { bubbles: true })); return goal;
+}
+async function selectRouter(host: HTMLElement) {
+  selectComposerProfile(host, routingSelectionValue(profile.profileId));
+  await waitFor(() => host.querySelector<HTMLElement>(".agentic-profile-loading")?.hidden === true);
+}
+
+describe("routing in the existing Composer", () => {
+  const { renderAgentic, disposeRenderedAgenticViews, disposers } = createWorkspaceFixture();
+
+  test("restores the chosen router in new conversations and remounted Shells with a fresh permission review", async () => {
+    const first = await renderAgentic({ routing: routing() });
+    await selectRouter(first.host);
+    const value = routingSelectionValue(profile.profileId);
+    expect(localStorage.getItem(COMPOSER_PROFILE_STORAGE_KEY)).toBe(value);
+
+    const nextRouting = routing();
+    const next = await renderAgentic({ routing: nextRouting });
+    expect(next.host.querySelector<HTMLButtonElement>(".agentic-profile-trigger")?.value).toBe(value);
+    expect(nextRouting.profiles.review).toHaveBeenCalledOnce();
+    expect(nextRouting.profiles.authorize).not.toHaveBeenCalled();
+    expect(nextRouting.submit).not.toHaveBeenCalled();
+    await disposeRenderedAgenticViews();
+
+    const restartedRouting = routing();
+    restartedRouting.profiles.review.mockResolvedValue({ ...review,
+      requirements: review.requirements.map(item => ({ ...item, grantStatus: "missing" })),
+    });
+    const restarted = await renderAgentic({ routing: restartedRouting });
+    expect(restarted.host.querySelector<HTMLButtonElement>(".agentic-profile-trigger")?.value).toBe(value);
+    writeGoal(restarted.host);
+    expect(queryButton(restarted.host, "Send")?.disabled).toBe(true);
+    expect(restarted.host.textContent).toContain("Review routing access");
+    expect(restartedRouting.profiles.authorize).not.toHaveBeenCalled();
+    expect(restartedRouting.submit).not.toHaveBeenCalled();
+    expect(restarted.operations.submitAgentSessionTurn).not.toHaveBeenCalled();
+  });
+
+  test("a failed router catalog read preserves its remembered selection for retry without selecting a destination", async () => {
+    const value = routingSelectionValue(profile.profileId);
+    localStorage.setItem(COMPOSER_PROFILE_STORAGE_KEY, value);
+    const operations = routing();
+    operations.profiles.listProfiles.mockRejectedValueOnce(new Error("offline"));
+    const { host } = await renderAgentic({ routing: operations });
+    expect(host.querySelector<HTMLButtonElement>(".agentic-profile-trigger")?.value).toBe("");
+    expect(localStorage.getItem(COMPOSER_PROFILE_STORAGE_KEY)).toBe(value);
+    queryButton(host.querySelector(".agentic-profile-load-notice")!, "Retry")!.click();
+    await waitFor(() => host.querySelector<HTMLButtonElement>(".agentic-profile-trigger")?.value === value);
+    expect(operations.submit).not.toHaveBeenCalled();
+    expect(operations.profiles.authorize).not.toHaveBeenCalled();
+  });
+
+  test("uses the same picker, preserves router selection and displays actual Basic destination", async () => {
+    const operations = routing();
+    const { host, operations: all } = await renderAgentic({ routing: operations, onOpenRoutingProfileDetails: vi.fn() });
+    await selectRouter(host); const goal = writeGoal(host);
+    expect(queryButton(host, "Send")?.disabled).toBe(false);
+    expect(host.querySelector<HTMLElement>(".agentic-provider-message")?.hidden).toBe(true);
+    expect(host.querySelector(".agentic-provider-message")?.textContent).toBe("");
+    queryButton(host, "Send")!.click();
+    await waitFor(() => operations.submit.mock.calls.length === 1 && goal.value === "");
+    expect(operations.submit).toHaveBeenCalledWith(expect.objectContaining({ routerProfileId: "router-one", expectedRevision: "router-revision", goalTextBlocks: ["Please help"], computerAllowance: 16 }));
+    expect(all.submitAgentSessionTurn).not.toHaveBeenCalled();
+    expect(host.querySelector(".agentic-profile-trigger")?.textContent).toContain("Choose for me");
+    expect(host.querySelector(".agentic-session-message__model")?.textContent).toContain(receipt("submitted").submission!.turn.selection.modelId);
+    expect(operations.inspectTurn).not.toHaveBeenCalled();
+    queryButton(host, "Routing details")!.click();
+    await waitFor(() => document.body.textContent?.includes("Routed to “general”"));
+    expect(operations.inspectTurn).toHaveBeenCalledOnce();
+    expect(localStorage.getItem(COMPOSER_PROFILE_STORAGE_KEY)).toBe(routingSelectionValue(profile.profileId));
+  });
+
+  test("an in-flight routing request shows progress rather than an unconfirmed-outcome warning", async () => {
+    const operations = routing(); const pending = deferred<RoutingSubmission>();
+    operations.submit.mockReturnValue(pending.promise);
+    const { host } = await renderAgentic({ routing: operations });
+    await selectRouter(host); const goal = writeGoal(host); queryButton(host, "Send")!.click();
+    await waitFor(() => operations.submit.mock.calls.length === 1);
+    expect(host.textContent).toContain("Choosing a destination Profile…");
+    expect(host.textContent).not.toContain("Routing outcome is not confirmed");
+    expect(host.querySelector(".agentic-result-card .agentic-notice--warning")).toBeNull();
+    expect(goal.disabled).toBe(true); expect(goal.value).toBe("Please help");
+    host.querySelector("form")!.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+    expect(operations.submit).toHaveBeenCalledOnce();
+    pending.resolve(receipt("classifying"));
+    await waitFor(() => queryButton(host, "Stop routing")?.hidden === false);
+    expect(host.textContent).toContain("Choosing a destination Profile…");
+    expect(host.textContent).not.toContain("Routing outcome is not confirmed");
+    expect(goal.disabled).toBe(true); expect(goal.value).toBe("Please help");
+  });
+
+  test("a failed routed follow-up preserves the draft without exposing the prior turn’s technical IDs", async () => {
+    const operations = routing();
+    const pending = deferred<RoutingSubmission>();
+    operations.submit.mockResolvedValueOnce(receipt("submitted")).mockReturnValueOnce(pending.promise);
+    const { host, operations: all } = await renderAgentic({ routing: operations });
+    await selectRouter(host); const goal = writeGoal(host);
+    queryButton(host, "Send")!.click();
+    await waitFor(() => goal.value === "" && queryButton(host, "Send")?.disabled === true);
+    expect(host.querySelector<HTMLElement>(".agentic-result-card")?.hidden).toBe(true);
+    expect(host.querySelector(".agentic-facts")?.textContent).toContain("job-1");
+
+    goal.value = "Find tomorrow’s weather, then generate an image of it.";
+    goal.dispatchEvent(new Event("input", { bubbles: true }));
+    queryButton(host, "Send")!.click();
+    await waitFor(() => operations.submit.mock.calls.length === 2);
+    expect(host.querySelector(".agentic-facts")?.childElementCount).toBe(0);
+    pending.resolve({ ...receipt("failed"), reasonCode: "routing_classifier_max_output_tokens" });
+    await waitFor(() => !goal.disabled);
+
+    const notice = host.querySelector<HTMLElement>(".agentic-result-card")!;
+    expect(notice.hidden).toBe(false);
+    expect(notice.querySelector(".agentic-facts")?.childElementCount).toBe(0);
+    expect(notice.textContent).toContain("The routing model reached its output limit before choosing a destination. Your draft is preserved.");
+    expect(host.querySelector(".agentic-history-card")?.textContent).toContain("real model output");
+    expect(goal.value).toBe("Find tomorrow’s weather, then generate an image of it.");
+    expect(host.querySelector(".agentic-profile-trigger")?.textContent).toContain("Choose for me");
+    expect(operations.submit).toHaveBeenCalledTimes(2);
+    expect(operations.recover).not.toHaveBeenCalled();
+    expect(all.submitAgentSessionTurn).not.toHaveBeenCalled();
+  });
+
+  test("uses adopted function-tool controls without submitting a destination a second time", async () => {
+    const operations = routing(); const tools = functionToolOperations();
+    const turn = functionToolSessionTurn("queued");
+    operations.submit.mockResolvedValue({ ...receipt("submitted"), selectedTarget: { alias: "tools", family: "agent.run.composition_preset.sequential_function_tools_trusted_host.v1", presetId: turn.selection.presetId, presetRevision: turn.selection.presetRevision }, submission: { turn, duplicate: false } });
+    const { host } = await renderAgentic({ routing: operations, functionTools: tools });
+    await selectRouter(host); writeGoal(host); queryButton(host, "Send")!.click();
+    await waitFor(() => tools.observeInitial.mock.calls.length > 0);
+    expect(tools.submit).not.toHaveBeenCalled(); expect(operations.submit).toHaveBeenCalledOnce();
+    expect(host.querySelector(".agentic-profile-trigger")?.textContent).toContain("Choose for me");
+  });
+
+  test("keeps the ordinary nonempty conversation message requirement with attached files", async () => {
+    const operations = routing(); const file = new File(["image fixture"], "drawing.png", { type: "image/png" });
+    const objectUrls = mockObjectUrls(); disposers.push(objectUrls.disposable);
+    const imported = completedArtifactImport(file);
+    const { host } = await renderAgentic({ routing: operations, importLocalArtifact: async () => imported });
+    await selectRouter(host);
+    const input = host.querySelector<HTMLInputElement>('input[type="file"]')!;
+    Object.defineProperty(input, "files", { configurable: true, value: [file] });
+    input.dispatchEvent(new Event("change", { bubbles: true }));
+    await waitFor(() => host.textContent?.includes("1 file was stored locally"));
+    expect(queryButton(host, "Send")?.disabled).toBe(true);
+    host.querySelector("form")!.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+    await Promise.resolve();
+    expect(operations.submit).not.toHaveBeenCalled();
+    writeGoal(host); queryButton(host, "Send")!.click();
+    await waitFor(() => operations.submit.mock.calls.length === 1);
+    expect(operations.submit).toHaveBeenCalledWith(expect.objectContaining({ goalTextBlocks: ["Please help"],
+      attachments: [imported.artifact], attachmentEgressConfirmed: true }));
+  });
+
+  test("lost acknowledgement locks the original draft, ignores another turn and recovers without resending", async () => {
+    const operations = routing();
+    operations.submit.mockRejectedValue(new ApiClientError("lost", "network"));
+    let visible = emptySession();
+    vi.useFakeTimers();
+    const mounted = renderAgentic({ routing: operations, getAgentSession: async () => visible,
+      streamAgentSession: async ({ onSnapshot }) => onSnapshot(visible) });
+    await vi.advanceTimersByTimeAsync(250); const { host } = await mounted;
+    selectComposerProfile(host, routingSelectionValue(profile.profileId)); await vi.advanceTimersByTimeAsync(0);
+    const goal = writeGoal(host); queryButton(host, "Send")!.click(); await vi.advanceTimersByTimeAsync(0);
+    expect(goal.disabled).toBe(true); expect(goal.value).toBe("Please help");
+    expect(host.textContent).toContain("Routing outcome is not confirmed. Checking the original request");
+    visible = sessionWithTurn(visible, { ...receipt("submitted").submission!.turn, turnId: "another-turn" });
+    await vi.advanceTimersByTimeAsync(3_000);
+    expect(goal.value).toBe("Please help"); expect(goal.disabled).toBe(true);
+    expect(host.textContent).toContain("Routing outcome is not confirmed. Checking the original request");
+    expect(operations.submit).toHaveBeenCalledOnce();
+    operations.recover.mockResolvedValue(receipt("classifying"));
+    await vi.advanceTimersByTimeAsync(3_000);
+    expect(host.textContent).toContain("Choosing a destination Profile…");
+    expect(host.textContent).not.toContain("Routing outcome is not confirmed");
+    expect(goal.value).toBe("Please help"); expect(goal.disabled).toBe(true);
+    operations.recover.mockResolvedValue(receipt("submitted"));
+    await vi.advanceTimersByTimeAsync(3_000);
+    expect(goal.value).toBe(""); expect(operations.submit).toHaveBeenCalledOnce();
+    expect(host.querySelector(".agentic-profile-trigger")?.textContent).toContain("Choose for me");
+  });
+
+  test("cancels a classified attempt once and keeps its draft", async () => {
+    const operations = routing(); operations.submit.mockResolvedValue(receipt("classifying"));
+    const { host } = await renderAgentic({ routing: operations });
+    await selectRouter(host); const goal = writeGoal(host); queryButton(host, "Send")!.click();
+    await waitFor(() => queryButton(host, "Stop routing")?.hidden === false);
+    queryButton(host, "Stop routing")!.click();
+    await waitFor(() => operations.cancel.mock.calls.length === 1 && !goal.disabled);
+    expect(operations.cancel).toHaveBeenCalledWith(expect.objectContaining({ attemptId: "attempt", sessionId: SESSION_ID }));
+    expect(goal.value).toBe("Please help"); expect(operations.submit).toHaveBeenCalledOnce();
+  });
+
+  test("requires routing access review and never authorizes from the picker", async () => {
+    const operations = routing(); operations.profiles.review.mockResolvedValue({ ...review, requirements: review.requirements.map(item => ({ ...item, grantStatus: "missing" })) });
+    const open = vi.fn(async () => "closed" as const);
+    const { host } = await renderAgentic({ routing: operations, onOpenRoutingProfileDetails: open });
+    await selectRouter(host); writeGoal(host);
+    expect(queryButton(host, "Send")?.disabled).toBe(true);
+    expect(host.querySelector<HTMLElement>(".agentic-provider-message")?.hidden).toBe(false);
+    expect(host.textContent).toContain("Review routing access and destination Profiles before sending.");
+    operations.profiles.review.mockResolvedValue(review);
+    queryButton(host, "Review routing Profile")!.click();
+    await waitFor(() => open.mock.calls.length === 1 && queryButton(host, "Send")?.disabled === false);
+    expect(host.querySelector<HTMLElement>(".agentic-provider-message")?.hidden).toBe(true);
+    expect(host.querySelector(".agentic-provider-message")?.textContent).toBe("");
+    expect(operations.profiles.authorize).not.toHaveBeenCalled(); expect(operations.submit).not.toHaveBeenCalled();
+  });
+
+  test("a failed catalog refresh retains the router as unavailable instead of choosing an executable", async () => {
+    const operations = routing(); let invalidate!: () => void;
+    const { host } = await renderAgentic({ routing: operations,
+      subscribeCoreConfigurationInvalidation(listener) { invalidate = listener; return { dispose() {} }; } });
+    await selectRouter(host); writeGoal(host);
+    operations.profiles.listProfiles.mockRejectedValue(new Error("catalog unavailable"));
+    invalidate();
+    await waitFor(() => host.querySelector<HTMLElement>(".agentic-profile-loading")?.hidden === true);
+    expect(host.querySelector(".agentic-profile-trigger")?.textContent).toContain("Choose for me");
+    expect(queryButton(host, "Send")?.disabled).toBe(true);
+    expect(operations.submit).not.toHaveBeenCalled();
+  });
+
+  test("cancelling the controls read prevents routing even when its late result arrives", async () => {
+    const operations = routing();
+    const controls = runControlsFixture({ computerAllowance: 4, delegationLifetimeSeconds: 600, responseOperators: null });
+    const read = deferred<NonNullable<ReturnType<typeof controls.source.getSnapshot>>>();
+    controls.refresh.mockReturnValue(read.promise);
+    const { host } = await renderAgentic({ routing: operations, runControls: controls.source });
+    await selectRouter(host); const goal = writeGoal(host); queryButton(host, "Send")!.click();
+    await waitFor(() => queryButton(host, "Cancel controls check")?.hidden === false);
+    queryButton(host, "Cancel controls check")!.click();
+    read.resolve(controls.source.getSnapshot()!);
+    await waitFor(() => !goal.disabled);
+    expect(goal.value).toBe("Please help"); expect(operations.submit).not.toHaveBeenCalled();
+  });
+
+  test("missing run controls offer recovery and never submit using guessed limits", async () => {
+    const operations = routing(); const open = vi.fn();
+    const { host } = await renderAgentic({ routing: operations, runControls: undefined, onOpenRunControls: open });
+    await selectRouter(host); writeGoal(host); queryButton(host, "Send")!.click();
+    expect(host.textContent).toContain("Run controls are unavailable");
+    queryButton(host, "Open Run controls")!.click();
+    expect(open).toHaveBeenCalledOnce(); expect(operations.submit).not.toHaveBeenCalled();
+  });
+
+  test("unknown cancellation is not repeated and remains fenced during receipt recovery", async () => {
+    const operations = routing(); operations.submit.mockResolvedValue(receipt("classifying"));
+    operations.cancel.mockRejectedValue(new ApiClientError("lost cancel", "network"));
+    const { host } = await renderAgentic({ routing: operations });
+    await selectRouter(host); const goal = writeGoal(host); queryButton(host, "Send")!.click();
+    await waitFor(() => queryButton(host, "Stop routing")?.hidden === false);
+    queryButton(host, "Stop routing")!.click();
+    await waitFor(() => operations.cancel.mock.calls.length === 1);
+    expect(goal.disabled).toBe(true); expect(goal.value).toBe("Please help");
+    host.querySelector("form")!.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+    await Promise.resolve();
+    expect(operations.submit).toHaveBeenCalledOnce(); expect(operations.cancel).toHaveBeenCalledOnce();
+  });
+
+  test.each([null, "routing_execution_unavailable", "routing_catalog_outcome_unknown"])("terminal uncertainty %s stops polling and requires explicit acknowledgement", async reasonCode => {
+    const operations = routing(); operations.submit.mockResolvedValue({ ...receipt("outcome_unknown"), reasonCode });
+    const catalogOnly = reasonCode === "routing_catalog_outcome_unknown";
+    const expectedMessage = catalogOnly ? "The tool refresh could not be confirmed. Your message has not been sent to the selected profile." : "A turn may have started";
+    let visible = emptySession();
+    vi.useFakeTimers(); const mounted = renderAgentic({ routing: operations, getAgentSession: async () => visible,
+      streamAgentSession: async ({ onSnapshot }) => onSnapshot(visible) });
+    await vi.advanceTimersByTimeAsync(250); const { host } = await mounted;
+    selectComposerProfile(host, routingSelectionValue(profile.profileId)); await vi.advanceTimersByTimeAsync(0);
+    const goal = writeGoal(host); queryButton(host, "Send")!.click(); await vi.advanceTimersByTimeAsync(0);
+    expect(goal.disabled).toBe(true); expect(goal.value).toBe("Please help");
+    expect(host.textContent).toContain(expectedMessage);
+    if (catalogOnly) {
+      expect(host.textContent).not.toContain("A turn may have started");
+      expect(host.textContent).toContain("Review the connection’s Tools setup");
+    } else expect(host.textContent).not.toContain("Your message has not been sent");
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(operations.recover).not.toHaveBeenCalled(); expect(operations.submit).toHaveBeenCalledOnce();
+    visible = sessionWithTurn(visible, { ...receipt("submitted").submission!.turn, turnId: "unrelated-refreshed-turn" });
+    queryButton(host, "Refresh")!.click(); await vi.advanceTimersByTimeAsync(0);
+    expect(host.textContent).toContain(expectedMessage);
+    expect(host.querySelector<HTMLElement>(".agentic-result-card")?.hidden).toBe(false);
+    expect(queryButton(host, "Keep draft and stop checking")).toBeDefined();
+    queryButton(host, "Keep draft and stop checking")!.click(); await vi.advanceTimersByTimeAsync(0);
+    expect(operations.acknowledgeUnknown).toHaveBeenCalledExactlyOnceWith({ sessionId: SESSION_ID, attemptId: "attempt" });
+    expect(goal.disabled).toBe(false); expect(goal.value).toBe("Please help");
+    expect(operations.submit).toHaveBeenCalledOnce();
+    operations.submit.mockResolvedValue(receipt("submitted"));
+    queryButton(host, "Send")!.click(); await vi.advanceTimersByTimeAsync(0);
+    expect(operations.submit).toHaveBeenCalledTimes(2); expect(goal.value).toBe("");
+  });
+
+  test.each([
+    ["failed", "routing_catalog_authorization_required", "The selected profile needs permission to refresh its tools."],
+    ["failed", "routing_catalog_tools_changed", "The selected profile’s tools changed."],
+    ["failed", "routing_catalog_unavailable", "The selected profile’s tools could not be prepared."],
+    ["failed", "routing_catalog_preparation_expired", "The tool check did not finish within its time limit."],
+    ["cancelled", "routing_catalog_cancelled", "Tool preparation stopped."],
+  ] as const)("shows known catalog preparation %s/%s with review instead of automatic retry", async (state, reasonCode, message) => {
+    const operations = routing(), open = vi.fn(async () => "closed" as const);
+    operations.submit.mockResolvedValue({ ...receipt(state), reasonCode });
+    const { host, operations: all } = await renderAgentic({ routing: operations, onOpenRoutingProfileDetails: open });
+    await selectRouter(host); const goal = writeGoal(host); queryButton(host, "Send")!.click();
+    await waitFor(() => host.textContent?.includes(message));
+    expect(host.textContent).toContain("Your message has not been sent to the selected profile.");
+    expect(host.textContent).not.toContain("A turn may have started");
+    expect(queryButton(host, "Keep draft and stop checking")).toBeUndefined();
+    expect(goal.disabled).toBe(false); expect(goal.value).toBe("Please help");
+    queryButton(host, "Review routing Profile")!.click(); await waitFor(() => open.mock.calls.length === 1);
+    expect(operations.submit).toHaveBeenCalledOnce(); expect(operations.recover).not.toHaveBeenCalled();
+    expect(operations.profiles.authorize).not.toHaveBeenCalled(); expect(all.submitAgentSessionTurn).not.toHaveBeenCalled();
+  });
+
+  test("unknown catalog-shaped reasons retain the generic outcome warning", async () => {
+    const operations = routing();
+    operations.submit.mockResolvedValue({ ...receipt("outcome_unknown"), reasonCode: "routing_catalog_unavailable" });
+    const { host } = await renderAgentic({ routing: operations });
+    await selectRouter(host); const goal = writeGoal(host); queryButton(host, "Send")!.click();
+    await waitFor(() => host.textContent?.includes("A turn may have started"));
+    expect(host.textContent).not.toContain("Your message has not been sent to the selected profile.");
+    expect(goal.disabled).toBe(true); expect(goal.value).toBe("Please help");
+    expect(operations.submit).toHaveBeenCalledOnce(); expect(operations.acknowledgeUnknown).not.toHaveBeenCalled();
+  });
+
+  test("a disposed view never accepts a late routing receipt or starts tool controls", async () => {
+    const operations = routing(); const pending = deferred<RoutingSubmission>(); operations.submit.mockReturnValue(pending.promise);
+    const tools = functionToolOperations(); const { host } = await renderAgentic({ routing: operations, functionTools: tools });
+    await selectRouter(host); const goal = writeGoal(host); queryButton(host, "Send")!.click();
+    await waitFor(() => operations.submit.mock.calls.length === 1);
+    await disposeRenderedAgenticViews(); pending.resolve(receipt("submitted")); await Promise.resolve();
+    expect(goal.value).toBe("Please help"); expect(tools.observeInitial).not.toHaveBeenCalled();
+  });
+});

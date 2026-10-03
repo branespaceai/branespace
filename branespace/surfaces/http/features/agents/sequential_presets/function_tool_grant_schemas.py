@@ -43,6 +43,7 @@ class FunctionToolScopedGrantResponse(BaseModel):
         "model.infer.contextual_tools.authority_scope.v1",
         "model.infer.contextual_tools.authority_scope.v2",
         "model.infer.contextual_tools.authority_scope.v3",
+        "model.infer.contextual_tools.authority_scope.v4",
         "agent.run.conversation_context_egress_authority_scope.v4",
         "agent.run.conversation_context_egress_authority_scope.v5",
         "agent.run.tool_use.authority_scope.v1",
@@ -93,6 +94,7 @@ class FunctionToolGrantRequirementResponse(BaseModel):
                     "model.infer.contextual_tools.authority_scope.v1",
                     "model.infer.contextual_tools.authority_scope.v2",
                     "model.infer.contextual_tools.authority_scope.v3",
+                    "model.infer.contextual_tools.authority_scope.v4",
                 }
                 if self.role == "model_tools"
                 else {

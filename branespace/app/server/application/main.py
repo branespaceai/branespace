@@ -42,6 +42,7 @@ from branespace.app.server.application.shell_launch import (
 from branespace.app.server.application.shell_launch import (
     shell_origin_from_launch_url as shell_origin_from_launch_url,
 )
+from branespace.app.server.features.extensions.update_setup.endpoint import compose_update_setup
 from branespace.app.server.features.governance.channel_setup.composition import (
     AppChannelSetupEndpoint,
 )
@@ -149,7 +150,7 @@ from ..features.agents.agent_runs.sequential_composition import AppSequentialAge
 from ..features.agents.agent_runs.sequential_execution_lanes import (
     SequentialHttpServerExecutionLanes,
 )
-from ..features.agents.agent_sessions import AgentSessionWorker, AppAgentSessionEndpoint
+from ..features.agents.agent_sessions.endpoints import compose_session_endpoints
 from ..features.agents.response_construction_selection import (
     AppResponseConstructionSelectionEndpoint,
 )
@@ -578,28 +579,20 @@ def create_server_app(
         if trusted_shell_origin is not None and web_shell_presenter_registry is not None
         else None
     )
-    agent_session_worker = (
-        AgentSessionWorker(
-            service=agent_session_service,
-            command=agent_run_command,
-            sequential_runner=agent_session_sequential_runner,
-            authority_scope=authority_scope,
-            generation_id=mounted_runtime.computer_resources.host_generation_id,
-            activity_hub=agent_session_activity_hub,
-        )
-        if database_is_current
-        else None
-    )
-    agent_session_endpoint = AppAgentSessionEndpoint(
+    agent_session_worker, session_endpoints, routing_close = compose_session_endpoints(
+        app_home=app_home,
+        source_roots=source_roots,
+        mounted_runtime=mounted_runtime,
+        database_is_current=database_is_current,
         service=agent_session_service,
-        worker=agent_session_worker,
-        sequential_control=agent_session_sequential_runner,
-        function_tool_control=agent_run_endpoints["function_tool_web_endpoint"],
+        command=agent_run_command,
+        sequential_runner=agent_session_sequential_runner,
+        agent_run_endpoints=agent_run_endpoints,
         activity_hub=agent_session_activity_hub,
-        provider_failure_code_reader=agent_sessions.AgentSessionProviderFailureCodeReader(
-            app_home=app_home
-        ),
+        authority_scope=authority_scope,
         lifecycle_admission=lifecycle_admission,
+        presenter_registry=web_shell_presenter_registry,
+        shell_origin=trusted_shell_origin,
     )
 
     def reconcile_runtime_ready_profiles() -> None:
@@ -643,6 +636,7 @@ def create_server_app(
         runtime_ready_reconciliation=reconcile_runtime_ready_profiles,
         function_tool_presets_close=agent_run_endpoints["function_tool_preset_endpoint"].close,
         function_tool_runs_close=agent_run_endpoints["function_tool_web_endpoint"].close,
+        routing_close=routing_close,
         agent_debugger_close=model_input_capture.close,
         agent_debugger_prune=model_input_capture.prune,
         oauth_setup_close=oauth_endpoint.close,
@@ -698,7 +692,7 @@ def create_server_app(
             plugin_source_roots=source_roots,
         ),
         agent_run_command=agent_run_command,
-        agent_session_endpoint=agent_session_endpoint,
+        **session_endpoints,
         **agent_run_endpoints,
         artifact_import_endpoint=AppArtifactImportEndpoint(
             app_home=app_home,
@@ -759,6 +753,15 @@ def create_server_app(
             app_home=app_home,
             plugin_source_roots=source_roots,
             mounted_runtime=mounted_runtime,
+        ),
+        update_setup_endpoint=compose_update_setup(
+            app_home,
+            source_roots,
+            mounted_runtime,
+            web_shell_presenter_registry,
+            trusted_shell_origin,
+            agent_run_endpoints,
+            production_relevance,
         ),
         relevance_federation_endpoint=AppRelevanceFederationEndpoint(
             maintenance_runtime=(

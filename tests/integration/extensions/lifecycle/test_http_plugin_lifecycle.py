@@ -200,6 +200,51 @@ class HttpPluginLifecycleRouteTests(unittest.TestCase):
             self.assertEqual(response.status_code, 200, response.text)
             self.assertEqual(response.headers["cache-control"], "no-store")
 
+    def test_newer_source_preserves_installed_activation_history_only_until_replacement(
+        self,
+    ) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            app_home = initialized_home(root)
+            source_root = root / "plugins"
+            manifest_path = source_root / "http-lifecycle" / "plugin.json"
+            write_manifest(manifest_path)
+            client = TestClient(real_route_app(app_home=app_home, source_root=source_root))
+            for operation in ("install", "enable", "activate"):
+                entry = plugin_entry(client.get("/api/v1/plugins").json())
+                result = post_transition(client, operation, entry)
+                self.assertEqual(result.status_code, 200, result.text)
+            entry = plugin_entry(client.get("/api/v1/plugins").json())
+            self.assertTrue(entry["activated"])
+            self.assertTrue(entry["installed_release_activated"])
+            self.assertFalse(entry["runtime_loaded"])
+
+            write_manifest(manifest_path, version="0.2.0")
+            for current in (
+                client,
+                TestClient(real_route_app(app_home=app_home, source_root=source_root)),
+            ):
+                entry = plugin_entry(current.get("/api/v1/plugins").json())
+                self.assertEqual(entry["source_version"], "0.2.0")
+                self.assertEqual(entry["lifecycle_version"], "0.1.0")
+                self.assertTrue(entry["enabled"])
+                self.assertTrue(entry["installed_release_activated"])
+                self.assertFalse(entry["activated"])
+                self.assertFalse(entry["runtime_loaded"])
+
+            for operation in ("install", "enable"):
+                result = post_transition(client, operation, entry)
+                self.assertEqual(result.status_code, 200, result.text)
+                entry = plugin_entry(client.get("/api/v1/plugins").json())
+                self.assertEqual(entry["lifecycle_version"], "0.2.0")
+                self.assertFalse(entry["activated"])
+                self.assertFalse(entry["installed_release_activated"])
+            result = post_transition(client, "activate", entry)
+            self.assertEqual(result.status_code, 200, result.text)
+            entry = plugin_entry(client.get("/api/v1/plugins").json())
+            self.assertTrue(entry["activated"])
+            self.assertTrue(entry["installed_release_activated"])
+
     def test_managed_reconciliation_is_one_shot_for_each_changed_transition(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             root = Path(tmpdir)

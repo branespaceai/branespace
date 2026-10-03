@@ -3,6 +3,7 @@ import {
   CONTEXTUAL_FUNCTION_TOOLS,
   OPTIONAL_CONTEXT_FUNCTION_TOOLS,
   INSTRUCTION_CONTEXT_FUNCTION_TOOLS,
+  UNIFIED_FUNCTION_TOOLS,
   TEXT_FUNCTION_TOOLS,
 } from "./functionTools";
 
@@ -11,7 +12,8 @@ export function isFunctionToolSessionTurn(turn: AgentSessionTurn): boolean {
     turn.executionProfile === TEXT_FUNCTION_TOOLS ||
     turn.executionProfile === CONTEXTUAL_FUNCTION_TOOLS ||
     turn.executionProfile === OPTIONAL_CONTEXT_FUNCTION_TOOLS ||
-    turn.executionProfile === INSTRUCTION_CONTEXT_FUNCTION_TOOLS
+    turn.executionProfile === INSTRUCTION_CONTEXT_FUNCTION_TOOLS ||
+    turn.executionProfile === UNIFIED_FUNCTION_TOOLS
   );
 }
 
@@ -53,6 +55,17 @@ export interface FunctionToolReceipt {
   readonly rejectedAt: string | null;
 }
 
+export interface NativeToolActivity {
+  readonly kind:
+    | "web_search"
+    | "image_generation"
+    | "computer_execution"
+    | "computer_artifact_acquisition";
+  readonly succeeded: number;
+  readonly unsuccessful: number;
+  readonly unresolved: number;
+}
+
 export interface FunctionToolReceiptPage {
   readonly sessionId: string;
   readonly turnId: string;
@@ -74,6 +87,7 @@ export interface FunctionToolReceiptPage {
   readonly knownAttemptCount: number;
   readonly knownUnsuccessfulCount: number;
   readonly completedWithToolLimitations: boolean;
+  readonly nativeToolActivity: readonly NativeToolActivity[];
   readonly items: readonly FunctionToolReceipt[];
   readonly nextAfterSequence: number | null;
 }

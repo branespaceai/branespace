@@ -327,18 +327,22 @@ describe("Spatial semantic surface interaction", () => {
     setProblem("unavailable");
     expect(status.hidden).toBe(true);
     await vi.advanceTimersByTimeAsync(5_000);
-    expect(status.hidden).toBe(false);
-    expect(status.querySelector(".agentic-notice--error[role=alert]")?.textContent)
-      .toContain("Related conversations could not be checked.");
+    expect(status.hidden).toBe(true);
+    const icon = document.querySelector<HTMLButtonElement>(".related-read-status-button")!;
+    expect(icon.hidden).toBe(false);
+    expect(icon.getAttribute("aria-label")).toBe("Related conversations unavailable");
+    icon.click();
+    const details = document.querySelector<HTMLElement>(".related-read-status-details")!;
+    expect(details.textContent).toContain("Related conversations could not be checked.");
     expect(loading.hidden).toBe(true);
-    const notice = status.firstElementChild;
     setProblem("unavailable");
-    expect(status.firstElementChild).toBe(notice);
-    status.querySelector<HTMLButtonElement>(".spatial-retrieval-retry")?.click();
+    expect(document.querySelector(".related-read-status-button")).toBe(icon);
+    details.querySelector<HTMLButtonElement>("button")!.click();
     expect(refreshSemanticNeighborhood).toHaveBeenCalledTimes(1);
     setFreshness("refreshing");
-    expect(status.hidden).toBe(false);
-    expect(status.firstElementChild).toBe(notice);
+    expect(status.hidden).toBe(true);
+    expect(icon.hidden).toBe(false);
+    expect(details.querySelector<HTMLButtonElement>("button")!.disabled).toBe(true);
     expect(loading.hidden).toBe(true);
     setProblem(undefined);
     setFreshness("unavailable");
@@ -484,6 +488,9 @@ describe("Spatial semantic surface interaction", () => {
     setNeighborhood({ ...projection, nodes: projection.nodes.map(node => ({ ...node, summary: unicode + "x" })) });
     expect(document.body.textContent).not.toContain("The related-item view could not be displayed.");
     await vi.advanceTimersByTimeAsync(5_000);
+    const icon = document.querySelector<HTMLButtonElement>(".related-read-status-button")!;
+    expect(icon.hidden).toBe(false);
+    icon.click();
     expect(document.body.textContent).toContain("The related-item view could not be displayed.");
     setNeighborhood(projection);
     expect(document.querySelector<HTMLElement>(".spatial-status")?.dataset.semanticState).toBe("current");
@@ -508,9 +515,12 @@ describe("Spatial semantic surface interaction", () => {
     const status = document.body.querySelector<HTMLElement>(".spatial-status");
     expect(status?.hidden).toBe(true);
     await vi.advanceTimersByTimeAsync(5_000);
-    expect(status?.hidden).toBe(false);
+    expect(status?.hidden).toBe(true);
+    const icon = document.querySelector<HTMLButtonElement>(".related-read-status-button")!;
+    expect(icon.hidden).toBe(false);
+    icon.click();
     expect(status?.dataset.semanticState).toBe("unavailable");
-    expect(status?.textContent).toContain(
+    expect(document.querySelector(".related-read-status-details")?.textContent).toContain(
       "The related-item view could not be displayed.",
     );
   });
@@ -536,10 +546,13 @@ describe("Spatial semantic surface interaction", () => {
     const status = document.body.querySelector<HTMLElement>(".spatial-status");
     expect(status?.hidden).toBe(true);
     await vi.advanceTimersByTimeAsync(5_000);
-    expect(status?.hidden).toBe(false);
+    expect(status?.hidden).toBe(true);
+    const icon = document.querySelector<HTMLButtonElement>(".related-read-status-button")!;
+    expect(icon.hidden).toBe(false);
+    icon.click();
     expect(status?.dataset.semanticState).toBe("unavailable");
     expect(status?.dataset.rendererState).toBe("accelerated");
-    expect(status?.textContent).toContain("The related-item view could not be displayed.");
+    expect(document.querySelector(".related-read-status-details")?.textContent).toContain("The related-item view could not be displayed.");
   });
 
   test("projects generic current and related conversation provenance", async () => {

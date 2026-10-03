@@ -35,6 +35,7 @@ export function ProfileWizard(props: {
   readonly subject?: string;
   readonly noValidate?: boolean;
   readonly saveNotice?: string;
+  readonly finishLabel?: string;
   readonly children: JSX.Element;
 }) {
   const dialog = useProfileDialog();
@@ -171,7 +172,7 @@ export function ProfileWizard(props: {
           aria-busy={props.busy ?? false}
           disabled={props.busy || (last() && !props.canFinish)}
         >
-          {last() ? "Finish" : "Next"}
+          {last() ? props.finishLabel ?? "Finish" : "Next"}
           <span class="ui-async-button__spinner" aria-hidden="true" hidden={!props.busy || !last()} />
         </Button>
         </div>
@@ -195,7 +196,7 @@ export function ProfileFieldLabel(props: {
   );
 }
 
-export type ProfileRunType = "model-only" | "sequential" | "function-tools";
+export type ProfileRunType = "model-only" | "sequential" | "function-tools" | "routing";
 export const PROFILE_RUN_TYPES = [
   {
     id: "model-only",
@@ -213,6 +214,12 @@ export const PROFILE_RUN_TYPES = [
     detail:
       "Uses an agent engine, model and computer. Memory and tools are optional, and you can add them to this profile later. Actions follow your permissions.",
   },
+  {
+    id: "routing", title: "Router",
+    description: "Choose a saved profile for each request.",
+    example: "Use Basic Inference for simple requests and an Agent for tasks needing tools.",
+    detail: "Uses a routing plugin and your exact saved destination choices. Routing access and destination permissions are reviewed separately.",
+  },
 ] as const;
 
 export function ProfileBasicsFields(props: {
@@ -222,7 +229,7 @@ export function ProfileBasicsFields(props: {
   readonly onFamily?: (value: ProfileRunType) => void;
   readonly disabled?: boolean;
 }) {
-  const visibleFamily = () => props.family === "model-only" ? "model-only" : "sequential";
+  const visibleFamily = () => props.family === "function-tools" ? "sequential" : props.family;
   return (
     <>
       <div class="profile-editor-fields profile-editor-fields--identity">

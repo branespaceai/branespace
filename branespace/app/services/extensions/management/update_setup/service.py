@@ -1,0 +1,393 @@
+"""Compose current setup owners without commands, automatic repair or retained workflow state."""
+
+from contextlib import closing
+from dataclasses import replace
+
+from branespace.app.runtime.plugins.sources import discover_source_plugins
+from branespace.app.services.agents.routing_profiles.authority import (
+    require_binding_matches_record,
+    routing_grant_states,
+    routing_profile_grant_requests,
+)
+from branespace.app.services.agents.routing_profiles.candidates import resolve_routing_candidates
+from branespace.app.services.agents.routing_profiles.errors import RoutingProfileConflict
+from branespace.app.services.agents.routing_profiles.service import RoutingProfiles
+from branespace.app.services.agents.runs.core.model_authority import (
+    AgentRunModelAuthorityRejected,
+    inspect_agent_run_model_authority,
+)
+from branespace.app.services.agents.sequential_presets.function_tool_authority import (
+    FunctionToolAuthorityToolsChanged,
+)
+from branespace.app.services.extensions.management.lifecycle.queries import list_plugins
+from branespace.app.services.extensions.management.settings.commands import (
+    resolve_activated_plugin_settings_schema,
+)
+from branespace.bootstrap.home.paths import resolve_home
+from branespace.data_layer.sqlite.database.manager import connect_readonly_database, database_path
+from branespace.data_layer.sqlite.transactions.snapshots import sqlite_read_snapshot
+from branespace.kernel.domain.agents.presets.routing_presets import ROUTING_PROFILE_FAMILY
+from branespace.kernel.domain.agents.runs.agent_run_primitives import (
+    AGENT_RUN_SINGLE_MOVE_CONVERSATION_HISTORY_MODEL_ONLY_EXECUTION_PROFILE,
+)
+from branespace.kernel.domain.computer.resources.computer_resources import (
+    COMPUTER_EXECUTE_CAPABILITY_NAME,
+)
+from branespace.kernel.domain.extensions.plugin_settings import (
+    PluginSettingsValidationError,
+    validate_plugin_settings_document,
+)
+
+from .connections import inspect_connection_setup
+from .contracts import UpdateSetupSnapshot, item
+from .inventory import expand_dependencies, profile_dependencies, read_inventory
+from .relevance import inspect_relevance_setup
+
+
+class UpdateSetupInspection:
+    def __init__(
+        self,
+        *,
+        home,
+        plugin_source_roots=(),
+        mounted_runtime=None,
+        function_tool_reviews=None,
+        maintenance_authorization=None,
+        relevance_query=None,
+    ):
+        self.home = resolve_home(home)
+        self.roots, self.mounted = tuple(plugin_source_roots), mounted_runtime
+        self.database = database_path(self.home)
+        self.reviews = function_tool_reviews
+        self.maintenance = maintenance_authorization
+        self.relevance = relevance_query
+
+    def inspect(
+        self,
+        *,
+        updated_plugin_ids=(),
+        computer_allowance=None,
+        delegation_lifetime_seconds=None,
+        focus_session_id=None,
+        focus_turn_id=None,
+        authority_scope=None,
+        shell_origin=None,
+        presenter_session_id=None,
+    ):
+        return self._inspect(
+            updated_plugin_ids=frozenset(updated_plugin_ids),
+            computer_allowance=computer_allowance,
+            delegation_lifetime_seconds=delegation_lifetime_seconds,
+            focus_session_id=focus_session_id,
+            focus_turn_id=focus_turn_id,
+            authority_scope=authority_scope,
+            shell_origin=shell_origin,
+            presenter_session_id=presenter_session_id,
+        )
+
+    def _inspect(
+        self,
+        *,
+        updated_plugin_ids,
+        computer_allowance,
+        delegation_lifetime_seconds,
+        focus_session_id,
+        focus_turn_id,
+        **surface,
+    ):
+        catalog = list_plugins(home=self.home, plugin_source_roots=self.roots)
+        if catalog.lifecycle_error or catalog.activation_error:
+            raise RuntimeError("update_setup_inventory_unavailable")
+        plugins = {entry.plugin_id: entry for entry in catalog.entries if entry.installed}
+        saved, profiles, routers = read_inventory(self.database, plugins)
+        manifests = {
+            record.manifest.id: record.manifest
+            for record in discover_source_plugins(self.roots).records
+        }
+        # Unknown contribution metadata cannot establish that an update is unrelated.
+        possible_computer_updates = {
+            plugin_id
+            for plugin_id in updated_plugin_ids
+            if (manifest := manifests.get(plugin_id)) is None
+            or (
+                any(
+                    provided.name == COMPUTER_EXECUTE_CAPABILITY_NAME
+                    for provided in manifest.capabilities.provides
+                )
+                or any(
+                    contract.capability_name == COMPUTER_EXECUTE_CAPABILITY_NAME
+                    for contract in manifest.capabilities.contracts
+                )
+            )
+        }
+        settings_items, edges = self._settings(plugins, saved, manifests)
+        dependencies = {
+            (family, record.preset_id): expand_dependencies(profile_dependencies(record), edges)
+            for _, family, record in profiles
+        }
+        current_destinations = {
+            (family, record.preset_id, record.revision) for _, family, record in profiles
+        }
+
+        unknown_computer = set()
+        for kind, family, record in profiles:
+            if kind != "agent_profile":
+                continue
+            try:
+                owner = self.mounted.computer_resources.selection_provider_plugin_id(
+                    record.document.computer_selection_id
+                )
+            except Exception:
+                owner = None
+            identity = (family, record.preset_id)
+            if owner is None:
+                unknown_computer.add(identity)
+            else:
+                dependencies[identity].update(expand_dependencies({owner}, edges))
+
+        def selected(values):
+            return not updated_plugin_ids or bool(updated_plugin_ids & set(values))
+
+        selected_routers, router_destinations = [], set()
+        for record in routers:
+            deps = {record.document.router_plugin_id}
+            destinations = set()
+            for candidate in record.document.candidates:
+                identity = (candidate.family, candidate.preset_id)
+                deps.update(dependencies.get(identity, ()))
+                destinations.add((*identity, candidate.preset_revision))
+            deps = expand_dependencies(deps, edges)
+            # A stale pinned destination may no longer expose its old provider dependencies.
+            # Preserve its review instead of treating a filtered scan as complete.
+            stale_destination = not destinations.issubset(current_destinations)
+            unknown_destination = bool(possible_computer_updates) and any(
+                (candidate.family, candidate.preset_id) in unknown_computer
+                for candidate in record.document.candidates
+            )
+            if not selected(deps) and not stale_destination and not unknown_destination:
+                continue
+            selected_routers.append((record, deps))
+            # Routing grants do not establish the destination's model, history or tool access.
+            # Only inspect exact saved destinations; a newer revision still needs router review.
+            router_destinations.update(destinations)
+
+        results = [
+            value for value in settings_items.values() if selected(value.dependency_plugin_ids)
+        ]
+        results.extend(inspect_connection_setup(self.home, self.roots, plugins, updated_plugin_ids))
+        for kind, family, record in profiles:
+            identity = (family, record.preset_id)
+            deps = dependencies[identity]
+            unknown_affected = bool(possible_computer_updates) and identity in unknown_computer
+            if (
+                not selected(deps)
+                and not unknown_affected
+                and (*identity, record.revision) not in router_destinations
+            ):
+                continue
+            stale_rows = tuple(
+                settings_items[key]
+                for key in deps
+                if settings_items.get(key) is not None
+                and settings_items[key].state == "settings_review"
+            )
+            stale = any(
+                settings_items.get(key) is not None
+                and settings_items[key].state == "settings_review"
+                for key in deps
+            )
+            if stale:
+                # The actual settings owner is the prerequisite; inspect this Profile after save.
+                results.extend(stale_rows)
+                continue
+            if unknown_affected and not selected(deps):
+                state, reason = "unavailable", "review_required"
+            elif kind == "basic_profile":
+                state, reason = self._basic(record)
+            else:
+                state, reason = self._agent(
+                    record, computer_allowance, delegation_lifetime_seconds, surface
+                )
+            results.append(
+                item(
+                    kind,
+                    record.preset_id,
+                    record.document.display_name,
+                    state,
+                    deps,
+                    reason=reason,
+                    profile_id=record.preset_id,
+                    profile_revision=record.revision,
+                    family=family,
+                )
+            )
+        for record, deps in selected_routers:
+            stale_rows = tuple(
+                settings_items[key]
+                for key in deps
+                if settings_items.get(key) is not None
+                and settings_items[key].state == "settings_review"
+            )
+            if stale_rows:
+                results.extend(stale_rows)
+                continue
+            state, reason = self._router(record)
+            results.append(
+                item(
+                    "routing_profile",
+                    record.profile_id,
+                    record.document.display_name,
+                    state,
+                    deps,
+                    reason=reason,
+                    profile_id=record.profile_id,
+                    profile_revision=record.revision,
+                    family=ROUTING_PROFILE_FAMILY,
+                )
+            )
+        try:
+            results.extend(
+                inspect_relevance_setup(
+                    self, updated_plugin_ids, edges, plugins, focus_session_id, focus_turn_id
+                )
+            )
+        except Exception:
+            results.append(
+                item(
+                    "semantic_indexing",
+                    "semantic_indexing",
+                    "Semantic indexing",
+                    "unavailable",
+                    (),
+                    reason="owner_unavailable",
+                )
+            )
+        # Settings prerequisites reported by indexing join the existing settings owner.
+        merged = {(value.owner_kind, value.owner_id): value for value in results}
+        rows = tuple(merged[key] for key in sorted(merged))
+        return UpdateSetupSnapshot(all(value.state == "ready" for value in rows), len(rows), rows)
+
+    def _settings(self, plugins, saved, manifests):
+        rows, edges = {}, {}
+        runtime = None
+        if self.mounted is not None:
+            runtime = self.mounted.loading_result_for_host(
+                app_home=self.home, source_roots=self.roots
+            )
+        for plugin_id, plugin in plugins.items():
+            snapshot = saved.get(plugin_id)
+            if not plugin.activated:
+                # Inactive installed plugins have no currently executable setup owner.
+                continue
+            manifest = manifests.get(plugin_id)
+            if manifest is not None and not manifest.settings_schema:
+                continue
+            try:
+                artifact = resolve_activated_plugin_settings_schema(
+                    home=self.home, plugin_source_roots=self.roots, plugin_id=plugin_id
+                )
+                if not artifact.schema and snapshot is None:
+                    continue
+                state, reason = "ready", None
+                if snapshot is not None and (snapshot.plugin_version, snapshot.manifest_digest) != (
+                    artifact.plugin_version,
+                    artifact.manifest_digest,
+                ):
+                    state, reason = "settings_review", "settings_release_changed"
+                try:
+                    validated = validate_plugin_settings_document(
+                        {} if snapshot is None else snapshot.settings, artifact.schema
+                    )
+                    if runtime is not None:
+                        for selector in validated.model_selectors:
+                            for provider in runtime.active_capabilities.descriptors_for(
+                                selector.capability_name
+                            ):
+                                if provider.provider_id == selector.provider_id:
+                                    edges.setdefault(plugin_id, set()).add(
+                                        provider.provider_plugin_id
+                                    )
+                except PluginSettingsValidationError:
+                    state, reason = "settings_review", "settings_incomplete"
+            except Exception:
+                state, reason = "unavailable", "owner_unavailable"
+            rows[plugin_id] = item(
+                "plugin_settings",
+                plugin_id,
+                plugin.name or plugin_id,
+                state,
+                {plugin_id},
+                reason=reason,
+                plugin_id=plugin_id,
+            )
+        # Model selectors are schema-owned references, never arbitrary settings strings.
+        for key, value in rows.items():
+            rows[key] = replace(
+                value, dependency_plugin_ids=tuple(sorted(expand_dependencies({key}, edges)))
+            )
+        return rows, edges
+
+    def _basic(self, record):
+        doc = record.document
+        try:
+            result = inspect_agent_run_model_authority(
+                home=self.home,
+                runtime_snapshot=self.mounted,
+                plugin_source_roots=self.roots,
+                command_origin="local.http",
+                agent_provider_id=doc.agent_provider_id,
+                expected_agent_provider_plugin_id=doc.agent_provider_plugin_id,
+                model_provider_id=doc.model_provider_id,
+                expected_model_provider_plugin_id=doc.model_provider_plugin_id,
+                model_id=doc.model_id,
+                execution_profile=AGENT_RUN_SINGLE_MOVE_CONVERSATION_HISTORY_MODEL_ONLY_EXECUTION_PROFILE,
+            )
+            return (
+                ("ready", None)
+                if result.conjunction_active
+                else ("permissions", "permissions_required")
+            )
+        except AgentRunModelAuthorityRejected:
+            return "profile_review", "profile_binding_changed"
+        except Exception:
+            return "unavailable", "review_required"
+
+    def _agent(self, record, allowance, lifetime, surface):
+        if self.reviews is None or allowance is None or lifetime is None:
+            return "unavailable", "review_required"
+        try:
+            result = self.reviews.inspect_status(
+                **surface,
+                preset_id=record.preset_id,
+                expected_revision=record.revision,
+                computer_allowance=allowance,
+                delegation_lifetime_seconds=lifetime,
+            )
+            ready = all(
+                requirement.grant_status == "active"
+                for requirement in result.inspection.requirements
+            )
+            return ("ready", None) if ready else ("permissions", "permissions_required")
+        except FunctionToolAuthorityToolsChanged:
+            return "profile_review", "profile_binding_changed"
+        except Exception:
+            return "unavailable", "review_required"
+
+    def _router(self, record):
+        try:
+            profiles = RoutingProfiles(
+                home=self.home, plugin_source_roots=self.roots, mounted_runtime=self.mounted
+            )
+            resolve_routing_candidates(self.home, record.document.candidates)
+            binding = profiles.binding(record.document.router_provider_id)
+            require_binding_matches_record(record, binding)
+            requests = routing_profile_grant_requests(record=record, binding=binding)
+            with closing(connect_readonly_database(self.database)) as db, sqlite_read_snapshot(db):
+                binding.require_current(db)
+                states = routing_grant_states(db, requests)
+            ready = all(grant is not None and grant.status.value == "active" for grant, _ in states)
+            return ("ready", None) if ready else ("permissions", "permissions_required")
+        except RoutingProfileConflict:
+            return "profile_review", "profile_binding_changed"
+        except Exception:
+            return "unavailable", "review_required"

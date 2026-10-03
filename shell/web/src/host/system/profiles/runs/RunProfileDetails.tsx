@@ -1,0 +1,198 @@
+import { Show, createSignal, onCleanup } from "solid-js";
+import type { RunProfile } from "./SystemRunProfilesPanel";
+import type { SequentialCompositionPreset } from "../../../../contracts/onboarding/onboarding";
+import type { FunctionToolProfile, FunctionToolProfileOperations } from "../../../../contracts/functionTools/functionTools";
+import type { AgenticHostOperations } from "../../../../contracts/agents/agentic";
+import type { FunctionToolCatalogReadinessError, FunctionToolGrantOperations } from "../../../../contracts/functionTools/functionToolGrants";
+import type { RunRequestControlsSource } from "../../../../contracts/agents/runRequestControls";
+import type { ProfileAccessReview } from "../../../permissions/profileAccessReview";
+import { withDeadline } from "../../../../composition/lifecycle";
+import { shortIdentity } from "../catalog/SystemProfilePresentation";
+import { ProfileDisclosure } from "../configuration/ProfileControls";
+import { BasicProfileAccess } from "./BasicProfileAccess";
+import { FunctionToolProfileTools } from "../functionTools/FunctionToolProfileTools";
+import { FunctionToolGrantPanel } from "../../../permissions/FunctionToolGrantPanel";
+import { UiAlert, UiKeyValueTable } from "../../../ui/UiPrimitives";
+
+export function profileStatus(profile: RunProfile) {
+  const { availability, availabilityReason } = profile.preset;
+  // A saved tool profile's listing does not inspect permissions. Its normal
+  // placeholder describes an active profile, not a failed availability check.
+  const activeToolProfile = profile.family === "function-tools"
+    && profile.preset.status === "active"
+    && availability === "indeterminate"
+    && availabilityReason === "function_tool_run_review_required";
+  if (availability === "available" || activeToolProfile)
+    return { label: "Active", state: "active", message: undefined };
+  if (availability === "unavailable")
+    return {
+      label: "Unavailable", state: "unavailable",
+      message: "This profile is unavailable. Review its settings, plugins and connections.",
+    };
+  return {
+    label: "Unknown", state: "unknown",
+    message: "This profile’s status could not be determined. Refresh profiles to try again.",
+  };
+}
+
+export function ProfileDetails(props: {
+  readonly profile: RunProfile;
+  readonly agenticHost?: AgenticHostOperations;
+  readonly functionTools?: FunctionToolProfileOperations;
+  readonly grants?: FunctionToolGrantOperations;
+  readonly onGrantBusyChange?: (busy: boolean) => void;
+  readonly runControls?: RunRequestControlsSource;
+  readonly onOpenRunControls?: () => void;
+  readonly onOpenConnectionTools?: (target: NonNullable<FunctionToolCatalogReadinessError["target"]>) => void;
+  readonly onReviewTools?: () => void;
+  readonly reviewAfterSave?: boolean;
+  readonly defaultKnown?: boolean;
+  readonly grantActionHost?: HTMLElement;
+  readonly onReturn?: () => void;
+  readonly returnLabel?: string;
+  readonly onAccessReview?: (review: ProfileAccessReview) => void;
+  readonly basicInputScope?: "text" | "text_and_files";
+}) {
+  const [setupError, setSetupError] = createSignal<string>();
+  let setupSequence = 0;
+  let setupRequest: AbortController | undefined;
+  onCleanup(() => { setupSequence += 1; setupRequest?.abort(); });
+  async function openConnectionTools(target: NonNullable<FunctionToolCatalogReadinessError["target"]>) {
+    const profile = props.profile;
+    const operations = props.functionTools;
+    if (profile.family !== "function-tools" || !operations || !props.onOpenConnectionTools) return;
+    const expected = ++setupSequence;
+    setupRequest?.abort();
+    const active = (setupRequest = new AbortController());
+    setSetupError(undefined);
+    try {
+      const current = await withDeadline(operations.inspectFunctionToolProfile({ presetId: profile.preset.presetId, signal: active.signal }), 8_000, "Profile details");
+      if (expected !== setupSequence || active.signal.aborted || props.profile.preset !== profile.preset || props.functionTools !== operations) return;
+      if (current.presetId !== profile.preset.presetId || current.revision !== profile.preset.revision || current.status !== "active" ||
+          !current.functionToolBindings.some(tool => tool.sourceClass === "remote_mcp" && tool.sourceId === target.sourceId &&
+            tool.connectionId === target.connectionId)) {
+        setSetupError("This profile changed. Close its details and review the current profile before opening connection setup.");
+        return;
+      }
+      props.onOpenConnectionTools?.(target);
+    } catch {
+      if (expected === setupSequence && props.profile.preset === profile.preset) setSetupError("The selected profile could not be verified. Review its current details before opening connection setup.");
+    } finally { active.abort(); }
+  }
+  const preset = () => props.profile.preset;
+  const status = () => profileStatus(props.profile);
+  const Details = () => <>
+      <UiKeyValueTable label="Profile details" compact>
+        <tr><th scope="row">Family</th><td>{familyLabel(props.profile.family)}</td></tr>
+        <tr><th scope="row">Status</th><td>{status().label}</td></tr>
+        <Show when={props.defaultKnown !== false}>
+          <tr><th scope="row">Family default</th><td>{props.profile.isDefault ? "Yes" : "No"}</td></tr>
+        </Show>
+        <tr><th scope="row">Model</th><td>{preset().modelId}</td></tr>
+        <Show when={props.profile.family !== "model-only"}>
+          <tr><th scope="row">Memory</th><td>
+              {props.profile.family !== "model-only" &&
+              props.profile.preset.memoryMode === "bound"
+                ? `Collection · ${props.profile.preset.memoryScopeId}`
+                : "Off"}
+            </td></tr>
+          <Show when={props.profile.family !== "function-tools"}><tr><th scope="row">Computer</th><td>
+              {props.profile.family !== "model-only"
+                ? shortIdentity(computerProfileIdentity(props.profile.preset))
+                : "—"}
+            </td></tr></Show>
+        </Show>
+      </UiKeyValueTable>
+      <Show when={status().message}>
+        {(message) => (
+          <UiAlert severity="warning">
+            {message()}
+          </UiAlert>
+        )}
+      </Show>
+      <Show when={props.profile.family !== "function-tools" && profileHasNativeToolBindings(props.profile)}>
+        <p class="profile-wizard__hint">Native-tool bindings are preserved when you save profile edits.</p>
+      </Show>
+      <Show
+        when={
+          props.profile.family === "function-tools"
+            ? props.profile.preset
+            : undefined
+        }
+      >
+        {(profile) => (
+          <FunctionToolProfileTools profile={profile()} operations={props.functionTools} />
+        )}
+      </Show>
+      <ProfileDisclosure title="Technical identifiers" class="profile-technical-details">
+        <UiKeyValueTable label="Technical identifiers" compact>
+          <tr><th scope="row">Profile ID</th><td>{preset().presetId}</td></tr>
+          <tr><th scope="row">Agent provider</th><td>{preset().agentProviderId}</td></tr>
+          <tr><th scope="row">Agent plugin</th><td>{preset().agentProviderPluginId}</td></tr>
+          <tr><th scope="row">Model provider</th><td>{preset().modelProviderId}</td></tr>
+          <tr><th scope="row">Model plugin</th><td>{preset().modelProviderPluginId}</td></tr>
+          <tr><th scope="row">Revision</th><td>{preset().revision}</td></tr>
+          <Show when={preset().availabilityReason}>
+            {(reason) => <tr><th scope="row">Status reason</th><td>{reason()}</td></tr>}
+          </Show>
+          <Show when={props.profile.family === "function-tools" ? props.profile.preset : undefined}>
+            {(profile) => <tr><th scope="row">Computer selection</th><td>{computerProfileIdentity(profile())}</td></tr>}
+          </Show>
+        </UiKeyValueTable>
+      </ProfileDisclosure>
+  </>;
+  return (
+    <div class="profile-details">
+      <Show when={props.profile.family === "model-only" ? props.profile.preset : undefined}>{profile => <BasicProfileAccess profile={profile()} host={props.agenticHost} onBusyChange={props.onGrantBusyChange} onAccessReview={props.onAccessReview}
+        actionHost={props.grantActionHost} onReturn={props.onReturn} returnLabel={props.returnLabel} inputScope={props.basicInputScope} />}</Show>
+      <Show when={setupError()}>{message => <UiAlert severity="warning">{message()}</UiAlert>}</Show>
+      <Show when={props.profile.family === "function-tools" ? props.profile.preset : undefined}>
+        {(profile) => (
+          <FunctionToolGrantPanel
+            profile={profile()}
+            operations={props.grants}
+            runControls={props.runControls}
+            onOpenRunControls={props.onOpenRunControls}
+            onReviewTools={props.onReviewTools}
+            reviewAfterSave={props.reviewAfterSave}
+            onOpenConnectionTools={props.onOpenConnectionTools ? openConnectionTools : undefined}
+            onBusyChange={props.onGrantBusyChange}
+            actionHost={props.grantActionHost}
+            onReturn={props.onReturn}
+            returnLabel={props.returnLabel}
+            onAccessReview={props.onAccessReview}
+          />
+        )}
+      </Show>
+      <Show when={props.onReturn} fallback={<Details />}>
+        <ProfileDisclosure title="Profile details"><Details /></ProfileDisclosure>
+      </Show>
+    </div>
+  );
+}
+
+function profileHasNativeToolBindings(profile: RunProfile): boolean {
+  return (
+    profile.family !== "model-only" &&
+    (profile.preset.imageGenerationProviderId !== null ||
+      profile.preset.webSearchProviderId !== null)
+  );
+}
+
+function computerProfileIdentity(
+  preset: SequentialCompositionPreset | FunctionToolProfile,
+): string {
+  return "computerSelectionId" in preset
+    ? preset.computerSelectionId
+    : preset.computerResourceReference;
+}
+
+export function familyLabel(family: RunProfile["family"]): string {
+  return family === "model-only" ? "Basic Inference" : "Agent";
+}
+
+export function familyDefaultLabel(family: RunProfile["family"]): string {
+  return family === "model-only"
+    ? "Default for Basic Inference"
+    : "Default for Agent runs";
+}

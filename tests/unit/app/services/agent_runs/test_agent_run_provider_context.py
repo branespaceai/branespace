@@ -8,6 +8,7 @@ from types import MappingProxyType
 from branespace.app.services.agents.runs.core.context import (
     AgentRunBoundModelAttemptResult,
     AgentRunContextUnavailable,
+    AgentRunConversationHistoryAuthorityDenied,
     AgentRunConversationHistorySource,
     AgentRunConversationHistorySourceMessage,
     AgentRunOperationBindingContext,
@@ -15,6 +16,9 @@ from branespace.app.services.agents.runs.core.context import (
     BoundModelAttemptController,
 )
 from branespace.app.services.models.inference.dtos import BoundModelInferenceInvocationResult
+from branespace.kernel.domain.agents.runs.agent_run_outcomes import (
+    classify_agent_run_handler_outcome,
+)
 from branespace.kernel.domain.agents.runs.agent_run_primitives import (
     AGENT_RUN_EXECUTION_PROFILE,
     AGENT_RUN_SINGLE_MOVE_CONVERSATION_HISTORY_CONTEXTUAL_EXECUTION_PROFILE,
@@ -523,9 +527,60 @@ class AgentRunProviderInvocationContextTests(unittest.TestCase):
         frozen = context._freeze_and_revoke()
 
         self.assertEqual(host_calls, 0)
-        self.assertTrue(frozen.cardinality_violated)
+        self.assertFalse(frozen.cardinality_violated)
+        self.assertEqual(frozen.conversation_history_failure_state, "unavailable")
         self.assertTrue(frozen.conversation_history_read)
         self.assertEqual(frozen.conversation_history_message_ids, ())
+
+    def test_failed_history_cannot_be_retried_or_bypassed_with_a_fake_success(self) -> None:
+        for failure, expected in (
+            (RuntimeError("source unavailable"), "unavailable"),
+            (AgentRunContextUnavailable("source unavailable"), "unavailable"),
+            (AgentRunConversationHistoryAuthorityDenied(), "authority_denied"),
+        ):
+            with self.subTest(failure=type(failure).__name__):
+                host_calls = 0
+                source_calls = 0
+
+                def source(_authority_revalidator, error=failure):
+                    nonlocal source_calls
+                    source_calls += 1
+                    raise error
+
+                def host_attempt(_payload):
+                    nonlocal host_calls
+                    host_calls += 1
+                    return successful_attempt()
+
+                controller = BoundModelAttemptController(
+                    host_attempt,
+                    execution_profile=(
+                        AGENT_RUN_SINGLE_MOVE_CONVERSATION_HISTORY_MODEL_ONLY_EXECUTION_PROFILE
+                    ),
+                    conversation_history_source=source,
+                    conversation_history_materialization_authority_revalidator=lambda _: None,
+                    conversation_history_authority_revalidator=lambda: None,
+                    conversation_history_current_request_blocks=(CURRENT_GOAL_BLOCK,),
+                )
+                for _ in range(2):
+                    with self.assertRaises(AgentRunContextUnavailable):
+                        controller.read_bounded_conversation_history()
+                with self.assertRaises(AgentRunContextUnavailable):
+                    controller.invoke({"input": [CURRENT_GOAL_BLOCK]})
+                snapshot = controller.freeze_and_revoke()
+                outcome = classify_agent_run_handler_outcome(
+                    cardinality_violated=snapshot.cardinality_violated,
+                    attempt_state=snapshot.conversation_history_failure_state,
+                    provider_failed=False,
+                    provider_result_valid=True,
+                )
+                self.assertEqual(source_calls, 1)
+                self.assertEqual(host_calls, 0)
+                self.assertEqual(snapshot.callback_attempt_count, 0)
+                self.assertIsNone(snapshot.attempt)
+                self.assertFalse(snapshot.cardinality_violated)
+                self.assertEqual(outcome.state, "failed")
+                self.assertEqual(outcome.failure_reason, f"bound_model_{expected}")
 
     def test_history_profile_fails_closed_when_custody_authority_changes(self) -> None:
         host_calls = 0

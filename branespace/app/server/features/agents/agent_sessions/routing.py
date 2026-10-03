@@ -1,0 +1,578 @@
+"""One routed submission owns classification, then ordinary target acceptance."""
+
+import hashlib
+import time
+from contextlib import closing, suppress
+from dataclasses import asdict
+from threading import Event, RLock, Thread
+from uuid import UUID, uuid4, uuid5
+
+from branespace.app.services.agents.routing.catalog_readiness import (
+    RoutingCatalogPreflightFailed,
+    refresh_routed_catalogs,
+)
+from branespace.app.services.agents.routing.inspection import inspect_router_binding
+from branespace.app.services.agents.routing.submission_context import routing_context
+from branespace.app.services.agents.sessions import AgentSessionService
+from branespace.bootstrap.home.paths import resolve_home
+from branespace.data_layer.sqlite.agents.conversation_turns.store import SQLiteAgentSessionTurnStore
+from branespace.data_layer.sqlite.agents.routing.attempts import SQLiteRoutingAttemptStore
+from branespace.data_layer.sqlite.database.manager import connect_database, database_path
+from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
+from branespace.kernel.domain.agents.routing.attempts import (
+    ROUTING_ACTIVE_STATES,
+    RoutingAttempt,
+    RoutingAttemptConflict,
+    RoutingTarget,
+)
+from branespace.kernel.domain.capabilities.contract_encoding import canonical_json_bytes
+from branespace.kernel.domain.governance.command_idempotency import validate_idempotency_key
+from branespace.kernel.domain.substrate.message_content import (
+    message_content_bytes_from_text_blocks,
+)
+from branespace.kernel.domain.substrate.objects import ObjectId
+from branespace.kernel.domain.tools.agent.values.primitives import require_correlation_id
+from branespace.kernel.ports.substrate.transactions import TransactionOutcomeUnknownError
+from branespace.surfaces.http.features.agents.agent_sessions.contracts import (
+    AgentSessionAttachmentSelection,
+    AgentSessionEndpointRejected,
+    AgentSessionTurnSubmissionProjection,
+)
+from branespace.surfaces.http.features.agents.agent_sessions.function_tool_contracts import (
+    FunctionToolWebEndpointConflict,
+)
+from branespace.surfaces.http.features.agents.agent_sessions.routing_contracts import (
+    RoutingSubmissionNotFound,
+    RoutingSubmissionRejected,
+    RoutingSubmissionUnavailable,
+)
+
+
+def _digest(value):
+    return "sha256:" + hashlib.sha256(canonical_json_bytes(value)).hexdigest()
+
+
+class AppRoutingSessionEndpoint:
+    def __init__(
+        self,
+        *,
+        app_home,
+        plugin_source_roots,
+        mounted_runtime,
+        session_endpoint,
+        function_tool_endpoint,
+        vault=None,
+        remote_catalog=None,
+    ):
+        self._home = resolve_home(app_home)
+        self._roots, self._mounted = tuple(plugin_source_roots), mounted_runtime
+        self._sessions, self._tools, self._vault = session_endpoint, function_tool_endpoint, vault
+        self._catalog = remote_catalog
+        self._lock, self._owners, self._closed = RLock(), {}, False
+        self._service = AgentSessionService(app_home=self._home, plugin_source_roots=self._roots)
+        self._recover()
+
+    def require_surface(self, **surface):
+        try:
+            with self._lock:
+                if self._closed:
+                    raise RoutingSubmissionUnavailable()
+            return self._tools.require_surface(**surface)
+        except Exception as error:
+            raise RoutingSubmissionUnavailable() from error
+
+    def _transaction(self, callback):
+        with (
+            closing(connect_database(database_path(self._home))) as connection,
+            SQLiteUnitOfWork(connection).transaction(),
+        ):
+            return callback(SQLiteRoutingAttemptStore(connection), connection)
+
+    def _read(self, attempt_id):
+        with closing(connect_database(database_path(self._home))) as connection:
+            return SQLiteRoutingAttemptStore(connection).get(attempt_id)
+
+    def _by_key(self, key):
+        with closing(connect_database(database_path(self._home))) as connection:
+            return SQLiteRoutingAttemptStore(connection).by_request(
+                _digest(validate_idempotency_key(key))
+            )
+
+    def _profile(self, profile_id, revision):
+        from branespace.app.services.agents.routing_profiles.service import RoutingProfiles
+
+        profile = RoutingProfiles(
+            home=self._home, plugin_source_roots=self._roots, mounted_runtime=self._mounted
+        ).get(profile_id)
+        if profile.revision != revision or profile.status != "active":
+            raise RoutingSubmissionRejected()
+        return profile
+
+    def submit(
+        self,
+        *,
+        session_id,
+        router_profile_id,
+        expected_revision,
+        text_blocks,
+        idempotency_key,
+        attachments=(),
+        attachment_egress_confirmed=False,
+        computer_allowance,
+        delegation_lifetime_seconds,
+        read_requests=(),
+        response_construction=None,
+        **surface,
+    ):
+        surface = self.require_surface(**surface)
+        try:
+            session_id = require_correlation_id(session_id)
+            key = validate_idempotency_key(idempotency_key)
+            command = dict(
+                session_id=session_id,
+                router_profile_id=router_profile_id,
+                expected_revision=expected_revision,
+                text_blocks=list(text_blocks),
+                attachments=[dict(item) for item in attachments],
+                attachment_egress_confirmed=attachment_egress_confirmed,
+                computer_allowance=computer_allowance,
+                delegation_lifetime_seconds=delegation_lifetime_seconds,
+                read_requests=list(read_requests),
+                response_construction=response_construction,
+            )
+            fingerprint = _digest(command)
+            with self._lock:
+                if self._closed:
+                    raise RoutingSubmissionUnavailable()
+                previous = self._by_key(key)
+                if previous is not None:
+                    if previous.request_digest != fingerprint or previous.session_id != session_id:
+                        raise RoutingSubmissionRejected()
+                    return self._projection(previous, surface)
+                profile = self._profile(router_profile_id, expected_revision)
+                record = RoutingAttempt(
+                    attempt_id=str(uuid4()),
+                    session_id=session_id,
+                    router_profile_id=router_profile_id,
+                    router_profile_revision=expected_revision,
+                    request_key_digest=_digest(key),
+                    request_digest=fingerprint,
+                    submitted_content_object_id=ObjectId.from_bytes(
+                        message_content_bytes_from_text_blocks(tuple(text_blocks))
+                    ).value,
+                )
+
+                def reserve(store, connection):
+                    turns = SQLiteAgentSessionTurnStore(connection)
+                    session = turns.get_session(session_id)
+                    if session is None or session.archived:
+                        raise RoutingSubmissionRejected()
+                    if turns.active_for_conversation(session_id) is not None:
+                        raise RoutingSubmissionRejected()
+                    return store.reserve(record)
+
+                try:
+                    record, created = self._transaction(reserve)
+                except TransactionOutcomeUnknownError:
+                    # No provider was entered. Only exact canonical readback can
+                    # close a reservation whose local acknowledgement was lost.
+                    def close_unstarted(store, _):
+                        if store.get(record.attempt_id) == record:
+                            store.advance(
+                                record, state="failed", reason_code="routing_start_unavailable"
+                            )
+
+                    with suppress(Exception):
+                        self._transaction(close_unstarted)
+                    raise
+                if not created:
+                    return self._projection(record, surface)
+                cancellation = Event()
+                deadline = time.monotonic_ns() + 60_000_000_000
+                thread = Thread(
+                    target=self._serve,
+                    args=(record, profile, command, surface, cancellation, deadline),
+                    name="branespace-profile-routing",
+                    daemon=True,
+                )
+                self._owners[record.attempt_id] = (cancellation, thread, deadline)
+                try:
+                    thread.start()
+                except Exception:
+                    self._owners.pop(record.attempt_id, None)
+                    self._finish(record.attempt_id, "failed", "routing_start_unavailable")
+                    raise
+            return self._projection(record, surface)
+        except RoutingSubmissionRejected, RoutingSubmissionUnavailable:
+            raise
+        except RoutingAttemptConflict as error:
+            raise RoutingSubmissionRejected() from error
+        except Exception as error:
+            raise RoutingSubmissionUnavailable() from error
+
+    def read_submission(self, *, session_id, idempotency_key, **surface):
+        surface = self.require_surface(**surface)
+        try:
+            record = self._by_key(idempotency_key)
+            if record is None or record.session_id != require_correlation_id(session_id):
+                raise RoutingSubmissionNotFound()
+            with self._lock:
+                owner = self._owners.get(record.attempt_id)
+                if owner is not None and time.monotonic_ns() >= owner[2]:
+                    owner[0].set()
+                    if record.state in ROUTING_ACTIVE_STATES:
+                        record = self._finish(
+                            record.attempt_id,
+                            "outcome_unknown"
+                            if record.state in {"classifying", "dispatching"}
+                            else "failed",
+                            "routing_deadline_exceeded",
+                        )
+            return self._projection(record, surface)
+        except RoutingSubmissionNotFound:
+            raise
+        except Exception as error:
+            raise RoutingSubmissionUnavailable() from error
+
+    def for_turn(self, *, session_id, turn_id, **surface):
+        surface = self.require_surface(**surface)
+        try:
+            with closing(connect_database(database_path(self._home))) as connection:
+                record = SQLiteRoutingAttemptStore(connection).for_turn(turn_id)
+            if record is None or record.session_id != require_correlation_id(session_id):
+                raise RoutingSubmissionNotFound()
+            return self._projection(record, surface)
+        except RoutingSubmissionNotFound:
+            raise
+        except Exception as error:
+            raise RoutingSubmissionUnavailable() from error
+
+    def cancel(self, *, session_id, attempt_id, idempotency_key, **surface):
+        surface = self.require_surface(**surface)
+        validate_idempotency_key(idempotency_key)
+
+        def change(store, _connection):
+            current = store.get(attempt_id)
+            if current is None or current.session_id != session_id:
+                raise RoutingSubmissionNotFound()
+            if current.state in {"reserved", "selected", "dispatching"}:
+                return store.advance(
+                    current,
+                    state="cancelled",
+                    cancellation_requested=True,
+                    reason_code="operator_cancelled",
+                )
+            if current.state == "classifying" and not current.cancellation_requested:
+                return store.advance(current, cancellation_requested=True)
+            return current
+
+        try:
+            record = self._transaction(change)
+            with self._lock:
+                owner = self._owners.get(attempt_id)
+                if owner is not None:
+                    owner[0].set()
+            if record.state == "submitted":
+                self._sessions.cancel_turn(
+                    session_id=session_id,
+                    turn_id=record.turn_id,
+                    authority_scope=surface["authority_scope"],
+                    idempotency_key=idempotency_key,
+                )
+            return self._projection(record, surface)
+        except RoutingSubmissionNotFound:
+            raise
+        except Exception as error:
+            raise RoutingSubmissionUnavailable() from error
+
+    def _advance(self, attempt_id, **changes):
+        return self._transaction(lambda store, _: store.advance(store.get(attempt_id), **changes))
+
+    def _finish(self, attempt_id, state, reason):
+        def change(store, _):
+            current = store.get(attempt_id)
+            if current is None or current.state not in ROUTING_ACTIVE_STATES:
+                return current
+            return store.advance(current, state=state, reason_code=reason)
+
+        return self._transaction(change)
+
+    def _serve(self, record, profile, command, surface, cancellation, deadline):
+        try:
+            from branespace.app.services.agents.routing.invocation import invoke_profile_route
+            from branespace.app.services.agents.routing_profiles.candidates import (
+                resolve_routing_candidates,
+            )
+
+            binding = inspect_router_binding(
+                self._home,
+                profile.document.router_provider_id,
+                plugin_source_roots=self._roots,
+                mounted_runtime=self._mounted,
+            )
+            context, previous_alias = routing_context(
+                home=self._home, record=record, profile=profile, binding=binding
+            )
+            self.require_surface(**surface)
+            invocation_id = str(uuid4())
+            record = self._advance(
+                record.attempt_id,
+                state="classifying",
+                router_invocation_id=invocation_id,
+                classifier_invocation_id=(
+                    None
+                    if binding.classifier is None
+                    else str(uuid5(UUID(invocation_id), "classifier"))
+                ),
+            )
+            result = invoke_profile_route(
+                app_home=self._home,
+                mounted_runtime=self._mounted,
+                plugin_source_roots=self._roots,
+                vault=self._vault,
+                profile=profile,
+                task_text_blocks=tuple(command["text_blocks"]),
+                context_text_blocks=context,
+                previous_target_alias=previous_alias,
+                attachments=tuple(
+                    {"media_type": item["media_type"], "size_bytes": item["size_bytes"]}
+                    for item in command["attachments"]
+                ),
+                deadline_ns=deadline,
+                cancellation=cancellation,
+                invocation_id=invocation_id,
+            )
+            if result.state not in {"selected", "uncertain"}:
+                self._finish(
+                    record.attempt_id,
+                    "outcome_unknown"
+                    if result.state == "outcome_unknown"
+                    else "cancelled"
+                    if result.state == "cancelled"
+                    else "failed",
+                    result.reason_code or "routing_failed",
+                )
+                return
+            if cancellation.is_set() or self._read(record.attempt_id).cancellation_requested:
+                self._finish(record.attempt_id, "cancelled", "operator_cancelled")
+                return
+            if time.monotonic_ns() >= deadline:
+                self._finish(record.attempt_id, "failed", "routing_deadline_exceeded")
+                return
+            alias = (
+                result.target_alias
+                if result.state == "selected"
+                else profile.document.fallback_alias
+            )
+            if alias is None:
+                self._finish(record.attempt_id, "failed", "routing_selection_unresolved")
+                return
+            candidate = next(item for item in profile.document.candidates if item.alias == alias)
+            target = RoutingTarget(
+                alias, candidate.family, candidate.preset_id, candidate.preset_revision
+            )
+            record = self._advance(
+                record.attempt_id,
+                state="selected",
+                selected_target=target,
+                used_fallback=result.state == "uncertain",
+            )
+            self._profile(record.router_profile_id, record.router_profile_revision)
+            selected = resolve_routing_candidates(self._home, (candidate,))[0]
+            from branespace.app.services.agents.routing_profiles.authority import (
+                require_routing_profile_authority,
+            )
+
+            binding = inspect_router_binding(
+                self._home,
+                profile.document.router_provider_id,
+                plugin_source_roots=self._roots,
+                mounted_runtime=self._mounted,
+            )
+            with closing(connect_database(database_path(self._home))) as connection:
+                require_routing_profile_authority(connection, record=profile, binding=binding)
+            if target.family == "agent.run.composition_preset.model_only.v1" and (
+                command["read_requests"] or command["response_construction"] is not None
+            ):
+                raise ValueError("Selected controls require an Agent Profile.")
+            self.require_surface(**surface)
+            if cancellation.is_set() or time.monotonic_ns() >= deadline:
+                self._finish(record.attempt_id, "failed", "routing_dispatch_expired")
+                return
+            record = self._advance(record.attempt_id, state="dispatching")
+            if target.family != "agent.run.composition_preset.model_only.v1":
+                try:
+                    self._prepare_catalogs(
+                        record, profile, candidate, selected, surface, cancellation, deadline
+                    )
+                except RoutingCatalogPreflightFailed as error:
+                    # Only this closed preflight result proves ordinary target
+                    # submission has not begun. Generic dispatch errors remain unknown.
+                    self._finish(record.attempt_id, error.state, error.reason_code)
+                    return
+            try:
+                self._dispatch(record, selected, command, surface)
+            except AgentSessionEndpointRejected, FunctionToolWebEndpointConflict:
+                # A canonical submitted receipt, if present, still wins over
+                # response classification; unknown endpoint failures stay unknown.
+                self._finish(record.attempt_id, "failed", "routing_target_rejected")
+                return
+            # Ordinary acceptance commits its route linkage in the same transaction.
+            if self._read(record.attempt_id).state != "submitted":
+                raise RuntimeError("Routing target acceptance was not proven.")
+        except Exception:
+            current = self._read(record.attempt_id)
+            if current is not None and current.state in ROUTING_ACTIVE_STATES:
+                with suppress(Exception):
+                    self._finish(
+                        record.attempt_id,
+                        "outcome_unknown"
+                        if current.state in {"classifying", "dispatching"}
+                        else "failed",
+                        "routing_execution_unavailable",
+                    )
+                # Failed settlement retains canonical pending custody for readback.
+        finally:
+            command.clear()
+            with self._lock:
+                self._owners.pop(record.attempt_id, None)
+
+    def _prepare_catalogs(
+        self, record, profile, candidate, selected, surface, cancellation, deadline
+    ):
+        from branespace.app.services.agents.routing_profiles.authority import (
+            require_routing_profile_authority,
+        )
+        from branespace.app.services.agents.routing_profiles.candidates import (
+            resolve_routing_candidates,
+        )
+        from branespace.app.services.agents.routing_profiles.errors import RoutingProfileConflict
+
+        def require_current():
+            with self._lock:
+                closed = self._closed
+            current = self._read(record.attempt_id)
+            if (
+                closed
+                or cancellation.is_set()
+                or (current is not None and current.cancellation_requested)
+            ):
+                raise RoutingCatalogPreflightFailed("cancelled")
+            if time.monotonic_ns() >= deadline:
+                raise RoutingCatalogPreflightFailed("preparation_expired")
+            if (
+                current is None
+                or current.state != "dispatching"
+                or current.selected_target != record.selected_target
+            ):
+                raise RoutingCatalogPreflightFailed("unavailable")
+            self.require_surface(**surface)
+            try:
+                profile_current = (
+                    self._profile(record.router_profile_id, record.router_profile_revision)
+                    == profile
+                )
+                selected_current = resolve_routing_candidates(self._home, (candidate,))[0]
+            except RoutingSubmissionRejected, RoutingProfileConflict:
+                raise RoutingCatalogPreflightFailed("tools_changed") from None
+            if not profile_current or selected_current != selected:
+                raise RoutingCatalogPreflightFailed("tools_changed")
+            binding = inspect_router_binding(
+                self._home,
+                profile.document.router_provider_id,
+                plugin_source_roots=self._roots,
+                mounted_runtime=self._mounted,
+            )
+            with closing(connect_database(database_path(self._home))) as connection:
+                require_routing_profile_authority(connection, record=profile, binding=binding)
+
+        refresh_routed_catalogs(
+            self._catalog,
+            profile=selected.record,
+            attempt_id=record.attempt_id,
+            require_current=require_current,
+        )
+
+    def _dispatch(self, record, selected, command, surface):
+        target = record.selected_target
+        common = dict(
+            session_id=record.session_id,
+            preset_id=target.preset_id,
+            text_blocks=tuple(command["text_blocks"]),
+            attachment_egress_confirmed=command["attachment_egress_confirmed"],
+            idempotency_key=record.target_idempotency_key,
+            _routing_attempt_id=record.attempt_id,
+        )
+        if target.family == "agent.run.composition_preset.model_only.v1":
+            if command["read_requests"] or command["response_construction"] is not None:
+                raise ValueError("Selected controls require an Agent Profile.")
+            self._sessions.submit_turn(
+                **common,
+                preset_revision=target.preset_revision,
+                model_id=selected.record.document.model_id,
+                attachments=tuple(
+                    AgentSessionAttachmentSelection(**item) for item in command["attachments"]
+                ),
+                authority_scope=surface["authority_scope"],
+            )
+        else:
+            self._tools.submit(
+                **common,
+                expected_revision=target.preset_revision,
+                attachments=command["attachments"],
+                computer_allowance=command["computer_allowance"],
+                delegation_lifetime_seconds=command["delegation_lifetime_seconds"],
+                read_requests=command["read_requests"],
+                response_construction=command["response_construction"],
+                **surface,
+            )
+
+    def _projection(self, record, surface):
+        if record is None:
+            raise RoutingSubmissionNotFound()
+        submission = None
+        if record.turn_id is not None:
+            turn = self._sessions.get_turn(session_id=record.session_id, turn_id=record.turn_id)
+            submission = AgentSessionTurnSubmissionProjection(turn=turn, duplicate=True)
+        self.require_surface(**surface)
+        return dict(
+            schema_id="conversation.routing_submission.v1",
+            schema_version=1,
+            attempt_id=record.attempt_id,
+            session_id=record.session_id,
+            router_profile_id=record.router_profile_id,
+            router_profile_revision=record.router_profile_revision,
+            revision=record.revision,
+            state=record.state,
+            reason_code=record.reason_code,
+            selected_target=None
+            if record.selected_target is None
+            else asdict(record.selected_target),
+            router_invocation_id=record.router_invocation_id,
+            classifier_invocation_id=record.classifier_invocation_id,
+            submission=submission,
+        )
+
+    def _recover(self):
+        while True:
+
+            def recover(store, _):
+                pending = store.pending()
+                for record in pending:
+                    store.advance(
+                        record,
+                        state="outcome_unknown"
+                        if record.state in {"classifying", "dispatching"}
+                        else "failed",
+                        reason_code="routing_runtime_restarted",
+                    )
+                return bool(pending)
+
+            if not self._transaction(recover):
+                return
+
+    def close(self):
+        with self._lock:
+            self._closed = True
+            for cancellation, _thread, _deadline in self._owners.values():
+                cancellation.set()

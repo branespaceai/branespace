@@ -47,6 +47,7 @@ PLUGIN_AUTHOR_API_LEAVES: Final = frozenset(
         "branespace.plugin_api.contracts.connection_authorization_oauth_v1",
         "branespace.plugin_api.runtime.connection_authorization_v1",
         "branespace.plugin_api.runtime.agent_tool_contributions_v1",
+        "branespace.plugin_api.runtime.agent_tool_contributions_v1.model_arguments",
         "branespace.plugin_api.runtime.agent_run_provider_context_v2",
         "branespace.plugin_api.runtime.agent_skills_v1",
         "branespace.plugin_api.runtime.remote_connection_context_v1",

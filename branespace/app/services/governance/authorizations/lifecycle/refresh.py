@@ -2,7 +2,7 @@
 
 import secrets
 import time
-from contextlib import closing
+from contextlib import closing, nullcontext
 from uuid import uuid4
 
 from branespace.app.runtime.oauth.metadata_http import (
@@ -13,6 +13,9 @@ from branespace.app.runtime.oauth.writer_owner import OAuthWriterOwner
 from branespace.app.services.extensions.runtime.loading.queries import (
     _revalidate_exact_provider_runtime_route,
     _seal_exact_provider_runtime_route,
+)
+from branespace.app.services.extensions.runtime.mounted.mounted_currentness import (
+    _borrow_published_runtime_sources,
 )
 from branespace.app.services.governance.authorizations.ceremony.callback import saved_source
 from branespace.app.services.governance.authorizations.ceremony.exchange import (
@@ -31,6 +34,9 @@ from branespace.app.services.governance.authorizations.custody.credentials impor
     OAuthCredentialVault,
 )
 from branespace.app.services.governance.authorizations.custody.token import OAuthTokenCustody
+from branespace.app.services.governance.authorizations.lifecycle.refresh_diagnostics import (
+    report_refresh_failure,
+)
 from branespace.bootstrap.home.paths import resolve_home
 from branespace.data_layer.sqlite.database.manager import (
     connect_existing_database,
@@ -298,6 +304,7 @@ class _RefreshAttempt:
                     consumer_class=source["consumer_class"],
                     connection_id=approval.payload["parents"]["connection_id"],
                     callback_uri=approval.payload["parents"]["registration_record"]["callback_uri"],
+                    _source_inputs=source_inputs,
                 )
 
             def parents(operation, approval, participant_scope):
@@ -349,7 +356,23 @@ class _RefreshAttempt:
             effects = SQLiteAuthorizationMetadataEffectStore(
                 store, require_effect_current=current, require_result=result
             )
-            with self._journal_writer.transaction(store) as scope:
+            # Borrow inert release declarations only. Current source, connection,
+            # registration, grant and recipient checks still run in this writer.
+            # Both publication checks complete before this transaction commits;
+            # rejection must roll back its dispatch/publication mutation too.
+            source_fence = (
+                _borrow_published_runtime_sources(
+                    home=self._home,
+                    plugin_source_roots=self._roots,
+                    mounted_runtime=self._mounted,
+                    runtime=self._mounted.loading_result_for_host(
+                        app_home=self._home, source_roots=self._roots
+                    ),
+                )
+                if live
+                else nullcontext(None)
+            )
+            with self._journal_writer.transaction(store) as scope, source_fence as source_inputs:
                 return work(store, effects, None, scope, resolve)
 
         try:
@@ -597,6 +620,7 @@ class _RefreshAttempt:
     def run(self):
         vault = OAuthCredentialVault() if self._vault is None else OAuthCredentialVault(self._vault)
         custody = material = private = refresh = prior = None
+        started, phase = time.monotonic(), "reservation"
         try:
             reserved = self._reserve()
             if self._effect is None:
@@ -656,11 +680,14 @@ class _RefreshAttempt:
                 load_parameters=parameters,
                 post_once=transport.post_once,
             )
+            phase = "provider_call"
             response = self._route._handler_callable(request, custody.context)
+            phase = "response_validation"
             commitment, private = custody.finish(
                 OAuthTokenRefreshResponse(getattr(response, "payload", response))
             )
             self._validated_result = (self._invocation.digest, commitment)
+            phase = "effect_trace"
             self._effect = self._writer(
                 lambda store, effects, admission, scope, resolve: effects.trace(
                     scope=scope,
@@ -677,6 +704,7 @@ class _RefreshAttempt:
                     protocol_error_code=observation["diagnostic_code"],
                 )
             material = self._material(observation, custody.dispatched_at_epoch_ms, refresh)
+            phase = "candidate_write"
             evidence = vault.write_candidate(
                 connection_id=self._connection_id,
                 material=material,
@@ -704,12 +732,15 @@ class _RefreshAttempt:
                     require_evidence=proof,
                 )
 
+            phase = "candidate_validation"
             validation = self._writer(validate)
+            phase = "publication"
             self._writer(
                 lambda store, effects, admission, scope, resolve: store.publish_candidate(
                     scope=scope, validation=validation, require_evidence=proof
                 )
             )
+            phase = "settlement"
             result = self._writer(
                 lambda store, effects, admission, scope, resolve: store.settle_published(
                     scope=scope, expected_operation=self._current(store)[1]
@@ -718,7 +749,14 @@ class _RefreshAttempt:
             )
             self._closed = True
             return result
-        except Exception:
+        except Exception as error:
+            report_refresh_failure(
+                operation=self._operation,
+                phase=phase,
+                started=started,
+                deadline=self._end,
+                error=error,
+            )
             if self._uncertain:
                 raise OAuthRefreshUnavailable from None
             if self._effect is not None:

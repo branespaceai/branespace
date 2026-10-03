@@ -44,6 +44,7 @@ from branespace.kernel.services.agent_runs import agent_run_initialized_prefix_m
 from .bindings import PreparedAgentRunBinding
 from .context import (
     AgentRunBoundModelAttemptResult,
+    AgentRunConversationHistoryAuthorityDenied,
     AgentRunConversationHistoryAuthorityRevalidator,
     AgentRunConversationHistorySourceReader,
     AgentRunOperationBindingContext,
@@ -418,18 +419,24 @@ def _invoke_prepared_agent_run(
         def revalidate_history_materialization(
             grants: ScopedPermissionGrantStore,
         ) -> None:
-            require_prepared_agent_run_conversation_history_authority_in_transaction(
-                grants=grants,
-                runtime_snapshot=preparation.runtime_loading_result,
-                prepared=prepared,
-            )
+            try:
+                require_prepared_agent_run_conversation_history_authority_in_transaction(
+                    grants=grants,
+                    runtime_snapshot=preparation.runtime_loading_result,
+                    prepared=prepared,
+                )
+            except AgentRunModelAuthorityRejected:
+                raise AgentRunConversationHistoryAuthorityDenied from None
 
         def revalidate_history_before_model_custody() -> None:
-            require_prepared_agent_run_conversation_history_authority(
-                home=app_home,
-                runtime_snapshot=preparation.runtime_loading_result,
-                prepared=prepared,
-            )
+            try:
+                require_prepared_agent_run_conversation_history_authority(
+                    home=app_home,
+                    runtime_snapshot=preparation.runtime_loading_result,
+                    prepared=prepared,
+                )
+            except AgentRunModelAuthorityRejected:
+                raise AgentRunConversationHistoryAuthorityDenied from None
 
         history_materialization_authority_revalidator = revalidate_history_materialization
         history_authority_revalidator = revalidate_history_before_model_custody
@@ -490,7 +497,9 @@ def _invoke_prepared_agent_run(
         handler_outcome = classify_agent_run_handler_outcome(
             cardinality_violated=snapshot.cardinality_violated,
             attempt_state=(
-                snapshot.attempt.attempt_state if snapshot.attempt is not None else None
+                snapshot.attempt.attempt_state
+                if snapshot.attempt is not None
+                else snapshot.conversation_history_failure_state
             ),
             provider_failed=provider_failed,
             provider_result_valid=provider_result is not None,

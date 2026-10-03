@@ -145,6 +145,48 @@ otherwise it merely builds on the prior decision.
 
 ## Current Decision Spine
 
+ADR-148's owner-approved 2026-10-03 Web-budget amendment, coordinated with
+ADR-081/159, separates a finite configurable provider request budget from result
+validation. Completed, validated answers survive observed action overruns with
+content-free numeric diagnostics. The requested limit is not a provider-side
+cost guarantee; existing completion, source/byte bounds, exact authority and
+no-replay rules remain. Its same-day result amendment replaces all-actions-completed
+validation with completed response/answer and at least one completed native Web action.
+Known unsuccessful or unfinished action evidence is discarded with content-free counts;
+statuses are never rewritten. Unknown statuses, incomplete envelopes and transport
+timeouts still fail. The public Web/image contracts and Run budgets are unchanged.
+
+ADR-171's owner-approved 2026-10-01 pre-execution routing boundary adds the
+plugin-owned `profile.route.v1` capability and independent
+`profile.routing.preset.v1` family. A finite set of exact saved executable
+Profiles bounds selection; optional classifier inference has separate exact
+disclosure and model authority. Only valid uncertainty may use an explicitly
+configured fallback. Core reserves and records the decision before ordinary
+submission, preserving idempotency, the conversation busy fence and uncertain
+outcomes. The selected routing Profile remains separate from actual execution.
+Its same-day bounded callback amendment permits an optional positive output-token
+limit; omission defers to model-provider defaults while fixed result bounds and
+single-attempt semantics remain unchanged.
+Existing engines, model packages, target grants and active Runs are unchanged.
+ADR-159's owner-approved 2026-10-02 unified-callable amendment adds one v4
+model-facing catalogue and correlated exchange, with provider-owned representation.
+Existing selected native/plugin owners retain exact permissions, effects, budgets
+and uncertainty; old packages and Profiles are unchanged. ADR-071/081/117/123/136/148/165
+are reciprocal only for this additive boundary; the existing companion fixes limits.
+
+ADR-159's owner-authorized 2026-10-03 argument-normalization clarification admits
+one optional pure provider SDK for bounded lexical repair of complete argument
+objects. Native schema codecs remain reversible and provider-owned; Core keeps
+exact schemas, duplicate-key rejection, approval and effect settlement. Truncated
+or multiple argument documents receive no inferred completion or prefix dispatch.
+
+The coordinated ADR-159/171 2026-10-02 clarification composes existing local
+catalog-readiness preflight for the chosen Agent before ordinary submission.
+Original presenter custody, active exact catalog grants, saved lineage,
+at-most-one discovery and the original routing deadline remain binding.
+Catalog uncertainty never becomes permission to retry or reroute; existing
+catalog and credential owners retain any already admitted work.
+
 ADR-159's owner-approved 2026-10-01 refresh-handoff clarification permits one
 fresh exact review after confirmed successful OAuth renewal exhausts the old
 review before catalog reservation. The original preparation budget, unchanged
@@ -185,6 +227,9 @@ transfer of its exact proved base. Historical Jobs and uncertainty stay immutabl
 Current grants never arise from compatibility, meaningful semantic changes still
 require rebuilding, and unavailable proof is not evidence of required reindexing.
 No new ADR, companion, vector relabeling or cross-authority fallback is introduced.
+Its owner-approved 2026-10-01 amendment admits proved semantically neutral source-settings
+revisions for the same Core-local dataset. Canonical Job/settings history reconstructs
+the old scope exactly; current grants and a fresh route Job remain mandatory.
 
 ADR-159's owner-approved 2026-09-30 amendment, coordinated with ADR-121/163,
 uses additive context-disclosure v5 for function-tool Profiles. Closed host-derived
@@ -560,6 +605,9 @@ contract-specific Agentic and embedding composition presets
 ADR-097 -> ADR-116 -> ADR-127 -> ADR-128
                     -> ADR-123 -> ADR-135 -> ADR-146 -> ADR-147 -> ADR-148 -> ADR-163
                     -> ADR-131
+
+plugin-owned pre-execution selection of exact executable Profiles
+ADR-097 -> ADR-127 -> ADR-134 -> ADR-135 -> ADR-171
 
 plugin-owned computer execution
 ADR-004 -> ADR-097 -> ADR-122 -> ADR-123 -> ADR-147 -> ADR-163
@@ -1514,7 +1562,7 @@ is preserved at annotated tag `adr-baseline-2026-07-12`, commit
 its current anchor where one exists. Current files must not cite removed ADRs;
 historical records available through named baselines may retain old references
 that resolve through the map and baseline. Removed and allocated numbers are
-permanently reserved. The next eligible number is `171`.
+permanently reserved. The next eligible number is `172`.
 
 Do not create redirect stubs, symlink forests, duplicate archive ADRs, or a
 second authoritative register.

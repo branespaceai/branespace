@@ -49,6 +49,7 @@ from branespace.kernel.domain.substrate.json_values import (
 from branespace.kernel.domain.tools.agent.authority.scopes import (
     INSTRUCTION_CONTEXT_FUNCTION_TOOLS_PROFILE,
     OPTIONAL_CONTEXT_FUNCTION_TOOLS_PROFILE,
+    UNIFIED_FUNCTION_TOOLS_PROFILE,
 )
 from branespace.kernel.domain.tools.agent.declarations.definitions import (
     tool_definition_set_digest,
@@ -401,7 +402,7 @@ class _AgentRunSequentialWorkerOperationResult:
                 "web_search": _MAX_NATIVE_TOOL_RESULT_CANONICAL_BYTES,
                 "tool_model_inference": 524_288,
                 "tool_model_composed_inference": 524_288,
-                "tool_model_instruction_inference": 524_288,
+                "tool_model_instruction_inference": 2 * 524_288 + 4096,
                 "tool_use": 8192,
                 "skill_catalog": 524288,
                 "skill_read": 524288,
@@ -527,10 +528,23 @@ def _receive_worker_message(
             label="provider result",
         )
         return kind, provider_result
-    _require_exact_fields(body, _WORKER_FAILURE_FIELDS)
+    _require_exact_fields(
+        body,
+        _WORKER_FAILURE_FIELDS | {"diagnostics"}
+        if "diagnostics" in body
+        else _WORKER_FAILURE_FIELDS,
+    )
     _require_identity_fields(body, identity, affinity)
     if body["reason"] not in _WORKER_FAILURE_REASONS:
         raise ValueError("sequential agent worker failure is invalid.")
+    from branespace.app.runtime.agent_worker.diagnostics import report_worker_failure
+
+    report_worker_failure(
+        identity=identity,
+        affinity=affinity,
+        reason=body["reason"],
+        diagnostics=body.get("diagnostics"),
+    )
     return kind, body["reason"]
 
 
@@ -619,6 +633,7 @@ def _send_worker_failure(
     *,
     reason: str,
     deadline_monotonic_ns: int | None,
+    diagnostics=None,
 ) -> None:
     if reason not in _WORKER_FAILURE_REASONS:
         raise ValueError("sequential agent worker failure is invalid.")
@@ -627,7 +642,8 @@ def _send_worker_failure(
         kind=_WORKER_FAILURE_KIND,
         identity=identity,
         affinity=affinity,
-        values={"reason": reason},
+        values={"reason": reason}
+        | ({"diagnostics": diagnostics} if diagnostics is not None else {}),
         deadline_monotonic_ns=deadline_monotonic_ns,
     )
 
@@ -775,6 +791,7 @@ def _validate_provider_context(value: Any) -> Mapping[str, Any]:
             not in (
                 OPTIONAL_CONTEXT_FUNCTION_TOOLS_PROFILE,
                 INSTRUCTION_CONTEXT_FUNCTION_TOOLS_PROFILE,
+                UNIFIED_FUNCTION_TOOLS_PROFILE,
             )
         ):
             raise ValueError("computer artifact acquisition is unavailable.")

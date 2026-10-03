@@ -1,0 +1,471 @@
+"""Routed decisions enter existing HTTP and hosted Agent execution boundaries."""
+
+import time
+import unittest
+from contextlib import ExitStack, nullcontext
+from dataclasses import replace
+from types import SimpleNamespace
+from unittest.mock import patch
+
+from fastapi.testclient import TestClient
+
+from branespace.app.server.features.agents.agent_sessions.composition import AppAgentSessionEndpoint
+from branespace.app.server.features.agents.agent_sessions.routing import AppRoutingSessionEndpoint
+from branespace.app.services.agents.routing.invocation import RoutingInvocationResult
+from branespace.kernel.domain.agents.presets.routing_presets import RoutingProfileCandidate
+from branespace.surfaces.http.application.asgi import create_asgi_app
+from branespace.surfaces.http.features.agents.agent_sessions.function_tool_contracts import (
+    FunctionToolWebEndpointConflict,
+)
+from branespace.surfaces.http.features.agents.agent_sessions.routing_contracts import (
+    RoutingSubmissionRejected,
+)
+from tests.integration.agents.function_tool_preparation.submissions import (
+    test_submission as hosted_fixture,
+)
+from tests.integration.agents.routing import test_submission as routing_fixture
+from tests.integration.agents.sessions.http_session_fixtures import route_services
+from tests.support.extensions.mcp_gateway import fault_server, reply, tool
+
+
+class RoutingHttpTests(unittest.TestCase):
+    def setUp(self):
+        self.f = routing_fixture.RoutingSubmissionTests()
+        self.f.setUp()
+        self.addCleanup(self.f.doCleanups)
+        self.client = TestClient(
+            create_asgi_app(
+                services=replace(
+                    route_services(self.f.sessions), routing_submission_endpoint=self.f.owner
+                )
+            )
+        )
+        self.addCleanup(self.client.close)
+        self.path = f"/api/v1/agent-sessions/{self.f.session}/routing-turns"
+        self.headers = {
+            "Authorization": "Bearer local-secret",
+            "Origin": self.f.surface["shell_origin"],
+            "Branespace-Presenter-Session-Id": self.f.surface["presenter_session_id"],
+            "Idempotency-Key": "routed-request",
+        }
+        self.body = dict(
+            router_profile_id=self.f.profile.profile_id,
+            expected_revision=self.f.profile.revision,
+            goal=[{"type": "text", "text": "task"}],
+            computer_allowance=1,
+            delegation_lifetime_seconds=60,
+        )
+
+    def test_http_quick_receipt_poll_and_lazy_provenance_preserve_target_identity(self):
+        response = self.client.post(self.path, headers=self.headers, json=self.body)
+        self.assertEqual(response.status_code, 202, response.text)
+        self.assertEqual(response.json()["state"], "reserved")
+        self.assertEqual(response.headers["cache-control"], "no-store")
+        self.assertTrue(self.f.started.wait(5))
+        final = self.f.wait()
+        polled = self.client.get(self.path + "/submission", headers=self.headers)
+        self.assertEqual(polled.status_code, 200, polled.text)
+        self.assertEqual(polled.json()["state"], "submitted")
+        turn = final["submission"].turn
+        provenance = self.client.get(
+            f"/api/v1/agent-sessions/{self.f.session}/turns/{turn.turn_id}/routing",
+            headers=self.headers,
+        )
+        self.assertEqual(provenance.status_code, 200, provenance.text)
+        self.assertEqual(
+            provenance.json()["selected_target"]["preset_id"], self.f.candidate.preset_id
+        )
+
+    def test_closed_input_and_trusted_presenter_headers_precede_classification(self):
+        for body in (
+            {**self.body, "target_alias": "invented"},
+            {**self.body, "preset_id": self.f.candidate.preset_id},
+        ):
+            rejected = self.client.post(self.path, headers=self.headers, json=body)
+            self.assertEqual(rejected.status_code, 422, rejected.text)
+        missing = self.client.post(
+            self.path,
+            headers={
+                key: value
+                for key, value in self.headers.items()
+                if key != "Branespace-Presenter-Session-Id"
+            },
+            json=self.body,
+        )
+        self.assertEqual(missing.status_code, 422)
+        self.assertEqual(self.f.calls, [])
+
+
+class RoutingFunctionToolHandoffTests(unittest.TestCase):
+    def test_existing_hosted_worker_approvals_and_effect_custody_survive_routed_acceptance(self):
+        self.exercise_routed_worker(expired=False)
+
+    def test_expired_selected_catalog_refreshes_once_before_routed_agent_acceptance(self):
+        self.exercise_routed_worker(expired=True)
+
+    def exercise_routed_worker(self, *, expired):
+        fixture = hosted_fixture.FunctionToolHostedWebEndpointTests()
+        fixture.setUp()
+        self.addCleanup(fixture.doCleanups)
+        target = fixture.f.roles.profile.record
+        candidate = RoutingProfileCandidate(
+            "agent",
+            "agent.run.composition_preset.sequential_function_tools_trusted_host.v1",
+            target.preset_id,
+            target.revision,
+            "Use selected tools",
+        )
+        profile = SimpleNamespace(
+            profile_id="preset_" + "e" * 32,
+            revision="rev_" + "f" * 32,
+            status="active",
+            document=SimpleNamespace(
+                router_provider_id="ai.example.router.default",
+                candidates=(candidate,),
+                fallback_alias=None,
+            ),
+        )
+        owner = AppRoutingSessionEndpoint(
+            app_home=fixture.h.home,
+            plugin_source_roots=fixture.f.roles.profile.source_roots,
+            mounted_runtime=fixture.f.roles.profile.mounted_runtime,
+            session_endpoint=AppAgentSessionEndpoint(service=fixture.f.f.sessions, worker=None),
+            function_tool_endpoint=fixture.endpoint,
+            remote_catalog=fixture.f.f.f.catalog,
+        )
+        self.addCleanup(owner.close)
+        cached = []
+        catalog_requests = []
+        remote = fixture.f.f.f
+
+        def routed_submit(**changes):
+            command = dict(
+                session_id=fixture.f.f.session_id,
+                router_profile_id=profile.profile_id,
+                expected_revision=profile.revision,
+                text_blocks=("Use the selected tool, then answer.",),
+                computer_allowance=1,
+                delegation_lifetime_seconds=600,
+                idempotency_key=fixture.f.f.key,
+                **fixture.surface,
+            )
+            command.update(changes)
+            with (
+                fault_server(
+                    remote.http,
+                    lambda body, _: reply(body, {"tools": [tool("first"), tool("second")]}),
+                )
+                if expired
+                else nullcontext(())
+            ) as requests:
+                try:
+                    receipt = owner.submit(**command)
+                except RoutingSubmissionRejected as error:
+                    raise FunctionToolWebEndpointConflict() from error
+                with owner._lock:
+                    retained = owner._owners.get(receipt["attempt_id"])
+                if retained is not None:
+                    retained[1].join(10)
+                    self.assertFalse(retained[1].is_alive())
+                catalog_requests.extend(requests)
+            final = owner.read_submission(
+                session_id=fixture.f.f.session_id,
+                idempotency_key=fixture.f.f.key,
+                **fixture.surface,
+            )
+            self.assertEqual(final["state"], "submitted")
+            if not cached:
+                cached.append(final["submission"])
+            self.assertEqual(final["submission"].turn.turn_id, cached[0].turn.turn_id)
+            return cached[0]
+
+        fixture.submit = routed_submit
+        clocks = ExitStack()
+        self.addCleanup(clocks.close)
+        if expired:
+            # Advance the catalog's two-clock witness, without moving the
+            # independent Run/tool UTC deadline clock five minutes forward.
+            catalog_clock = SimpleNamespace(
+                time_ns=lambda: remote.observation.expires_at_epoch_ms * 1_000_000,
+                monotonic_ns=time.monotonic_ns,
+            )
+            for module in (
+                "branespace.app.services.governance.connections.catalog.discovery",
+                "branespace.app.services.governance.connections.catalog.saved_observations",
+                "branespace.app.services.agents.routing.catalog_readiness",
+            ):
+                clocks.enter_context(patch(module + ".time", catalog_clock))
+        with (
+            patch.object(owner, "_profile", return_value=profile),
+            patch(
+                "branespace.app.server.features.agents.agent_sessions.routing.inspect_router_binding",
+                return_value=SimpleNamespace(classifier=None),
+            ),
+            patch(
+                "branespace.app.server.features.agents.agent_sessions.routing.routing_context",
+                return_value=((), None),
+            ),
+            patch(
+                "branespace.app.services.agents.routing_profiles.authority.require_routing_profile_authority",
+                return_value=(),
+            ),
+            patch(
+                "branespace.app.services.agents.routing.invocation.invoke_profile_route",
+                return_value=RoutingInvocationResult("selected", target_alias="agent"),
+            ) as invoke,
+        ):
+            fixture.exercise_hosted_tool_worker(retire=False)
+        self.assertEqual(invoke.call_count, 1)
+        self.assertEqual(len(catalog_requests), 1 if expired else 0)
+        self.assertTrue(all(body["method"] == "tools/list" for _, _, body in catalog_requests))
+        self.assertEqual(fixture.h.preset, target)
+        route = owner.for_turn(
+            session_id=fixture.f.f.session_id, turn_id=cached[0].turn.turn_id, **fixture.surface
+        )
+        self.assertEqual(route["router_profile_id"], profile.profile_id)
+        self.assertEqual(route["submission"].turn.state, "completed")
+
+
+class RoutingCatalogPreflightTests(unittest.TestCase):
+    """Closed preflight branching; real catalog/turn composition is exercised above."""
+
+    def setUp(self):
+        from branespace.app.services.agents.routing import catalog_readiness as readiness
+        from branespace.app.services.governance.connections.catalog.discovery import (
+            RemoteCatalogDiscovery,
+        )
+
+        self.readiness = readiness
+        self.catalog = object.__new__(RemoteCatalogDiscovery)
+        self.fresh, self.calls, self.checked = set(), [], []
+        self.latest = dict(status="observed", dispatch_status="completed", diagnostic_code=None)
+        self.bindings = tuple(
+            SimpleNamespace(payload={"source_class": "remote_mcp", "source": source})
+            for source in ("first", "second")
+        )
+        self.profile = SimpleNamespace(
+            document=SimpleNamespace(function_tool_bindings=SimpleNamespace(bindings=self.bindings))
+        )
+        self.review = SimpleNamespace(
+            authority_requirement_id="exact-review",
+            grant_status="active",
+            grant_revision=3,
+            selection_revision=2,
+        )
+        self.catalog._authority = SimpleNamespace(inspect_saved=lambda **_: self.review)
+        self.catalog.inspect_latest = lambda **_: SimpleNamespace(**self.latest)
+        self.catalog.discover_command = self.discover
+        self.enterContext(patch.object(readiness, "selected_binding_observations", self.observe))
+
+    def observe(self, catalog, bindings):
+        self.assertIs(catalog, self.catalog)
+        self.checked.append(tuple(item.payload["source"] for item in bindings))
+        return tuple(
+            SimpleNamespace(
+                cutoff_ns=time.monotonic_ns() + (300_000_000_000 if source in self.fresh else 0),
+                expires_at_epoch_ms=time.time_ns() // 1_000_000
+                + (300_000 if source in self.fresh else 0),
+                journal=SimpleNamespace(
+                    record=SimpleNamespace(
+                        payload={
+                            "authority_scope": {"remote_source_id": source},
+                            "connection_id": source,
+                        }
+                    )
+                ),
+            )
+            for source in dict.fromkeys(item.payload["source"] for item in bindings)
+        )
+
+    def discover(self, **command):
+        self.calls.append(command)
+        self.fresh.add(command["source_id"])
+        return SimpleNamespace(status="observed", dispatch_status="completed")
+
+    def run_preflight(self, require_current=lambda: None):
+        return self.readiness.refresh_routed_catalogs(
+            self.catalog,
+            profile=self.profile,
+            attempt_id="exact-attempt",
+            require_current=require_current,
+        )
+
+    def test_two_expired_targets_refresh_once_each_then_complete_set_is_fresh(self):
+        self.run_preflight()
+        self.assertEqual([value["source_id"] for value in self.calls], ["first", "second"])
+        self.assertTrue(all(value["command_origin"] == "local.http" for value in self.calls))
+        self.assertEqual(len({value["idempotency_key"] for value in self.calls}), 2)
+        self.assertIn(("first", "second"), self.checked)
+        self.run_preflight()
+        self.assertEqual(len(self.calls), 2)
+
+    def test_latest_unknown_blocks_even_when_old_observations_are_fresh(self):
+        self.fresh.update(("first", "second"))
+        for state, dispatch in (
+            ("outcome_unknown", "unknown"),
+            ("observed", "unknown"),
+        ):
+            with self.subTest(state=state, dispatch=dispatch):
+                self.latest.update(status=state, dispatch_status=dispatch)
+                with self.assertRaises(self.readiness.RoutingCatalogPreflightFailed) as caught:
+                    self.run_preflight()
+                self.assertEqual(caught.exception.state, "outcome_unknown")
+                self.assertEqual(caught.exception.reason_code, "routing_catalog_outcome_unknown")
+        self.assertEqual(self.calls, [])
+
+    def test_existing_refresh_settles_before_any_new_discovery(self):
+        for state, dispatch in (("reserved", "not_started"), ("dispatch_started", "started")):
+            with self.subTest(state=state):
+                self.fresh.clear()
+                self.latest.update(status=state, dispatch_status=dispatch)
+
+                def settle(_):
+                    self.latest.update(status="observed", dispatch_status="completed")
+                    self.fresh.update(("first", "second"))
+
+                with patch.object(self.readiness.time, "sleep", side_effect=settle) as sleep:
+                    self.run_preflight()
+                self.assertEqual(sleep.call_count, 1)
+                self.assertEqual(self.calls, [])
+
+    def test_pending_refresh_wait_is_bounded_and_never_replays(self):
+        self.latest.update(status="dispatch_started", dispatch_status="started")
+        clock = SimpleNamespace(now=time.monotonic_ns(), waits=[])
+
+        def sleep(seconds):
+            clock.waits.append(seconds)
+            clock.now += int(seconds * 1_000_000_000)
+
+        # Expire a positive wait budget without delaying the test.
+        with (
+            patch.object(self.readiness, "_CATALOG_SETTLEMENT_WAIT_NS", 500_000_000),
+            patch.object(
+                self.readiness,
+                "time",
+                SimpleNamespace(
+                    monotonic_ns=lambda: clock.now,
+                    time_ns=time.time_ns,
+                    sleep=sleep,
+                ),
+            ),
+            self.assertRaises(self.readiness.RoutingCatalogPreflightFailed) as caught,
+        ):
+            self.run_preflight()
+        self.assertEqual(sum(clock.waits), 0.5)
+        self.assertEqual(caught.exception.reason_code, "routing_catalog_outcome_unknown")
+        self.assertEqual(self.calls, [])
+
+    def test_pending_refresh_wait_rechecks_original_cancellation_and_deadline(self):
+        for reason in ("cancelled", "preparation_expired"):
+            with self.subTest(reason=reason):
+                self.latest.update(status="dispatch_started", dispatch_status="started")
+                state = SimpleNamespace(stopped=False)
+
+                def stop(_, state=state):
+                    state.stopped = True
+
+                def current(state=state, reason=reason):
+                    if state.stopped:
+                        raise self.readiness.RoutingCatalogPreflightFailed(reason)
+
+                with (
+                    patch.object(self.readiness.time, "sleep", side_effect=stop),
+                    self.assertRaises(self.readiness.RoutingCatalogPreflightFailed) as caught,
+                ):
+                    self.run_preflight(current)
+                self.assertEqual(caught.exception.reason_code, "routing_catalog_" + reason)
+                self.assertEqual(self.calls, [])
+
+    def test_pending_refresh_that_becomes_unknown_stops_without_replay(self):
+        self.latest.update(status="dispatch_started", dispatch_status="started")
+
+        def uncertain(_):
+            self.latest.update(status="outcome_unknown", dispatch_status="unknown")
+
+        with (
+            patch.object(self.readiness.time, "sleep", side_effect=uncertain) as sleep,
+            self.assertRaises(self.readiness.RoutingCatalogPreflightFailed) as caught,
+        ):
+            self.run_preflight()
+        self.assertEqual(caught.exception.reason_code, "routing_catalog_outcome_unknown")
+        self.assertEqual(sleep.call_count, 1)
+        self.assertEqual(self.calls, [])
+
+    def test_changed_lineage_in_any_target_prevents_all_discovery(self):
+        from branespace.app.services.governance.connections.catalog.discovery import (
+            RemoteCatalogObservationChanged,
+        )
+
+        def changed(catalog, bindings):
+            if self.bindings[1] in bindings:
+                raise RemoteCatalogObservationChanged("private canary")
+            return self.observe(catalog, bindings)
+
+        with (
+            patch.object(self.readiness, "selected_binding_observations", changed),
+            self.assertRaises(self.readiness.RoutingCatalogPreflightFailed) as caught,
+        ):
+            self.run_preflight()
+        self.assertEqual(caught.exception.reason_code, "routing_catalog_tools_changed")
+        self.assertNotIn("private canary", str(caught.exception))
+        self.assertEqual(self.calls, [])
+
+    def test_revoked_exact_catalog_grant_never_discovers(self):
+        self.review.grant_status = "revoked"
+        with self.assertRaises(self.readiness.RoutingCatalogPreflightFailed) as caught:
+            self.run_preflight()
+        self.assertEqual(caught.exception.reason_code, "routing_catalog_authorization_required")
+        self.assertEqual(self.calls, [])
+
+    def test_unknown_result_wins_over_post_refresh_cancellation_and_is_not_retried(self):
+        def uncertain(**command):
+            self.calls.append(command)
+            return SimpleNamespace(status="outcome_unknown", dispatch_status="unknown")
+
+        def current():
+            if self.calls:
+                raise self.readiness.RoutingCatalogPreflightFailed("cancelled")
+
+        self.catalog.discover_command = uncertain
+        with self.assertRaises(self.readiness.RoutingCatalogPreflightFailed) as caught:
+            self.run_preflight(current)
+        self.assertEqual(caught.exception.reason_code, "routing_catalog_outcome_unknown")
+        self.assertEqual(len(self.calls), 1)
+
+    def test_known_conflict_and_generic_refresh_error_keep_distinct_certainty(self):
+        from branespace.app.services.governance.connections.catalog.discovery import (
+            RemoteCatalogDiscoveryConflict,
+        )
+
+        for error, expected in (
+            (RemoteCatalogDiscoveryConflict("canary"), "failed"),
+            (RuntimeError("canary"), "outcome_unknown"),
+        ):
+            with self.subTest(error=type(error).__name__):
+                with (
+                    patch.object(self.catalog, "discover_command", side_effect=error) as call,
+                    self.assertRaises(self.readiness.RoutingCatalogPreflightFailed) as caught,
+                ):
+                    self.run_preflight()
+                self.assertEqual(caught.exception.state, expected)
+                self.assertNotIn("canary", str(caught.exception))
+                self.assertEqual(call.call_count, 1)
+
+    def test_cancel_or_deadline_after_settled_refresh_stops_before_next_target(self):
+        for reason in ("cancelled", "preparation_expired"):
+            with self.subTest(reason=reason):
+                self.fresh.clear()
+                self.calls.clear()
+
+                def current(reason=reason):
+                    if self.calls:
+                        raise self.readiness.RoutingCatalogPreflightFailed(reason)
+
+                with self.assertRaises(self.readiness.RoutingCatalogPreflightFailed) as caught:
+                    self.run_preflight(current)
+                self.assertEqual(caught.exception.reason_code, "routing_catalog_" + reason)
+                self.assertEqual(len(self.calls), 1)
+
+
+if __name__ == "__main__":
+    unittest.main()

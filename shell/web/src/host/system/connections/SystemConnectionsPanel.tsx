@@ -31,6 +31,11 @@ export interface ConnectionToolsSetupRequest {
   readonly sourceId: string;
   readonly connectionId: string;
 }
+export interface ConnectionReviewRequest {
+  readonly id: number;
+  readonly connectionId: string;
+  readonly connectionTypeId: string;
+}
 
 interface SystemConnectionsPanelProps {
   authorityAvailable: boolean;
@@ -41,6 +46,8 @@ interface SystemConnectionsPanelProps {
   catalogLoading: boolean;
   refreshRevision: number;
   setupRequest?: ConnectionToolsSetupRequest;
+  reviewRequest?: ConnectionReviewRequest;
+  onReviewClose?: () => void;
   onOpenProfiles?: () => void;
   onOpenPlugins?: () => void;
 }
@@ -73,6 +80,8 @@ export function SystemConnectionsPanel(props: SystemConnectionsPanelProps) {
   const [uncertain, setUncertain] = createSignal(false);
   let generation = 0;
   let setupRequestId: number | undefined;
+  let reviewRequestId: number | undefined;
+  let editorReview: ConnectionReviewRequest | undefined;
   let read: AbortController | undefined;
   let command: AbortController | undefined;
   const declarations = () => props.catalog?.connectionTypes ?? [];
@@ -136,6 +145,7 @@ export function SystemConnectionsPanel(props: SystemConnectionsPanelProps) {
     read?.abort();
     command?.abort();
     setEditor(undefined);
+    editorReview = undefined;
     setDetailsId(undefined);
     setTransition(undefined);
     setSetupBusy(false);
@@ -152,6 +162,7 @@ export function SystemConnectionsPanel(props: SystemConnectionsPanelProps) {
   // current declarations/revisions again when a user explicitly submits.
   createEffect(() => {
     if (!canManage()) return;
+    if (props.reviewRequest) return;
     if (editor() || detailsId() || transition() || busy() || setupBusy()) {
       read?.abort();
       read = undefined;
@@ -173,6 +184,19 @@ export function SystemConnectionsPanel(props: SystemConnectionsPanelProps) {
       }
       setDetailsId(undefined);
       void refresh(navigation);
+    });
+  });
+  createEffect(() => {
+    const navigation = props.reviewRequest;
+    if (!navigation || navigation.id === reviewRequestId || !canManage() || props.catalogLoading) return;
+    untrack(() => {
+      reviewRequestId = navigation.id;
+      if (busy() || setupBusy() || uncertain() || editor() || transition()) {
+        setError("Close the current connection review before opening the requested setup.");
+        return;
+      }
+      setDetailsId(undefined);
+      void refresh(undefined, navigation);
     });
   });
   onCleanup(() => {
@@ -202,7 +226,7 @@ export function SystemConnectionsPanel(props: SystemConnectionsPanelProps) {
     } while (cursor);
     return rows;
   }
-  async function refresh(navigation?: ConnectionToolsSetupRequest) {
+  async function refresh(navigation?: ConnectionToolsSetupRequest, reviewNavigation?: ConnectionReviewRequest) {
     const operations = props.operations;
     if (!operations || !props.authorityAvailable) return;
     const expected = generation;
@@ -219,7 +243,8 @@ export function SystemConnectionsPanel(props: SystemConnectionsPanelProps) {
         listSources(active.signal),
       ]);
       if (expected !== generation || active.signal.aborted || read !== active ||
-          (navigation && props.setupRequest !== navigation)) return;
+          (navigation && props.setupRequest !== navigation) ||
+          (reviewNavigation && props.reviewRequest !== reviewNavigation)) return;
       if (connections.status === "fulfilled") {
         setProjection(connections.value);
         setUncertain(false);
@@ -233,6 +258,22 @@ export function SystemConnectionsPanel(props: SystemConnectionsPanelProps) {
         setSourceError(
           "MCP setup details are unavailable. Refresh before editing an MCP connection.",
         );
+      }
+      if (reviewNavigation) {
+        const record = connections.status === "fulfilled" ? connections.value.connections.find(item =>
+          item.connectionId === reviewNavigation.connectionId && item.connectionTypeId === reviewNavigation.connectionTypeId && item.status === "active") : undefined;
+        if (!record || props.catalogError || !declarationFor(record) ||
+            (isMcp(record) && (remote.status !== "fulfilled" || customSources(record).length > 1))) {
+          setError("This connection could not be opened for review. Return to setup to check its current state.");
+          return;
+        }
+        read = undefined;
+        batch(() => {
+          setLoading(false);
+          editorReview = reviewNavigation;
+          edit(record);
+        });
+        return;
       }
       if (navigation) {
         const record = connections.status === "fulfilled" ? connections.value.connections.find(item => item.connectionId === navigation.connectionId && item.status === "active") : undefined;
@@ -281,6 +322,12 @@ export function SystemConnectionsPanel(props: SystemConnectionsPanelProps) {
       (item) => item.state === "active",
     );
     setEditor({ record, source: custom.length === 1 ? custom[0] : undefined });
+  }
+  function closeEditor() {
+    const navigation = editorReview;
+    editorReview = undefined;
+    setEditor(undefined);
+    if (navigation && props.reviewRequest === navigation) props.onReviewClose?.();
   }
   async function act(
     action: "default" | "disable" | "delete",
@@ -358,7 +405,7 @@ export function SystemConnectionsPanel(props: SystemConnectionsPanelProps) {
           <ConnectionIconAction label="About connections" icon="info"
             tooltip="Manage saved accounts, model providers and MCP servers. Edit a connection to change its settings, or open its details to choose a default and configure sign-in and tools." />
           <ConnectionIconAction label="Refresh connections" tooltip="Reload saved connections and available tool sources" icon="reset"
-            busy={loading()} disabled={!canManage() || busy() || loading() || setupBusy()} onClick={() => void refresh()} />
+            busy={loading()} disabled={!canManage() || busy() || loading() || setupBusy()} onClick={() => void refresh(undefined, props.reviewRequest)} />
         </div>
       </div>
       <Show when={!canManage()}>
@@ -376,6 +423,9 @@ export function SystemConnectionsPanel(props: SystemConnectionsPanelProps) {
       </Show>
       <Show when={!transition() ? error() : undefined}>
         {(message) => <UiAlert severity="error">{message()}</UiAlert>}
+      </Show>
+      <Show when={props.reviewRequest && !editor()}>
+        <Button variant="secondary" onClick={() => props.onReviewClose?.()}>Back to setup</Button>
       </Show>
       <Show when={status()}>
         {(message) => (
@@ -467,7 +517,7 @@ export function SystemConnectionsPanel(props: SystemConnectionsPanelProps) {
           sources={sources()}
           operations={props.operations!}
           remoteTools={sourceError() ? undefined : props.remoteTools}
-          onClose={() => setEditor(undefined)}
+          onClose={closeEditor}
           onSaved={(record, source) => batch(() => {
             setProjection((previous) =>
               previous
@@ -487,9 +537,10 @@ export function SystemConnectionsPanel(props: SystemConnectionsPanelProps) {
                 ...previous.filter((item) => item.sourceId !== source.sourceId),
                 source,
               ]);
-            setEditor(undefined);
+            const returning = editorReview !== undefined;
+            closeEditor();
             setStatus("Connection saved.");
-            if (source) inspect(record, "setup");
+            if (source && !returning) inspect(record, "setup");
           })}
         />
       </Show>

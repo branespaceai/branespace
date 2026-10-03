@@ -17,6 +17,7 @@ from branespace.kernel.domain.substrate.json_values import to_json_compatible
 from branespace.kernel.domain.tools.agent.authority.scopes import (
     FUNCTION_TOOLS_PROFILE,
     INSTRUCTION_CONTEXT_FUNCTION_TOOLS_PROFILE,
+    UNIFIED_FUNCTION_TOOLS_PROFILE,
 )
 from branespace.kernel.domain.tools.agent.declarations.definitions import tool_definition_set_digest
 from branespace.kernel.domain.tools.agent.execution.worker_values import ToolObservation
@@ -26,6 +27,7 @@ from tests.integration.extensions.runtime_agents.worker_protocol_fixtures import
     _semantic_input,
 )
 from tests.support.agents.sequential.worker import stage_sequential_worker_recipe
+from tests.unit.app.runtime.test_agent_run_worker_context import _web_result
 from tests.unit.app.services.agent_tools.test_function_tool_custody import (
     DEADLINE,
     NOW,
@@ -171,6 +173,77 @@ def launch_fixture(root, source=SOURCE, *, profile=FUNCTION_TOOLS_PROFILE):
 
 
 class FunctionToolWorkerCustodyProtocolTests(unittest.TestCase):
+    def test_unified_native_proposal_crosses_real_worker_then_resumes_same_transcript(self):
+        source = """
+from branespace.plugin_api.runtime.agent_model_input_v2 import AgentModelInputContextV2
+from branespace.plugin_api.runtime.agent_tool_execution_context_v1.unified import (
+    UnifiedToolModelCallbackResult, ValidatedOperationProposal,
+)
+
+def handle(request, context: AgentModelInputContextV2):
+    base = context.seal_base_blocks(tuple(request['goal']))
+    instructions = context.seal_transient_blocks(({'type': 'text', 'text': 'Engine guidance'},))
+    first = context.invoke_bound_instruction_tool_model_inference(
+        instructions=instructions, layout=base, generation={})
+    if type(first) is not UnifiedToolModelCallbackResult or type(first.result) is not ValidatedOperationProposal:
+        raise RuntimeError('unified public ABI mismatch')
+    context.search_bound_web(**first.result.arguments)
+    last = context.invoke_bound_instruction_tool_model_inference(
+        instructions=instructions, layout=base, generation={}, transcript=first.transcript)
+    if last.transcript is not first.transcript:
+        raise RuntimeError('transcript changed')
+    return {'schema_version': 1, 'output': [{'type': 'text', 'text': last.result.text}]}
+"""
+        with TemporaryDirectory() as temporary:
+            worker, host, semantic = launch_fixture(
+                Path(temporary), source, profile=UNIFIED_FUNCTION_TOOLS_PROFILE
+            )
+            semantic = AgentRunSequentialWorkerSemanticInput(
+                request=semantic.request,
+                provider_context=to_json_compatible(semantic.provider_context)
+                | {"web_search_available": True},
+                run_id=semantic.run_id,
+                session_id=semantic.session_id,
+            )
+            received = []
+
+            def infer(*, operation_ordinal, payload):
+                host._record("tool_model_instruction_inference", operation_ordinal, payload)
+                received.append(to_json_compatible(payload))
+                if len(received) == 1:
+                    return model_response(
+                        response_kind="operation_proposal",
+                        model_call_id=str(uuid4()),
+                        operation="web.search",
+                        arguments_canonical_json='{"query":"public facts"}',
+                    )
+                return model_response(
+                    response_kind="assistant",
+                    assistant_text="Known Web result received.",
+                    stop_reason="complete",
+                )
+
+            def search(*, operation_ordinal, payload):
+                host._record("web_search", operation_ordinal, payload)
+                return _web_result()
+
+            try:
+                with (
+                    patch.object(
+                        host, "invoke_bound_instruction_tool_model_inference", infer, create=True
+                    ),
+                    patch.object(host, "search_bound_web", search, create=True),
+                ):
+                    result = worker.execute(semantic_input=semantic, host_callbacks=host)
+                self.assertEqual(result.text_outputs, ("Known Web result received.",))
+                self.assertEqual([item["transcript_ordinal"] for item in received], [None, 1])
+                calls = [item for item in host.operations if item[0] == "web_search"]
+                self.assertEqual(len(calls), 1)
+                self.assertEqual(calls[0][2], {"query": "public facts"})
+            finally:
+                worker.terminate()
+                host.custody.close()
+
     def test_instruction_worker_separates_handles_through_tool_settlement(self):
         source = SOURCE.replace(
             "from branespace.plugin_api.runtime.agent_run_provider_context_v2 import ValidatedToolProposal",

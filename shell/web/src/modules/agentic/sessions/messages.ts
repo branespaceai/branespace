@@ -96,6 +96,7 @@ export function renderSessionMessage(
     );
   }
   card.dataset.role = role;
+  card.dataset.turnId = turn.turnId;
   card.tabIndex = -1;
   card.setAttribute("aria-label", isUser ? "You" : "Assistant");
   const content = element("div", "br-chat-message__bubble agentic-session-message__content");

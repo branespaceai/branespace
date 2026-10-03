@@ -61,6 +61,7 @@ export const receiptPage: FunctionToolReceiptPage = {
   knownAttemptCount: 1,
   knownUnsuccessfulCount: 1,
   completedWithToolLimitations: true,
+  nativeToolActivity: [],
   nextAfterSequence: null,
   items: [
     {
@@ -102,6 +103,7 @@ export function receiptPageResponse() {
     known_attempt_count: 1,
     known_unsuccessful_count: 1,
     completed_with_tool_limitations: true,
+    native_tool_activity: [],
     next_after_sequence: null as number | null,
     items: [
       {
