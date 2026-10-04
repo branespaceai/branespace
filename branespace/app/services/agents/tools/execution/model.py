@@ -417,8 +417,13 @@ class _BoundFunctionToolModel:
                     artifacts = self.artifact_custody.materialize_for_model(scope=scope)
                 except RunArtifactCustodyUnavailable:
                     raise SequentialAgentModelCallbackUnavailable("authority_denied") from None
+        from branespace.app.services.agents.sessions.inputs.service import PendingInputs
+
+        updates = PendingInputs(self.home).model_updates(
+            run_id=self.identity.run_id, invocation_id=context.invocation_id
+        )
         request = self.request(
-            layout.text_inputs,
+            (*layout.text_inputs, *updates),
             artifacts,
             generation,
             exchange,

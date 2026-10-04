@@ -1,0 +1,20 @@
+.agentic-queue { display: flex; flex-direction: column; min-height: 0; overflow: hidden; border: 1px solid var(--br-border-strong); border-radius: 12px; background: var(--br-composer-surface); padding: 10px 12px; }
+.product-shell .agentic-layout > .agentic-queue { flex: 0 1 auto; max-height: min(260px, 32%); width: min(880px, calc(100% - 2rem)); margin: 0 auto 6px; box-sizing: border-box; }
+.agentic-queue[hidden], .agentic-queue__steer[hidden] { display: none; }
+.agentic-queue__header, .agentic-queue__card-header, .agentic-queue__actions { display: flex; align-items: center; gap: 8px; }
+.agentic-queue__header { flex: none; justify-content: space-between; font-size: 12px; }
+.agentic-queue ol { min-height: 0; list-style: none; margin: 8px 0 0; padding: 0; max-height: min(180px, 22vh); overflow: auto; display: grid; gap: 6px; }
+.agentic-queue__card { border: 1px solid var(--border-subtle, #ffffff18); border-radius: 9px; padding: 8px 10px; background: var(--surface-raised, #ffffff06); }
+.agentic-queue__card-header { color: var(--text-muted, #a5a9b3); font-size: 11px; }
+.agentic-queue__card[data-state="running"], .agentic-queue__card[data-state="applied"] { border-inline-start: 3px solid var(--accent, #9187ee); }
+.agentic-queue__card[data-state="held"] { border-inline-start: 3px solid var(--warning, #dcad63); }
+.agentic-queue__preview { font-size: 13px; line-height: 1.45; margin: 6px 0; white-space: pre-wrap; overflow-wrap: anywhere; max-height: 5.8em; overflow: auto; }
+.agentic-queue__actions { flex-wrap: wrap; }
+.agentic-queue__action { border: 0; border-radius: 5px; background: transparent; color: inherit; cursor: pointer; padding: 4px 6px; font-size: 11px; }
+.agentic-queue__action:hover { background: var(--surface-hover, #ffffff12); }
+.agentic-queue__action:focus-visible { outline: 2px solid var(--accent, #9187ee); outline-offset: 2px; }
+.agentic-queue__action:disabled { opacity: .45; cursor: default; }
+.agentic-queue__status { color: var(--text-muted, #a5a9b3); font-size: 12px; margin: 6px 0 0; }
+.agentic-queue__status:empty { display: none; }
+.agentic-queue textarea { width: 100%; min-height: 70px; background: transparent; color: inherit; border: 1px solid var(--border-subtle, #ffffff30); border-radius: 5px; padding: 7px; box-sizing: border-box; }
+@media (max-width: 540px) { .agentic-queue__steer { max-width: 95px; line-height: 1.2; } }

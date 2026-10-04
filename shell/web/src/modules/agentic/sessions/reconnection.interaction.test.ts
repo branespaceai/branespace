@@ -12,6 +12,35 @@ import { SequentialPresetCompatibilityError } from "../../../bridge/onboarding/o
 describe("Agentic workspace interaction boundary", () => {
   const { disposers, renderAgentic } = createWorkspaceFixture();
 
+  test.each([false, true])("refreshes an inactive idle title, retrying a failed read: %s", async failOnce => {
+    let publish!: (summary: AgentSessionSummary | undefined) => void;
+    let canonical = emptySession();
+    const read = vi.fn(async () => canonical);
+    const { controller, context } = await renderAgentic({ getAgentSession: read,
+      subscribeAgentSessionSummary: (_id, listener) => { publish = listener; return { dispose() {} }; } });
+    const title = vi.spyOn(context, "setTitle");
+    await controller.deactivate?.();
+    vi.useFakeTimers();
+    try {
+      canonical = { ...canonical, summary: { ...canonical.summary, title: "Generated title", revision: 2 } };
+      if (failOnce) read.mockRejectedValueOnce(new Error("Temporary read failure"));
+      publish(canonical.summary);
+      await vi.advanceTimersByTimeAsync(4_000);
+      publish(canonical.summary);
+      expect(title).not.toHaveBeenCalled();
+      await vi.advanceTimersByTimeAsync(1_001);
+      if (failOnce) {
+        expect(title).not.toHaveBeenCalled();
+        await vi.advanceTimersByTimeAsync(5_000);
+      }
+      expect(title).toHaveBeenCalledWith("Generated title");
+      expect(read).toHaveBeenCalledTimes(failOnce ? 3 : 2);
+      await vi.advanceTimersByTimeAsync(10_000);
+      expect(read).toHaveBeenCalledTimes(failOnce ? 3 : 2);
+      await controller.dispose();
+    } finally { vi.useRealTimers(); }
+  });
+
   test("revalidates a warm view quietly without rebuilding an unchanged transcript", async () => {
     const session = sessionWithTurn(emptySession(), completedSessionTurn(
       ["Keep this conversation in place."], completedSubmission(),

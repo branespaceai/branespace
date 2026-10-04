@@ -44,6 +44,7 @@ from branespace.data_layer.sqlite.governance.command_idempotency.store import (
     SQLiteCommandIdempotencyRegistry,
 )
 from branespace.data_layer.sqlite.substrate.events.store import SQLiteEventStore
+from branespace.data_layer.sqlite.substrate.statistics.repository import SQLiteNativeStatsRepository
 from branespace.data_layer.sqlite.transactions.snapshots import sqlite_read_snapshot
 from branespace.kernel.domain.agents.runs.agent_run_artifacts import (
     AGENT_RUN_ARTIFACT_PUBLICATION_MAX_AGGREGATE_CONTENT_BYTES,
@@ -71,6 +72,7 @@ from branespace.kernel.domain.substrate.message_content import (
     MessageContentValidationError,
     message_content_payload_from_bytes,
 )
+from branespace.kernel.domain.substrate.native_stats import AgentRunStatsScope, AgentRunTokenUsage
 from branespace.kernel.domain.substrate.objects import (
     ObjectId,
     ObjectNotFoundError,
@@ -82,6 +84,7 @@ from branespace.kernel.domain.tools.agent.authority.scopes import (
     UNIFIED_FUNCTION_TOOLS_PROFILE,
 )
 from branespace.kernel.ports.substrate.transactions import TransactionError
+from branespace.kernel.services.events.token_usage import agent_run_token_usage
 
 from .acquired_artifacts import read_acquired_artifacts
 
@@ -138,9 +141,10 @@ def get_session(
     except _SESSION_READ_ERRORS as exc:
         raise AgentSessionUnavailable("durable session could not be read.") from exc
     page = records[:normalized_limit]
+    usage = _token_usage(app_home, page)
     return AgentSessionView(
         summary=_summary(app_home, session),
-        turns=tuple(_turn_view(app_home, record) for record in page),
+        turns=tuple(_turn_view(app_home, record, usage=usage) for record in page),
         has_more=len(records) > normalized_limit,
         next_cursor=(page[-1].accepted_event_sequence if page else after_sequence),
     )
@@ -327,7 +331,32 @@ def _session_title(app_home: Path, record: AgentSessionRecord) -> str:
     return compact[: SESSION_TITLE_MAX_CHARACTERS - 1].rstrip() + "…"
 
 
-def _turn_view(app_home: Path, record: AgentSessionTurnRecord) -> AgentSessionTurnView:
+def _token_usage(
+    app_home: Path, records: Sequence[AgentSessionTurnRecord]
+) -> dict[str, AgentRunTokenUsage | None]:
+    scopes = tuple(
+        AgentRunStatsScope(record.agent_run_invocation_id, record.job_id, record.run_id)
+        for record in records
+        if record.agent_run_invocation_id is not None
+        and record.job_id is not None
+        and record.run_id is not None
+    )
+    try:
+        return agent_run_token_usage(SQLiteNativeStatsRepository(database_path(app_home)), scopes)
+    except (*_SESSION_READ_ERRORS, ValueError, OverflowError):
+        # Optional statistics failure must not hide the conversation or become
+        # fabricated zero usage. No provider call or write repairs a read.
+        return {}
+
+
+def _turn_view(
+    app_home: Path,
+    record: AgentSessionTurnRecord,
+    *,
+    usage: dict[str, AgentRunTokenUsage | None] | None = None,
+) -> AgentSessionTurnView:
+    if usage is None:
+        usage = _token_usage(app_home, (record,))
     submitted_blocks, submitted_error = _read_text_blocks(
         app_home, record.submitted_content_object_id
     )
@@ -388,6 +417,7 @@ def _turn_view(app_home: Path, record: AgentSessionTurnRecord) -> AgentSessionTu
             for item in acquired_artifacts
         ),
         acquired_artifacts_error=acquired_artifacts_error,
+        token_usage=usage.get(record.agent_run_invocation_id),
         agent_run_invocation_id=record.agent_run_invocation_id,
         job_id=record.job_id,
         run_id=record.run_id,

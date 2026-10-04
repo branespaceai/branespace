@@ -6,6 +6,10 @@ Date: 2026-09-25
 
 Accepted
 
+Amended in place on 2026-10-04 at the owner's request to admit opt-in,
+browser-local desktop alerts from observed conversation state. The durable
+inbox and plugin publication boundary remain unchanged.
+
 The owner requested a durable kernel-governed notification facility for Core
 and plugins and a global Notification Center for background-work awareness.
 
@@ -39,8 +43,9 @@ Core owns bounded, immutable, plain-text notifications with stable brane
 identity, origin, host-recorded time, and optional typed evidence links.
 The first delivery scope is this installation's single local operator, shared
 by its authorized browser profiles. Browser identity is not a new recipient.
-Multi-user delivery, synchronization, OS push, email, and remote delivery are
-not admitted by this decision.
+Multi-user delivery, synchronization, remote push, email, and remote delivery
+are not admitted by this decision. The browser-local presentation exception
+below does not extend durable delivery scope.
 
 Published, read, and dismissed facts are canonical events. Notification rows
 and separate local attention rows are rebuildable projections with indexed,
@@ -124,6 +129,24 @@ specialized views continue to own controls and recovery. Incomplete or failed
 reads retain clearly stale information rather than claiming all work is done.
 
 ### Surfaces
+
+The trusted Shell may offer opt-in desktop alerts through the browser's local
+Notifications API while the page is running. Enabling requires an explicit
+user gesture and browser permission. A browser-local preference is disposable
+presentation state, never an authority grant. Alerts use fixed host-authored
+text for confirmed approval waits and observed conversation turn completion,
+failure, cancellation or uncertain outcome; no conversation titles, prompts, output, tool
+arguments, plugin text, credentials, or approval packets reach OS surfaces.
+Only a transition observed by the current Shell produces an alert; loading
+historical terminal state does not replay it. Repeated observations are
+coalesced, resolved approval alerts are closed, and unavailable reads do not
+manufacture success or an approval request. Clicking only focuses the local
+view; it never decides an approval, changes inbox attention, or repeats work.
+Closing a view or retiring its Shell drops that disposable alert's navigation.
+Browser suspension, shutdown, unsupported APIs, denied permission, and OS
+notification settings can prevent or delay delivery. No delivery guarantee,
+service worker, push subscription, remote relay, or new durable queue is added.
+The durable inbox and in-app badges remain the inspectable fallback.
 
 Authenticated local HTTP exposes bounded inbox/work pages and explicit
 idempotent read/dismiss commands through the existing Shell authority. There

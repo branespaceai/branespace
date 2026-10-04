@@ -742,6 +742,15 @@
   padding: 0.2em 0;
 }
 
+.agentic-math-source {
+  white-space: pre-wrap;
+}
+
+.agentic-math-source--display {
+  display: block;
+  margin: 0.8em 0;
+}
+
 .agentic-mermaid {
   max-width: 100%;
 }

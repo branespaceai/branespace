@@ -13,8 +13,38 @@ from branespace.kernel.domain.substrate.native_stats import (
     INPUT_TOKENS,
     MAX_STAT_VALUE,
     OUTPUT_TOKENS,
+    AgentRunStatsScope,
+    AgentRunTokenUsage,
 )
 from branespace.kernel.ports.substrate.native_stats import NativeStatsRepository
+
+
+def agent_run_token_usage(
+    repository: NativeStatsRepository, scopes: tuple[AgentRunStatsScope, ...]
+) -> dict[str, AgentRunTokenUsage | None]:
+    """Project exact Run scopes in one batch; no provider or engine knowledge."""
+    result = {}
+    for invocation_id, row in repository.read_agent_runs(scopes).items():
+        inputs, outputs = row.values.get(INPUT_TOKENS), row.values.get(OUTPUT_TOKENS)
+        total = None if inputs is None and outputs is None else (inputs or 0) + (outputs or 0)
+        numbers = (
+            inputs,
+            outputs,
+            total,
+            row.attempted_calls,
+            row.reported_calls,
+            row.incomplete_calls,
+        )
+        if any(
+            value is not None and (type(value) is not int or not 0 <= value <= MAX_STAT_VALUE)
+            for value in numbers
+        ):
+            result[invocation_id] = None
+            continue
+        result[invocation_id] = AgentRunTokenUsage(
+            inputs, outputs, total, row.attempted_calls, row.reported_calls, row.incomplete_calls
+        )
+    return result
 
 
 @dataclass(frozen=True)

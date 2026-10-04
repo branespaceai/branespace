@@ -36,6 +36,7 @@ export interface ProfileSelectionOptions {
   readonly isRunning: () => boolean;
   readonly isUncertain: () => boolean;
   readonly hasActiveTurn: () => boolean;
+  readonly canQueuePrompt?: () => boolean;
   readonly attachmentCount: () => number;
   readonly abortControlsCheck: () => void;
   readonly onChange: () => void;
@@ -108,7 +109,7 @@ export class ProfileSelectionController {
   }
 
   refreshDeferredAuthorityWhenIdle(): void {
-    if (this.#authorityRefreshDeferred && !this.options.hasActiveTurn()) {
+    if (this.#authorityRefreshDeferred && (!this.options.hasActiveTurn() || this.options.canQueuePrompt?.())) {
       this.#authorityRefreshDeferred = false;
       void this.refreshAuthority();
     }
@@ -736,7 +737,7 @@ export class ProfileSelectionController {
       );
     }
     this.options.onChange();
-    if (this.options.hasActiveTurn()) {
+    if (this.options.hasActiveTurn() && !this.options.canQueuePrompt?.()) {
       // Composer cleanup changes the next turn's profile, not the accepted Run.
       // Inspect it once completed file context is available (or the Run fails).
       this.#authorityRefreshDeferred = true;

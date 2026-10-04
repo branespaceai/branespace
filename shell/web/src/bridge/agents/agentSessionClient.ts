@@ -614,3 +614,49 @@ function boundedCorpusRevisionWait(value: number): number {
   }
   return value;
 }
+
+/** Queue mutations carry intent only; exact input identity makes admission recoverable. */
+export function createPendingInputOperations(
+  client: TrustedRouteClient,
+  metadata: () => import("../../contracts/authority/shellAuthority").WebShellPresenterSessionMetadata,
+): import("../../contracts/agents/pendingInputs").PendingInputOperations {
+  const call = async (sessionId: string, suffix: string, body: unknown | undefined, signal?: AbortSignal) => {
+    const parent = metadata();
+    const id = requireIdentity(sessionId, "Conversation");
+    const path = `/api/v1/agent-sessions/${encodeURIComponent(id)}/inputs${suffix}`;
+    const options = { signal, maxResponseBytes: 4_194_304,
+      headers: { "Branespace-Presenter-Session-Id": parent.presenterSessionId, Origin: parent.shellOrigin } };
+    const value = body === undefined ? await client.get(path, options) : await client.post(path, { ...options, body });
+    if (metadata().authorityScope !== parent.authorityScope) throw new Error("Conversation authority changed.");
+    const result = requireExactRecord(value, ["control", "steering_turn_id", "items"]);
+    const control = requireExactRecord(result.control, ["session_id", "revision", "paused", "reviewed_turn_id"]);
+    if (control.session_id !== id) throw new TypeError("Queue conversation differs.");
+    const items = requireArray(result.items, "Pending inputs");
+    if (items.length > 16) throw new TypeError("Queue exceeds its bound.");
+    return {
+      revision: requireSequence(control.revision, "Queue revision"),
+      paused: requireBoolean(control.paused, "Queue paused"),
+      steeringTurnId: result.steering_turn_id === null ? null : requireIdentity(result.steering_turn_id, "Steering turn"),
+      items: items.map((value): import("../../contracts/agents/pendingInputs").PendingInput => {
+        const item = requireExactRecord(value, ["input_id", "session_id", "mode", "revision", "state", "position",
+          "command_object_id", "request_digest", "target_turn_id", "turn_id", "reason", "command"]);
+        if (item.session_id !== id || !["queue", "steer"].includes(String(item.mode)) ||
+          !["pending", "dispatching", "running", "applied", "held"].includes(String(item.state))) throw new TypeError("Invalid pending input.");
+        const command = requireRecord(item.command, "Captured input");
+        const text = item.mode === "steer" ? requireBoundedText(command.text, 16_384, "Operator update")
+          : requireArray(command.goal, "Queued prompt").map(block => requireBoundedText(requireRecord(block, "Text").text, 262_144, "Prompt")).join("\n\n");
+        return { inputId: requireIdentity(item.input_id, "Input"), revision: requireSequence(item.revision, "Input revision"),
+          mode: item.mode as "queue" | "steer", state: item.state as import("../../contracts/agents/pendingInputs").PendingInput["state"],
+          text, turnId: item.turn_id === null ? null : requireIdentity(item.turn_id, "Input turn"),
+          reason: item.reason === null ? null : requireBoundedText(item.reason, 128, "Input reason") };
+      }),
+    };
+  };
+  return {
+    read: o => call(o.sessionId, "", undefined, o.signal),
+    enqueue: o => call(o.sessionId, "", o.command, o.signal),
+    edit: o => call(o.sessionId, `/${encodeURIComponent(requireIdentity(o.inputId, "Input"))}`,
+      { revision: o.revision, action: o.action, ...(o.text === undefined ? {} : { text: o.text }) }, o.signal),
+    control: o => call(o.sessionId, "/control", { revision: o.revision, paused: o.paused }, o.signal),
+  };
+}

@@ -7,3 +7,5 @@
 .notification-center__body { white-space: pre-wrap; overflow-wrap: anywhere; }
 .notification-center__observation { color: var(--br-text-muted); font-size: .85rem; overflow-wrap: anywhere; }
 .notification-center__item td { overflow-wrap: anywhere; }
+.notification-center__desktop { border-block-end: 1px solid var(--br-border); padding-block-end: 1rem; margin-block-end: 1rem; }
+.notification-center__desktop p { color: var(--br-text-muted); font-size: .875rem; }

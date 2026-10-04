@@ -2,13 +2,19 @@ from __future__ import annotations
 
 import asyncio
 import json
+import tempfile
 import unittest
 from dataclasses import replace
+from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import Mock, patch
 
 from fastapi.testclient import TestClient
 from pydantic import ValidationError
 
+from branespace.app.server.features.agents.agent_sessions import AppAgentSessionEndpoint
 from branespace.kernel.domain.substrate.json_values import freeze_json_like
+from branespace.kernel.domain.substrate.native_stats import AgentRunTokenUsage
 from branespace.surfaces.http.features.agents.agent_sessions.contracts import (
     AgentSessionActivityProjection,
     AgentSessionProjection,
@@ -21,8 +27,10 @@ from branespace.surfaces.http.features.agents.agent_sessions.schemas import (
 from tests.integration.agents.sessions.http_session_fixtures import (
     AUTHORIZATION,
     PATH,
+    _NeverDisconnectedRequest,
     route_app,
 )
+from tests.support.agents.runs.session_service import configured_service, create_and_submit
 
 SESSION_ID = "00000000-0000-4000-8000-000000000a01"
 TURN_ID = "00000000-0000-4000-8000-000000000a02"
@@ -31,6 +39,56 @@ FEATURE_HEADER = "X-Branespace-Activity-Features"
 
 
 class HttpActivitySnapshotTests(unittest.TestCase):
+    def test_usage_change_streams_without_a_lifecycle_revision(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            service, preset_id, revision = configured_service(Path(tmpdir))
+            submitted = create_and_submit(
+                service, preset_id=preset_id, preset_revision=revision, suffix="usage-stream"
+            )
+            endpoint = AppAgentSessionEndpoint(service=service, worker=None)
+            initial = endpoint.get(session_id=submitted.session_id, limit=100, after_sequence=None)
+            updated = replace(
+                initial,
+                turns=(
+                    replace(
+                        initial.turns[0], token_usage=AgentRunTokenUsage(100, 25, 125, 1, 1, 0)
+                    ),
+                ),
+            )
+            reader = SimpleNamespace(
+                get=Mock(return_value=updated), activity_snapshot=Mock(return_value=())
+            )
+
+            async def exercise():
+                stream = _session_stream(
+                    request=_NeverDisconnectedRequest(),
+                    endpoint=reader,
+                    session_id=submitted.session_id,
+                    limit=100,
+                    initial=initial,
+                )
+                try:
+                    first = await anext(stream)
+                    second = await asyncio.wait_for(anext(stream), timeout=1)
+                    return _events(first.decode())[0][1], _events(second.decode())[0][1]
+                finally:
+                    await stream.aclose()
+
+            with (
+                patch(
+                    "branespace.surfaces.http.features.agents.agent_sessions.routes.SESSION_STREAM_PROJECTION_POLL_SECONDS",
+                    0,
+                ),
+                patch(
+                    "branespace.surfaces.http.features.agents.agent_sessions.routes.SESSION_STREAM_POLL_SECONDS",
+                    0,
+                ),
+            ):
+                first, second = asyncio.run(exercise())
+            self.assertEqual(first["turns"][0]["revision"], second["turns"][0]["revision"])
+            self.assertIsNone(first["turns"][0]["token_usage"])
+            self.assertEqual(second["turns"][0]["token_usage"]["total_tokens"], 125)
+
     def test_omitted_opt_in_preserves_session_and_existing_activity_only(self) -> None:
         endpoint = _StreamEndpoint()
         with TestClient(route_app(endpoint)) as client:

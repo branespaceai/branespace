@@ -118,6 +118,7 @@ describe("Agentic workspace interaction boundary", () => {
       goalTextBlocks: ["Inspect the selected image."],
       attachments: [completedArtifactImport(importedFile).artifact],
       attachmentEgressConfirmed: true,
+      runControls: { computerAllowance: 16, delegationLifetimeSeconds: 1800, responseOperators: null },
       signal: expect.any(AbortSignal),
     });
     await waitFor(() => host.querySelector(".agentic-attachment-item") === null);

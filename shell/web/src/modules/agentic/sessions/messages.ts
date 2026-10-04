@@ -6,6 +6,7 @@ import { element } from "../workspace/view";
 import { renderRichMarkdown } from "../workspace/markdown";
 import { artifactPreviewKind, attachmentTypeLabel, humanFileSize } from "../artifacts/attachments";
 import type { AgentSessionActivityDisclosureState } from "./presentation";
+import type { FunctionToolActivityElements } from "../functionTools/functionToolReceipts";
 import { outcomeClass } from "../workspace/feedback";
 import { spatialMessageSummary } from "../semantic/items";
 
@@ -52,7 +53,7 @@ export function renderSessionMessage(
   eligibleArtifactVersionIds: ReadonlySet<string> = new Set(),
   activityDisclosure?: AgentSessionActivityDisclosureState,
   onActivityDisclosureToggle?: (turnId: string, open: boolean) => void,
-  toolReceipts?: HTMLElement,
+  toolActivity?: FunctionToolActivityElements,
 ): HTMLElement {
   const isUser = role === "user";
   const card = element(
@@ -107,9 +108,9 @@ export function renderSessionMessage(
       turnActive,
       activityDisclosure?.open ?? turnActive,
       onActivityDisclosureToggle,
+      toolActivity,
     ));
   }
-  if (!isUser && toolReceipts !== undefined) content.append(toolReceipts);
   if (blocks.length > 0) {
     if (isUser) {
       for (const block of blocks) {
@@ -236,6 +237,7 @@ function renderLiveActivity(
   active: boolean,
   open: boolean,
   onToggle?: (turnId: string, open: boolean) => void,
+  toolActivity?: FunctionToolActivityElements,
 ): HTMLDetailsElement {
   const region = element(
     "details",
@@ -264,7 +266,25 @@ function renderLiveActivity(
   );
   if (active) heading.append(pulse);
   heading.append(turnState);
+  const usage = turn.tokenUsage;
+  let usageDetail: string | undefined;
+  if (usage !== undefined) {
+    const number = (value: number) => value.toLocaleString();
+    const count = (value: number | null) => value === null ? "unreported" : number(value);
+    const partial = usage !== null && usage.unreportedCalls > 0;
+    const label = usage?.totalTokens == null ? "Tokens unavailable"
+      : `${number(usage.totalTokens)}${partial ? "+" : ""} tokens${active ? " so far" : ""}`;
+    usageDetail = usage === null ? "Token usage could not be read."
+      : `Input: ${count(usage.inputTokens)}. Output: ${count(usage.outputTokens)}. ` +
+        `${number(usage.modelCalls)} model ${usage.modelCalls === 1 ? "call" : "calls"} in this job. ` +
+        (partial ? `${number(usage.unreportedCalls)} ${usage.unreportedCalls === 1 ? "call has" : "calls have"} missing counts; the total includes only reported tokens.`
+          : usage.modelCalls === 0 ? "No model usage was reported." : "All model calls reported input and output tokens.");
+    const tokens = element("span", "agentic-live-activity__tokens", label);
+    setUiTooltip(tokens, usageDetail);
+    heading.append(tokens);
+  }
   if (active && items.length > 0) heading.append(itemCount);
+  if (toolActivity !== undefined) heading.append(toolActivity.summary);
   summary.append(heading);
   const list = element("ol", "agentic-session-activity");
   for (const item of items) {
@@ -288,10 +308,15 @@ function renderLiveActivity(
     list.append(row);
   }
   region.append(summary);
-  if (items.length === 0) {
+  if (usageDetail !== undefined) {
+    region.append(element("p", "agentic-session-activity__usage", usageDetail));
+  }
+  if (toolActivity !== undefined) region.append(toolActivity.root);
+  if (items.length === 0 && toolActivity === undefined) {
     region.append(element("p", "agentic-session-activity__empty", active
       ? "Waiting for activity…" : "No detailed activity is available for this turn."));
-  } else {
+  } else if (items.length > 0) {
+    if (toolActivity !== undefined) region.append(element("h4", "agentic-session-activity__heading", "Activity timeline"));
     region.append(list);
   }
   if (!active) {

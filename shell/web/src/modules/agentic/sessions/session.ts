@@ -36,7 +36,7 @@ export class SessionController {
   readonly #visibilityChanged = () => {
     if (this.options.isDisposed()) return;
     if (document.visibilityState === "hidden") this.deactivate();
-    else if (this.options.isActive()) void this.refreshSelectedSession();
+    else if (this.options.isActive() || this.hasPendingWork()) void this.refreshSelectedSession(true);
   };
   constructor(private readonly options: SessionOptions) {
     document.addEventListener("visibilitychange", this.#visibilityChanged);
@@ -63,8 +63,7 @@ export class SessionController {
     // Core still owns its Run; bounded snapshots retain approval/terminal truth
     // and activation resumes transient activity from the existing cursor.
     this.stopSessionStream();
-    const activeTurnId = this.#selectedSession?.summary.activeTurnId;
-    if (activeTurnId !== null && activeTurnId !== undefined) {
+    if (this.hasPendingWork()) {
       this.scheduleSessionPoll(SESSION_INACTIVE_APPROVAL_FENCE_MS, true);
     }
   }
@@ -145,8 +144,9 @@ export class SessionController {
         const activeTurnState =
           this.#selectedSession?.summary.activeTurnState;
         if (
+          background ||
           (activeTurnState !== null && activeTurnState !== undefined) ||
-          (this.options.isUncertain() && this.options.isActive())
+          this.options.isUncertain()
         ) {
           this.scheduleSessionPoll(
             this.isVisible()
@@ -174,7 +174,7 @@ export class SessionController {
   ): void {
     this.clearSessionPoll();
     if (
-      (!this.options.isActive() && !allowInactiveApprovalFence) ||
+      (!this.options.isActive() && !allowInactiveApprovalFence && !this.hasPendingWork()) ||
       this.options.isDisposed()
     ) {
       return;
@@ -182,7 +182,7 @@ export class SessionController {
     this.#sessionPollTimer = window.setTimeout(() => {
       this.#sessionPollTimer = undefined;
       void this.refreshSelectedSession(true);
-    }, delayMs);
+    }, this.isVisible() ? delayMs : Math.max(delayMs, SESSION_INACTIVE_APPROVAL_FENCE_MS));
   }
 
   clearSessionPoll(): void {
@@ -196,13 +196,18 @@ export class SessionController {
     summary: AgentSessionSummary | undefined,
   ): void {
     const selected = this.#selectedSession?.summary;
-    if (!this.isVisible() || this.options.isDisposed() || selected === undefined) return;
+    if (this.options.isDisposed() || selected === undefined) return;
     if (
       summary === undefined ||
       (summary.sessionId === selected.sessionId &&
         summary.revision > selected.revision)
     ) {
-      void this.refreshSelectedSession();
+      if (this.isVisible()) void this.refreshSelectedSession(true);
+      // Coalesce catalog changes without postponing an existing background
+      // read. New turns and generated titles also arrive while a view is idle.
+      else if (this.#sessionPollTimer === undefined) {
+        this.scheduleSessionPoll(SESSION_INACTIVE_APPROVAL_FENCE_MS, true);
+      }
     }
   }
 
@@ -305,14 +310,14 @@ export class SessionController {
     if (this.options.isDisposed() || operations === undefined) return;
     if (
       !allowTerminalReplay &&
-      this.#selectedSession?.summary.activeTurnState === null
+      this.#selectedSession?.summary.activeTurnState === null &&
+      !this.options.isUncertain()
     ) {
       return;
     }
     const stream = operations.streamAgentSession;
     if (!this.isVisible()) {
-      const activeTurnState = this.#selectedSession?.summary.activeTurnState;
-      if (activeTurnState !== null && activeTurnState !== undefined) {
+      if (this.hasPendingWork()) {
         this.scheduleSessionPoll(SESSION_INACTIVE_APPROVAL_FENCE_MS, true);
       }
       return;
@@ -350,7 +355,7 @@ export class SessionController {
           !controller.signal.aborted &&
           !this.options.isDisposed() &&
           (this.#selectedSession?.summary.activeTurnState !== null ||
-            (this.options.isUncertain() && this.options.isActive()))
+            this.options.isUncertain())
         ) {
           this.scheduleSessionPoll(
             this.isVisible()
@@ -369,6 +374,10 @@ export class SessionController {
 
   private isVisible(): boolean {
     return this.options.isActive() && document.visibilityState !== "hidden";
+  }
+
+  private hasPendingWork(): boolean {
+    return this.#selectedSession?.summary.activeTurnId != null || this.options.isUncertain();
   }
 
   private activePollDelay(): number {

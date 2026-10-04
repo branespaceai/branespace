@@ -1,4 +1,5 @@
 import type { OpenRoutingProfileDetails } from "../../../contracts/routing/profileNavigation";
+import type { DesktopNotifications } from "../../notifications/desktop";
 import type { AgenticHostOperations } from "../../../contracts/agents/agentic";
 import type { RunRequestControlsSource } from "../../../contracts/agents/runRequestControls";
 import type { FeedbackOperations } from "../../../contracts/feedback/feedback";
@@ -28,6 +29,7 @@ export interface WorkspaceUtilityState {
 export type WorkspaceAuthorityState = "active" | "locked" | "suspended";
 
 export interface ShellCompositionWorkspaceProps {
+  desktopNotifications?: DesktopNotifications;
   agenticHost: AgenticHostOperations | undefined;
   authorityState?: WorkspaceAuthorityState;
   domainRecords?: DomainRecordOperations | undefined;

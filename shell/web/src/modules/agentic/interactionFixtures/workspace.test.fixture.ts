@@ -14,6 +14,7 @@ import { waitFor } from "./browser.test.fixture";
 import type { FrontendModuleContext, FrontendViewContext, Disposable } from "../../../composition/contracts";
 
 export interface RenderOptions {
+  readonly pendingInputs?: AgenticViewOperations["pendingInputs"];
   readonly functionTools?: AgenticViewOperations["functionTools"];
   readonly routing?: AgenticViewOperations["routing"];
   readonly onOpenRoutingProfileDetails?: AgenticModuleBindings["onOpenRoutingProfileDetails"];
@@ -213,6 +214,7 @@ export function createWorkspaceFixture() {
     const submitLegacy =
       options.submitModelOnlyRun ?? vi.fn(async () => completedSubmission());
     const operations: AgenticViewOperations = {
+      pendingInputs: options.pendingInputs,
       functionTools: options.functionTools,
       routing: options.routing,
       responseConstruction: options.responseConstruction,
@@ -402,6 +404,7 @@ export function createWorkspaceFixture() {
       host,
       operations,
       controller,
+      context,
       getSpatialSurface() {
         if (spatialSurface === undefined) {
           throw new Error("Agentic spatial surface was not mounted.");

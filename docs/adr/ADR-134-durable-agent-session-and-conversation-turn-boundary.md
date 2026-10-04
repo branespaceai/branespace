@@ -6,6 +6,11 @@ Date: 2026-08-22
 
 Accepted
 
+Amended in place on 2026-10-04 on the owner’s request for queued prompts and
+explicit steering. Pending operator inputs are event-backed branes owned by the
+conversation boundary, separate from accepted turns. ADR-159 defines their
+optional model-boundary delivery. No additional execution authority is granted.
+
 Amended by ADR-171 on 2026-10-01 for one idempotent routing decision before
 ordinary turn acceptance. A routing reservation shares the conversation busy
 fence; the selected routing Profile and actual executable Profile remain
@@ -435,3 +440,41 @@ cancellation, and conservative crash recovery. Sequential resumable agents,
 ambient or summarized context, Core-discovered attachments, provider-token deltas,
 retry, semantic authors, and background scheduling beyond the bounded worker
 remain unadmitted here.
+
+### Pending operator inputs (2026-10-04 amendment)
+
+A conversation may retain a bounded ordered list of pending operator inputs.
+These are intent, not accepted turns or tool observations. Content and captured
+submission selections live in local content-addressed objects; canonical events
+retain only identities, revisions, object references and lifecycle facts.
+Projection tables are rebuildable and normalized. Enqueue is idempotent; edits,
+removal and ordering use exact revisions. The Shell is only a projection.
+Permanent conversation deletion includes all pending-input content revisions in
+the existing resumable object cleanup; replay respects conversation tombstones.
+
+Core promotes one queued input through the existing ordinary, function-tool or
+routing submission owner, preserving the one-nonterminal-turn fence. Promotion
+revalidates exact captured Profile revisions, grants, presenter and Run controls;
+no current-default substitution or new approval inheritance is allowed. A receipt
+links the pending input to the accepted turn. Shutdown drains claimed admission
+before retiring its worker/runtime generation. A dispatch with uncertain admission
+is held for review, never automatically retried. Process loss similarly holds any
+unacknowledged handoff; queued inputs survive. Browser visibility is irrelevant.
+After Core restarts, unclaimed inputs pause;
+explicit Resume may refresh only their authenticated presenter liveness metadata,
+within the same authority scope and Shell origin. Profiles, controls and held
+handoffs are unchanged.
+
+Failure, cancellation and outcome_unknown pause remaining inputs until explicit
+operator review, including routing attempts that end before a turn exists.
+Pause stops future handoffs, not an already claimed dispatch.
+Only pending inputs can be edited or reordered. Started cards remain visible until
+their turn ends; terminal receipts remain inspectable even when cards disappear.
+Steering targets one exact running turn, remains distinct from later-turn queueing,
+and is consumed only through an explicitly supported execution boundary. Late
+unconsumed steering is held for review, never silently turned into a new turn.
+
+A browser-only queue was rejected because closing a view would lose execution
+intent; accepting all queued inputs as turns was rejected because it would change
+the existing turn admission and runtime custody rules. This bounded intent ledger
+adds durable state without adding a broker, queue service or provider dependency.

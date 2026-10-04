@@ -154,6 +154,18 @@ focus and after attention changes. Closed-dialog polling must not fetch ongoing
 work or replace retained history pages. Keep a last-known count labelled as such
 when a read fails, and clear it when its authority is replaced.
 
+Offer an explicit Enable desktop alerts action in Notification Center. Request
+browser permission only from that click; keep a browser-local off switch and
+show blocked, unsupported, and delivery-error states honestly. Use generic
+host-authored text for new approval waits and observed turn outcomes, never
+conversation titles or contents. Clicking an alert opens its existing view for
+review and performs no decision. Coalesce repeated observations, close resolved
+approval alerts, and do not replay historical completions. Explain that the page
+must remain running and browser or OS settings can delay or suppress delivery.
+Background conversation views continue bounded read-only routing confirmation,
+title refresh, and approval discovery without requiring activation; they do not
+hold transcript streams open. Switching views never repeats a submission.
+
 Ongoing work presents the states reported by existing task owners. Show known
 source-revision counts for indexing and indeterminate progress when the owner
 has no count. Do not invent percentages, ETAs, or proof that a recorded job is
@@ -307,6 +319,11 @@ preserves failure history and explains that a new attempt may repeat model work.
   up to eight lines before scrolling. Minimize the gap above the bottom controls.
 - Attach is on the left, followed by the Kobalte profile dropdown; Submit is on
   the right. Their icons are precisely centered in circular controls.
+- Pasting files or images into the composer uses the same local import, limits,
+  previews, and profile checks as Attach. Only browser-provided file payloads
+  are imported; accompanying clipboard names/URLs do not become prompt text.
+  Ordinary text paste remains native. Do not read the clipboard in the
+  background, fetch pasted image URLs, or treat local path text as file access.
 - Put contextual warnings immediately above the relevant composer, centered
   horizontally. Include the primary recovery action inside the warning and
   navigate to the correct settings sub-tab. A plain error label is insufficient.
@@ -319,6 +336,18 @@ preserves failure history and explains that a new attempt may repeat model work.
 - Replace the repetitive successful “State completed” label with
   `Worked for <duration>` derived from the job. Clicking it reveals the real activity history.
   Failure, interruption, and uncertain outcomes must still be communicated.
+- Show the job's reported model-token total beside its elapsed-time label, with
+  input/output counts and call coverage inside the same disclosure. Partial
+  reporting uses `+ tokens`; missing usage is unavailable, never a fabricated
+  zero. Running totals say “so far”. These are observed inference tokens across
+  the job's model calls, not monetary cost or unrelated routing/embedding usage.
+- Keep tool outcomes in that same header and disclosure. The collapsed row shows
+  concise tool counts or an explicit uncertain/unavailable/refresh-needed state;
+  use a quiet warning accent with text for unsuccessful or unresolved activity.
+  Expanding the header reveals token details, tool receipts and their read-only
+  refresh/pagination controls, then the activity timeline. Avoid a second tool
+  disclosure or a nested card. Preserve expansion and keyboard focus through
+  background refreshes; omit verified empty completed tool activity.
 - In a new empty conversation, center the composer vertically and horizontally.
   Enter the spatial arrangement only after a first turn and real semantic
   particles are available; animate the composer toward the bottom right. Do not
@@ -674,3 +703,34 @@ The original local UIKit examples under `dev/scratch_pads/brane_uikit` can be
 useful design references when present, particularly charts and disclosure. They
 are optional references, not a runtime dependency or a replacement for this
 repository's shared components and current contracts.
+
+
+### Prompt queue and current-job updates
+
+While a conversation works, the composer stays writable. Send adds a prompt to
+an **Up next** stack above the composer. Core retains up to 16 pending inputs;
+leaving the view does not stop their handoff. A Core restart pauses pending
+work for review; Resume refreshes its trusted presenter before later admission.
+Each prompt captures its exact Profile, Run controls and attachment versions.
+Pending cards offer Edit, Move
+earlier/later and Remove. Pause affects future handoffs; a starting turn may
+already have been admitted. Cards show starting/running state and leave the stack
+when their turns complete. Failed, cancelled or uncertain work pauses the queue
+for explicit review, including routing that ends before a turn exists. A delayed
+routing receipt preserves a follow-up draft and any newly pasted files.
+When Core's queue is available, a routed prompt enters the same durable stack
+even while idle. Its queue acknowledgement clears the composer before routing
+finishes. Queue progress refreshes the canonical conversation and reconnects its
+turn stream, including when a queued turn finishes between reads; no manual page
+refresh is required. Unchanged queue reads leave the transcript in place.
+Held inputs offer Copy to composer and Remove; Resume never
+replays a held input.
+
+**Steer current job** appears only when Core reports a supported active function-
+tool contract, including the actual executable target of a router. It accepts
+text updates for the next model call; newly attached files use the later-turn
+queue. Updates are ordinary user context and cannot approve a tool, change the
+Run budget or interrupt a tool already in flight. A late update remains held for
+review if no later model call consumes it. Basic Inference and unsupported loops
+offer queueing only. Pending content is durable intent, not a fabricated tool
+result or an accepted conversation turn.

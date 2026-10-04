@@ -612,7 +612,7 @@ export function buildWorkspace(viewId: string, onProfileSelect: (value: string) 
   const goal = document.createElement("textarea");
   goal.rows = 2;
   goal.maxLength = 16_384;
-  goal.placeholder = "Ask the agent, attach context, or enter a command…";
+  goal.placeholder = "Ask the agent, paste files or images, or enter a command…";
   form.append(
     labeledControl(
       `goal-${suffix}`,

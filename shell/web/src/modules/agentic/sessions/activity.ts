@@ -181,7 +181,7 @@ export class SessionActivityProjection {
       this.options.artifacts.eligibleArtifactVersionIds(view),
       this.#activityDisclosureByTurn,
       (turnId, open) => this.rememberActivityDisclosure(turnId, open),
-      (turn) => this.options.functionToolReceipts?.elementFor(turn),
+      (turn) => this.options.functionToolReceipts?.activityFor(turn),
     );
     this.options.onThumbnailsChanged();
     this.scheduleConversationFollow(elements);

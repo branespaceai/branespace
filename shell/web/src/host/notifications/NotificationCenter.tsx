@@ -4,10 +4,12 @@ import type { BackgroundWork, LocalNotification, NotificationOperations } from "
 import { UiAlert, UiKeyValueTable, UiLoadingIndicator, UiTooltip } from "../ui/UiPrimitives";
 import { createNotificationCenterController, type NotificationUnreadState } from "./controller";
 import "./notifications.css";
+import type { DesktopNotifications } from "./desktop";
 
 export function NotificationCenter(props: {
   open: boolean;
   operations: NotificationOperations | undefined;
+  desktop?: DesktopNotifications;
   onClose(): void;
   onOpenIndexes(): void;
   onOpenOperationalStatus(): void;
@@ -23,6 +25,14 @@ export function NotificationCenter(props: {
         <Button variant="quiet" class="br-icon-button" aria-label="Refresh Notification Center" aria-describedby={id}
           disabled={current.loading()} onClick={() => void current.refresh()}><Icon name="reset" /></Button>
       }</UiTooltip>}>
+      <Show when={props.desktop}>{desktop => <section class="notification-center__desktop" aria-label="Desktop alerts">
+        <p role="status">{desktop().status()}</p>
+        <p>Alerts for new approval requests and observed turn outcomes while this page is running. Conversation contents stay private. Browser or system settings may delay or suppress alerts.</p>
+        <Button variant="secondary" disabled={!desktop().enabled() && !desktop().canEnable()}
+          onClick={() => desktop().enabled() ? desktop().disable() : void desktop().enable()}>
+          {desktop().requesting() ? "Waiting for browser permission…" : desktop().enabled() ? "Turn off desktop alerts" : "Enable desktop alerts"}
+        </Button>
+      </section>}</Show>
       <Tabs class="br-tabs notification-center" value={tab()} onChange={setTab}>
         <Tabs.List class="br-tab-list" aria-label="Notification Center sections">
           <Tabs.Trigger class="br-tab" value="notifications">Notifications</Tabs.Trigger>

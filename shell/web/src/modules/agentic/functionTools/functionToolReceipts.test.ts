@@ -47,11 +47,17 @@ test("a reloaded search-only turn shows its verified search instead of zero tool
   const view = receiptSession([turn]);
   controls.reconcile(view);
   renderAgentSession(elements, view, undefined, undefined, undefined, undefined,
-    undefined, undefined, (item) => controls.elementFor(item));
+    undefined, undefined, (item) => controls.activityFor(item));
   await settle();
-  const root = elements.history.querySelector<HTMLDetailsElement>(".agentic-tool-receipts")!;
+  const { root, summary } = controls.activityFor(turn)!;
   expect(root.hidden).toBe(false);
-  expect(root.querySelector("summary")?.textContent).toBe("Tool activity · 1 succeeded");
+  const disclosure = root.closest<HTMLDetailsElement>(".agentic-live-activity")!;
+  expect(disclosure.open).toBe(false);
+  expect(disclosure.querySelector("summary")?.contains(summary)).toBe(true);
+  expect(disclosure.querySelectorAll("details")).toHaveLength(0);
+  expect(elements.history.querySelectorAll("details")).toHaveLength(1);
+  expect(disclosure.querySelector("summary button")).toBeNull();
+  expect(summary.textContent).toBe("Tools · 1 succeeded");
   expect(root.querySelector("li")?.textContent).toBe("Web search · 1 succeeded");
   expect(root.textContent).not.toContain("0 settled");
   expect(operations.submit).not.toHaveBeenCalled();
@@ -69,8 +75,8 @@ test("combines native operations and tool receipts without confusing counts or p
   operations.getTurnReceipts.mockResolvedValue(page);
   controls.reconcile(receiptSession());
   await settle();
-  const root = controls.elementFor(receiptTurn)!;
-  expect(root.querySelector("summary")?.textContent).toBe("Tool activity · 7 succeeded · 2 unsuccessful");
+  const { root, summary } = controls.activityFor(receiptTurn)!;
+  expect(summary.textContent).toBe("Tools · 7 succeeded · 2 unsuccessful");
   expect(root.querySelectorAll("li")).toHaveLength(5);
   expect(root.textContent).toContain("Image generation · 1 succeeded");
   expect(root.textContent).toContain("Computer actions · 3 succeeded");
@@ -79,7 +85,45 @@ test("combines native operations and tool receipts without confusing counts or p
   root.querySelectorAll("button")[2]!.click();
   await settle();
   expect(operations.getTurnReceipts).toHaveBeenLastCalledWith(expect.objectContaining({ afterSequence: 81 }));
-  expect(root.querySelector("summary")?.textContent).toBe("Tool activity · 7 succeeded · 2 unsuccessful");
+  expect(summary.textContent).toBe("Tools · 7 succeeded · 2 unsuccessful");
+});
+
+test("tool refresh updates the shared time and token header without replacing or opening it", async () => {
+  const { controls, operations } = fixture();
+  const turn = { ...receiptTurn,
+    tokenUsage: { inputTokens: 1000, outputTokens: 250, totalTokens: 1250,
+      modelCalls: 3, reportedCalls: 3, unreportedCalls: 0 },
+  };
+  const elements = buildWorkspace("shared-turn-header");
+  document.body.append(elements.root);
+  const view = receiptSession([turn]);
+  controls.reconcile(view);
+  renderAgentSession(elements, view, undefined, undefined, undefined, undefined,
+    undefined, undefined, item => controls.activityFor(item));
+  const { root, summary } = controls.activityFor(turn)!;
+  const disclosure = root.closest<HTMLDetailsElement>("details")!;
+  const header = disclosure.querySelector("summary")!;
+  expect(header.textContent).toContain("Tools · loading");
+  await settle();
+  expect(header.textContent).toContain("Worked for");
+  expect(header.textContent).toContain("1,250 tokens");
+  expect(header.textContent).toContain("Tools · 1 unsuccessful");
+  expect(summary.dataset.attention).toBe("true");
+  expect(disclosure.querySelector(".agentic-session-activity__usage")?.textContent).toContain("Input: 1,000");
+  expect(disclosure.open).toBe(false);
+  header.focus();
+  operations.getTurnReceipts.mockRejectedValueOnce(new Error("unavailable"));
+  root.querySelector("button")!.click();
+  await settle();
+  expect(header.textContent).toContain("Tools · refresh needed");
+  expect(root.textContent).toContain("last verified tool activity");
+  expect(root.textContent).toContain("binding_drifted");
+  expect(disclosure.open).toBe(false);
+  expect(document.activeElement).toBe(header);
+  controls.dispose();
+  expect(header.querySelector(".agentic-tool-receipts__summary")).toBeNull();
+  expect(disclosure.querySelector(".agentic-tool-receipts")).toBeNull();
+  expect(operations.submit).not.toHaveBeenCalled();
 });
 
 test.each(["running", "outcome_unknown"] as const)("native %s work is never counted as succeeded", async state => {
@@ -91,12 +135,12 @@ test.each(["running", "outcome_unknown"] as const)("native %s work is never coun
   });
   controls.reconcile(receiptSession([turn]));
   await settle();
-  const root = controls.elementFor(turn)!;
+  const { root, summary } = controls.activityFor(turn)!;
   expect(root.hidden).toBe(false);
   expect(root.textContent).toContain("Web search · 1 awaiting confirmation");
-  expect(root.querySelector("summary")?.textContent).not.toContain("succeeded");
+  expect(summary.textContent).not.toContain("succeeded");
   expect(root.querySelector("li")?.textContent).toBe("Web search · 1 awaiting confirmation");
-  if (state === "outcome_unknown") expect(root.querySelector("summary")?.textContent).toContain("outcome uncertain");
+  if (state === "outcome_unknown") expect(summary.textContent).toContain("outcome uncertain");
 });
 
 test("empty completed activity stays quiet, but a failed refresh stays visible", async () => {
@@ -105,13 +149,16 @@ test("empty completed activity stays quiet, but a failed refresh stays visible",
     knownAttemptCount: 0, knownUnsuccessfulCount: 0, completedWithToolLimitations: false });
   controls.reconcile(receiptSession());
   await settle();
-  const root = controls.elementFor(receiptTurn)!;
+  const { root, summary } = controls.activityFor(receiptTurn)!;
   expect(root.hidden).toBe(true);
+  expect(summary.hidden).toBe(true);
   operations.getTurnReceipts.mockRejectedValueOnce(new Error("unavailable"));
   root.querySelector("button")!.click();
   await settle();
   expect(root.hidden).toBe(false);
-  expect(root.querySelector("summary")?.textContent).toBe("Tool activity · refresh needed");
+  expect(summary.hidden).toBe(false);
+  expect(summary.dataset.attention).toBe("true");
+  expect(summary.textContent).toBe("Tools · refresh needed");
 });
 
 test("a failed native operation stays visible as unsuccessful", async () => {
@@ -123,25 +170,29 @@ test("a failed native operation stays visible as unsuccessful", async () => {
   });
   controls.reconcile(receiptSession([turn]));
   await settle();
-  const root = controls.elementFor(turn)!;
+  const { root, summary } = controls.activityFor(turn)!;
   expect(root.hidden).toBe(false);
-  expect(root.querySelector("summary")?.textContent).toBe("Tool activity · 1 unsuccessful");
+  expect(summary.textContent).toBe("Tools · 1 unsuccessful");
   expect(root.querySelector("li")?.textContent).toBe("Web search · 1 unsuccessful");
 });
 
-test("an empty activity result does not hide the focused disclosure", async () => {
+test("empty tool activity does not hide or replace the focused main disclosure", async () => {
   const { controls, operations } = fixture();
   operations.getTurnReceipts.mockResolvedValue({ ...receiptPage, items: [],
     knownAttemptCount: 0, knownUnsuccessfulCount: 0, completedWithToolLimitations: false });
   controls.reconcile(receiptSession());
-  const root = controls.elementFor(receiptTurn)!;
-  document.body.append(root);
-  const summary = root.querySelector("summary")!;
-  summary.focus();
+  const elements = buildWorkspace("empty-tools");
+  document.body.append(elements.root);
+  renderAgentSession(elements, receiptSession(), undefined, undefined, undefined, undefined,
+    undefined, undefined, (turn) => controls.activityFor(turn));
+  const { root, summary } = controls.activityFor(receiptTurn)!;
+  const header = root.closest("details")!.querySelector("summary")!;
+  header.focus();
   await settle();
-  expect(root.hidden).toBe(false);
-  expect(document.activeElement).toBe(summary);
-  expect(summary.textContent).toBe("Tool activity");
+  expect(root.hidden).toBe(true);
+  expect(summary.hidden).toBe(true);
+  expect(document.activeElement).toBe(header);
+  expect(summary.textContent).toBe("Tools");
 });
 
 test("a stale native count cannot erase a verified search", async () => {
@@ -150,7 +201,7 @@ test("a stale native count cannot erase a verified search", async () => {
     nativeToolActivity: [{ kind: "web_search", succeeded: 1, unsuccessful: 0, unresolved: 0 }] });
   controls.reconcile(receiptSession());
   await settle();
-  const root = controls.elementFor(receiptTurn)!;
+  const { root } = controls.activityFor(receiptTurn)!;
   root.querySelector("button")!.click();
   await settle();
   expect(root.textContent).toContain("last verified tool activity");
@@ -164,6 +215,7 @@ test.each([TEXT_FUNCTION_TOOLS, INSTRUCTION_CONTEXT_FUNCTION_TOOLS])("reload of 
   document.body.append(elements.root);
   const view = receiptSession([{ ...receiptTurn, executionProfile }]);
   controls.reconcile(view);
+  const disclosureState = new Map<string, { open: boolean }>();
   const render = () =>
     renderAgentSession(
       elements,
@@ -172,17 +224,15 @@ test.each([TEXT_FUNCTION_TOOLS, INSTRUCTION_CONTEXT_FUNCTION_TOOLS])("reload of 
       undefined,
       undefined,
       undefined,
-      undefined,
-      undefined,
-      (turn) => controls.elementFor(turn),
+      disclosureState,
+      (turnId, open) => disclosureState.set(turnId, { open }),
+      (turn) => controls.activityFor(turn),
     );
   render();
   await settle();
-  const root = elements.history.querySelector<HTMLDetailsElement>(
-    ".agentic-tool-receipts",
-  )!;
-  expect(root.querySelector("summary")?.textContent).toBe(
-    "Tool activity · 1 unsuccessful",
+  const { root, summary } = controls.activityFor(view.turns[0]!)!;
+  expect(summary.textContent).toBe(
+    "Tools · 1 unsuccessful",
   );
   expect(root.textContent).toContain(
     "response completed with tool limitations",
@@ -190,12 +240,14 @@ test.each([TEXT_FUNCTION_TOOLS, INSTRUCTION_CONTEXT_FUNCTION_TOOLS])("reload of 
   expect(root.textContent).toContain("binding_drifted");
   expect(root.textContent).toContain("No effect");
   expect(root.querySelector("script")).toBeNull();
-  root.open = true;
-  const summary = root.querySelector("summary")!;
-  summary.focus();
+  const disclosure = root.closest<HTMLDetailsElement>(".agentic-live-activity")!;
+  disclosure.open = true;
+  disclosure.dispatchEvent(new Event("toggle"));
+  const refresh = root.querySelector("button")!;
+  refresh.focus();
   render();
-  expect(document.activeElement).toBe(summary);
-  expect(root.open).toBe(true);
+  expect(document.activeElement).toBe(refresh);
+  expect(root.closest<HTMLDetailsElement>(".agentic-live-activity")!.open).toBe(true);
   expect(operations.listFunctionToolProfiles).not.toHaveBeenCalled();
   expect(operations.observeOperation).not.toHaveBeenCalled();
   expect(operations.submit).not.toHaveBeenCalled();
@@ -222,8 +274,8 @@ test("unknown effects have no invented failed receipt and stale reads do not rep
   });
   controls.reconcile(receiptSession([turn]));
   await settle();
-  const root = controls.elementFor(turn)!;
-  expect(root.querySelector("summary")?.textContent).toContain(
+  const { root, summary } = controls.activityFor(turn)!;
+  expect(summary.textContent).toContain(
     "outcome uncertain",
   );
   expect(root.querySelectorAll("li")).toHaveLength(0);
@@ -248,7 +300,7 @@ test("pages stay bounded and refreshing reads status without retrying the record
   });
   controls.reconcile(receiptSession());
   await settle();
-  const root = controls.elementFor(receiptTurn)!;
+  const { root } = controls.activityFor(receiptTurn)!;
   const more = root.querySelectorAll("button")[2]!;
   operations.getTurnReceipts.mockResolvedValueOnce({
     ...receiptPage,
@@ -293,7 +345,7 @@ test("bounds concurrent reads, ignores removed turns and stops polling inactive 
   controls.setActive(false);
   controls.reconcile(receiptSession([receiptTurn]));
   await settle();
-  expect(controls.elementFor(turns[0]!)).toBeUndefined();
+  expect(controls.activityFor(turns[0]!)).toBeUndefined();
   expect(operations.getTurnReceipts).toHaveBeenCalledTimes(2);
   operations.getTurnReceipts.mockResolvedValue(receiptPage);
   controls.setActive(true);

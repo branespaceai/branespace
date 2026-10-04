@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import sqlite3
 import tempfile
 import threading
 import unittest
@@ -8,6 +9,9 @@ from contextlib import closing
 from pathlib import Path
 from unittest.mock import patch
 
+from fastapi.testclient import TestClient
+
+from branespace.app.server.features.agents.agent_sessions import AppAgentSessionEndpoint
 from branespace.app.services.agents.sessions import (
     AgentSessionBusy,
     AgentSessionConflict,
@@ -21,6 +25,7 @@ from branespace.data_layer.sqlite.database.manager import (
     database_path,
     inspect_database,
 )
+from branespace.data_layer.sqlite.substrate.statistics.repository import SQLiteNativeStatsRepository
 from branespace.kernel.domain.agents.sessions.session_turns import (
     AGENT_SESSION_CONVERSATION_HISTORY_EXECUTION_PROFILE,
     AGENT_SESSION_DELETED_EVENT_TYPE,
@@ -29,7 +34,13 @@ from branespace.kernel.domain.agents.sessions.session_turns import (
     new_worker_generation_id,
 )
 from branespace.kernel.domain.governance.commands import LOCAL_HTTP_COMMAND_ORIGIN
+from branespace.kernel.domain.substrate.native_stats import (
+    INPUT_TOKENS,
+    OUTPUT_TOKENS,
+    NativeStatsObservation,
+)
 from branespace.kernel.domain.substrate.objects import ObjectId
+from tests.integration.agents.sessions.http_session_fixtures import AUTHORIZATION, PATH, route_app
 from tests.support.agents.runs.session_facts import (
     begin_canonical_agent_run,
     finish_canonical_agent_run,
@@ -44,6 +55,106 @@ from tests.support.connections.sqlite_contention import held_read_snapshot
 
 
 class DurableAgentSessionServiceTests(unittest.TestCase):
+    def test_turn_token_usage_survives_restart_and_http_projection_without_reexecution(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            service, preset_id, revision = configured_service(Path(tmpdir))
+            submitted = create_and_submit(
+                service, preset_id=preset_id, preset_revision=revision, suffix="usage"
+            )
+            generation = new_worker_generation_id()
+            claimed = service.claim_next_turn(generation_id=generation)
+            fixture = begin_canonical_agent_run(
+                app_home=service.app_home,
+                authority_scope=AUTHORITY_SCOPE,
+                idempotency_key=f"agent-session-turn-{claimed.turn_id}",
+                agent_provider_id=claimed.selection.agent_provider_id,
+                model_provider_id=claimed.selection.model_provider_id,
+                model_id=claimed.selection.model_id,
+                execution_profile=claimed.execution_profile,
+                request_payload={
+                    "schema_version": 1,
+                    "goal": [{"type": "text", "text": "Count usage"}],
+                },
+            )
+            history = service.read_bounded_conversation_history(
+                claimed=claimed,
+                generation_id=generation,
+                authority_revalidator=lambda _connection: None,
+            )
+            result = finish_canonical_agent_run(fixture, outcome="completed")
+            repo = SQLiteNativeStatsRepository(database_path(service.app_home))
+            repo.record(
+                NativeStatsObservation(
+                    result.child_model_invocation_id,
+                    claimed.selection.agent_provider_plugin_id,
+                    "model.infer",
+                    claimed.selection.model_provider_id,
+                    claimed.selection.model_provider_plugin_id,
+                    {INPUT_TOKENS: 321, OUTPUT_TOKENS: 45},
+                )
+            )
+            service.complete_turn(
+                claimed=claimed,
+                generation_id=generation,
+                response_payload={
+                    "schema_version": 1,
+                    "job_id": result.lifecycle.job_id,
+                    "run_id": result.lifecycle.run_id,
+                    "move_id": result.lifecycle.move_id,
+                    "output": [{"type": "text", "text": "Completed answer"}],
+                },
+                agent_run_invocation_id=result.invocation_id,
+                model_invocation_terminal_event_id=result.model_terminal_event_id,
+                model_input_message_ids=tuple(message.message_id for message in history.messages),
+                agent_run_authority_scope=AUTHORITY_SCOPE,
+            )
+            restarted = AgentSessionService(
+                app_home=service.app_home, plugin_source_roots=(CORE_PLUGIN_SOURCE_ROOT,)
+            )
+            restored = restarted.get_turn(
+                session_id=submitted.session_id, turn_id=submitted.turn_id
+            )
+            self.assertEqual(restored.token_usage.total_tokens, 366)
+            with patch.object(
+                SQLiteNativeStatsRepository, "read_agent_runs", wraps=repo.read_agent_runs
+            ) as read:
+                page = restarted.get_session(session_id=submitted.session_id)
+                self.assertEqual(page.turns[0].token_usage, restored.token_usage)
+                read.assert_called_once()
+            with TestClient(
+                route_app(AppAgentSessionEndpoint(service=restarted, worker=None))
+            ) as client:
+                response = client.get(
+                    f"{PATH}/{submitted.session_id}/turns/{submitted.turn_id}",
+                    headers=AUTHORIZATION,
+                )
+                self.assertEqual(response.status_code, 200, response.text)
+                self.assertEqual(
+                    response.json()["token_usage"],
+                    {
+                        "input_tokens": 321,
+                        "output_tokens": 45,
+                        "total_tokens": 366,
+                        "model_calls": 1,
+                        "reported_calls": 1,
+                        "unreported_calls": 0,
+                    },
+                )
+                with patch.object(
+                    SQLiteNativeStatsRepository,
+                    "read_agent_runs",
+                    side_effect=sqlite3.OperationalError("private detail"),
+                ):
+                    unavailable = client.get(
+                        f"{PATH}/{submitted.session_id}", headers=AUTHORIZATION
+                    )
+                self.assertEqual(unavailable.status_code, 200, unavailable.text)
+                self.assertIsNone(unavailable.json()["turns"][0]["token_usage"])
+                self.assertEqual(
+                    unavailable.json()["turns"][0]["output_text_blocks"], ["Completed answer"]
+                )
+                self.assertNotIn("private detail", unavailable.text)
+
     def test_idle_claim_does_not_acquire_a_writer_lock(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             service, _, _ = configured_service(Path(tmpdir))

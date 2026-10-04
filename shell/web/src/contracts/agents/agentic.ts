@@ -356,6 +356,15 @@ export interface AgentSessionSummary {
   readonly revision: number;
 }
 
+export interface AgentSessionTokenUsage {
+  readonly inputTokens: number | null;
+  readonly outputTokens: number | null;
+  readonly totalTokens: number | null;
+  readonly modelCalls: number;
+  readonly reportedCalls: number;
+  readonly unreportedCalls: number;
+}
+
 export interface AgentSessionTurn {
   readonly turnId: string;
   readonly sessionId: string;
@@ -377,6 +386,8 @@ export interface AgentSessionTurn {
   /** Acquired inputs retain separate provenance; never implicit next-turn selection. */
   readonly acquiredArtifacts?: readonly AgentSessionAcquiredArtifact[];
   readonly acquiredArtifactsError?: string | null;
+  /** Optional on older Core; null means usage could not be read. */
+  readonly tokenUsage?: AgentSessionTokenUsage | null;
   readonly agentRunInvocationId: string | null;
   readonly jobId: string | null;
   readonly runId: string | null;
@@ -587,6 +598,7 @@ export type SpatialSemanticNeighborhoodQueryOptions =
     };
 
 export interface AgenticViewOperations {
+  readonly pendingInputs?: import("./pendingInputs").PendingInputOperations;
   readonly routing?: import("../routing/routingRuns").RoutingConversationOperations;
   readonly skills?: Pick<import("./skills").SkillOperations, "list">;
   readonly functionTools?: FunctionToolConversationOperations;

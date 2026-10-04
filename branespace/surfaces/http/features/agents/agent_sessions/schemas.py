@@ -6,6 +6,7 @@ from typing import Any, Literal
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from branespace.kernel.domain.governance.computer_delegation_policy import MAX_EXACT_INTEGER
+from branespace.kernel.domain.substrate.native_stats import AgentRunTokenUsage
 
 from .contracts import (
     AgentSessionActivityProjection,
@@ -251,6 +252,7 @@ class AgentSessionTurnResponse(BaseModel):
     execution_profile: str | None = None
     acquired_artifacts: list[AgentSessionAttachmentResponse] = Field(default_factory=list)
     acquired_artifacts_error: str | None = None
+    token_usage: AgentRunTokenUsage | None = None
 
     @classmethod
     def from_projection(
@@ -283,6 +285,7 @@ class AgentSessionTurnResponse(BaseModel):
                 for item in value.acquired_artifacts
             ],
             acquired_artifacts_error=value.acquired_artifacts_error,
+            token_usage=value.token_usage,
             agent_run_invocation_id=value.agent_run_invocation_id,
             job_id=value.job_id,
             run_id=value.run_id,

@@ -603,6 +603,10 @@ Branespace is currently a local-first, same-user, trusted-host system:
   is revoked when the callback ends or times out. No publisher is exposed on
   model or Memory invocation contexts, and notifications are not an alternate
   channel for filtered model responses, secrets, or private provider content.
+  Opt-in browser-local desktop alerts disclose only fixed host-authored state
+  labels, never conversation titles, request contents, output, or tool arguments.
+  Browser permission and a local preference enable presentation only. Clicking
+  navigates to the local view; it grants no approval and changes no inbox state.
 - An activated plugin may separately declare an ADR-153 sandboxed application
   view backed by exact verified local JavaScript and optional CSS. Before any
   such byte executes, host-owned UI requires memory-only consent bound to the
@@ -698,3 +702,20 @@ Do not install hostile or unreviewed plugins. Use a dedicated operating-system
 account or machine when stronger separation from other local data is required.
 Operational and recovery details belong in the versioned
 [release runbooks](../docs/release/README.md).
+
+
+### Pending conversation inputs
+
+The local trusted Shell may enqueue bounded object-backed operator intent.
+Queue admission is not a grant, an approval or an accepted turn. Promotion uses
+the existing ordinary, function-tool or routing owner and revalidates captured
+Profile revisions, grants, presenter and Run controls. Failure, cancellation,
+uncertain admission or an interrupted handoff pauses further work for review;
+held handoffs are never automatically replayed. Pending inputs cannot widen
+execution authority, and the browser does not own their execution lifecycle.
+
+Supported function-tool Runs may consume exact-turn operator updates at a later
+model boundary. These are labelled user context with separate content-free
+lineage, never Engine instructions, tool results or approval evidence. Existing
+model disclosure checks still apply. In-flight tool operations are not interrupted
+or retrospectively authorized. The same-user trusted-host limitations remain.

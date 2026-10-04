@@ -6,6 +6,10 @@ Date: 2026-09-21
 
 Accepted
 
+Clarified 2026-10-04 on the owner's instruction: durable conversation turns may
+project the sum of their Agent Run's host-correlated model-inference observations.
+This adds a read projection, not a second reporting or billing contract.
+
 Amends: ADR-004, ADR-074, ADR-079, ADR-081
 
 The optional context below extends ADR-004/074's membrane without adding an
@@ -110,6 +114,19 @@ storage. Token views compare observations with model-started facts to disclose
 incomplete coverage. Historical calls cannot be backfilled from content. The
 authenticated local Overview reports daily inference/embedding tokens, not
 provider-account bills, image/search costs or a completeness guarantee.
+
+For a conversation turn, Core joins its exact Agent invocation, Job and Run to
+canonical model-inference intent and started facts. Every distinct child model
+invocation contributes at most once, including unsuccessful calls with reported
+usage. Single-call inference and multi-round Agent engines use the same optional
+provider reporting boundary; an engine need not repeat its children's totals.
+The turn projection exposes reported input/output totals and call coverage.
+Partial reports remain explicitly partial, genuine reported zero stays zero,
+and absent counts or unavailable storage never become zero. These are observed
+model-inference tokens, not a measure of intelligence or monetary cost. Separate
+routing classification, embedding, and other Jobs are outside this exact Run.
+Existing normalized relations and identity indexes supply the projection;
+neither persisted turn totals nor a schema migration is required.
 
 ## Alternatives
 

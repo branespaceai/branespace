@@ -29,6 +29,10 @@ class AcceptedOperationalFailureAdrTests(unittest.TestCase):
             "Membership is filtered before bounded keyset pagination",
             "does not add a free-text reporter to model, Memory",
             "do not change Normal or Alternate law",
+            "Enabling requires an explicit user gesture and browser permission",
+            "Clicking only focuses the local view",
+            "No delivery guarantee",
+            "no conversation titles, prompts, output, tool arguments",
         ):
             self.assertIn(invariant, text)
 

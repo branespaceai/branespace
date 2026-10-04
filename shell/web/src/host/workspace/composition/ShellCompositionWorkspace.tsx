@@ -1,4 +1,5 @@
 import { Button } from "@brane-uikit";
+import { createWorkspaceAlerts } from "../../notifications/workspaceAlerts";
 import type { ShellCompositionWorkspaceProps, WorkspaceAuthorityState } from "./workspaceContracts";
 import {
   For,
@@ -108,9 +109,14 @@ export function ShellCompositionWorkspace(
             spatialCandidateCorpus.subscribe(listener),
           subscribeSemanticNavigationTargets: (viewId, listener) =>
             semanticNavigationTargets.subscribe(viewId, listener),
-          onSessionSnapshot: reconcileSessionSnapshot,
-          onComputerOperationApprovalAttentionChange:
-            observeComputerOperationApprovalAttention,
+          onSessionSnapshot: (id, summary) => {
+            reconcileSessionSnapshot(id, summary);
+            alerts.summary(id, summary);
+          },
+          onComputerOperationApprovalAttentionChange: (id, pending) => {
+            observeComputerOperationApprovalAttention(id, pending);
+            alerts.approval(id, pending);
+          },
           onForkResponse: forkAgenticResponse,
           onNavigateSemanticTarget: navigateToAgenticSemanticTarget,
           onOpenFunctionToolProfileDetails: props.onOpenFunctionToolProfileDetails,
@@ -259,6 +265,12 @@ export function ShellCompositionWorkspace(
     deleteArchivedSessionPermanently: sessions.deleteArchivedSessionPermanently,
     onClose: () => props.onArchiveDialogClose?.(),
   });
+  const alerts = createWorkspaceAlerts({
+    desktop: () => props.desktopNotifications,
+    open: id => {
+      if (!destroyed && !safeMode() && viewSnapshots().has(id)) navigation.activateAndFocus(id);
+    },
+  });
   const ArchivedSessionDialog = archiveDialog.View;
   const viewMenu = createWorkspaceViewMenu({
     builtInAvailableViews: catalog.listViews(),
@@ -375,6 +387,7 @@ export function ShellCompositionWorkspace(
   }
 
   function replaceViewSnapshots(snapshots: readonly FrontendViewSnapshot[]) {
+    alerts.retain(new Set(snapshots.map(snapshot => snapshot.instance.id)));
     setViewSnapshots(
       new Map(snapshots.map((snapshot) => [snapshot.instance.id, snapshot])),
     );
@@ -697,6 +710,7 @@ export function ShellCompositionWorkspace(
 
   onCleanup(() => {
     destroyed = true;
+    alerts.dispose();
     coreConfigurationListeners.clear();
     relevanceAuthorizationListeners.clear();
     closeAllPluginViews();

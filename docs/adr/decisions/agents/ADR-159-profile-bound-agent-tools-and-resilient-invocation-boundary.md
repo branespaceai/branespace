@@ -5,52 +5,28 @@ Date: 2026-09-06
 ## Status
 Accepted
 
-ADR-148's owner-approved 2026-10-03 in-place Web amendments separate the configurable
-request budget from result validation and permit discarding unsuccessful action evidence
-when a completed response and validated final answer retain completed native Web evidence.
-Overruns and discarded actions use content-free diagnostics and authorize no retry or
-completion fabrication. Unified callable presentation, Run budgets, exact role authority
-and public packages are unchanged.
+Amended with ADR-134 on 2026-10-04 for host-owned operator updates at model boundaries. Pending inputs retain canonical lineage and never become Engine instructions or tool results.
 
-Amended in place on 2026-10-02 with owner approval: additive contextual-function-tools v4 presents one host-sealed callable catalogue and correlated exchange through provider-owned model representation. Existing role owners retain authority, effects and settlement; old packages remain byte-exact. Coordinates ADR-071/081/117/123/136/148/165. ADR-117 raises only its schema string-declaration ceiling to 3145728; existing package and instance limits stay exact. Clarified 2026-10-03 with owner authorization: providers may opt into one pure public SDK for bounded lexical normalization of complete argument objects, while reversible native schema codecs remain provider-owned and Core admission stays strict.
+Current amendment metadata (owner-approved unless identified as a clarification):
 
+| Date / coordinating ADR | Scope and preserved boundary |
+| --- | --- |
+| 2026-10-03, ADR-148 | Separate configurable Web request budget from result validation. Completed responses with validated final answers retaining completed native Web evidence may discard unsuccessful action evidence. Overruns/discards remain content-free diagnostics; no retry or fabricated completion. Catalogue, Run budget, role authority and packages stay exact. |
+| 2026-10-02/03, ADR-071/081/117/123/136/148/165 | Contextual-function-tools v4 presents one host-sealed callable catalogue and correlated exchange through provider-owned representation; role owners retain effects and settlement. ADR-117 raises only its schema string-declaration ceiling to 3145728. Providers may opt into a pure public SDK for bounded lexical normalization of complete argument objects; native schema codecs remain provider-owned and Core admission strict. Old packages and other limits stay exact. |
+| 2026-09-30, ADR-071/123 | Explicit local debugger capture may retain bounded process-memory copies outside execution custody. Editable guidance remains plugin settings. |
+| 2026-09-30, ADR-071/081/123/136 | Additive contextual-tools v3 separates Engine instructions from context; old packages, callbacks, selections and grants retain their meanings. |
+| 2026-09-30, ADR-121/163 | Context-disclosure v5 commits host-derived Memory intent and requires new consent; exact execution bindings and historical v3/v4 grants remain unchanged, without backfill or inherited authority. |
+| 2026-09-29, ADR-131/148 | Exact durable native compatibility receipts admit image/search configuration. Unknown candidates require local checks; catalogue availability is insufficient. Function-tool compatibility, selections, grants and invocation currentness stay exact. |
+| 2026-09-27, ADR-150/154 | Optional execution context admits arbitrary-schema typed effectful tools and finite host services. Same-plugin access uses the existing host service; CRUD ownership, old bindings and packages stay exact. |
+| 2026-09-26, clarification | Acknowledged result disclosure neither renews nor requires invocation readiness. Current source/model authority and pinned lineage remain mandatory. |
+| 2026-09-26, ADR-122/123/136 | Exact-material acquisition during contextual-tools v2 Runs preserves existing packages, initial-input grants and uncertain outcomes. |
+| 2026-09-24, ADR-138 | Current text selection includes failed/cancelled requests under fresh exact context authority. Historical scopes/events, unfinished-output exclusion and uncertain-effect recovery stay exact. |
+| 2026-09-22, ADR-123/147 | Prepared/current `agent.run` policy replaces the fixed 33-round limit, preserving plugin strategy, historical 33, packages and turn schemas. Computer allowance and delegation lifetime use policy ceilings without fixed 16/3600 maxima; positive exact values, deadlines, predicates, construction and consent/currentness remain mandatory. |
+| 2026-09-21, ADR-123/147/149/153 | Plugin declarations own Engine defaults/configuration; the compiled-settings exception and app-wide request template retire. Computer limits are policy ceilings; response construction retains separate generic custody. |
 
-Amended in place on 2026-09-30 with owner approval, coordinating ADR-071/123:
-explicit local debugger capture may retain bounded process-memory diagnostic
-copies separately from execution custody; editable guidance remains plugin settings.
-
-Amended in place on 2026-09-30 with owner approval, coordinating ADR-071/081/123/136:
-the additive contextual-tools v3 model contract and Agent profile separate
-explicit Engine instructions from context. Old packages, callbacks, selections
-and grants retain their exact meanings; the existing companion fixes the seam.
-
-Amended in place on 2026-09-30 with owner approval, coordinating ADR-121/163:
-current function-tool context-disclosure v5 commits host-derived Memory intent.
-Exact Memory execution bindings and historical v3/v4 grant bytes stay unchanged;
-v5 requires explicit new consent, with no backfill or inherited authorization.
-
-Amended in place on 2026-09-29 with ADR-131/148: exact durable native compatibility receipts admit image/search configuration; catalog availability alone does not. Unknown candidates require explicit local checks. Model function-tool compatibility, saved selections, grants and invocation currentness stay unchanged.
-
-Amended by ADR-153 on 2026-09-28 with owner authorization for v4 result views: successful secretless local typed tools may opt into bounded presentation-only snapshot retention. Raw results, transcripts, effect settlement and model release authority retain their existing semantics. The exact companion records the seam.
-Amended in place on 2026-09-27 with owner approval: optional execution context admits arbitrary-schema typed effectful tools and finite host services. ADR-150/154 change only for same-plugin access through the existing host service; CRUD ownership, old bindings and published packages remain exact.
-
-Clarified 2026-09-26: acknowledged result disclosure does not renew or require invocation readiness; all current source/model authority and pinned-lineage checks remain.
-
-Amended in place on 2026-09-26 with owner approval: the exact-material decision below coordinates ADR-122/123/136 for optional computer-artifact acquisition during contextual-tools v2 Runs. Existing packages, initial-input grants and uncertain outcomes retain their meanings.
-
-Amended by ADR-170 on 2026-09-25 for a locally paired remote route and host-owned single-use presenter. Existing grants remain conjunctive; remote access/outbound disclosure need separate local authorization and inherit no local CLI/Web authority.
-Further amended with ADR-170: the 2026-09-27 remote preflight amendment below extends only new-task catalog readiness. Clarified on 2026-10-02 with ADR-171 for existing local preflight before routed Agent submission.
-
-Current selection follows ADR-138’s owner-approved 2026-09-24 text-selection amendment. Fresh exact context authority includes failed/cancelled requests; historical scopes/events, unfinished-output exclusion and uncertain-effect recovery remain unchanged.
-
-Amended in place on 2026-09-22 with owner approval, coordinating ADR-123/147: prepared/current `agent.run` policy replaces the fixed 33-round limit; plugin strategy, historical 33, published packages and accepted-turn schemas remain exact.
-
-Amended in place on 2026-09-22 with owner approval, coordinated with ADR-123/147:
-computer allowance and delegation lifetime use current capability-policy ceilings without fixed 16/3600 upper limits. Host-private positive exact values/deadlines, published packages, predicates, response construction and consent/currentness rules remain unchanged.
-
-Amended in place on 2026-09-21 with owner approval, coordinating ADR-123/147 and ADR-149/153: plugin declarations own Engine defaults/configuration; the compiled settings exception and app-wide request template retire. Computer limits are capability-policy ceilings; response-construction selection retains separate generic custody.
-
-Amended by ADR-165 on 2026-09-09 for plugin-declared skills and optional Run-bound reading; it adds no effect authority or generic invoker, and existing public packages retain their bytes.
+Amended by ADR-153 on 2026-09-28: V4 result views optionally retain bounded presentation snapshots of successful secretless local typed tools. Raw results, transcripts, settlement and model-release authority are unchanged.
+Amended by ADR-170 on 2026-09-25/27: locally paired remote routes use host-owned single-use presenters. Remote access and outbound disclosure need separate local authorization; grants remain conjunctive. Remote preflight extends only new-task readiness. Clarified on 2026-10-02 with ADR-171: existing local preflight also precedes routed Agent submission.
+Amended by ADR-165 on 2026-09-09: plugin-declared skills and optional Run-bound reading add no effect authority or generic invoker; public packages retain their bytes.
 
 Normative companion: docs/adr/companions/2026-09-06-profile-bound-agent-tools-v1-contract.md
 
@@ -98,6 +74,23 @@ This supersedes the instruction amendment's tool-unification exclusion only for 
 ### Explicit Engine instructions
 
 `model.infer.contextual_tools.v3` and matching `agent.run.sequential.conversation_contextual_function_tools_trusted_host.v3` separate explicit Engine instructions in planning and finalization from context: goal, history, Memory, skills, workspace facts, drafts and tool evidence. Core validates selections and records content-free lineage, never deriving instruction status from markers, position or handle type. Trusted Engine authorship is no malicious-plugin containment or injection immunity. Providers own native mapping, not Core wire roles. Unsupported combinations reject before dispatch without flattening, continuation or retry. Contextual-tools v2 context, artifact/acquisition custody, tools, exchange, responses, effects and authority remain exact. Old packages, callbacks, facts and Profiles stay immutable; explicit v3 replacement needs existing review, without copied grants or rewritten Runs. Explicit migration removes flattened-text ambiguity without coupling strategy to native protocols. Tool unification and continuation remain excluded; ADR-165 skill guidance stays non-authoritative.
+
+### Explicit operator updates at model boundaries (2026-10-04)
+
+The host-owned function-tool model boundary may append bounded local operator
+updates for its exact conversation turn and Run as labelled user context after
+Engine-selected context, separate from instructions and proposal/result exchange.
+Original layout references stay exact. Content-free delivery events identify input
+branes and each consuming invocation; updates persist in operator order for later
+model calls. Delivery proves request inclusion, never model compliance or success.
+
+Support follows the execution contract, never an Engine/provider name; ordinary
+inference and unsupported harnesses offer queueing only. Updates cannot change
+Profile, model, grants, budget, tools, approvals or native transcript. Delivery at
+the next model boundary does not interrupt tools. Terminal reconciliation holds
+late unconsumed inputs for review. Existing bounded text context supports this
+without fake tool observations or changed worker callbacks. Instruction separation
+and effect discipline remain; the exact companion fixes overlay and lineage.
 
 ### Explicit temporary debugger capture
 

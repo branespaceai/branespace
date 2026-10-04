@@ -114,3 +114,30 @@ class NativeStatsDay:
     values: Mapping[str, int]
     reported_calls: int
     incomplete_calls: int
+
+
+@dataclass(frozen=True)
+class AgentRunStatsScope:
+    invocation_id: str
+    job_id: str
+    run_id: str
+
+
+@dataclass(frozen=True)
+class NativeStatsAggregate:
+    values: Mapping[str, int]
+    attempted_calls: int
+    reported_calls: int
+    incomplete_calls: int
+
+
+@dataclass(frozen=True)
+class AgentRunTokenUsage:
+    """Reported model tokens; partial sums are lower bounds, never estimates."""
+
+    input_tokens: int | None
+    output_tokens: int | None
+    total_tokens: int | None
+    model_calls: int
+    reported_calls: int
+    unreported_calls: int

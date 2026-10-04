@@ -641,6 +641,7 @@ def _turn_projection(
             for item in value.acquired_artifacts
         ),
         acquired_artifacts_error=value.acquired_artifacts_error,
+        token_usage=value.token_usage,
         agent_run_invocation_id=value.agent_run_invocation_id,
         job_id=value.job_id,
         run_id=value.run_id,

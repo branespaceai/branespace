@@ -5,10 +5,11 @@ import type { RoutingProfile, RoutingProfileReview } from "../../../contracts/ro
 import { createWorkspaceFixture } from "../interactionFixtures/workspace.test.fixture";
 import { queryButton, selectComposerProfile, waitFor, deferred, mockObjectUrls } from "../interactionFixtures/browser.test.fixture";
 import { completedArtifactImport, completedSessionTurn, completedSubmission, emptySession, functionToolSessionTurn, sessionWithTurn, SESSION_ID } from "../interactionFixtures/sessions.test.fixture";
-import { functionToolOperations } from "../../../../test-support/functionToolConversation";
+import { functionToolOperations, toolReview } from "../../../../test-support/functionToolConversation";
 import { routingSelectionValue } from "./profiles";
 import { COMPOSER_PROFILE_STORAGE_KEY } from "../profiles/preference";
 import { runControlsFixture } from "../interactionFixtures/profiles.test.fixture";
+import type { PendingInputOperations, PendingInputSnapshot } from "../../../contracts/agents/pendingInputs";
 
 const profile: RoutingProfile = {
   family: "profile.routing.preset.v1", profileId: "router-one", revision: "router-revision", status: "active",
@@ -52,6 +53,113 @@ async function selectRouter(host: HTMLElement) {
 
 describe("routing in the existing Composer", () => {
   const { renderAgentic, disposeRenderedAgenticViews, disposers } = createWorkspaceFixture();
+
+  test("an idle router captures hi durably and frees the composer before classification", async () => {
+    const operations = routing();
+    operations.submit.mockResolvedValue(receipt("classifying"));
+    let snapshot: PendingInputSnapshot = { revision: 0, paused: false, steeringTurnId: null, items: [] };
+    const accepted = deferred<PendingInputSnapshot>();
+    const enqueue = vi.fn<PendingInputOperations["enqueue"]>(async ({ command }) => {
+      snapshot = { ...snapshot, items: [...snapshot.items, { inputId: command.input_id,
+        revision: 1, mode: "queue", state: "pending", text: String((command.submission.goal as { text: string }[])[0]!.text),
+        turnId: null, reason: null }] };
+      return snapshot.items.length === 1 ? accepted.promise : snapshot;
+    });
+    const { host, operations: all } = await renderAgentic({ routing: operations, pendingInputs: {
+      read: async () => snapshot, enqueue, edit: async () => snapshot, control: async () => snapshot,
+    } });
+    await selectRouter(host);
+    const goal = writeGoal(host); goal.value = "hi";
+    goal.dispatchEvent(new Event("input", { bubbles: true }));
+    queryButton(host, "Send")!.click();
+    await waitFor(() => enqueue.mock.calls.length === 1 || operations.submit.mock.calls.length === 1);
+    expect(enqueue).toHaveBeenCalledOnce();
+    expect(goal.value).toBe("hi"); // No clearing before durable acknowledgement.
+    accepted.resolve(snapshot);
+    await waitFor(() => goal.value === "" && !goal.disabled);
+    expect(host.querySelector(".agentic-queue__preview")?.textContent).toBe("hi");
+    goal.value = "how are you"; goal.dispatchEvent(new Event("input", { bubbles: true }));
+    goal.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
+    await waitFor(() => enqueue.mock.calls.length === 2 && goal.value === "");
+    expect(enqueue.mock.calls.map(([{ command }]) => command)).toMatchObject([
+      { family: "routing", submission: { router_profile_id: profile.profileId, expected_revision: profile.revision, goal: [{ text: "hi" }] } },
+      { family: "routing", submission: { router_profile_id: profile.profileId, expected_revision: profile.revision, goal: [{ text: "how are you" }] } },
+    ]);
+    expect(operations.submit).not.toHaveBeenCalled();
+    expect(all.submitAgentSessionTurn).not.toHaveBeenCalled();
+  });
+
+  test("late routing acceptance preserves the next draft and its pasted file", async () => {
+    const operations = routing();
+    operations.submit.mockResolvedValue(receipt("classifying"));
+    const recovered = deferred<RoutingSubmission | null>();
+    operations.recover.mockReturnValue(recovered.promise);
+    const snapshot: PendingInputSnapshot = { revision: 0, paused: false, steeringTurnId: null, items: [] };
+    const queueReady = deferred<PendingInputSnapshot>();
+    const { host, operations: all } = await renderAgentic({ routing: operations, pendingInputs: {
+      read: async () => queueReady.promise, enqueue: vi.fn(async () => snapshot),
+      edit: async () => snapshot, control: async () => snapshot,
+    } });
+    await selectRouter(host); const goal = writeGoal(host); queryButton(host, "Send")!.click();
+    await waitFor(() => operations.submit.mock.calls.length === 1);
+    // A legacy direct receipt can still be in flight when queue support appears.
+    queueReady.resolve(snapshot);
+    await waitFor(() => !goal.disabled);
+    goal.value = "My next draft"; goal.dispatchEvent(new Event("input", { bubbles: true }));
+    const file = new File(["next prompt file"], "followup.txt", { type: "text/plain" });
+    const paste = new Event("paste", { bubbles: true, cancelable: true });
+    Object.defineProperty(paste, "clipboardData", { value: { files: [file] } }); goal.dispatchEvent(paste);
+    await waitFor(() => vi.mocked(all.importLocalArtifact).mock.calls.length === 1);
+    await waitFor(() => host.querySelector(".agentic-attachment-item") !== null);
+    queryButton(host, "Refresh")!.click();
+    await waitFor(() => operations.recover.mock.calls.length > 0);
+    recovered.resolve(receipt("submitted"));
+    await waitFor(() => !host.textContent?.includes("Choosing a destination Profile…"));
+    expect(goal.value).toBe("My next draft");
+    expect(host.querySelector(".agentic-attachment-item")?.textContent).toContain("followup.txt");
+  });
+
+  test.each(["before", "after"])("discovers a routed turn and approval without revisiting a view left %s its receipt", async timing => {
+    const operations = routing();
+    const pending = deferred<RoutingSubmission>();
+    operations.submit.mockReturnValue(pending.promise);
+    const tools = functionToolOperations();
+    tools.observeInitial.mockResolvedValueOnce({ state: "prepared", revision: 1, review: toolReview(),
+      jobId: null, runId: null, toolPresenterReady: false });
+    const turn = functionToolSessionTurn("queued");
+    const submitted = { ...receipt("submitted"), selectedTarget: { alias: "tools", family: "agent.run.composition_preset.sequential_function_tools_trusted_host.v1" as const,
+      presetId: turn.selection.presetId, presetRevision: turn.selection.presetRevision }, submission: { turn, duplicate: false } };
+    const attention = vi.fn();
+    let canonical = emptySession();
+    const getSession = vi.fn(async () => canonical);
+    const { host, controller, context } = await renderAgentic({ routing: operations, functionTools: tools,
+      getAgentSession: getSession, onComputerOperationApprovalAttentionChange: attention });
+    const title = vi.spyOn(context, "setTitle");
+    await selectRouter(host); writeGoal(host); queryButton(host, "Send")!.click();
+    await waitFor(() => operations.submit.mock.calls.length === 1);
+    vi.useFakeTimers();
+    try {
+      if (timing === "before") await controller.deactivate?.();
+      pending.resolve(receipt("classifying"));
+      await vi.advanceTimersByTimeAsync(0);
+      if (timing === "after") await controller.deactivate?.();
+      canonical = sessionWithTurn(emptySession(), turn);
+      operations.recover.mockResolvedValue(submitted);
+      await vi.advanceTimersByTimeAsync(10_001);
+      expect(operations.recover).toHaveBeenCalled();
+      expect(attention.mock.calls.some(([, waiting]) => waiting)).toBe(true);
+      expect(tools.observeInitial.mock.calls[0]?.[0].waitMilliseconds).toBe(0);
+      expect(getSession.mock.calls.length).toBeGreaterThan(1);
+      expect(title).toHaveBeenCalledWith(canonical.summary.title);
+      expect(operations.submit).toHaveBeenCalledOnce();
+      expect(tools.submit).not.toHaveBeenCalled();
+      expect(tools.decideInitial).not.toHaveBeenCalled();
+      await controller.dispose();
+      const reads = operations.recover.mock.calls.length;
+      await vi.advanceTimersByTimeAsync(10_000);
+      expect(operations.recover).toHaveBeenCalledTimes(reads);
+    } finally { vi.useRealTimers(); }
+  });
 
   test("restores the chosen router in new conversations and remounted Shells with a fresh permission review", async () => {
     const first = await renderAgentic({ routing: routing() });

@@ -146,6 +146,7 @@ class AgentSessionWorker:
         self._event_loop: asyncio.AbstractEventLoop | None = None
         self._task: asyncio.Task[None] | None = None
         self._stopping = False
+        self.pending_input_owner = None
 
     async def start(
         self,
@@ -163,6 +164,8 @@ class AgentSessionWorker:
         # reconciliation before this worker is able to claim queued work.
         if post_recovery_reconciliation is not None and recovery.outcome_unknown_turn_ids:
             await asyncio.to_thread(post_recovery_reconciliation)
+        if self.pending_input_owner is not None:
+            await asyncio.to_thread(self.pending_input_owner.start)
         self._task = asyncio.create_task(
             self._run_consumers(),
             name="branespace-agent-session-worker",
@@ -170,6 +173,8 @@ class AgentSessionWorker:
         self._wake.set()
 
     async def stop(self) -> None:
+        if self.pending_input_owner is not None:
+            await asyncio.to_thread(self.pending_input_owner.close)
         task = self._task
         if task is None:
             self._stopping = True

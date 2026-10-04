@@ -793,7 +793,8 @@ def _session_projection_fingerprint(
         projection.summary.revision,
         projection.summary.archived,
         projection.summary.updated_at,
-        tuple((turn.turn_id, turn.revision, turn.state) for turn in projection.turns),
+        # Optional usage can advance between lifecycle events during a Run.
+        tuple((turn.turn_id, turn.revision, turn.state, turn.token_usage) for turn in projection.turns),
         projection.has_more,
         projection.next_cursor,
     )
@@ -870,6 +871,8 @@ def require_exact_idempotency_key(
         raise_error(503, "Local HTTP command authority verifier is unavailable.")
     if collision:
         raise_error(422, "Idempotency-Key must be unrelated to command authority.")
+    if key.startswith("pending-input-"):
+        raise_error(422, "This idempotency namespace belongs to queued input handoffs.")
     return key
 
 

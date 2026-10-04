@@ -43,8 +43,26 @@ import { ApiClientError } from "../transport/apiClient";
 import type { TrustedRouteClient } from "../transport/trustedRouteClient";
 import { agenticRuntimeOperations, createAgenticHostOperations } from "./agenticClient";
 import { parseModelOnlyRunAuthority } from "./agenticProfileProjections";
+import { parseTurn } from "./agentSessionProjections";
 
 describe("Agentic Core HTTP adapter", () => {
+  test.each([
+    [null, true],
+    [{ input_tokens: 100, output_tokens: 25, total_tokens: 125, model_calls: 3, reported_calls: 3, unreported_calls: 0 }, true],
+    [{ input_tokens: 0, output_tokens: null, total_tokens: 0, model_calls: 1, reported_calls: 1, unreported_calls: 1 }, true],
+    [{ input_tokens: null, output_tokens: null, total_tokens: null, model_calls: 1, reported_calls: 0, unreported_calls: 1 }, true],
+    [{ input_tokens: -1, output_tokens: 1, total_tokens: 0, model_calls: 1, reported_calls: 1, unreported_calls: 0 }, false],
+    [{ input_tokens: 2 ** 53, output_tokens: 0, total_tokens: 2 ** 53, model_calls: 1, reported_calls: 1, unreported_calls: 0 }, false],
+    [{ input_tokens: 100, output_tokens: 25, total_tokens: 100, model_calls: 1, reported_calls: 1, unreported_calls: 0 }, false],
+    [{ input_tokens: 0, output_tokens: null, total_tokens: 0, model_calls: 1, reported_calls: 1, unreported_calls: 0 }, false],
+    [{ input_tokens: 1, output_tokens: 1, total_tokens: 2, model_calls: 1, reported_calls: 2, unreported_calls: 0 }, false],
+  ])("parses optional per-turn token usage without confusing partial, zero, or unknown (%#)", (usage, valid) => {
+    const parse = () => parseTurn({ ...sessionTurnResponse(), token_usage: usage }, SESSION_ID);
+    if (!valid) expect(parse).toThrow();
+    else expect(parse().tokenUsage?.totalTokens ?? null).toBe(usage?.total_tokens ?? null);
+    expect(parseTurn(sessionTurnResponse(), SESSION_ID).tokenUsage).toBeUndefined();
+  });
+
   afterEach(() => {
     vi.unstubAllGlobals();
   });

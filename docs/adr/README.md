@@ -320,6 +320,10 @@ work projection. Read/dismiss state is independent of operational recovery.
 Core owners publish through kernel ports; the initial plugin entry is a bounded,
 revoked app-lifecycle hook publisher, never a model-output side channel.
 Existing Job, turn, relevance, and Memory owners retain execution and progress.
+Its 2026-10-04 in-place amendment admits opt-in browser-local desktop alerts
+with fixed private-content-free wording and navigation-only clicks while the
+Shell is running, including uncertain outcomes; no remote push or delivery
+guarantee is introduced.
 
 ADR-016/118's 2026-09-25 clarification permits private loaded-release Python
 module namespaces for concurrent verified in-process callbacks. Snapshot bytes,
@@ -450,6 +454,10 @@ Existing model packages, terminal facts, grants and worker protocols remain
 unchanged. Missing counts stay unknown; no billing or completeness guarantee
 is implied. This primitive serves all conforming providers without special
 Core dependencies on OpenAI, Ollama, Gemini, AWS or Azure.
+Its 2026-10-04 clarification exposes per-turn model-token totals by joining the
+exact Agent invocation/Job/Run to distinct canonical child calls. Optional
+reporting, unknown/partial coverage and normalized event-backed storage remain
+unchanged; no duplicate engine total or new billing contract is introduced.
 
 ADR-121's owner-approved 2026-09-15 structured-retention amendment admits
 ADR-071's additive `model.infer.structured.v1` and ADR-081's explicit provider
@@ -1198,6 +1206,11 @@ host-selected macOS, Windows, or Linux plugin before any entrypoint import.
 ADR-133/146's further 2026-09-30 amendment adds only the exact Gemini and Anthropic
 inference runtimes to the registration-only set, preserving monotonic publication
 and exact model authority without function-tool compatibility or effect grants.
+
+The 2026-10-04 ADR-134/159 amendment adds event-backed pending operator inputs,
+Core-owned serial handoff, pause-on-failure review (including pre-turn routing), and optional explicitly labelled
+user context at supported function-tool model boundaries. It preserves the single
+active turn, exact selection, instruction separation and approval boundaries.
 
 ADR-134 admits a Core-owned durable Agentic session over the existing
 conversation identity and the first explicit conversation-turn brane and state

@@ -8542,3 +8542,16 @@ connection/grant causes. Replay retains interrupted prefixes without contexts or
 complete admitted metadata is durable; definitions expire and require fresh discovery after custody loss.
 Rejection proves no catalog was admitted, not absence of a request. The companion fixes record and CAS
 mechanics.
+
+
+## Host-owned pending operator input overlay (2026-10-04)
+
+Under ADR-134 and ADR-159, a supported local function-tool model invocation may
+append at most 16 operator updates, each at most 16,384 UTF-8 bytes, to ordinary
+text context. Their input branes target the exact active turn and its bound Run.
+The overlay is separate from Engine-owned sealed-block layout, instructions,
+tool exchange and artifacts. Core records input identities and model invocation
+identity before provider entry. Reuse on later calls records another delivery;
+failed or uncertain provider outcomes are not successful model acknowledgement.
+No private provider representation, synthetic proposal, tool result, worker
+callback change, or new effect authority follows from this overlay.

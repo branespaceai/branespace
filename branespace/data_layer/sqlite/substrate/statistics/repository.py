@@ -8,9 +8,13 @@ from branespace.data_layer.sqlite.database.manager import (
 )
 from branespace.data_layer.sqlite.substrate.events.store import SQLiteEventStore, event_from_row
 from branespace.kernel.domain.substrate.native_stats import (
+    INPUT_TOKENS,
     NATIVE_METRICS,
     NATIVE_STATS_EVENT_SOURCE,
     NATIVE_STATS_EVENT_TYPE,
+    OUTPUT_TOKENS,
+    AgentRunStatsScope,
+    NativeStatsAggregate,
     NativeStatsDay,
     NativeStatsObservation,
 )
@@ -20,11 +24,89 @@ class SQLiteNativeStatsRepository:
     def __init__(self, path: Path) -> None:
         self._path = path
 
+    def read_agent_runs(
+        self, scopes: tuple[AgentRunStatsScope, ...]
+    ) -> dict[str, NativeStatsAggregate]:
+        if not scopes:
+            return {}
+        if len(scopes) > 100:
+            raise ValueError("Agent statistics read exceeds the session page bound.")
+        result = {scope.invocation_id: NativeStatsAggregate({}, 0, 0, 0) for scope in scopes}
+        if len(result) != len(scopes):
+            raise ValueError("Agent statistics scopes must be distinct.")
+        # Existing Job/Run identity indexes bound intent reads. The exact indexed
+        # CASE expression bounds started-event lookups; no ledger-wide scan or
+        # per-turn query is needed. DISTINCT prevents repeated facts multiplying
+        # consumption, and metric rows are collapsed before counting calls.
+        requested = ",".join("(?,?,?)" for _ in scopes)
+        sql = f"""
+            WITH requested(root_id, job_id, run_id) AS (VALUES {requested}),
+            calls AS (
+                SELECT DISTINCT r.root_id,
+                    json_extract(i.payload_json, '$.child_model_invocation_id') AS child_id,
+                    json_extract(i.payload_json, '$.model_provider_id') AS provider_id,
+                    json_extract(i.payload_json, '$.model_provider_plugin_id') AS provider_plugin_id
+                FROM requested r JOIN events i
+                  ON json_extract(i.payload_json, '$.job_id') = r.job_id
+                JOIN events started
+                  ON started.event_type = 'kernel.model.invocation.started'
+                 AND CASE WHEN json_valid(started.payload_json)
+                     THEN json_extract(started.payload_json, '$.invocation_id') END
+                       = json_extract(i.payload_json, '$.child_model_invocation_id')
+                 AND started.source = 'kernel.model.invocation'
+                 AND json_extract(started.payload_json, '$.selected_provider_id')
+                       = json_extract(i.payload_json, '$.model_provider_id')
+                 AND json_extract(started.payload_json, '$.selected_provider_plugin_id')
+                       = json_extract(i.payload_json, '$.model_provider_plugin_id')
+                WHERE i.event_type = 'kernel.agent.move.model_inference.intent_recorded'
+                  AND i.source = 'kernel.agent.runtime'
+                  AND json_extract(i.payload_json, '$.run_id') = r.run_id
+                  AND coalesce(json_extract(i.payload_json, '$.agent_run_invocation_id'),
+                               json_extract(i.payload_json, '$.invocation_id')) = r.root_id
+            ), per_call AS (
+                SELECT c.root_id, c.child_id,
+                    MAX(CASE WHEN v.metric_id = ? THEN v.value END) AS input_tokens,
+                    MAX(CASE WHEN v.metric_id = ? THEN v.value END) AS output_tokens
+                FROM calls c LEFT JOIN native_stat_observations o ON o.invocation_id = c.child_id
+                LEFT JOIN events e ON e.id = o.source_event_id
+                    AND e.event_type = 'kernel.native_stats.recorded'
+                    AND e.source = 'kernel.native_stats'
+                    AND json_extract(e.payload_json, '$.capability_name') = 'model.infer'
+                    AND json_extract(e.payload_json, '$.provider_id') = c.provider_id
+                    AND json_extract(e.payload_json, '$.provider_plugin_id') = c.provider_plugin_id
+                LEFT JOIN native_stat_values v ON v.source_event_id = e.id
+                GROUP BY c.root_id, c.child_id
+            )
+            SELECT root_id, SUM(input_tokens) AS input_tokens, SUM(output_tokens) AS output_tokens,
+                COUNT(*) AS attempted_calls,
+                SUM(input_tokens IS NOT NULL OR output_tokens IS NOT NULL) AS reported_calls,
+                SUM(input_tokens IS NULL OR output_tokens IS NULL) AS incomplete_calls
+            FROM per_call GROUP BY root_id
+        """
+        parameters = tuple(
+            value for scope in scopes for value in (scope.invocation_id, scope.job_id, scope.run_id)
+        )
+        with closing(connect_readonly_database(self._path)) as connection:
+            for row in connection.execute(sql, (*parameters, INPUT_TOKENS, OUTPUT_TOKENS)):
+                values = {
+                    metric: row[column]
+                    for metric, column in (
+                        (INPUT_TOKENS, "input_tokens"),
+                        (OUTPUT_TOKENS, "output_tokens"),
+                    )
+                    if row[column] is not None
+                }
+                result[row["root_id"]] = NativeStatsAggregate(
+                    values, row["attempted_calls"], row["reported_calls"], row["incomplete_calls"]
+                )
+        return result
+
     def record(self, observation: NativeStatsObservation) -> None:
-        # Optional usage must not wait on SQLite contention before the model
-        # result can settle. Its owner preserves missing counts without retry.
+        # Let short concurrent reads/writes finish instead of losing valid
+        # provider counts immediately. Keep each SQLite lock wait to 100 ms,
+        # below the ordinary 5 s budget; never replay a failed transaction.
         with (
-            closing(connect_existing_database(self._path, busy_timeout_ms=0)) as connection,
+            closing(connect_existing_database(self._path, busy_timeout_ms=100)) as connection,
             connection,
         ):
             connection.execute("BEGIN IMMEDIATE")

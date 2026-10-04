@@ -162,7 +162,7 @@ class AppFunctionToolWebEndpoint:
                 text_blocks=list(text_blocks),
                 attachments=[dict(item) for item in attachments],
                 attachment_egress_confirmed=attachment_egress_confirmed,
-                read_requests=read_requests,
+                read_requests=list(read_requests),
                 **(
                     {"response_construction": response_construction}
                     if response_construction is not None

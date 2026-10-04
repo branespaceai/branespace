@@ -22,6 +22,7 @@ export class RoutingTurnController {
   #recovering: Promise<void> | undefined;
   #cancelStarted = false;
   #disposed = false;
+  #submittedDraft: { text: string; attachments: string } | undefined;
   constructor(private readonly options: {
     operations: RoutingConversationOperations | undefined;
     profiles: RoutingProfileSelection;
@@ -82,6 +83,7 @@ export class RoutingTurnController {
         session.selected?.summary.activeTurnId !== null || JSON.stringify(runControls.getSnapshot()) !== JSON.stringify(snapshot)) return;
       checking.finish(); this.#checking = undefined;
       request = this.options.request(15_000);
+      this.#submittedDraft = { text: goal, attachments: JSON.stringify(attachments) };
       this.#pending = true;
       this.options.onFollow();
       this.renderNotice();
@@ -195,10 +197,19 @@ export class RoutingTurnController {
       if (receipt.selectedTarget?.family === FUNCTION_TOOL_FAMILY && !isTerminalSessionTurn(turn))
         this.options.functionToolRun?.start(turn.turnId);
       const elements = this.options.getElements();
-      if (elements) { elements.goal.value = ""; elements.result.replaceChildren(); setRunActionLabel(elements.run, "Send"); }
-      this.options.artifacts.clearComposedAttachments();
+      // Queue-enabled composers can already contain a follow-up when this
+      // original receipt arrives. Only retire the draft actually submitted.
+      if (elements) {
+        if (elements.goal.value === this.#submittedDraft?.text &&
+          JSON.stringify(this.options.artifacts.submissionAttachments()) === this.#submittedDraft.attachments) {
+          elements.goal.value = "";
+          this.options.artifacts.clearComposedAttachments();
+          this.options.onDraftAccepted();
+        }
+        elements.result.replaceChildren(); setRunActionLabel(elements.run, "Send");
+      }
+      this.#submittedDraft = undefined;
       this.options.artifacts.syncDefaultArtifactContext(view);
-      this.options.onDraftAccepted();
       this.options.session.applySessionView(view);
       this.options.session.startSessionStream();
     } else if (receipt.state === "failed" || receipt.state === "cancelled") {

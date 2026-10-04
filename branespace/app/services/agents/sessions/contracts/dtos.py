@@ -3,6 +3,8 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Literal
 
+from branespace.kernel.domain.substrate.native_stats import AgentRunTokenUsage
+
 AgentSessionTurnStateValue = Literal[
     "queued",
     "running",
@@ -95,6 +97,7 @@ class AgentSessionTurnView:
     execution_profile: str | None = None
     acquired_artifacts: tuple[AgentSessionTurnAttachmentView, ...] = ()
     acquired_artifacts_error: str | None = None
+    token_usage: AgentRunTokenUsage | None = None
 
 
 @dataclass(frozen=True, slots=True)

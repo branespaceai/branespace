@@ -75,6 +75,7 @@ import { OperationalStatus } from "../operational/OperationalStatus";
 import type { OperationalFailureOperations } from "../../bridge/operational/types";
 import type { NotificationOperations } from "../../contracts/operational/notifications";
 import { NotificationCenter } from "../notifications/NotificationCenter";
+import { createDesktopNotifications } from "../notifications/desktop";
 import type { NotificationUnreadState } from "../notifications/controller";
 
 interface SurfaceHostProps {
@@ -135,6 +136,7 @@ export function ProductSurfaceHost(props: SurfaceHostProps) {
   const [systemMenuOpen, setSystemMenuOpen] = createSignal(false);
   const [aboutOpen, setAboutOpen] = createSignal(false);
   const [notificationsOpen, setNotificationsOpen] = createSignal(false);
+  const desktopNotifications = createDesktopNotifications();
   const [notificationUnread, setNotificationUnread] = createSignal<NotificationUnreadState>({ count: undefined, unavailable: true });
   const [runControlsOpen, setRunControlsOpen] = createSignal(false);
   const [workspaceTabsMount, setWorkspaceTabsMount] =
@@ -562,6 +564,7 @@ export function ProductSurfaceHost(props: SurfaceHostProps) {
         onPermissions={() => { indexing.close(); openSystemSection("permissions", "maintenance"); }}
         onOperationalStatus={() => { indexing.close(); operationalStatus.open(); }} />
       <NotificationCenter open={notificationsOpen()} operations={props.notifications}
+        desktop={desktopNotifications}
         onUnreadStateChange={setNotificationUnread}
         onClose={() => setNotificationsOpen(false)}
         onOpenIndexes={() => { setNotificationsOpen(false); queueMicrotask(() => { if (!disposed) indexing.open(); }); }}
@@ -578,6 +581,7 @@ export function ProductSurfaceHost(props: SurfaceHostProps) {
           aria-label="Agentic workspace"
         >
           <ShellCompositionWorkspace
+            desktopNotifications={desktopNotifications}
             agenticHost={props.workspaceCommands ?? props.agenticHost}
             authorityState={props.workspaceAuthorityState}
             domainRecords={props.workspaceCommands ?? props.domainRecords}

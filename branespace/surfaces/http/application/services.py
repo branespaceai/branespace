@@ -25,6 +25,9 @@ from branespace.surfaces.http.features.agents.agent_sessions.contracts import Ag
 from branespace.surfaces.http.features.agents.agent_sessions.function_tool_contracts import (
     FunctionToolWebEndpoint,
 )
+from branespace.surfaces.http.features.agents.agent_sessions.input_contracts import (
+    PendingInputEndpoint,
+)
 from branespace.surfaces.http.features.agents.agent_sessions.routing_contracts import (
     RoutingSubmissionEndpoint,
 )
@@ -176,6 +179,7 @@ class HttpServices:
     agent_run_model_authority_endpoint: AgentRunModelAuthorityEndpoint | None = None
     agent_run_composition_preset_endpoint: AgentRunCompositionPresetEndpoint | None = None
     agent_session_endpoint: AgentSessionEndpoint | None = None
+    pending_input_endpoint: PendingInputEndpoint | None = None
     agent_debugger_endpoint: AgentDebuggerEndpoint | None = None
     function_tool_web_endpoint: FunctionToolWebEndpoint | None = None
     routing_submission_endpoint: RoutingSubmissionEndpoint | None = None

@@ -1,35 +1,35 @@
 schema_version = 2
-test_count = 11641
-test_id_sha256 = "845203ff391e0c287096598805058fe9df02db69d50a3aa04e2b9566f78accff"
+test_count = 11753
+test_id_sha256 = "1b1477ea05b19539a60315e296c6ae600fa9e2531025a2e7234f22bcb3285f78"
 live_test_id = "tests.integration.models.providers.test_ollama_embedding_provider_runtime.OllamaEmbeddingLiveSmokeTests.test_qwen3_embedding_0_6b"
 
 [lanes.unit]
-test_count = 2517
-test_id_sha256 = "8e83f31040013620a906c68e6530912e74c358a57a4fe749dda0666d2ece6f88"
+test_count = 2536
+test_id_sha256 = "1a02a436381c70df559cdb78f2a0e32506385d1dda576fe037b955a14301d293"
 
 [lanes.contract]
 test_count = 1007
 test_id_sha256 = "d2b37372398587f27bd6d4318eb4261a0f1a832e7141a07a0c72812d97e3502f"
 
 [lanes.architecture]
-test_count = 552
-test_id_sha256 = "ae656a39e510008dbe738bd687af591632a684c8160e4fe4f4edd4fa7102c050"
+test_count = 556
+test_id_sha256 = "c827f56ac1bb19eafc64952d97381a640079bf09efc08610fee3b4f37e961967"
 
 [lanes.fast]
-test_count = 4076
-test_id_sha256 = "560d7a97664b80246b302d7e921dc5f39b15577cc75ad1a19b1ec4cb90e5e62a"
+test_count = 4099
+test_id_sha256 = "74f99fffcde474d18aeef06cd8af126e5e89ab5130b894f864f415260d147547"
 
 [lanes.integration]
-test_count = 6764
-test_id_sha256 = "c5c308c7d131f9cd7ba4eef707b9962a8d19747a5aca951ced5777de870826dc"
+test_count = 6853
+test_id_sha256 = "96927ba763bc19ad8d3352d5f0b84aef0c23923d16dad90be51f35d5ffca45cf"
 
 [lanes.system]
 test_count = 800
 test_id_sha256 = "ed03994d63e1daf298d262cbfb0c0baa267e80c6f17d9fd99df68a5d1a476b9c"
 
 [lanes.extended]
-test_count = 7564
-test_id_sha256 = "be2f0a03ba531fd5c242928d7b43b516aa321dc01d76f44b5b598710dfa8a8b4"
+test_count = 7653
+test_id_sha256 = "3ff184807ac3f40314edac0fd3f8f3441fbb4d93fa55dc2173d5c261236230a0"
 
 [lanes.live]
 test_count = 1
@@ -317,8 +317,12 @@ test_id_sha256 = "d0468b1101958087ae2f22cd50f6961c29ac6e386996b7f41e136daad8c24a
 "tests.integration.agents.function_tools.profiles.test_remote_catalog_options" = "integration"
 "tests.integration.agents.function_tools.profiles.test_saved_presets" = "integration"
 "tests.integration.agents.function_tools.profiles.test_tool_options" = "integration"
+"tests.integration.agents.function_tools.unified.test_computer" = "integration"
 "tests.integration.agents.function_tools.unified.test_custody" = "integration"
+"tests.integration.agents.function_tools.unified.test_image_arguments" = "integration"
+"tests.integration.agents.function_tools.unified.test_image_proposals" = "integration"
 "tests.integration.agents.function_tools.unified.test_model_input" = "integration"
+"tests.integration.agents.function_tools.unified.test_proposal_diagnostics" = "integration"
 "tests.integration.agents.function_tools.unified.test_worker" = "integration"
 "tests.integration.agents.inspection.test_profile_aware_agent_run_inspection" = "integration"
 "tests.integration.agents.memory_aware.test_cli_memory_aware_surfaces" = "integration"
@@ -333,7 +337,12 @@ test_id_sha256 = "d0468b1101958087ae2f22cd50f6961c29ac6e386996b7f41e136daad8c24a
 "tests.integration.agents.memory_aware.test_memory_aware_agent_run_facts" = "integration"
 "tests.integration.agents.memory_aware.test_memory_aware_agent_selection_writer" = "integration"
 "tests.integration.agents.memory_aware.test_memory_aware_agent_terminalization" = "integration"
+"tests.integration.agents.pending_inputs.test_http_queue" = "integration"
+"tests.integration.agents.pending_inputs.test_queue" = "integration"
+"tests.integration.agents.pending_inputs.test_routing_queue" = "integration"
+"tests.integration.agents.pending_inputs.test_steering" = "integration"
 "tests.integration.agents.routing.test_attempts" = "integration"
+"tests.integration.agents.routing.test_catalog_overlap" = "integration"
 "tests.integration.agents.routing.test_inspection" = "integration"
 "tests.integration.agents.routing.test_invocation" = "integration"
 "tests.integration.agents.routing.test_mounted_handoff" = "integration"
@@ -515,9 +524,9 @@ test_id_sha256 = "d0468b1101958087ae2f22cd50f6961c29ac6e386996b7f41e136daad8c24a
 "tests.integration.connections.test_channel_credentials" = "integration"
 "tests.integration.connections.test_cli_connections_and_secrets" = "integration"
 "tests.integration.connections.test_connection_commands" = "integration"
-"tests.integration.connections.test_connection_schema_bounds" = "integration"
 "tests.integration.connections.test_connection_lifecycle_service" = "integration"
 "tests.integration.connections.test_connection_onboarding" = "integration"
+"tests.integration.connections.test_connection_schema_bounds" = "integration"
 "tests.integration.connections.test_connections_sqlite" = "integration"
 "tests.integration.connections.test_default_connection_credentials" = "integration"
 "tests.integration.connections.test_http_connections" = "integration"
@@ -562,6 +571,7 @@ test_id_sha256 = "d0468b1101958087ae2f22cd50f6961c29ac6e386996b7f41e136daad8c24a
 "tests.integration.extensions.authorization.lifecycle.test_metadata_effect_journal" = "integration"
 "tests.integration.extensions.authorization.lifecycle.test_refresh" = "integration"
 "tests.integration.extensions.authorization.lifecycle.test_refresh_parent_checks" = "integration"
+"tests.integration.extensions.authorization.lifecycle.test_refresh_source_currentness" = "integration"
 "tests.integration.extensions.authorization.lifecycle.test_scope_selection" = "integration"
 "tests.integration.extensions.authorization.registration.test_client_setup" = "integration"
 "tests.integration.extensions.authorization.registration.test_plugin_registrations" = "integration"
@@ -634,6 +644,7 @@ test_id_sha256 = "d0468b1101958087ae2f22cd50f6961c29ac6e386996b7f41e136daad8c24a
 "tests.integration.extensions.runtime_agents.test_sequential_agent_worker_protocol" = "integration"
 "tests.integration.extensions.runtime_agents.test_sequential_agent_worker_terminal_protocol" = "integration"
 "tests.integration.extensions.runtime_agents.test_skill_worker_protocol" = "integration"
+"tests.integration.extensions.runtime_agents.test_worker_failure_diagnostics" = "integration"
 "tests.integration.extensions.runtime_computer.test_artifact_acquisition_registration" = "integration"
 "tests.integration.extensions.runtime_computer.test_plugin_runtime_computer_catalog_inspection" = "integration"
 "tests.integration.extensions.runtime_computer.test_plugin_runtime_computer_challenge_lifecycle" = "integration"
@@ -1204,6 +1215,7 @@ test_id_sha256 = "d0468b1101958087ae2f22cd50f6961c29ac6e386996b7f41e136daad8c24a
 "tests.unit.connections.test_oauth_client_setup" = "unit"
 "tests.unit.connections.test_oauth_discovery" = "unit"
 "tests.unit.connections.test_oauth_metadata_http" = "unit"
+"tests.unit.connections.test_oauth_refresh_diagnostics" = "unit"
 "tests.unit.connections.test_oauth_resource_http" = "unit"
 "tests.unit.connections.test_oauth_standards" = "unit"
 "tests.unit.connections.test_oauth_token_custody" = "unit"

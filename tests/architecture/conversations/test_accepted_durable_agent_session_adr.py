@@ -14,6 +14,22 @@ from tests.support.architecture.adr_corpus import (
 
 
 class AcceptedDurableAgentSessionAdrTests(unittest.TestCase):
+    def test_pending_inputs_amendment_preserves_turn_and_instruction_boundaries(self):
+        from branespace.kernel.domain.agents.sessions.pending_inputs import TRANSITIONS
+
+        adr = (ADR_DIRECTORY / "ADR-134-durable-agent-session-and-conversation-turn-boundary.md").read_text()
+        tools = next(ADR_DIRECTORY.rglob("ADR-159-*.md")).read_text()
+        companion = (ADR_DIRECTORY / "companions/2026-09-06-profile-bound-agent-tools-v1-contract.md").read_text()
+        self.assertEqual(adr_status(adr), "Accepted")
+        self.assertEqual(adr_status(tools), "Accepted")
+        self.assertIn("2026-10-04", adr)
+        self.assertIn("ADR-134/159 amendment", (ADR_DIRECTORY / "README.md").read_text())
+        self.assertIn("Host-owned pending operator input overlay", companion)
+        self.assertIn("ordinary turn acceptance", adr)
+        self.assertEqual(TRANSITIONS["held"], {"removed"})
+        self.assertNotIn("pending", TRANSITIONS["dispatching"])
+        self.assertNotIn("pending", TRANSITIONS["applied"])
+
     def test_independent_sessions_have_bounded_consumers_and_unchanged_claim_authority(self):
         adr = (ADR_DIRECTORY / "ADR-134-durable-agent-session-and-conversation-turn-boundary.md").read_text()
         normalized = " ".join(adr.split())

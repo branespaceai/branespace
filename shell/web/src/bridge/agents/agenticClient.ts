@@ -43,6 +43,7 @@ import {
   queryPagedSpatialSemanticNeighborhood,
 } from "../relevance/spatialSemanticNeighborhoodClient";
 import {
+  createPendingInputOperations,
   archiveAgentSession,
   cancelAgentSessionTurn,
   createAgentSession,
@@ -212,6 +213,10 @@ export function createAgenticHostOperations(
       const exactAttribution = validateAttribution(attribution);
       const routed = functionTools?.bindRoutingView?.(exactAttribution);
       const viewOperations: AgenticViewOperations = {
+        pendingInputs: presenterAuthority ? createPendingInputOperations(client, () => {
+          if (!active) throw new Error("Conversation authority is unavailable.");
+          return presenterAuthority.currentMetadata();
+        }) : undefined,
         skills: Object.freeze({ list: createSkillOperations(client).list }),
         functionTools: routed?.functionTools ?? functionTools?.bindView(exactAttribution),
         ...(routed ? { routing: routed.routing } : {}),

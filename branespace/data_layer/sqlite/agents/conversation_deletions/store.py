@@ -97,7 +97,28 @@ class SQLiteAgentSessionDeletionStore:
                 if object_id is not None
             )
         )
-        owned_brane_ids = (session_id, *turn_ids, *message_ids)
+        input_ids = tuple(
+            row[0]
+            for row in self._connection.execute(
+                "SELECT input_id FROM conversation_pending_inputs WHERE session_id = ?",
+                (session_id,),
+            )
+        )
+        # Every edit retains its own content relation until conversation deletion.
+        input_objects = tuple(
+            row[0]
+            for row in self._connection.execute(
+                "SELECT DISTINCT content.target_id FROM relation_participants content "
+                "JOIN relation_participants owner ON owner.relation_id = content.relation_id "
+                "JOIN conversation_pending_inputs input ON input.input_id = owner.target_id "
+                "WHERE input.session_id = ? AND owner.target_type = 'brane' "
+                "AND owner.role = 'input' AND content.target_type = 'object' "
+                "AND content.role = 'content'",
+                (session_id,),
+            )
+        )
+        content_object_ids = tuple(dict.fromkeys((*content_object_ids, *input_objects)))
+        owned_brane_ids = (session_id, *turn_ids, *message_ids, *input_ids)
         relation_ids = self._relations_touching_branes(owned_brane_ids)
 
         self._connection.executemany(
@@ -126,6 +147,12 @@ class SQLiteAgentSessionDeletionStore:
             (session_id,),
         )
         self._connection.execute(
+            "DELETE FROM conversation_pending_inputs WHERE session_id = ?", (session_id,)
+        )
+        self._connection.execute(
+            "DELETE FROM conversation_input_controls WHERE session_id = ?", (session_id,)
+        )
+        self._connection.execute(
             "DELETE FROM conversation_agent_turns WHERE conversation_id = ?",
             (session_id,),
         )
@@ -139,7 +166,7 @@ class SQLiteAgentSessionDeletionStore:
         )
         self._connection.executemany(
             "DELETE FROM branes WHERE id = ?",
-            ((brane_id,) for brane_id in (*message_ids, *turn_ids, session_id)),
+            ((brane_id,) for brane_id in (*input_ids, *message_ids, *turn_ids, session_id)),
         )
         return AgentSessionDeletionProjection(
             session_id=session_id,

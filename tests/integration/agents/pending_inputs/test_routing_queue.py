@@ -1,0 +1,94 @@
+"""Queue promotion reuses the real routing owner and ordinary acceptance transaction."""
+
+import unittest
+from uuid import uuid4
+
+from branespace.app.server.features.agents.agent_sessions.pending_inputs import (
+    AppPendingInputEndpoint,
+)
+from branespace.app.services.agents.routing.invocation import RoutingInvocationResult
+from tests.integration.agents.routing import test_submission as routing
+
+
+class RoutingQueueTests(unittest.TestCase):
+    def fixture(self):
+        f = routing.RoutingSubmissionTests()
+        self.addCleanup(f.doCleanups)
+        f.setUp()
+        endpoint = AppPendingInputEndpoint(
+            home=f.service.app_home, session=f.sessions, function_tools=f.tools, routing=f.owner
+        )
+        self.addCleanup(endpoint.close)
+        command = {
+            key: value
+            for key, value in f.command.items()
+            if key not in {"session_id", "idempotency_key", "text_blocks", *f.surface}
+        }
+        command["goal"] = [dict(type="text", text="task")]
+        item = endpoint.service.enqueue(
+            session_id=f.session,
+            input_id=str(uuid4()),
+            mode="queue",
+            command=dict(family="routing", submission=command, surface=f.surface),
+        )
+        return f, endpoint, item
+
+    def settle(self, fixture):
+        fixture.release.set()
+        with fixture.owner._lock:
+            threads = [thread for _, thread, _ in fixture.owner._owners.values()]
+        for thread in threads:
+            thread.join(5)
+            self.assertFalse(thread.is_alive())
+
+    def test_routed_handoff_and_restart_keep_one_target(self):
+        f, endpoint, item = self.fixture()
+        endpoint._dispatch(endpoint.service.claim(f.session))
+        self.assertTrue(f.started.wait(5))
+        self.settle(f)
+        # Simulate process loss before the queue owner observed the routing receipt.
+        endpoint.service.recover()
+        snapshot = endpoint.snapshot(session_id=f.session)
+        self.assertEqual(snapshot["items"][0]["state"], "running")
+        self.assertIsNotNone(snapshot["items"][0]["turn_id"])
+        self.assertEqual(len(f.calls), 1)
+        self.assertIsNone(endpoint.service.claim(f.session))
+
+    def test_routing_uncertainty_pauses_without_fallback_or_retry(self):
+        f, endpoint, item = self.fixture()
+        f.result = RoutingInvocationResult("outcome_unknown", reason_code="classifier_unknown")
+        endpoint._dispatch(endpoint.service.claim(f.session))
+        self.assertTrue(f.started.wait(5))
+        self.settle(f)
+        endpoint._settle_routing(f.session)
+        snapshot = endpoint.snapshot(session_id=f.session)
+        self.assertTrue(snapshot["control"]["paused"])
+        self.assertEqual(snapshot["items"][0]["state"], "held")
+        self.assertEqual(len(f.calls), 1)
+        self.assertEqual(f.service.get_session(session_id=f.session).turns, ())
+
+    def test_direct_routing_failure_pauses_queued_followups_until_review(self):
+        for state in ("failed", "cancelled", "outcome_unknown"):
+            with self.subTest(state=state):
+                f, endpoint, item = self.fixture()
+                f.result = RoutingInvocationResult(state, reason_code="classifier_stopped")
+                receipt = f.owner.submit(**f.command)
+                self.assertTrue(f.started.wait(5))
+                self.assertIsNone(endpoint.service.claim(f.session))
+                # Reviewing while classification is still running must not
+                # acknowledge a failure/cancellation that happens afterward.
+                endpoint.control(session_id=f.session, surface=f.surface, revision=0, paused=True)
+                endpoint.control(session_id=f.session, surface=f.surface, revision=1, paused=False)
+                if state == "cancelled":
+                    f.owner.cancel(session_id=f.session, attempt_id=receipt["attempt_id"],
+                                   idempotency_key="cancel-original", **f.surface)
+                self.settle(f)
+                self.assertIsNone(endpoint.service.claim(f.session))
+                snapshot = endpoint.snapshot(session_id=f.session)
+                self.assertTrue(snapshot["control"]["paused"])
+                self.assertEqual(snapshot["items"][0]["state"], "pending")
+                endpoint.control(session_id=f.session, surface=f.surface,
+                                 revision=snapshot["control"]["revision"], paused=False)
+                with endpoint.service.transaction() as store:
+                    store.rebuild()
+                self.assertEqual(endpoint.service.claim(f.session).input_id, item.input_id)

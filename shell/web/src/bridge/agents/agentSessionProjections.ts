@@ -9,6 +9,7 @@ import type {
   AgentSessionOutputArtifact,
   AgentSessionSummary,
   AgentSessionTurn,
+  AgentSessionTokenUsage,
   AgentSessionTurnState,
   AgentSessionTurnSubmissionOutcome,
   AgentSessionView,
@@ -304,6 +305,8 @@ export function parseTurn(value: unknown, expectedSessionId: string): AgentSessi
     "updated_at",
     "started_at",
     "terminal_at",
+    ...(value !== null && typeof value === "object" && Object.hasOwn(value, "token_usage")
+      ? ["token_usage"] : []),
     ...(value !== null &&
     typeof value === "object" &&
     Object.hasOwn(value, "execution_profile")
@@ -382,6 +385,7 @@ export function parseTurn(value: unknown, expectedSessionId: string): AgentSessi
     acquiredArtifactsError: record.acquired_artifacts === undefined ? null : requireNullableString(
       record.acquired_artifacts_error, MAX_REASON_BYTES, "Acquired artifacts error",
     ),
+    ...(record.token_usage === undefined ? {} : { tokenUsage: parseTokenUsage(record.token_usage) }),
     agentRunInvocationId: requireNullableString(
       record.agent_run_invocation_id,
       255,
@@ -400,6 +404,28 @@ export function parseTurn(value: unknown, expectedSessionId: string): AgentSessi
     startedAt: parseNullableTimestamp(record.started_at, "Agent session turn start time"),
     terminalAt: parseNullableTimestamp(record.terminal_at, "Agent session turn terminal time"),
   };
+}
+
+function parseTokenUsage(value: unknown): AgentSessionTokenUsage | null {
+  if (value === null) return null;
+  const record = requireExactRecord(value, [
+    "input_tokens", "output_tokens", "total_tokens", "model_calls", "reported_calls", "unreported_calls",
+  ]);
+  const inputTokens = requireNullableSequence(record.input_tokens);
+  const outputTokens = requireNullableSequence(record.output_tokens);
+  const totalTokens = requireNullableSequence(record.total_tokens);
+  const modelCalls = requireSequence(record.model_calls, "Model calls");
+  const reportedCalls = requireSequence(record.reported_calls, "Reported model calls");
+  const unreportedCalls = requireSequence(record.unreported_calls, "Incomplete model calls");
+  const expectedTotal = inputTokens === null && outputTokens === null
+    ? null : (inputTokens ?? 0) + (outputTokens ?? 0);
+  if (totalTokens !== expectedTotal || reportedCalls > modelCalls || unreportedCalls > modelCalls ||
+    reportedCalls + unreportedCalls < modelCalls ||
+    (reportedCalls === 0) !== (totalTokens === null) ||
+    (modelCalls > 0 && unreportedCalls === 0 && (inputTokens === null || outputTokens === null))) {
+    throw new TypeError("Agent session token usage is inconsistent.");
+  }
+  return { inputTokens, outputTokens, totalTokens, modelCalls, reportedCalls, unreportedCalls };
 }
 
 function parseAttachments(value: unknown): readonly AgentSessionAttachment[] {

@@ -60,7 +60,8 @@ describe("Agentic workspace interaction boundary", () => {
 
   test("renders minimal messages and exposes exact copy and response-fork actions", async () => {
     const response = [
-      "## Result\n\n- durable\n- inspectable\n\nInline math: $E = mc^2$",
+      "## Result\n\n- durable\n- inspectable\n\nInline math: \\(E = mc^2\\)",
+      "\\[\n\\begin{pmatrix}1 & 2 \\\\ 3 & 4\\end{pmatrix}\n\\]",
       "```typescript\nconst owner: string = \"Core\";\n```",
     ];
     const turn = {
@@ -100,6 +101,7 @@ describe("Agentic workspace interaction boundary", () => {
         "Result",
       );
       expect(assistant.querySelector(".katex")).not.toBeNull();
+      expect(assistant.querySelectorAll("mtr")).toHaveLength(2);
       expect(assistant.querySelector("pre code.hljs")).not.toBeNull();
       expect(user.querySelector("strong")).toBeNull();
       expect(user.textContent).toContain("**Keep this as plain user text.**");
@@ -202,7 +204,10 @@ describe("Agentic workspace interaction boundary", () => {
     await disposeRenderedAgenticViews();
     document.body.replaceChildren();
 
-    const completedView = sessionWithTurn(emptySession(), completed);
+    const completedView = sessionWithTurn(emptySession(), {
+      ...completed,
+      outputTextBlocks: ["real model output\n\n\\[\n\\boxed{x=5}\n\\]"],
+    });
     const reopened = await renderAgentic({ durableSession: completedView });
 
     await waitFor(() => reopened.host.textContent?.includes("real model output"));
@@ -211,6 +216,8 @@ describe("Agentic workspace interaction boundary", () => {
     ).toBe("");
     expect(reopened.host.textContent).toContain("Finish this while the browser is closed.");
     expect(reopened.host.textContent).toContain("completed");
+    expect(reopened.host.querySelector(".katex-display annotation")?.textContent?.trim())
+      .toBe(String.raw`\boxed{x=5}`);
   });
 
   test.each([

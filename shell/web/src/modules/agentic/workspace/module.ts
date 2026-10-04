@@ -1,3 +1,5 @@
+import { PromptQueueController } from "../queue/controller";
+import { captureQueuedPrompt } from "../queue/capture";
 import { RoutingTurnController } from "../routing/submission";
 import { RoutingProvenance } from "../routing/provenance";
 import type { OpenRoutingProfileDetails } from "../../../contracts/routing/profileNavigation";
@@ -38,7 +40,7 @@ import { ComputerApprovalController } from "../sessions/computerApproval";
 import { ResponseConstructionController } from "../sessions/responseConstruction";
 import { MessageActions } from "../sessions/messageActions";
 import { durableSessionOperations, sessionStatusText } from "../sessions/snapshot";
-import { TurnSubmissionController } from "../turns/submission";
+import { TurnSubmissionController, setRunActionLabel } from "../turns/submission";
 import { SpatialCandidateGeneration, SpatialNeighborhoodQueryLane } from "../semantic/candidates";
 import { SpatialNeighborhoodController } from "../semantic/neighborhood";
 import { SpatialMessagePresentationReader } from "../semantic/media";
@@ -165,6 +167,7 @@ class AgenticWorkspaceController implements FrontendViewController {
   #elements: WorkspaceElements | undefined;
   #recoveryNotice: ConversationRecoveryNotice | undefined;
   #tooltipBindings: UiTooltipBinding[] = [];
+  #queue: PromptQueueController | undefined;
   #runControlsSubscription: Disposable | undefined;
   #sessionSummarySubscription: Disposable | undefined;
   #coreConfigurationSubscription: Disposable | undefined;
@@ -194,6 +197,7 @@ class AgenticWorkspaceController implements FrontendViewController {
       isRunning: () => this.#turns?.running === true || this.#routingTurn?.running === true,
       isUncertain: () => this.#turns?.uncertain === true || this.#routingTurn?.pending === true,
       hasActiveTurn: () => getSession()?.summary.activeTurnId != null,
+      canQueuePrompt: () => this.#queue?.available === true,
       attachmentCount: () => this.#artifacts?.submissionAttachmentCount() ?? 0,
       abortControlsCheck: () => { this.#turns?.abortControlsCheck(); this.#routingTurn?.abortControlsCheck(); }, onChange,
       onLoaded: () => { const selected = getSession(); if (selected) this.#neighborhood.refresh(selected); },
@@ -207,7 +211,8 @@ class AgenticWorkspaceController implements FrontendViewController {
       getSelectedProfile: () => this.#profiles.selectedProfile,
       isRunning: () => this.#turns?.running === true || this.#routingTurn?.running === true,
       isAuthorityChanging: () => this.#profiles.authorityChanging,
-      isUncertain: () => this.#turns?.uncertain === true || this.#routingTurn?.pending === true,
+      isUncertain: () => this.#turns?.uncertain === true ||
+        (this.#routingTurn?.pending === true && !this.#queue?.available),
       isDisposed, request,
       onAttachmentCountChanged: (previous) => this.#profiles.invalidateAuthorityForAttachmentProfileTransition(previous),
       onProjectionChanged: (view) => this.renderProjection(view), onChange,
@@ -351,6 +356,21 @@ class AgenticWorkspaceController implements FrontendViewController {
         this.#resizeComposer?.();
       },
     });
+    if (this.#operations?.pendingInputs) this.#queue = new PromptQueueController({
+      operations: this.#operations.pendingInputs, sessionId: this.#sessionId, elements,
+      capture: (text, signal) => captureQueuedPrompt({ profiles: this.#profiles, artifacts: this.#artifacts,
+        runControls: this.bindings.runControls, text, signal }),
+      onChange: () => this.updateCommandAvailability(),
+      onProgress: () => { void this.#session.refreshSelectedSession(true); },
+      onAccepted: (text, steering) => {
+        if (elements.goal.value === text) {
+          elements.goal.value = "";
+          if (!steering) this.#artifacts.clearComposedAttachments();
+          this.context.view.state = { schemaVersion: 1, sessionId: this.#sessionId };
+          this.#resizeComposer?.();
+        }
+      },
+    });
     this.#routingProvenance = new RoutingProvenance({ operations: this.#operations?.routing, viewId: this.context.view.id,
       sessionId: this.#sessionId, request: (deadline) => this.#requests.request(deadline),
       openDetails: this.bindings.onOpenRoutingProfileDetails });
@@ -412,6 +432,19 @@ class AgenticWorkspaceController implements FrontendViewController {
       signal: this.#lifecycle.signal,
     });
     elements.goal.addEventListener(
+      "paste",
+      (event) => {
+        if (event.defaultPrevented || elements.goal.disabled) return;
+        // Snapshot while clipboard data is readable. File payloads take
+        // precedence over accompanying names/URLs; plain text stays native.
+        const files = Array.from(event.clipboardData?.files ?? []);
+        if (files.length === 0) return;
+        event.preventDefault();
+        void this.#artifacts.importFiles(files);
+      },
+      { signal: this.#lifecycle.signal },
+    );
+    elements.goal.addEventListener(
       "keydown",
       (event) => {
         const coarse = window.matchMedia?.("(pointer: coarse)").matches ?? false;
@@ -454,7 +487,11 @@ class AgenticWorkspaceController implements FrontendViewController {
       "submit",
       (event) => {
         event.preventDefault();
-        if (this.#profiles.routing.selected) void this.#routingTurn?.submit();
+        // A routed prompt waits for classification before it becomes a turn.
+        // Retain it in Core's input ledger so acknowledgement can free the
+        // composer immediately and the pending prompt remains inspectable.
+        if (this.#queue?.available && (this.#profiles.routing.selected || this.#session.selected?.summary.activeTurnId != null || this.#routingTurn?.pending || this.#queue.hasWork || this.#queue.uncertain)) void this.#queue.enqueue();
+        else if (this.#profiles.routing.selected) void this.#routingTurn?.submit();
         else void this.#turns?.submit();
       },
       { signal: this.#lifecycle.signal },
@@ -555,6 +592,7 @@ class AgenticWorkspaceController implements FrontendViewController {
     this.#functionToolReceipts?.dispose();
     this.#functionToolReceipts = undefined;
     this.#functionToolRun = undefined;
+    this.#queue?.dispose();
     this.#turns?.dispose();
     this.#routingTurn?.dispose();
     this.#routingProvenance?.dispose();
@@ -680,7 +718,7 @@ class AgenticWorkspaceController implements FrontendViewController {
     if (functionProfile) elements.runDetails.hidden = !this.#profiles.toolProfiles?.requiresAttention;
     const sequentialReady = routing || this.#profiles.selectedSequentialPreset() !== undefined || (functionProfile && this.#operations?.functionTools !== undefined);
     const locked =
-      this.#routingTurn?.running || this.#routingTurn?.pending ||
+      this.#queue?.busy || this.#routingTurn?.running || (this.#routingTurn?.pending && !this.#queue?.available) ||
       this.#turns?.checkingControls ||
       this.#turns?.running ||
       this.#profiles.loading ||
@@ -689,6 +727,7 @@ class AgenticWorkspaceController implements FrontendViewController {
       this.#turns?.cancelling ||
       (this.#turns?.uncertain ?? false);
     const sessionActive = this.#session.selected?.summary.activeTurnId != null;
+    const queueing = this.#queue?.available && (sessionActive || this.#routingTurn?.pending || this.#queue.hasWork || this.#queue.uncertain);
     const textProfileHasFiles = functionProfile &&
       this.#profiles.selectedProfile?.preset.executionProfile === TEXT_FUNCTION_TOOLS &&
       this.#artifacts.submissionAttachmentCount() > 0;
@@ -706,7 +745,7 @@ class AgenticWorkspaceController implements FrontendViewController {
       if (action instanceof HTMLButtonElement) action.disabled = locked;
     }
     elements.goal.disabled =
-      locked || !authorityAvailable || !sessionsAvailable || !presetSelected || sessionActive;
+      locked || !authorityAvailable || !sessionsAvailable || !presetSelected || (sessionActive && !queueing);
     elements.attachments.disabled =
       locked ||
       (functionProfile && this.#profiles.selectedProfile?.preset.executionProfile === TEXT_FUNCTION_TOOLS) ||
@@ -724,7 +763,10 @@ class AgenticWorkspaceController implements FrontendViewController {
     setCancelActionLabel(elements.cancelTurn, this.#routingTurn?.checkingControls ? "Cancel controls check" : routingCancel ? "Stop routing" : this.#turns?.checkingTools ? "Cancel tool check"
       : this.#turns?.checkingControls ? "Cancel controls check"
         : this.#turns?.cancelling ? "Requesting stop…" : stopping ? "Stopping when safe…" : "Stop");
-    elements.run.hidden = !elements.cancelTurn.hidden;
+    elements.run.hidden = !elements.cancelTurn.hidden && !queueing;
+    if (queueing) setRunActionLabel(elements.run, this.#queue?.uncertain ? "Check queued request" : "Add to queue");
+    else if (!locked && elements.cancelTurn.hidden) setRunActionLabel(elements.run, "Send");
+    this.#queue?.updateControls(Boolean(locked), this.#artifacts.pendingCount > 0);
     elements.run.disabled =
       locked ||
       !authorityAvailable ||
@@ -737,7 +779,7 @@ class AgenticWorkspaceController implements FrontendViewController {
         (this.#profiles.selectedProfile?.preset.executionProfile === CONTEXTUAL_FUNCTION_TOOLS && this.#artifacts.submissionAttachments().length === 0) ||
         textProfileHasFiles
       )) ||
-      sessionActive ||
+      (sessionActive && !queueing) ||
       elements.goal.value.trim().length === 0;
     setUiTooltip(elements.run, !authorityAvailable || !sessionsAvailable
       ? "Trusted Shell session unavailable"
@@ -755,6 +797,8 @@ class AgenticWorkspaceController implements FrontendViewController {
                   ? "This older file Profile needs an attachment. Edit and save it in Settings → Profiles to make files optional."
                   : textProfileHasFiles
                     ? "Choose a profile with Text and files, or exclude the selected files"
+                    : queueing
+                      ? "Queue this prompt for the next turn"
                     : sessionActive
                       ? "This conversation is already working"
                       : elements.goal.value.trim().length === 0

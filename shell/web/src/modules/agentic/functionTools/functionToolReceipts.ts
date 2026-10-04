@@ -10,10 +10,13 @@ import {
   type NativeToolActivity,
 } from "../../../contracts/functionTools/functionToolReceipts";
 
-interface Entry {
+export interface FunctionToolActivityElements {
+  readonly root: HTMLElement;
+  readonly summary: HTMLElement;
+}
+
+interface Entry extends FunctionToolActivityElements {
   turn: AgentSessionTurn;
-  root: HTMLDetailsElement;
-  summary: HTMLElement;
   status: HTMLElement;
   list: HTMLOListElement;
   refresh: HTMLButtonElement;
@@ -58,8 +61,9 @@ export class FunctionToolReceiptControls {
     }
   }
 
-  elementFor(turn: AgentSessionTurn): HTMLElement | undefined {
-    return this.#entries.get(turn.turnId)?.root;
+  activityFor(turn: AgentSessionTurn): FunctionToolActivityElements | undefined {
+    const entry = this.#entries.get(turn.turnId);
+    return entry && { root: entry.root, summary: entry.summary };
   }
 
   setActive(active: boolean): void {
@@ -72,12 +76,16 @@ export class FunctionToolReceiptControls {
   }
 
   private create(turn: AgentSessionTurn): Entry {
-    const root = document.createElement("details");
+    const root = document.createElement("section");
     root.className = "agentic-tool-receipts";
     root.dataset.turnId = turn.turnId;
     root.setAttribute("aria-label", "Tool activity");
-    const summary = document.createElement("summary");
-    summary.textContent = "Tool activity · loading";
+    const summary = document.createElement("span");
+    summary.className = "agentic-tool-receipts__summary";
+    summary.textContent = "Tools · loading";
+    const heading = document.createElement("h4");
+    heading.className = "agentic-session-activity__heading";
+    heading.textContent = "Tool activity";
     const status = document.createElement("p");
     status.setAttribute("role", "status");
     const list = document.createElement("ol");
@@ -111,7 +119,7 @@ export class FunctionToolReceiptControls {
       }
     });
     actions.append(refresh, first, more);
-    root.append(summary, status, list, actions);
+    root.append(heading, status, list, actions);
     return entry;
   }
 
@@ -179,7 +187,9 @@ export class FunctionToolReceiptControls {
     } catch {
       if (this.current(entry, request)) {
         entry.root.hidden = false;
-        entry.summary.textContent = "Tool activity · refresh needed";
+        entry.summary.hidden = false;
+        entry.summary.dataset.attention = "true";
+        entry.summary.textContent = "Tools · refresh needed";
         entry.status.textContent = entry.page
           ? "Tool activity could not be refreshed. The entries below are the last verified tool activity."
           : "Tool activity could not be read. Refresh to check its durable status.";
@@ -233,13 +243,15 @@ export class FunctionToolReceiptControls {
       !uncertain && !unavailable && page.state === "completed" &&
       succeeded + unsuccessful + unresolved === 0 &&
       !entry.root.contains(document.activeElement);
+    entry.summary.hidden = entry.root.hidden;
+    entry.summary.dataset.attention = String(uncertain || unavailable || unsuccessful > 0 || unresolved > 0);
     entry.summary.textContent = uncertain
-      ? "Tool activity · outcome uncertain"
+      ? "Tools · outcome uncertain"
       : unavailable
-        ? "Tool activity · inspection unavailable"
+        ? "Tools · inspection unavailable"
         : counts
-          ? `Tool activity · ${counts}`
-          : "Tool activity";
+          ? `Tools · ${counts}`
+          : "Tools";
     entry.status.textContent = uncertain
       ? "The Run outcome is uncertain. An unresolved attempt has no settled receipt and is not counted as succeeded or unsuccessful. Inspect the Run before taking further action."
       : unavailable
@@ -262,6 +274,7 @@ export class FunctionToolReceiptControls {
       clearTimeout(entry.timer);
       entry.request?.abort();
       entry.root.remove();
+      entry.summary.remove();
     }
     this.#entries.clear();
   }

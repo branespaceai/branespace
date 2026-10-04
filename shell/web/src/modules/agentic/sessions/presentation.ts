@@ -4,6 +4,7 @@ import type { WorkspaceElements } from "../workspace/view";
 import { renderSessionMessage, sessionRunFacts } from "./messages";
 import { outcomeClass } from "../workspace/feedback";
 import { boundedSpatialText } from "../semantic/items";
+import type { FunctionToolActivityElements } from "../functionTools/functionToolReceipts";
 
 
 export interface AgentSessionActivityDisclosureState {
@@ -154,7 +155,7 @@ export function renderAgentSession(
     AgentSessionActivityDisclosureState
   > = new Map(),
   onActivityDisclosureToggle?: (turnId: string, open: boolean) => void,
-  toolReceiptsForTurn?: (turn: AgentSessionTurn) => HTMLElement | undefined,
+  toolActivityForTurn?: (turn: AgentSessionTurn) => FunctionToolActivityElements | undefined,
 ): void {
   const focusedActivityTurnId = focusedActivitySummaryTurnId(elements.history);
   const focusedToolControl =
@@ -249,7 +250,7 @@ export function renderAgentSession(
         eligibleArtifactVersionIds,
         activityDisclosureByTurn.get(turn.turnId),
         onActivityDisclosureToggle,
-        toolReceiptsForTurn?.(turn),
+        toolActivityForTurn?.(turn),
       ),
     );
   }

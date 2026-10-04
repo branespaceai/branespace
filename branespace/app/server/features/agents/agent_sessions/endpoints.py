@@ -4,6 +4,7 @@ from branespace.app.services.agents import sessions as agent_sessions
 
 from ..routing_profiles import AppRoutingProfilesEndpoint
 from .composition import AppAgentSessionEndpoint
+from .pending_inputs import AppPendingInputEndpoint
 from .routing import AppRoutingSessionEndpoint
 from .worker import AgentSessionWorker
 
@@ -69,7 +70,20 @@ def compose_session_endpoints(
         else None
     )
 
+    pending_inputs = (
+        AppPendingInputEndpoint(
+            home=app_home, session=session, function_tools=function_tool_endpoint, routing=routing
+        )
+        if database_is_current
+        else None
+    )
+
+    if worker is not None:
+        worker.pending_input_owner = pending_inputs
+
     def close():
+        if pending_inputs is not None:
+            pending_inputs.close()
         if routing is not None:
             routing.close()
         profiles.close()
@@ -78,6 +92,7 @@ def compose_session_endpoints(
         worker,
         {
             "agent_session_endpoint": session,
+            "pending_input_endpoint": pending_inputs,
             "routing_profiles_endpoint": profiles,
             "routing_submission_endpoint": routing,
         },

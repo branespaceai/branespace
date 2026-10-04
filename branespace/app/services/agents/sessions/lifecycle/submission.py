@@ -58,6 +58,7 @@ from branespace.data_layer.sqlite.agents.composition_presets.store import (
     SQLiteAgentRunCompositionPresetStore,
 )
 from branespace.data_layer.sqlite.agents.conversation_turns.store import SQLiteAgentSessionTurnStore
+from branespace.data_layer.sqlite.agents.pending_inputs.store import SQLitePendingInputStore
 from branespace.data_layer.sqlite.agents.routing.attempts import SQLiteRoutingAttemptStore
 from branespace.data_layer.sqlite.agents.sequential_presets.store import (
     SQLiteSequentialAgentRunCompositionPresetStore,
@@ -850,6 +851,9 @@ def _submit_turn(
                     trace_event_id=accepted_event.id,
                     trace_event_sequence=accepted_event.sequence,
                     now=idempotency_now,
+                )
+                SQLitePendingInputStore(connection).link_submission(
+                    session_id, idempotency_key, record.turn_id
                 )
                 if routing_attempt is not None:
                     routing.advance(routing_attempt, state="submitted", turn_id=record.turn_id)

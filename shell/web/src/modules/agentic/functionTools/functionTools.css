@@ -96,18 +96,27 @@
   gap: 8px;
 }
 .product-shell .agentic-tool-receipts {
-  margin-block: 0.6rem;
-  border: 1px solid color-mix(in srgb, currentColor 18%, transparent);
-  border-radius: 0.5rem;
-  padding: 0.5rem 0.75rem;
+  margin-block: 0.65rem;
+  border-block-start: 1px solid var(--br-border);
   overflow-wrap: anywhere;
-  font-size: 0.85rem;
+  font-size: 0.76rem;
 }
-.agentic-tool-receipts summary {
-  cursor: pointer;
+.agentic-tool-receipts__summary {
+  min-width: 0;
+  font-size: 0.72rem;
+  font-weight: 520;
+  font-variant-numeric: tabular-nums;
+  color: var(--br-text-muted);
+}
+.agentic-tool-receipts__summary[data-attention="true"] {
+  color: var(--br-warning);
+}
+.agentic-tool-receipts ol {
+  margin: 0;
+  padding-inline-start: 1.25rem;
 }
 .agentic-tool-receipts li {
-  margin-block: 0.75rem;
+  margin-block: 0.6rem;
 }
 .agentic-tool-receipts p {
   margin-block: 0.35rem;
@@ -120,6 +129,11 @@
   flex-wrap: wrap;
   gap: 0.5rem;
 }
+.agentic-tool-receipts__actions .br-button {
+  font-size: 0.72rem;
+}
+.agentic-tool-receipts__summary[hidden],
+.product-shell .agentic-tool-receipts[hidden],
 .product-shell .agentic-tool-receipts [hidden] {
   display: none;
 }

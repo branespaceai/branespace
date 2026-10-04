@@ -1,7 +1,7 @@
 import DOMPurify from "dompurify";
 import hljs from "highlight.js/lib/common";
-import renderMathInElement from "katex/contrib/auto-render";
 import { Marked } from "marked";
+import { createMathProjection } from "./math";
 
 import "katex/dist/katex.min.css";
 
@@ -76,14 +76,6 @@ const ALLOWED_MARKDOWN_CLASSES = new Set([
 const ALLOWED_MERMAID_CLASSES = /^(?:language-mermaid|mermaid)$/u;
 const ALLOWED_CODE_LANGUAGE_CLASS = /^language-[a-z0-9_+-]{1,48}$/u;
 
-const parser = new Marked({
-  async: false,
-  breaks: true,
-  gfm: true,
-  pedantic: false,
-  silent: false,
-});
-
 let mermaidRenderSequence = 0;
 let mermaidRenderQueue: Promise<void> = Promise.resolve();
 let mermaidModulePromise: Promise<typeof import("mermaid").default> | undefined;
@@ -105,6 +97,10 @@ export function renderRichMarkdown(source: string): HTMLElement {
     return root;
   }
 
+  const math = createMathProjection();
+  const parser = new Marked({
+    async: false, breaks: true, gfm: true, pedantic: false, silent: false,
+  }, math.extension);
   let rendered: string;
   try {
     rendered = parser.parse(source, { async: false }) as string;
@@ -137,7 +133,7 @@ export function renderRichMarkdown(source: string): HTMLElement {
   normalizeSanitizedMarkup(fragment);
   root.append(fragment);
   renderCodeHighlights(root);
-  renderMath(root);
+  math.render(root);
   prepareMermaidDiagrams(root);
   return root;
 }
@@ -189,27 +185,6 @@ function renderCodeHighlights(root: HTMLElement): void {
     const language = languageClass?.slice("language-".length);
     if (language === undefined || !hljs.getLanguage(language)) continue;
     hljs.highlightElement(code);
-  }
-}
-
-function renderMath(root: HTMLElement): void {
-  try {
-    renderMathInElement(root, {
-      delimiters: [
-        { left: "$$", right: "$$", display: true },
-        { left: "\\[", right: "\\]", display: true },
-        { left: "\\(", right: "\\)", display: false },
-        { left: "$", right: "$", display: false },
-      ],
-      errorCallback: () => undefined,
-      maxExpand: 1_000,
-      maxSize: 10,
-      strict: "ignore",
-      throwOnError: false,
-      trust: false,
-    });
-  } catch {
-    // The original sanitized text remains readable when a formula is invalid.
   }
 }
 

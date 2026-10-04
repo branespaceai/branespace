@@ -52,8 +52,11 @@ describe("Agentic workspace interaction boundary", () => {
       .spyOn(HTMLAnchorElement.prototype, "click")
       .mockImplementation(() => undefined);
     try {
+      let current = sessionWithTurn(emptySession(), turn);
+      const getSession = vi.fn(async () => current);
       const { host } = await renderAgentic({
-        durableSession: sessionWithTurn(emptySession(), turn),
+        durableSession: current,
+        getAgentSession: getSession,
         getAgentSessionArtifactContent: getContent,
       });
 
@@ -115,6 +118,14 @@ describe("Agentic workspace interaction boundary", () => {
       ).toBe("Download this exact file");
       download?.click();
       expect(linkClick).toHaveBeenCalledTimes(1);
+      const reads = getSession.mock.calls.length;
+      queryButton(host, "Refresh")?.click();
+      await waitFor(() => getSession.mock.calls.length > reads);
+      await waitFor(() => queryButton(host, "Refresh")?.disabled === false);
+      expect(inputPreview?.isConnected).toBe(true);
+      // Unchanged refreshes preserve the transcript. A changed projection still
+      // replaces it, so closing the open dialog must find the new exact opener.
+      current = { ...current, summary: { ...current.summary, revision: current.summary.revision + 1 } };
       queryButton(host, "Refresh")?.click();
       await waitFor(() => {
         const candidate = host.querySelector<HTMLButtonElement>(
