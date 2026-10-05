@@ -855,6 +855,11 @@ def _submit_turn(
                 SQLitePendingInputStore(connection).link_submission(
                     session_id, idempotency_key, record.turn_id
                 )
+                from branespace.data_layer.sqlite.agents.scheduling.store import SQLiteScheduleStore
+
+                SQLiteScheduleStore(connection).link_submission(
+                    session_id, idempotency_key, record.turn_id
+                )
                 if routing_attempt is not None:
                     routing.advance(routing_attempt, state="submitted", turn_id=record.turn_id)
                 if function_tools:

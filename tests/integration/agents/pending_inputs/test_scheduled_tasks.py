@@ -1,0 +1,185 @@
+"""Durable future inputs: real SQLite, canonical replay and concurrent admission."""
+
+import tempfile
+import unittest
+from concurrent.futures import ThreadPoolExecutor
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
+from uuid import uuid4
+
+from branespace.app.services.agents.scheduling.service import ScheduledTasks
+from branespace.kernel.domain.agents.scheduling.contract import timestamp, utc_time
+from branespace.kernel.domain.agents.scheduling.records import ScheduleConflict
+from tests.support.agents.runs.session_service import AUTHORITY_SCOPE, configured_service
+
+
+class Calendar:
+    def next(self, provider, rule, after):
+        if rule["frequency"] == "once":
+            return rule["once_at"] if rule["once_at"] > after else None
+        return timestamp(utc_time(after) + timedelta(hours=1))
+
+
+class ScheduledTaskTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.sessions, self.profile, self.revision = configured_service(Path(self.tmp.name))
+        self.now = datetime(2026, 10, 4, 9, tzinfo=UTC)
+        self.service = ScheduledTasks(self.sessions.app_home, Calendar(), clock=lambda: self.now)
+        self.schedule = str(uuid4())
+
+    def save(self, *, once=False):
+        return self.service.save(
+            schedule_id=self.schedule,
+            expected_revision=0,
+            active=True,
+            definition=dict(
+                title="Morning task",
+                provider_id="calendar.fixture",
+                rule=dict(
+                    frequency="once" if once else "hourly",
+                    timezone="Europe/Warsaw",
+                    hour=9,
+                    minute=0,
+                    weekday=0,
+                    monthday=1,
+                    once_at=timestamp(self.now + timedelta(hours=1)) if once else "",
+                ),
+                conversation_mode="new",
+                family="ordinary",
+                submission=dict(
+                    preset_id=self.profile,
+                    preset_revision=self.revision,
+                    goal=[dict(type="text", text="Hello from the scheduler")],
+                ),
+            ),
+        )[0]
+
+    def due(self):
+        self.now += timedelta(hours=1)
+        return self.service.claim_due()
+
+    def test_concurrent_tick_reserves_exactly_one_occurrence(self):
+        self.save()
+        self.now += timedelta(hours=1)
+        with ThreadPoolExecutor(max_workers=4) as pool:
+            claims = list(pool.map(lambda _: self.service.claim_due(), range(4)))
+        self.assertEqual(sum(len(items) for items in claims), 1)
+        self.assertEqual(len(self.service.snapshot()[0]["occurrences"]), 1)
+
+    def test_restart_skips_missed_times_and_never_replays_claims(self):
+        self.save()
+        self.now += timedelta(days=3)
+        self.service.recover()
+        self.assertEqual(self.service.claim_due(), [])
+        self.assertGreater(self.service.snapshot()[0]["next_at"], timestamp(self.now))
+        self.assertEqual(len(self.due()), 1)
+        self.service.recover()
+        task = self.service.snapshot()[0]
+        self.assertEqual(task["state"], "paused")
+        self.assertEqual(task["occurrences"][0]["state"], "outcome_unknown")
+        self.assertEqual(self.service.claim_due(), [])
+
+    def test_one_shot_becomes_visibly_missed(self):
+        self.save(once=True)
+        self.now += timedelta(hours=2)
+        self.service.recover()
+        task = self.service.snapshot()[0]
+        self.assertEqual(task["state"], "missed")
+        self.assertIsNone(task["next_at"])
+
+    def test_overlapping_occurrence_is_skipped(self):
+        self.save()
+        self.assertEqual(len(self.due()), 1)
+        self.assertEqual(self.due(), [])
+        self.assertEqual(self.service.snapshot()[0]["occurrences"][0]["state"], "skipped")
+
+    def test_projection_rebuild_restores_definition_and_occurrences(self):
+        self.save()
+        self.due()
+        before = self.service.snapshot()
+        with self.service.transaction() as store:
+            store.rebuild()
+        self.assertEqual(before, self.service.snapshot())
+
+    def test_stale_revision_cannot_resume_or_delete(self):
+        task = self.save()
+        self.service.control(
+            schedule_id=self.schedule, expected_revision=task["revision"], action="pause"
+        )
+        with self.assertRaises(ScheduleConflict):
+            self.service.control(
+                schedule_id=self.schedule, expected_revision=task["revision"], action="resume"
+            )
+
+    def test_actual_turn_submission_links_occurrence_in_acceptance_transaction(self):
+        self.save()
+        (occurrence,) = self.due()
+        session = self.sessions.create_session(
+            command_origin="local.http",
+            authority_scope=AUTHORITY_SCOPE,
+            idempotency_key="scheduled-test-session",
+        ).session
+        occurrence = self.service.bind_session(occurrence, session.session_id)
+        submission = self.sessions.submit_turn(
+            command_origin="local.http",
+            authority_scope=AUTHORITY_SCOPE,
+            session_id=session.session_id,
+            preset_id=self.profile,
+            preset_revision=self.revision,
+            model_id=None,
+            text_blocks=("Hello from the scheduler",),
+            idempotency_key="scheduled-" + occurrence.occurrence_id,
+        )
+        with self.service.transaction() as store:
+            recorded = store.occurrence(occurrence.occurrence_id)
+        self.assertEqual(recorded.state, "running")
+        self.assertEqual(recorded.turn_id, submission.turn.turn_id)
+        self.assertEqual(
+            self.service.acknowledge(recorded.occurrence_id, recorded.turn_id), recorded
+        )
+
+    def test_projection_tampering_is_not_authority(self):
+        self.save()
+        with self.service.transaction() as store:
+            store.db.execute("UPDATE scheduled_tasks SET state = 'paused'")
+        with self.assertRaises(ScheduleConflict):
+            self.service.snapshot()
+
+    def test_full_capacity_skips_instead_of_running_late(self):
+        self.save()
+        self.now += timedelta(hours=1)
+        self.assertEqual(self.service.claim_due(maximum=0), [])
+        task = self.service.snapshot()[0]
+        self.assertEqual(task["occurrences"][0]["state"], "skipped")
+        self.assertGreater(task["next_at"], timestamp(self.now))
+        self.assertEqual(self.service.claim_due(), [])
+
+    def test_unavailable_provider_at_restart_pauses_its_task(self):
+        from unittest.mock import patch
+
+        self.save()
+        self.now += timedelta(hours=2)
+        with patch.object(
+            self.service.planner, "next", side_effect=RuntimeError("provider stopped")
+        ):
+            self.service.recover()
+        self.assertEqual(self.service.snapshot()[0]["state"], "paused")
+
+    def test_rewinding_projection_to_a_valid_old_event_is_rejected(self):
+        saved = self.save()
+        with self.service.transaction() as store:
+            old_event = store.db.execute("SELECT latest_event_id FROM scheduled_tasks").fetchone()[
+                0
+            ]
+        self.service.control(
+            schedule_id=self.schedule, expected_revision=saved["revision"], action="pause"
+        )
+        with self.service.transaction() as store:
+            store.db.execute(
+                "UPDATE scheduled_tasks SET state = 'active', revision = 1, latest_event_id = ?",
+                (old_event,),
+            )
+        with self.assertRaises(ScheduleConflict):
+            self.service.claim_due()

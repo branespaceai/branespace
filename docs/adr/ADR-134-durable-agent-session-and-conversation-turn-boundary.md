@@ -107,6 +107,11 @@ Job/Run at initial consent consumption through one canonical, content-free
 event. The turn remains running and no Move-bearing relation is fabricated
 before a Move exists. Its lifecycle states and no-retry rule are unchanged.
 
+Amended by ADR-172 on 2026-10-04 for plugin-owned calendar calculation,
+canonical scheduled occurrence admission and its explicit, finite deferred
+local presentation authority. Only ADR-172's named scheduling boundary changes;
+ordinary execution, browser authority and per-effect permissions remain exact.
+
 ## Context
 
 Branespace already has durable conversations, messages, objects, Agent Run

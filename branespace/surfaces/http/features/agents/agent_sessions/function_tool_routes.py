@@ -165,7 +165,11 @@ async def read_function_tool_submission(session_id: str, request: Request, contr
         endpoint.read_submission,
         **surface,
         session_id=session_id,
-        idempotency_key=_key(request, services),
+        idempotency_key=require_exact_idempotency_key(
+            services,
+            request.headers.getlist("Idempotency-Key") or None,
+            pending_input_receipt=True,
+        ),
     )
     try:
         submitted = (

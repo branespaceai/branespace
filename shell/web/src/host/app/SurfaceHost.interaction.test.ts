@@ -186,7 +186,7 @@ describe("Shell application surface composition", () => {
     expect(document.querySelector('[role="menu"]')).not.toBeNull();
     expect(menuItem("Operational status").querySelector("svg")?.getAttribute("data-tone")).toBe("warning");
     expect([...document.querySelectorAll('[role="menuitem"]')].map(item => item.textContent?.trim())).toEqual([
-      "Notification Center", "Modules", "Settings", "ThemesLunar", "Operational status", "About",
+      "Notification Center", "Modules", "Settings", "ThemesLunar", "Operational status", "Restart", "About",
     ]);
     const settings = openSubmenu("Settings");
     expect([...settings.querySelectorAll('[role="menuitem"], hr, [role="separator"]')]
@@ -368,7 +368,9 @@ describe("Shell application surface composition", () => {
     expect(statusItem.previousElementSibling?.matches("hr, [role='separator']")).toBe(true);
     expect(statusItem.previousElementSibling?.previousElementSibling?.textContent).toContain("Themes");
     expect(statusItem.nextElementSibling?.matches("hr, [role='separator']")).toBe(true);
-    expect(statusItem.nextElementSibling?.nextElementSibling?.textContent).toBe("About");
+    expect(statusItem.nextElementSibling?.nextElementSibling?.textContent).toBe("Restart");
+    expect(menuItem("Restart").nextElementSibling?.matches("hr, [role='separator']")).toBe(true);
+    expect(menuItem("Restart").nextElementSibling?.nextElementSibling?.textContent).toBe("About");
     const menu = statusItem.closest("[role='menu']");
     read.mockResolvedValue({ ...normal, mode: "alternate", unresolvedCount: 1 });
     window.dispatchEvent(new Event("focus"));

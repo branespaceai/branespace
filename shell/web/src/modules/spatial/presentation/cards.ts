@@ -4,6 +4,7 @@ import type {
   SpatialSemanticArtifactPreviewQuery,
 } from "../../../contracts/relevance/spatial";
 import { setUiTooltip } from "../../../host/ui/tooltipOverlay";
+import { createParticleMenu, createParticleWidthToggle, type ParticleMenuAction } from "../../../host/ui/particleMenu";
 import { SpatialPresentationMedia } from "../media/presentationMedia";
 import type { SpatialRendererInteraction } from "../scene/renderer/host/contracts";
 import { SpatialChrome } from "./chrome";
@@ -35,6 +36,7 @@ import {
 /** Longer than the refresh animation, so the mark outlives it. */
 const REFRESH_FLASH_MS = 600;
 interface CardInteractions {
+  readonly onLayoutChanged: () => void;
   readonly isFullSpatial: () => boolean;
   readonly isAccelerated: () => boolean;
   readonly createFeedbackControls: (identity: string) => HTMLElement;
@@ -63,6 +65,7 @@ export class SpatialCards {
   readonly #readerDomainRecordCardById = new Map<string, HTMLElement>();
   readonly #relatedButtonById = new Map<string, HTMLButtonElement>();
   readonly #relatedDomainRecordButtonById = new Map<string, HTMLButtonElement>();
+  readonly #menus = new Map<HTMLElement, Pick<ReturnType<typeof createParticleMenu>, "update" | "dispose">>();
   #projection!: SpatialViewProjection;
   #interaction: SpatialRendererInteraction = {};
   readonly #inspector: SpatialInspector;
@@ -94,6 +97,8 @@ export class SpatialCards {
 
   dispose(): void {
     this.#inspector.dispose();
+    for (const menu of this.#menus.values()) menu.dispose();
+    this.#menus.clear();
     for (const map of [this.#cardById, this.#readerSemanticCardById, this.#readerDomainRecordCardById, this.#relatedButtonById, this.#relatedDomainRecordButtonById])
       map.clear();
   }
@@ -250,6 +255,7 @@ export class SpatialCards {
     for (const [identity, card] of this.#readerDomainRecordCardById) {
       if (retainedIds.has(identity))
         continue;
+      this.disposeMenu(card);
       card.remove();
       this.#readerDomainRecordCardById.delete(identity);
     }
@@ -273,7 +279,12 @@ export class SpatialCards {
           event.stopPropagation();
           void this.callbacks.openInteractiveRecord(target.id, interactive);
         }, { signal: this.signal });
-        card.append(open, interactive, this.callbacks.createFeedbackControls(target.id));
+        card.append(this.readerHeader(card, () => this.#projection.domainRecordTargetById.get(target.id)?.node.label ?? target.node.label,
+          () => [
+            { id: "open", label: "Open record", icon: "layers", run: trigger => void this.callbacks.selectDomainRecord(target.id, trigger) },
+            ...(this.callbacks.supportsInteractiveRecord(target.id) ? [{ id: "interactive", label: "Open interactive view", icon: "grid" as const,
+              run: (trigger: HTMLButtonElement) => void this.callbacks.openInteractiveRecord(target.id, trigger) }] : []),
+          ]), open, interactive, this.callbacks.createFeedbackControls(target.id));
         open.append(
           element(
             "span",
@@ -314,10 +325,10 @@ export class SpatialCards {
         }, { signal: this.signal });
         card.addEventListener(
           "click",
-          () => void this.callbacks.selectDomainRecord(
-            target.id,
-            card
-          ),
+          event => {
+            if (event.target instanceof Element && event.target.closest(".particle-menu")) return;
+            void this.callbacks.selectDomainRecord(target.id, card);
+          },
           {
             signal: this.signal
           }
@@ -329,6 +340,8 @@ export class SpatialCards {
       card.dataset.spatialDomainRecordTypeId = target.node.recordTypeId;
       card.dataset.spatialRole = "neutral";
       this.updateReaderCardFreshness(card, this.#projection.domainRecordFreshness);
+      requireElementPart(card, ".spatial-reader-semantic-card__kind").textContent = target.typeLabel;
+      this.#menus.get(card)?.update();
       const interactive = requireElementPart(card, ".spatial-reader-domain-record-card__interactive") as HTMLButtonElement;
       interactive.hidden = !this.callbacks.supportsInteractiveRecord(target.id);
       interactive.disabled = this.#projection.domainRecordFreshness !== "current";
@@ -360,7 +373,7 @@ export class SpatialCards {
         `${target.node.revision}; provider ${provider}.`
       );
       card.querySelector(
-        "button"
+        ".spatial-reader-semantic-card__open"
       )?.setAttribute(
         "aria-label",
         card.getAttribute(
@@ -397,6 +410,7 @@ export class SpatialCards {
     const retainedIds = new Set(this.#projection.satelliteById.keys());
     for (const [braneId, card] of this.#readerSemanticCardById) {
       if (!retainedIds.has(braneId)) {
+        this.disposeMenu(card);
         card.remove();
         this.#readerSemanticCardById.delete(braneId);
       }
@@ -409,7 +423,8 @@ export class SpatialCards {
         card.hidden = true;
         const open = button("", "spatial-reader-semantic-card__open");
         open.dataset.variant = "quiet";
-        card.append(open, this.callbacks.createFeedbackControls(node.braneId));
+        card.append(this.readerHeader(card, () => this.#projection.satelliteById.get(node.braneId)?.title ?? node.title,
+          () => this.messageActions(node.braneId)), open, this.callbacks.createFeedbackControls(node.braneId));
         open.append(
           element(
             "span",
@@ -453,6 +468,7 @@ export class SpatialCards {
           this.callbacks.previewSatellite(undefined);
         }, { signal: this.signal });
         card.addEventListener("keydown", (event) => {
+          if (event.target instanceof Element && event.target.closest(".particle-menu")) return;
           if (event.key !== "Escape")
             return;
           event.preventDefault();
@@ -462,7 +478,10 @@ export class SpatialCards {
         }, { signal: this.signal });
         card.addEventListener(
           "click",
-          () => this.callbacks.selectSatellite(node.braneId),
+          event => {
+            if (event.target instanceof Element && event.target.closest(".particle-menu")) return;
+            void this.callbacks.selectSatellite(node.braneId);
+          },
           {
             signal: this.signal
           }
@@ -475,16 +494,19 @@ export class SpatialCards {
       card.dataset.spatialTurnId = node.turnId;
       card.dataset.spatialRole = node.role;
       this.updateReaderCardFreshness(card, this.#projection.neighborhoodFreshness);
+      requireElementPart(card, ".spatial-reader-semantic-card__kind").textContent =
+        node.role === "user" ? "User message" : node.role === "assistant" ? "Assistant message" : "Message";
+      this.#menus.get(card)?.update();
       card.querySelector(".spatial-feedback")?.dispatchEvent(new Event("feedbackrefresh"));
       card.setAttribute("aria-label", `Open related session: ${node.title}`);
       requireElementPart(
         card,
         ".spatial-reader-semantic-card__type"
       ).replaceChildren(createIconElement(node.role === "user" ? "message" : "spark"));
-      requireElementPart(card, ".spatial-reader-semantic-card__title").textContent = node.title;
-      requireElementPart(card, ".spatial-reader-semantic-card__summary").textContent = node.summary;
-      requireElementPart(card, ".spatial-reader-semantic-card__summary").hidden =
-        !node.summary.trim() || node.summary.trim() === node.title.trim();
+      const headline = spatialHeadline(node.title, node.summary, 96);
+      requireElementPart(card, ".spatial-reader-semantic-card__title").textContent = headline.lead;
+      requireElementPart(card, ".spatial-reader-semantic-card__summary").textContent = headline.rest;
+      requireElementPart(card, ".spatial-reader-semantic-card__summary").hidden = !headline.rest;
       const media = mediaForSatellite(this.media, this.#projection, node);
       renderSpatialMediaStrip(
         requireElementPart(
@@ -525,6 +547,36 @@ export class SpatialCards {
     if (!readerSemanticFallbackVisible(this.#projection, this.callbacks.isFullSpatial())) {
       this.chrome.readerSemanticLayer.hidden = true;
     }
+  }
+
+  private readerHeader(card: HTMLElement, title: () => string, actions: () => readonly ParticleMenuAction[]): HTMLElement {
+    const header = element("header", "spatial-reader-semantic-card__header");
+    const stretch = createParticleWidthToggle({ owner: card, title, onLayoutChanged: this.callbacks.onLayoutChanged });
+    const menu = createParticleMenu({ owner: card, label: () => `Particle options: ${title()}`, actions,
+      available: () => !this.callbacks.isFullSpatial() && !card.inert });
+    header.append(element("span", "spatial-reader-semantic-card__kind"), stretch.element, menu.element);
+    this.#menus.set(card, { update: () => { stretch.update(); menu.update(); }, dispose: menu.dispose });
+    return header;
+  }
+
+  private disposeMenu(card: HTMLElement): void {
+    this.#menus.get(card)?.dispose();
+    this.#menus.delete(card);
+  }
+
+  private messageActions(identity: string): readonly ParticleMenuAction[] {
+    const node = this.#projection.satelliteById.get(identity);
+    if (!node || this.#projection.neighborhoodFreshness !== "current" || !this.#projection.neighborhood) return [];
+    const sourceWatermark = this.#projection.neighborhood.sourceWatermark;
+    return [
+      { id: "open", label: "Open conversation", icon: "message", run: () => void this.callbacks.openSatellite(identity) },
+      ...filesForSatellite(this.media, this.#projection, node).filter(file => file.mediaType.startsWith("image/"))
+        .map(file => ({ id: file.versionId, label: `Preview ${file.displayName}`, icon: "eye" as const,
+          run: (trigger: HTMLButtonElement) => void this.callbacks.previewArtifact({
+            target: { sessionId: node.sessionId, turnId: node.turnId, messageBraneId: node.braneId },
+            sourceWatermark, versionId: file.versionId, trigger,
+          }) })),
+    ];
   }
 
   private updateReaderCardFreshness(card: HTMLElement, freshness: SpatialSemanticNeighborhoodFreshness): void {

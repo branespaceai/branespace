@@ -1,0 +1,86 @@
+"""Canonical scheduled intent and occurrence state; no clock or storage policy."""
+
+from dataclasses import asdict, dataclass, replace
+from uuid import UUID
+
+from .contract import utc_time
+
+SOURCE = "kernel.scheduling"
+MAX_SCHEDULES = 100
+ACTIVE_OCCURRENCES = frozenset({"claimed", "running"})
+TERMINAL_OCCURRENCES = frozenset({"completed", "failed", "cancelled", "outcome_unknown", "skipped"})
+
+
+class ScheduleConflict(ValueError):
+    pass
+
+
+def identity(value):
+    if not isinstance(value, str) or str(UUID(value)) != value:
+        raise ScheduleConflict("Invalid schedule identity.")
+    return value
+
+
+@dataclass(frozen=True, slots=True)
+class Schedule:
+    schedule_id: str
+    revision: int
+    definition_id: str
+    state: str
+    next_at: str | None
+    conversation_id: str | None = None
+    reason: str | None = None
+
+    def __post_init__(self):
+        identity(self.schedule_id)
+        identity(self.definition_id)
+        if self.conversation_id is not None:
+            identity(self.conversation_id)
+        if type(self.revision) is not int or self.revision < 1:
+            raise ScheduleConflict("Invalid schedule revision.")
+        if self.state not in {"active", "paused", "completed", "missed", "deleted"}:
+            raise ScheduleConflict("Invalid schedule state.")
+        if self.next_at is not None:
+            utc_time(self.next_at)
+        if self.state == "active" and self.next_at is None:
+            raise ScheduleConflict("An active schedule must have a future occurrence.")
+
+    def payload(self):
+        return asdict(self)
+
+    def advance(self, **changes):
+        if self.state == "deleted":
+            raise ScheduleConflict("This schedule was deleted.")
+        return replace(self, revision=self.revision + 1, **changes)
+
+
+@dataclass(frozen=True, slots=True)
+class Occurrence:
+    occurrence_id: str
+    definition_id: str
+    revision: int
+    due_at: str
+    state: str
+    session_id: str | None = None
+    turn_id: str | None = None
+    reason: str | None = None
+
+    def __post_init__(self):
+        for value in (self.occurrence_id, self.definition_id, self.session_id, self.turn_id):
+            if value is not None:
+                identity(value)
+        if type(self.revision) is not int or self.revision < 1:
+            raise ScheduleConflict("Invalid occurrence revision.")
+        utc_time(self.due_at)
+        if self.state not in ACTIVE_OCCURRENCES | TERMINAL_OCCURRENCES:
+            raise ScheduleConflict("Invalid occurrence state.")
+        if self.turn_id is not None and self.session_id is None:
+            raise ScheduleConflict("A scheduled turn requires its conversation.")
+
+    def payload(self):
+        return asdict(self)
+
+    def advance(self, **changes):
+        if self.state in TERMINAL_OCCURRENCES:
+            raise ScheduleConflict("This occurrence is already settled.")
+        return replace(self, revision=self.revision + 1, **changes)

@@ -125,7 +125,7 @@ describe("contextual record particles", () => {
     });
   });
 
-  test("keeps an opened view across feedback reranks but fences catalog and authorization changes", async () => {
+  test("reconciles settings refreshes without discarding frames and fences authorization changes", async () => {
     const { owner, query, feedback, authorization, changeCatalog } = harness();
     owner.sync(context());
     await vi.waitFor(() => expect(owner.targets.size).toBe(1));
@@ -135,12 +135,14 @@ describe("contextual record particles", () => {
     await vi.waitFor(() => expect(query).toHaveBeenCalledTimes(2));
     expect(contextual.invalidate).not.toHaveBeenCalled();
     expect(contextual.open).toHaveBeenCalledOnce();
+    contextual.refreshCatalog.mockClear();
     changeCatalog();
-    expect(contextual.invalidate).toHaveBeenCalledOnce();
+    expect(contextual.invalidate).not.toHaveBeenCalled();
+    expect(contextual.refreshCatalog).toHaveBeenCalledOnce();
     expect(owner.supportsInteractive(identity)).toBe(false);
     await vi.waitFor(() => expect(query).toHaveBeenCalledTimes(3));
     authorization();
-    expect(contextual.invalidate).toHaveBeenCalledTimes(2);
+    expect(contextual.invalidate).toHaveBeenCalledOnce();
     owner.sync(context("another-session"));
     expect(contextual.setConversation).toHaveBeenLastCalledWith("another-session");
   });

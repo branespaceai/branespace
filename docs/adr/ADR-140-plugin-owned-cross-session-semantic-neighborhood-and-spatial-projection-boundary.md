@@ -43,15 +43,15 @@ validated message node with bounded safe-raster thumbnails after an exact canoni
 re-read. Candidate selection, provider request and response, ranking, public
 semantic-node identity, and image-only semantic discovery remain unchanged.
 
-Amended in place on 2026-09-01. The same exact post-ranking, role-specific turn
-re-read may now release to the trusted Shell at most six content-free artifact
-descriptors per currently validated message: immutable artifact-version identity,
-display name, and media type only. Cross-session `user` attachments remain excluded
-because the turn projection cannot prove first appearance; exact `assistant` output
-artifacts remain eligible. A source card may aggregate and deduplicate at most six
-such descriptors from its eligible message nodes. No artifact bytes, private
-artifact or content-object selector, provider input or output, ranking rule, public
-semantic-node field, content authority, or durable fact changes.
+Amended in place on 2026-09-01 to admit at most six content-free artifact
+descriptors after the exact role-specific turn re-read. A source card may
+aggregate and deduplicate six descriptors; ranking and content authority do not change.
+Amended in place on 2026-10-04 for the owner's image-bearing reader particles.
+The prior blanket exclusion of cross-session user attachments is replaced by
+an optional Core-derived first-appearance fact on each exact input attachment.
+Only a proved first appearance is eligible; missing or unknown evidence remains
+excluded. This avoids broad transcript reads and inherited-image duplication.
+No stored fact, public semantic-node field, ranking rule or content grant changes.
 
 Amended by ADR-155 on 2026-08-31. The immutable v1 one-shot contract and bounded
 recent focus remain live, while additive v2 admits one query-scoped in-memory
@@ -277,13 +277,13 @@ may select only that submitted message's ordered input attachments, and an
 Prior-turn context, inherited artifacts, ambient conversation files, filesystem
 scans, and image-only candidate discovery are not eligible.
 
-Because accepted turn projections retain inherited input selectors without a separate
-first-appearance marker, a cross-session `user` node receives no thumbnail and no
-artifact descriptor.
-A current-session `user` node is eligible only when the Shell's complete session
-projection proves that immutable version's first turn appearance. Cross-session
-`assistant` output remains eligible because the exact turn's output-artifact relation
-proves that message-specific origin.
+The exact turn projection may include a Core-derived first-appearance fact for
+each input version, established from canonical turn and artifact relations in
+that conversation. A cross-session `user` attachment is eligible only when that
+fact is explicitly true; inherited, missing or unknown evidence admits no media.
+A current-session `user` node may also use its complete session projection to prove
+that immutable version's first turn appearance. Exact `assistant` output remains
+eligible because the turn's output-artifact relation proves message-specific origin.
 
 From that same successfully revalidated turn read, the Shell may retain at most six
 unique eligible artifact descriptors for the exact message. Identities whose raster

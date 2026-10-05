@@ -413,8 +413,16 @@ its exact authority fingerprint and egress classification. Mere optional
 connection declarations do not classify a secretless local tool as remote.
 Zero-service contexts admit local/no-egress execution only. A selected service's
 actual egress must fit the tool's registered floor; remote backing cannot be
-relabeled local. Changing mode, connection, release or relevant settings
-invalidates prepared service authority, including change-back. Direct typed
+relabeled local. Changing the selected mode, connection, release or authority
+scope invalidates prepared service authority. External coordinates retain their
+revision and change-back fencing. Under the owner-approved 2026-10-04 ADR-150/159
+correction, core-local coordinates keep the v1 `settings_revision` slot null;
+ordinary settings saves do not create a new local dataset. Configuration leases
+remain distinct from source identity. An existing local binding may retain its
+exact historical fingerprint only after the owner reconstructs it from canonical
+settings history with the same mode, release, declarations and operation scope.
+Live dispatch checks the current canonical descriptor; no binding, leaf or grant
+is rewritten by this compatibility check. Direct typed
 static-secret access remains excluded; the execution context adds no credential
 interface and does not replace ADR-160's OAuth context.
 

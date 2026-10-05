@@ -1,7 +1,7 @@
 import "../workspace/spatialSurfaceFixtures";
 import { describe, expect, test, vi } from "vitest";
 import type { SpatialRelevanceScore, SpatialSemanticNeighborhood } from "../../../contracts/relevance/spatial";
-import { domRect, flushMicrotasks, installResizeObserver, mockRect, mountNeighborhoodSurface,
+import { domRect, fakeCanvasContext, flushMicrotasks, installResizeObserver, mediaQuery, mockRect, mountNeighborhoodSurface,
   pagedNeighborhoodWithRelatedTargets, setupSpatialSurfaceFixtures } from "../workspace/spatialSurfaceFixtures";
 
 function cosine(value: string): SpatialRelevanceScore {
@@ -14,9 +14,12 @@ function neighborhood(values: readonly (string | null)[], nextCursor: string | n
   return { ...base, edges: base.edges.map((edge, i) => ({ ...edge,
     relevanceScores: values[i] === null ? undefined : [cosine(values[i]!)] })) };
 }
-async function mountGrid(projection: SpatialSemanticNeighborhood, loadMore = vi.fn(async () => true)) {
-  vi.stubGlobal("WebGLRenderingContext", undefined);
+async function mountGrid(projection: SpatialSemanticNeighborhood, loadMore = vi.fn(async () => true), accelerated = false) {
+  vi.stubGlobal("WebGLRenderingContext", accelerated ? class {} : undefined);
   vi.stubGlobal("navigator", {});
+  vi.stubGlobal("matchMedia", vi.fn(() => mediaQuery("(prefers-reduced-motion: reduce)", false)));
+  if (accelerated) vi.spyOn(HTMLCanvasElement.prototype, "getContext")
+    .mockReturnValue(fakeCanvasContext() as CanvasRenderingContext2D);
   installResizeObserver();
   let frame = 0;
   vi.spyOn(window, "requestAnimationFrame").mockImplementation(callback => {
@@ -33,7 +36,7 @@ async function mountGrid(projection: SpatialSemanticNeighborhood, loadMore = vi.
   await flushMicrotasks();
   const layer = mounted.container.querySelector<HTMLElement>(".spatial-reader-semantic-layer")!;
   return { ...mounted, layer, loadMore,
-    thumb: layer.querySelector<HTMLElement>('[role="slider"]')!,
+    thumb: mounted.container.querySelector<HTMLElement>('.spatial-reader-semantic-filter [role="slider"]')!,
     visible: () => [...layer.querySelectorAll<HTMLElement>('.spatial-reader-semantic-card:not([hidden])')]
       .map(card => card.dataset.spatialBraneId),
   };
@@ -50,9 +53,11 @@ describe("reader cosine filtering", () => {
     expect(view.visible()).toEqual(["brane-target-1", "brane-target-2", "brane-target-3"]);
     expect(view.layer.textContent).toContain("3 matching related objects (4 loaded)");
     expect(view.layer.textContent).toContain("Cosine scores unavailable for 1 item; kept visible.");
+    expect(view.thumb.closest(".spatial-toolbar")).not.toBeNull();
+    expect(view.layer.contains(view.thumb)).toBe(false);
     const retained = view.layer.querySelector('[data-spatial-brane-id="brane-target-1"]');
     view.thumb.focus();
-    await key(view.thumb, "ArrowLeft");
+    await key(view.thumb, "ArrowDown");
     expect(view.visible()).toEqual(["brane-target-0", "brane-target-1", "brane-target-2", "brane-target-3"]);
     expect(document.activeElement).toBe(view.thumb);
     expect(view.layer.querySelector('[data-spatial-brane-id="brane-target-1"]')).toBe(retained);
@@ -67,6 +72,7 @@ describe("reader cosine filtering", () => {
     const view = await mountGrid(neighborhood(["0.1", "0.2"], "next-page"));
     expect(view.visible()).toEqual([]);
     expect(view.layer.hidden).toBe(false);
+    expect(view.thumb.closest<HTMLElement>(".spatial-reader-semantic-filter")!.hidden).toBe(false);
     expect(view.layer.textContent).toContain("0 of 0 matching related objects (2 loaded); more available");
     const more = view.layer.querySelector<HTMLButtonElement>(".spatial-reader-semantic-more")!;
     expect(more.dataset.action).toBe("load");
@@ -77,5 +83,37 @@ describe("reader cosine filtering", () => {
     await key(view.thumb, "Home");
     expect(view.visible()).toEqual(["brane-target-0", "brane-target-1"]);
     expect(document.activeElement).toBe(view.thumb);
+  });
+
+  test("retains the rail slider and cutoff across spatial mode and narrow reader transitions", async () => {
+    const view = await mountGrid(neighborhood(["0.63", "0.9"]), undefined, true);
+    const mode = view.container.querySelector<HTMLButtonElement>(".spatial-control--primary")!;
+    const filter = view.thumb.closest<HTMLElement>(".spatial-reader-semantic-filter")!;
+    await key(view.thumb, "ArrowDown");
+    expect(view.visible()).toHaveLength(2);
+    expect(mode.disabled).toBe(false);
+    mode.click();
+    await flushMicrotasks();
+    expect(mode.getAttribute("aria-pressed")).toBe("true");
+    expect(mode.dataset.uiTooltip).toBe("Exit spatial");
+    expect(filter.hidden).toBe(true);
+    mode.click();
+    await flushMicrotasks();
+    expect(mode.dataset.uiTooltip).toBe("Enter spatial");
+    expect(filter.hidden).toBe(false);
+    expect(filter.querySelector('[role="slider"]')).toBe(view.thumb);
+    expect(view.thumb.getAttribute("aria-valuenow")).toBe("0.63");
+    expect(view.visible()).toHaveLength(2);
+
+    mockRect(view.readerRoot, domRect(0, 0, 560, 720));
+    window.dispatchEvent(new Event("resize"));
+    await flushMicrotasks();
+    expect(filter.hidden).toBe(true);
+    mockRect(view.readerRoot, domRect(560, 0, 560, 720));
+    window.dispatchEvent(new Event("resize"));
+    await flushMicrotasks();
+    expect(filter.hidden).toBe(false);
+    expect(filter.querySelector('[role="slider"]')).toBe(view.thumb);
+    expect(view.thumb.getAttribute("aria-valuenow")).toBe("0.63");
   });
 });

@@ -139,6 +139,7 @@ describe("queue integrated into active composer", () => {
     expect(queryButton(host, "Stop")).toBeTruthy();
     expect(queryButton(host, "Steer current job")?.hidden).toBe(true);
     await waitFor(() => goal.value === "");
-    expect(host.textContent).toContain("1. Next turn · Waiting");
+    expect(host.querySelector(".agentic-queue__preview")?.textContent).toBe("Next task");
+    expect(host.querySelector(".agentic-queue__state")?.textContent).toBe("Waiting");
   });
 });

@@ -502,11 +502,11 @@ class ProjectMetadataTests(unittest.TestCase):
             "ADR-133's closed onboarding expansion",
             "no other spatial provider or generic runtime operation inherits eligibility",
             "an `assistant` node may select only that generated message's ordered output artifacts",
-            "a cross-session `user` node receives no thumbnail",
+            "A cross-session `user` attachment is eligible only when that fact is explicitly true",
             "at most six content-free artifact descriptors",
             "contains no bytes, artifact id, content-object id",
             "deduplicate by immutable version identity",
-            "complete session projection proves that immutable version's first turn appearance",
+            "complete session projection to prove that immutable version's first turn appearance",
             "image-only candidate discovery are not eligible",
             "provider response, ranking input, validated semantic projection, and public node schema "
             "remain text-and-identity only",

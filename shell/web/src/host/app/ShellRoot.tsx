@@ -12,6 +12,7 @@ import {
 
 import { ApiClientError } from "../../bridge/transport/apiClient";
 import { fetchKernelStatus } from "../../bridge/operational/statusClient";
+import { restartBranespace } from "../../bridge/operational/runtimeRestartClient";
 import type { TrustedCommandOperations } from "../../bridge/authority/trustedShellSession";
 import {
   createStableShellAuthorityController,
@@ -31,6 +32,7 @@ import { PermissionDecisionPanel } from "../permissions/PermissionDecisionPanel"
 import { PermissionGrantAuditPanel } from "../permissions/PermissionGrantAuditPanel";
 import { PermissionPromptabilityPanel } from "../permissions/PermissionPromptabilityPanel";
 import { ProductSurfaceHost } from "./SurfaceHost";
+import { RestartDialog } from "./RestartDialog";
 import { UiAlert, UiLoadingIndicator } from "../ui/UiPrimitives";
 
 interface ShellRootProps {
@@ -38,6 +40,8 @@ interface ShellRootProps {
 }
 
 export function ShellRoot(props: ShellRootProps) {
+  const [restartOpen, setRestartOpen] = createSignal(false);
+  const restartRuntime = (signal?: AbortSignal) => restartBranespace({ signal });
   if (props.bootstrap.state === "runtime_restart_required") {
     return (
       <div class="shell-root shell-root--product">
@@ -53,8 +57,12 @@ export function ShellRoot(props: ShellRootProps) {
                 Finish the plugin update
               </h3>
               <p>{props.bootstrap.message}</p>
+              <Button onClick={() => setRestartOpen(true)}>Restart Branespace…</Button>
             </div>
           </section>
+          <Show when={restartOpen()}>
+            <RestartDialog restart={restartRuntime} onClose={() => setRestartOpen(false)} />
+          </Show>
         </main>
       </div>
     );
@@ -143,6 +151,7 @@ export function ShellRoot(props: ShellRootProps) {
       />
     ) : (
       <ProductShell
+        restartRuntime={restartRuntime}
         commands={commandOperations()}
         preferenceScope={preferenceScope()}
         reconcileManagedRuntime={authority?.reconcileManagedRuntime}
@@ -244,6 +253,7 @@ interface ShellApplicationProps {
 }
 
 interface ProductShellProps extends ShellApplicationProps {
+  restartRuntime: (signal?: AbortSignal) => Promise<void>;
   preferenceScope?: string;
   reconcileManagedRuntime: ManagedRuntimeReconciler | undefined;
   workspaceCommands: TrustedCommandOperations | undefined;
@@ -258,6 +268,7 @@ function ProductShell(props: ProductShellProps) {
     <div class="shell-root shell-root--product">
       <main class="shell-main">
         <ProductSurfaceHost
+          restartRuntime={props.restartRuntime}
           runControls={runControls.source}
           runControlOperations={props.commands ? runControls.operations : undefined}
           onboarding={props.commands}
@@ -276,6 +287,7 @@ function ProductShell(props: ProductShellProps) {
           updateSetup={props.commands?.updateSetup}
           updateSetupPreferenceScope={props.preferenceScope}
           routingProfiles={props.commands?.routingProfiles}
+          scheduler={props.commands?.scheduler}
           functionToolGrants={props.commands}
           browserBindings={props.commands}
           domainRecordAuthorities={props.commands}

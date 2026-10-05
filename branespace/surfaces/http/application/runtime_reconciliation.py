@@ -8,6 +8,11 @@ from starlette.types import ASGIApp, Receive, Scope, Send
 
 _LOGGER = logging.getLogger(__name__)
 _RUNTIME_ROLLOVER_AFTER_RESPONSE = "branespace.runtime_rollover_after_response"
+_RUNTIME_RESTART_AFTER_RESPONSE = "branespace.runtime_restart_after_response"
+
+
+def arm_runtime_restart_after_response(scope: Scope) -> None:
+    scope.setdefault("state", {})[_RUNTIME_RESTART_AFTER_RESPONSE] = True
 
 
 def arm_runtime_rollover_after_response(scope: Scope) -> None:
@@ -25,27 +30,31 @@ class RuntimeRolloverAfterResponseMiddleware:
         app: ASGIApp,
         *,
         requester: Callable[[], bool] | None,
+        restart_requester: Callable[[], bool] | None = None,
     ) -> None:
         self._app = app
         self._requester = requester
+        self._restart_requester = restart_requester
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
         try:
             await self._app(scope, receive, send)
         finally:
-            if _consume_runtime_rollover_marker(scope):
-                requester = self._requester
+            restart = _consume_marker(scope, _RUNTIME_RESTART_AFTER_RESPONSE)
+            rollover = _consume_marker(scope, _RUNTIME_ROLLOVER_AFTER_RESPONSE)
+            if restart or rollover:
+                requester = self._restart_requester if restart else self._requester
                 if requester is not None:
                     try:
                         requester()
                     except Exception:
-                        # The response already reports accepted durable lifecycle state.
+                        # The response already reports an accepted operation.
                         # Keep operational diagnostics bounded and free of callback data.
-                        _LOGGER.error("Managed plugin runtime rollover request failed.")
+                        _LOGGER.error("Managed runtime replacement request failed.")
 
 
-def _consume_runtime_rollover_marker(scope: Scope) -> bool:
+def _consume_marker(scope: Scope, marker: str) -> bool:
     state: Any = scope.get("state")
     if not isinstance(state, dict):
         return False
-    return state.pop(_RUNTIME_ROLLOVER_AFTER_RESPONSE, False) is True
+    return state.pop(marker, False) is True

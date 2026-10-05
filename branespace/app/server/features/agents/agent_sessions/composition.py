@@ -608,6 +608,7 @@ def _turn_projection(
                 display_name=item.display_name,
                 media_type=item.media_type,
                 size_bytes=item.size_bytes,
+                is_first_appearance=item.is_first_appearance,
             )
             for item in value.attachments
         ),

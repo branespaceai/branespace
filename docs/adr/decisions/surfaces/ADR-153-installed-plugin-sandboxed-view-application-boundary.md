@@ -6,6 +6,16 @@ Date: 2026-08-29
 
 Accepted
 
+Amended in place on the owner's 2026-10-04 instruction: eligible v4 captured
+results open automatically, replacing their repeated pre-mount consent step.
+A browser-local per-particle opt-out restores explicit opening. This changes
+only v4 presentation admission; exact verification and v1/v2/v3 remain intact.
+
+Amended in place on 2026-10-04 with owner approval, coordinated with
+ADR-150/154/159: retained v4 results are historical captures, independent of
+current live-tool preparation. Ordinary local settings saves change neither
+source identity nor historical provenance.
+
 Amended in place on the owner's 2026-09-28 instruction, coordinated with ADR-159:
 v4 contextual views may bind one completed typed-tool presentation snapshot.
 This is an opt-in disclosure/retention boundary, not an implicit CRM write.
@@ -96,11 +106,27 @@ settlement or permits replay. Initial eligibility requires secretless typed
 execution-context tools with local-only services; remote data is not mirrored.
 
 Discovery returns content-free offers for the selected conversation. Exact
-installed renderer/release, contract, source service fingerprints and live
-authority are rechecked before content release. The user grants ephemeral
-renderer, source-binding and conversation consent before executable assets or data reach an
-opaque-origin frame. Changing conversation, source or release destroys that
-frame. A snapshot is labelled as the result at capture time; it is never a live
+installed renderer/release, contract, original saved binding and successful
+invocation/conversation provenance are rechecked before content release.
+Live services are validated at capture, not prepared again to read a retained
+snapshot. A later settings, source-selection or tool-grant change cannot retarget
+that snapshot or give it access to current records. Renderer deactivation,
+release drift or invalid capture provenance still prevents disclosure.
+Eligible v4 result particles open automatically through that same verified
+opaque-origin frame. The host admits only the exact captured result and current
+installed renderer; automatic presentation grants no live read or effect authority.
+The trusted particle menu provides **Revoke automatic view**: it closes the frame,
+fences pending disclosure and remembers a per-result, per-conversation opt-out in
+this browser. An opted-out particle requires explicit opening; that permission
+is memory-only and exact to the current instance. **Enable automatic view** clears
+the opt-out. Only this negative presentation preference persists, never executable
+bytes, data, ports or a wildcard grant. Unreadable preferences require manual
+opening; a failed save is reported and the current page still applies revocation.
+Automatic opening respects confirmed feedback and the shared three-view budget,
+preserves focus, and never retries a failed or explicitly closed frame on polling.
+Changing conversation, source or release destroys that
+frame; source here is the original captured binding, not the current live-tool
+selection. A snapshot is labelled as the result at capture time; it is never a live
 database claim. Relevance filtering cannot erase direct evidence from a tool
 invoked in this conversation. Existing v1/v2/v3 and CRUD remain unchanged.
 
@@ -401,6 +427,7 @@ remote resource, new component registry or mandatory toolkit is introduced.
 
 The per-instance rule below remains exact for v1/v2. V3 contextual views use
 the explicit renderer-and-conversation scope described in the next section.
+V4 result particles follow the bounded automatic-presentation rule above.
 
 Before any plugin byte executes, host-owned UI identifies the exact plugin
 release and view, its manifest/declaration/runtime and individual asset digests,

@@ -63,6 +63,7 @@ class AgentSessionAttachmentProjection:
     display_name: str
     media_type: str
     size_bytes: int
+    is_first_appearance: bool | None = None
 
 
 @dataclass(frozen=True, slots=True)

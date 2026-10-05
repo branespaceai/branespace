@@ -271,6 +271,11 @@ Amended by ADR-159 on 2026-09-06: only the additive function-tool profiles use b
 Its 2026-09-08 presenter-key clarification binds each tool-only child key to the existing private parent and exact public Job-session metadata, retaining parent expiry, retirement, and one-use proof semantics.
 Its 2026-09-14 no-additional-effect initiation amendment applies ADR-147's existing rule only to original undelegated, unconstructed already accepted Shell turns with per-operation computer/tool approval; direct initial endpoints, one-use custody and independent effect authority remain unchanged.
 
+Amended by ADR-172 on 2026-10-04 for plugin-owned calendar calculation,
+canonical scheduled occurrence admission and its explicit, finite deferred
+local presentation authority. Only ADR-172's named scheduling boundary changes;
+ordinary execution, browser authority and per-effect permissions remain exact.
+
 ## Context
 
 The first model-only and Memory-aware `agent.run` profiles have proved exact

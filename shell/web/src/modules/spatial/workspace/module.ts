@@ -144,6 +144,7 @@ class SpatialFallbackController implements Disposable {
           operations: () => options.feedback?.(), subject, signal, visibility: this.#feedbackVisibility,
         }),
         suppresses: subject => this.#feedbackVisibility.suppresses(subject),
+        allowsAutomaticOpen: subject => this.#feedbackVisibility.allowsAutomaticOffer(subject),
         subjectsChanged: subjects => {
           if (this.#disposed || JSON.stringify(subjects) === JSON.stringify(this.#toolResultSubjects)) return;
           this.#toolResultSubjects = subjects;
@@ -163,6 +164,7 @@ class SpatialFallbackController implements Disposable {
       }
     );
     this.#cards = new SpatialCards(this.chrome, this.#presentationMedia, this.#abort.signal, {
+      onLayoutChanged: () => this.scheduleLayout(),
       isFullSpatial: () => this.#perspective.fullSpatial,
       isAccelerated: () => this.#perspective.accelerated,
       createFeedbackControls: (id) => this.createFeedbackControls(id),
@@ -233,6 +235,8 @@ class SpatialFallbackController implements Disposable {
     });
     this.#records.mount(this.chrome.toolbar, this.chrome.root,
       this.chrome.readerContextualLayer, () => this.scheduleLayout());
+    // Keep view controls first, followed by feedback, relevance, and progress.
+    this.chrome.toolbar.append(this.#feedbackVisibility.control, this.chrome.readerSemanticFilter, this.chrome.relevanceLoading);
     this.ensureDomainRecordCatalog();
     this.#perspective.mount(this.#abort.signal);
     const signal = this.#abort.signal;

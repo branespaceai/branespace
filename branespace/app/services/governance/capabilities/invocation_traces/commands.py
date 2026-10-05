@@ -94,6 +94,7 @@ _DEDICATED_NON_GENERIC_TRACE_CAPABILITIES = frozenset(
         WEB_SEARCH_CAPABILITY_NAME,
         "agent.run.tool_use",
         "profile.route",
+        "schedule.next",
         "mcp.catalog.read",
         "mcp.tool.invoke",
         "connection.authorization.oauth.metadata.read",

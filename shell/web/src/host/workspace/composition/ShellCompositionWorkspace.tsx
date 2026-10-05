@@ -1,3 +1,4 @@
+import { scheduledModuleDescriptor } from "../../../modules/scheduled/descriptor";
 import { Button } from "@brane-uikit";
 import { createWorkspaceAlerts } from "../../notifications/workspaceAlerts";
 import type { ShellCompositionWorkspaceProps, WorkspaceAuthorityState } from "./workspaceContracts";
@@ -85,6 +86,16 @@ export function ShellCompositionWorkspace(
   const presentations = new PresentationRegistry();
   const uiCommands = new LocalUiCommandRegistry();
   const catalog = new FrontendModuleCatalog([
+    { descriptor: scheduledModuleDescriptor, load: async () => {
+      const { createScheduledModule } = await import("../../../modules/scheduled/module");
+      return createScheduledModule({ operations: props.scheduler, runControls: props.runControls,
+        onOpenConversation(id, title) {
+          const existing = [...viewSnapshots().values()].find(view => sessionIdForView(view) === id);
+          if (existing) navigation.activateAndFocus(existing.instance.id);
+          else createBoundAgenticView(id, title);
+        },
+      });
+    } },
     {
       descriptor: agenticModuleDescriptor,
       load: async () => {

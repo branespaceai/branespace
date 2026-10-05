@@ -1,3 +1,4 @@
+import type { SchedulerOperations } from "../../contracts/agents/scheduling";
 import type { RoutingProfileOperations } from "../../contracts/routing/routingProfiles";
 import type { OpenRoutingProfileDetails } from "../../contracts/routing/profileNavigation";
 import type { RelevanceIndexOperations } from "../../contracts/relevance/reindex";
@@ -8,6 +9,7 @@ import type { AgentDebuggerOperations } from "../../contracts/agents/agentDebugg
 import { BraneMark, Button, DialogWindow } from "@brane-uikit";
 import { SystemMenu } from "./SystemMenu";
 import { AboutDialog } from "./AboutDialog";
+import { RestartDialog } from "./RestartDialog";
 import { applyShellAppearance, savedShellAppearance, saveShellAppearance, resolvedSkin, type ShellAppearance } from "../appearance/appearance";
 import type { MemoryRebuildOperations } from "../../contracts/memory/memoryRebuild";
 import type { FeedbackOperations } from "../../contracts/feedback/feedback";
@@ -79,6 +81,7 @@ import { createDesktopNotifications } from "../notifications/desktop";
 import type { NotificationUnreadState } from "../notifications/controller";
 
 interface SurfaceHostProps {
+  restartRuntime?: (signal?: AbortSignal) => Promise<void>;
   relevanceIndexes?: RelevanceIndexOperations;
   nativeStats?: NativeStatsOperations;
   agentDebugger?: AgentDebuggerOperations;
@@ -103,6 +106,7 @@ interface SurfaceHostProps {
   remoteTools?: RemoteToolOperations | undefined;
   functionToolProfiles?: FunctionToolProfileOperations | undefined;
   routingProfiles?: RoutingProfileOperations;
+  scheduler?: SchedulerOperations;
   functionToolGrants?: FunctionToolGrantOperations | undefined;
   browserBindings?: Partial<BrowserBindingOperations> | undefined;
   domainRecordAuthorities?: DomainRecordAuthorityOperations | undefined;
@@ -135,6 +139,7 @@ export function ProductSurfaceHost(props: SurfaceHostProps) {
   const [systemHeaderActionsMount, setSystemHeaderActionsMount] = createSignal<HTMLElement>();
   const [systemMenuOpen, setSystemMenuOpen] = createSignal(false);
   const [aboutOpen, setAboutOpen] = createSignal(false);
+  const [restartOpen, setRestartOpen] = createSignal(false);
   const [notificationsOpen, setNotificationsOpen] = createSignal(false);
   const desktopNotifications = createDesktopNotifications();
   const [notificationUnread, setNotificationUnread] = createSignal<NotificationUnreadState>({ count: undefined, unavailable: true });
@@ -212,7 +217,7 @@ export function ProductSurfaceHost(props: SurfaceHostProps) {
   let onboardingRequestId = 0;
   let shellRoot: HTMLDivElement | undefined;
   let systemSummary: HTMLElement | undefined;
-  let menuDialogRequested: "about" | "operational" | "notifications" | undefined;
+  let menuDialogRequested: "about" | "operational" | "notifications" | "restart" | undefined;
   let profileDetailsOrigin: HTMLElement | undefined;
   let completeProfileDetails: ((outcome: "closed" | "cancelled") => void) | undefined;
   let disposed = false;
@@ -530,6 +535,10 @@ export function ProductSurfaceHost(props: SurfaceHostProps) {
                   menuDialogRequested = "about";
                   closeSystemMenu();
                 }}
+                onOpenRestart={() => {
+                  menuDialogRequested = "restart";
+                  closeSystemMenu();
+                }}
                 onOpenOperationalStatus={() => {
                   menuDialogRequested = "operational";
                   closeSystemMenu();
@@ -546,6 +555,7 @@ export function ProductSurfaceHost(props: SurfaceHostProps) {
                   queueMicrotask(() => {
                     if (disposed) return;
                     if (requested === "about") setAboutOpen(true);
+                    else if (requested === "restart") setRestartOpen(true);
                     else if (requested === "notifications") setNotificationsOpen(true);
                     else operationalStatus.open();
                   });
@@ -573,6 +583,9 @@ export function ProductSurfaceHost(props: SurfaceHostProps) {
       <Show when={aboutOpen()}>
         <AboutDialog onClose={() => setAboutOpen(false)} />
       </Show>
+      <Show when={restartOpen()}>
+        <RestartDialog restart={props.restartRuntime} onClose={() => setRestartOpen(false)} />
+      </Show>
 
       <div class="product-stage">
         <section
@@ -581,6 +594,7 @@ export function ProductSurfaceHost(props: SurfaceHostProps) {
           aria-label="Agentic workspace"
         >
           <ShellCompositionWorkspace
+            scheduler={props.scheduler}
             desktopNotifications={desktopNotifications}
             agenticHost={props.workspaceCommands ?? props.agenticHost}
             authorityState={props.workspaceAuthorityState}

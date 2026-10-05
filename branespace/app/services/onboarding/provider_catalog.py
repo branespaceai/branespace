@@ -21,6 +21,7 @@ LOCAL_COMPUTER_PROVIDER_ID = f"{LOCAL_COMPUTER_PLUGIN_ID}.current_user"
 SPATIAL_SEMANTICS_STEWARD_PLUGIN_ID = "ai.branespace.core.spatial_semantics"
 DOMAIN_RECORDS_STEWARD_PLUGIN_ID = "ai.branespace.core.domain_records"
 RELEVANCE_STEWARD_PLUGIN_ID = "ai.branespace.core.relevance"
+LOCAL_SCHEDULER_PLUGIN_ID = "ai.branespace.scheduler.local"
 LOCAL_RELEVANCE_PLUGIN_ID = "ai.branespace.relevance.local_vector"
 SOURCE_READINESS = "source"
 RUNTIME_READINESS = "runtime"
@@ -105,6 +106,11 @@ ONBOARDING_COMMON_FOUNDATIONS = (
     OnboardingFoundationDefinition(
         plugin_id=LOCAL_MEMORY_PLUGIN_ID,
         label="Local Memory",
+        readiness_requirement=RUNTIME_READINESS,
+    ),
+    OnboardingFoundationDefinition(
+        plugin_id=LOCAL_SCHEDULER_PLUGIN_ID,
+        label="Local Scheduler",
         readiness_requirement=RUNTIME_READINESS,
     ),
     OnboardingFoundationDefinition(

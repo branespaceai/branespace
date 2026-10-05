@@ -397,6 +397,27 @@ secrets, prompts, private provider content, or raw errors into a notice.
 Ongoing work reads existing owners independently of notification delivery;
 provider-private progress remains indeterminate where no public count exists.
 
+## Scheduled tasks
+
+Open **Scheduled** from the workspace view menu to create a task, choose a saved
+Profile, and set a once, hourly, daily, weekly or monthly time. The local
+scheduler is a first-party plugin included during onboarding; other providers
+can implement the same `schedule.next.v1` contract. Existing instances can
+install and activate **Local Scheduler** through plugin management.
+
+**System → Modules → Local Scheduler** configures the conversation default.
+New tasks use a new conversation for each run; choose **Continue this task’s
+conversation** to retain one conversation per task. Advanced task settings can
+override the default. Tasks support editing, pause/resume, deletion, recent run
+history and opening each run’s conversation. Deleting a task keeps its conversations.
+
+Core must be running. Missed times are skipped after shutdown or sleep;
+overlapping occurrences and occurrences beyond the four-run concurrency limit
+are skipped. Failed, cancelled or uncertain runs pause the task for review.
+Profiles and per-action permissions are checked when each occurrence runs;
+creating a schedule does not approve its future tool operations. Profiles are
+captured by revision; edit the task to explicitly select an updated Profile.
+
 ## Security and privacy
 
 Local-first is the default, not an absolute security claim.

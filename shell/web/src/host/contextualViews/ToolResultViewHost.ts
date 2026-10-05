@@ -4,11 +4,13 @@ import type { PluginToolResultOffer, PluginViewOperations } from "../../contract
 import { samePluginViewCoordinate } from "../../bridge/plugins/pluginViewClient";
 import { SandboxedPluginViewController } from "../pluginViews/sandboxedPluginView";
 import { action, createContextualViewSurface } from "./contextualViewSurface";
+import { AutomaticViewPreference } from "./automaticViewPreference";
 
 /** The workspace supplies its existing controls and shared hidden-items policy. */
 export interface ToolResultFeedback {
   controls(subject: () => FeedbackSubject | undefined, signal: AbortSignal): HTMLElement;
   suppresses(subject: FeedbackSubject | undefined): boolean;
+  allowsAutomaticOpen(subject: FeedbackSubject | undefined): boolean;
   subjectsChanged(subjects: readonly FeedbackSubject[]): void;
 }
 interface Instance {
@@ -19,12 +21,21 @@ interface Instance {
   controller?: SandboxedPluginViewController;
   generation: number;
   mounting: boolean;
+  automatic: boolean;
+  manualGrant: boolean;
+  paused: boolean;
+  preferenceUnsaved: boolean;
 }
 
 /** Completed query evidence is independent of fuzzy relevance/index readiness. */
 export class ToolResultViewHost implements Disposable {
   readonly #instances = new Map<string, Instance>();
-  readonly #grants = new Set<string>();
+  readonly #preferences = new AutomaticViewPreference();
+  readonly #storageChanged = (event: StorageEvent) => {
+    if (!this.#preferences.affected(event)) return;
+    for (const instance of this.#instances.values()) this.syncPreference(instance);
+    this.openAutomaticViews();
+  };
   #conversation: string | undefined;
   #epoch = 0;
   #refresh: Promise<void> | undefined;
@@ -37,7 +48,7 @@ export class ToolResultViewHost implements Disposable {
     readonly onChanged: () => void;
     readonly capacity?: () => number;
     readonly feedback?: ToolResultFeedback;
-  }) {}
+  }) { window.addEventListener("storage", this.#storageChanged); }
 
   get size(): number { return [...this.#instances.values()].filter(item => item.controller || item.mounting).length; }
   get visibleSize(): number { return [...this.#instances.values()].filter(item => !item.surface.element.hidden).length; }
@@ -68,6 +79,7 @@ export class ToolResultViewHost implements Disposable {
           const existing = this.#instances.get(offer.resultId);
           if (existing) {
             existing.offer = offer;
+            this.syncPreference(existing);
             existing.controls?.dispatchEvent(new Event("feedbackrefresh"));
           } else this.offer(offer);
         }
@@ -110,50 +122,87 @@ export class ToolResultViewHost implements Disposable {
       if (hidden && !instance.surface.element.hidden) this.collapse(instance);
       instance.surface.element.hidden = hidden;
     }
+    this.openAutomaticViews();
     this.options.onChanged();
   }
 
-  private grant(offer: PluginToolResultOffer): string {
-    return JSON.stringify([offer.conversationId, offer.sourceBindingDigest, offer.view]);
+  private openAutomaticViews(): void {
+    for (const instance of this.#instances.values()) {
+      if (instance.automatic && !instance.paused &&
+        (this.options.feedback?.allowsAutomaticOpen(this.subject(instance)) ?? true)) void this.mount(instance);
+    }
+  }
+
+  private permitted(instance: Instance): boolean {
+    return instance.manualGrant || (instance.automatic && this.#preferences.enabled(instance.offer));
+  }
+
+  private syncPreference(instance: Instance): void {
+    const automatic = this.#preferences.enabled(instance.offer);
+    if (automatic === instance.automatic) return;
+    instance.automatic = automatic;
+    instance.manualGrant = false;
+    if (!automatic) this.collapse(instance);
+    else if (instance.controller || instance.mounting) instance.surface.setRevocable(false);
+    else this.preview(instance);
+    instance.paused = false;
+  }
+
+  private changeAutomatic(instance: Instance, enabled: boolean): void {
+    if (!this.alive(instance)) return;
+    instance.preferenceUnsaved = !this.#preferences.setEnabled(instance.offer, enabled);
+    this.syncPreference(instance);
+    // Re-enabling is an explicit action, including when feedback is unavailable.
+    if (enabled) void this.mount(instance);
+    if (instance.controller) this.status(instance, instance.mounting ? "Opening query snapshot…" : "");
+    instance.surface.focus();
   }
 
   private offer(offer: PluginToolResultOffer): void {
     const surface = createContextualViewSurface({ owner: this.options.owner,
-      title: offer.view.title, focusOnOpen: false, onLayoutChanged: this.options.onChanged, kind: "tool-result",
+      title: offer.view.title, capturedAt: offer.capturedAt,
+      focusOnOpen: false, onLayoutChanged: this.options.onChanged, kind: "tool-result",
       onClose: () => { this.collapse(instance); instance.surface.body.querySelector("button")?.focus(); },
       onRevoke: () => {
-        this.#grants.delete(this.grant(instance.offer));
-        for (const item of this.#instances.values()) {
-          if (this.grant(item.offer) === this.grant(instance.offer)) this.collapse(item);
-        }
+        instance.manualGrant = false;
+        this.collapse(instance);
+        instance.surface.focus();
       },
+      automaticView: { enabled: () => this.#preferences.enabled(offer), change: enabled => this.changeAutomatic(instance, enabled) },
     });
-    surface.attribution.textContent = `${offer.view.pluginName} · Query result · ${new Date(offer.capturedAt).toLocaleString()}`;
-    const instance: Instance = { offer, surface, abort: new AbortController(), mounting: false, generation: 0 };
+    const instance: Instance = { offer, surface, abort: new AbortController(), mounting: false, generation: 0,
+      automatic: this.#preferences.enabled(offer), manualGrant: false, paused: false, preferenceUnsaved: false };
     this.#instances.set(offer.resultId, instance);
     instance.controls = this.options.feedback?.controls(() => this.subject(instance), instance.abort.signal);
     if (instance.controls) surface.footer.prepend(instance.controls);
     this.preview(instance);
-    if (this.#grants.has(this.grant(offer)) && !this.options.feedback?.suppresses(this.subject(instance))) void this.mount(instance);
     this.options.onChanged();
   }
 
   private preview(instance: Instance): void {
-    const granted = this.#grants.has(this.grant(instance.offer));
+    const granted = this.permitted(instance);
     instance.surface.setCompact(true);
-    instance.surface.setRevocable(granted);
+    instance.surface.setRevocable(instance.manualGrant && !instance.automatic);
     const explanation = document.createElement("p");
     explanation.textContent = granted
       ? "Explore the captured result in the plugin’s interactive interface."
-      : `${instance.offer.view.description} Open the installed interface to explore this query snapshot. It receives this result only and cannot change records. Access lasts for this conversation and interface release.`;
+      : `${instance.offer.view.description} Open the installed interface to explore this query snapshot. It receives this result only and cannot change records. Access lasts for this particle and interface release.`;
     instance.surface.body.replaceChildren(explanation, action(granted ? "Open interactive view" : "Allow and open interactive view", () => {
-      this.#grants.add(this.grant(instance.offer));
+      instance.manualGrant = true;
+      instance.paused = false;
       void this.mount(instance);
     }));
-    instance.surface.status.textContent = "Interactive query result available";
+    this.status(instance, "Interactive query result available");
+  }
+
+  private status(instance: Instance, message: string): void {
+    instance.surface.status.textContent = [message, instance.preferenceUnsaved
+      ? "Browser could not save the automatic-view choice; it applies to this page only." : ""].filter(Boolean).join(" · ");
+    instance.surface.status.hidden = !instance.surface.status.textContent;
   }
 
   private collapse(instance: Instance): void {
+    instance.paused = true;
     instance.generation++;
     const controller = instance.controller;
     instance.controller = undefined; instance.mounting = false;
@@ -163,9 +212,9 @@ export class ToolResultViewHost implements Disposable {
   }
 
   private async mount(instance: Instance): Promise<void> {
-    if (!this.alive(instance) || instance.controller || instance.mounting || instance.surface.element.hidden) return;
+    if (!this.alive(instance) || !this.permitted(instance) || instance.controller || instance.mounting || instance.surface.element.hidden) return;
     if (this.size >= (this.options.capacity?.() ?? 3)) {
-      instance.surface.status.textContent = "Close an open interface, then open this result.";
+      this.status(instance, "Close an open interface, then open this result.");
       return;
     }
     instance.mounting = true;
@@ -174,23 +223,23 @@ export class ToolResultViewHost implements Disposable {
     const operations = this.options.pluginViews();
     if (!operations?.readPluginViewToolResult) return this.fail(instance);
     instance.surface.setCompact(false);
-    instance.surface.setRevocable(true);
-    instance.surface.status.textContent = "Opening query snapshot…";
+    instance.surface.setRevocable(instance.manualGrant && !instance.automatic);
+    this.status(instance, "Opening query snapshot…");
     try {
       const controller = new SandboxedPluginViewController({ view: instance.offer.view, pluginViews: operations,
         presentations: { presentCreate: async () => "unavailable", presentUpdate: async () => "unavailable", presentDelete: async () => "unavailable" },
         toolResult: { resultId: instance.offer.resultId, conversationId: instance.offer.conversationId,
           read: async signal => {
-            if (!current() || !this.#grants.has(this.grant(instance.offer))) throw new Error();
+            if (!current() || !this.permitted(instance)) throw new Error();
             const value = await operations.readPluginViewToolResult!({ offer: instance.offer, signal });
-            if (!current() || operations !== this.options.pluginViews() || !this.#grants.has(this.grant(instance.offer))) throw new Error();
+            if (!current() || operations !== this.options.pluginViews() || !this.permitted(instance)) throw new Error();
             return value;
           } },
         onTerminated: () => { if (current()) this.fail(instance); },
       });
       instance.controller = controller;
       await controller.mount(instance.surface.body);
-      if (current()) instance.surface.status.textContent = "Query snapshot · interactive filters do not change source records";
+      if (current()) this.status(instance, "");
     } catch { if (current()) this.fail(instance); }
     finally { if (current()) instance.mounting = false; this.options.onChanged(); }
   }
@@ -202,14 +251,14 @@ export class ToolResultViewHost implements Disposable {
 
   private fail(instance: Instance): void {
     if (!this.alive(instance)) return;
-    this.#grants.delete(this.grant(instance.offer));
+    instance.manualGrant = false;
     this.collapse(instance);
     const explanation = document.createElement("p");
     explanation.textContent = "The query result or its installed interface could not be verified. Check the plugin and its selected data source, then retry.";
     instance.surface.body.replaceChildren(explanation, action("Retry", () => {
       this.remove(instance.offer.resultId); void this.refresh();
     }));
-    instance.surface.status.textContent = "Query view unavailable";
+    this.status(instance, "Query view unavailable");
     this.options.onChanged();
   }
 
@@ -217,15 +266,19 @@ export class ToolResultViewHost implements Disposable {
     const instance = this.#instances.get(identity);
     if (!instance) return;
     this.#instances.delete(identity); instance.abort.abort(); instance.controller?.dispose();
-    instance.surface.element.remove(); this.options.onChanged();
+    instance.surface.dispose(); this.options.onChanged();
   }
 
   invalidate(): void {
-    this.#epoch++; this.#grants.clear(); this.#conversation = undefined;
+    this.#epoch++; this.#conversation = undefined;
     window.clearTimeout(this.#timer); this.#timer = undefined;
     for (const key of [...this.#instances.keys()]) this.remove(key);
     this.publishSubjects();
   }
 
-  dispose(): void { this.#disposed = true; this.invalidate(); }
+  dispose(): void {
+    this.#disposed = true;
+    window.removeEventListener("storage", this.#storageChanged);
+    this.invalidate();
+  }
 }

@@ -166,7 +166,7 @@ export class ContextualPluginViewHost implements Disposable {
     const existing = this.#instances.get(key);
     if (existing) {
       if (automatic) this.#automaticTarget = key;
-      if (!automatic) existing.surface.element.querySelector("button")?.focus();
+      if (!automatic) existing.surface.focus();
       return true;
     }
     if (this.#instances.size + this.#toolResults.size >= MAX_ACTIVE_VIEWS) {
@@ -362,7 +362,7 @@ export class ContextualPluginViewHost implements Disposable {
         current.pluginVersion === instance.authority.pluginVersion && current.manifestDigest === instance.authority.manifestDigest &&
         current.modes.some((mode) => mode.modeId === current.selectedModeId && mode.selected && mode.ready) &&
         current.authorityScopeDigest === instance.authority.authorityScopeDigest &&
-        current.selectedModeId === instance.authority.selectedModeId && current.settingsRevision === instance.authority.settingsRevision;
+        current.selectedModeId === instance.authority.selectedModeId;
     } catch { return false; }
   }
 
@@ -396,7 +396,7 @@ export class ContextualPluginViewHost implements Disposable {
     this.#instances.delete(key);
     instance.abort.abort();
     instance.controller?.dispose();
-    instance.surface.element.remove();
+    instance.surface.dispose();
     this.showOutstandingActions();
     if (instance.target.trigger?.isConnected) instance.target.trigger.focus();
     else this.#dock.querySelector<HTMLElement>("button")?.focus();

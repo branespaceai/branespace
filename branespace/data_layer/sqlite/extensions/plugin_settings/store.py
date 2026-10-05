@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import sqlite3
-from collections.abc import Mapping
+from collections.abc import Iterator, Mapping
 from pathlib import Path
 from typing import Any
 
@@ -11,8 +11,11 @@ from branespace.data_layer.sqlite.serialization.json_codec import (
     decode_json,
     encode_canonical_json,
 )
+from branespace.data_layer.sqlite.substrate.events.store import event_from_row
 from branespace.kernel.domain.extensions.plugin_settings import (
     PLUGIN_SETTINGS_DOCUMENT_KEY,
+    PLUGIN_SETTINGS_EVENT_SOURCE,
+    PLUGIN_SETTINGS_REPLACED_EVENT_TYPE,
     PLUGIN_SETTINGS_SCOPE_TYPE,
     PluginSettingsSnapshot,
     PluginSettingsValidationError,
@@ -71,6 +74,50 @@ class SQLitePluginSettingsStore:
             ),
         ).fetchall()
         return tuple(_snapshot_from_row(row) for row in rows)
+
+    def history(self, *, plugin_id: str) -> Iterator[PluginSettingsSnapshot]:
+        """Stream canonical revisions for owner-checked legacy binding equivalence.
+
+        This supplies historical evidence, never source selection or a grant.
+        Validate the event chain; a mutable projection alone is not evidence.
+        """
+        plugin_id = _validate_plugin_id(plugin_id)
+        rows = self._connection.execute(
+            """
+            SELECT sequence, id, event_type, actor_id, source, payload_json, created_at
+            FROM events WHERE event_type = ?
+              AND json_extract(payload_json, '$.plugin_id') = ? ORDER BY sequence
+            """,
+            (PLUGIN_SETTINGS_REPLACED_EVENT_TYPE, plugin_id),
+        )
+        previous_revision = None
+        for row in rows:
+            event = event_from_row(row)
+            payload = event.payload
+            if (
+                event.source != PLUGIN_SETTINGS_EVENT_SOURCE
+                or set(payload)
+                != {
+                    "plugin_id",
+                    "plugin_version",
+                    "manifest_digest",
+                    "previous_revision",
+                    "settings",
+                }
+                or payload["plugin_id"] != plugin_id
+                or payload["previous_revision"] != previous_revision
+            ):
+                raise PluginSettingsStorageError("plugin settings history is invalid.")
+            yield PluginSettingsSnapshot(
+                plugin_id=plugin_id,
+                plugin_version=payload["plugin_version"],
+                manifest_digest=payload["manifest_digest"],
+                revision=event.id,
+                settings=payload["settings"],
+                created_at=event.created_at,
+                updated_at=event.created_at,
+            )
+            previous_revision = event.id
 
     def upsert(
         self,

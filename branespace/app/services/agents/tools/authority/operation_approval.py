@@ -534,16 +534,18 @@ class FunctionToolOperationApprovals:
         self._readback(approval)
         if self._resolve_presenter() != self._presenter:
             return self._terminate("invalidated", "presenter_unavailable")
-        now = self._journal._now()
-        if now >= approval.payload["deadline"]:
-            return self._terminate("expired", "approval_expired")
-        if self._journal._monotonic_time() >= pending.deadline_monotonic:
-            return self._terminate("invalidated", "approval_expired")
+        if expiry := self._pending_expiry(pending):
+            return self._terminate(expiry, "approval_expired")
         try:
             with runtime_currentness_transaction(self._admission._transactions) as scope:
                 self._require_pending(pending, scope=scope)
         except FunctionToolAdmissionError:
-            return self._terminate("invalidated", "binding_drifted")
+            # Revalidation can cross the original deadline. Keep that distinct
+            # from a changed binding; neither outcome permits dispatch.
+            expiry = self._pending_expiry(pending)
+            return self._terminate(
+                expiry or "invalidated", "approval_expired" if expiry else "binding_drifted"
+            )
         return pending.review
 
     def decide(self, proof: ToolOperationPresenterProof):
@@ -576,7 +578,10 @@ class FunctionToolOperationApprovals:
                 # A malformed proof is not denial. Keep the exact challenge pending.
                 raise
             except FunctionToolAdmissionError:
-                return self._terminate("invalidated", "binding_drifted")
+                expiry = self._pending_expiry(self._pending)
+                return self._terminate(
+                    expiry or "invalidated", "approval_expired" if expiry else "binding_drifted"
+                )
             return self._acknowledge_decision(decided)
         finally:
             self._busy = False
@@ -729,6 +734,13 @@ class FunctionToolOperationApprovals:
         )
         transcript = self._custody.reject_before_move(proposal, observation=observation)
         return ToolInvocationResult(observation, None, transcript)
+
+    def _pending_expiry(self, pending):
+        if self._journal._now() >= pending.review.approval.payload["deadline"]:
+            return "expired"
+        if self._journal._monotonic_time() >= pending.deadline_monotonic:
+            return "invalidated"
+        return None
 
     def _require_pending(self, pending, *, scope):
         binding, _, _, _ = self._require_history(pending)

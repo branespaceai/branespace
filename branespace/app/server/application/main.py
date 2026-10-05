@@ -103,12 +103,16 @@ from branespace.app.services.governance.local_access.browser_bindings import (
 )
 from branespace.app.services.governance.local_access.http_command_authority import (
     LocalHttpCommandAuthorityVerifier,
-    generate_local_http_command_authority_token,
+)
+from branespace.app.services.governance.local_access.http_command_authority import (
+    generate_local_http_command_authority_token as _generate_http_command_authority_secret,
 )
 from branespace.app.services.governance.local_access.shell_authority_handoff import (
     DEFAULT_SHELL_AUTHORITY_HANDOFF_TTL_SECONDS,
     InMemoryShellAuthorityHandoffCommand,
-    generate_shell_authority_handoff_code,
+)
+from branespace.app.services.governance.local_access.shell_authority_handoff import (
+    generate_shell_authority_handoff_code as _generate_shell_handoff_secret,
 )
 from branespace.app.services.governance.local_access.shell_session_reattachment import (
     InMemoryShellSessionReattachmentRegistry,
@@ -119,15 +123,16 @@ from branespace.app.services.governance.local_access.trusted_shell_launch import
 from branespace.app.services.governance.local_access.web_shell_presenter import (
     WEB_SHELL_PRESENTER_HANDOFF_TTL_SECONDS,
     InMemoryWebShellPresenterRegistry,
-    generate_web_shell_presenter_handoff_code,
+)
+from branespace.app.services.governance.local_access.web_shell_presenter import (
+    generate_web_shell_presenter_handoff_code as _generate_web_shell_presenter_handoff_secret,
 )
 from branespace.app.services.governance.remote_channels.supervisor import ChannelHostSupervisor
 from branespace.app.services.memory.revectorizations.execution.wake_worker import (
     MemoryRevectorizationWakeWorker,
 )
 from branespace.app.services.onboarding.runtime_reconciliation import (
-    reconcile_sequential_preset_computer_selections,
-    reconcile_standard_sequential_preset_resource,
+    reconcile_ready_profiles,
 )
 from branespace.app.services.relevance.runtime.production import (
     create_production_relevance_composition,
@@ -234,6 +239,7 @@ from ..features.substrate_inspection.composition import (
     AppSettingRegistryReader,
 )
 from ..features.substrate_inspection.notifications import AppNotificationCenterEndpoint
+from .runtime_restart import AppRuntimeRestartCommand
 
 DEFAULT_SERVER_HOST = "127.0.0.1"
 DEFAULT_SERVER_PORT = 8765
@@ -262,6 +268,7 @@ def create_server_app(
     local_shell_authority_handoff_ttl_seconds: int = (DEFAULT_SHELL_AUTHORITY_HANDOFF_TTL_SECONDS),
     request_drain_signal: asyncio.Event | None = None,
     request_runtime_rollover: Callable[[], bool] | None = None,
+    request_runtime_restart: Callable[[], bool] | None = None,
     reconcile_standard_agentic_foundation_on_start: bool = False,
     relevance_federation_query_service: RelevanceFederationQueryService | None = None,
 ) -> Any:
@@ -596,16 +603,12 @@ def create_server_app(
     )
 
     def reconcile_runtime_ready_profiles() -> None:
-        reconcile_sequential_preset_computer_selections(
+        reconcile_ready_profiles(
             home=app_home,
             mounted_runtime=mounted_runtime,
+            plugin_source_roots=source_roots,
+            reconcile_standard=reconcile_standard_agentic_foundation_on_start,
         )
-        if reconcile_standard_agentic_foundation_on_start:
-            reconcile_standard_sequential_preset_resource(
-                home=app_home,
-                mounted_runtime=mounted_runtime,
-                plugin_source_roots=source_roots,
-            )
 
     oauth_endpoint = compose_oauth_endpoint(
         app_home, source_roots, mounted_runtime, core_port, web_shell_presenter_registry
@@ -621,6 +624,7 @@ def create_server_app(
         else None
     )
     lifespan_service = AppServerLifespan(
+        scheduler=session_endpoints["scheduler_endpoint"],
         mounted_runtime=mounted_runtime,
         computer_executions=computer_execution_endpoint,
         memory_wake_worker=memory_wake_worker,
@@ -682,6 +686,10 @@ def create_server_app(
         lifespan_startup_service=lifespan_service,
         request_drain_signal=request_drain_signal,
         request_runtime_rollover=request_runtime_rollover,
+        runtime_restart_command=AppRuntimeRestartCommand(
+            mounted_runtime.computer_resources.host_generation_id,
+            request_runtime_restart,
+        ),
         local_http_command_authority_verifier=local_http_command_authority_verifier,
         shell_authority_handoff_command=shell_authority_handoff_command,
         shell_session_reattachment_command=shell_session_reattachment_command,
@@ -979,18 +987,6 @@ def _run_uvicorn(
         server.run()
     if not server.started:
         raise SystemExit(1)
-
-
-def _generate_http_command_authority_secret() -> str:
-    return generate_local_http_command_authority_token()
-
-
-def _generate_shell_handoff_secret() -> str:
-    return generate_shell_authority_handoff_code()
-
-
-def _generate_web_shell_presenter_handoff_secret() -> str:
-    return generate_web_shell_presenter_handoff_code()
 
 
 def require_server_dependency(module_name: str) -> None:

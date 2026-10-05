@@ -9,6 +9,12 @@ from branespace.kernel.domain.governance.http_command_authority import (
 )
 
 
+class RuntimeRestartCommand(Protocol):
+    def admit(self, *, expected_generation_id: str, command_origin: str) -> str: ...
+
+    def request_after_response(self) -> bool: ...
+
+
 @dataclass(frozen=True)
 class ShellAuthorityHandoffProjection:
     result_state: str

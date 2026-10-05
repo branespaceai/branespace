@@ -119,6 +119,7 @@ class AppServerLifespan:
         relevance_maintenance_worker: _RelevanceMaintenanceLifecycle | None = None,
         agent_session_worker: _AgentSessionLifecycle | None = None,
         channel_host_supervisor: _ChannelHostLifecycle | None = None,
+        scheduler: _ChannelHostLifecycle | None = None,
         trusted_shell_launch_issuer: _WebShellPresenterRegistryShutdown | None = None,
         browser_binding_coordinator: _WebShellPresenterRegistryShutdown | None = None,
         web_shell_reattachment_registry: _WebShellPresenterRegistryShutdown | None = None,
@@ -157,6 +158,8 @@ class AppServerLifespan:
         self._relevance_maintenance_worker = relevance_maintenance_worker
         self._agent_session_worker = agent_session_worker
         self._channel_hosts = channel_host_supervisor
+        self._scheduler = scheduler
+        self._scheduler_stopped = scheduler is None
         self._trusted_shell_launch_issuer = trusted_shell_launch_issuer
         self._browser_binding_coordinator = browser_binding_coordinator
         self._web_shell_reattachment_registry = web_shell_reattachment_registry
@@ -214,6 +217,8 @@ class AppServerLifespan:
                 )
             if self._channel_hosts is not None:
                 await asyncio.to_thread(self._channel_hosts.start)
+            if self._scheduler is not None:
+                await asyncio.to_thread(self._scheduler.start)
             if self._memory_wake_worker is not None:
                 await self._memory_wake_worker.start()
             if self._agent_debugger_prune is not None:
@@ -252,6 +257,11 @@ class AppServerLifespan:
 
     def _fence_admission(self, *, request_custody_shutdown: bool) -> None:
         admission_fence_error: BaseException | None = None
+        if self._scheduler is not None:
+            try:
+                self._scheduler.begin_shutdown()
+            except BaseException as error:
+                admission_fence_error = error
 
         if not self._relevance_maintenance_admission_fenced:
             try:
@@ -328,6 +338,17 @@ class AppServerLifespan:
     async def _stop_to_settlement(self, *, task_context: str) -> None:
         cancellation: asyncio.CancelledError | None = None
         self._fence_admission(request_custody_shutdown=True)
+
+        if not self._scheduler_stopped:
+            try:
+                _, step_cancellation = await _run_sync_to_settlement(
+                    self._scheduler.stop,
+                    task_name=f"scheduler-{task_context}",
+                )
+                cancellation = _first_cancellation(cancellation, step_cancellation)
+            except BaseException as error:
+                _raise_stage_error(error=error, cancellation=cancellation)
+            self._scheduler_stopped = True
 
         if not self._channel_hosts_stopped:
             try:

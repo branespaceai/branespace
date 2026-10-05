@@ -327,9 +327,11 @@ describe("Spatial semantic surface interaction", () => {
     setProblem("unavailable");
     expect(status.hidden).toBe(true);
     await vi.advanceTimersByTimeAsync(5_000);
-    expect(status.hidden).toBe(true);
+    expect(status.hidden).toBe(false);
     const icon = document.querySelector<HTMLButtonElement>(".related-read-status-button")!;
     expect(icon.hidden).toBe(false);
+    expect(icon.closest(".spatial-status")).toBe(status);
+    expect(status?.querySelector(".agentic-notice")).toBeNull();
     expect(icon.getAttribute("aria-label")).toBe("Related conversations unavailable");
     icon.click();
     const details = document.querySelector<HTMLElement>(".related-read-status-details")!;
@@ -340,7 +342,7 @@ describe("Spatial semantic surface interaction", () => {
     details.querySelector<HTMLButtonElement>("button")!.click();
     expect(refreshSemanticNeighborhood).toHaveBeenCalledTimes(1);
     setFreshness("refreshing");
-    expect(status.hidden).toBe(true);
+    expect(status.hidden).toBe(false);
     expect(icon.hidden).toBe(false);
     expect(details.querySelector<HTMLButtonElement>("button")!.disabled).toBe(true);
     expect(loading.hidden).toBe(true);
@@ -396,7 +398,7 @@ describe("Spatial semantic surface interaction", () => {
     setFreshness("refreshing");
     expect(container.querySelector<HTMLElement>(".spatial-semantic-loading")?.hidden).toBe(true);
     expect(container.querySelector("[aria-busy=true]")).toBeNull();
-    expect(container.querySelector<HTMLElement>(".spatial-enhancement")?.hidden).toBe(true);
+    expect(container.querySelector<HTMLElement>(".spatial-enhancement")?.hidden).toBe(false);
     expect(container.querySelector<HTMLElement>(".spatial-enhancement")?.dataset.readerReady).toBe("false");
   });
 
@@ -404,7 +406,7 @@ describe("Spatial semantic surface interaction", () => {
     const { container, composerRoot, setProblem, setFreshness, disposeSpatial } = await mountNeighborhoodSurface(null);
     setProblem("permission_needed");
     expect(document.body.querySelector<HTMLElement>(".spatial-status")?.hidden).toBe(false);
-    expect(container.querySelector<HTMLElement>(".spatial-toolbar")?.hidden).toBe(true);
+    expect(container.querySelector<HTMLElement>(".spatial-toolbar")?.hidden).toBe(false);
     const status = document.body.querySelector<HTMLElement>(".spatial-status")!;
     const action = status.querySelector<HTMLButtonElement>(".spatial-relevance-permissions")!;
     expect(status.nextElementSibling).toBe(composerRoot);
@@ -413,7 +415,7 @@ describe("Spatial semantic surface interaction", () => {
     expect(action.closest(".agentic-notice--warning")).not.toBeNull();
     expect(action.dataset.variant).toBe("primary");
     expect(container.querySelector(".spatial-relevance-permissions")).toBeNull();
-    expect(container.querySelector<HTMLElement>(".spatial-control--primary")?.hidden).toBe(true);
+    expect(container.querySelector<HTMLElement>(".spatial-control--primary")?.hidden).toBe(false);
     expect(container.querySelector<HTMLElement>(".spatial-enhancement")?.dataset.readerReady).toBe("false");
     setProblem("permission_needed");
     expect(status.querySelector(".spatial-relevance-permissions")).toBe(action);
@@ -426,7 +428,7 @@ describe("Spatial semantic surface interaction", () => {
     expect(status.isConnected).toBe(false);
   });
 
-  test("opens spatial presentation only after a turn and current real particles, then retains its layout", async () => {
+  test("keeps the rail visible but opens the particle field only after a turn and real particles", async () => {
     const { container, setFreshness, setNeighborhood, surface } = await mountNeighborhoodSurface(null);
     let hasTurn = false;
     surface.getSemanticFocus = () => hasTurn ? { sessionId: "session-current", sourceTitle: "New session" } : undefined;
@@ -434,13 +436,13 @@ describe("Spatial semantic surface interaction", () => {
     const field = container.querySelector<HTMLElement>(".spatial-field")!;
     const mode = container.querySelector<HTMLButtonElement>(".spatial-control--primary")!;
     setFreshness("refreshing");
-    expect(root.hidden).toBe(true);
+    expect(root.hidden).toBe(false);
     expect(root.dataset.readerReady).toBe("false");
 
     // Results alone cannot activate an empty conversation.
     setNeighborhood(validNeighborhood());
     setFreshness("current");
-    expect(root.hidden).toBe(true);
+    expect(root.hidden).toBe(false);
     expect(root.dataset.readerReady).toBe("false");
 
     setNeighborhood(focusOnlyNeighborhood());
@@ -449,7 +451,7 @@ describe("Spatial semantic surface interaction", () => {
     expect(root.hidden).toBe(false);
     expect(root.dataset.readerReady).toBe("false");
     expect(field.hidden).toBe(true);
-    expect(mode.hidden).toBe(true);
+    expect(mode.hidden).toBe(false);
 
     setFreshness("refreshing");
     setNeighborhood(validNeighborhood());
@@ -469,7 +471,7 @@ describe("Spatial semantic surface interaction", () => {
     expect(root.dataset.readerReady).toBe("true");
     hasTurn = false;
     setFreshness("unavailable");
-    expect(root.hidden).toBe(true);
+    expect(root.hidden).toBe(false);
     expect(root.dataset.readerReady).toBe("false");
   });
 
@@ -515,9 +517,11 @@ describe("Spatial semantic surface interaction", () => {
     const status = document.body.querySelector<HTMLElement>(".spatial-status");
     expect(status?.hidden).toBe(true);
     await vi.advanceTimersByTimeAsync(5_000);
-    expect(status?.hidden).toBe(true);
+    expect(status?.hidden).toBe(false);
     const icon = document.querySelector<HTMLButtonElement>(".related-read-status-button")!;
     expect(icon.hidden).toBe(false);
+    expect(icon.closest(".spatial-status")).toBe(status);
+    expect(status?.querySelector(".agentic-notice")).toBeNull();
     icon.click();
     expect(status?.dataset.semanticState).toBe("unavailable");
     expect(document.querySelector(".related-read-status-details")?.textContent).toContain(
@@ -546,9 +550,11 @@ describe("Spatial semantic surface interaction", () => {
     const status = document.body.querySelector<HTMLElement>(".spatial-status");
     expect(status?.hidden).toBe(true);
     await vi.advanceTimersByTimeAsync(5_000);
-    expect(status?.hidden).toBe(true);
+    expect(status?.hidden).toBe(false);
     const icon = document.querySelector<HTMLButtonElement>(".related-read-status-button")!;
     expect(icon.hidden).toBe(false);
+    expect(icon.closest(".spatial-status")).toBe(status);
+    expect(status?.querySelector(".agentic-notice")).toBeNull();
     icon.click();
     expect(status?.dataset.semanticState).toBe("unavailable");
     expect(status?.dataset.rendererState).toBe("accelerated");

@@ -64,6 +64,19 @@ class DevelopmentSupervisorTests(unittest.TestCase):
         self.assertEqual(len(calls), 1)
         self.assertEqual(cleanup[0], [child])
 
+    def test_operator_restart_replaces_lifetime_without_listener_or_pairing_change(self):
+        first, second = Mock(), Mock()
+        first.process.poll.return_value = 76
+        second.process.poll.return_value = 0
+        calls, cleanup, output = self.run_generations([first, second])
+        initial, replacement = (call.kwargs for call in calls)
+        self.assertNotEqual(initial["supervisor_lifetime_id"], replacement["supervisor_lifetime_id"])
+        self.assertIs(initial["listener"], replacement["listener"])
+        self.assertEqual(initial["installation_id"], replacement["installation_id"])
+        self.assertFalse(replacement["issue_initial_pairing"])
+        self.assertEqual(output.count("Trusted Web Shell launch URL:"), 1)
+        self.assertEqual(cleanup[:2], [[first], [second]])
+
     def test_stop_during_readiness_cleans_up_and_does_not_report_startup_failure(self):
         child = Mock()
         calls, cleanup, output = self.run_generations([child], cancel_readiness=True)

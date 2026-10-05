@@ -52,10 +52,11 @@
   .agentic-profile-menu .br-menu-item { overflow-wrap: anywhere; }
   .product-shell .agentic-attachment-status { font-size: .7rem; overflow-wrap: anywhere; }
   .product-shell .agentic-attachment-status[data-visible="false"] { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+  .product-shell .agentic-workspace:has(.spatial-enhancement:not(.spatial-enhancement--full)) { --agentic-semantic-field-width: 52px; }
+  .product-shell .agentic-workspace:has(.spatial-enhancement:not(.spatial-enhancement--full)) .agentic-layout { width: calc(100% - var(--agentic-semantic-field-width)); margin-left: var(--agentic-semantic-field-width); }
   @media (min-width: 1040px) {
     .product-shell .agentic-workspace:has(.spatial-enhancement[data-reader-ready="true"]:not(.spatial-enhancement--full)) { --agentic-semantic-field-width: clamp(420px, 48%, calc(100% - 580px)); }
-    .product-shell .agentic-workspace:has(.spatial-enhancement[data-reader-ready="true"]:not(.spatial-enhancement--full)) .agentic-layout { width: calc(100% - var(--agentic-semantic-field-width)); margin-left: var(--agentic-semantic-field-width); }
-    .product-shell .agentic-workspace:has(.spatial-enhancement[data-reader-ready="true"]:not(.spatial-enhancement--full)) .agentic-spatial-outlet { right: calc(100% - var(--agentic-semantic-field-width)); }
+    .product-shell .agentic-workspace:has(.spatial-enhancement:not(.spatial-enhancement--full)) .agentic-spatial-outlet { right: calc(100% - var(--agentic-semantic-field-width)); }
   }
   @media (max-width: 760px) {
     .product-shell .agentic-reader { padding: .75rem; }

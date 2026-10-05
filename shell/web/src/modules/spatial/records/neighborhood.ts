@@ -236,10 +236,10 @@ export class SpatialRecordNeighborhood {
       }
       return;
     }
-    // Catalog changes are authority changes, not ranking-only feedback. Retire
-    // the previous request before awaiting the replacement declarations.
+    // Configuration revision is a refresh signal, not proof of changed source
+    // authority. The view owner reconciles exact renderers and live sources,
+    // preserving unchanged frames and drafts across ordinary settings saves.
     this.retireDomainRecordQuery();
-    this.#contextualViewHost?.invalidate();
     if (this.#domainRecordNeighborhood !== null) {
       this.#domainRecordFreshness = "refreshing";
       this.changed("status");

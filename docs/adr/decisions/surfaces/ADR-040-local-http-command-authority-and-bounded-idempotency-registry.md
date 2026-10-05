@@ -118,6 +118,13 @@ Clarified 2026-09-25: onboarding prepare/apply lifecycle mutations share the
 agent-activity admission fence. A refusal precedes lifecycle effects and grants
 no retry, runtime replacement, or provider authority.
 
+Amended by ADR-164 on 2026-10-04: admit only the fixed, explicitly confirmed
+`shell.runtime.restart` host command, authenticated before payload processing,
+fenced to the exact Core generation, and coalesced by the supervised host latch.
+No caller-selected process control or provider action is admitted. Its response
+finalizer requests existing graceful settlement; the Shell never replays the
+command after an ambiguous response. See ADR-164 for runtime-lifetime recovery.
+
 ## Context
 
 Loopback reachability, CORS, browser origin headers, cookies, and a page served

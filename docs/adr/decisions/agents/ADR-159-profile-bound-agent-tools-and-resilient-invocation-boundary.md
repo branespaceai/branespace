@@ -11,6 +11,7 @@ Current amendment metadata (owner-approved unless identified as a clarification)
 
 | Date / coordinating ADR | Scope and preserved boundary |
 | --- | --- |
+| 2026-10-04, ADR-150/153/154 | Core-local source identity excludes ordinary settings revision; owner-proved equivalent legacy bindings retain their bytes. Historical result disclosure uses capture provenance, independently of live-tool preparation. |
 | 2026-10-03, ADR-148 | Separate configurable Web request budget from result validation. Completed responses with validated final answers retaining completed native Web evidence may discard unsuccessful action evidence. Overruns/discards remain content-free diagnostics; no retry or fabricated completion. Catalogue, Run budget, role authority and packages stay exact. |
 | 2026-10-02/03, ADR-071/081/117/123/136/148/165 | Contextual-function-tools v4 presents one host-sealed callable catalogue and correlated exchange through provider-owned representation; role owners retain effects and settlement. ADR-117 raises only its schema string-declaration ceiling to 3145728. Providers may opt into a pure public SDK for bounded lexical normalization of complete argument objects; native schema codecs remain provider-owned and Core admission strict. Old packages and other limits stay exact. |
 | 2026-09-30, ADR-071/123 | Explicit local debugger capture may retain bounded process-memory copies outside execution custody. Editable guidance remains plugin settings. |
@@ -54,6 +55,11 @@ Amended 2026-09-16 on the owner's instruction: an optional plugin-selected model
 Amended 2026-09-16 on the owner's explicit instruction: attachments are optional in the additive contextual-tools v2 Profile; old contracts and exact grant authority remain unchanged.
 
 Clarified 2026-09-16 for MCP result interoperability: bounded finite decimal results may be rendered losslessly as untrusted text; canonical values, public packages and effect authority retain their existing meaning.
+
+Amended by ADR-172 on 2026-10-04 for plugin-owned calendar calculation,
+canonical scheduled occurrence admission and its explicit, finite deferred
+local presentation authority. Only ADR-172's named scheduling boundary changes;
+ordinary execution, browser authority and per-effect permissions remain exact.
 
 ## Context
 
@@ -291,6 +297,8 @@ Services own their schemas/authority; Core composes without an ambient name/payl
 invoker. Registered risk/effect/egress floors, current grants and argument approval remain
 conjunctive. Actual selected authority, not optional connections, determines access/egress.
 
+For core-local records, settings revision is not source identity. The owner may retain a legacy fingerprint only by reconstructing it from canonical settings history with identical mode, release, declarations and finite operation scope. Original bindings and approvals stay unchanged; current grants and dispatch guards remain mandatory. This admits no external-source compatibility, changed scopes or arbitrary stale fingerprints.
+
 `context.complete` acknowledges one invocation, without early settlement, independent
 effect proof or containment. Host service evidence takes precedence: uncertainty cannot
 become known or a confirmed effect become `no_effect`. Missing/malformed receipts and
@@ -298,11 +306,8 @@ post-dispatch exceptions preserve uncertainty; invalid results erase no effect o
 The bounded, thread-affine, nonserializable context is revoked before settlement. Closing
 neither cancels dispatch nor restores custody on restart; the companion fixes monotone rules.
 
-The optional same-plugin record service retains ADR-150/154 schema, revision, authority
-and effects without exposing a database, writer, secret or locator. Read-only/OAuth paths
-and historical bytes remain unchanged. Neither a Core adapter for every business tool nor
-result prose as effect proof is admitted; explicit acknowledgements and bounded preparation
-replace implicit success or authority.
+The optional same-plugin record service retains ADR-150/154 schema, revision, authority and effects without exposing a database, writer, secret or locator. Read-only/OAuth paths and historical bytes remain unchanged.
+Neither a Core adapter for every business tool nor result prose as effect proof is admitted; explicit acknowledgements and bounded preparation replace implicit success or authority.
 
 ### Additive model and worker contracts
 

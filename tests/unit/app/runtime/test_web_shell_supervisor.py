@@ -24,6 +24,7 @@ from branespace.app.runtime.web_shell.control import (
     send_control_payload,
 )
 from branespace.app.runtime.web_shell.core_child import (
+    _CORE_OPERATOR_RESTART_EXIT_CODE,
     _CORE_RUNTIME_ROLLOVER_EXIT_CODE,
     WebShellCoreChildError,
     _adopt_bound_loopback_listener,
@@ -691,6 +692,8 @@ class WebShellSupervisorTests(unittest.TestCase):
     def test_only_private_core_rollover_exit_uses_free_first_restart_attempt(self) -> None:
         cases = (
             ("Core", _CORE_RUNTIME_ROLLOVER_EXIT_CODE, True),
+            ("Core", _CORE_OPERATOR_RESTART_EXIT_CODE, True),
+            ("Shell", _CORE_OPERATOR_RESTART_EXIT_CODE, False),
             ("Core", 1, False),
             ("Shell", _CORE_RUNTIME_ROLLOVER_EXIT_CODE, False),
         )
@@ -700,6 +703,7 @@ class WebShellSupervisorTests(unittest.TestCase):
                 session._shutdown_requested = threading.Event()
                 session._lock = threading.Lock()
                 session._closed = False
+                session._supervisor_lifetime_id = "old-lifetime"
                 child = Mock(role=role)
                 child.process.poll.return_value = status
                 session._children = [child]
@@ -721,6 +725,10 @@ class WebShellSupervisorTests(unittest.TestCase):
                 ):
                     self.assertEqual(session.wait(), 0)
 
+                self.assertEqual(
+                    session._supervisor_lifetime_id != "old-lifetime",
+                    role == "Core" and status == _CORE_OPERATOR_RESTART_EXIT_CODE,
+                )
                 self.assertEqual(
                     observed,
                     ([{"exempt_first_attempt_from_budget": True}] if expected_exemption else [{}]),

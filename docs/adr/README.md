@@ -145,6 +145,13 @@ otherwise it merely builds on the prior decision.
 
 ## Current Decision Spine
 
+[ADR-172](decisions/agents/ADR-172-plugin-owned-schedules-and-core-owned-occurrences.md)
+owns replaceable calendar calculation, canonical scheduled occurrence admission,
+skipped missed runs, and finite deferred local presentation custody. It adds the
+first-party local scheduler to onboarding; existing Profile, model and effect
+authority remain separate. Conversation reuse is configurable and defaults to
+a fresh conversation per run.
+
 ADR-148's owner-approved 2026-10-03 Web-budget amendment, coordinated with
 ADR-081/159, separates a finite configurable provider request budget from result
 validation. Completed, validated answers survive observed action overruns with
@@ -250,6 +257,19 @@ provider-owned versioned ranking space. The Shell's local cutoff remains
 independent of federation and feedback. ADR-153/159's coordinated tool-result
 view amendment admits opt-in bounded presentation snapshots of successful typed
 tools, without retaining raw transcripts or changing existing CRUD contracts.
+
+ADR-153's owner-directed 2026-10-04 automatic-view amendment replaces repeated
+v4 pre-mount consent with automatic presentation of eligible captured results.
+The particle's Revoke automatic view action closes its frame and persists a
+browser-local per-result opt-out; manual opening and re-enabling remain explicit.
+Exact renderer/source/provenance checks, bounded frames, feedback eligibility,
+and v1/v2/v3 consent and effect boundaries remain unchanged.
+
+ADR-150/153/154/159's coordinated owner-approved 2026-10-04 correction separates
+core-local source identity from settings revision and historical tool-result
+disclosure from live-tool preparation. Existing local bindings require exact
+owner-proved equivalence; actual source, release, scope and live permission
+checks remain. External authority contracts and retained capture bytes are unchanged.
 
 ADR-159's owner-approved 2026-09-28 amendment extends explicit remembered consent
 to SDK execution-context typed tools, scoped to the exact conversation, Profile
@@ -1005,6 +1025,16 @@ prevents reload, sibling-tab, and same-supervisor re-pair bypass while allowing
 a genuine full Branespace restart to retire the exact hold without claiming
 that the earlier command succeeded.
 
+ADR-164's owner-directed 2026-10-04 amendment admits the fixed, authenticated,
+generation-fenced `shell.runtime.restart` command after explicit operator
+confirmation. Existing graceful settlement precedes a new supervisor-owned
+runtime lifetime on retained listeners; automatic plugin rollovers and crash
+recovery keep the lifetime. Restart may obtain narrowly held browser authority
+during reconciliation, without exposing ordinary commands or clearing a hold.
+Only authenticated replacement proof permits automatic page reload. An
+ambiguous response is never replayed, interrupted queues pause, and the existing
+full-restart unverified recovery notice remains authoritative.
+
 ADR-154 adds the inert `domain_record_authority` family and one provider-neutral
 external-authoritative implementation of ADR-150's closed state machine. Its
 original local mode retains Core custody. One settings-selected mode
@@ -1296,8 +1326,9 @@ Its 2026-08-31 and 2026-09-01 in-place amendments permit only bounded
 post-ranking presentation enrichment for already-ranked current message nodes
 after the same exact role-specific turn re-read: at most six content-free
 artifact descriptors per message, plus safe-raster thumbnails under their
-separate byte and decode budgets. Cross-session `user` attachments remain
-excluded; exact `assistant` outputs are eligible; and a source card may
+separate byte and decode budgets. Its 2026-10-04 in-place amendment admits
+cross-session `user` attachments only with Core-proved first appearance;
+unknown or inherited versions remain excluded. Exact `assistant` outputs are eligible; a source card may
 aggregate and deduplicate at most six descriptors. Descriptors and media never
 enter provider input, public semantic-node identity, selection, or ranking, and
 stale or watermark-mismatched presentation work is suppressed and revoked.

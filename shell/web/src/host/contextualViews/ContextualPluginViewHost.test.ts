@@ -202,6 +202,22 @@ describe("contextual plugin view ownership", () => {
     expect(document.querySelector("iframe")).toBeNull();
   });
 
+  test("ordinary settings saves preserve the frame, its draft and exact source consent", async () => {
+    await instance.open(); click("Allow in this conversation"); await settle();
+    const frame = document.querySelector("iframe");
+    const gateway = captured.controllers[0]!.options.contextual!;
+    instance.setAuthority({ ...authority, settingsRevision: "ordinary-settings-save" });
+    await instance.host.refreshCatalog();
+    expect(document.querySelector("iframe")).toBe(frame);
+    expect(captured.controllers[0]!.dispose).not.toHaveBeenCalled();
+    const context = await gateway.read(new AbortController().signal);
+    expect(context.record.recordId).toBe("record-1");
+    vi.mocked(reviewDomainRecordChange).mockResolvedValue({ outcome: "cancelled" });
+    expect(await gateway.proposeUpdate({ expectedRevision: 1, document: { title: "Draft" } }, new AbortController().signal)).toBe("cancelled");
+    expect(reviewDomainRecordChange).toHaveBeenCalledTimes(1);
+    expect(document.body.textContent).not.toContain("Allow in this conversation");
+  });
+
   test("a connection replacement before opening cannot bind a cloned subject from another dataset", async () => {
     instance.setAuthority({ ...authority, authorityScopeDigest: digest("f") });
     await instance.open();

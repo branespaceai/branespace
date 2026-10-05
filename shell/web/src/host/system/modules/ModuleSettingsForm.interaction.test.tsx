@@ -2,6 +2,7 @@ import { render } from "solid-js/web";
 import { afterEach, describe, expect, test, vi } from "vitest";
 import type { JsonValue, PluginSettingsOperations, PluginSettingsSnapshot } from "../../../contracts/plugins/pluginSettings";
 import { ModuleSettingsForm } from "./ModuleSettingsForm";
+import { ModuleSettingsDialog } from "./ModuleSettingsDialog";
 
 const disposers: (() => void)[] = [];
 const pluginId = "example.engine";
@@ -10,6 +11,66 @@ describe("module settings draft integrity", () => {
   afterEach(() => {
     disposers.splice(0).reverse().forEach((dispose) => dispose());
     document.body.replaceChildren();
+    vi.unstubAllGlobals();
+    vi.restoreAllMocks();
+  });
+
+  test.each(["pointer", "keyboard"])("enum settings stay editable in the dialog using %s without saving", async input => {
+    vi.stubGlobal("ResizeObserver", class { observe() {} unobserve() {} disconnect() {} });
+    vi.spyOn(window, "scrollTo").mockImplementation(() => {});
+    const operations: PluginSettingsOperations = {
+      listPluginSettings: vi.fn().mockResolvedValue({ snapshots: [{ pluginId, revision: "revision-1",
+        settings: { conversation_mode: "new", retained: "Keep" } }] }),
+      replacePluginSettings: vi.fn().mockImplementation(async request => ({
+        pluginId, revision: "revision-2", settings: request.settings,
+      })),
+    };
+    const close = vi.fn();
+    const host = document.createElement("div"); document.body.append(host);
+    disposers.push(render(() => <ModuleSettingsDialog title="Scheduler" pluginId={pluginId}
+      schema={{ type: "object", properties: { conversation_mode: { type: "string",
+        title: "Conversations for scheduled runs", enum: ["new", "reuse"], default: "new" } } }}
+      settings={operations} connections={[]} signal={new AbortController().signal}
+      onClose={close} onOpenConnections={() => {}} />, host));
+    await waitFor(() => document.querySelector<HTMLButtonElement>('button[type="submit"]')?.disabled === false);
+    await vi.waitFor(() => expect(document.activeElement?.getAttribute("aria-label")).toBe("Close module settings"));
+    const trigger = document.querySelector<HTMLButtonElement>('button[aria-label="Conversations for scheduled runs"]')!;
+    for (const value of ["reuse", "new", "new", "reuse"]) {
+      if (input === "pointer") {
+        trigger.dispatchEvent(new PointerEvent("pointerdown", { pointerType: "mouse", button: 0, bubbles: true, cancelable: true }));
+      } else {
+        trigger.focus();
+        trigger.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true, cancelable: true }));
+      }
+      await vi.waitFor(() => expect(trigger.getAttribute("aria-expanded"), `Opening for ${value}`).toBe("true"));
+      const option = document.querySelector<HTMLElement>(`[role="option"][data-value="${value}"]`)!;
+      expect(option).not.toBeNull();
+      expect(option.closest('[role="dialog"]')).toBe(trigger.closest('[role="dialog"]'));
+      expect(option.closest('[aria-hidden="true"]')).toBeNull();
+      option.focus();
+      if (input === "pointer") {
+        option.dispatchEvent(new PointerEvent("pointerup", { pointerType: "mouse", button: 0, bubbles: true }));
+      } else {
+        option.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
+      }
+      await vi.waitFor(() => {
+        expect(trigger.textContent).toBe(value);
+        expect(trigger.getAttribute("aria-expanded")).toBe("false");
+        expect(document.querySelector('[role="listbox"]')).toBeNull();
+      });
+      await vi.waitFor(() => expect(document.activeElement).toBe(trigger));
+      expect(operations.replacePluginSettings).not.toHaveBeenCalled();
+    }
+    trigger.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true, cancelable: true }));
+    await vi.waitFor(() => expect(document.querySelector('[role="listbox"]')).not.toBeNull());
+    document.querySelector('[role="listbox"]')!.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+    await vi.waitFor(() => expect(document.querySelector('[role="listbox"]')).toBeNull());
+    expect(trigger.textContent).toBe("reuse");
+    expect(close).not.toHaveBeenCalled();
+    document.querySelector<HTMLButtonElement>('button[type="submit"]')!.click();
+    await vi.waitFor(() => expect(operations.replacePluginSettings).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+      expectedRevision: "revision-1", settings: { conversation_mode: "reuse", retained: "Keep" },
+    })));
   });
 
   test("the first successful read restores saved values after an initial read failure", async () => {

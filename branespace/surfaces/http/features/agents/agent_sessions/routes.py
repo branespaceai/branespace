@@ -794,7 +794,9 @@ def _session_projection_fingerprint(
         projection.summary.archived,
         projection.summary.updated_at,
         # Optional usage can advance between lifecycle events during a Run.
-        tuple((turn.turn_id, turn.revision, turn.state, turn.token_usage) for turn in projection.turns),
+        tuple(
+            (turn.turn_id, turn.revision, turn.state, turn.token_usage) for turn in projection.turns
+        ),
         projection.has_more,
         projection.next_cursor,
     )
@@ -852,6 +854,8 @@ def require_authority(services: HttpServices, values: list[str] | None) -> str:
 def require_exact_idempotency_key(
     services: HttpServices,
     values: list[str] | None,
+    *,
+    pending_input_receipt: bool = False,
 ) -> str:
     if type(values) is not list or len(values) != 1:
         raise_error(422, "Exactly one Idempotency-Key header is required.")
@@ -871,7 +875,11 @@ def require_exact_idempotency_key(
         raise_error(503, "Local HTTP command authority verifier is unavailable.")
     if collision:
         raise_error(422, "Idempotency-Key must be unrelated to command authority.")
-    if key.startswith("pending-input-"):
+    # Only exact submission-receipt GETs may inspect Core's queue namespace.
+    # Mutation routes must never replay or collide with a queued handoff.
+    if key.startswith("scheduled-") or (
+        key.startswith("pending-input-") and not pending_input_receipt
+    ):
         raise_error(422, "This idempotency namespace belongs to queued input handoffs.")
     return key
 

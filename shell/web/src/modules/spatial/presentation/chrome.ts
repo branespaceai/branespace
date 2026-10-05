@@ -1,3 +1,4 @@
+import { createIconElement } from "@brane-uikit";
 import { type AgenticSpatialSurfaceV3 } from "../../../contracts/relevance/spatial";
 import { ConversationRecoveryNotice } from "../../../host/indexing/conversationRecovery";
 import { setUiTooltip } from "../../../host/ui/tooltipOverlay";
@@ -15,18 +16,23 @@ let readerSemanticLayerSequence = 0;
 /** Owns the fixed view chrome and its live status announcements. */
 export class SpatialChrome {
   #hasPresentedSemanticParticles = false;
+  #particlesCollapsed = false;
+  #fullSpatial = false;
   #disposed = false;
   #conversationId: string | undefined;
   readonly root = element("section", "spatial-enhancement");
   readonly atmosphere = element("div", "spatial-atmosphere");
   readonly toolbar = element("div", "spatial-toolbar");
   readonly heading = element("h3", "spatial-heading", SPATIAL_PERSPECTIVE_LABEL);
+  readonly readerToggle = button("Show particles", "spatial-control spatial-reader-toggle");
   readonly mode = button("Enter spatial", "spatial-control spatial-control--primary");
+  readonly #modeLabel = element("span", "spatial-control__label", "Enter spatial");
   readonly rendererLoading = loadingIndicator(
     "Checking 3D spatial mode availability…",
     "spatial-renderer-loading"
   );
   readonly semanticLoading = particleSkeletons();
+  readonly relevanceLoading = loadingIndicator("Calculating relevance…", "spatial-relevance-loading");
   readonly layout = button("Layout: sphere", "spatial-control");
   readonly table = button("Table view", "spatial-control");
   readonly rotateLeft = button("Rotate left", "spatial-control spatial-control--icon");
@@ -84,10 +90,17 @@ export class SpatialChrome {
     this.status = recoveryNotice?.element ?? this.#localNotice!.element;
     this.readerSourceRefresh.addEventListener("click", () => retry("records"), { signal });
     this.alternativeSourceRefresh.addEventListener("click", () => retry("records"), { signal });
+    this.readerToggle.addEventListener("click", () => {
+      if (this.#disposed || this.#fullSpatial || !this.#hasPresentedSemanticParticles) return;
+      this.#particlesCollapsed = !this.#particlesCollapsed;
+      this.updateReaderVisibility();
+      this.requestLayout();
+    }, { signal });
   }
 
   dispose(): void {
     this.#disposed = true;
+    this.alternative.remove();
     this.relatedReads?.dismiss();
     this.clearGenericFailures();
     this.relatedReads?.place();
@@ -102,8 +115,13 @@ export class SpatialChrome {
   mount(): void {
     this.root.setAttribute("aria-label", "Spatial presentation enhancement");
     this.heading.tabIndex = -1;
+    this.relevanceLoading.hidden = true;
+    this.relevanceLoading.tabIndex = 0;
+    this.relevanceLoading.querySelector(".ui-loading-indicator__label")!.classList.add("br-sr-only");
+    setUiTooltip(this.relevanceLoading, "Calculating relevance…");
+    this.mode.replaceChildren(createIconElement("orbit", "spatial-control__glyph"), this.#modeLabel);
     this.mode.setAttribute("aria-label", SPATIAL_PERSPECTIVE_LABEL);
-    setUiTooltip(this.mode, SPATIAL_PERSPECTIVE_LABEL);
+    setUiTooltip(this.mode, "Enter spatial");
     this.layout.hidden = true;
     this.table.hidden = true;
     this.rotateLeft.hidden = true;
@@ -118,6 +136,7 @@ export class SpatialChrome {
     this.sourcePlugins.dataset.variant = "primary";
     this.toolbar.append(
       this.heading,
+      this.readerToggle,
       this.mode,
       this.rendererLoading,
       this.layout,
@@ -125,12 +144,17 @@ export class SpatialChrome {
       this.rotateLeft,
       this.rotateRight,
       this.zoomOut,
-      this.zoomIn
+      this.zoomIn,
+      this.readerSemanticFilter,
+      this.relevanceLoading
     );
     this.field.setAttribute("aria-label", "Semantic cards");
     this.readerSemanticLayer.setAttribute("aria-label", "Semantic neighborhood");
     this.readerSemanticLayer.id =
       `spatial-reader-semantic-layer-${++readerSemanticLayerSequence}`;
+    this.field.id = `${this.readerSemanticLayer.id}-field`;
+    this.readerToggle.setAttribute("aria-controls", this.field.id);
+    this.updateReaderVisibility();
     this.readerSemanticLayer.setAttribute("role", "region");
     this.readerSemanticLayer.hidden = true;
     this.readerSemanticCount.setAttribute("role", "status");
@@ -140,7 +164,8 @@ export class SpatialChrome {
     this.readerSemanticUnscored.hidden = true;
     this.readerSourceCoverage.hidden = true;
     this.readerSourceRefresh.hidden = true;
-    this.readerSemanticFooter.append(this.readerSemanticCount, this.readerSemanticFilter,
+    this.readerSemanticFilter.hidden = true;
+    this.readerSemanticFooter.append(this.readerSemanticCount,
       this.readerSemanticMore, this.readerSemanticUnscored, this.readerSourceCoverage, this.readerSourceRefresh);
     this.readerSemanticFooter.hidden = true;
     this.readerContextualLayer.setAttribute("aria-label", "Open related applications");
@@ -180,9 +205,25 @@ export class SpatialChrome {
 
   private get relatedReads() { return (this.recoveryNotice ?? this.#localNotice)?.relatedReads; }
 
-  placeRelatedStatus(besideSlider = false): void {
-    this.relatedReads?.place(this.root.hidden ? undefined :
-      besideSlider ? this.readerSemanticFilter : this.relatedStatusAnchor);
+  setModeLabel(label: string): void {
+    this.#modeLabel.textContent = label;
+    setUiTooltip(this.mode, label);
+  }
+
+  placeRelatedStatus(inReaderFooter = false): void {
+    const railOnly = !this.#fullSpatial && !!this.composer?.parentElement &&
+      (this.field.hidden || this.root.dataset.readerLayout === "ambient");
+    this.relatedReads?.place(this.root.hidden || railOnly ? undefined :
+      inReaderFooter ? this.readerSemanticFooter : this.relatedStatusAnchor);
+    // A collapsed rail cannot contain a readable pending-source disclosure.
+    const dockPending = railOnly && this.root.dataset.sourcePending === "true";
+    this.alternative.classList.toggle("spatial-alternative--docked", dockPending);
+    if (dockPending) {
+      const anchor = this.status.parentElement === this.composer!.parentElement ? this.status : this.composer!;
+      if (this.alternative.nextElementSibling !== anchor) anchor.before(this.alternative);
+    } else if (this.alternative.parentElement !== this.root) {
+      this.root.append(this.alternative);
+    }
   }
 
   updateStatus(
@@ -200,6 +241,7 @@ export class SpatialChrome {
       this.clearGenericFailures();
     }
     this.#conversationId = conversationId;
+    this.#fullSpatial = fullSpatial;
     // Use the declared composer anchor so notices participate in its layout,
     // including the centered reader and the narrower spatial reader column.
     const docked = !fullSpatial && !!this.composer?.parentElement;
@@ -216,11 +258,7 @@ export class SpatialChrome {
     else if (projectionsAvailable && readerSemanticFallbackEligible(projection, false)) {
       this.#hasPresentedSemanticParticles = true;
     }
-    this.root.hidden = emptyConversation;
-    this.root.dataset.readerReady = String(this.#hasPresentedSemanticParticles);
-    this.field.hidden = !this.#hasPresentedSemanticParticles;
-    this.atmosphere.hidden = !this.#hasPresentedSemanticParticles;
-    this.mode.hidden = !this.#hasPresentedSemanticParticles;
+    this.updateReaderVisibility();
     const freshness = combinedSemanticFreshness(projection);
     const updating = !emptyConversation && projectionsAvailable && freshness === "refreshing";
     // Initial discovery keeps the particle field collapsed. Once displayed,
@@ -238,7 +276,14 @@ export class SpatialChrome {
     const sourceObservations = semanticSourceNotice(projection, this.sourceName, () => true);
     const sources = semanticSourceNotice(projection, this.sourceName, () => false);
     const pending = emptyConversation ? "" : sources.pending;
+    const calculating = updating || pending !== "";
+    const progressLabel = updating ? "Calculating relevance…" : "Waiting for related sources…";
+    if (!calculating && this.relevanceLoading.contains(document.activeElement)) this.readerToggle.focus();
+    this.relevanceLoading.hidden = !calculating || fullSpatial;
+    this.relevanceLoading.querySelector(".ui-loading-indicator__label")!.textContent = progressLabel;
+    setUiTooltip(this.relevanceLoading, progressLabel);
     this.root.dataset.sourcePending = String(pending !== "");
+    this.placeRelatedStatus();
     for (const coverage of [this.readerSourceCoverage, this.alternativeSourceCoverage]) {
       if (coverage.textContent !== pending) coverage.textContent = pending;
       coverage.hidden = pending === "";
@@ -269,7 +314,7 @@ export class SpatialChrome {
       providerGrantMissing: (projection.providerBodies ?? []).some((body) => body.grantState !== "active"),
       turns: projection.turnFacts ?? [],
     }));
-    this.toolbar.hidden = !this.#hasPresentedSemanticParticles;
+    this.toolbar.hidden = false;
     const recordFailure = recordProblem === "unavailable" && sourceObservations.message === "" &&
       sourceObservations.pending === "";
     const projectionFailure = !projectionsAvailable && !sourceUnavailable && !generalPermissionNeeded &&
@@ -311,6 +356,28 @@ export class SpatialChrome {
       false, actions,
     );
     this.requestLayout();
+  }
+
+  private updateReaderVisibility(): void {
+    const expanded = this.#hasPresentedSemanticParticles && !this.#particlesCollapsed;
+    const visible = this.#fullSpatial || expanded;
+    if (!visible && this.field.contains(document.activeElement)) this.readerToggle.focus();
+    this.root.hidden = false;
+    this.root.dataset.readerReady = String(expanded);
+    this.root.dataset.particlesCollapsed = String(this.#particlesCollapsed);
+    this.field.hidden = this.atmosphere.hidden = !visible;
+    this.readerToggle.hidden = this.#fullSpatial;
+    this.readerToggle.setAttribute("aria-expanded", String(expanded));
+    this.readerToggle.setAttribute("aria-disabled", String(!this.#hasPresentedSemanticParticles));
+    const label = expanded ? "Hide particles" : "Show particles";
+    this.readerToggle.setAttribute("aria-label", label);
+    setUiTooltip(this.readerToggle, this.#hasPresentedSemanticParticles ? label : "Particles appear automatically when relevant items are found");
+    const direction = expanded ? "left" : "right";
+    if (this.readerToggle.dataset.direction !== direction) {
+      this.readerToggle.dataset.direction = direction;
+      this.readerToggle.replaceChildren(createIconElement(direction));
+    }
+    this.placeRelatedStatus();
   }
 
   private clearGenericFailures(): void {

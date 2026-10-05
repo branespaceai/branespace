@@ -42,6 +42,7 @@ export function functionToolOperations() {
     >(async () => ACTIVE_GRANT_REVIEW),
     submit: vi.fn<FunctionToolConversationOperations["submit"]>(),
     recoverSubmission: vi.fn<FunctionToolConversationOperations["recoverSubmission"]>().mockResolvedValue(null),
+    recoverQueuedTurn: vi.fn<NonNullable<FunctionToolConversationOperations["recoverQueuedTurn"]>>().mockResolvedValue("attached"),
     observeInitial: vi.fn<FunctionToolConversationOperations["observeInitial"]>(
       ({ signal }) => untilAborted(signal),
     ),

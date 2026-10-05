@@ -362,7 +362,7 @@ export class SpatialPerspective {
     this.chrome.rendererLoading.hidden = !rendererPending;
     this.chrome.toolbar.setAttribute("aria-busy", String(rendererPending));
     if (!fullSpatial && this.#reducedMotion?.matches === true) {
-      this.chrome.mode.textContent = "Spatial unavailable";
+      this.chrome.setModeLabel("Spatial unavailable");
       this.chrome.mode.setAttribute("aria-pressed", "false");
       this.chrome.mode.setAttribute(
         "aria-description",
@@ -372,7 +372,7 @@ export class SpatialPerspective {
       return;
     }
     if (!fullSpatial && !this.#rendererSettled) {
-      this.chrome.mode.textContent = "Checking spatial";
+      this.chrome.setModeLabel("Checking spatial");
       this.chrome.mode.setAttribute("aria-pressed", "false");
       this.chrome.mode.setAttribute(
         "aria-description",
@@ -382,7 +382,7 @@ export class SpatialPerspective {
       return;
     }
     if (!fullSpatial && this.#threeRenderer === undefined) {
-      this.chrome.mode.textContent = "Spatial unavailable";
+      this.chrome.setModeLabel("Spatial unavailable");
       this.chrome.mode.setAttribute("aria-pressed", "false");
       this.chrome.mode.setAttribute(
         "aria-description",
@@ -392,7 +392,7 @@ export class SpatialPerspective {
       return;
     }
     if (!fullSpatial && this.#gpuOmittedSemanticIds.size > 0) {
-      this.chrome.mode.textContent = "Spatial unavailable";
+      this.chrome.setModeLabel("Spatial unavailable");
       this.chrome.mode.setAttribute("aria-pressed", "false");
       this.chrome.mode.setAttribute(
         "aria-description",
@@ -402,7 +402,7 @@ export class SpatialPerspective {
       return;
     }
     const label = fullSpatial ? "Exit spatial" : "Enter spatial";
-    this.chrome.mode.textContent = label;
+    this.chrome.setModeLabel(label);
     this.chrome.mode.setAttribute("aria-pressed", fullSpatial ? "true" : "false");
     this.chrome.mode.removeAttribute("aria-description");
     this.chrome.mode.disabled = false;

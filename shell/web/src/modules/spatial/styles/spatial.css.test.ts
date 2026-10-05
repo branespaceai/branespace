@@ -12,8 +12,8 @@ describe("spatial reader CSS contract", () => {
   test("keeps the reversible feedback control available in the reader toolbar", () => {
     expect(CSS).toContain(":not(.domain-record-create-menu):not(.spatial-feedback-hidden)");
     expect(ruleBody(".spatial-feedback-hidden[hidden]")).toContain("display: none !important");
-    expect(ruleBody('.product-shell .spatial-enhancement[data-reader-layout="grid"]:not(.spatial-enhancement--full) .spatial-feedback-hidden'))
-      .toContain("grid-row: 2");
+    expect(ruleBody('.product-shell .spatial-enhancement:not(.spatial-enhancement--full) .spatial-feedback-hidden'))
+      .toContain("min-height: 36px");
   });
   test("resolves the spatial renderer's palette through UIKit roles", () => {
  const palette = ruleBody(".spatial-enhancement");
@@ -23,6 +23,8 @@ describe("spatial reader CSS contract", () => {
 });
 
   test("keeps Related out of the ordinary conversation reader", () => {
+    expect(CSS).toContain('.spatial-enhancement:not(.spatial-enhancement--full)[data-reader-ready="false"] .spatial-alternative');
+    expect(CSS).not.toContain('.spatial-enhancement[data-reader-ready="false"] .spatial-alternative');
     expect(
       ruleBody(
         ".product-shell .spatial-enhancement:not(.spatial-enhancement--full) .spatial-alternative",
@@ -232,7 +234,7 @@ describe("spatial reader CSS contract", () => {
     expect(fullThumbnail).not.toContain("object-fit: cover");
     expect(wallThumbnail).toContain("width: 100%");
     expect(wallThumbnail).toContain("max-width: 100%");
-    expect(wallThumbnail).toContain("height: 72px");
+    expect(wallThumbnail).toContain("height: clamp(120px, 11vw, 180px)");
     expect(wallThumbnail).toContain("object-fit: contain");
     expect(wallThumbnail).not.toContain("object-fit: cover");
   });
@@ -245,11 +247,12 @@ describe("spatial reader CSS contract", () => {
     const gridToolbar = ruleBody(
       '.product-shell .spatial-enhancement[data-reader-layout="grid"]:not(.spatial-enhancement--full) .spatial-toolbar',
     );
+    const rail = ruleBody('.product-shell .spatial-enhancement:not(.spatial-enhancement--full) .spatial-toolbar');
     const gridAtmosphere = ruleBody(
       '.product-shell .spatial-enhancement[data-reader-layout="grid"]:not(.spatial-enhancement--full) .spatial-atmosphere',
     );
     const gridPrimary = ruleBody(
-      '.product-shell .spatial-enhancement[data-reader-layout="grid"]:not(.spatial-enhancement--full) .spatial-control--primary',
+      '.product-shell .spatial-enhancement:not(.spatial-enhancement--full) .spatial-control--primary',
     );
     const gridLayer = ruleBody(
       '.product-shell .spatial-enhancement[data-reader-layout="grid"]:not(.spatial-enhancement--full) .spatial-reader-semantic-layer',
@@ -270,35 +273,38 @@ describe("spatial reader CSS contract", () => {
     expect(gridLayer).toContain("row-gap: 8px");
     expect(gridLayer).toContain("padding: 12px");
     expect(CSS).toContain("min-height: 80px");
-    // Keep feedback in its own row rather than overlaying the toolbar or grid.
-    expect(gridRoot).toContain("grid-template-rows: auto auto minmax(0, 1fr)");
+    // The fixed rail and card field occupy separate columns, with status above the cards.
+    expect(gridRoot).toContain("grid-template-columns: 52px minmax(0, 1fr)");
+    expect(gridRoot).toContain("grid-template-rows: auto minmax(0, 1fr)");
     expect(ruleBody(
       '.product-shell .spatial-enhancement[data-reader-layout="grid"]:not(.spatial-enhancement--full) .spatial-status',
-    )).toContain("grid-row: 2");
+    )).toContain("grid-row: 1");
     expect(ruleBody(
       '.product-shell .spatial-enhancement[data-reader-layout="grid"]:not(.spatial-enhancement--full) .spatial-field',
-    )).toContain("grid-row: 3");
+    )).toContain("grid-row: 2");
     expect(gridLayer).toContain("overflow-y: auto");
     expect(CSS).toContain("--spatial-reader-preview-scale: 1;");
 
     expect(gridRoot).toContain("background: transparent");
     expect(gridAtmosphere).toContain("mask-image: linear-gradient(");
     expect(gridAtmosphere).toContain("transparent 100%");
-    expect(gridToolbar).toContain(
-      "grid-template-columns: auto minmax(0, 1fr) auto",
-    );
-    expect(gridToolbar).toContain("border: 0");
-    expect(gridToolbar).toContain("background: transparent");
-    expect(gridToolbar).toContain("box-shadow: none");
-    expect(gridToolbar).not.toContain("backdrop-filter:");
-    expect(gridToolbar).not.toContain("border-bottom");
+    expect(rail).toContain("flex-direction: column");
+    expect(rail).toContain("left: 0");
+    expect(rail).toContain("width: 52px");
+    expect(gridToolbar).toContain("grid-column: 1");
+    expect(gridToolbar).toContain("grid-row: 1 / -1");
+    expect(rail).toContain("border: 0");
+    expect(rail).toContain("background: transparent");
+    expect(rail).toContain("box-shadow: none");
+    expect(rail).not.toContain("backdrop-filter:");
+    expect(rail).not.toContain("border-bottom");
     expect(heading).toContain("position: absolute");
     expect(heading).toContain("clip-path: inset(50%)");
     expect(CSS).not.toContain(
       '.product-shell .spatial-enhancement[data-reader-layout="grid"]:not(.spatial-enhancement--full) .spatial-heading {',
     );
-    expect(gridPrimary).toContain("grid-column: 1");
-    expect(gridPrimary).toContain("justify-self: start");
+    expect(gridPrimary).toContain("width: 36px");
+    expect(gridPrimary).toContain("height: 36px");
     expect(CSS).not.toContain(".spatial-reader-semantic-empty");
   });
 

@@ -13,6 +13,10 @@ supervisor-lifetime restart proof, and nullable artifact identity for non-Python
 Owner-directed amendment, 2026-09-25: explicit fixed-origin development launches
 reuse controlled Core replacement; exact activated-but-unmounted repair may request it.
 
+Owner-directed amendment, 2026-10-04: admit a fixed, explicitly confirmed
+operator restart from the System menu. A settled operator restart begins a new
+runtime lifetime on the retained listeners; automatic plugin rollovers do not.
+
 Clarified by ADR-040's 2026-09-24 amendment: lifecycle commands refuse before
 effects during agent activity; the refusal releases the Shell hold without rollover.
 
@@ -22,33 +26,45 @@ Builds on ADR-008, ADR-123, ADR-126, ADR-147, and ADR-162.
 
 ## Context
 
-ADR-008 deliberately separates durable plugin lifecycle state from
-process-local runtime availability. ADR-016 gives one running Core generation
-one immutable mounted provider and handler snapshot, so replacing executable
-plugin bytes cannot mutate that generation. ADR-040 exposes the exact plugin
-lifecycle commands to the trusted local Shell but excludes runtime restart
-from that command family.
-
-That separation is correct, but its current product consequence is not. After
-an operator explicitly replaces, enables, disables, or activates executable
-plugin state that requires process reconciliation, the Shell can report that
-the command succeeded while the mounted generation still exposes the old
-runtime. Asking the user to understand and manually restart Core makes a
-durable, valid Profile appear arbitrarily unavailable.
-
-ADR-162 now supplies the missing installed-runtime foundation: one per-home
-supervisor, retained Shell and Core listeners, a stable Shell Origin, durable
-browser-profile binding, bearer-free authority renewal, and composition locking
-during transient process loss. ADR-123 and ADR-147 already define how host and
-worker loss must fence in-flight Agentic work and preserve uncertain effects.
-The architecture admission gate is met. The defect is present in the installed
-product; a controlled rollover changes supervisor ownership, the lifecycle
-response contract, process-exit meaning, crash accounting, and Shell authority
-state; manual restart, hot reload, and whole-generation replacement have
-materially different safety properties; and the decision applies independently
-of one plugin, provider, or route implementation.
+ADR-008 separates durable lifecycle from runtime availability; ADR-016 makes
+mounted generations immutable. Successful changes can leave valid Profiles
+unavailable until restart. ADR-162 supplies retained listeners and binding
+renewal; ADR-123 and ADR-147 govern effect settlement. The admission gate is met:
+this observed defect changes supervisor ownership, exit meaning, and Shell
+trust. Operator recovery adds a confirmed consumer of that same mechanism.
 
 ## Decision
+
+### Explicit operator restart (2026-10-04 amendment)
+
+The fixed `shell.runtime.restart` command requires confirmation, ADR-040
+authority and admission, and an exact expected generation. Process, signal,
+plugin, executable, and force selectors are forbidden. Its private requester
+is unavailable to agents; it grants no provider capability or data repair.
+
+Operator restart intentionally interrupts work using the existing admission
+fence, bounded graceful drain, and settlement. Queued prompts pause; unknown
+effects stay unknown and are never replayed. Failed shutdown cannot authorize
+planned replacement. Unresponsive or unsupervised Core reports unavailability.
+
+The generation precondition and single-flight latch suppress duplicates. The
+response finalizer arms restart even after delivery failure. The Shell never
+retries that mutation: bounded authenticated renewal must prove a different
+generation and lifetime before page reload. Unsent browser text may be lost;
+timeout remains explicitly unverified. A confirmed restart may upgrade a
+pending plugin rollover, but cannot restart or bypass its settlement sequence.
+
+A distinct private Core exit status permits a new supervisor-owned runtime
+lifetime after old-child settlement, retaining listeners and durable data.
+Installed launches replace Core/Shell; development replaces only Core.
+`supervisor_lifetime_id` changes on explicit restart or a new outer launch,
+never plugin rollover or crash recovery. This supersedes the outer-process-only
+rule while preserving listener custody and excluding generic process control.
+
+During a managed-runtime hold, fresh binding authority may be obtained solely
+for restart and replacement verification, without exposing ordinary commands
+or erasing the hold. Normal bootstrap then applies exact hold retirement and
+the durable unverified recovery notice. There is no database repair or replay.
 
 ### Durable Success May Request Reconciliation
 The existing lifecycle command remains the sole owner of install, enable,
@@ -198,9 +214,9 @@ served by one Core generation and changes on whole-Core replacement. An early
 renewal from the command-accepting Core is therefore insufficient and is
 retired. The Shell accepts only an authority generation different from the
 held pre-command generation.
-The same v2 authority result also carries a non-secret `supervisor_lifetime_id`, minted once
-by the outer supervisor and held constant across every controlled rollover it owns.
-A new outer supervisor launch mints a different value. For a validated current authority
+The same v2 authority result also carries a non-secret `supervisor_lifetime_id`, minted
+by the supervisor for one runtime lifetime and retained across plugin rollovers.
+An operator restart or new outer supervisor launch mints a different value. For a validated current authority
 result, `supervisor_lifetime_id`, not Core `generation_id`, is the exact discriminator between
 a same-supervisor child-pair rollover and a full Branespace restart. A same-lifetime re-pair
 or sibling tab cannot retire the durable hold. Page reload is not acknowledgment and cannot
@@ -248,8 +264,6 @@ verification retry. It remains locked and requires a full Branespace process
 restart before protected work can continue; a page reload alone cannot discharge
 an unknown commit against the same mounted runtime.
 
-If authority renewal, replacement readiness, or exact runtime verification cannot complete, the Shell presents an actionable fail-closed state.
-It must not report the plugin, Profile, or provider as ready merely because durable lifecycle state changed or one response appeared successful.
 Amended 2026-09-25: supervised development uses the same durable hold, fresh
 authority renewal and exact new-generation verification as installed operation.
 First-party Shell composition distinguishes development from installed runtime independently of credential version.
@@ -267,34 +281,20 @@ selection, Profile mutation, daemon management, or release rollback.
 
 ## Alternatives Considered
 
-- **Keep the manual Core restart.** Rejected because it leaks process topology
-  into ordinary product use and leaves proven durable configuration apparently
-  unavailable until an undocumented operator action.
-- **Hot-load or unload the changed plugin in place.** Rejected because old
-  callbacks, workers, resources, and operations may retain the mounted snapshot;
-  Python module replacement is not atomic unload or effect settlement.
-- **Add a generic Core-to-supervisor restart command.** Rejected because the
-  one-shot child requester, internal graceful-exit latch, and exact exit status
-  use the existing supervised process boundary without exposing a reusable
-  control protocol.
-- **Run old and new Core generations concurrently.** Rejected because both
-  could claim one home, listener, worker set, and process-local authority while
-  external-effect settlement remains unresolved.
-- **Automatically roll back activation when replacement startup fails.**
-  Rejected because activation is already durable truth, migration or effects
-  may have occurred, and failure does not prove that restoring the prior
-  executable release is safe.
+- **Manual restart only.** Leaks process topology into ordinary use and leaves
+  valid configuration unavailable; it remains necessary if Core cannot respond.
+- **Hot-load plugins.** Old callbacks, workers, and operations retain the mounted
+  snapshot; module replacement cannot provide atomic unload or settlement.
+- **Generic supervisor control.** A reusable process-control protocol is
+  unnecessary: fixed host requesters and private exit statuses suffice.
+- **Overlapping Core generations.** Both could claim one home's authority and
+  workers before external-effect settlement is known.
+- **Automatic activation rollback.** Durable migrations and effects may already
+  have happened; failed startup does not prove rollback safe.
 
 ## Consequences
 
-Users of installed or supervised development Branespace can replace or activate
-plugins through managed Shell reconnection without manually restarting Core.
-The old mounted generation remains immutable, browser binding and Origin survive,
-and exact replacement readiness is verified before the UI claims success.
-
-The cost is a private one-shot requester, one reserved child-exit meaning,
-planned-versus-crash restart accounting, and a Shell reconciliation state that
-can outlive the original HTTP response. Replacement startup can still fail and
-powerful same-user plugin effects remain uncontained; this decision improves
-lifecycle coherence without claiming hot reload, rollback, uninterrupted
-availability, or recovery of uncertain effects.
+Managed lifecycle changes and operator recovery preserve immutable generations,
+binding, and Origin. Private requesters, exit meanings, crash accounting, and
+durable holds are the cost. Startup may fail; no hot reload, rollback, continuous
+availability, plugin containment, or uncertain-effect recovery is guaranteed.

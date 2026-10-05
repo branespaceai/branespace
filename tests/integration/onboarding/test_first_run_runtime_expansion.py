@@ -59,15 +59,15 @@ class FirstRunRuntimeExpansionTests(unittest.TestCase):
             with (
                 patch(
                     "branespace.app.server.application.main."
-                    "generate_local_http_command_authority_token",
+                    "_generate_http_command_authority_secret",
                     return_value="local-secret",
                 ),
                 patch(
-                    "branespace.app.server.application.main."
+                    "branespace.app.services.onboarding.runtime_reconciliation."
                     "reconcile_sequential_preset_computer_selections",
                 ) as migrate_profiles,
                 patch(
-                    "branespace.app.server.application.main."
+                    "branespace.app.services.onboarding.runtime_reconciliation."
                     "reconcile_standard_sequential_preset_resource",
                 ) as reconcile_standard,
             ):
@@ -189,7 +189,7 @@ class FirstRunRuntimeExpansionTests(unittest.TestCase):
             with (
                 patch(
                     "branespace.app.server.application.main."
-                    "generate_local_http_command_authority_token",
+                    "_generate_http_command_authority_secret",
                     return_value="local-secret",
                 ),
                 patch(
@@ -345,8 +345,7 @@ class FirstRunRuntimeExpansionTests(unittest.TestCase):
             )
 
             with patch(
-                "branespace.app.server.application.main."
-                "generate_local_http_command_authority_token",
+                "branespace.app.server.application.main._generate_http_command_authority_secret",
                 return_value="local-secret",
             ):
                 restarted_app = create_server_app(
@@ -369,8 +368,7 @@ class FirstRunRuntimeExpansionTests(unittest.TestCase):
                 Path("../branespace_plugins").resolve(),
             )
             with patch(
-                "branespace.app.server.application.main."
-                "generate_local_http_command_authority_token",
+                "branespace.app.server.application.main._generate_http_command_authority_secret",
                 return_value="local-secret",
             ):
                 app = create_server_app(
@@ -437,8 +435,7 @@ class FirstRunRuntimeExpansionTests(unittest.TestCase):
             source_roots = stage_first_run_bundle_catalogs(bundle_root)
             self.assertTrue(all(bundle_root in source_root.parents for source_root in source_roots))
             with patch(
-                "branespace.app.server.application.main."
-                "generate_local_http_command_authority_token",
+                "branespace.app.server.application.main._generate_http_command_authority_secret",
                 return_value="local-secret",
             ):
                 app = create_server_app(
@@ -559,6 +556,7 @@ class FirstRunRuntimeExpansionTests(unittest.TestCase):
                         LOCAL_RELEVANCE_PLUGIN_ID,
                         LOCAL_MEMORY_PLUGIN_ID,
                         LOCAL_COMPUTER_PLUGIN_ID,
+                        "ai.branespace.scheduler.local",
                     },
                 )
 
@@ -592,8 +590,7 @@ class FirstRunRuntimeExpansionTests(unittest.TestCase):
                 )
 
             with patch(
-                "branespace.app.server.application.main."
-                "generate_local_http_command_authority_token",
+                "branespace.app.server.application.main._generate_http_command_authority_secret",
                 return_value="local-secret",
             ):
                 restarted_app = create_server_app(
@@ -679,6 +676,7 @@ def stage_first_run_bundle_catalogs(bundle_root: Path) -> tuple[Path, ...]:
     ):
         stage_manifest_plugin(CORE_PLUGIN_SOURCE_ROOT / directory, core / directory)
     external = (
+        (EXTERNAL_PLUGIN_SOURCE_ROOT / "scheduler.local", catalogs / "scheduler/scheduler.local"),
         (
             EXTERNAL_PLUGIN_SOURCE_ROOT / "provider.ollama",
             catalogs / "ollama_provider/provider.ollama",
@@ -710,6 +708,7 @@ def stage_first_run_bundle_catalogs(bundle_root: Path) -> tuple[Path, ...]:
         catalogs / "relevance_local_vector",
         catalogs / "memory",
         catalogs / "computer",
+        catalogs / "scheduler",
     )
 
 

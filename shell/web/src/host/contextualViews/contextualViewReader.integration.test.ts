@@ -27,7 +27,11 @@ function fixture() {
   const chrome = new SpatialChrome(container, abort.signal, vi.fn(), vi.fn());
   chrome.mount();
   const media = new SpatialPresentationMedia(async () => { throw new Error("Unexpected media"); }, vi.fn());
+  let currentProjection: SpatialViewProjection;
+  let fullSpatial = false;
+  const requestLayout = vi.fn(() => layout.layout(currentProjection, fullSpatial));
   const cards = new SpatialCards(chrome, media, abort.signal, {
+    onLayoutChanged: requestLayout,
     isFullSpatial: () => false, isAccelerated: () => false,
     createFeedbackControls: () => document.createElement("div"), previewSatellite: vi.fn(),
     selectSatellite: vi.fn(async () => {}), openSatellite: vi.fn(async () => {}),
@@ -43,15 +47,56 @@ function fixture() {
   const layout = new SpatialReaderLayout(chrome, cards, { readerRoot, composerRoot }, {
     hasMessageContinuation: () => false, hasDomainRecordContinuation: () => false,
     loadMessages: async () => false, loadMoreDomainRecordNeighborhood: async () => false,
-  }, vi.fn(), abort.signal);
+  }, requestLayout, abort.signal);
   const update = (ids: readonly string[], revision = 1, full = false) => {
     const value = projection(ids, revision);
+    currentProjection = value;
+    fullSpatial = full;
     cards.sync(value);
     layout.layout(value, full);
   };
   cleanups.push(() => { layout.dispose(); cards.dispose(); media.dispose(); chrome.dispose(); abort.abort(); });
   return { chrome, cards, layout, update };
 }
+
+test("record cards reserve both masonry columns, remeasure at full width and collapse independently", () => {
+  const { chrome, cards, update } = fixture();
+  const ids = ["one", "two", "three", "four"];
+  update(ids);
+  const [first, second, third, fourth] = [...cards.records.values()] as [HTMLElement, HTMLElement, HTMLElement, HTMLElement];
+  const toggle = (card: HTMLElement) => card.querySelector<HTMLButtonElement>(".particle-width-toggle")!;
+  Object.defineProperty(first, "scrollHeight", { get: () => first.style.gridColumn === "1 / -1" ? 80 : 220 });
+  Object.defineProperty(second, "scrollHeight", { value: 100 });
+  update(ids);
+  const firstEnd = Number.parseInt(first.style.gridRow) + 19;
+  toggle(third).focus(); toggle(third).click();
+  expect(third.style.gridColumn).toBe("1 / -1");
+  expect(Number.parseInt(third.style.gridRow)).toBe(firstEnd);
+  expect(Number.parseInt(fourth.style.gridRow)).toBeGreaterThan(Number.parseInt(third.style.gridRow));
+  expect(Number.parseInt(chrome.readerSemanticFooter.style.gridRow)).toBeGreaterThan(Number.parseInt(fourth.style.gridRow));
+  expect(document.activeElement).toBe(toggle(third));
+
+  toggle(first).click();
+  expect(first.style.gridColumn).toBe("1 / -1");
+  expect(first.style.gridRow).toBe("1 / span 8");
+  expect(Number.parseInt(second.style.gridRow)).toBe(9);
+  expect(Number.parseInt(third.style.gridRow)).toBe(18);
+  toggle(first).click();
+  expect(first.style.gridColumn).toBe("1");
+  expect(first.style.gridRow).toBe("1 / span 19");
+  expect(third.style.gridColumn).toBe("1 / -1");
+
+  update(["three", "one", "two", "four"]);
+  expect([...cards.records.values()]).toContain(third);
+  expect(third.style.gridRow).toBe("1 / span 8");
+  expect(toggle(third).getAttribute("aria-pressed")).toBe("true");
+  chrome.field.getBoundingClientRect = () => new DOMRect(0, 0, 260, 900);
+  update(["three", "one", "two", "four"]);
+  expect(chrome.readerSemanticLayer.style.gridTemplateColumns).toBe("repeat(1, minmax(0, 1fr))");
+  expect(Number.parseInt(first.style.gridRow)).toBe(9);
+  toggle(third).click();
+  expect(third.style.gridColumn).toBe("1");
+});
 
 test("ranking reorder, disappearance and revision replacement preserve the rich card's iframe and draft", () => {
   const { chrome, cards, update } = fixture();

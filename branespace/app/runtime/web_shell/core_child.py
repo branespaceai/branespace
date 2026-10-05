@@ -42,6 +42,7 @@ from .processes import (
 # Private child/supervisor protocol value. Only a supervised Core child that
 # armed its runtime-rollover latch may return this exit status.
 _CORE_RUNTIME_ROLLOVER_EXIT_CODE = 75
+_CORE_OPERATOR_RESTART_EXIT_CODE = 76
 
 
 def _core_child_main(argv: list[str] | None = None) -> int:
@@ -75,6 +76,7 @@ def _core_child_main(argv: list[str] | None = None) -> int:
             issue_initial_trusted_shell_launch=args.issue_initial_pairing,
             request_drain_signal=request_drain_signal,
             request_runtime_rollover=runtime_rollover_latch.request,
+            request_runtime_restart=runtime_rollover_latch.request_operator_restart,
             reconcile_standard_agentic_foundation_on_start=args.development_foundation,
         )
         launch_url = getattr(app.state, "shell_authority_handoff_launch_url", None)
@@ -108,7 +110,12 @@ def _core_child_main(argv: list[str] | None = None) -> int:
             runtime_rollover_requested=lambda: runtime_rollover_latch.armed,
             begin_request_drain=app.state.begin_request_drain,
         )
-        return _CORE_RUNTIME_ROLLOVER_EXIT_CODE if runtime_rollover_completed else 0
+        if not runtime_rollover_completed:
+            return 0
+        return (
+            _CORE_OPERATOR_RESTART_EXIT_CODE
+            if runtime_rollover_latch.operator_restart else _CORE_RUNTIME_ROLLOVER_EXIT_CODE
+        )
     finally:
         listener.close()
         control.close()

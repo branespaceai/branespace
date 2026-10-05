@@ -1,4 +1,6 @@
+import { createDialogController, createIconElement, type DialogController } from "@brane-uikit";
 import type { PendingInput, PendingInputCommand, PendingInputOperations, PendingInputSnapshot } from "../../../contracts/agents/pendingInputs";
+import { setUiTooltip } from "../../../host/ui/tooltipOverlay";
 import type { WorkspaceElements } from "../workspace/view";
 import { mutationOutcomeMayBeUnknown, mutationAcceptanceWasConfirmed } from "../workspace/feedback";
 import "./queue.css";
@@ -17,12 +19,16 @@ export class PromptQueueController {
   #fingerprint = "";
   #readSequence = 0;
   #feedback: string | undefined;
+  #details: DialogController | undefined;
+  #inspecting: string | undefined;
+  #detailsFingerprint = "";
+  #focusComposerOnClose = false;
+  readonly #detailsFeedback = document.createElement("p");
   readonly panel = document.createElement("section");
   readonly list = document.createElement("ol");
   readonly status = document.createElement("p");
   readonly pause = this.button("Pause queue", () => void this.togglePause());
   readonly steer = this.button("Steer current job", () => void this.enqueue(true));
-  readonly title = document.createElement("strong");
 
   constructor(private readonly options: {
     operations: PendingInputOperations; sessionId: string; elements: WorkspaceElements;
@@ -32,12 +38,13 @@ export class PromptQueueController {
   }) {
     this.panel.className = "agentic-queue";
     this.panel.setAttribute("aria-label", "Pending prompts");
-    const header = document.createElement("div"); header.className = "agentic-queue__header";
-    this.title.textContent = "Up next";
-    header.append(this.title, this.pause);
+    const notice = document.createElement("div"); notice.className = "agentic-queue__notice";
+    notice.append(this.status, this.pause);
     this.status.className = "agentic-queue__status";
     this.status.setAttribute("role", "status");
-    this.panel.append(header, this.list, this.status);
+    this.#detailsFeedback.className = "agentic-queue__status";
+    this.#detailsFeedback.setAttribute("role", "status");
+    this.panel.append(this.list, notice);
     options.elements.composer.before(this.panel);
     this.steer.classList.add("agentic-queue__steer");
     this.steer.title = "Add a user update at the next model call. Running tools and approvals continue unchanged.";
@@ -74,6 +81,14 @@ export class PromptQueueController {
     this.steer.title = unsentFiles ? "Queue this prompt to include the selected files. Steering accepts text updates."
       : "Add a user update at the next model call. Running tools and approvals continue unchanged.";
     this.pause.disabled = this.#busy;
+    for (const button of this.panel.querySelectorAll<HTMLButtonElement>('[data-queue-action="edit"]'))
+      button.disabled = this.#busy || this.#editing !== undefined;
+    // Disabling a focused dialog action can drop keyboard focus onto the page.
+    if (this.#busy && this.#details?.body.contains(document.activeElement))
+      this.#details.element?.querySelector<HTMLButtonElement>(".br-dialog-window__close")?.focus();
+    for (const button of this.#details?.body.querySelectorAll<HTMLButtonElement>("button") ?? [])
+      button.disabled = this.#busy;
+    this.#detailsFeedback.textContent = this.#feedback ?? "";
   }
   async enqueue(steering = false): Promise<void> {
     if (this.#busy || this.#disposed || !this.#snapshot) return;
@@ -103,7 +118,7 @@ export class PromptQueueController {
         if (!mutationOutcomeMayBeUnknown(error) && !mutationAcceptanceWasConfirmed(error)) this.#pending = undefined;
         this.panel.hidden = false;
         this.#feedback = this.#pending
-          ? "Queue acknowledgement was not received. Check the stack; Send checks the same request without duplicating it."
+          ? "Queue acknowledgement was not received. Check the queue; Send checks the same request without duplicating it."
           : error instanceof Error ? error.message : "This prompt could not be queued. Your draft is preserved.";
         this.status.textContent = this.#feedback;
       }
@@ -122,52 +137,121 @@ export class PromptQueueController {
       accepted = true;
     }
     this.panel.hidden = !snapshot.items.length && !snapshot.paused && !this.#pending && !this.#feedback;
-    this.title.textContent = snapshot.paused ? "Up next · paused" : `Up next${snapshot.items.length ? ` · ${snapshot.items.length}` : ""}`;
+    this.panel.dataset.paused = String(snapshot.paused);
     this.pause.textContent = snapshot.paused ? "Resume queue" : "Pause queue";
-    this.pause.hidden = !snapshot.items.some(i => i.mode === "queue") && !snapshot.paused;
+    this.pause.hidden = !snapshot.paused;
     this.status.textContent = this.#feedback ?? (snapshot.paused
-      ? "Review the last outcome before resuming. Held prompts need a new submission." : "");
+      ? "Queue paused. Review the last outcome before resuming. Held prompts need a new submission." : "");
     const fingerprint = JSON.stringify(snapshot.items);
     if (!this.#editing && this.#fingerprint !== fingerprint) {
       this.#fingerprint = fingerprint;
+      const focused = document.activeElement instanceof HTMLElement && this.list.contains(document.activeElement)
+        ? document.activeElement : undefined;
+      const inputId = focused?.closest<HTMLElement>("[data-input-id]")?.dataset.inputId;
+      const action = focused?.dataset.queueAction;
       this.list.replaceChildren(...snapshot.items.map((item, i) => this.card(item, i)));
+      if (inputId && action) this.focusRow(inputId, action);
     }
+    this.renderDetails();
     this.options.onChange();
     // A turn-scoped stream can end before Core hands off the next prompt.
     // Queue transitions invalidate the transcript; unchanged polls do not.
     // Acceptance still invalidates when a very fast turn has already left
-    // the stack and the returned queue is identical to its previous state.
+    // the queue and the returned projection is identical to its previous state.
     if (progressed || accepted) this.options.onProgress?.();
   }
   private card(item: PendingInput, index: number): HTMLElement {
     const card = document.createElement("li"); card.className = "agentic-queue__card";
     card.dataset.inputId = item.inputId; card.dataset.state = item.state;
-    const top = document.createElement("div"); top.className = "agentic-queue__card-header";
-    const label = document.createElement("span");
-    label.textContent = `${item.mode === "steer" ? "↳ Update" : `${index + 1}. Next turn`} · ${labels[item.state]}`;
-    top.append(label);
+    const position = document.createElement("span"); position.className = "agentic-queue__position";
+    position.textContent = String(index + 1);
+    const state = document.createElement("span"); state.className = "agentic-queue__state";
+    state.textContent = `${item.mode === "steer" ? "Update · " : ""}${labels[item.state]}`;
     const preview = document.createElement("p"); preview.className = "agentic-queue__preview"; preview.textContent = item.text;
     const actions = document.createElement("div"); actions.className = "agentic-queue__actions";
     if (item.state === "pending") {
-      actions.append(this.button("Edit", () => {
+      actions.append(this.iconButton("Edit queued prompt", "edit", () => {
+        if (this.#busy || this.#editing) return;
         this.#editing = item.inputId;
+        card.dataset.editing = "true";
         const input = document.createElement("textarea"); input.value = item.text; input.setAttribute("aria-label", "Edit queued prompt");
-        const finish = () => { this.#editing = undefined; this.#fingerprint = ""; if (this.#snapshot) this.apply(this.#snapshot); };
+        const finish = () => { this.#editing = undefined; this.#fingerprint = "";
+          if (this.#snapshot) this.apply(this.#snapshot); this.focusRow(item.inputId, "edit"); };
         preview.replaceWith(input); actions.replaceChildren(
           this.button("Save", () => void this.mutate(() => this.options.operations.edit({ sessionId: this.options.sessionId,
             inputId: item.inputId, revision: item.revision, action: "edit", text: input.value }), finish)),
-          this.button("Cancel", finish)); input.focus();
+          this.button("Cancel", finish)); this.options.onChange(); input.focus();
       }));
-      if (item.mode === "queue") for (const [label, action] of [["Move earlier", "earlier"], ["Move later", "later"]] as const)
-        actions.append(this.button(label, () => void this.edit(item, action)));
     }
+    const info = this.iconButton("Queued prompt details", "info", () => this.inspect(item.inputId));
+    info.setAttribute("aria-haspopup", "dialog");
+    actions.append(info);
+    card.append(position, preview, state, actions); return card;
+  }
+  private focusRow(inputId: string, action: string): void {
+    if (!this.options.elements.root.isConnected || this.options.elements.root.closest("[hidden], [inert]")) return;
+    const row = [...this.list.children].find(element => (element as HTMLElement).dataset.inputId === inputId);
+    const controls = [...row?.querySelectorAll<HTMLButtonElement>("button") ?? []];
+    (controls.find(button => button.dataset.queueAction === action && !button.disabled) ??
+      controls.find(button => button.dataset.queueAction === "info") ?? this.options.elements.goal).focus({ preventScroll: true });
+  }
+  private inspect(inputId: string): void {
+    if (this.#disposed || !this.#snapshot?.items.some(item => item.inputId === inputId)) return;
+    this.#inspecting = inputId;
+    this.#focusComposerOnClose = false;
+    this.#detailsFingerprint = "";
+    this.#details ??= createDialogController({ id: `queue-details-${crypto.randomUUID()}`,
+      title: "Queued prompt", closeLabel: "Close queued prompt details", size: "small",
+      onCloseAutoFocus: () => {
+        if (this.#disposed) return;
+        if (this.#focusComposerOnClose) this.options.elements.goal.focus({ preventScroll: true });
+        else if (this.#inspecting) this.focusRow(this.#inspecting, "info");
+      } });
+    this.renderDetails();
+    this.#details.show();
+  }
+  private renderDetails(): void {
+    const dialog = this.#details;
+    const snapshot = this.#snapshot;
+    if (!dialog || !snapshot || !this.#inspecting) return;
+    const index = snapshot.items.findIndex(item => item.inputId === this.#inspecting);
+    const item = snapshot.items[index];
+    if (!item) { dialog.close(); return; }
+    const canControlQueue = snapshot.paused || snapshot.items.some(input => input.mode === "queue");
+    const fingerprint = JSON.stringify([item, index, snapshot.paused, canControlQueue]);
+    if (fingerprint === this.#detailsFingerprint) return;
+    this.#detailsFingerprint = fingerprint;
+    dialog.title.textContent = item.mode === "steer" ? "Current-job update" : "Queued prompt";
+    dialog.setDescription(`${index + 1}. ${labels[item.state]}${snapshot.paused ? " · Queue paused" : ""}`);
+    const prompt = document.createElement("p"); prompt.className = "agentic-queue-details__prompt"; prompt.textContent = item.text;
+    const explanation = document.createElement("p"); explanation.className = "agentic-queue-details__explanation";
+    explanation.textContent = item.state === "held"
+      ? "This prompt needs review and will not run when the queue resumes. Copy it to the composer to submit it again."
+      : item.mode === "steer" ? "A user update for the next model call in the current job."
+        : item.state === "pending" ? "This prompt will start after the current job and earlier queued prompts finish."
+          : "This prompt has already been handed off. It can no longer be edited or reordered.";
+    const actions = document.createElement("div"); actions.className = "agentic-queue-details__actions";
+    if (item.state === "pending" && item.mode === "queue")
+      for (const [label, action] of [["Move earlier", "earlier"], ["Move later", "later"]] as const)
+        actions.append(this.button(label, () => void this.edit(item, action)));
     if (item.state === "held") actions.append(this.button("Copy to composer", () => {
       const goal = this.options.elements.goal;
       goal.value = goal.value ? `${goal.value}\n\n${item.text}` : item.text;
-      goal.dispatchEvent(new Event("input", { bubbles: true })); goal.focus();
+      this.#focusComposerOnClose = true;
+      goal.dispatchEvent(new Event("input", { bubbles: true })); dialog.close();
     }));
-    if (item.state === "pending" || item.state === "held") actions.append(this.button("Remove", () => void this.edit(item, "remove")));
-    card.append(top, preview, actions); return card;
+    if (item.state === "pending" || item.state === "held") {
+      const remove = this.button("Remove", () => void this.edit(item, "remove"));
+      remove.dataset.variant = "danger-quiet"; actions.append(remove);
+    }
+    if (canControlQueue)
+      actions.append(this.button(snapshot.paused ? "Resume queue" : "Pause queue", () => void this.togglePause()));
+    for (const button of actions.querySelectorAll<HTMLButtonElement>("button")) button.disabled = this.#busy;
+    const focused = document.activeElement instanceof HTMLButtonElement && dialog.body.contains(document.activeElement)
+      ? document.activeElement.textContent : undefined;
+    dialog.body.replaceChildren(prompt, explanation, actions, this.#detailsFeedback);
+    if (focused !== undefined) ([...actions.querySelectorAll<HTMLButtonElement>("button")]
+      .find(button => button.textContent === focused) ?? dialog.element?.querySelector<HTMLButtonElement>(".br-dialog-window__close"))?.focus();
   }
   private edit(item: PendingInput, action: "earlier" | "later" | "remove") {
     return this.mutate(() => this.options.operations.edit({ sessionId: this.options.sessionId,
@@ -183,7 +267,7 @@ export class PromptQueueController {
     this.beginMutation();
     try { const snapshot = await action(); if (!this.#disposed) { finish?.(); this.apply(snapshot); } }
     catch { if (!this.#disposed) {
-      this.#feedback = "The queue changed or could not be updated. Review the current stack before retrying.";
+      this.#feedback = "The queue changed or could not be updated. Review the current queue before retrying.";
       this.status.textContent = this.#feedback;
     } }
     finally { this.#busy = false; if (!this.#disposed) { this.options.onChange(); void this.refresh(); } }
@@ -197,11 +281,18 @@ export class PromptQueueController {
   }
   private button(label: string, action: () => void) {
     const button = document.createElement("button"); button.type = "button";
-    button.className = "agentic-queue__action"; button.textContent = label;
+    button.className = "br-button agentic-queue__action"; button.dataset.variant = "quiet"; button.textContent = label;
     button.addEventListener("click", action); return button;
+  }
+  private iconButton(label: string, icon: "edit" | "info", action: () => void) {
+    const button = this.button(label, action);
+    button.classList.add("br-icon-button"); button.dataset.queueAction = icon;
+    button.setAttribute("aria-label", label); setUiTooltip(button, label);
+    button.replaceChildren(createIconElement(icon)); return button;
   }
   dispose(): void {
     this.#disposed = true; this.#abort.abort(); clearTimeout(this.#timer);
+    this.#details?.dispose();
     this.panel.remove(); this.steer.remove();
   }
 }

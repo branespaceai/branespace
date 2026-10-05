@@ -1,5 +1,5 @@
 import { Button, Checkbox, Icon, NumberField, Select, TextField } from "@brane-uikit";
-import { For, Show, createSignal } from "solid-js";
+import { For, Show, createSignal, onMount } from "solid-js";
 import type { JsonValue } from "../../contracts/plugins/pluginSettings";
 import { CapabilityModelSelector, modelSelectorCapability, type CapabilityModelOptionsOperations } from "./CapabilityModelSelector";
 import "./schema-fields.css";
@@ -95,6 +95,10 @@ export function SchemaFields(props: {
   }
   return <Show when={simple()} fallback={<p>This schema contains structured fields. Use the complete document editor.</p>}>
     <For each={fields()}>{([name, field]) => {
+      let selectRoot: HTMLDivElement | undefined;
+      const [popupOwner, setPopupOwner] = createSignal<HTMLElement>();
+      // Keep options within the containing modal's focus and accessibility boundary.
+      onMount(() => setPopupOwner(selectRoot?.closest<HTMLElement>('[role="dialog"], [role="alertdialog"]') ?? undefined));
       const [touched, setTouched] = createSignal(false);
       const label = fieldLabel(name, field);
       const required = () => jsonObject(props.schema) && Array.isArray(props.schema.required) && props.schema.required.includes(name);
@@ -163,7 +167,7 @@ export function SchemaFields(props: {
             <NumberField.ErrorMessage class="br-error">{issue()}</NumberField.ErrorMessage>
           </NumberField>
       }>
-        <Select class="br-field" options={options()} optionValue="value" optionTextValue="label"
+        <Select ref={selectRoot} class="br-field" options={options()} optionValue="value" optionTextValue="label"
           value={options().find(option => option.value === String(props.values[name] ?? "")) ?? null}
           onChange={option => change(name, (field.enum as JsonValue[]).find(item => String(item) === option?.value))}
           disabled={props.disabled} required={required()} placeholder="Choose…" validationState={invalid() ? "invalid" : "valid"}
@@ -179,7 +183,7 @@ export function SchemaFields(props: {
           </Select.Trigger>
           <Show when={description()}>{text => <Select.Description class="schema-field__description">{text()}</Select.Description>}</Show>
           <Select.ErrorMessage class="br-error">{issue()}</Select.ErrorMessage>
-          <Select.Portal><Select.Content class="br-popup br-select-popup"><Select.Listbox class="br-listbox" /></Select.Content></Select.Portal>
+          <Select.Portal mount={popupOwner()}><Select.Content class="br-popup br-select-popup"><Select.Listbox class="br-listbox" /></Select.Content></Select.Portal>
         </Select>
       </Show>;
     }}</For>

@@ -34,6 +34,10 @@ from branespace.kernel.domain.governance.http_command_authority import (
 )
 from branespace.kernel.domain.substrate.status import KernelStatus, StatusCheck, StatusState
 from branespace.surfaces.http.application.asgi import create_asgi_app
+from branespace.surfaces.http.application.runtime_reconciliation import (
+    RuntimeRolloverAfterResponseMiddleware,
+    arm_runtime_rollover_after_response,
+)
 from branespace.surfaces.http.application.services import HttpServices
 from branespace.surfaces.http.features.extensions.plugin_management.contracts import (
     PluginLifecycleChangeProjection,
@@ -46,10 +50,6 @@ from branespace.surfaces.http.features.extensions.plugin_management.lifecycle_sc
 from branespace.surfaces.http.features.extensions.plugin_management.routes import (
     PLUGIN_AGENT_ACTIVITY_CODE,
     post_plugin_enable,
-)
-from branespace.surfaces.http.features.extensions.plugin_management.runtime_reconciliation import (
-    RuntimeRolloverAfterResponseMiddleware,
-    arm_runtime_rollover_after_response,
 )
 from tests.support.http.fakes import StaticStatusService
 
@@ -376,7 +376,7 @@ class HttpPluginLifecycleRouteTests(unittest.TestCase):
             ["inner_failed"],
         )
         with self.assertLogs(
-            "branespace.surfaces.http.features.extensions.plugin_management.runtime_reconciliation",
+            "branespace.surfaces.http.application.runtime_reconciliation",
             level="ERROR",
         ) as logged:
             requester_failure_events = asyncio.run(

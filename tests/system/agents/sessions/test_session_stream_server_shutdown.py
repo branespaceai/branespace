@@ -21,12 +21,12 @@ from branespace.app.server.application.web_shell_core_child import (
     serve_web_shell_core_child,
 )
 from branespace.surfaces.http.application.asgi import create_asgi_app
+from branespace.surfaces.http.application.runtime_reconciliation import (
+    arm_runtime_rollover_after_response,
+)
 from branespace.surfaces.http.features.agents.agent_sessions.contracts import (
     AgentSessionProjection,
     AgentSessionSummaryProjection,
-)
-from branespace.surfaces.http.features.extensions.plugin_management.runtime_reconciliation import (
-    arm_runtime_rollover_after_response,
 )
 from tests.integration.agents.sessions.http_session_fixtures import (
     AUTHORIZATION,

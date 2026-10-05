@@ -29,6 +29,16 @@ computer output, or other sensitive user data.
 
 ## Current trust boundaries
 
+- ADR-172 admits local scheduled submissions from canonical occurrence claims.
+  The replaceable calendar provider receives only a recurrence and UTC bound,
+  without prompts, credentials or an execution callback. Saving a task delegates
+  repeated submission to its captured Profile; every run retains normal model
+  and effect permissions. Private, finite per-occurrence presentation custody
+  can be claimed only by a currently authenticated Shell. It is not a browser
+  binding or a general submission identity, is never persisted, cannot approve
+  an action by itself, and expires on Core restart. Claims and uncertain effects
+  are never automatically replayed after interruption.
+
 - ADR-148 separates a finite configured Web action request budget from response
   validation. A provider-side action or cost ceiling cannot be guaranteed by
   that request. Fully completed, validated answers remain usable after an
@@ -321,12 +331,12 @@ Branespace is currently a local-first, same-user, trusted-host system:
   ineffective verification loop; it stays locked and requires a full
   Branespace process restart. Page reload is not acknowledgment and cannot
   discharge the held operation. The same mounted runtime remains unverified.
-  Each installed supervisor lifetime has a random non-secret UUID that remains
-  stable across its child-pair rollovers and changes on a new outer-supervisor
-  launch. For a validated current authority result, `supervisor_lifetime_id`,
+  Each supervisor-owned runtime lifetime has a random non-secret UUID that stays
+  stable across automatic child-pair rollovers and changes on an outer launch
+  or a confirmed operator restart. For a validated current authority result, `supervisor_lifetime_id`,
   not Core `generation_id`, is the exact discriminator between a same-supervisor
   child-pair rollover and a full Branespace restart. Only a different
-  outer-supervisor lifetime may
+  supervisor-owned runtime lifetime may
   atomically replace the exact stale hold with a durable pending recovery
   notice. Current active binding custody, exact Origin, hold, held-lifetime, and
   held-generation identities fence the transition; historical binding and
@@ -339,6 +349,18 @@ Branespace is currently a local-first, same-user, trusted-host system:
   managed reconnection exists. Supervised development uses the same exact
   generation verification and durable reconciliation hold as installed Core.
   This is not generic runtime reload or plugin-controlled restart authority.
+- System → Restart is a fixed, authenticated operator command with explicit
+  confirmation and an exact expected Core generation. It reuses graceful
+  shutdown and settlement; it cannot force termination, repair storage, select
+  a process, or replay work. Duplicate requests coalesce per Core generation.
+  After old-child settlement a distinct host-only exit status starts a new
+  runtime lifetime on retained listeners. This changes `supervisor_lifetime_id`
+  for hold recovery; automatic plugin rollover and crash recovery do not.
+  The bridge can renew binding authority for this operation during a lifecycle
+  hold, but cannot expose ordinary commands or erase that hold. It reloads only
+  after authenticated proof of a new generation and lifetime, never retries the
+  restart command automatically, and reports an unverified timeout honestly.
+  A fully unresponsive Core or an unsupervised launch needs native recovery.
 - Computer-resource providers can perform approved actions with the current
   user's authority. Cancellation cannot guarantee that an already dispatched
   external effect has stopped, and uncertain effects must not be retried
@@ -609,7 +631,7 @@ Branespace is currently a local-first, same-user, trusted-host system:
   navigates to the local view; it grants no approval and changes no inbox state.
 - An activated plugin may separately declare an ADR-153 sandboxed application
   view backed by exact verified local JavaScript and optional CSS. Before any
-  such byte executes, host-owned UI requires memory-only consent bound to the
+  v1/v2 byte executes, host-owned UI requires memory-only consent bound to the
   exact plugin release, declaration, runtime-artifact and individual asset
   digests, and same-manifest record types and query/read scopes. The frame gets
   no bearer, generic transport, direct record writer, or destructive
@@ -644,9 +666,16 @@ Branespace is currently a local-first, same-user, trusted-host system:
   retained as a content object with canonical invocation/conversation provenance;
   raw tool transcripts remain ephemeral. Failed or uncertain calls release no
   snapshot. Capture failures cannot change settlement or justify retry. Discovery
-  carries no result data; content and verified executable assets require exact
-  renderer, source-binding and conversation consent. Current release and source
-  authority are checked again on read. The frame can read only its assigned
+  carries no result data. Eligible v4 particles automatically present their
+  exact captured result using verified installed assets. Revoke automatic view
+  closes the frame, fences pending reads and saves a browser-local per-particle
+  opt-out; explicit opening is then required. This preference is not a durable
+  grant. Unreadable preferences disable automatic opening, and failed preference
+  saves are reported. Current renderer release and
+  original successful invocation/capture provenance are checked again on read;
+  reading history does not prepare a live tool or reuse its grants. Ordinary
+  settings saves do not invalidate core-local source identity. A later source
+  selection cannot retarget a retained result. The frame can read only its assigned
   historical snapshot and appearance; it has no record query or mutation methods.
   This local profile does not retain remote results or expand iframe containment.
 - ADR-153 views may opt in to closed host appearance updates on their existing

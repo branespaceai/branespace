@@ -46,6 +46,15 @@ import { parseModelOnlyRunAuthority } from "./agenticProfileProjections";
 import { parseTurn } from "./agentSessionProjections";
 
 describe("Agentic Core HTTP adapter", () => {
+  test.each([true, false, null])("preserves Core input origin evidence (%s) without changing output artifacts", proof => {
+    const raw = sessionTurnResponse();
+    const attachments = raw.attachments.map(item => ({ ...item, is_first_appearance: proof }));
+    const turn = parseTurn({ ...raw, attachments }, SESSION_ID);
+    expect(turn.attachments[0]?.isFirstAppearance).toBe(proof);
+    expect(parseTurn(raw, SESSION_ID).attachments[0]?.isFirstAppearance).toBeUndefined();
+    expect(() => parseTurn({ ...raw, attachments: attachments.map(item => ({ ...item, is_first_appearance: "true" })) }, SESSION_ID)).toThrow();
+  });
+
   test.each([
     [null, true],
     [{ input_tokens: 100, output_tokens: 25, total_tokens: 125, model_calls: 3, reported_calls: 3, unreported_calls: 0 }, true],

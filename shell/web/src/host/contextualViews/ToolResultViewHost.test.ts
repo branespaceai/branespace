@@ -4,12 +4,13 @@ import type { SandboxedPluginViewOptions } from "../pluginViews/sandboxedPluginV
 import { FeedbackVisibility } from "../../modules/spatial/filtering/feedbackVisibility";
 import { feedbackControls } from "../../modules/spatial/records/feedbackControls";
 import type { FeedbackAssessment, FeedbackOperations, FeedbackSubject } from "../../contracts/feedback/feedback";
-import { ToolResultViewHost } from "./ToolResultViewHost";
-const captured = vi.hoisted(() => ({ controllers: [] as { options: SandboxedPluginViewOptions; dispose: ReturnType<typeof vi.fn> }[] }));
+import { AutomaticViewPreference } from "./automaticViewPreference";
+import { ToolResultViewHost, type ToolResultFeedback } from "./ToolResultViewHost";
+const captured = vi.hoisted(() => ({ mount: vi.fn<(owner: HTMLElement) => Promise<void>>(), controllers: [] as { options: SandboxedPluginViewOptions; dispose: ReturnType<typeof vi.fn> }[] }));
 vi.mock("../pluginViews/sandboxedPluginView", () => ({ SandboxedPluginViewController: class {
   dispose = vi.fn();
   constructor(readonly options: SandboxedPluginViewOptions) { captured.controllers.push(this); }
-  async mount(owner: HTMLElement) { owner.replaceChildren(document.createElement("iframe")); }
+  async mount(owner: HTMLElement) { owner.replaceChildren(document.createElement("iframe")); await captured.mount(owner); }
 } }));
 const digest = (char: string) => `sha256:${char.repeat(64)}`;
 const offer: PluginToolResultOffer = { focusVersionId: "conversation-1@messages:1", resultId: "result-1", conversationId: "conversation-1", turnId: "turn-1", capturedAt: "2026-09-28T12:00:00Z", sourceBindingDigest: digest("a"),
@@ -17,22 +18,27 @@ const offer: PluginToolResultOffer = { focusVersionId: "conversation-1@messages:
     declarationDigest: digest("b"), manifestDigest: digest("c"), activationLifecycleRevision: 1, runtimeArtifactRevision: digest("d"), assets: [], recordAccess: [], operationAccess: [],
     toolResultAccess: { providerId: "example.app.query", capabilityName: "example.query", responseField: "presentation_json", contractReference: { stewardPluginId: "example.app", contractId: "example.query.v1", contractDigest: digest("e") } } } };
 const cleanups: (() => void)[] = [];
-beforeEach(() => { captured.controllers.length = 0; document.body.replaceChildren(); });
-afterEach(() => { cleanups.splice(0).forEach(fn => fn()); vi.clearAllMocks(); });
+beforeEach(() => { captured.controllers.length = 0; captured.mount.mockResolvedValue(undefined); document.body.replaceChildren(); localStorage.clear(); });
+afterEach(() => { cleanups.splice(0).forEach(fn => fn()); vi.restoreAllMocks(); captured.mount.mockReset(); });
 const settle = async () => { for (let n = 0; n < 30; n++) await Promise.resolve(); };
-function setup() {
+function setup(extra: { feedback?: ToolResultFeedback; capacity?: () => number } = {}) {
   const owner = document.createElement("section"); document.body.append(owner);
   const operations = { listPluginViewTypes: vi.fn(), readPluginViewAsset: vi.fn(), listPluginViewToolResults: vi.fn(async () => [offer]), readPluginViewToolResult: vi.fn(async () => ({ schema_version: 1 })) };
-  const host = new ToolResultViewHost({ owner, pluginViews: () => operations, onChanged: vi.fn() });
+  const host = new ToolResultViewHost({ owner, pluginViews: () => operations, onChanged: vi.fn(), ...extra });
   cleanups.push(() => host.dispose()); host.setConversation(offer.conversationId);
   return { host, owner, operations };
 }
 function click(text: string) { const button = [...document.querySelectorAll("button")].find(item => item.textContent === text); expect(button).toBeDefined(); button!.click(); }
-test("offers independently of relevance, discloses only after consent, and preserves the frame on refresh", async () => {
-  const { host, operations } = setup(); await settle();
-  expect(document.body.textContent).toContain("Interactive query result available");
-  expect(captured.controllers).toHaveLength(0); expect(operations.readPluginViewToolResult).not.toHaveBeenCalled();
-  click("Allow and open interactive view"); await settle();
+test("opens eligible results automatically and preserves the frame on refresh", async () => {
+  const { host, operations, owner } = setup(); await settle();
+  const capturedAt = owner.querySelector("header time")!;
+  expect(capturedAt.getAttribute("datetime")).toBe(offer.capturedAt);
+  expect(capturedAt.textContent).toBe(new Date(offer.capturedAt).toLocaleString());
+  expect(owner.querySelector(".contextual-view__attribution")).toBeNull();
+  expect(owner.querySelector<HTMLElement>('[role="status"]')!.hidden).toBe(true);
+  expect(owner.querySelector('[role="status"]')!.textContent).toBe("");
+  expect(operations.readPluginViewToolResult).not.toHaveBeenCalled();
+
   expect(captured.controllers).toHaveLength(1);
   await captured.controllers[0]!.options.toolResult!.read(new AbortController().signal);
   expect(operations.readPluginViewToolResult).toHaveBeenCalledWith({ offer, signal: expect.any(AbortSignal) });
@@ -40,29 +46,28 @@ test("offers independently of relevance, discloses only after consent, and prese
   operations.listPluginViewToolResults.mockResolvedValue([offer, { ...offer, resultId: "result-2" }]);
   await host.refresh(); await settle(); expect(captured.controllers).toHaveLength(2);
 });
-test("a changed source requires consent again and revokes access through the old gateway", async () => {
-  const { host, operations } = setup(); await settle(); click("Allow and open interactive view"); await settle();
+test("a changed source destroys the old gateway before automatically mounting the current offer", async () => {
+  const { host, operations } = setup(); await settle();
   const old = captured.controllers[0]!;
   operations.listPluginViewToolResults.mockResolvedValue([{ ...offer, sourceBindingDigest: digest("f") }]);
-  await host.refresh(); expect(old.dispose).toHaveBeenCalled(); expect(captured.controllers).toHaveLength(1);
-  expect(document.body.textContent).toContain("Allow and open interactive view");
+  await host.refresh(); expect(old.dispose).toHaveBeenCalled(); expect(captured.controllers).toHaveLength(2);
   await expect(old.options.toolResult!.read(new AbortController().signal)).rejects.toThrow();
 });
-test("invalidation can resume the same conversation without restoring old grants", async () => {
-  const { host } = setup(); await settle(); click("Allow and open interactive view"); await settle();
+test("invalidation recreates automatic views with fresh controllers", async () => {
+  const { host } = setup(); await settle();
   host.invalidate(); expect(document.querySelector("iframe")).toBeNull();
   host.setConversation(offer.conversationId); await settle();
-  expect(document.body.textContent).toContain("Allow and open interactive view"); expect(captured.controllers).toHaveLength(1);
+  expect(document.querySelector("iframe")).not.toBeNull(); expect(captured.controllers).toHaveLength(2);
 });
 test("an unavailable source removes the frame and offers an actionable retry", async () => {
-  const { host, operations } = setup(); await settle(); click("Allow and open interactive view"); await settle();
+  const { host, operations } = setup(); await settle();
   operations.listPluginViewToolResults.mockRejectedValueOnce(new Error("private source detail")); await host.refresh();
   expect(document.querySelector("iframe")).toBeNull(); expect(document.body.textContent).toContain("Retry");
   expect(document.body.textContent).not.toContain("private source detail");
 });
 
 test("Close keeps a reopenable particle and fences the old frame even after reopening", async () => {
-  const { host } = setup(); await settle(); click("Allow and open interactive view"); await settle();
+  const { host } = setup(); await settle();
   const old = captured.controllers[0]!;
   click("Close");
   expect(host.size).toBe(0); expect(host.visibleSize).toBe(1);
@@ -75,11 +80,153 @@ test("Close keeps a reopenable particle and fences the old frame even after reop
   expect(document.querySelector("iframe")).not.toBeNull();
 });
 test("revocation retains the card and requires consent again", async () => {
-  const { host } = setup(); await settle(); click("Allow and open interactive view"); await settle();
-  const old = captured.controllers[0]!; click("Revoke access");
+  const { host } = setup(); await settle();
+  const old = captured.controllers[0]!; click("Revoke automatic view");
   expect(document.querySelector("iframe")).toBeNull(); expect(host.visibleSize).toBe(1);
   await host.refresh(); expect(document.body.textContent).toContain("Allow and open interactive view");
   await expect(old.options.toolResult!.read(new AbortController().signal)).rejects.toThrow();
+});
+test("the particle menu remembers revocation across hosts and manual opening does not re-enable it", async () => {
+  const first = setup(); await settle();
+  first.owner.className = "spatial-enhancement";
+  const trigger = first.owner.querySelector<HTMLButtonElement>(".particle-menu__trigger")!;
+  trigger.focus();
+  trigger.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true, cancelable: true }));
+  let item: HTMLElement | undefined;
+  await vi.waitFor(() => {
+    item = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find(item => item.textContent === "Revoke automatic view");
+    expect(item).toBeDefined();
+  });
+  item!.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
+  await vi.waitFor(() => expect(first.host.size).toBe(0));
+  expect(document.activeElement).toBe(trigger);
+  first.host.dispose(); first.owner.remove();
+
+  const second = setup(); await settle();
+  expect(second.host.size).toBe(0); expect(captured.controllers).toHaveLength(1);
+  click("Allow and open interactive view"); await settle();
+  expect(second.host.size).toBe(1);
+  expect(new AutomaticViewPreference().enabled(offer)).toBe(false);
+  const frame = second.owner.querySelector("iframe");
+  click("Enable automatic view"); await settle();
+  expect(second.owner.querySelector("iframe")).toBe(frame);
+  expect(new AutomaticViewPreference().enabled(offer)).toBe(true);
+  expect(localStorage.length).toBe(0);
+  second.host.dispose(); second.owner.remove();
+  const third = setup(); await settle();
+  expect(third.host.size).toBe(1);
+});
+test("opt-out is exact to the result and conversation and survives source or renderer drift", async () => {
+  new AutomaticViewPreference().setEnabled(offer, false);
+  const { host, operations, owner } = setup(); await settle();
+  expect(host.size).toBe(0);
+  operations.listPluginViewToolResults.mockResolvedValue([
+    { ...offer, sourceBindingDigest: digest("f"), view: { ...offer.view, activationLifecycleRevision: 2 } },
+    { ...offer, resultId: "result-2" },
+  ]);
+  await host.refresh(); await settle();
+  const cards = owner.querySelectorAll("article");
+  expect(cards[0]!.querySelector("iframe")).toBeNull();
+  expect(cards[0]!.textContent).toContain("Allow and open interactive view");
+  expect(cards[1]!.querySelector("iframe")).not.toBeNull();
+  expect(new AutomaticViewPreference().enabled({ ...offer, conversationId: "another" })).toBe(true);
+});
+test("revocation fences a read already in flight and late mount completion", async () => {
+  let finishMount!: () => void;
+  captured.mount.mockImplementationOnce(() => new Promise(resolve => { finishMount = resolve; }));
+  const { host, operations, owner } = setup(); await settle();
+  let finishRead!: (value: { schema_version: number }) => void;
+  operations.readPluginViewToolResult.mockImplementationOnce(() => new Promise(resolve => { finishRead = resolve; }));
+  const old = captured.controllers[0]!;
+  const pendingRead = old.options.toolResult!.read(new AbortController().signal);
+  const rejected = expect(pendingRead).rejects.toThrow();
+  click("Revoke automatic view");
+  finishRead({ schema_version: 1 }); finishMount(); await rejected; await settle();
+  expect(host.size).toBe(0); expect(old.dispose).toHaveBeenCalledOnce();
+  expect(owner.querySelector("iframe")).toBeNull();
+  expect(owner.textContent).toContain("Allow and open interactive view");
+  expect(owner.textContent).not.toContain("Query snapshot ·");
+});
+test("storage changes revoke an active frame from another window and disposal removes the listener", async () => {
+  const { host, owner } = setup(); await settle();
+  const old = captured.controllers[0]!;
+  new AutomaticViewPreference().setEnabled(offer, false);
+  window.dispatchEvent(new StorageEvent("storage", { key: localStorage.key(0), storageArea: localStorage }));
+  expect(old.dispose).toHaveBeenCalledOnce(); expect(host.size).toBe(0);
+  expect(owner.textContent).toContain("Allow and open interactive view");
+  new AutomaticViewPreference().setEnabled(offer, true);
+  window.dispatchEvent(new StorageEvent("storage", { key: null, storageArea: localStorage }));
+  await settle(); expect(host.size).toBe(1);
+  host.dispose();
+  window.dispatchEvent(new StorageEvent("storage", { key: null, storageArea: localStorage }));
+  expect(captured.controllers).toHaveLength(2); expect(owner.children).toHaveLength(0);
+});
+test("a stale Revoke menu item cannot re-enable a preference changed in another window", async () => {
+  const { host, owner } = setup(); await settle(); owner.className = "spatial-enhancement";
+  const trigger = owner.querySelector<HTMLButtonElement>(".particle-menu__trigger")!;
+  trigger.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true, cancelable: true }));
+  let item: HTMLElement | undefined;
+  await vi.waitFor(() => {
+    item = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find(item => item.textContent === "Revoke automatic view");
+    expect(item).toBeDefined();
+  });
+  new AutomaticViewPreference().setEnabled(offer, false);
+  window.dispatchEvent(new StorageEvent("storage", { key: localStorage.key(0), storageArea: localStorage }));
+  expect(host.size).toBe(0);
+  item!.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
+  await vi.waitFor(() => expect(document.querySelector('[role="menu"]')).toBeNull());
+  await settle();
+  expect(host.size).toBe(0); expect(new AutomaticViewPreference().enabled(offer)).toBe(false);
+});
+test("blocked browser storage falls back to manual opening and reports an unsaved choice", async () => {
+  vi.spyOn(Storage.prototype, "getItem").mockImplementation(() => { throw new Error("blocked"); });
+  const { host, owner } = setup(); await settle(); expect(host.size).toBe(0);
+  click("Allow and open interactive view"); await settle(); expect(host.size).toBe(1);
+  const frame = owner.querySelector("iframe");
+  vi.spyOn(Storage.prototype, "removeItem").mockImplementation(() => { throw new Error("blocked"); });
+  click("Enable automatic view"); await settle();
+  expect(owner.querySelector("iframe")).toBe(frame);
+  expect(owner.textContent).toContain("Browser could not save");
+  vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => { throw new Error("quota"); });
+  click("Revoke automatic view"); await settle();
+  expect(host.size).toBe(0); expect(owner.textContent).toContain("Browser could not save");
+  await host.refresh(); expect(host.size).toBe(0);
+  expect(owner.textContent).toContain("Allow and open interactive view");
+});
+test("automatic opening waits for known feedback and does not mount strongly rejected results", async () => {
+  let known = false, suppressed = false;
+  const feedback: ToolResultFeedback = {
+    controls: () => document.createElement("span"), subjectsChanged: vi.fn(),
+    suppresses: () => suppressed, allowsAutomaticOpen: () => known && !suppressed,
+  };
+  const { host } = setup({ feedback }); await settle();
+  expect(captured.controllers).toHaveLength(0);
+  known = true; suppressed = true; host.refreshFeedbackVisibility(); await settle();
+  expect(captured.controllers).toHaveLength(0); expect(host.visibleSize).toBe(0);
+  suppressed = false; host.refreshFeedbackVisibility(); await settle();
+  // Revealing a previously hidden result keeps it closed until explicit opening.
+  expect(captured.controllers).toHaveLength(0);
+  host.invalidate(); host.setConversation(offer.conversationId); await settle();
+  expect(host.size).toBe(1);
+});
+test("automatic opening preserves keyboard focus and waits for shared capacity", async () => {
+  const composer = document.createElement("textarea"); document.body.append(composer); composer.focus();
+  let capacity = 0;
+  const { host } = setup({ capacity: () => capacity }); await settle();
+  expect(host.size).toBe(0); expect(document.activeElement).toBe(composer);
+  capacity = 1; await host.refresh(); await settle();
+  expect(host.size).toBe(1); expect(document.activeElement).toBe(composer);
+  click("Close"); await host.refresh(); await settle();
+  expect(host.size).toBe(0); expect(captured.controllers).toHaveLength(1);
+});
+test("a terminated frame stays failed during polling until the user retries", async () => {
+  const { host } = setup(); await settle();
+  captured.controllers[0]!.options.onTerminated?.("disposed");
+  await host.refresh(); await settle();
+  expect(host.size).toBe(0); expect(captured.controllers).toHaveLength(1);
+  expect(document.body.textContent).toContain("Query view unavailable");
+  click("Retry"); await settle();
+  expect(host.size).toBe(1); expect(captured.controllers).toHaveLength(2);
 });
 test("shared feedback hides strong negatives, reveals their controls, and restores cleared results", async () => {
   const abort = new AbortController(); cleanups.push(() => abort.abort());
@@ -101,10 +248,11 @@ test("shared feedback hides strong negatives, reveals their controls, and restor
   host = new ToolResultViewHost({ owner, pluginViews: () => operations, onChanged: vi.fn(), feedback: {
     controls: (subject, signal) => feedbackControls({ subject, signal, operations: () => feedback, visibility }),
     suppresses: subject => visibility.suppresses(subject),
+    allowsAutomaticOpen: subject => visibility.allowsAutomaticOffer(subject),
     subjectsChanged: next => { subjects = next; visibility.update(offer.conversationId, next); },
   } });
   cleanups.push(() => host!.dispose()); host.setConversation(offer.conversationId); await settle();
-  click("Allow and open interactive view"); await settle();
+
   owner.querySelector<HTMLButtonElement>('[aria-label="Less useful in this conversation"]')!.click(); await settle();
   const strength = owner.querySelector<HTMLSelectElement>("select")!;
   strength.value = "3"; strength.dispatchEvent(new Event("change")); await settle();
@@ -119,7 +267,7 @@ test("shared feedback hides strong negatives, reveals their controls, and restor
 });
 
 test("conversation revisions refresh feedback without remounting an open result", async () => {
-  const { host, operations } = setup(); await settle(); click("Allow and open interactive view"); await settle();
+  const { host, operations } = setup(); await settle();
   const frame = document.querySelector("iframe");
   operations.listPluginViewToolResults.mockResolvedValue([{ ...offer, focusVersionId: "conversation-1@messages:2" }]);
   await host.refresh(); expect(document.querySelector("iframe")).toBe(frame); expect(captured.controllers).toHaveLength(1);
@@ -131,9 +279,9 @@ test("compact particles do not consume the open-interface limit", async () => {
     readPluginViewToolResult: vi.fn(async () => ({})) };
   const host = new ToolResultViewHost({ owner, pluginViews: () => operations, onChanged: vi.fn(), capacity: () => 1 });
   cleanups.push(() => host.dispose()); host.setConversation(offer.conversationId); await settle();
-  expect(host.visibleSize).toBe(2); expect(host.size).toBe(0);
-  click("Allow and open interactive view"); await settle();
-  click("Allow and open interactive view"); await settle();
+  expect(host.visibleSize).toBe(2); expect(host.size).toBe(1);
+  click("Open interactive view"); await settle();
+
   expect(host.size).toBe(1); expect(owner.textContent).toContain("Close an open interface");
   click("Close");
   const cards = owner.querySelectorAll("article");

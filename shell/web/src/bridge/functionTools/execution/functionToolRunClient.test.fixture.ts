@@ -77,6 +77,8 @@ export async function fixture(parentMetadata = meta) {
   let loseDecision = false;
   let submitResponse: ((body: Record<string, any>) => Promise<unknown>) | undefined;
   let receiptResponse: () => Promise<unknown> = async () => ({ state: "pending", submission: null });
+  let queueResponse: () => Promise<unknown> = async () => ({ control: { session_id: SESSION }, steering_turn_id: null, items: [] });
+  let routingResponse: () => Promise<unknown> = async () => null;
   let initialReadResponse: (() => Promise<unknown>) | undefined;
   let initialDecisionResponse: (() => Promise<unknown>) | undefined;
   let operationDecisionResponse: (() => Promise<unknown>) | undefined;
@@ -115,6 +117,9 @@ export async function fixture(parentMetadata = meta) {
         execution_profile: body.attachments?.length ? CONTEXTUAL_FUNCTION_TOOLS : TEXT_FUNCTION_TOOLS,
       }, duplicate: false };
     else if (url.pathname.endsWith("/function-tool-turns/submission")) value = await receiptResponse();
+    else if (url.pathname.startsWith("/api/v1/scheduled-tasks/presentation/")) return new Response("not scheduled", { status: 409 });
+    else if (url.pathname.endsWith("/inputs")) value = await queueResponse();
+    else if (url.pathname.endsWith("/routing-turns/submission")) value = await routingResponse();
     else if (url.pathname.endsWith("/initial-consent")) value = initialReadResponse ? await initialReadResponse() : initial;
     else if (url.pathname.includes("/initial-consent/")) {
       if (loseDecision) throw new Error("synthetic lost acknowledgement");
@@ -175,6 +180,8 @@ export async function fixture(parentMetadata = meta) {
     requests,
     setSubmitResponse(handler: NonNullable<typeof submitResponse>) { submitResponse = handler; },
     setReceiptResponse(handler: typeof receiptResponse) { receiptResponse = handler; },
+    setQueueResponse(handler: typeof queueResponse) { queueResponse = handler; },
+    setRoutingResponse(handler: typeof routingResponse) { routingResponse = handler; },
     setInitialReadResponse(handler: typeof initialReadResponse) { initialReadResponse = handler; },
     setInitialDecisionResponse(handler: typeof initialDecisionResponse) { initialDecisionResponse = handler; },
     setOperationDecisionResponse(handler: typeof operationDecisionResponse) { operationDecisionResponse = handler; },

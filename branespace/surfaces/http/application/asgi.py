@@ -9,6 +9,9 @@ from starlette.requests import Request
 from starlette.responses import JSONResponse, Response
 
 from branespace import __version__
+from branespace.surfaces.http.application.runtime_reconciliation import (
+    RuntimeRolloverAfterResponseMiddleware,
+)
 from branespace.surfaces.http.application.services import (
     HttpServices,
     LifespanStartupService,
@@ -55,6 +58,7 @@ from branespace.surfaces.http.features.agents.response_construction_selection.ro
 from branespace.surfaces.http.features.agents.routing_profiles.routes import (
     router as routing_profiles_router,
 )
+from branespace.surfaces.http.features.agents.scheduling.routes import router as scheduler_router
 from branespace.surfaces.http.features.agents.sequential_presets.function_tool_grant_routes import (
     router as function_tool_grants_router,
 )
@@ -82,9 +86,6 @@ from branespace.surfaces.http.features.extensions.plugin_management.routes impor
     plugin_settings_router,
     plugin_settings_schemas_router,
     plugins_router,
-)
-from branespace.surfaces.http.features.extensions.plugin_management.runtime_reconciliation import (
-    RuntimeRolloverAfterResponseMiddleware,
 )
 from branespace.surfaces.http.features.extensions.plugin_management.skills_routes import (
     skills_router,
@@ -136,6 +137,9 @@ from branespace.surfaces.http.features.governance.local_access.browser_binding_r
 )
 from branespace.surfaces.http.features.governance.local_access.presenter_routes import (
     router as web_shell_presenter_router,
+)
+from branespace.surfaces.http.features.governance.local_access.restart_routes import (
+    router as runtime_restart_router,
 )
 from branespace.surfaces.http.features.governance.local_access.routes import (
     router as shell_authority_handoff_router,
@@ -249,6 +253,7 @@ def create_asgi_app(*, services: HttpServices) -> FastAPI:
     app.include_router(agent_runs_router)
     app.include_router(agent_sessions_router)
     app.include_router(pending_inputs_router)
+    app.include_router(scheduler_router)
     app.include_router(agent_debugger_router)
     app.include_router(conversation_construction_router)
     app.include_router(function_tool_inspection_router)
@@ -308,6 +313,7 @@ def create_asgi_app(*, services: HttpServices) -> FastAPI:
     app.include_router(runtime_router)
     app.include_router(settings_router)
     app.include_router(shell_authority_handoff_router)
+    app.include_router(runtime_restart_router)
     app.include_router(spatial_semantic_neighborhoods_router)
     app.include_router(spatial_semantic_record_neighborhoods_router)
     app.include_router(status_router)
@@ -322,6 +328,11 @@ def create_asgi_app(*, services: HttpServices) -> FastAPI:
     app.add_middleware(
         RuntimeRolloverAfterResponseMiddleware,
         requester=services.request_runtime_rollover,
+        restart_requester=(
+            services.runtime_restart_command.request_after_response
+            if services.runtime_restart_command is not None
+            else None
+        ),
     )
     return app
 

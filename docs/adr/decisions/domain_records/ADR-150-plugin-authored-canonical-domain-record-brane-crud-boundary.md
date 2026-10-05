@@ -6,6 +6,10 @@ Date: 2026-08-29
 
 Accepted
 
+Amended in place on 2026-10-04 with owner approval, coordinated with
+ADR-153/154/159: core-local source identity excludes configuration revision.
+Settings history and compare-and-set remain distinct from dataset authority.
+
 Amended by ADR-159 on 2026-09-27 only for its opt-in typed execution context:
 a finite same-plugin record service may call existing host-owned record operations
 under the exact Engine caller, prepared authority and live grants. Plugins gain
@@ -91,8 +95,12 @@ activated data, not execution of plugin code. The plugin owns its tool behavior.
 
 The additive optional `expected_authority` on trusted read/full-replace requests
 contains exactly `mode_id`, `settings_revision` (or null without saved settings),
-and `scope_digest`. The host compares it with the actual selected dispatch
-authority, including its existing complete scope digest. A mismatch refuses
+and `scope_digest`. For core-local records, the host compares the selected mode
+and complete scope digest; `settings_revision` is configuration history, not
+dataset identity. The core-local v1 coordinate retains its revision slot as null:
+plugin release, authority declaration, selected mode and record declarations
+determine identity. An ordinary settings save therefore preserves that identity.
+A mode, release or declaration mismatch refuses
 before source access or mutation; callers cannot select a dormant authority.
 Core-local replacement performs this check inside the same transaction that
 holds settings selection stable through commit. Omission preserves existing

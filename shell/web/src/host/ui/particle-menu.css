@@ -1,0 +1,23 @@
+@layer br.layout {
+  .particle-menu { display: inline-flex; flex: none; margin-inline-start: auto; }
+  .particle-menu__trigger.br-icon-button,
+  .particle-width-toggle.br-icon-button {
+    --br-icon-button-size: 28px;
+    background: var(--br-raised);
+    border-color: var(--br-border);
+  }
+  .particle-menu__trigger .br-icon,
+  .particle-width-toggle .br-icon { width: 14px; height: 14px; }
+  .particle-width-toggle.br-icon-button { display: none; margin-inline-start: auto; }
+  .spatial-enhancement:not(.spatial-enhancement--full) .particle-width-toggle.br-icon-button { display: inline-flex; }
+  .particle-width-toggle + .particle-menu { margin-inline-start: 0; }
+  .particle-width-toggle[aria-pressed="true"] {
+    color: var(--br-accent);
+    background: var(--br-highlight);
+    border-color: var(--br-border-strong);
+  }
+  .particle-menu__items { min-width: 11rem; max-width: min(22rem, calc(100vw - 24px)); }
+  .particle-menu__items .br-menu-item { min-height: 30px; gap: 8px; }
+  .particle-menu__items .br-menu-item > :last-child { margin-inline-start: 0; overflow-wrap: anywhere; }
+  .particle-menu__items .br-icon { flex: none; }
+}

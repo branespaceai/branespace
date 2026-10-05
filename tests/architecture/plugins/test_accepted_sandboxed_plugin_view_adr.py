@@ -145,10 +145,28 @@ class AcceptedSandboxedPluginViewAdrTests(unittest.TestCase):
             "Capture failure never changes tool settlement or permits replay",
             "local-only services",
             "content-free offers",
-            "source-binding and conversation consent",
+            "original saved binding and successful invocation/conversation provenance",
+            "Live services are validated at capture, not prepared again",
+            "Renderer deactivation, release drift or invalid capture provenance",
             "Existing v1/v2/v3 and CRUD remain unchanged",
         ):
             self.assertIn(clause, decision)
+
+    def test_v4_automatic_presentation_preserves_exact_read_and_revocation(self):
+        decision = _decision()
+        for clause in (
+            "Eligible v4 result particles open automatically",
+            "automatic presentation grants no live read or effect authority",
+            "**Revoke automatic view**",
+            "per-result, per-conversation opt-out in this browser",
+            "**Enable automatic view**",
+            "Only this negative presentation preference persists, "
+            "never executable bytes, data, ports or a wildcard grant",
+            "Unreadable preferences require manual opening",
+            "never retries a failed or explicitly closed frame on polling",
+        ):
+            with self.subTest(clause=clause):
+                self.assertIn(clause, decision)
 
     def test_frame_and_mutation_authority_remain_host_bounded(self) -> None:
         decision = _decision()

@@ -101,6 +101,11 @@ Amended by ADR-159 on 2026-09-06: the absolute generic-invoker exclusion gains o
 
 Amended by ADR-160 on 2026-09-06: only two closed OAuth plugin API leaves expose exact metadata-only effect packages and operation-affine private context/transport/result-sink protocols; activated fixed first-party handlers own wire behavior, with no private coordinator imports.
 
+Amended by ADR-172 on 2026-10-04 for plugin-owned calendar calculation,
+canonical scheduled occurrence admission and its explicit, finite deferred
+local presentation authority. Only ADR-172's named scheduling boundary changes;
+ordinary execution, browser authority and per-effect permissions remain exact.
+
 ## Context
 
 branespace must allow plugins to complement, substitute, and compose with one

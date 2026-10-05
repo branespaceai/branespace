@@ -103,6 +103,7 @@ class AppFunctionToolWebEndpoint:
         )
         self._lock, self._closed = RLock(), False
         self._owners = OrderedDict()
+        self.scheduled_owners = lambda: ()
 
     def require_surface(self, *, authority_scope, shell_origin, presenter_session_id):
         """Check real presenter authority before a route reads a command body."""
@@ -264,8 +265,10 @@ class AppFunctionToolWebEndpoint:
     def tool_session(self, *, job_id, **surface):
         with _errors():
             surface = self.require_surface(**surface)
-            _, session = self._owner(job_id=job_id).tool_presentation(job_id=job_id, **surface)
-            metadata = self._presenters.describe_tool_operation_session(
+            owner = self._owner(job_id=job_id)
+            _, session = owner.tool_presentation(job_id=job_id, **surface)
+            registry = getattr(owner, "presentation_registry", self._presenters)
+            metadata = registry.describe_tool_operation_session(
                 job_id=job_id, presenter_session_id=session.presenter_session_id
             )
             if metadata is None:
@@ -275,10 +278,12 @@ class AppFunctionToolWebEndpoint:
     def retire_tool_session(self, *, job_id, tool_presenter_session_id, **surface):
         with _errors():
             surface = self.require_surface(**surface)
-            _, session = self._owner(job_id=job_id).tool_presentation(job_id=job_id, **surface)
+            owner = self._owner(job_id=job_id)
+            _, session = owner.tool_presentation(job_id=job_id, **surface)
             if session.presenter_session_id != tool_presenter_session_id:
                 raise FunctionToolWebEndpointUnavailable()
-            retired = self._presenters.retire_tool_operation_session(
+            registry = getattr(owner, "presentation_registry", self._presenters)
+            retired = registry.retire_tool_operation_session(
                 job_id=job_id, presenter_session_id=tool_presenter_session_id
             )
             return dict(
@@ -471,9 +476,12 @@ class AppFunctionToolWebEndpoint:
             raise FunctionToolWebEndpointUnavailable()
         return presenter
 
+    def _control_owners(self):
+        return tuple(owner for _, owner in self._owners.values()) + tuple(self.scheduled_owners())
+
     def notify_durable_cancellation_request(self, *, session_id, turn_id):
         with self._lock:
-            owners = tuple(owner for _, owner in self._owners.values())
+            owners = self._control_owners()
         for owner in owners:
             session, turn, _, finished = owner.control_identity()
             if (session, turn) == (session_id, turn_id) and not finished:
@@ -485,7 +493,7 @@ class AppFunctionToolWebEndpoint:
         with self._lock:
             if self._closed:
                 return None
-            for _, owner in self._owners.values():
+            for owner in self._control_owners():
                 presenter = owner.computer_presentation()
                 if presenter is not None and presenter.challenge_id == challenge_id:
                     return presenter
@@ -496,7 +504,7 @@ class AppFunctionToolWebEndpoint:
         with self._lock:
             if self._closed:
                 return None
-            for _, owner in self._owners.values():
+            for owner in self._control_owners():
                 if owner.control_identity()[1] == turn_id:
                     presenter = owner.computer_presentation()
                     return None if presenter is None else presenter.challenge_id
@@ -509,7 +517,7 @@ class AppFunctionToolWebEndpoint:
         with self._lock:
             if self._closed:
                 raise FunctionToolWebEndpointUnavailable()
-            for _, owner in self._owners.values():
+            for owner in self._control_owners():
                 session, turn, job, _ = owner.control_identity()
                 if (
                     job_id is not None

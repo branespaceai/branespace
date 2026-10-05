@@ -9,7 +9,7 @@ from __future__ import annotations
 import hashlib
 from collections.abc import Callable, Mapping
 from contextlib import nullcontext
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, replace
 from pathlib import Path
 from threading import get_ident
 from typing import Any
@@ -20,9 +20,17 @@ from branespace.app.services.extensions.runtime.mounted.mounted_currentness impo
     _borrow_published_runtime_sources,
 )
 from branespace.bootstrap.adapters.secrets.registry import default_secret_vault_registry
+from branespace.data_layer.sqlite.database.manager import (
+    SQLiteDatabaseSessionFactory,
+    database_path,
+)
+from branespace.data_layer.sqlite.extensions.plugin_settings.store import SQLitePluginSettingsStore
 from branespace.kernel.domain.capabilities.contract_encoding import canonical_json_bytes
 from branespace.kernel.domain.domain_records.external_authority import (
     DomainRecordExternalAuthorityRequest,
+)
+from branespace.kernel.domain.extensions.domain_record_authorities import (
+    selected_domain_record_authority_mode_id,
 )
 from branespace.kernel.domain.extensions.domain_records import (
     DomainRecordValidationError,
@@ -42,6 +50,7 @@ from .authority import (
     DomainRecordAuthorityConflict,
     DomainRecordAuthorityUnavailable,
     ResolvedDomainRecordAuthority,
+    _local_coordinate_digest,
     local_domain_record_authority_coordinate_digest,
     resolve_domain_record_authority,
 )
@@ -169,6 +178,35 @@ class PreparedDomainRecordService:
         self.effect_floor = self.authority_descriptor["effect_floor"]
         self.risk_floor = self.authority_descriptor["risk_floor"]
         self.dependencies = self._source.dependencies
+
+    def accepts_binding_fingerprint(self, fingerprint: str) -> bool:
+        """Prove exact equivalence of a legacy local binding without rewriting it."""
+        if fingerprint == self.fingerprint:
+            return True
+        source = self._source
+        anchor = source.records[0]
+        if not source.selected.is_core_local or anchor.authority is None:
+            return False
+        with SQLiteDatabaseSessionFactory(database_path(self._home)).readonly() as connection:
+            for snapshot in SQLitePluginSettingsStore(connection).history(plugin_id=self._plugin):
+                if (
+                    snapshot.plugin_version != anchor.plugin_version
+                    or snapshot.manifest_digest != anchor.manifest_digest
+                    or selected_domain_record_authority_mode_id(anchor.authority, snapshot.settings)
+                    != source.selected.mode.id
+                ):
+                    continue
+                legacy_scope = _local_coordinate_digest(
+                    source.records,
+                    selected=source.selected,
+                    settings_revision=snapshot.revision,
+                )
+                if (
+                    _digest(self._descriptor(replace(source, scope_digest=legacy_scope)))
+                    == fingerprint
+                ):
+                    return True
+        return False
 
     def _capture(self) -> _Source:
         borrowed = nullcontext(None)

@@ -33,6 +33,9 @@ from branespace.app.services.agents.sessions.lifecycle.command_support import (
     SESSION_TITLE_MAX_CHARACTERS,
 )
 from branespace.bootstrap.adapters.object_store.local.store import LocalObjectStore
+from branespace.data_layer.sqlite.agents.conversation_turns.attachments import (
+    first_appearance_attachment_versions,
+)
 from branespace.data_layer.sqlite.agents.conversation_turns.store import (
     SQLiteAgentSessionTurnStore,
 )
@@ -349,6 +352,19 @@ def _token_usage(
         return {}
 
 
+def _first_attachment_versions(
+    app_home: Path, record: AgentSessionTurnRecord
+) -> frozenset[str] | None:
+    if not record.attachments:
+        return frozenset()
+    try:
+        with closing(connect_readonly_database(database_path(app_home))) as connection:
+            return first_appearance_attachment_versions(connection, record)
+    except _SESSION_READ_ERRORS:
+        # Missing origin evidence suppresses enrichment, never the conversation.
+        return None
+
+
 def _turn_view(
     app_home: Path,
     record: AgentSessionTurnRecord,
@@ -366,6 +382,7 @@ def _turn_view(
         output_blocks, output_error = _read_text_blocks(app_home, record.output_content_object_id)
     output_artifacts, output_artifacts_error = _read_output_artifacts(app_home, record)
     acquired_artifacts, acquired_artifacts_error = _read_acquired_artifacts(app_home, record)
+    first_versions = _first_attachment_versions(app_home, record)
     return AgentSessionTurnView(
         turn_id=record.turn_id,
         session_id=record.conversation_id,
@@ -384,6 +401,11 @@ def _turn_view(
                 display_name=item.display_name,
                 media_type=item.media_type,
                 size_bytes=item.size_bytes,
+                is_first_appearance=(
+                    item.artifact_version_id in first_versions
+                    if first_versions is not None
+                    else None
+                ),
             )
             for item in record.attachments
         ),

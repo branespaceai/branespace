@@ -1,4 +1,6 @@
 import type { AgentSessionView } from "../../../contracts/agents/agentic";
+import { TEXT_FUNCTION_TOOLS, CONTEXTUAL_FUNCTION_TOOLS, OPTIONAL_CONTEXT_FUNCTION_TOOLS,
+  INSTRUCTION_CONTEXT_FUNCTION_TOOLS, UNIFIED_FUNCTION_TOOLS } from "../../../contracts/functionTools/functionTools";
 import type {
   FunctionToolConsentReview,
   FunctionToolConversationOperations,
@@ -44,6 +46,7 @@ export class FunctionToolRunControls {
   #expiry: ReturnType<typeof setTimeout> | undefined;
   #disposed = false;
   #stopped = false;
+  #recoverQueued = false;
   readonly #artifact: ComputerArtifactApprovalControls;
   #artifactAttention = false;
   #toolAttention = false;
@@ -123,12 +126,14 @@ export class FunctionToolRunControls {
     if (active && !this.root.hidden) this.focus();
   }
 
-  start(turnId: string): void {
+  start(turnId: string, recoverQueued = false): void {
     if (this.#disposed) return;
+    if (this.#turnId === turnId && (this.#stopped || !this.#issue)) return;
     this.#abort.abort();
     this.#abort = new AbortController();
     this.#artifact.stop();
     this.#turnId = turnId;
+    this.#recoverQueued = recoverQueued;
     this.#initialRevision = this.#operationRevision = 0;
     this.#initialRunning = false;
     this.#operationStarted = false;
@@ -142,10 +147,11 @@ export class FunctionToolRunControls {
   }
 
   reconcile(view: AgentSessionView): void {
+    const retainedTurnId = this.#turnId;
     const turn = view.turns.find((item) => item.turnId === this.#turnId);
     if (
-      turn &&
-      !["queued", "running", "cancellation_requested"].includes(turn.state)
+      retainedTurnId && ((turn && !["queued", "running", "cancellation_requested"].includes(turn.state)) ||
+        (!turn && view.summary.activeTurnId !== retainedTurnId))
     ) {
       this.#abort.abort();
       this.#artifact.stop();
@@ -155,12 +161,20 @@ export class FunctionToolRunControls {
         // The stable facade returns a rejected promise if authority was retired.
         void Promise.resolve(this.operations.forgetTurn({
           sessionId: this.sessionId,
-          turnId: turn.turnId,
+          turnId: retainedTurnId,
         })).catch(() => undefined);
       } catch {
         /* Parent may already be retired. */
       }
       this.#turnId = undefined;
+    }
+    const active = view.turns.find(item => item.turnId === view.summary.activeTurnId);
+    if (!this.#turnId && this.operations.recoverQueuedTurn && active && ["queued", "running", "cancellation_requested"].includes(active.state) &&
+      [TEXT_FUNCTION_TOOLS, CONTEXTUAL_FUNCTION_TOOLS, OPTIONAL_CONTEXT_FUNCTION_TOOLS,
+        INSTRUCTION_CONTEXT_FUNCTION_TOOLS, UNIFIED_FUNCTION_TOOLS].some(profile => profile === active.executionProfile)) {
+      // Core may start a queued turn without a local submission callback.
+      // The bridge must verify its original receipt before exposing decisions.
+      this.start(active.turnId, true);
     }
   }
 
@@ -192,6 +206,14 @@ export class FunctionToolRunControls {
   private async observeInitial(signal: AbortSignal): Promise<void> {
     while (!signal.aborted && this.#turnId) {
       try {
+        if (this.#recoverQueued) {
+          const recovered = await this.#observations.read(signal, requestSignal => this.operations.recoverQueuedTurn!({
+            ...this.coordinates(), signal: boundedSignal(requestSignal, 8_000),
+          }));
+          if (signal.aborted) return;
+          if (recovered === "pending") { await this.#observations.pause(signal, 500); continue; }
+          this.#recoverQueued = false;
+        }
         const observed = await this.#observations.read(signal, (requestSignal, waitMilliseconds) => this.operations.observeInitial({
           ...this.coordinates(),
           afterRevision: this.#initialRevision,
@@ -230,7 +252,7 @@ export class FunctionToolRunControls {
           // The canonical session stream supplies the final outcome.
           return;
         }
-        await this.#observations.pause(signal);
+        await this.#observations.pause(signal, observed.state === "preparing" ? 500 : 0);
       } catch {
         if (!signal.aborted)
           this.unavailable(

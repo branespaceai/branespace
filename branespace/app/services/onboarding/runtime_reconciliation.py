@@ -548,3 +548,14 @@ def _role_is_standard(
         tool_selections[f"{prefix}_model_id"],
     )
     return values == selected
+
+
+def reconcile_ready_profiles(*, home, mounted_runtime, plugin_source_roots, reconcile_standard):
+    """Reconcile startup-owned profiles against the now-ready runtime."""
+    reconcile_sequential_preset_computer_selections(home=home, mounted_runtime=mounted_runtime)
+    if reconcile_standard:
+        reconcile_standard_sequential_preset_resource(
+            home=home,
+            mounted_runtime=mounted_runtime,
+            plugin_source_roots=plugin_source_roots,
+        )

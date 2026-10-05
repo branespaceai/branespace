@@ -116,6 +116,8 @@ export interface FunctionToolConversationOperations
     readonly sessionId: string;
     readonly signal?: AbortSignal;
   }): Promise<AgentSessionTurnSubmissionOutcome | null>;
+  /** Attach a Core-promoted queued turn through its original receipt and live presenter only. */
+  recoverQueuedTurn?(options: TurnRequest): Promise<"attached" | "pending">;
   observeInitial(
     options: ObservationRequest,
   ): Promise<FunctionToolInitialObservation>;

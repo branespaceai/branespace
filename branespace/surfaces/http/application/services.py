@@ -37,6 +37,7 @@ from branespace.surfaces.http.features.agents.response_construction_selection.co
 from branespace.surfaces.http.features.agents.routing_profiles.contracts import (
     RoutingProfilesEndpoint,
 )
+from branespace.surfaces.http.features.agents.scheduling.contracts import SchedulerEndpoint
 from branespace.surfaces.http.features.agents.sequential_presets.contracts import (
     SequentialAgentRunCompositionPresetEndpoint,
 )
@@ -102,6 +103,7 @@ from branespace.surfaces.http.features.governance.connections.remote_tool_contra
 from branespace.surfaces.http.features.governance.local_access.contracts import (
     BrowserBindingEndpoint,
     LocalHttpCommandAuthorityVerifier,
+    RuntimeRestartCommand,
     ShellAuthorityHandoffCommand,
     ShellSessionReattachmentCommand,
     WebShellPresenterBootstrapCommand,
@@ -170,6 +172,7 @@ class HttpServices:
     lifespan_startup_service: LifespanStartupService | None = None
     request_drain_signal: HttpRequestDrainSignal | None = None
     request_runtime_rollover: Callable[[], bool] | None = None
+    runtime_restart_command: RuntimeRestartCommand | None = None
     local_http_command_authority_verifier: LocalHttpCommandAuthorityVerifier | None = None
     activated_plugin_contract_reader: ActivatedPluginContractReader | None = None
     agent_run_command: AgentRunCommand | None = None
@@ -180,6 +183,7 @@ class HttpServices:
     agent_run_composition_preset_endpoint: AgentRunCompositionPresetEndpoint | None = None
     agent_session_endpoint: AgentSessionEndpoint | None = None
     pending_input_endpoint: PendingInputEndpoint | None = None
+    scheduler_endpoint: SchedulerEndpoint | None = None
     agent_debugger_endpoint: AgentDebuggerEndpoint | None = None
     function_tool_web_endpoint: FunctionToolWebEndpoint | None = None
     routing_submission_endpoint: RoutingSubmissionEndpoint | None = None

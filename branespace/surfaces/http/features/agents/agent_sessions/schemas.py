@@ -135,6 +135,19 @@ class AgentSessionAttachmentResponse(BaseModel):
         )
 
 
+class AgentSessionInputAttachmentResponse(AgentSessionAttachmentResponse):
+    is_first_appearance: bool | None = None
+
+    @classmethod
+    def from_projection(
+        cls, value: AgentSessionAttachmentProjection
+    ) -> AgentSessionInputAttachmentResponse:
+        return cls(
+            **AgentSessionAttachmentResponse.from_projection(value).model_dump(),
+            is_first_appearance=value.is_first_appearance,
+        )
+
+
 class AgentSessionOutputArtifactResponse(BaseModel):
     position: int
     artifact_id: str
@@ -229,7 +242,7 @@ class AgentSessionTurnResponse(BaseModel):
     submitted_message_id: str
     submitted_text_blocks: list[str]
     submitted_content_error: str | None
-    attachments: list[AgentSessionAttachmentResponse]
+    attachments: list[AgentSessionInputAttachmentResponse]
     attachment_egress_confirmed: bool
     output_message_id: str | None
     output_text_blocks: list[str]
@@ -269,7 +282,8 @@ class AgentSessionTurnResponse(BaseModel):
             submitted_text_blocks=list(value.submitted_text_blocks),
             submitted_content_error=value.submitted_content_error,
             attachments=[
-                AgentSessionAttachmentResponse.from_projection(item) for item in value.attachments
+                AgentSessionInputAttachmentResponse.from_projection(item)
+                for item in value.attachments
             ],
             attachment_egress_confirmed=value.attachment_egress_confirmed,
             output_message_id=value.output_message_id,

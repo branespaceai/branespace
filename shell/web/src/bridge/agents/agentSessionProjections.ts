@@ -442,6 +442,7 @@ function parseAttachments(value: unknown): readonly AgentSessionAttachment[] {
       "display_name",
       "media_type",
       "size_bytes",
+      ...(value !== null && typeof value === "object" && Object.hasOwn(value, "is_first_appearance") ? ["is_first_appearance"] : []),
     ]);
     const position = requireSequence(record.position, "Attachment position");
     if (position !== index + 1) {
@@ -460,6 +461,9 @@ function parseAttachments(value: unknown): readonly AgentSessionAttachment[] {
       displayName: requireString(record.display_name, 1, 255, "Attachment name"),
       mediaType: requireString(record.media_type, 1, 127, "Attachment media type"),
       contentSizeBytes: requireSequence(record.size_bytes, "Attachment size"),
+      ...(Object.hasOwn(record, "is_first_appearance") ? {
+        isFirstAppearance: record.is_first_appearance === null ? null : requireBoolean(record.is_first_appearance, "Attachment first appearance"),
+      } : {}),
     };
   });
 }
@@ -596,4 +600,3 @@ function parseTimestamp(value: unknown, label: string): string {
 function parseNullableTimestamp(value: unknown, label: string): string | null {
   return value === null ? null : parseTimestamp(value, label);
 }
-

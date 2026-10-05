@@ -132,7 +132,13 @@ The normal System menu order is:
 1. Notification Center.
 2. Modules submenu, then a separator.
 3. Settings submenu, then Themes submenu.
-4. Separator, Operational status, separator, About.
+4. Separator, Operational status, separator, Restart, separator, About.
+
+Restart opens a standard confirmation dialog with Cancel initially focused. It
+explains interrupted work, paused queues, and unsent text before one authenticated
+restart request. Show a waiting state while verifying the replacement runtime;
+reload only after proof. A lost response never causes automatic command retry.
+Keep this recovery control available while normal workspace commands are locked.
 
 The Settings submenu starts with All settings, then a separator and the settings
 destinations. After those destinations: separator, Archived conversations,
@@ -358,7 +364,7 @@ preserves failure history and explains that a new attempt may repeat model work.
   loading skeletons. Retained stale particles must be visibly labelled and have
   their navigation, actions and media fenced until current results arrive.
 - Generic failures of optional related-item reads use a quiet info icon, never
-  a composer alert. Place it beside Minimum relevance when that control is visible,
+  a composer alert. Place it in the related-card footer when that footer is visible,
   otherwise at the left of the related-items panel; the conversation owner keeps
   a composer-adjacent fallback when the spatial enhancement is absent. Its tooltip
   names the affected lane, for example “Related records unavailable”. Clicking
@@ -622,12 +628,44 @@ one) is the inspector's one explicit action, never a side effect of a click.
 The Related list is a horizontal dock of compact items linked to their
 particles, so hovering on either side previews the same thing.
 
-The reader's related-card grid offers a UIKit/Kobalte **Minimum cosine** slider
-beside its loaded-object count. It starts at **0.64**, is local to that view, and
+The non-spatial related cards use theme surfaces, compact type headers, and a
+28-pixel UIKit/Kobalte ellipsis menu in the top-right corner. Keep the content
+preview readable without repeating its lead, with quick usefulness feedback
+below. Message menus open the source conversation and exact attached-image
+previews. Safe-raster thumbnails lead image-bearing cards and preserve the whole
+image. Related user attachments require Core-proved first appearance; inherited
+or unproved context images are omitted. Menus close when a card is hidden,
+removed, stale, or its workspace becomes inactive. Interactive app cards use the
+same menu for expansion, closing and access revocation, retain their frames,
+and fit the consent preview to its content before opening an interface.
+Beside every card's menu, a compact full-width toggle stretches message, image,
+record and interactive app cards across the reader panel's columns in place.
+It keeps content and frames mounted, preserves card order, and returns to the
+regular grid width on the next press. Each card retains its own width while
+filtering or reordering the grid. Fullscreen expansion retains that choice when collapsed;
+the width toggle is available only in the inline non-spatial presentation.
+
+The reader's related-card grid uses a compact left rail for entering spatial
+mode, creating records, revealing feedback-hidden items, and adjusting relevance.
+The rail remains visible in empty, loading, and manually collapsed states.
+Its top Show/Hide particles toggle returns the card area's space to the conversation
+without discarding loaded cards, mini-app state, or the local relevance threshold.
+Showing particles restores automatic presentation; hiding them stays local to the
+view through background refreshes and spatial-mode round trips. Before the first
+real results, the toggle explains that particles will appear automatically.
+Pending-source and recovery controls remain reachable above the composer while
+the particle field is collapsed.
+A compact circular indicator reports active relevance work, with a status tooltip
+available on hover and keyboard focus. Use indeterminate progress while the owner
+does not supply numeric completion; do not invent a percentage.
+Controls have accessible names and tooltips; the count and load-more action stay
+at the bottom of the cards. The UIKit/Kobalte **Minimum relevance** slider is
+vertical, increases upward, and exposes its current value in a tooltip on hover
+or keyboard focus. It starts at **0.64**, is local to that view, and
 filters loaded cards immediately without querying, reloading, or changing Agent
 context. Only explicitly declared cosine evidence qualifies; ordinal ranks and
 feedback-adjusted priorities are not cosine values. Retain cards with missing or
-unqualified contributions and state their count beside the control. With several
+unqualified contributions and state their count in the footer. With several
 qualified contributions, retain a card if any reaches the cutoff; never average
 scores or reorder results. Preserve the slider and explicit loading of more
 results when no loaded card matches. This filter does not alter the full spatial
@@ -665,16 +703,28 @@ visibility applies before making the offer.
 
 Completed tool-result views use the same stable Related region. Their offers
 come from exact completed tool provenance in the selected conversation, so a
-semantic cutoff must not hide them. Attribute the plugin and capture time, ask
-for renderer/source/conversation consent before mounting, and describe retained
+semantic cutoff must not hide them. Show only a small capture datetime beside
+the card title, without a separate attribution row or routine footer caption.
+Keep loading, failure and unsaved-preference statuses visible when applicable.
+Open eligible verified result views automatically, and describe retained
 rows as a snapshot. Grouping, filtering and sorting are local interactions.
 Respect the shared three-open-view limit. Close releases the renderer and leaves
-a compact particle with an explicit Open action; revocation keeps that particle
-and requires consent again. Use the existing contextual feedback controls and
+a compact particle with an explicit Open action. **Revoke automatic view** closes
+that particle's frame and saves a browser-local opt-out for its conversation and
+result. The old **Allow and open interactive view** button then opens it manually;
+**Enable automatic view** restores automatic opening. Do not remount a closed or
+failed view on polling, steal focus, or load frames before feedback is known.
+Use the existing contextual feedback controls and
 shared Hidden by feedback reveal/undo mechanism for these immutable results. A
 confirmed Strong negative hides the result and closes its read-only renderer;
 revealing it restores the card without automatically reopening the frame.
-Changed source authority or renderer release invalidates the grant. Existing
+The original captured binding and renderer release scope every mount. Ordinary
+settings saves preserve the snapshot; changing today's selected source cannot
+retarget its captured rows. A renderer release change destroys the old frame;
+the per-particle opt-out survives it. Unreadable browser preferences require
+manual opening; report an unsaved preference while applying it on this page.
+Live record views reconcile actual source authority and permissions on refresh,
+preserving frames and drafts when only a settings revision changes. Existing
 record cards and CRUD controls keep their own semantics.
 
 Use the canonical [brand assets](../../../../../shell/web/README.md#brand-assets)
@@ -708,13 +758,17 @@ repository's shared components and current contracts.
 ### Prompt queue and current-job updates
 
 While a conversation works, the composer stays writable. Send adds a prompt to
-an **Up next** stack above the composer. Core retains up to 16 pending inputs;
+compact rows directly above the composer, without a heading or outer card.
+Each row shows its order, a single-line prompt preview, concise state, an Edit
+icon for pending prompts, and an Info icon. Info opens the shared UIKit dialog
+with full text, current status, Move earlier/later, Remove and Pause/Resume
+actions when applicable. Editing expands only that row. Paused-queue recovery
+and failures remain visible outside the dialog. Core retains up to 16 pending inputs;
 leaving the view does not stop their handoff. A Core restart pauses pending
 work for review; Resume refreshes its trusted presenter before later admission.
 Each prompt captures its exact Profile, Run controls and attachment versions.
-Pending cards offer Edit, Move
-earlier/later and Remove. Pause affects future handoffs; a starting turn may
-already have been admitted. Cards show starting/running state and leave the stack
+Pause affects future handoffs; a starting turn may
+already have been admitted. Rows show starting/running state and leave the queue
 when their turns complete. Failed, cancelled or uncertain work pauses the queue
 for explicit review, including routing that ends before a turn exists. A delayed
 routing receipt preserves a follow-up draft and any newly pasted files.

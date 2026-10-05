@@ -5,9 +5,11 @@ import tempfile
 import unittest
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
+from dataclasses import replace
 from pathlib import Path
 from threading import Barrier
 from typing import Any
+from unittest.mock import patch
 
 from branespace.bootstrap.home.paths import ensure_home
 from branespace.data_layer.sqlite.database.manager import (
@@ -159,6 +161,26 @@ class PluginSettingsServiceTests(unittest.TestCase):
             )
             events = SQLiteEventStore(connection).list_events()
             row_count = connection.execute("SELECT count(*) FROM settings").fetchone()[0]
+            history = tuple(SQLitePluginSettingsStore(connection).history(plugin_id=PLUGIN_A))
+            self.assertEqual([item.revision for item in history], [first.revision, second.revision])
+            self.assertEqual([item.settings for item in history], [first.settings, second.settings])
+            self.assertEqual(
+                tuple(SQLitePluginSettingsStore(connection).history(plugin_id=PLUGIN_B)), ()
+            )
+            # Canonical history cannot be fabricated from a projection, a foreign
+            # event source, or a settings event with a broken predecessor chain.
+            store_module = "branespace.data_layer.sqlite.extensions.plugin_settings.store"
+            for forged in (
+                replace(events[0], source="untrusted.source"),
+                replace(
+                    events[0], payload={**events[0].payload, "previous_revision": second.revision}
+                ),
+            ):
+                with (
+                    patch(store_module + ".event_from_row", return_value=forged),
+                    self.assertRaises(PluginSettingsStorageError),
+                ):
+                    tuple(SQLitePluginSettingsStore(connection).history(plugin_id=PLUGIN_A))
 
         self.assertNotEqual(second.revision, first.revision)
         self.assertEqual(second.settings, second_document)

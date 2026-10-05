@@ -114,6 +114,17 @@ def local_domain_record_authority_coordinate_digest(
     *,
     selected: ResolvedDomainRecordAuthority,
 ) -> str:
+    # Preserve the v1 shape (and pre-settings coordinates), but not a mutable
+    # configuration revision in the identity of the canonical local dataset.
+    return _local_coordinate_digest(records, selected=selected, settings_revision=None)
+
+
+def _local_coordinate_digest(
+    records: tuple[ActivatedDomainRecordType, ...],
+    *,
+    selected: ResolvedDomainRecordAuthority,
+    settings_revision: str | None,
+) -> str:
     anchor = records[0]
     payload = {
         "protocol": "branespace.domain_record_authority_coordinate.v1",
@@ -123,7 +134,7 @@ def local_domain_record_authority_coordinate_digest(
         "manifest_digest": anchor.manifest_digest,
         "runtime_artifact_revision": anchor.runtime_artifact_revision,
         "mode_id": selected.mode.id,
-        "settings_revision": selected.settings_revision,
+        "settings_revision": settings_revision,
         "authority_declaration_digest": anchor.authority_digest,
         "record_declaration_set_digest": domain_record_declaration_set_digest(
             anchor.declaring_plugin_id,
@@ -145,7 +156,10 @@ def require_expected_domain_record_authority(
     if (
         set(expected) != {"mode_id", "settings_revision", "scope_digest"}
         or expected["mode_id"] != authority.mode.id
-        or expected["settings_revision"] != authority.settings_revision
+        or (
+            not authority.is_core_local
+            and expected["settings_revision"] != authority.settings_revision
+        )
         or (scope_digest is not None and expected["scope_digest"] != scope_digest)
     ):
         raise DomainRecordAuthorityConflict("Domain-record authority changed. Reopen the record.")

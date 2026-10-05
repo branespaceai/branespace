@@ -1,3 +1,5 @@
+import { createSchedulerOperations } from "../operational/schedulingClient";
+import type { SchedulerOperations } from "../../contracts/agents/scheduling";
 import { createUpdateSetupOperations } from "../permissions/updateSetupClient";
 import type { UpdateSetupOperations } from "../../contracts/plugins/updateSetup";
 import { createRelevanceIndexOperations } from "../relevance/reindexClient";
@@ -56,6 +58,7 @@ import { createFunctionToolProfileOperations } from "../functionTools/profiles/f
 import { createRoutingProfileOperations } from "../routing/routingProfileClient";
 import type { RoutingProfileOperations } from "../../contracts/routing/routingProfiles";
 import { createFunctionToolGrantOperations } from "../functionTools/authority/functionToolGrantClient";
+import { createScheduledPresentationVault } from "../functionTools/execution/scheduledPresentation";
 import { createFunctionToolConversationHost } from "../functionTools/execution/functionToolRunClient";
 import {
   deriveToolPresenterKey,
@@ -65,6 +68,7 @@ import { createDomainRecordAuthorityOperations } from "../records/domainRecordAu
 import { createFeedbackOperations } from "../feedback/feedbackClient";
 import { createOperationalFailureOperations } from "../operational/client";
 import { createNotificationOperations } from "../operational/notificationClient";
+import { createRuntimeRestartRequest } from "../operational/runtimeRestartRequest";
 import { createAgentDebuggerOperations } from "../operational/agentDebuggerClient";
 import type { AgentDebuggerOperations } from "../../contracts/agents/agentDebugger";
 import type { NotificationOperations } from "../../contracts/operational/notifications";
@@ -141,6 +145,7 @@ export interface TrustedCommandOperations
   readonly agentDebugger?: AgentDebuggerOperations;
   readonly updateSetup: UpdateSetupOperations;
   readonly routingProfiles: RoutingProfileOperations;
+  readonly scheduler: SchedulerOperations;
 }
 
 export interface TrustedShellSession {
@@ -149,6 +154,7 @@ export interface TrustedShellSession {
   readonly preferenceScope?: string;
   readonly runtimeGenerationId: string | undefined;
   readonly supervisorLifetimeId: string | undefined;
+  readonly requestRuntimeRestart?: (signal?: AbortSignal) => Promise<void>;
   isActive(): boolean;
   invalidate(): void;
   subscribeInvalidation(listener: () => void): () => void;
@@ -187,6 +193,7 @@ export function createTrustedShellSession(
     presenterMetadata;
   let retainedPresenterKey: CryptoKey | undefined = presenterKey;
   let clearAgenticAttempts: () => void = () => undefined;
+  let clearScheduledPresentations: () => void = () => undefined;
   let releaseBrowserBindingOperations =
     options.releaseBrowserBindingOperations ?? (() => undefined);
   let expiryTimer: number | undefined;
@@ -221,6 +228,7 @@ export function createTrustedShellSession(
     retainedPresenterKey = undefined;
     reachabilityController?.abort();
     clearAgenticAttempts();
+    clearScheduledPresentations();
     releaseBrowserBindingOperations();
     releaseBrowserBindingOperations = () => undefined;
     const listeners = [...invalidationListeners];
@@ -466,12 +474,15 @@ export function createTrustedShellSession(
     }
     return metadata.presenterSessionId;
   });
+  const scheduled = createScheduledPresentationVault(routeClient, functionToolParent);
+  clearScheduledPresentations = scheduled.clear;
   const functionTools = createFunctionToolConversationHost(routeClient, {
     current() {
       const { metadata, generation } = functionToolParent();
       return { metadata, generation };
     },
     async signInitial(unsigned) {
+      if (unsigned.target_kind === "run_plan" && scheduled.hasPresenter(unsigned.presenter_session_id)) return scheduled.sign(unsigned);
       const { metadata, key } = functionToolParent();
       if (
         unsigned.target_kind !== "run_plan" ||
@@ -489,6 +500,7 @@ export function createTrustedShellSession(
       return proof;
     },
     async deriveKey(descriptor) {
+      if (scheduled.hasPresenter(descriptor.parent_presenter_session_id)) return scheduled.derive(descriptor);
       const { metadata, key, generation } = functionToolParent();
       const exact = parseToolPresenterDescriptor(
         descriptor, metadata, generation, descriptor.job_id,
@@ -499,9 +511,11 @@ export function createTrustedShellSession(
       }
       return derived;
     },
-  }, functionToolGrants);
+  }, functionToolGrants, scheduled);
   const agentic = createAgenticHostOperations(routeClient, {
-    currentMetadata() {
+    async prepareTurnPresentation(sessionId, turnId, signal) { await scheduled.claim(sessionId, turnId, signal); },
+    currentMetadata(turnId) {
+      if (turnId && scheduled.metadata(turnId)) return scheduled.metadata(turnId)!;
       const metadata = retainedPresenterMetadata;
       if (!isActive() || metadata === undefined) {
         throw new Error("Presenter authority unavailable.");
@@ -511,6 +525,7 @@ export function createTrustedShellSession(
     async sign(
       unsigned: UnsignedWebShellPresenterProof,
     ): Promise<WebShellPresenterProof> {
+      if (["run_plan", "computer_operation"].includes(unsigned.target_kind) && scheduled.hasPresenter(unsigned.presenter_session_id)) return scheduled.sign(unsigned);
       const metadata = retainedPresenterMetadata;
       const key = retainedPresenterKey;
       if (
@@ -581,6 +596,7 @@ export function createTrustedShellSession(
     }),
     ...createFunctionToolProfileOperations(routeClient),
     updateSetup: createUpdateSetupOperations(routeClient, () => functionToolParent().metadata),
+    scheduler: createSchedulerOperations(routeClient, () => functionToolParent().metadata),
     routingProfiles: createRoutingProfileOperations(routeClient, () => functionToolParent().metadata),
     ...functionToolGrants,
     ...domainRecordAuthorities,
@@ -626,6 +642,7 @@ export function createTrustedShellSession(
     preferenceScope,
     runtimeGenerationId: options.runtimeGenerationId,
     supervisorLifetimeId: options.supervisorLifetimeId,
+    requestRuntimeRestart: createRuntimeRestartRequest(routeClient, options.runtimeGenerationId),
     isActive,
     invalidate,
     subscribeInvalidation,

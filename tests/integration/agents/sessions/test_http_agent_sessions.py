@@ -299,9 +299,13 @@ class HttpDurableAgentSessionTests(unittest.TestCase):
         self.assertEqual(unconfirmed.status_code, 422, unconfirmed.text)
         self.assertNotIn("exact http attachment", unconfirmed.text)
         self.assertEqual(submitted.status_code, 202, submitted.text)
-        self.assertEqual(submitted.json()["turn"]["attachments"], [selector])
+        self.assertEqual(
+            submitted.json()["turn"]["attachments"], [{**selector, "is_first_appearance": True}]
+        )
         self.assertTrue(submitted.json()["turn"]["attachment_egress_confirmed"])
-        self.assertEqual(reopened.json()["turns"][0]["attachments"], [selector])
+        self.assertEqual(
+            reopened.json()["turns"][0]["attachments"], [{**selector, "is_first_appearance": True}]
+        )
         self.assertTrue(reopened.json()["turns"][0]["attachment_egress_confirmed"])
         self.assertEqual(content.status_code, 200, content.text)
         self.assertEqual(content.content, b"exact http attachment")

@@ -225,7 +225,7 @@ describe("Agentic workspace interaction boundary", () => {
         maxContentBytes: 12 * 1024 * 1024,
       }),
     ).resolves.toEqual({ files: [], media: [] });
-    expect(getTurn).not.toHaveBeenCalled();
+    expect(getTurn).toHaveBeenCalledOnce();
     expect(getContent).not.toHaveBeenCalled();
   });
 

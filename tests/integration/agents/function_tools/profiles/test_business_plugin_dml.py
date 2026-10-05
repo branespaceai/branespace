@@ -12,7 +12,7 @@ import shutil
 import unittest
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
-from dataclasses import fields, replace
+from dataclasses import replace
 from threading import Barrier, local
 from types import SimpleNamespace
 from unittest.mock import patch
@@ -587,9 +587,9 @@ class BusinessPluginCoordinatorTests(unittest.TestCase):
             surface,
         )
 
-    def test_saved_service_change_reaches_profile_review_without_writes_or_effects(self):
-        from branespace.app.services.agents.tools.preparation.profile import (
-            FunctionToolProfileToolsChanged,
+    def test_local_settings_save_preserves_saved_profile_and_read_only_review(self):
+        from branespace.app.services.agents.tools.preparation.services import (
+            require_profile_tool_services,
         )
         from branespace.app.services.extensions.management.settings import replace_plugin_settings
         from branespace.app.services.extensions.management.update_setup.service import (
@@ -597,17 +597,21 @@ class BusinessPluginCoordinatorTests(unittest.TestCase):
         )
 
         arguments = self._business_profile_arguments()
+        prepared = prepare_function_tool_profile(**arguments)
         client, path, query, endpoint, surface = self._business_grant_http(arguments)
         response = client.get(path, params=query)
         self.assertEqual(response.status_code, 200, response.text)
-        replace_plugin_settings(
-            home=arguments["home"],
-            plugin_source_roots=arguments["plugin_source_roots"],
-            plugin_id="ai.branespace.crm.simple",
-            settings={"storage_mode": "local"},
-            expected_revision=None,
-            command_origin="local.cli",
-        )
+        revision = None
+        for _ in range(2):
+            revision = replace_plugin_settings(
+                home=arguments["home"],
+                plugin_source_roots=arguments["plugin_source_roots"],
+                plugin_id="ai.branespace.crm.simple",
+                settings={"storage_mode": "local"},
+                expected_revision=revision,
+                command_origin="local.cli",
+            ).revision
+            require_profile_tool_services(prepared)
         with closing(connect_database(database_path(arguments["home"]))) as database:
             before = database.serialize()
             record = SQLiteSequentialAgentRunCompositionPresetStore(database).get(
@@ -619,14 +623,14 @@ class BusinessPluginCoordinatorTests(unittest.TestCase):
         )
         with patch("socket.getaddrinfo", side_effect=AssertionError("Review performed DNS")):
             response = client.get(path, params=query)
-            self.assertEqual(response.status_code, 409, response.text)
-            self.assertEqual(response.json(), {"detail": "profile_tools_changed"})
-            with self.assertRaises(FunctionToolProfileToolsChanged):
-                prepare_function_tool_profile(**arguments)
+            self.assertEqual(response.status_code, 200, response.text)
+            current = prepare_function_tool_profile(**arguments)
+            self.assertEqual(current.record, record)
             self.assertEqual(
-                setup._agent(record, 16, 1800, surface),
-                ("profile_review", "profile_binding_changed"),
+                current._host_tool_services[0][1].bindings,
+                prepared._host_tool_services[0][1].bindings,
             )
+            self.assertNotEqual(setup._agent(record, 16, 1800, surface)[0], "profile_review")
             with patch(
                 "branespace.app.services.agents.tools.preparation.services.prepare_domain_record_service",
                 side_effect=ValueError("fixture unavailable, not proven binding drift"),
@@ -641,53 +645,60 @@ class BusinessPluginCoordinatorTests(unittest.TestCase):
         self.assertEqual(self.f.owner.harness.requests(), [])
         self.assertFalse(self.f.owner.harness.computer_calls.exists())
 
-        # Explicitly select the fresh current bindings and save through the same
-        # command owner as the editor; the failed review never does this itself.
-        from branespace.app.services.agents.sequential_presets.function_tools import (
-            FunctionToolPresetService,
-        )
+    def test_legacy_local_profile_survives_settings_churn_without_rewriting_approval_scope(self):
+        from branespace.app.services.extensions.domain_records import authority, tool_service
+        from branespace.app.services.extensions.management.settings import replace_plugin_settings
 
-        document = record.document
-        with closing(
-            FunctionToolPresetService(
-                **{
-                    key: arguments[key]
-                    for key in ("home", "plugin_source_roots", "mounted_runtime")
-                }
+        original = self.f.owner.profile
+        settings = dict(
+            home=original.home,
+            plugin_source_roots=original.source_roots,
+            plugin_id="ai.branespace.crm.simple",
+            settings={"storage_mode": "local"},
+            command_origin="local.cli",
+        )
+        first = replace_plugin_settings(**settings, expected_revision=None)
+
+        def legacy_coordinate(records, *, selected):
+            return authority._local_coordinate_digest(
+                records, selected=selected, settings_revision=selected.settings_revision
             )
-        ) as presets:
-            options = presets.tool_options(
-                model_provider_id=document.model_provider_id,
-                model_id=document.model_id,
-                execution_profile=document.execution_profile,
-                preset_id=record.preset_id,
-                preset_revision=record.revision,
-            )
-            current = presets.replace(
-                preset_id=record.preset_id,
-                expected_revision=record.revision,
-                document={
-                    **{
-                        field.name: getattr(document, field.name)
-                        for field in fields(document)
-                        if field.name not in {"computer_selection_id", "function_tool_bindings"}
-                    },
-                    "memory_mode": document.memory_mode.value,
-                    "computer_resource_reference": self.f.owner.profile.computer_resource_reference,
-                },
-                tool_options_snapshot_id=options.tool_options_snapshot_id,
-                tool_binding_ids=[
-                    item.binding_id
-                    for item in options.options
-                    if item.public_name in {"crm_dml", "erp_dml"}
-                ],
-                **fixture.ORIGIN,
-            ).preset
-        self.assertNotEqual(current.revision, record.revision)
-        response = client.get(path, params=query | {"expected_revision": current.revision})
-        self.assertEqual(response.status_code, 200, response.text)
-        self.assertEqual(self.f.owner.harness.requests(), [])
-        self.assertFalse(self.f.owner.harness.computer_calls.exists())
+
+        # Create a real saved Profile using the previous fingerprint algorithm.
+        with patch.object(
+            tool_service, "local_domain_record_authority_coordinate_digest", legacy_coordinate
+        ):
+            arguments = self._business_profile_arguments()
+            old = prepare_function_tool_profile(**arguments)
+        replace_plugin_settings(**settings, expected_revision=first.revision)
+        current = prepare_function_tool_profile(**arguments)
+        self.assertEqual(current.record, old.record)
+        self.assertEqual(
+            current._host_tool_services[0][1].bindings, old._host_tool_services[0][1].bindings
+        )
+        current.require_current()
+        for _, prepared_services in current._host_tool_services:
+            for (_, service), binding in zip(
+                prepared_services.services, prepared_services.bindings, strict=True
+            ):
+                if service.fingerprint == binding["binding_fingerprint"]:
+                    continue
+                # A legacy match must depend on canonical history, not merely
+                # on its syntax or the current mutable settings projection.
+                with patch.object(
+                    tool_service.SQLitePluginSettingsStore, "history", return_value=iter(())
+                ):
+                    self.assertFalse(
+                        service.accepts_binding_fingerprint(binding["binding_fingerprint"])
+                    )
+                self.assertFalse(service.accepts_binding_fingerprint("sha256:" + "f" * 64))
+        # Equivalence is resolved during preparation, never rescanned under a writer.
+        with patch.object(
+            tool_service.SQLitePluginSettingsStore,
+            "history",
+            side_effect=AssertionError("History read during dispatch"),
+        ):
+            current.require_current()
 
     def test_business_profile_checks_reuse_metadata_inside_writer_but_read_live_authority(self):
         from branespace.app.services.agents.tools.preparation import services
@@ -732,9 +743,18 @@ class BusinessPluginCoordinatorTests(unittest.TestCase):
             "resolve_domain_record_authority",
             return_value=replace(source.selected, settings_revision="changed"),
         ):
-            for _ in range(2):
-                with self.assertRaises(tool_service.DomainRecordServiceUnavailable):
-                    profile.require_current()
+            profile.require_current()
+        with (
+            patch.object(
+                tool_service,
+                "resolve_domain_record_authority",
+                return_value=replace(
+                    source.selected, mode=replace(source.selected.mode, id="other")
+                ),
+            ),
+            self.assertRaises(tool_service.DomainRecordServiceUnavailable),
+        ):
+            profile.require_current()
         from branespace.app.services.extensions.management.lifecycle.commands import disable_plugin
 
         disable_plugin(

@@ -7,6 +7,115 @@
   "capabilities": {
     "contracts": [
       {
+        "contract_id": "schedule.next.v1",
+        "capability_name": "schedule.next",
+        "semantic_profile": {
+          "profile_id": "schedule.next.semantics.v1",
+          "media_type": "text/markdown;charset=utf-8",
+          "document": "# schedule.next.semantics.v1\n\nPure local calendar calculation. Given a bounded recurrence rule and exclusive UTC lower bound, return one strictly later UTC occurrence or an empty next_at for exhaustion. No prompt, model, network, timer, storage or execution authority. Times use UTC second precision; timezone and recurrence interpretation belong to the provider. Core owns durable intent, missed-run handling, occurrence deduplication, execution and permissions.\n"
+        },
+        "request_schema": {
+          "schema_id": "schedule.next.request.v1",
+          "schema_language": "branespace.closed_json_schema.v1",
+          "schema": {
+            "type": "object",
+            "properties": {
+              "schema_version": {
+                "type": "integer",
+                "const": 1
+              },
+              "rule": {
+                "type": "object",
+                "properties": {
+                  "frequency": {
+                    "type": "string",
+                    "enum": [
+                      "once",
+                      "hourly",
+                      "daily",
+                      "weekly",
+                      "monthly"
+                    ]
+                  },
+                  "timezone": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 100
+                  },
+                  "hour": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 23
+                  },
+                  "minute": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 59
+                  },
+                  "weekday": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 6
+                  },
+                  "monthday": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 31
+                  },
+                  "once_at": {
+                    "type": "string",
+                    "maxLength": 20
+                  }
+                },
+                "required": [
+                  "frequency",
+                  "timezone",
+                  "hour",
+                  "minute",
+                  "weekday",
+                  "monthday",
+                  "once_at"
+                ],
+                "additionalProperties": false
+              },
+              "after": {
+                "type": "string",
+                "minLength": 20,
+                "maxLength": 20
+              }
+            },
+            "required": [
+              "schema_version",
+              "rule",
+              "after"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "response_schema": {
+          "schema_id": "schedule.next.response.v1",
+          "schema_language": "branespace.closed_json_schema.v1",
+          "schema": {
+            "type": "object",
+            "properties": {
+              "schema_version": {
+                "type": "integer",
+                "const": 1
+              },
+              "next_at": {
+                "type": "string",
+                "maxLength": 20
+              }
+            },
+            "required": [
+              "schema_version",
+              "next_at"
+            ],
+            "additionalProperties": false
+          }
+        }
+      },
+      {
         "contract_id": "image.generate.v1",
         "capability_name": "image.generate",
         "semantic_profile": {

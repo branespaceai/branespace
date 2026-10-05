@@ -7,7 +7,7 @@ adapters. This application boundary supplies the finite admitted service owners.
 from __future__ import annotations
 
 from collections.abc import Mapping
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
 
@@ -25,9 +25,12 @@ class ToolHostServiceBindingChanged(ValueError):
 class PreparedToolServices:
     services: tuple[tuple[str, Any], ...]
     _owner: tuple = field(repr=False)
+    _saved_bindings: tuple[Mapping[str, str], ...] | None = field(default=None, repr=False)
 
     @property
     def bindings(self) -> tuple[Mapping[str, str], ...]:
+        if self._saved_bindings is not None:
+            return self._saved_bindings
         return tuple(
             {"service_id": identity, "binding_fingerprint": service.fingerprint}
             for identity, service in self.services
@@ -97,11 +100,17 @@ def prepare_tool_services(
         raise ValueError("tool_execution_context_unavailable")
     if binding is not None:
         resolved.require_saved_binding(binding)
-        if (
-            binding.payload["schema_version"] != 2
-            or tuple(binding.payload["host_service_bindings"]) != result.bindings
-        ):
+        saved = tuple(binding.payload.get("host_service_bindings", ()))
+        if binding.payload["schema_version"] != 2 or len(saved) != len(result.services):
             raise ToolHostServiceBindingChanged("tool_host_service_binding_changed")
+        for expected, (identity, service) in zip(saved, result.services, strict=True):
+            if expected["service_id"] != identity or not service.accepts_binding_fingerprint(
+                expected["binding_fingerprint"]
+            ):
+                raise ToolHostServiceBindingChanged("tool_host_service_binding_changed")
+        # Approval/Run coordinates still refer to the exact saved binding. The
+        # owner proved equivalence; live currentness uses the canonical descriptor.
+        result = replace(result, _saved_bindings=saved)
     return result
 
 

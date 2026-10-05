@@ -107,6 +107,8 @@ export interface ImportedLocalArtifact {
 
 export interface AgentSessionAttachment extends ImportedLocalArtifact {
   readonly position: number;
+  /** Core-proved origin in this conversation; absent/null on unproved projections. */
+  readonly isFirstAppearance?: boolean | null;
 }
 
 export interface LocalArtifactImportOutcome {

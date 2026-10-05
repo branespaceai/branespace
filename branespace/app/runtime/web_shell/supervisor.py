@@ -56,6 +56,7 @@ from branespace.bootstrap.home.installed_runtime import (
 from branespace.bootstrap.home.paths import ensure_home
 
 from .core_child import (
+    _CORE_OPERATOR_RESTART_EXIT_CODE,
     _CORE_RUNTIME_ROLLOVER_EXIT_CODE,
     _core_child_main,
 )
@@ -199,8 +200,14 @@ class WebShellSession:
                     status = child.process.poll()
                     if status is not None:
                         planned_rollover = (
-                            child.role == "Core" and status == _CORE_RUNTIME_ROLLOVER_EXIT_CODE
+                            child.role == "Core" and status in {
+                                _CORE_RUNTIME_ROLLOVER_EXIT_CODE, _CORE_OPERATOR_RESTART_EXIT_CODE,
+                            }
                         )
+                        if planned_rollover and status == _CORE_OPERATOR_RESTART_EXIT_CODE:
+                            # The Core has already completed graceful settlement. The
+                            # replacement path also settles the old Shell before spawn.
+                            self._supervisor_lifetime_id = str(uuid4())
                         restarted = (
                             self._restart_children_until_ready(
                                 exempt_first_attempt_from_budget=True,

@@ -38,6 +38,71 @@ function mountDraft(body: HTMLElement) {
 afterEach(() => { document.body.replaceChildren(); vi.restoreAllMocks(); });
 
 describe("contextual particle surface", () => {
+  test("toggles full panel width in place without losing frame state or changing fullscreen behavior", () => {
+    const style = document.createElement("style");
+    // jsdom does not apply cascade layers; flatten this one layer for visibility checks.
+    const particleCss = readFileSync(resolve(process.cwd(), "src/host/ui/particle-menu.css"), "utf8");
+    style.textContent = particleCss.replace("@layer br.layout {", "").replace(/}\s*$/, "") +
+      readFileSync(resolve(process.cwd(), "src/host/contextualViews/contextual-views.css"), "utf8");
+    const owner = document.createElement("div"); owner.className = "spatial-enhancement";
+    document.body.append(style, owner);
+    const onLayoutChanged = vi.fn(), onClose = vi.fn();
+    const surface = createContextualViewSurface({ owner, title: TITLE, onClose, onRevoke: vi.fn(), onLayoutChanged });
+    const { frame, frameDocument, draft } = mountDraft(surface.body);
+    const stretch = button(surface.element, `Full width: ${TITLE}`);
+    const menu = surface.element.querySelector(".particle-menu")!;
+    expect(stretch.nextElementSibling).toBe(menu);
+    expect(stretch.getAttribute("aria-controls")).toBe(surface.body.id);
+    expect(stretch.getAttribute("aria-pressed")).toBe("false");
+    const regularColumn = getComputedStyle(surface.element).gridColumn;
+    const selected = vi.fn(); owner.addEventListener("click", selected);
+    stretch.focus(); stretch.click();
+    expect(stretch.getAttribute("aria-pressed")).toBe("true");
+    expect(getComputedStyle(surface.element).gridColumn).toBe("1 / -1");
+    expect(surface.displayMode()).toBe("inline");
+    expect(onLayoutChanged).toHaveBeenCalledOnce();
+    expect(document.activeElement).toBe(stretch);
+    expect(selected).not.toHaveBeenCalled();
+
+    surface.setExpanded(true);
+    expect(getComputedStyle(stretch).display).toBe("none");
+    surface.setExpanded(false);
+    expect(getComputedStyle(stretch).display).toBe("inline-flex");
+    expect(stretch.getAttribute("aria-pressed")).toBe("true");
+    expect(getComputedStyle(surface.element).gridColumn).toBe("1 / -1");
+    owner.classList.add("spatial-enhancement--full");
+    expect(getComputedStyle(stretch).display).toBe("none");
+    expect(getComputedStyle(surface.element).gridColumn).toBe(regularColumn);
+    owner.classList.remove("spatial-enhancement--full");
+    stretch.click();
+    expect(stretch.getAttribute("aria-pressed")).toBe("false");
+    expect(getComputedStyle(surface.element).gridColumn).toBe(regularColumn);
+    expect(frame.parentElement).toBe(surface.body);
+    expect(frame.contentDocument).toBe(frameDocument);
+    expect(draft.value).toBe("Unsaved draft");
+    expect(onClose).not.toHaveBeenCalled();
+    surface.dispose();
+  });
+
+  test("uses the compact reader menu to expand without remounting the frame", async () => {
+    const owner = document.createElement("div"); owner.className = "spatial-enhancement";
+    document.body.append(owner);
+    const surface = createContextualViewSurface({ owner, title: TITLE, onClose: vi.fn(), onRevoke: vi.fn() });
+    const { frame, frameDocument, draft } = mountDraft(surface.body);
+    const trigger = surface.element.querySelector<HTMLButtonElement>(".particle-menu__trigger")!;
+    expect(document.activeElement).toBe(trigger);
+    trigger.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true, cancelable: true }));
+    const expand = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find(item => item.textContent === "Expand")!;
+    expect(expand).toBeDefined();
+    expand.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
+    await vi.waitFor(() => expect(surface.displayMode()).toBe("expanded"));
+    expect(frame.contentDocument).toBe(frameDocument);
+    expect(draft.value).toBe("Unsaved draft");
+    expect(document.activeElement).toBe(trigger);
+    surface.dispose();
+    expect(document.querySelector('[role="menu"]')).toBeNull();
+  });
+
   test("raises the isolated workspace above navigation only while a card is expanded", () => {
     const css = readFileSync(resolve(process.cwd(), "src/styles/chrome/product-shell.css"), "utf8");
     // jsdom does not apply cascade layers; Chromium checks the full Shell.

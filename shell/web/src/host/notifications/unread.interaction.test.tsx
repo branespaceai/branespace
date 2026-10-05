@@ -116,7 +116,7 @@ test("the System trigger and first menu item use neutral Kobalte badges separate
       releaseDifferenceCount={0} operationalStatus={{ label: "Alternate", issueCount: 2, unavailable: false, open() {} }}
       notificationUnread={unread()} appearance={appearanceDefaults} onAppearanceChange={() => undefined}
       onWorkspaceCommand={() => undefined} onOpenSection={() => undefined} onOpenOnboarding={() => undefined}
-      onOpenAbout={() => undefined} onOpenOperationalStatus={() => undefined} onOpenNotifications={() => undefined}
+      onOpenAbout={() => undefined} onOpenRestart={() => undefined} onOpenOperationalStatus={() => undefined} onOpenNotifications={() => undefined}
       onCloseAutoFocus={() => undefined} modules={() => null} />;
   }, host));
   const trigger = host.querySelector<HTMLButtonElement>(".system-menu__trigger")!;

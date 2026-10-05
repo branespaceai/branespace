@@ -194,7 +194,9 @@ class BusinessPluginReportTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 service().read(**{**read, **replacement})
         current = service()
-        with patch.object(current, "_require_binding", side_effect=ValueError("source changed")):
+        with patch.object(
+            current, "_require_capture_provenance", side_effect=ValueError("source changed")
+        ):
             self.assertEqual(current.list(conversation_id=conversation)["items"], [])
             with self.assertRaises(ValueError):
                 current.read(**read)
@@ -217,6 +219,100 @@ class BusinessPluginReportTests(unittest.TestCase):
             mounted_runtime=self.f.owner.harness.mounted,
         )
         self.assertEqual(service.list(conversation_id=self.f.turn.conversation_id)["items"], [])
+
+    def test_settings_churn_preserves_empty_and_populated_historical_result_particles(self):
+        from branespace.app.services.extensions.management.lifecycle.commands import disable_plugin
+        from branespace.app.services.extensions.management.settings import replace_plugin_settings
+        from branespace.data_layer.sqlite.extensions.views.results import (
+            SQLitePluginViewResultStore,
+        )
+        from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
+
+        self._seed_contacts()
+        result, _ = self._run(
+            [
+                ("crm_dml", {"operation": "select", "record_type_id": record_type})
+                for record_type in ("crm.contact.v2", "crm.account.v1")
+            ],
+            ["once", "once"],
+        )
+        self.assertEqual(len(self._settlements(result)), 2)
+        profile = self.f.owner.profile
+        service = ToolViewResultService(
+            home=profile.home, source_roots=profile.source_roots, mounted_runtime=None
+        )
+        conversation = self.f.turn.conversation_id
+        offers = service.list(conversation_id=conversation)["items"]
+        self.assertEqual(len(offers), 2)
+        reads = [
+            dict(
+                conversation_id=conversation,
+                result_id=offer["result_id"],
+                source_binding_digest=offer["source_binding_digest"],
+                view={
+                    key: offer["view"][key]
+                    for key in (
+                        "declaring_plugin_id",
+                        "plugin_version",
+                        "view_type_id",
+                        "declaration_digest",
+                        "manifest_digest",
+                        "activation_lifecycle_revision",
+                        "runtime_artifact_revision",
+                    )
+                },
+            )
+            for offer in offers
+        ]
+        before = [service.read(**read) for read in reads]
+        self.assertEqual(sorted(value["data"]["selected_count"] for value in before), [0, 3])
+        revision = None
+        for _ in range(2):
+            revision = replace_plugin_settings(
+                home=profile.home,
+                plugin_source_roots=profile.source_roots,
+                plugin_id="ai.branespace.crm.simple",
+                settings={"storage_mode": "local"},
+                expected_revision=revision,
+                command_origin="local.cli",
+            ).revision
+        # A retained snapshot neither prepares nor invokes today's source, even
+        # if its current route or tool grants can no longer be prepared.
+        with patch(
+            "branespace.app.services.extensions.views.tool_results.prepare_tool_services",
+            side_effect=AssertionError("Historical read prepared a live tool"),
+        ):
+            self.assertEqual(service.list(conversation_id=conversation)["items"], offers)
+            self._seed_contacts()
+            self.assertEqual([service.read(**read) for read in reads], before)
+        with service.sessions.readonly() as connection:
+            events = SQLitePluginViewResultStore(connection, SQLiteUnitOfWork(connection)).read(
+                conversation_id=conversation
+            )
+            self.assertEqual(len(events), 2)
+            event = events[0]
+            changed_binding = to_json_compatible(event.payload["binding"])
+            changed_binding["host_service_bindings"][0]["binding_fingerprint"] = (
+                "sha256:" + "f" * 64
+            )
+            for forged in (
+                replace(event, actor_id="other.actor"),
+                replace(event, payload={**event.payload, "binding": changed_binding}),
+                replace(event, payload={**event.payload, "settlement_event_id": str(uuid4())}),
+                replace(event, payload={**event.payload, "turn_id": str(uuid4())}),
+            ):
+                with self.subTest(forged=forged.id), self.assertRaises(ValueError):
+                    service._eligible(connection, forged, service._views())
+        disable_plugin(
+            home=profile.home,
+            plugin_id="ai.branespace.crm.simple",
+            plugin_source_roots=profile.source_roots,
+            command_origin="local.cli",
+        )
+        self.assertEqual(service.list(conversation_id=conversation)["items"], [])
+        for read in reads:
+            with self.assertRaises(ValueError):
+                service.read(**read)
 
     def test_explicit_report_is_canonical_with_honest_partial_coverage_and_view(self):
         contacts = self._seed_contacts()

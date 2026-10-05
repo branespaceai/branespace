@@ -60,6 +60,11 @@ exact plugin lifecycle command and ADR-164 reconciliation before setup continues
 onboarding cannot silently replace an already-mounted release or weaken
 monotonic expansion.
 
+Amended by ADR-172 on 2026-10-04 for plugin-owned calendar calculation,
+canonical scheduled occurrence admission and its explicit, finite deferred
+local presentation authority. Only ADR-172's named scheduling boundary changes;
+ordinary execution, browser authority and per-effect permissions remain exact.
+
 ## Context
 
 Activation is durable administrative admission, while runtime loading is a
@@ -90,7 +95,8 @@ It is an internal phase of the existing onboarding provider-prepare and apply
 commands. It is not a plugin lifecycle command and exposes no generic runtime
 load, reload, unload, or restart operation.
 
-The operation may add only these first-party onboarding runtimes:
+The operation may add only these first-party onboarding runtimes
+(including `ai.branespace.scheduler.local`, added by ADR-172):
 
 ```text
 ai.branespace.core.agentic_engine
@@ -99,6 +105,7 @@ ai.branespace.provider.ollama
 ai.branespace.provider.gemini
 ai.branespace.provider.anthropic
 ai.branespace.relevance.local_vector
+ai.branespace.scheduler.local
 ```
 
 The eligible set is host code, not request data, registry metadata, manifest

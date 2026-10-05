@@ -6,6 +6,10 @@ Date: 2026-08-31
 
 Accepted
 
+Amended in place on 2026-10-04 with owner approval, coordinated with
+ADR-150/153/159: core-local settings revisions do not identify a dataset.
+External authority coordinates and provider-contract bytes remain unchanged.
+
 Amended by ADR-159 on 2026-09-27 only for its opt-in typed execution context:
 a finite same-plugin record service may call existing host-owned record operations
 under the exact Engine caller, prepared authority and live grants. Plugins gain
@@ -134,8 +138,10 @@ Trusted read and replacement requests may additionally carry
 `expected_authority` with exactly `mode_id`, `settings_revision` (or null without
 saved settings), and `scope_digest`. Current authority inspection exposes the
 existing complete authority-scope digest, or unavailable; absence is not proof
-of a match. The host compares all fields with the actual sealed dispatch route
-before provider entry. This is only an equality guard on host-selected authority,
+of a match. For external authorities the host compares all fields with the actual
+sealed dispatch route before provider entry. Core-local guards compare mode and
+complete scope digest under ADR-150; a settings revision alone changes neither
+the local dataset nor its access scope. This is only an equality guard on host-selected authority,
 never a way to choose a mode, connection or old dataset. Including the complete
 scope digest detects connection replacement even when mode and settings revision
 are unchanged. Core-local replacement checks selection inside its transaction.

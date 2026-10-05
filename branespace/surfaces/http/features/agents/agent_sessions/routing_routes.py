@@ -123,7 +123,9 @@ async def routing_submission(
         **surface,
         session_id=session_id,
         idempotency_key=require_exact_idempotency_key(
-            services, request.headers.getlist("Idempotency-Key") or None
+            services,
+            request.headers.getlist("Idempotency-Key") or None,
+            pending_input_receipt=True,
         ),
     )
     return _response(value, session_id)

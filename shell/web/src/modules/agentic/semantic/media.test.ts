@@ -24,6 +24,20 @@ type ReadTurn = NonNullable<AgenticViewOperations["getAgentSessionTurn"]>;
 type ReadContent = NonNullable<AgenticViewOperations["getAgentSessionArtifactContent"]>;
 
 describe("exact semantic message presentation", () => {
+  test.each([true, false, null, undefined])("admits related user images only with explicit origin proof (%s)", async proof => {
+    const attached = { ...artifactFixture(), position: 1, isFirstAppearance: proof };
+    const exact = turnFixture({ sessionId: "related-session-1", turnId: "related-turn-1",
+      submittedMessageId: "related-message-1", attachments: [attached] });
+    const current = fixture(vi.fn<ReadTurn>(async () => exact));
+    const projection = neighborhoodFixture();
+    current.setNeighborhood({ ...projection, nodes: projection.nodes.map(node => ({ ...node, role: "user" as const })) });
+    const result = await current.reader.resolve(relatedQuery());
+    expect(result.media).toHaveLength(proof === true ? 1 : 0);
+    expect(result.files).toHaveLength(proof === true ? 1 : 0);
+    expect(current.readContent).toHaveBeenCalledTimes(proof === true ? 1 : 0);
+    expect(current.readTurn).toHaveBeenCalledOnce();
+  });
+
   test("passes exact selectors and budgets to canonical reads without exposing private selectors", async () => {
     const current = fixture();
     const presentation = await current.reader.resolve(current.query);
@@ -112,7 +126,7 @@ describe("exact semantic message presentation", () => {
     expect(current.readTurn).not.toHaveBeenCalled();
   });
 
-  test("never reads cross-session user attachments", async () => {
+  test("rejects cross-session user attachments when the exact read does not prove their message", async () => {
     const current = fixture();
     const projection = neighborhoodFixture();
     current.setNeighborhood({
@@ -120,7 +134,8 @@ describe("exact semantic message presentation", () => {
       nodes: projection.nodes.map((node) => node.isFocus ? node : { ...node, role: "user" }),
     });
     expect(await current.reader.resolve(relatedQuery())).toEqual({ files: [], media: [] });
-    expect(current.readTurn).not.toHaveBeenCalled();
+    expect(current.readTurn).toHaveBeenCalledOnce();
+    expect(current.readContent).not.toHaveBeenCalled();
   });
 
   test("requires exact projection object and current freshness after a related read", async () => {

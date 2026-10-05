@@ -30,6 +30,16 @@ def _normalized_decision(number: str) -> str:
 
 
 class AcceptedPluginDomainRecordAdrTests(unittest.TestCase):
+    def test_local_identity_is_distinct_from_settings_history(self) -> None:
+        local = _normalized_decision("150")
+        self.assertIn("core-local v1 coordinate retains its revision slot as null", local)
+        self.assertIn("ordinary settings save therefore preserves that identity", local)
+        self.assertIn(
+            "For external authorities the host compares all fields", _normalized_decision("154")
+        )
+        for number in ("150", "154"):
+            self.assertIn("2026-10-04", markdown_section(_read_adr(number), "Status"))
+
     def test_generic_core_and_shell_implementation_has_no_domain_vocabulary(self) -> None:
         roots = (
             REPOSITORY_ROOT / "branespace/kernel",

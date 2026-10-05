@@ -7,4 +7,9 @@
   .br-slider__fill { position: absolute; height: 100%; border-radius: inherit; background: var(--br-accent); }
   .br-slider__thumb { display: block; width: .8rem; height: .8rem; top: -.275rem; border-radius: 50%; background: var(--br-primary); border: 2px solid var(--br-surface); box-shadow: 0 0 0 1px var(--br-border-strong), 0 2px 5px rgb(0 0 0 / 15%); cursor: ew-resize; }
   .br-slider__thumb:focus-within { outline: var(--br-focus-width) solid var(--br-focus); outline-offset: 4px; }
+  .br-slider[data-orientation="vertical"] { align-items: center; height: 100%; padding: 0; }
+  .br-slider[data-orientation="vertical"] .br-slider__track { width: .25rem; height: 100%; margin: 0; touch-action: pan-x; }
+  .br-slider[data-orientation="vertical"] .br-slider__track::before { inset: 0 -.7rem; }
+  .br-slider[data-orientation="vertical"] .br-slider__fill { width: 100%; height: auto; }
+  .br-slider[data-orientation="vertical"] .br-slider__thumb { top: auto; left: -.275rem; cursor: ns-resize; }
 }

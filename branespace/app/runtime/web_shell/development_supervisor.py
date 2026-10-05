@@ -13,7 +13,10 @@ from types import FrameType
 from urllib.parse import urlsplit, urlunsplit
 from uuid import uuid4
 
-from branespace.app.runtime.web_shell.core_child import _CORE_RUNTIME_ROLLOVER_EXIT_CODE
+from branespace.app.runtime.web_shell.core_child import (
+    _CORE_OPERATOR_RESTART_EXIT_CODE,
+    _CORE_RUNTIME_ROLLOVER_EXIT_CODE,
+)
 from branespace.app.runtime.web_shell.development_binding import prepare_development_shell_binding
 from branespace.app.runtime.web_shell.processes import (
     WEB_SHELL_PROCESS_POLL_SECONDS,
@@ -143,13 +146,15 @@ def run_development_server(
             # Cleanup must complete before another authoritative Core starts.
             _shutdown_children(children)
             children.clear()
-            if status != _CORE_RUNTIME_ROLLOVER_EXIT_CODE:
+            if status not in {_CORE_RUNTIME_ROLLOVER_EXIT_CODE, _CORE_OPERATOR_RESTART_EXIT_CODE}:
                 print(
                     "Branespace Core stopped unexpectedly; development launch stopped.",
                     file=sys.stderr,
                 )
                 return 1
-            print("Applying the plugin runtime change; the Web Shell will reconnect.", flush=True)
+            if status == _CORE_OPERATOR_RESTART_EXIT_CODE:
+                lifetime_id = str(uuid4())
+            print("Restarting Branespace; the Web Shell will reconnect.", flush=True)
         return 0
     except _ReadinessCancelled:
         return 0

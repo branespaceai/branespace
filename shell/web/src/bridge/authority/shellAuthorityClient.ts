@@ -150,7 +150,7 @@ function parseShellAuthorityHandoffResponse(
   };
 }
 
-function parseWebShellPresenterSession(
+export function parseWebShellPresenterSession(
   payload: unknown,
   expectedOrigin: string,
 ): WebShellPresenterSessionResponse {

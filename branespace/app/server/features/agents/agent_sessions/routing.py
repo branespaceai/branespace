@@ -63,6 +63,7 @@ class AppRoutingSessionEndpoint:
         function_tool_endpoint,
         vault=None,
         remote_catalog=None,
+        _recover_on_start=True,
     ):
         self._home = resolve_home(app_home)
         self._roots, self._mounted = tuple(plugin_source_roots), mounted_runtime
@@ -70,7 +71,8 @@ class AppRoutingSessionEndpoint:
         self._catalog = remote_catalog
         self._lock, self._owners, self._closed = RLock(), {}, False
         self._service = AgentSessionService(app_home=self._home, plugin_source_roots=self._roots)
-        self._recover()
+        if _recover_on_start:
+            self._recover()
 
     def require_surface(self, **surface):
         try:

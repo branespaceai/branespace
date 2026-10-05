@@ -1,8 +1,9 @@
-"""Compose ordinary conversation admission and its optional routing entry point."""
+"""Compose conversation admission, routing, queued inputs and scheduled inputs."""
 
 from branespace.app.services.agents import sessions as agent_sessions
 
 from ..routing_profiles import AppRoutingProfilesEndpoint
+from ..scheduling.endpoint import AppSchedulerEndpoint
 from .composition import AppAgentSessionEndpoint
 from .pending_inputs import AppPendingInputEndpoint
 from .routing import AppRoutingSessionEndpoint
@@ -81,6 +82,19 @@ def compose_session_endpoints(
     if worker is not None:
         worker.pending_input_owner = pending_inputs
 
+    scheduler = (
+        AppSchedulerEndpoint(
+            home=app_home,
+            roots=source_roots,
+            mounted=mounted_runtime,
+            sessions=session,
+            tools=function_tool_endpoint,
+            routing=routing,
+        )
+        if database_is_current and shell_origin is not None
+        else None
+    )
+
     def close():
         if pending_inputs is not None:
             pending_inputs.close()
@@ -95,6 +109,7 @@ def compose_session_endpoints(
             "pending_input_endpoint": pending_inputs,
             "routing_profiles_endpoint": profiles,
             "routing_submission_endpoint": routing,
+            "scheduler_endpoint": scheduler,
         },
         close,
     )

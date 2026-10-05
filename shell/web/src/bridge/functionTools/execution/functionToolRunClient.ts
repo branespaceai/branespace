@@ -1,3 +1,4 @@
+import type { ScheduledPresentationVault } from "./scheduledPresentation";
 import type { AgenticViewAttribution } from "../../../contracts/agents/agentic";
 import type { RoutingConversationOperations } from "../../../contracts/routing/routingRuns";
 import { createRoutingConversationOperations } from "../../routing/routingRunClient";
@@ -41,6 +42,7 @@ import {
 import type { TrustedRouteClient } from "../../transport/trustedRouteClient";
 import { createComputerArtifactApprovalOperations, createComputerArtifactApprovalState, type ComputerArtifactApprovalState } from "./computerArtifactApprovalClient";
 import { createFunctionToolReceiptOperations } from "./functionToolReceiptClient";
+import { readQueuedFunctionToolTurn } from "./queuedFunctionToolTurn";
 
 /** Internal construction seam. None of these operations is exposed to a view. */
 export interface FunctionToolRunAuthority {
@@ -120,6 +122,7 @@ export function createFunctionToolConversationHost(
   grants: FunctionToolGrantOperations = createFunctionToolGrantOperations(
     client, () => authority.current().metadata.presenterSessionId,
   ),
+  scheduled?: ScheduledPresentationVault,
 ): FunctionToolConversationHost {
   const turns = new Map<string, OwnedTurn>();
   const profiles = createFunctionToolProfileOperations(client);
@@ -131,6 +134,10 @@ export function createFunctionToolConversationHost(
     if (retired) throw unavailable();
     return authority.current();
   }
+  function parentFor(turn: OwnedTurn) {
+    const parent = current();
+    return { ...parent, metadata: scheduled?.metadata(turn.selection.turnId) ?? parent.metadata };
+  }
   function headers(mutation = false): Record<string, string> {
     const parent = current().metadata;
     return {
@@ -139,6 +146,7 @@ export function createFunctionToolConversationHost(
     };
   }
   function wipe(turn: OwnedTurn) {
+    if (turn.terminal) scheduled?.release(turn.selection.turnId);
     turn.initial = null;
     turn.operation = null;
     turn.artifact.material = null;
@@ -166,6 +174,7 @@ export function createFunctionToolConversationHost(
   function bindView(_attribution: AgenticViewAttribution) {
       const owner = {};
       let active = true;
+      let attaching: { signal?: AbortSignal } | undefined;
       function requireView() {
         if (!active) throw unavailable();
         current();
@@ -213,9 +222,7 @@ export function createFunctionToolConversationHost(
         pendingSubmissions.delete(owner);
         return submitted;
       }
-      const routing = createRoutingConversationOperations(client, {
-        current() { requireView(); return current(); },
-        adopt(submitted, selection) {
+      const adopt: Parameters<typeof createRoutingConversationOperations>[1]["adopt"] = (submitted, selection) => {
           requireView();
           const parent = current(), turn = submitted.turn, existing = turns.get(turn.turnId);
           if (turn.selection.presetId !== selection.presetId || turn.selection.presetRevision !== selection.presetRevision || pendingSubmissions.has(owner)) throw unavailable();
@@ -233,8 +240,52 @@ export function createFunctionToolConversationHost(
             descriptor: null, key: null, terminal: false, toolReady: false, toolApprovalsStopped: false,
             initialQuery: false, operationQuery: false, decisions: new Map(),
           });
-        },
+      };
+      const routing = createRoutingConversationOperations(client, {
+        current() { requireView(); return current(); }, adopt,
       });
+      async function attachQueuedTurn(options: { sessionId: string; turnId: string; signal?: AbortSignal }) {
+        requireView();
+        if (turns.has(uuid(options.turnId))) return turnFor(options);
+        const { generation, metadata: { presenterSessionId } } = current();
+        const attempt = { signal: options.signal };
+        const requireCurrent = () => {
+          requireView();
+          const next = current();
+          if (options.signal?.aborted || next.generation !== generation ||
+            next.metadata.presenterSessionId !== presenterSessionId) throw unavailable();
+        };
+        requireCurrent();
+        // A session event can precede the direct submit receipt. Its existing
+        // submission owner must finish adoption; do not borrow queue custody.
+        const pending = pendingSubmissions.get(owner);
+        if (pending?.sessionId === options.sessionId) { currentSubmission(pending); return null; }
+        if (pending || (attaching && !attaching.signal?.aborted)) throw unavailable();
+        attaching = attempt;
+        try {
+          if (scheduled) {
+            const scheduledTurn = await scheduled.claim(options.sessionId, options.turnId, options.signal);
+            requireCurrent();
+            if (scheduledTurn) { adopt(scheduledTurn.submitted, scheduledTurn.selection); return turnFor(options); }
+          }
+          const base = `/api/v1/agent-sessions/${uuid(options.sessionId)}`;
+          const read = async (path: string, key?: string) => {
+            requireCurrent();
+            const value = await client.get(base + path, { signal: options.signal, maxResponseBytes: 4_194_304,
+              headers: { ...headers(), ...(key ? { "Idempotency-Key": key } : {}) } });
+            requireCurrent();
+            return value;
+          };
+          const result = await readQueuedFunctionToolTurn(await read("/inputs"), { ...options,
+            readSubmission: (routed, inputId) => read(routed ? "/routing-turns/submission" : "/function-tool-turns/submission",
+              `pending-input-${inputId}`),
+          });
+          requireCurrent();
+          if (!result) return null;
+          adopt(result.submitted, result.selection);
+          return turnFor(options);
+        } finally { if (attaching === attempt) attaching = undefined; }
+      }
       async function ensurePresenter(turn: OwnedTurn, signal?: AbortSignal): Promise<void> {
         stillCurrent(turn);
         if (!turn.toolReady || turn.jobId === null || turn.runId === null) throw unavailable();
@@ -256,7 +307,7 @@ export function createFunctionToolConversationHost(
             "session",
           ]);
           if (envelope.job_id !== turn.jobId) throw unavailable();
-          const parent = current();
+          const parent = parentFor(turn);
           const descriptor = parseToolPresenterDescriptor(
             envelope.session,
             parent.metadata,
@@ -415,6 +466,10 @@ export function createFunctionToolConversationHost(
             pending.recovering = false;
           }
         },
+        async recoverQueuedTurn(options) {
+          const turn = await attachQueuedTurn(options);
+          return turn ? "attached" : "pending";
+        },
         async observeInitial(options) {
           const turn = turnFor(options);
           if (turn.initialQuery) throw unavailable();
@@ -429,7 +484,7 @@ export function createFunctionToolConversationHost(
               },
             );
             if (turnFor(options) !== turn) throw unavailable();
-            const parent = current();
+            const parent = parentFor(turn);
             const parsed = parseFunctionToolInitial(
               value,
               turn.selection,

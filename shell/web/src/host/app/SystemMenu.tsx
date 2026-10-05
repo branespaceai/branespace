@@ -32,6 +32,7 @@ export function SystemMenu(props: {
   onOpenSection(section: SystemSection): void;
   onOpenOnboarding(): void;
   onOpenAbout(): void;
+  onOpenRestart(): void;
   onOpenOperationalStatus(): void;
   onOpenNotifications(): void;
   onCloseAutoFocus(): void;
@@ -114,6 +115,9 @@ export function SystemMenu(props: {
             <path d={statusTone() === "success" ? "m8 12 3 3 5-6" : "M12 7v6m0 4v.01"} />
           </svg>
         </DropdownMenu.Item>
+        <DropdownMenu.Separator class="br-menu-separator" />
+        <DropdownMenu.Item class="br-menu-item" aria-haspopup="dialog"
+          onSelect={props.onOpenRestart}>Restart</DropdownMenu.Item>
         <DropdownMenu.Separator class="br-menu-separator" />
         <DropdownMenu.Item class="br-menu-item" aria-haspopup="dialog"
           onSelect={props.onOpenAbout}>About</DropdownMenu.Item>

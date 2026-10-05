@@ -242,7 +242,14 @@ class DomainRecordToolServiceTests(unittest.TestCase):
         prepared = self._prepare()
         adapter, sdk, effects, _ = _open(prepared)
         self.addCleanup(adapter.close)
-        changed = replace(prepared._source.selected, settings_revision="new selection")
+        selected = prepared._source.selected
+        with patch.object(
+            tool_service,
+            "resolve_domain_record_authority",
+            return_value=replace(selected, settings_revision="ordinary save"),
+        ):
+            prepared.require_current()
+        changed = replace(selected, mode=replace(selected.mode, id="other"))
         with (
             patch.object(tool_service, "resolve_domain_record_authority", return_value=changed),
             patch.object(tool_service, "create_domain_record") as create,
@@ -314,6 +321,10 @@ class ExternalDomainRecordToolServiceTests(_ExternalAuthorityInvocationFixture):
 
     def test_remote_route_floors_read_and_mutation_use_existing_authority(self):
         prepared = self._prepare_service()
+        with patch.object(
+            tool_service.SQLitePluginSettingsStore, "history", side_effect=AssertionError
+        ):
+            self.assertFalse(prepared.accepts_binding_fingerprint("sha256:" + "f" * 64))
         self.assertEqual(prepared.data_egress_class, "user_owned_remote")
         self.assertEqual(prepared.risk_floor, "high")
         self.assertIn(("connection_type", CONNECTION_TYPE_ID), prepared.dependencies)

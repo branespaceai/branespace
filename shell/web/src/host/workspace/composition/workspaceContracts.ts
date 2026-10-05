@@ -1,3 +1,4 @@
+import type { SchedulerOperations } from "../../../contracts/agents/scheduling";
 import type { OpenRoutingProfileDetails } from "../../../contracts/routing/profileNavigation";
 import type { DesktopNotifications } from "../../notifications/desktop";
 import type { AgenticHostOperations } from "../../../contracts/agents/agentic";
@@ -29,6 +30,7 @@ export interface WorkspaceUtilityState {
 export type WorkspaceAuthorityState = "active" | "locked" | "suspended";
 
 export interface ShellCompositionWorkspaceProps {
+  scheduler?: SchedulerOperations;
   desktopNotifications?: DesktopNotifications;
   agenticHost: AgenticHostOperations | undefined;
   authorityState?: WorkspaceAuthorityState;

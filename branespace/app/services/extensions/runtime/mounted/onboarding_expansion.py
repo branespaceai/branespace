@@ -24,6 +24,7 @@ ONBOARDING_RUNTIME_PLUGIN_IDS = (
     frozenset(
         {
             "ai.branespace.core.agentic_engine",
+            "ai.branespace.scheduler.local",
             "ai.branespace.provider.anthropic",
             "ai.branespace.provider.gemini",
             "ai.branespace.provider.ollama",

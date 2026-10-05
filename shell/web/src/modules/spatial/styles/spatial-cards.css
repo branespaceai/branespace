@@ -99,6 +99,9 @@
   text-align: left;
 }
 
+/* The reader grid has its own header; ambient and full-scene tiles stay terse. */
+.spatial-reader-semantic-card__header { display: none; }
+
 .spatial-reader-semantic-card__open:not(:disabled):hover,
 .spatial-reader-semantic-card__open:not(:disabled):active {
   background: transparent;
@@ -130,6 +133,27 @@
 .spatial-feedback button[aria-pressed="true"] { color: var(--br-accent); background: var(--br-highlight); }
 .spatial-feedback__status { grid-column: 1 / -1; font-size: 11px; }
 .spatial-feedback__status:empty { display: none; }
+
+.spatial-enhancement:not(.spatial-enhancement--full) :is(.spatial-reader-semantic-card, .contextual-view__footer) .spatial-feedback {
+  gap: 2px;
+  margin: 0;
+}
+.spatial-enhancement:not(.spatial-enhancement--full) :is(.spatial-reader-semantic-card, .contextual-view__footer) .spatial-feedback .br-icon-button {
+  --br-icon-button-size: 24px;
+}
+.spatial-enhancement:not(.spatial-enhancement--full) :is(.spatial-reader-semantic-card, .contextual-view__footer) .spatial-feedback .br-icon {
+  width: 13px;
+  height: 13px;
+}
+.spatial-enhancement:not(.spatial-enhancement--full) :is(.spatial-reader-semantic-card, .contextual-view__footer) .spatial-feedback :focus-visible {
+  outline-offset: -2px;
+}
+.spatial-enhancement:not(.spatial-enhancement--full) :is(.spatial-reader-semantic-card, .contextual-view__footer) .spatial-feedback select {
+  height: 24px;
+  min-height: 24px;
+  padding: 0 4px;
+  font-size: 11px;
+}
 
 .spatial-reader-semantic-card:hover,
 .spatial-reader-semantic-card:focus-visible {

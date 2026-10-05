@@ -26,6 +26,11 @@ Amends: ADR-034, ADR-097, ADR-127, ADR-134, ADR-135
 Builds on ADR-004, ADR-079, ADR-115, ADR-116, ADR-117, ADR-118, ADR-123,
 ADR-136, ADR-138, ADR-139, and ADR-159.
 
+Amended by ADR-172 on 2026-10-04 for plugin-owned calendar calculation,
+canonical scheduled occurrence admission and its explicit, finite deferred
+local presentation authority. Only ADR-172's named scheduling boundary changes;
+ordinary execution, browser authority and per-effect permissions remain exact.
+
 ## Context
 
 A user may want a simple request handled by Basic Inference and a task requiring

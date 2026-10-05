@@ -1,5 +1,7 @@
 import type { FeedbackAssessment, FeedbackOperations, FeedbackSubject } from "../../../contracts/feedback/feedback";
 import { button } from "../presentation/dom";
+import { createIconElement } from "@brane-uikit";
+import { setUiTooltip } from "../../../host/ui/tooltipOverlay";
 
 function identity(subject: FeedbackSubject): string {
   return JSON.stringify([subject.kind, subject.context.authorityId, subject.context.braneId,
@@ -9,6 +11,7 @@ function identity(subject: FeedbackSubject): string {
 /** Confirmed facts drive disposable visibility, never provider rank or source eligibility. */
 export class FeedbackVisibility {
   readonly control = button("Hidden by feedback (0)", "spatial-control spatial-feedback-hidden");
+  readonly #label = document.createElement("span");
   readonly #assessments = new Map<string, FeedbackAssessment | null>();
   readonly #observedSubjects = new Map<string, string>();
   readonly #pending = new Map<string, { readonly observed: string }>();
@@ -20,6 +23,8 @@ export class FeedbackVisibility {
   constructor(private readonly changed: () => void, private readonly signal: AbortSignal,
     private readonly operations?: () => FeedbackOperations | undefined) {
     this.control.hidden = true;
+    this.#label.className = "spatial-control__label";
+    this.control.replaceChildren(createIconElement("eye", "spatial-control__glyph"), this.#label);
     this.control.setAttribute("aria-pressed", "false");
     this.control.addEventListener("click", () => {
       this.#revealed = !this.#revealed;
@@ -113,9 +118,10 @@ export class FeedbackVisibility {
       .map(subject => identity(subject!))).size;
     if (hidden === 0) this.#revealed = false;
     this.control.hidden = hidden === 0;
-    this.control.textContent = `Hidden by feedback (${hidden})`;
+    this.#label.textContent = `Hidden by feedback (${hidden})`;
     this.control.setAttribute("aria-pressed", String(this.#revealed));
     this.control.setAttribute("aria-label", `${this.#revealed ? "Conceal" : "Reveal"} ${hidden} items hidden by feedback`);
+    setUiTooltip(this.control, this.control.getAttribute("aria-label")!);
     // Suppressed cards do not mount controls. A changed canonical focus must
     // still discover an assessment changed or withdrawn in another view.
     if (!this.#revealed)

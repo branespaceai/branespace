@@ -22,29 +22,33 @@ Amended by ADR-164 on 2026-09-05 to bind the existing v2 `authority_generation.g
 the issuing Core host generation. It remains stable across same-Core renewals and changes on
 whole-generation replacement, allowing managed reconciliation to reject an early same-Core renewal
 without retaining credentials. The 2026-09-06 amendment adds the required non-secret
-`authority_generation.supervisor_lifetime_id`: stable across child replacement by one installed supervisor and changed only by a new outer supervisor launch, distinguishing full restart from same-supervisor re-pairing or reload.
+`authority_generation.supervisor_lifetime_id`: stable across automatic child replacement and changed by a new outer launch or confirmed operator restart, distinguishing full restart from re-pairing or reload.
 
 Amended by ADR-164 on 2026-09-25: fixed-origin development reuses the private Core
 child replacement boundary, preserving pinned Origin and browser custody while
 Vite stays externally owned.
 
+Amended by ADR-164 on 2026-10-04: an explicitly confirmed operator restart
+begins a new supervisor-owned runtime lifetime after old-child settlement.
+It retains listeners and exact binding/hold custody, superseding the former
+outer-process-only meaning of `supervisor_lifetime_id`.
+
+Amended by ADR-172 on 2026-10-04 for plugin-owned calendar calculation,
+canonical scheduled occurrence admission and its explicit, finite deferred
+local presentation authority. Only ADR-172's named scheduling boundary changes;
+ordinary execution, browser authority and per-effect permissions remain exact.
+
 ## Context
 
-ADR-040 makes the local command bearer process-local. ADR-042 gives one trusted browser launch a short- lived handoff and later added a generation-bound HMAC
-reattachment credential. ADR-126 gives the browser one same-origin Shell proxy, but its launch currently chooses a fresh port and a Core restart still requires
-another credential-bearing launch.
+ADR-040's bearer and ADR-042's launch authority expire with their Core process.
+A disposable page must recover after sleep or restart without destroying open
+views. Several browser profiles need independent authority to the same local
+home. Ordinary loopback reachability must not mint trusted access.
 
-The Web presenter has an absolute eight-hour lifetime. When it expires, or when Core restarts, the Shell loses both command and presenter authority. The current
-composition reacts by replacing its authority object and retiring open views. A user returning after sleep can therefore see a dead-end empty workspace even
-though conversations, artifacts, Jobs, Runs, Memory, and settings remain Core-owned and durable.
-
-Branespace is an installed local personal operating space. Core and the Shell runtime must remain available without one particular tab. Chrome, Safari, Firefox,
-Edge, and distinct browser profiles must independently regain short-lived authority without becoming data owners or user principals. An ordinary launch must not
-mint trusted authority merely because another process can reach loopback.
-
-This choice crosses installation identity, loopback process topology, browser credential custody, durable authority facts, cryptographic verification,
-revocation, HTTP contracts, and Shell composition state. A stable origin with a durable asymmetric browser binding, a packaged native wrapper, repeated trusted
-launches, and persisted bearer material have materially different security and recovery properties. The architecture admission gate is therefore met.
+A stable origin and durable asymmetric browser binding meet that need. This
+choice changes installation identity, credential custody, HTTP authority, and
+process topology, satisfying the admission gate. Native wrappers, repeated
+trusted launches, and persisted bearer material have different tradeoffs.
 
 ## Decision
 
@@ -153,7 +157,7 @@ The enclosing v2 authority generation's `generation_id` is the issuing Core's ca
 identity: non-secret, stable across same-Core renewals, and changed on installed whole-generation
 replacement. It is currentness evidence, not a credential, durable binding identity, or caller-selected
 nonce; ADR-164 uses it only until renewal and runtime inspection prove the same replacement generation.
-Its `supervisor_lifetime_id` is a second non-secret currentness value minted by the outer installed supervisor: stable across its complete Core/Shell child-pair replacements, changed on a new outer supervisor launch, and never a credential, durable installation or binding identity, or proof that an earlier lifecycle command succeeded. Under ADR-164's 2026-09-25 amendment, fixed-origin `serve --shell-url` retains its Core listener and this lifetime across controlled Core replacement; Vite remains externally owned. A new complete `serve` invocation creates a new lifetime. Plain unsupervised `serve` has no managed replacement claim.
+Its `supervisor_lifetime_id` is a second non-secret currentness value minted by the outer installed supervisor: stable across automatic Core/Shell child-pair replacements, changed on a new outer launch or confirmed operator restart, and never a credential, durable installation or binding identity, or proof that an earlier lifecycle command succeeded. Under ADR-164's 2026-09-25 amendment, fixed-origin `serve --shell-url` retains its Core listener and this lifetime across controlled Core replacement; Vite remains externally owned. A new complete `serve` invocation or confirmed operator restart creates a new lifetime. Plain unsupervised `serve` has no managed replacement claim.
 
 The current canonical app-home authority scope is signed during each renewal
 but is not durable binding identity. Moving a same-installation whole-home
@@ -280,12 +284,9 @@ compromise remain outside the local-personal threat boundary.
 
 ## Alternatives Considered
 
-- **Persist the bearer or presenter key.** Rejected because it turns ephemeral
-  process authority into a durable reusable secret and prevents binding-specific
-  provenance and revocation.
-- **Keep the rotating HMAC reattachment key across Core restart.** Rejected
-  because Core would need another durable shared secret and recovery still
-  depends on a stable origin.
+- **Persist bearer/presenter authority or the rotating HMAC reattachment key.**
+  Rejected: durable shared secrets undermine binding-specific provenance and
+  revocation, and reattachment still requires a stable origin.
 - **Use one binding per origin or installation.** Rejected because independent
   browser profiles need separate key custody, provenance, quotas, and revocation.
 - **Mint a launch on every ordinary open.** Rejected because loopback process

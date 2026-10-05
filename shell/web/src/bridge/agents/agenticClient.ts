@@ -138,7 +138,8 @@ interface RetainedAttempt {
 }
 
 export interface AgenticPresenterAuthority {
-  currentMetadata(): WebShellPresenterSessionMetadata;
+  currentMetadata(turnId?: string): WebShellPresenterSessionMetadata;
+  prepareTurnPresentation?(sessionId: string, turnId: string, signal?: AbortSignal): Promise<void>;
   sign(
     unsigned: UnsignedWebShellPresenterProof,
   ): Promise<WebShellPresenterProof>;
@@ -437,7 +438,8 @@ async function getAgentSessionComputerOperationApproval(
     clearRetainedComputerApprovals(retained, sessionId, turnId);
     return { state: "none", operation: null };
   }
-  const metadata = presenterAuthority.currentMetadata();
+  await presenterAuthority.prepareTurnPresentation?.(sessionId, turnId, options.signal);
+  const metadata = presenterAuthority.currentMetadata(turnId);
   const projection = parseComputerOperationApprovalQuery(
     await client.get(
       `/api/v1/agent-runs/sequential/challenges/${encodeURIComponent(challengeId)}` +
@@ -517,7 +519,7 @@ async function decideAgentSessionComputerOperation(
   ) {
     throw new TypeError("Computer-operation approval is no longer current.");
   }
-  const metadata = presenterAuthority.currentMetadata();
+  const metadata = presenterAuthority.currentMetadata(turnId);
   const presenterProof = await presenterAuthority.sign({
     schema_id: "agent.run.web_shell_presenter_proof.v1",
     schema_version: 1,

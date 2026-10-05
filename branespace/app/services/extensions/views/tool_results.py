@@ -53,7 +53,7 @@ class ToolViewResultService:
             if view.bridge_version == 4
         )
 
-    def _require_binding(self, binding, view):
+    def _require_capture_provenance(self, binding, view):
         access = view.tool_result_access
         value = binding.payload
         if (
@@ -70,6 +70,10 @@ class ToolViewResultService:
             or value["contract_digest"] != access.contract_reference.contract_digest
         ):
             raise ValueError("presentation_result_source_changed")
+
+    def _require_binding(self, binding, view):
+        self._require_capture_provenance(binding, view)
+        value = binding.payload
         resolved = resolve_typed_tool_projection(
             current_runtime_loading_result(self.runtime), projection_id=value["projection_id"]
         )
@@ -143,7 +147,10 @@ class ToolViewResultService:
         if view is None:
             raise ValueError("presentation_result_renderer_changed")
         binding = SavedToolBinding(value["binding"])
-        self._require_binding(binding, view)
+        # The canonical capture already proves local service admission. Reading
+        # its immutable bytes must not prepare a new invocation against today's
+        # settings, connection or tool grants.
+        self._require_capture_provenance(binding, view)
         current = SQLiteToolInvocationStore(
             connection, transactions=SQLiteUnitOfWork(connection)
         ).get(value["invocation_id"])

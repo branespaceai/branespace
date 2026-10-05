@@ -49,6 +49,88 @@ from tests.support.agents.runs.session_service import (
 
 
 class DurableAgentSessionServiceTests(unittest.TestCase):
+    def test_input_origin_is_exact_per_conversation_and_survives_reopen(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            service, preset_id, preset_revision = configured_service(Path(tmpdir))
+            artifact = import_artifact(
+                home=service.app_home,
+                plugin_source_roots=(CORE_PLUGIN_SOURCE_ROOT,),
+                content=b"image bytes",
+                display_name="photo.png",
+                media_type="image/png",
+                command_origin="local.cli",
+                actor_id="local.node.operator",
+            )
+            attachment = AgentSessionTurnAttachment(
+                position=1,
+                artifact_id=artifact.artifact_id,
+                artifact_version_id=artifact.version_id,
+                content_object_id=artifact.content_object_id,
+                display_name=artifact.display_name,
+                media_type=artifact.media_type,
+                size_bytes=artifact.content_size_bytes,
+            )
+
+            def submit(session_id: str, key: str):
+                return service.submit_turn(
+                    session_id=session_id,
+                    preset_id=preset_id,
+                    preset_revision=preset_revision,
+                    model_id=None,
+                    text_blocks=("Look at the image.",),
+                    attachments=(attachment,),
+                    attachment_egress_confirmed=True,
+                    command_origin=LOCAL_HTTP_COMMAND_ORIGIN,
+                    authority_scope=AUTHORITY_SCOPE,
+                    idempotency_key=key,
+                ).turn
+
+            first_session = service.create_session(
+                command_origin=LOCAL_HTTP_COMMAND_ORIGIN,
+                authority_scope=AUTHORITY_SCOPE,
+                idempotency_key="origin-session",
+            ).session.session_id
+            first = submit(first_session, "origin-first")
+            self.assertTrue(first.attachments[0].is_first_appearance)
+            service.cancel_turn(
+                session_id=first_session,
+                turn_id=first.turn_id,
+                command_origin=LOCAL_HTTP_COMMAND_ORIGIN,
+                authority_scope=AUTHORITY_SCOPE,
+                idempotency_key="origin-cancel",
+            )
+            inherited = submit(first_session, "origin-inherited")
+            self.assertFalse(inherited.attachments[0].is_first_appearance)
+            reopened = AgentSessionService(
+                app_home=service.app_home, plugin_source_roots=(CORE_PLUGIN_SOURCE_ROOT,)
+            )
+            self.assertTrue(
+                reopened.get_turn(session_id=first_session, turn_id=first.turn_id)
+                .attachments[0]
+                .is_first_appearance
+            )
+            self.assertFalse(
+                reopened.get_turn(session_id=first_session, turn_id=inherited.turn_id)
+                .attachments[0]
+                .is_first_appearance
+            )
+            other_session = service.create_session(
+                command_origin=LOCAL_HTTP_COMMAND_ORIGIN,
+                authority_scope=AUTHORITY_SCOPE,
+                idempotency_key="origin-other-session",
+            ).session.session_id
+            self.assertTrue(
+                submit(other_session, "origin-other").attachments[0].is_first_appearance
+            )
+
+            with patch(
+                "branespace.app.services.agents.sessions.projections.queries.first_appearance_attachment_versions",
+                side_effect=OSError("unavailable"),
+            ):
+                unproved = reopened.get_turn(session_id=first_session, turn_id=first.turn_id)
+            self.assertIsNone(unproved.attachments[0].is_first_appearance)
+            self.assertEqual(unproved.submitted_text_blocks, first.submitted_text_blocks)
+
     def test_historical_artifact_turn_publishes_reopens_and_reads_exact_pdf(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             service, preset_id, preset_revision = configured_service(Path(tmpdir))
@@ -154,6 +236,37 @@ class DurableAgentSessionServiceTests(unittest.TestCase):
                 session_id=submitted.session_id,
                 turn_id=submitted.turn_id,
                 artifact_version_id=artifact.artifact_version_id,
+            )
+            # A generated file reused as a later input still belongs to its original message.
+            reused = reopened_service.submit_turn(
+                session_id=submitted.session_id,
+                preset_id=preset_id,
+                preset_revision=preset_revision,
+                model_id=None,
+                text_blocks=("Review this PDF.",),
+                attachments=(
+                    AgentSessionTurnAttachment(
+                        position=1,
+                        artifact_id=artifact.artifact_id,
+                        artifact_version_id=artifact.artifact_version_id,
+                        content_object_id=artifact.content_object_id,
+                        display_name=artifact.display_name,
+                        media_type=artifact.media_type,
+                        size_bytes=artifact.size_bytes,
+                    ),
+                ),
+                attachment_egress_confirmed=True,
+                command_origin=LOCAL_HTTP_COMMAND_ORIGIN,
+                authority_scope=AUTHORITY_SCOPE,
+                idempotency_key="reuse-generated",
+            ).turn
+            self.assertFalse(reused.attachments[0].is_first_appearance)
+            reopened_service.cancel_turn(
+                session_id=submitted.session_id,
+                turn_id=reused.turn_id,
+                command_origin=LOCAL_HTTP_COMMAND_ORIGIN,
+                authority_scope=AUTHORITY_SCOPE,
+                idempotency_key="cancel-reuse-generated",
             )
             with closing(connect_database(database_path(service.app_home))) as connection:
                 grouping_relations_before_delete = connection.execute(

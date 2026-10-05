@@ -30,6 +30,80 @@ import {
 describe("Spatial semantic surface interaction", () => {
   setupSpatialSurfaceFixtures();
 
+  test("opens a reader card menu without navigating and releases it when the source becomes stale", async () => {
+    const { container, navigateToTarget, setFreshness } = await mountNeighborhoodSurface(validNeighborhood());
+    const card = container.querySelector<HTMLElement>(".spatial-reader-semantic-card")!;
+    card.hidden = false;
+    container.querySelector<HTMLElement>(".spatial-reader-semantic-layer")!.hidden = false;
+    const trigger = card.querySelector<HTMLButtonElement>(".particle-menu__trigger")!;
+    trigger.focus();
+    trigger.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true, cancelable: true }));
+    const menu = document.getElementById(trigger.getAttribute("aria-controls")!);
+    expect(menu?.textContent).toContain("Open conversation");
+    expect(navigateToTarget).not.toHaveBeenCalled();
+    setFreshness("refreshing");
+    await vi.waitFor(() => expect(menu?.isConnected).toBe(false));
+    expect(navigateToTarget).not.toHaveBeenCalled();
+  });
+
+  test("message cards stretch in place, retain width through filtering and reranking, and never navigate", async () => {
+    vi.stubGlobal("WebGLRenderingContext", undefined);
+    vi.stubGlobal("navigator", {});
+    installResizeObserver();
+    let frame = 0;
+    vi.spyOn(window, "requestAnimationFrame").mockImplementation(callback => {
+      queueMicrotask(() => callback(performance.now()));
+      return ++frame;
+    });
+    vi.spyOn(window, "cancelAnimationFrame").mockImplementation(() => {});
+    const base = neighborhoodWithTwoTargets();
+    const initial = { ...base, edges: base.edges.map(edge => ({ ...edge, relevanceScores: [{
+      value: String(edge.score), metric: "cosine_similarity" as const,
+      rankingSpaceId: "test.space", rankingSpaceDigest: `sha256:${"a".repeat(64)}`,
+      scoreSemanticsId: "test.cosine", scoreSemanticsDigest: `sha256:${"b".repeat(64)}`,
+    }] })) };
+    const { container, readerRoot, navigateToTarget, setNeighborhood } = await mountNeighborhoodSurface(initial);
+    mockRect(container.querySelector<HTMLElement>(".spatial-field")!, domRect(0, 0, 560, 720));
+    mockRect(readerRoot, domRect(560, 0, 560, 720));
+    window.dispatchEvent(new Event("resize"));
+    await flushMicrotasks();
+    const [first, second] = [...container.querySelectorAll<HTMLElement>(".spatial-reader-semantic-card")];
+    const toggle = first!.querySelector<HTMLButtonElement>(".particle-width-toggle")!;
+    const content = first!.querySelector(".spatial-reader-semantic-card__open");
+    expect(toggle.nextElementSibling?.className).toBe("particle-menu");
+    toggle.focus(); toggle.click();
+    await flushMicrotasks();
+    expect(first!.style.gridColumn).toBe("1 / -1");
+    expect(Number.parseInt(second!.style.gridRow)).toBeGreaterThan(Number.parseInt(first!.style.gridRow));
+    expect(document.activeElement).toBe(toggle);
+    expect(first!.querySelector(".spatial-reader-semantic-card__open")).toBe(content);
+    expect(navigateToTarget).not.toHaveBeenCalled();
+
+    // Local filtering hides a card without resetting its chosen width.
+    const slider = container.querySelector<HTMLElement>('.spatial-reader-semantic-filter [role="slider"]')!;
+    slider.focus();
+    slider.dispatchEvent(new KeyboardEvent("keydown", { key: "End", bubbles: true, cancelable: true }));
+    await flushMicrotasks();
+    expect(slider.getAttribute("aria-valuenow")).toBe("1");
+    expect(first!.hidden).toBe(true);
+    slider.dispatchEvent(new KeyboardEvent("keydown", { key: "Home", bubbles: true, cancelable: true }));
+    await flushMicrotasks();
+    expect(first!.hidden).toBe(false);
+    expect(first!.style.gridColumn).toBe("1 / -1");
+    const reranked = { ...initial, edges: [...initial.edges].reverse().map((edge, index) =>
+      ({ ...edge, rank: index + 1, score: 0.9 - index / 10 })) };
+    setNeighborhood(reranked);
+    await flushMicrotasks();
+    expect([...container.querySelectorAll(".spatial-reader-semantic-card")]).toEqual([second, first]);
+    expect(toggle.getAttribute("aria-pressed")).toBe("true");
+    expect(first!.style.gridColumn).toBe("1 / -1");
+    toggle.click();
+    await flushMicrotasks();
+    expect(first!.style.gridColumn).toBe("2");
+    expect(first!.style.gridRow).toBe(second!.style.gridRow);
+    expect(navigateToTarget).not.toHaveBeenCalled();
+  });
+
   test("keeps retained particle controls visible and focused across refreshes and real reordering", async () => {
     vi.stubGlobal("WebGLRenderingContext", undefined);
     vi.stubGlobal("navigator", {});
@@ -765,8 +839,9 @@ describe("Spatial semantic surface interaction", () => {
     );
     const field = container.querySelector<HTMLElement>(".spatial-field");
     if (field === null) throw new Error("Spatial field was not mounted.");
-    mockRect(field, domRect(0, 0, 560, 720));
-    mockRect(readerRoot, domRect(560, 0, 560, 720));
+    mockRect(container.querySelector<HTMLElement>(".spatial-enhancement")!, domRect(0, 0, 52, 720));
+    mockRect(field, domRect(0, 0, 0, 0));
+    mockRect(readerRoot, domRect(52, 0, 1068, 720));
 
     window.dispatchEvent(new Event("resize"));
     await flushMicrotasks();

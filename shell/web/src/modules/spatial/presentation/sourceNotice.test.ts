@@ -91,6 +91,7 @@ describe("generic semantic status stability", () => {
     chrome.mount();
     const media = new SpatialPresentationMedia(async () => { throw new Error("Unexpected media read"); }, vi.fn());
     const cards = new SpatialCards(chrome, media, abort.signal, {
+      onLayoutChanged: vi.fn(),
       isFullSpatial: () => false, isAccelerated: () => false,
       createFeedbackControls: () => document.createElement("div"), previewSatellite: vi.fn(),
       selectSatellite: vi.fn(async () => {}), openSatellite: vi.fn(async () => {}),

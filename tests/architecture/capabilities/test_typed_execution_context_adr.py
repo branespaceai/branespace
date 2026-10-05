@@ -116,6 +116,8 @@ class TypedExecutionContextAdrTests(unittest.TestCase):
             self.assertIn(phrase, self.text)
 
     def test_record_adapter_retains_same_plugin_and_existing_command_ownership(self):
+        self.assertIn("ordinary settings saves do not create a new local dataset", self.text)
+        self.assertIn("no binding, leaf or grant is rewritten", self.text)
         for phrase in (
             "`domain.records.service.v1` is one host-composed adapter",
             "`branespace.plugin_api.runtime.domain_records.service_v1` exports only",

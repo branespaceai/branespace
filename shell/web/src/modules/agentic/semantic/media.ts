@@ -243,12 +243,6 @@ export class SpatialMessagePresentationReader {
       if (evidence === undefined) return undefined;
       relatedProjection = evidence.projection;
       relatedNode = evidence.node;
-      if (relatedNode.role === "user") {
-        // Exact cross-session turn reads retain inherited context selectors
-        // but do not prove which earlier message introduced them. Never
-        // decorate a later related user message with uncertain-origin media.
-        return undefined;
-      }
       const readTurn = this.options.readTurn;
       if (typeof readTurn !== "function") {
         throw new TypeError("Exact conversation message delivery is unavailable.");
@@ -288,6 +282,9 @@ export class SpatialMessagePresentationReader {
     if (artifacts === undefined) return undefined;
     if (currentTarget) {
       artifacts = this.firstAppearanceArtifacts(turn, artifacts);
+    } else if (role === "user") {
+      // An exact Core read proves origin without disclosing the related transcript.
+      artifacts = turn.attachments.filter(artifact => artifact.isFirstAppearance === true);
     }
     return { target, artifacts, relatedProjection, relatedNode };
   }
@@ -581,4 +578,3 @@ function boundedSpatialMediaCandidates(
   }
   return candidates;
 }
-

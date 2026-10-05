@@ -88,7 +88,7 @@ export class SpatialReaderLayout {
   }
 
   allowsContextualOffer(edge: Parameters<typeof meetsCosineThreshold>[0], fullSpatial: boolean): boolean {
-    const field = this.chrome.field.getBoundingClientRect();
+    const field = (this.chrome.field.hidden ? this.chrome.root : this.chrome.field).getBoundingClientRect();
     const reader = this.surface.readerRoot.getBoundingClientRect();
     const dedicatedGrid = !fullSpatial && field.width > 0 && reader.width > 0 && field.right <= reader.left + 1;
     return !dedicatedGrid || meetsCosineThreshold(edge, this.#minimumCosine);
@@ -120,16 +120,26 @@ export class SpatialReaderLayout {
       combinedSemanticFreshness(this.#projection);
     const fieldRect = this.chrome.field.getBoundingClientRect();
     const readerRect = this.surface.readerRoot.getBoundingClientRect();
-    if (fieldRect.width <= 0 ||
+    // The rail still has geometry when the particle field is collapsed.
+    const panelRect = this.chrome.field.hidden ? this.chrome.root.getBoundingClientRect() : fieldRect;
+    const dedicatedGrid = !this.#fullSpatial && panelRect.width > 0 && readerRect.width > 0 &&
+      panelRect.right <= readerRect.left + 1;
+    this.chrome.readerSemanticFilter.hidden = !dedicatedGrid;
+    this.chrome.root.dataset.readerLayout = dedicatedGrid ? "grid" : "ambient";
+    if (dedicatedGrid && !this.#disposeThreshold) {
+      this.#disposeThreshold = mountCosineThreshold(this.chrome.readerSemanticFilter, minimum => {
+        this.#minimumCosine = minimum;
+        this.#readerVisibleHighWater = 0;
+        this.requestLayout();
+      }, this.chrome.readerSemanticLayer.id);
+    }
+    if (this.chrome.field.hidden || fieldRect.width <= 0 ||
       fieldRect.height <= 0 ||
       readerRect.width <= 0 ||
       readerRect.height <= 0) {
       this.hideReaderSemanticFallback();
       return;
     }
-    const dedicatedGrid = !this.#fullSpatial &&
-      fieldRect.right <= readerRect.left + 1;
-    this.chrome.root.dataset.readerLayout = dedicatedGrid ? "grid" : "ambient";
     if (dedicatedGrid) this.layoutContextualCards();
     else {
       this.chrome.readerContextualLayer.style.gridColumn = "";
@@ -365,13 +375,6 @@ export class SpatialReaderLayout {
     loadedCount: number,
     unscoredCount: number,
   ): void {
-    if (!this.#disposeThreshold) {
-      this.#disposeThreshold = mountCosineThreshold(this.chrome.readerSemanticFilter, minimum => {
-        this.#minimumCosine = minimum;
-        this.#readerVisibleHighWater = 0;
-        this.requestLayout();
-      }, this.chrome.readerSemanticLayer.id);
-    }
     const projectionKey = [
       this.#projection.neighborhood?.schemaId ?? "",
       this.#projection.neighborhood?.focusSessionId ?? "",
@@ -425,7 +428,8 @@ export class SpatialReaderLayout {
       card.style.width = "";
       card.style.height = "";
       card.style.order = "";
-      card.style.gridColumn = String(index % columnCount + 1);
+      // Measure content at the chosen width before computing its masonry span.
+      card.style.gridColumn = card.dataset.particleWide === "true" ? "1 / -1" : String(index % columnCount + 1);
       card.style.gridRow = "auto";
       card.dataset.spatialAnchorId = candidate.anchorId;
       card.dataset.spatialClusterIndex = "0";
@@ -455,17 +459,20 @@ export class SpatialReaderLayout {
     const placements: Array<{
       readonly candidate: ReaderSemanticCandidate;
       readonly column: number;
+      readonly columnSpan: number;
       readonly startRow: number;
       readonly rowSpan: number;
     }> = [];
     for (const candidate of candidates) {
       const { card } = candidate;
+      const wide = card.dataset.particleWide === "true";
       let column = 0;
       for (let index = 1;index < rowEnds.length;index += 1) {
         if (rowEnds[index]! < rowEnds[column]!)
           column = index;
       }
-      const startRow = rowEnds[column]!;
+      // A wide card starts below both columns and reserves both for later cards.
+      const startRow = wide ? Math.max(...rowEnds) : rowEnds[column]!;
       const measuredHeight = Math.max(
         READER_MASONRY_CARD_MIN_HEIGHT_PX,
         card.scrollHeight,
@@ -476,14 +483,15 @@ export class SpatialReaderLayout {
         READER_MASONRY_ROW_PX,
         READER_MASONRY_ROW_GAP_PX
       );
-      card.style.gridColumn = String(column + 1);
+      card.style.gridColumn = wide ? "1 / -1" : String(column + 1);
       card.style.gridRow = `${startRow} / span ${rowSpan}`;
-      rowEnds[column] = startRow + rowSpan;
+      if (wide) rowEnds.fill(startRow + rowSpan);
+      else rowEnds[column] = startRow + rowSpan;
       const startPx = (startRow - 1) *
         (READER_MASONRY_ROW_PX + READER_MASONRY_ROW_GAP_PX);
       if (startPx < viewportHeight)
         viewportVisibleCount += 1;
-      placements.push({ candidate, column, startRow, rowSpan });
+      placements.push({ candidate, column: wide ? 0 : column, columnSpan: wide ? columnCount : 1, startRow, rowSpan });
     }
     this.#readerRevealBatchSize = Math.max(1, viewportVisibleCount);
     const visibleCount = Math.min(
@@ -499,10 +507,9 @@ export class SpatialReaderLayout {
       placement.candidate.card.hidden = !visible;
       if (!visible)
         return;
-      visibleRowEnds[placement.column] = Math.max(
-        visibleRowEnds[placement.column]!,
-        placement.startRow + placement.rowSpan
-      );
+      for (let column = placement.column; column < placement.column + placement.columnSpan; column += 1) {
+        visibleRowEnds[column] = Math.max(visibleRowEnds[column]!, placement.startRow + placement.rowSpan);
+      }
     });
     this.hideUnplacedCards(new Set(orderedCards.slice(0, visibleCount)));
     const focusedCard = focused?.closest<HTMLElement>(".spatial-reader-semantic-card");

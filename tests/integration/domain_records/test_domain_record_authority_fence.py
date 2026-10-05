@@ -76,7 +76,6 @@ class LocalDomainRecordAuthorityFenceTests(unittest.TestCase):
             self.assertEqual(saved.result_state, "updated")
             for stale in (
                 expected | {"mode_id": "remote"},
-                expected | {"settings_revision": "another-revision"},
                 expected | {"scope_digest": "sha256:" + "f" * 64},
             ):
                 with self.subTest(stale=stale), self.assertRaises(DomainRecordEndpointConflict):
@@ -92,7 +91,9 @@ class LocalDomainRecordAuthorityFenceTests(unittest.TestCase):
                         expected_revision=2,
                         document={"title": "Must not write", "note": "Other dataset"},
                     )
-            current = endpoint.read(**reference)
+            current = endpoint.read(
+                **reference, expected_authority=expected | {"settings_revision": "another-revision"}
+            )
             self.assertEqual(current.record.revision, 2)
             self.assertEqual(current.document["title"], "Changed")
 
