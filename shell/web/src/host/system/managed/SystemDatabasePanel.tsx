@@ -79,7 +79,7 @@ export function SystemDatabasePanel(props: {
             <Accordion.Trigger class="br-accordion__trigger">Database maintenance<Icon name="plus" /></Accordion.Trigger>
           </Accordion.Header>
           <Accordion.Content class="br-accordion__content">
-            <SystemDatabaseMaintenance home={value().home} />
+            <SystemDatabaseMaintenance home={value().home} providerId={value().provider_id} />
           </Accordion.Content>
         </Accordion.Item>
       </Accordion>

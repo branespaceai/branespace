@@ -81,6 +81,8 @@ describe("Managed Hosts settings", () => {
     await vi.waitFor(() => expect(writeText).toHaveBeenLastCalledWith(`branespace storage-maintain --home ${quotedHome}`));
     button("Copy shutdown command").click();
     await vi.waitFor(() => expect(writeText).toHaveBeenLastCalledWith(`branespace shell shutdown --home ${quotedHome}`));
+    button("Copy open command").click();
+    await vi.waitFor(() => expect(writeText).toHaveBeenLastCalledWith(`branespace shell open --home ${quotedHome}`));
     document.querySelector<HTMLInputElement>('input[type="radio"][value="source"]')!.click();
     expect(document.body.textContent).not.toContain("Copy shutdown command");
     button("Copy maintenance command").click();
@@ -97,6 +99,45 @@ describe("Managed Hosts settings", () => {
     expect(guide).toContain("If maintenance is interrupted");
     expect(guide).not.toContain("shell shutdown");
     expect(inspect).toHaveBeenCalledTimes(1);
+  });
+
+  test.each(["macos", "linux", "windows"])("installed %s instructions exclude development steps and retain the exact database selection", async platform => {
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText } });
+    const inspect = vi.fn<CoreStorageOperations["inspect"]>().mockResolvedValue(info);
+    mount(() => <SystemDatabasePanel operations={{ inspect }} active onOpenHosts={vi.fn()} />);
+    await vi.waitFor(() => expect(document.body.textContent).toContain("Connection verified"));
+    button("Database maintenance").click();
+    document.querySelector<HTMLInputElement>(`input[value="${platform}"]`)!.click();
+    const developerLanguage = /\bIDE\b|source checkout|repository root|\bVite\b|\bnpm\b|\.venv|virtual environment|activate[^.]*Python environment/i;
+    expect(document.body.textContent).not.toMatch(developerLanguage);
+    expect(button("Copy walkthrough").dataset.variant).toBe("primary");
+    expect(button("Copy maintenance command").dataset.variant).toBe("secondary");
+    button("Copy walkthrough").click();
+    await vi.waitFor(() => expect(writeText).toHaveBeenCalledOnce());
+    const guide = writeText.mock.lastCall![0] as string;
+    expect(guide).not.toMatch(developerLanguage);
+    expect(guide).toContain(`Core home: ${info.home}`);
+    expect(guide).toContain(`Database provider: ${info.provider_id}`);
+    expect(guide).toContain("no simplified start command");
+    expect(guide).toContain("leave Core running");
+    expect(guide).toContain("Wait for the launcher to exit completely");
+    expect(guide).toContain("branespace shell launch command again with the same release files and options");
+    expect(guide).toContain(`branespace shell open --home '${info.home}'`);
+    expect(guide).toContain(`branespace shell pair --home '${info.home}'`);
+    expect(guide).toContain("Connection verified");
+    expect(guide).not.toMatch(/branespace (?:start|restart|service)\b|brew services/i);
+    expect(inspect).toHaveBeenCalledTimes(1);
+    expect(button("Copy maintenance command").disabled).toBe(platform === "windows");
+    expect(button("Copy shutdown command").disabled).toBe(platform === "windows");
+    expect(button("Copy open command").disabled).toBe(platform === "windows");
+    document.querySelector<HTMLInputElement>('input[value="source"]')!.click();
+    expect(document.body.textContent).toContain("In your IDE");
+    expect(document.body.textContent).toContain("Vite");
+    expect(document.body.textContent).not.toContain("Keep your launch instructions");
+    document.querySelector<HTMLInputElement>('input[value="cli"]')!.click();
+    expect(document.body.textContent).not.toMatch(developerLanguage);
+    expect(document.body.textContent).not.toContain("Walkthrough copied");
   });
 
   test("a blocked clipboard keeps maintenance instructions available and permits retry", async () => {

@@ -37,21 +37,29 @@ durable Agentic sessions, trusted-host computer use, restart inspection, and
 stopped-node recovery.
 
 This repository is still an **early source preview**, not a generally supported
-public release:
+public release. The historical private pretag candidate is superseded; its
+qualification does not cover today's source. See the current
+[release status](docs/release/README.md).
 
-- the verified pretag envelope is macOS 26.5.2 build 25F84, arm64, with
-  CPython 3.14.5 and exact pinned Core and plugin revisions;
-- supported HTTP access is loopback-only;
+- personal Core and Web Shell access remains loopback-local by default;
+- SQLite is bundled and default; PostgreSQL, Oracle, MySQL and SQL Server have
+  Core adapters with separate driver, native-platform and deployment requirements;
+- the bounded managed profile provides authenticated service access to private
+  conversations, model runs, exact-version attachments and queues; clients do
+  not receive privileged database access;
 - plugins and workers run as the current operating-system user with
   `containment=none`;
 - interrupted runs can be inspected after restart, but are not resumed or
   automatically retried; and
-- Linux, Windows, remote nodes, hostile plugins, distributed execution, and
-  general-purpose sandboxing are not yet supported.
+- native Linux desktop and Windows product readiness, hostile plugins,
+  general-purpose sandboxing and broad enterprise production support are not
+  established by the current R&D evidence.
 
-The limits above define the current support envelope; there is no public
-support SLA. See the [security policy](.github/SECURITY.md) for private
-reporting instructions and the essential trust boundaries.
+Implemented adapters and managed access do not constitute release qualification.
+Read the [storage coverage](docs/design/platforms/core-storage-coverage.md) and
+[cross-platform readiness](docs/design/platforms/cross-platform-readiness.md)
+for their actual evidence limits. There is no public support SLA. See the
+[security policy](.github/SECURITY.md) for private reporting and trust boundaries.
 
 ## What works today
 
@@ -422,7 +430,7 @@ non-disposable data.
   policy · permissions                                agent engines
   Jobs · Runs · Moves                                 computer resources
        │                                                     │
-       └────────── SQLite + content-addressed objects ────────┘
+       └──── selected Core storage + content-addressed objects ┘
 ```
 
 Canonical facts are appended as durable events. Tables, indexes, layouts,
@@ -522,12 +530,15 @@ captured by revision; edit the task to explicitly select an updated Profile.
 
 Local-first is the default, not an absolute security claim.
 
-- Core stores local metadata in SQLite and content in the local object store
-  unless an explicitly selected provider receives it.
+- New personal homes use SQLite and a local object store without braneID.
+  Choosing a remote Core database or joining a managed service is explicit;
+  a shared database does not grant access to another person's resources.
 - Secrets are not settings. Settings and connection records contain secret
   references; supported vault backends hold the values.
-- The supported server binds to loopback. Core does not provide TLS termination
-  or a supported remote-network boundary in this release.
+- Personal Core binds to loopback. The separate managed service uses native TLS,
+  configured identity, enrolled origins and private resource checks. It exposes
+  only the bounded managed profile, not every local route or feature, and is not
+  a generally qualified enterprise release.
 - Inference and embedding selection are independent egress decisions. Cloud
   providers receive the request data sent to them; locally hosted providers
   can keep either path local.
