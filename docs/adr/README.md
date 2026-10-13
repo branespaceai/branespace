@@ -153,6 +153,11 @@ source authority. Publication atomically couples visible membership with verifie
 package availability. Acquisition observations advance the source revision; v1
 browse identity remains unchanged. Official plugins may share an owner-maintained
 monorepo. Its exact companion defines the signed repository and archive profile.
+Its owner-approved 2026-10-13 contributor amendment admits Registry-owned
+publisher enrollment, immutable private submissions, explicit license policy,
+proved declarative automatic approval, human review and isolated release signing.
+Ordinary braneID sessions, scanners and public intake never gain signing authority;
+private deployments retain independent issuers, stores and roots.
 
 [ADR-173](decisions/governance/ADR-173-stable-principals-and-private-resource-authority.md)
 owns stable offline principals, optional context-scoped external identity and

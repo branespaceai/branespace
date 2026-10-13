@@ -8,6 +8,7 @@ from collections.abc import Mapping
 from urllib.parse import urlsplit
 
 PROFILE = "branespace.registry.package.v1"
+COMMUNITY_PROFILE = "branespace.registry.package.v2"
 MAX_PACKAGE = 64 * 1024 * 1024
 MAX_FILE = 16 * 1024 * 1024
 MAX_RELEASE = 1024 * 1024
@@ -107,7 +108,7 @@ def release_document(raw, *, registry_id, plugin_id, version):
     if (
         type(value["schemaVersion"]) is not int
         or value["schemaVersion"] != 1
-        or value["profile"] != PROFILE
+        or value["profile"] not in (PROFILE, COMMUNITY_PROFILE)
         or value["registryId"] != registry_id
         or value["pluginId"] != token(plugin_id)
         or value["version"] != token(version)
@@ -140,8 +141,16 @@ def release_document(raw, *, registry_id, plugin_id, version):
     ):
         raise AcquisitionRejected("Release source is not an immutable HTTPS Git coordinate.")
     path(source["subpath"])
-    if value["license"] != "AGPL-3.0-only":
-        raise AcquisitionRejected("Unsupported first-party package license.")
+    license_id = value["license"]
+    if value["profile"] == PROFILE:
+        if license_id != "AGPL-3.0-only":
+            raise AcquisitionRejected("Unsupported first-party package license.")
+    elif (
+        not isinstance(license_id, str)
+        or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9.+-]{0,127}", license_id)
+        or license_id.startswith("LicenseRef-")
+    ):
+        raise AcquisitionRejected("Invalid community package license identifier.")
     compatibility = closed(value["compatibility"], "python coreVersion platforms architectures")
     if compatibility["python"] != "3.14":
         raise AcquisitionRejected("Unsupported package Python profile.")

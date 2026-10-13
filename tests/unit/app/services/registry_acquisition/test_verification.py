@@ -27,6 +27,54 @@ from .repository_fixture import (
 
 
 class PackageVerificationTests(unittest.TestCase):
+    def test_community_license_profile_preserves_v1_and_inert_package_validation(self):
+        raw, original, _ = example_package()
+        for license_id in (
+            "AGPL-3.0-only",
+            "Apache-2.0",
+            "BSD-2-Clause",
+            "BSD-3-Clause",
+            "ISC",
+            "MIT",
+            "MPL-2.0",
+        ):
+            with self.subTest(license_id=license_id):
+                release = copy.deepcopy(original)
+                release["profile"] = "branespace.registry.package.v2"
+                release["license"] = license_id
+                verified = release_document(
+                    encode(release), registry_id=REGISTRY, plugin_id=PLUGIN, version=VERSION
+                )
+                self.assertEqual(verified["license"], license_id)
+                verify_archive(raw, verified)
+        original["license"] = "MIT"
+        with self.assertRaises(AcquisitionRejected):
+            release_document(
+                encode(original), registry_id=REGISTRY, plugin_id=PLUGIN, version=VERSION
+            )
+
+    def test_community_license_profile_rejects_ambiguous_or_unbounded_values(self):
+        _, original, _ = example_package()
+        original["profile"] = "branespace.registry.package.v2"
+        for value in (
+            None,
+            [],
+            {},
+            "",
+            " MIT",
+            "MIT OR Apache-2.0",
+            "LicenseRef-private",
+            "A" * 129,
+            "MIT\n",
+            "../MIT",
+        ):
+            with self.subTest(value=value), self.assertRaises(AcquisitionRejected):
+                release = copy.deepcopy(original)
+                release["license"] = value
+                release_document(
+                    encode(release), registry_id=REGISTRY, plugin_id=PLUGIN, version=VERSION
+                )
+
     def test_real_http_signed_acquisition_and_inert_archive(self):
         repository = SignedRepository()
         verify_bootstrap(repository.bootstrap, digest(repository.bootstrap))

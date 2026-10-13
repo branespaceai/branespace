@@ -9,6 +9,10 @@ The implemented staging outcome and its verification limits are recorded in
 [the staging R&D results](registry-staging-installation-results.md). The starting
 point and investigation evidence below describe the pre-implementation review.
 
+The subsequent [contributor portal design](registry-contributor-workflow.md)
+addresses braneID publisher enrollment, automatic and human review, and private
+enterprise registries. The owner approved it on 2026-10-13; the in-place ADR-176 amendment owns its authority.
+
 ## Product requirement
 
 A published catalog entry is a distributable plugin release. Its exact package

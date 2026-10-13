@@ -4,8 +4,11 @@ Status: Accepted normative companion to ADR-176
 
 ## Scope
 
-This defines the mechanical `branespace.registry.package.v1` profile admitted
-by ADR-176. It does not enlarge its authority or change v1 catalog discovery.
+This defines the mechanical `branespace.registry.package.v1` and successor
+`branespace.registry.package.v2` profiles admitted by ADR-176. It does not enlarge
+its authority or change v1 catalog discovery. V1 retains its original bytes and
+AGPL-3.0-only license restriction. V2 changes only the license field's admitted
+shape; publication license policy remains Registry-owned.
 
 ## Signed repository
 
@@ -38,9 +41,11 @@ Reads stream through declared byte limits and verify final URL, status and size.
 Blocking resolver overruns are detected after return; this is not process-level
 cancellation or DNS-rebinding containment.
 
-All four roles have distinct keys. Initial thresholds are one. Root and targets
-signing keys remain protected operator authority. Snapshot/timestamp renewal
-may use admitted operational keys. Maximum issued validity is 366 days for root,
+All four roles have distinct keys. Initial thresholds are one. Root signing
+keys remain offline operator authority. Targets keys may reside in ADR-176's
+separate release signer, never public intake or scanner execution. Its input is
+an exact current approved submission, not arbitrary metadata to sign.
+Snapshot/timestamp renewal may use admitted operational keys. Maximum issued validity is 366 days for root,
 90 days for targets, 7 days for snapshot and 24 hours for timestamp. Normal
 timestamp renewal occurs before half its lifetime; snapshot renewal occurs
 before half its lifetime. Renewal cannot change target bytes or membership.
@@ -68,6 +73,16 @@ license: AGPL-3.0-only
 compatibility: {python, coreVersion, platforms, architectures}
 files: [{path, sha256, sizeBytes}]
 ```
+
+For V2, `schemaVersion` remains 1 and `profile` is
+`branespace.registry.package.v2`. `license` is one case-sensitive SPDX identifier,
+syntactically `[A-Za-z0-9][A-Za-z0-9.+-]{0,127}`; expressions, whitespace and
+`LicenseRef-` identifiers are not admitted. The Registry verifies the actual
+identifier against its versioned license allowlist and the package's legal
+inventory. Core verifies the signed bounded value and nonempty license content;
+it does not choose the Registry's license policy or offer a legal assessment.
+Older Core versions that only admit V1 reject V2. Publication must not advertise
+their compatibility based only on an unchanged Core version string.
 
 The source repository is a credential-free HTTPS URL; commit is a full immutable
 Git object ID; subpath is a canonical relative path. Compatibility is an exact

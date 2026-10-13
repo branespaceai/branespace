@@ -10,6 +10,12 @@ Accepted on 2026-10-13 after the owner approved the reviewed publication and
 installation design, including TUF verification, immutable packages, publication
 tied to availability, and acquisition into the existing local lifecycle.
 
+Amended in place on 2026-10-13 after the owner approved the contributor portal
+design, a public open-source license allowlist, risk-based admission and a
+separate release signer. The initial first-party-only publication restriction
+is replaced by the bounded publisher authority below; existing immutable
+releases and local installation authority are unchanged.
+
 Amends: ADR-007, ADR-040, ADR-129, ADR-130
 
 Normative companion: docs/adr/companions/2026-10-13-registry-package-acquisition.md
@@ -80,11 +86,43 @@ compare-and-swap. No mutable alias in another store participates in that commit.
 Unknown outcomes require readback; they are not retried blindly. An incomplete
 upload is not visible. OIDC login alone never grants publication authority.
 
-The first publisher is owner-operated and restricted to admitted first-party
-candidates. Community publisher self-service is not required by this decision.
-Keys are protected operator/secret-store material. Root and release authority
-are separate from ordinary web sessions. Freshness renewal and recovery are
-part of an operational registry, not omitted maintenance instructions.
+Registry owns explicit publisher memberships, namespace reservations, immutable
+submissions, review evidence and publication decisions. An account from its
+configured braneID issuer may enroll in a fresh unclaimed personal namespace;
+reserved, existing and organizational identities require separate proof. Login
+alone never claims another publisher or grants reviewer or signing authority.
+Contributors retain their own source repositories and declared licenses. The
+official Registry admits a versioned explicit open-source license allowlist;
+first-party AGPL-3.0-only ownership does not relicense community submissions.
+
+Submissions remain private quarantine content until complete publication.
+Mandatory integrity, ownership, manifest, source, license and supported-profile
+checks precede approval. Automatic approval requires a closed declarative
+profile whose actual reviewed consumer and installability have been proved;
+executable code, sensitive effects, unresolved findings and unsupported analysis
+cannot become low risk from a publisher label, empty permissions or a clean scan.
+Higher-risk submissions require an explicitly authorized human reviewer who is
+not their submitter. Mandatory integrity failures cannot be approved away.
+
+Every decision binds exact package, source, manifest, dependency and evidence
+digests plus policy revision. Current membership, namespace and decision state
+are checked again at signing and atomic publication. Updates do not inherit
+approval. Durable transitions and receipts preserve concurrent and uncertain
+outcomes; draft or approved state is not public catalog membership.
+
+Root keys remain offline operator authority. Release signing may be delegated
+to a separately custodied service that independently verifies current exact
+approval; neither public intake nor scanner execution receives its private key
+or arbitrary signing authority. Scanning is not hostile-code containment. Any
+package execution requires an isolated disposable runner without publication
+credentials, inherited private mounts or unrestricted egress. Freshness renewal
+remains separate and cannot admit target membership.
+
+Public and privately hosted Registry/braneID deployments use distinct issuers,
+sessions, stores, policy and signing roots. There is no implicit federation,
+public fallback, account linking or disclosure of private submission content.
+An authenticated private download profile needs separately admitted transport
+authority; this amendment does not turn anonymous acquisition into a login flow.
 
 Withdrawal may stop new acquisitions while preserving immutable coordinates and
 audit history. It does not silently remove installed code. Publication proves

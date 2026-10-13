@@ -531,6 +531,12 @@ Branespace is currently a local-first, same-user, trusted-host system:
   changes and restored histories fence in-flight admission. Downloads neither
   enable plugins nor grant their capabilities. Private signing keys never enter
   the Core home, source configuration, logs or acquisition evidence.
+  Registry community submissions require separate publisher membership and exact
+  release admission. A validated declarative profile may be automatically approved;
+  executable or sensitive plugins require human review. Scanner results do not
+  prove hostile-code containment. Root authority stays offline and a separately
+  custodied release signer rechecks current exact approval. Package profile V2
+  admits a bounded SPDX identifier; the Registry owns its explicit license policy.
 - Secrets are references, not ordinary settings. They must remain in a
   supported external secret source and out of logs, prompts, URLs, telemetry,
   fixtures, snapshots, and release evidence.
