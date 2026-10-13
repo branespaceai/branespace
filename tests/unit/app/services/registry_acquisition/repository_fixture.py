@@ -82,14 +82,16 @@ def example_package():
 
 
 class SignedRepository:
-    def __init__(self):
+    def __init__(self, package=None):
         self.keys = {
             role: CryptoSigner.generate_ed25519()
             for role in ("root", "targets", "snapshot", "timestamp")
         }
         self.files = {}
         self.requests = []
-        self.package, self.release, self.contents = example_package()
+        self.package, self.release, self.contents = (
+            example_package() if package is None else package
+        )
         self.root = Root(expires=datetime.now(UTC) + timedelta(days=365))
         for role, signer in self.keys.items():
             self.root.add_key(signer.public_key, role)
@@ -107,7 +109,10 @@ class SignedRepository:
         targets = Targets(version=version, expires=now + timedelta(days=30))
         for logical, raw in (
             (self.release["package"]["target"], self.package),
-            (f"releases/{PLUGIN}/{VERSION}.json", encode(self.release)),
+            (
+                f"releases/{self.release['pluginId']}/{self.release['version']}.json",
+                encode(self.release),
+            ),
         ):
             target = TargetFile.from_data(logical, raw, ["sha256"])
             targets.targets[logical] = target

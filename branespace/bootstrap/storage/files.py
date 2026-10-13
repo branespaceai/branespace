@@ -17,6 +17,18 @@ _MAX_BYTES = 4096
 
 @contextmanager
 def _directory(home: Path, *, create_lock: bool = False, wait: bool = True):
+    if os.name == "nt":
+        from branespace.bootstrap.windows.custody import locked_directory
+
+        with locked_directory(
+            home / "config",
+            filename="core-storage.lock",
+            exclusive=True,
+            create=create_lock,
+            wait=wait,
+        ) as directory:
+            yield directory
+        return
     if os.name != "posix":
         raise CoreStorageUnavailable("Private storage bootstrap custody requires a POSIX host.")
     import fcntl
@@ -87,6 +99,12 @@ def _directory(home: Path, *, create_lock: bool = False, wait: bool = True):
 def _read_bytes(directory: int, filename: str, *, max_bytes: int = _MAX_BYTES) -> bytes | None:
     if type(max_bytes) is not int or not 0 < max_bytes <= 524288:
         raise CoreStorageUnavailable("Core storage publication size is invalid.")
+    if os.name == "nt":
+        from branespace.bootstrap.windows.custody import WindowsBootstrapDirectory
+
+        if type(directory) is not WindowsBootstrapDirectory:
+            raise CoreStorageUnavailable("Core storage directory custody is invalid.")
+        return directory.read(filename, max_bytes)
     try:
         descriptor = os.open(
             filename, os.O_RDONLY | os.O_CLOEXEC | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=directory
@@ -146,7 +164,10 @@ def publish_binding(
     with _directory(home, create_lock=True) as directory:
         existing = _read(directory, filename)
         if existing is not None:
-            os.fsync(directory)
+            if os.name == "nt":
+                directory.flush()
+            else:
+                os.fsync(directory)
             return existing
         _publish_bytes(directory, filename, binding.to_bytes())
         return binding
@@ -158,6 +179,13 @@ def _publish_bytes(
     """Caller holds publication custody and has checked the exact prior record."""
     if type(max_bytes) is not int or not 0 < len(raw) <= max_bytes <= 524288:
         raise CoreStorageUnavailable("Core storage publication size is invalid.")
+    if os.name == "nt":
+        from branespace.bootstrap.windows.custody import WindowsBootstrapDirectory
+
+        if type(directory) is not WindowsBootstrapDirectory:
+            raise CoreStorageUnavailable("Core storage directory custody is invalid.")
+        directory.publish(filename, raw, max_bytes)
+        return
     name = f".{filename}.{secrets.token_hex(16)}.tmp"
     descriptor = None
     try:

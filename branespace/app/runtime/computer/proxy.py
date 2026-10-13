@@ -170,7 +170,8 @@ class _ComputerSupervisorInFlightLaunchControl:
             if retained is not None and retained is not process:
                 raise RuntimeError("computer supervisor launch process drifted.")
             object.__setattr__(self, "_spawn_process", process)
-            process._child_created = False
+            if os.name == "posix":
+                process._child_created = False
 
     def resolve_exact_custody_after_launch(self) -> _ExactChildObservation:
         with self._lock:
@@ -398,7 +399,7 @@ class ComputerProviderSupervisorProxy:
             self._invalidate_after_fork_without_locks()
             return False
         signal_number = _OPERATION_CANCELLATION_SIGNAL
-        if type(signal_number) is not int:
+        if type(signal_number) is not int and os.name != "nt":
             return False
         with self._lock:
             if (
@@ -409,7 +410,12 @@ class ComputerProviderSupervisorProxy:
             ):
                 return False
             try:
-                observation = self._custody.signal_exact(signal_number)
+                if os.name == "nt":
+                    observation = self._custody.observe_nohang()
+                    if observation.is_observed_alive and self._liveness_writer.send(b"C") != 1:
+                        return False
+                else:
+                    observation = self._custody.signal_exact(signal_number)
             except BaseException:
                 return False
             return observation.is_observed_alive

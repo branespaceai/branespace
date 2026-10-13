@@ -812,7 +812,7 @@ def _launch_worker_with_fork_gate_held(
     on_frozen: Any,
 ) -> ComputerProviderSupervisorProxy:
     """Launch and register while the caller holds the process-fork gate."""
-    if os.name != "posix":
+    if os.name not in ("posix", "nt"):
         raise ComputerProviderSupervisorUnavailableError from None
     parent_control: socket.socket | None = None
     child_control: socket.socket | None = None
@@ -832,10 +832,10 @@ def _launch_worker_with_fork_gate_held(
             raise ValueError("computer supervisor launch was cancelled.")
         parent_control, child_control = socket.socketpair()
         parent_liveness, child_liveness = socket.socketpair()
-        os.set_inheritable(parent_control.fileno(), False)
-        os.set_inheritable(child_control.fileno(), False)
-        os.set_inheritable(parent_liveness.fileno(), False)
-        os.set_inheritable(child_liveness.fileno(), False)
+        for endpoint in (parent_control, child_control, parent_liveness, child_liveness):
+            endpoint.set_inheritable(False)
+        if os.name == "nt":
+            parent_liveness.setblocking(False)
         if not launch_control.attach_parent_endpoints(parent_control, parent_liveness):
             raise ValueError("computer supervisor launch was cancelled.")
         process = _spawn_and_adopt_exact_process(

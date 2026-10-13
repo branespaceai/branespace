@@ -1,11 +1,11 @@
 schema_version = 2
-test_count = 18426
-test_id_sha256 = "55515464e8a1138b090ceb84508e33d0cdbaef291ac16c261e5a50fd68f1e5fb"
+test_count = 18537
+test_id_sha256 = "c190a48d18671da57663211ac6181a9225b26643b4befb59e8601593723e9d8e"
 live_test_id = "tests.integration.models.providers.test_ollama_embedding_provider_runtime.OllamaEmbeddingLiveSmokeTests.test_qwen3_embedding_0_6b"
 
 [lanes.unit]
-test_count = 2575
-test_id_sha256 = "e7bba07575e949cba642b6d661ad1dea41f7d758f79d49a972a7fb2235e28f32"
+test_count = 2586
+test_id_sha256 = "d409e03016ae01305c570a8c11561181a00949ea288a35e4f0c65567adf99eaf"
 
 [lanes.contract]
 test_count = 1012
@@ -13,23 +13,23 @@ test_id_sha256 = "666a623190f9f0f6b47a1c4872356a372d0ba884632cb146df95d76ec69049
 
 [lanes.architecture]
 test_count = 631
-test_id_sha256 = "00913daf677d31871cf70067b163097f2a2eedd81297c3f8458b98d9801e7662"
+test_id_sha256 = "3b002959972778f3c2de7f2cc2613091cb93dd8288685aea7a3e73bd9006c7a5"
 
 [lanes.fast]
-test_count = 4218
-test_id_sha256 = "ba97804f1c30dfc842f36206ec0c553bbef5f5f731b3c765a133112fa287e0cf"
+test_count = 4229
+test_id_sha256 = "af70b86700b4767bfa9292429af2a2816eabf01500ad59bfea7e887a1660d321"
 
 [lanes.integration]
-test_count = 13370
-test_id_sha256 = "a3311902a8d7a6c8cefc80b770792dd75e068d8d400ebd482705b5786c0cd8aa"
+test_count = 13427
+test_id_sha256 = "da2745455f3446952171d0ea34247e859fec3c68e9a177df4c375429c59b4f50"
 
 [lanes.system]
-test_count = 837
-test_id_sha256 = "e733b7b4b32a7c9d5ea2333cdcf3b24fb30617138765e96ae08a86cbd30b7131"
+test_count = 880
+test_id_sha256 = "7dbd3190dc109115f93dccdbb1d479af7dc4b60b4eba5aa368e6a6abd0d71fc9"
 
 [lanes.extended]
-test_count = 14207
-test_id_sha256 = "a11c0a13f53872ce24b63888a83342eb8f10384e09ae40bcf0cbbd365a92b31b"
+test_count = 14307
+test_id_sha256 = "38ce3624a3658d0ef384f359e029ba512923abe3f129cb7a690bfa206e051452"
 
 [lanes.live]
 test_count = 1
@@ -767,10 +767,12 @@ test_id_sha256 = "d0468b1101958087ae2f22cd50f6961c29ac6e386996b7f41e136daad8c24a
 "tests.integration.extensions.registry_sources.test_cli_plugin_registries" = "integration"
 "tests.integration.extensions.registry_sources.test_plugin_registry_source_server_composition" = "integration"
 "tests.integration.extensions.registry_sources.test_plugin_registry_source_services" = "integration"
+"tests.integration.extensions.registry_sources.test_registry_acquisition" = "integration"
 "tests.integration.extensions.registry_sources.test_registry_source_adapters" = "integration"
 "tests.integration.extensions.registry_sources.test_registry_source_guards" = "integration"
 "tests.integration.extensions.registry_sources.test_registry_source_persistence" = "integration"
 "tests.integration.extensions.registry_sources.test_selected_registry_sources" = "integration"
+"tests.integration.extensions.registry_sources.test_windows_custody" = "integration"
 "tests.integration.extensions.runtime_agents.test_plugin_runtime_agent_run_requirements" = "integration"
 "tests.integration.extensions.runtime_agents.test_plugin_runtime_sequential_agent_worker_facets" = "integration"
 "tests.integration.extensions.runtime_agents.test_sequential_agent_worker_bootstrap" = "integration"
@@ -1316,7 +1318,15 @@ test_id_sha256 = "d0468b1101958087ae2f22cd50f6961c29ac6e386996b7f41e136daad8c24a
 "tests.system.computer.supervision.test_computer_supervisor_process_protocol" = "system"
 "tests.system.computer.supervision.test_computer_supervisor_wire" = "system"
 "tests.system.computer.supervision.test_computer_supervisor_worker" = "system"
+"tests.system.computer.supervision.test_computer_windows_host" = "system"
 "tests.system.computer.supervision.test_linux_plugin_lifecycle" = "system"
+"tests.system.computer.windows.test_console" = "system"
+"tests.system.computer.windows.test_custody" = "system"
+"tests.system.computer.windows.test_lifecycle" = "system"
+"tests.system.computer.windows.test_manifest_io" = "system"
+"tests.system.computer.windows.test_native_process" = "system"
+"tests.system.computer.windows.test_registry_lifecycle" = "system"
+"tests.system.computer.windows.test_supervisor" = "system"
 "tests.system.connections.test_local_http_connections" = "system"
 "tests.system.construction_flows.test_cli_exact_subject_construction" = "system"
 "tests.system.construction_flows.test_plugin_authored_exact_subject_operation" = "system"
@@ -1475,6 +1485,7 @@ test_id_sha256 = "d0468b1101958087ae2f22cd50f6961c29ac6e386996b7f41e136daad8c24a
 "tests.unit.app.services.plugin_runtime.test_relevance_projection_planner_facets" = "unit"
 "tests.unit.app.services.plugin_runtime.test_relevance_projection_worker_facets" = "unit"
 "tests.unit.app.services.plugin_runtime.test_relevance_provider_facets" = "unit"
+"tests.unit.app.services.registry_acquisition.test_verification" = "unit"
 "tests.unit.app.services.relevance.test_authority_local_readiness" = "unit"
 "tests.unit.app.services.relevance.test_coordinator" = "unit"
 "tests.unit.app.services.relevance.test_federation" = "unit"

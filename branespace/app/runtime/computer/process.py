@@ -73,6 +73,7 @@ if hasattr(os, "register_at_fork"):
 class _ExactChildObservation:
     state: str
     raw_wait_status: int | None
+    windows_exit_code: int | None = None
 
     @property
     def is_observed_alive(self) -> bool:
@@ -88,6 +89,8 @@ class _ExactChildObservation:
 
     @property
     def is_clean_exit(self) -> bool:
+        if self.windows_exit_code is not None:
+            return self.state == "EXACT_EXITED" and self.windows_exit_code == 0
         status = self.raw_wait_status
         return (
             self.state == "EXACT_EXITED"
@@ -113,6 +116,7 @@ class _ExactChildCustody:
     __slots__ = (
         "_creator_pid",
         "_lock",
+        "_native",
         "_pending_process",
         "_pid",
         "_raw_wait_status",
@@ -120,8 +124,14 @@ class _ExactChildCustody:
     )
 
     def __init__(self, process: subprocess.Popen[bytes] | None = None) -> None:
-        if not callable(_WAITPID) or type(_WAITPID_NOHANG) is not int:
+        native = None
+        if os.name == "nt":
+            from branespace.app.runtime.computer_windows.custody import WindowsChildCustody
+
+            native = WindowsChildCustody()
+        elif not callable(_WAITPID) or type(_WAITPID_NOHANG) is not int:
             raise RuntimeError("computer supervisor exact child custody is unsupported.")
+        object.__setattr__(self, "_native", native)
         object.__setattr__(self, "_creator_pid", _CURRENT_PROCESS_ID())
         object.__setattr__(self, "_lock", threading.RLock())
         object.__setattr__(self, "_pending_process", None)
@@ -133,6 +143,8 @@ class _ExactChildCustody:
 
     @property
     def exact_pid(self) -> int:
+        if self._native is not None:
+            return self._native.exact_pid
         with self._lock:
             self._resume_pending_adoption_locked()
             pid = self._pid
@@ -142,7 +154,9 @@ class _ExactChildCustody:
 
     def adopt_exact_process(self, process: subprocess.Popen[bytes]) -> None:
         """Monotonically retain and detach one exact Popen launch handle."""
-
+        if self._native is not None:
+            self._native.adopt(process)
+            return
         with self._lock:
             if self._state == "OWNED_RUNNING":
                 if self._pid != process.pid:
@@ -159,7 +173,9 @@ class _ExactChildCustody:
 
     def resolve_spawn_completion(self, process: subprocess.Popen[bytes] | None) -> None:
         """Resume adoption, or prove that this launch never returned a child."""
-
+        if self._native is not None:
+            self._native.resolve(process)
+            return
         with self._lock:
             if process is not None:
                 pending_process = self._pending_process
@@ -171,6 +187,8 @@ class _ExactChildCustody:
                 object.__setattr__(self, "_state", "NO_CHILD")
 
     def observe_nohang(self) -> _ExactChildObservation:
+        if self._native is not None:
+            return self._native_observation(self._native.observe())
         foreign = self._foreign_creator_observation_without_locks()
         if foreign is not None:
             return foreign
@@ -207,6 +225,8 @@ class _ExactChildCustody:
                 return self._snapshot_locked()
 
     def signal_exact(self, signal_number: int) -> _ExactChildObservation:
+        if self._native is not None:
+            raise RuntimeError("computer supervisor native custody does not use POSIX signals.")
         foreign = self._foreign_creator_observation_without_locks()
         if foreign is not None:
             return foreign
@@ -229,6 +249,8 @@ class _ExactChildCustody:
                 return self._snapshot_locked()
 
     def snapshot(self) -> _ExactChildObservation:
+        if self._native is not None:
+            return self._native_observation(self._native.snapshot())
         foreign = self._foreign_creator_observation_without_locks()
         if foreign is not None:
             return foreign
@@ -285,6 +307,16 @@ class _ExactChildCustody:
 
     def __repr__(self) -> str:
         return "<private exact child custody>"
+
+    @staticmethod
+    def _native_observation(value) -> _ExactChildObservation:
+        state, exit_code = value
+        return _ExactChildObservation(state, None, exit_code)
+
+    def terminate_exact(self, *, force: bool) -> _ExactChildObservation:
+        if self._native is not None:
+            return self._native_observation(self._native.terminate())
+        return self.signal_exact(signal.SIGKILL if force else signal.SIGTERM)
 
 
 def _manager_close_timeout_seconds() -> float:
@@ -385,7 +417,7 @@ def _force_reap_exact_process(
     observation = custody.observe_nohang()
     if observation.is_terminal:
         return observation
-    observation = custody.signal_exact(signal.SIGTERM)
+    observation = custody.terminate_exact(force=False)
     if observation.is_terminal:
         return observation
     observation = _wait_for_exact_terminal(
@@ -394,7 +426,7 @@ def _force_reap_exact_process(
     )
     if observation.is_terminal:
         return observation
-    observation = custody.signal_exact(signal.SIGKILL)
+    observation = custody.terminate_exact(force=True)
     if observation.is_terminal:
         return observation
     return _wait_for_exact_terminal(
@@ -425,7 +457,7 @@ def _bounded_reap_exact_custody_group(
     )
     for custody in pending:
         with suppress(BaseException):
-            custody.signal_exact(signal.SIGTERM)
+            custody.terminate_exact(force=False)
     pending = _poll_custody_group_until(
         pending,
         deadline=min(
@@ -435,7 +467,7 @@ def _bounded_reap_exact_custody_group(
     )
     for custody in pending:
         with suppress(BaseException):
-            custody.signal_exact(signal.SIGKILL)
+            custody.terminate_exact(force=True)
     _poll_custody_group_until(
         pending,
         deadline=min(
@@ -455,7 +487,7 @@ def _force_reap_exact_custody_group(
     pending = list(custodies)
     for custody in pending:
         with suppress(BaseException):
-            custody.signal_exact(signal.SIGTERM)
+            custody.terminate_exact(force=False)
     pending = _poll_custody_group_until(
         pending,
         deadline=min(
@@ -465,7 +497,7 @@ def _force_reap_exact_custody_group(
     )
     for custody in pending:
         with suppress(BaseException):
-            custody.signal_exact(signal.SIGKILL)
+            custody.terminate_exact(force=True)
     _poll_custody_group_until(
         pending,
         deadline=min(
@@ -632,17 +664,26 @@ class _BoundedSupervisorProcessAcquisition:
                 return
         process: subprocess.Popen[bytes] | None = None
         try:
-            process = self._process_factory(
-                self._arguments,
-                stdin=subprocess.DEVNULL,
-                stdout=subprocess.DEVNULL,
-                stderr=subprocess.DEVNULL,
-                close_fds=True,
-                pass_fds=self._owned_descriptors,
-                env={"LANG": "C", "LC_ALL": "C"},
-                restore_signals=True,
-                start_new_session=True,
-            )
+            if os.name == "nt":
+                from branespace.app.runtime.computer_windows.native import create_worker
+
+                process = create_worker(
+                    self._arguments,
+                    inherited_sockets=self._owned_descriptors,
+                    before_create=self._require_live_launch,
+                )
+            else:
+                process = self._process_factory(
+                    self._arguments,
+                    stdin=subprocess.DEVNULL,
+                    stdout=subprocess.DEVNULL,
+                    stderr=subprocess.DEVNULL,
+                    close_fds=True,
+                    pass_fds=self._owned_descriptors,
+                    env={"LANG": "C", "LC_ALL": "C"},
+                    restore_signals=True,
+                    start_new_session=True,
+                )
         except BaseException:
             pass
         finally:
@@ -672,6 +713,15 @@ class _BoundedSupervisorProcessAcquisition:
         descriptors = self._owned_descriptors
         object.__setattr__(self, "_owned_descriptors", ())
         return descriptors
+
+    def _require_live_launch(self) -> None:
+        with self._condition:
+            if (
+                self._state != "waiting"
+                or time.monotonic_ns() >= self._deadline_monotonic_ns
+                or self._cancellation_requested()
+            ):
+                raise RuntimeError("computer supervisor exact child acquisition failed.")
 
 
 def _bounded_spawn_and_adopt_exact_process(
@@ -742,8 +792,13 @@ def _duplicate_launch_descriptors(descriptors: tuple[int, int]) -> tuple[int, in
         for descriptor in descriptors:
             if type(descriptor) is not int or descriptor < 0:
                 raise ValueError("computer supervisor exact child acquisition failed.")
-            duplicate = os.dup(descriptor)
-            os.set_inheritable(duplicate, False)
+            if os.name == "nt":
+                from branespace.app.runtime.computer_windows.native import duplicate_socket_handle
+
+                duplicate = duplicate_socket_handle(descriptor)
+            else:
+                duplicate = os.dup(descriptor)
+                os.set_inheritable(duplicate, False)
             duplicates.append(duplicate)
     except BaseException:
         _close_descriptors(tuple(duplicates))
@@ -755,6 +810,11 @@ def _duplicate_launch_descriptors(descriptors: tuple[int, int]) -> tuple[int, in
 
 
 def _reap_late_process(process: subprocess.Popen[bytes]) -> None:
+    if os.name == "nt":
+        from branespace.app.runtime.computer_windows.cleanup import reap_late_worker
+
+        reap_late_worker(process)
+        return
     pid = process.pid
     if type(pid) is not int or pid <= 0:
         raise RuntimeError("computer supervisor exact child PID is unavailable.")
@@ -822,4 +882,7 @@ def _kill_and_wait_unpublished_exact_child(pid: int) -> None:
 def _close_descriptors(descriptors: tuple[int, ...]) -> None:
     for descriptor in descriptors:
         with suppress(OSError):
-            os.close(descriptor)
+            if os.name == "nt":
+                socket.close(descriptor)
+            else:
+                os.close(descriptor)

@@ -3,11 +3,14 @@ from __future__ import annotations
 import errno
 import os
 import stat
+import subprocess
+import sys
 import tempfile
 import unittest
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from unittest.mock import patch
-from uuid import UUID
+from uuid import UUID, uuid4
 
 from branespace.bootstrap.home import paths as home_paths
 from branespace.bootstrap.home.installed_runtime import (
@@ -24,6 +27,21 @@ from branespace.bootstrap.home.paths import (
     ensure_home,
     expected_directories,
 )
+from branespace.bootstrap.storage.binding import CoreStorageBinding
+from branespace.bootstrap.storage.files import (
+    _directory,
+    _publish_bytes,
+    _read_bytes,
+    publish_binding,
+    read_bindings,
+)
+from branespace.bootstrap.storage.runtime import (
+    personal_storage_maintenance,
+    personal_storage_runtime,
+)
+from branespace.bootstrap.windows.custody import _component, _path_parts
+from branespace.bootstrap.windows.files import WindowsBootstrapApi
+from branespace.kernel.domain.substrate.storage import CoreStorageUnavailable
 
 HOME_PATHS_MODULE = "branespace.bootstrap.home.paths"
 
@@ -379,5 +397,160 @@ def filesystem_identity(path: Path) -> tuple[int, int]:
     return status.st_dev, status.st_ino
 
 
+class WindowsBootstrapNamesTests(unittest.TestCase):
+    def test_ambiguous_components_and_nonlocal_paths_are_rejected(self):
+        for value in ("", ".", "..", "x.", "x ", "x:y", "NUL.txt", "x/y", "x\\y", "x\0y"):
+            with self.subTest(value=value), self.assertRaises(CoreStorageUnavailable):
+                _component(value)
+        for value in ("fixture", r"\\server\share\home", "C:/", r"C:\home\..\other"):
+            with self.subTest(value=value), self.assertRaises(CoreStorageUnavailable):
+                _path_parts(Path(value))
+        _component("Příliš-žluťoučký.json")
+
+
+@unittest.skipUnless(sys.platform == "win32", "requires native Windows and local NTFS")
+class NativeWindowsBootstrapTests(unittest.TestCase):
+    def setUp(self):
+        self.temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temporary.cleanup)
+        self.home = ensure_home(Path(self.temporary.name) / "home")
+
+    def test_private_creation_bounded_read_and_atomic_record_replacement(self):
+        self.assertEqual(ensure_home(self.home), self.home)
+        with _directory(self.home, create_lock=True) as directory:
+            self.assertIsNone(_read_bytes(directory, "fixture.json"))
+            _publish_bytes(directory, "fixture.json", b"first")
+            _publish_bytes(directory, "fixture.json", b"second")
+            self.assertEqual(_read_bytes(directory, "fixture.json"), b"second")
+            with self.assertRaises(CoreStorageUnavailable):
+                _read_bytes(directory, "fixture.json", max_bytes=3)
+        with self.assertRaises(CoreStorageUnavailable):
+            directory.read("fixture.json", 100)
+
+    def test_binding_publication_keeps_first_identity_and_reopens_exact_bytes(self):
+        def candidate():
+            return CoreStorageBinding(
+                "test.storage",
+                "personal-core.v1",
+                "core.storage.v1",
+                "a" * 64,
+                "data/fixture.sqlite3",
+                str(uuid4()),
+                str(uuid4()),
+                str(uuid4()),
+                "a" * 64,
+            )
+
+        first, second = candidate(), candidate()
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            futures = [pool.submit(publish_binding, self.home, value) for value in (first, second)]
+            results = [future.result(timeout=6) for future in futures]
+        self.assertEqual(results[0], results[1])
+        retained = results[0]
+        self.assertIn(retained, (first, second))
+        self.assertEqual(publish_binding(self.home, retained, current=True), retained)
+        self.assertEqual(read_bindings(self.home), (retained, retained))
+
+    def test_shared_runtime_and_exclusive_maintenance_intersect(self):
+        with (
+            personal_storage_runtime(self.home),
+            personal_storage_runtime(self.home),
+            self.assertRaises(CoreStorageUnavailable),
+            personal_storage_maintenance(self.home),
+        ):
+            self.fail("maintenance overlapped runtime")
+        with personal_storage_maintenance(self.home) as custody:
+            custody.require(self.home)
+            with self.assertRaises(CoreStorageUnavailable), personal_storage_runtime(self.home):
+                self.fail("runtime overlapped maintenance")
+        with self.assertRaises(CoreStorageUnavailable):
+            custody.require(self.home)
+        with personal_storage_runtime(self.home, require_existing=True):
+            pass
+
+    def test_hardlink_and_named_stream_are_refused(self):
+        with _directory(self.home, create_lock=True) as directory:
+            _publish_bytes(directory, "fixture.json", b"test")
+        source = self.home / "config/fixture.json"
+        alias = self.home / "config/alias.json"
+        os.link(source, alias)
+        with self.assertRaises(OSError), _directory(self.home) as directory:
+            _read_bytes(directory, "fixture.json")
+        alias.unlink()
+        Path(str(source) + ":unexpected").write_bytes(b"hidden")
+        with self.assertRaises(OSError), _directory(self.home) as directory:
+            _read_bytes(directory, "fixture.json")
+
+    def test_process_death_releases_maintenance_lock(self):
+        process = subprocess.Popen(
+            [sys.executable, "-I", "-B", "-m", __name__, "hold", str(self.home)],
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+        )
+        try:
+            # communicate bounds both acquiring the lock and releasing after EOF.
+            stdout, stderr = process.communicate(b"release", timeout=5)
+            self.assertEqual(process.returncode, 0, stderr)
+            self.assertEqual(stdout, b"HELD\r\n" if os.name == "nt" else b"HELD\n")
+            with personal_storage_runtime(self.home):
+                pass
+        finally:
+            if process.poll() is None:
+                process.kill()
+            process.wait(timeout=3)
+
+    def test_lost_rename_acknowledgement_preserves_complete_record_for_inspection(self):
+        publish = WindowsBootstrapApi.publish
+
+        def lost_acknowledgement(api, *args):
+            self.assertTrue(publish(api, *args))
+            raise OSError("injected publication acknowledgement loss")
+
+        with _directory(self.home, create_lock=True) as directory:
+            with (
+                patch.object(WindowsBootstrapApi, "publish", lost_acknowledgement),
+                self.assertRaises(OSError),
+            ):
+                _publish_bytes(directory, "fixture.json", b"retained")
+            self.assertEqual(_read_bytes(directory, "fixture.json"), b"retained")
+
+    def test_retained_directory_cannot_be_renamed_during_lock_custody(self):
+        with _directory(self.home, create_lock=True), self.assertRaises(PermissionError):
+            (self.home / "config").rename(self.home / "moved-config")
+
+    def test_inherited_public_acl_is_not_silently_adopted(self):
+        public = Path(self.temporary.name) / "inherited"
+        public.mkdir()
+        with self.assertRaises(CoreStorageUnavailable):
+            ensure_home(public)
+
+    def test_junction_is_rejected_before_touching_its_target(self):
+        # A directory junction needs no developer mode or symlink privilege.
+        target = Path(self.temporary.name) / "target"
+        target.mkdir()
+        junction = Path(self.temporary.name) / "junction"
+        command = Path(os.environ["SYSTEMROOT"]) / "System32/cmd.exe"
+        result = subprocess.run(
+            [str(command), "/d", "/c", "mklink", "/J", str(junction), str(target)],
+            capture_output=True,
+            timeout=3,
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        try:
+            with self.assertRaises(CoreStorageUnavailable):
+                ensure_home(junction)
+            self.assertEqual(tuple(target.iterdir()), ())
+        finally:
+            junction.rmdir()
+
+
 if __name__ == "__main__":
-    unittest.main()
+    if len(sys.argv) == 3 and sys.argv[1] == "hold":
+        with personal_storage_maintenance(Path(sys.argv[2])):
+            print("HELD", flush=True)
+            sys.stdin.buffer.read()
+            # Exit without context cleanup to exercise OS release of the exact lock.
+            os._exit(0)
+    else:
+        unittest.main()

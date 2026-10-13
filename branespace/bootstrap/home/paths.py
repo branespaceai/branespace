@@ -30,6 +30,10 @@ def default_home() -> Path:
 
 def resolve_home(home: Path | None = None) -> Path:
     selected = home if home is not None else default_home()
+    if os.name == "nt":
+        # Preserve components for native no-reparse inspection. Resolving here
+        # would silently turn a junction into a different admitted home.
+        return selected.expanduser().absolute()
     return selected.expanduser().resolve()
 
 
@@ -40,6 +44,11 @@ def expected_directories(home: Path) -> Iterable[Path]:
 
 def ensure_home(home: Path | None = None) -> Path:
     app_home = resolve_home(home)
+    if os.name == "nt":
+        from branespace.bootstrap.windows.custody import ensure_private_home
+
+        ensure_private_home(app_home, BRANESPACE_HOME_DIRS)
+        return app_home
     if os.name != "posix":
         _ensure_private_directory_path(app_home)
         for directory in expected_directories(app_home):

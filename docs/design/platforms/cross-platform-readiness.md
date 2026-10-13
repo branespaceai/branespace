@@ -32,10 +32,10 @@ reciprocal ADR-133 metadata. It reserves target identities, not native support.
 
 | Area | Linux | Windows | Inspected owner |
 | --- | --- | --- | --- |
-| Local computer provider | Separate provider tested on the exact LinuxKit/CPython container envelope; ordinary desktop envelopes remain unavailable | No native provider | Companion `agentic_computer_resource_local` |
-| Core computer binding | Independent host/principal probe passed actual kernel and worker-thread checks | Host probe still explicitly unavailable | `app/runtime/computer/host.py`; `services/extensions/runtime/computer/` |
-| Plugin artifact installation | Discovery/install/activation/remount and disposable full onboarding passed in the exact container envelope | Local-NTFS handle/DACL adapter implemented; no native Windows evidence | `app/runtime/plugins/artifact_filesystem.py`, `artifact_windows.py` |
-| Agent and computer workers | Approved computer action, default Memory-bound Agent, retention, restart and subsequent recall passed in the exact container envelope | Explicit unsupported gate; requires handle/IPC/cancellation implementation | `app/runtime/agent_worker/session.py`; `app/runtime/computer/` |
+| Local computer provider | Separate provider tested on the exact LinuxKit/CPython container envelope; ordinary desktop envelopes remain unavailable | Source and signed-package installation, activation, approved execution and remount passed on the exact Server 2025 R&D envelope; not published | Companion `agentic_computer_resource_local` |
+| Core computer binding | Independent host/principal probe passed actual kernel and worker-thread checks | Independent native host/token probe passed on the tested Server 2025 envelope | `app/runtime/computer/host.py`, `windows_host.py`; `services/extensions/runtime/computer/` |
+| Plugin artifact installation | Discovery/install/activation/remount and disposable full onboarding passed in the exact container envelope | Native source and authenticated package lifecycles passed, including private NTFS custody and offline receipt reconciliation | `app/runtime/plugins/artifact_filesystem.py`, `artifact_windows.py`; `app/runtime/registry_acquisition/windows_custody.py` |
+| Agent and computer workers | Approved computer action, default Memory-bound Agent, retention, restart and subsequent recall passed in the exact container envelope | Computer worker native handle/IPC/cancellation tests passed; Agent worker and complete onboarding remain open | `app/runtime/agent_worker/session.py`; `app/runtime/computer/` |
 | Writable OS credentials | Direct Secret Service adapter passed synthetic native keyring tests; requires existing service and unlocked collection | Default unavailable | `bootstrap/adapters/secrets/registry.py` |
 | Model and search transport | OpenAI, Ollama, Gemini, Anthropic and Brave child/loopback tests passed | All five have handle adapters; native Windows remains unverified | Respective companion HTTP transport modules |
 | Workspaces, packaged skills, Shell supervision | POSIX implementation; native rehearsal still needed | Requires native filesystem custody and IPC | `function_tool_context.py`; `extensions/management/skills/workspace.py`; `app/runtime/web_shell/` |
@@ -50,6 +50,137 @@ Public preview documentation already limits support to macOS. Channel plugin
 Windows code and accepted Windows contracts do not establish an end-to-end
 Windows product. Current CI runs Shell on Ubuntu and Core on macOS; it provides
 no native Windows or Linux Core lane.
+
+## Windows R&D follow-up — 2026-10-13
+
+An ordinary-user Windows Server 2025 Standard/NTFS, build 26100, x86-64 test
+environment is available. Python 3.14.8's official Windows ZIP was verified
+against its published SHA-256 and extracted under the test user's profile.
+The MSI installer returned policy error 1625; no server policy was changed.
+The full official runtime runs in an isolated profile directory. This is a
+source R&D rehearsal, not an installed distribution or supported-platform claim.
+
+The independent Core host adapter reads the native OS and bounded process-token
+facts. It rejects elevation, administrator/service identities, impersonation,
+restricted/AppContainer tokens, extra privileges, malformed native buffers and
+observed authority drift. Provider registration independently verifies its own
+principal and admits only the exact exercised CPython 3.14.8/Server 2025 build
+26100/x86-64 envelope. Principal revisions disclose no SID or privilege content.
+
+Core's private Windows supervisor now retains the exact CreateProcessW process
+handle and an atomically attached kill-on-close Job. Its two private inherited
+sockets carry the existing handshake and parent-liveness/cancellation protocol.
+The worker still binds one exact verified artifact snapshot and one operation;
+failed or uncertain dispatch never authorizes replay. The provider separately
+owns native executable launch, literal MSVCRT argument encoding, EOF stdin,
+bounded binary pipes, cancellation/deadline and exact process/Job cleanup.
+Neither Job object is a hostile-process containment claim.
+
+Native checks observed on the test VM:
+
+- 14 Core host/token tests passed.
+- Five native artifact cases passed: stage/snapshot/import and new revisions,
+  concurrent publication, hardlinks, named streams, and seal/ACL tampering.
+  Twelve portable artifact protocol cases also passed there. A native rename
+  error (87) was fixed by retaining the parent handle at NtSetInformationFile.
+- 15 Core process/supervisor tests passed, including exact socket inheritance,
+  DWORD exit status, readiness restart, cancellation, callback faults, close
+  failures and owner death.
+- 19 provider tests passed: 11 native execution mechanics, five real staged
+  provider/Core supervisor integrations, and three registration checks.
+- Ten bootstrap directory/publication/locking tests passed. They cover private
+  home creation, exact bounded records, concurrent initialization identity,
+  runtime/maintenance exclusion, hardlinks/ADS and process-exit lock release.
+- Ten console protocol cases and the actual source lifecycle passed. A separate
+  interactive run used two fresh real console approvals, with durable terminal
+  results and a remount between commands. A manual custody run rejected redirected
+  stdin/stdout/stderr, handled cancellation and denial, and restored console modes.
+- Nine native Registry custody cases plus the actual provider's signed-download
+  lifecycle passed (10 tests, 8.297 seconds). They cover exact binary metadata,
+  inventory/readback, concurrent publication, hardlinks/ADS, junctions, inherited
+  ACLs, filename aliases, resolved home identity and uncertain publication.
+  An inert signed-package integration also passed independently.
+
+The real `initialize_selected_core` path first failed before database selection
+with “Private storage bootstrap custody requires a POSIX host.” The new private
+`bootstrap/windows` implementation supplies native retained no-reparse handles,
+protected owner/administrator DACLs, shared/exclusive byte-range locks, flushed
+atomic records and readback. It preserves ADR-175's same-user trust boundary and
+storage selection semantics; it does not put native behavior in the kernel or
+change database authority. A native directory-flush experiment succeeded with
+write access and failed with read-only access (error 5); this observation is not
+a power-loss durability qualification. Real selected-storage initialization now
+passes using the bundled SQLite adapter in the disposable test home. This test
+does not qualify another database adapter or touch an existing server database.
+
+The provider now has a source manifest with seven exact runtime artifacts. Real
+install/enable/activate/mount/execute/remount passed against this source. Two
+native integration defects were reproduced and fixed: CPython 3.14 Windows
+`stat(path)` and `fstat(fd)` disagree about ctime semantics, and DOS short-name
+home aliases disagreed with discovery's resolved paths. Manifest reads compare
+birth time across the two APIs while retaining same-descriptor change checks.
+Registry custody expands home aliases only after no-reparse/private-ACL admission
+and exact handle-identity readback.
+
+The complete disposable Registry rehearsal creates ephemeral signing keys,
+downloads the actual provider over loopback HTTP, verifies TUF/package bytes,
+records the receipt and installed state in the selected database, reconciles
+offline, then activates and executes solely from the acquired source catalog.
+Installation grants no execution authority; unapproved execution and replay are
+refused. Resource selection survives remount while its transient reference changes.
+The same rehearsal with the real foreground Windows console passed in 65.552
+seconds, including two separately typed approvals. An earlier attempt returned
+`unavailable` after console focus changed; the focus requirement was retained.
+Long package paths also exposed a test-cleanup limitation; cleanup now uses
+extended Windows paths without changing machine policy. No official signing key,
+published source coordinate, Registry entry or release artifact was used.
+
+On macOS, the affected home/runtime admission tests passed (24), as did the
+existing computer custody/protocol/worker checks (38) and the affected lifecycle,
+launch/publication and wire checks (65). Windows custody fault tests also passed
+locally (7). These are focused conformance checks, not exhaustive qualification.
+Native commands use `python -I -B run_components.py` with the exact named modules
+below in the disposable source directory:
+
+```text
+tests.system.computer.supervision.test_computer_windows_host
+tests.integration.extensions.runtime_core.test_plugin_windows_artifacts.WindowsArtifactProtocolTests
+tests.system.computer.windows.test_native_process
+tests.system.computer.windows.test_custody
+tests.system.computer.windows.test_supervisor
+tests.integration.substrate.local_access.test_home_paths.WindowsBootstrapNamesTests
+tests.integration.substrate.local_access.test_home_paths.NativeWindowsBootstrapTests
+tests.integration.extensions.registry_sources.test_windows_custody
+tests.integration.extensions.registry_sources.test_registry_acquisition.RegistryAcquisitionTests.test_real_download_install_restart_and_no_implicit_activation
+tests.system.computer.windows.test_console
+tests.system.computer.windows.test_manifest_io
+tests.system.computer.windows.test_lifecycle
+tests.system.computer.windows.test_registry_lifecycle
+test_windows_mechanics
+test_windows_core_supervisor
+test_windows_runtime
+```
+
+Interactive checks run directly, without stream redirection:
+
+```text
+python -I -B -m tests.system.computer.windows.rehearse_console --interactive
+python -I -B -m tests.system.computer.windows.rehearse_console --interactive --registry
+python -I -B -m tests.system.computer.windows.rehearse_console_custody --interactive
+```
+
+Focused macOS Registry verification passed (8 verifier tests and the real signed
+download/restart integration). Four affected host/supervisor/presenter architecture
+checks passed, including the closed private Windows console import boundary.
+Ruff and test-inventory validation are separate from execution qualification.
+
+The global architecture guard had eight existing failures outside this change
+(five directory counts and three oversized source files). The broader mounted
+computer architecture class also had two unchanged snapshot-importer/mount
+expectation failures. The unchanged broader host-reference guard also reports
+18 references in existing application services. No release
+qualification, compatibility repin, production publication or Windows support
+declaration has run.
 
 ## Proposed implementation order
 

@@ -631,7 +631,12 @@ class ComputerExecutionControllingTerminalSession:
 def open_local_computer_execution_controlling_terminal() -> (
     ComputerExecutionControllingTerminalSession
 ):
-    """Open exactly one verified foreground ``/dev/tty`` custody session."""
+    """Open one verified foreground native controlling-terminal session."""
+
+    if os.name == "nt":
+        from branespace.app.runtime.computer_windows.console import open_windows_controlling_console
+
+        return open_windows_controlling_console()
 
     if not _POSIX_TERMINAL_AVAILABLE:
         raise ComputerExecutionControllingTerminalUnavailableError from None

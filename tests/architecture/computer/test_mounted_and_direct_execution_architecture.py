@@ -212,31 +212,45 @@ class MountedComputerResourcesArchitectureTests(unittest.TestCase):
                 self.assertNotIn(forbidden, source)
 
     def test_trusted_computer_host_adapter_is_plugin_and_persistence_neutral(self) -> None:
-        host_path = PACKAGE_ROOT / "app" / "runtime" / "computer/host.py"
-        branespace_imports = {
-            reference.module_name
-            for reference in import_references_with_package_context(host_path, PACKAGE_ROOT)
-            if reference.module_name.startswith("branespace.")
-        }
-
-        allowed_roots = ("branespace.kernel.domain.computer.resources.resource_primitives",)
-        self.assertEqual(
-            {
-                imported
-                for imported in branespace_imports
-                if not any(
-                    imported == root or imported.startswith(f"{root}.") for root in allowed_roots
-                )
-            },
-            set(),
+        directory = PACKAGE_ROOT / "app" / "runtime" / "computer"
+        allowed_roots = (
+            "branespace.kernel.domain.computer.resources.resource_primitives",
+            "branespace.app.runtime.computer.host",
+            "branespace.app.runtime.computer.linux_host",
+            "branespace.app.runtime.computer.windows_host",
         )
-        source = host_path.read_text(encoding="utf-8")
+        paths = tuple(directory / name for name in ("host.py", "linux_host.py", "windows_host.py"))
+        for path in paths:
+            with self.subTest(path=path.name):
+                references = import_references_with_package_context(path, PACKAGE_ROOT)
+                self.assertFalse(
+                    any(
+                        reference.module_name.split(".")[0] == "subprocess"
+                        for reference in references
+                    )
+                )
+                branespace_imports = {
+                    reference.module_name
+                    for reference in references
+                    if reference.module_name.startswith("branespace.")
+                }
+                self.assertEqual(
+                    {
+                        imported
+                        for imported in branespace_imports
+                        if not any(
+                            imported == root or imported.startswith(f"{root}.")
+                            for root in allowed_roots
+                        )
+                    },
+                    set(),
+                )
+        source = "\n".join(path.read_text(encoding="utf-8") for path in paths)
         for forbidden in (
             "plugin_runtime",
             "branespace.data_layer",
             "branespace.surfaces",
             "branespace.app.server",
-            "subprocess",
             "os.environ",
             "getenv",
         ):
@@ -325,6 +339,8 @@ class MountedComputerResourcesArchitectureTests(unittest.TestCase):
     ) -> None:
         allowed_paths = {
             Path("app/runtime/computer/host.py"),
+            Path("app/runtime/computer/linux_host.py"),
+            Path("app/runtime/computer/windows_host.py"),
             Path("app/services/extensions/runtime/computer/computer_mount_state.py"),
         }
         offenders = []
@@ -477,7 +493,7 @@ class DirectSupervisedComputerExecutionPresenterArchitectureTests(unittest.TestC
             with self.subTest(forbidden=forbidden):
                 self.assertNotIn(forbidden, source)
 
-    def test_controlling_terminal_runtime_has_no_branespace_or_provider_dependency(
+    def test_controlling_terminal_runtime_has_only_private_console_dependencies(
         self,
     ) -> None:
         path = PACKAGE_ROOT / "app" / "runtime" / "computer/execution_terminal.py"
@@ -487,7 +503,34 @@ class DirectSupervisedComputerExecutionPresenterArchitectureTests(unittest.TestC
             if reference.module_name.startswith("branespace.")
         }
 
-        self.assertEqual(branespace_imports, set())
+        self.assertEqual(
+            branespace_imports,
+            {
+                "branespace.app.runtime.computer_windows.console",
+                "branespace.app.runtime.computer_windows.console.open_windows_controlling_console",
+            },
+        )
+        for filename, expected in (
+            (
+                "console.py",
+                {
+                    "branespace.app.runtime.computer",
+                    "branespace.app.runtime.computer.execution_terminal",
+                    "branespace.app.runtime.computer_windows.console_api",
+                    "branespace.app.runtime.computer_windows.console_api.WindowsConsoleApi",
+                },
+            ),
+            ("console_api.py", set()),
+        ):
+            native = PACKAGE_ROOT / "app/runtime/computer_windows" / filename
+            self.assertEqual(
+                {
+                    reference.module_name
+                    for reference in import_references_with_package_context(native, PACKAGE_ROOT)
+                    if reference.module_name.startswith("branespace.")
+                },
+                expected,
+            )
         source = path.read_text(encoding="utf-8")
         for forbidden in (
             "subprocess",

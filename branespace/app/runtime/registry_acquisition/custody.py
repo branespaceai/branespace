@@ -69,6 +69,13 @@ def _write(directory, name, raw):
 
 
 class PackageCustody:
+    def __new__(cls, home: Path):
+        if os.name == "nt":
+            from .windows_custody import WindowsPackageCustody
+
+            return WindowsPackageCustody(home)
+        return super().__new__(cls)
+
     def __init__(self, home: Path):
         self.home = home.absolute()
         self.root = self.home / "data" / "registry-acquisition"

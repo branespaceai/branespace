@@ -101,7 +101,7 @@ _MAIN_THREAD = threading.main_thread
 _MONOTONIC_NS = time.monotonic_ns
 _PROCESS_EXIT = os._exit
 _READ_DESCRIPTOR = os.read
-_REGISTER_AT_FORK = os.register_at_fork
+_REGISTER_AT_FORK = getattr(os, "register_at_fork", None)
 _SELECT_READABLE = select.select
 _SET_SIGNAL = signal.signal
 _SLEEP = time.sleep
@@ -508,6 +508,7 @@ class _ParentLivenessMonitor:
         "_control",
         "_expected_parent_pid",
         "_liveness_reader",
+        "_liveness_socket",
         "_operation_cancellation_handler",
         "_operation_cancellation_requested",
         "_parent_lost",
@@ -523,6 +524,9 @@ class _ParentLivenessMonitor:
         expected_parent_pid: int,
     ) -> None:
         self._liveness_reader = liveness_reader
+        self._liveness_socket = socket.socket(fileno=liveness_reader) if os.name == "nt" else None
+        if self._liveness_socket is not None:
+            self._liveness_socket.set_inheritable(False)
         self._control = control
         self._expected_parent_pid = expected_parent_pid
         self._callback_control: Any = None
@@ -590,7 +594,7 @@ class _ParentLivenessMonitor:
             while True:
                 if self._operation_cancellation_requested.is_set():
                     self._request_callback_cancellation()
-                if _GETPPID() != self._expected_parent_pid:
+                if self._liveness_socket is None and _GETPPID() != self._expected_parent_pid:
                     parent_lost = True
                     break
                 readable, _, _ = _SELECT_READABLE(
@@ -601,14 +605,22 @@ class _ParentLivenessMonitor:
                 )
                 if not readable:
                     continue
-                _READ_DESCRIPTOR(self._liveness_reader, 1)
+                if self._liveness_socket is not None:
+                    if self._liveness_socket.recv(1) == b"C":
+                        self._operation_cancellation_requested.set()
+                        continue
+                else:
+                    _READ_DESCRIPTOR(self._liveness_reader, 1)
                 parent_lost = True
                 break
         except OSError, ValueError:
             parent_lost = True
         finally:
             with suppress(OSError):
-                _CLOSE_DESCRIPTOR(self._liveness_reader)
+                if self._liveness_socket is not None:
+                    self._liveness_socket.close()
+                else:
+                    _CLOSE_DESCRIPTOR(self._liveness_reader)
         if not parent_lost:
             return
         try:
@@ -641,8 +653,9 @@ def _worker_main(
     if control_descriptor == liveness_descriptor:
         return 70
     try:
-        os.set_inheritable(control_descriptor, False)
-        os.set_inheritable(liveness_descriptor, False)
+        if os.name == "posix":
+            os.set_inheritable(control_descriptor, False)
+            os.set_inheritable(liveness_descriptor, False)
         control = socket.socket(fileno=control_descriptor)
         control.set_inheritable(False)
     except OSError:
@@ -653,9 +666,10 @@ def _worker_main(
         expected_parent_pid=expected_parent_pid,
     )
     monitor.install_operation_cancellation_handler()
-    _REGISTER_AT_FORK(
-        after_in_child=lambda: _invalidate_worker_fork_child(control, monitor),
-    )
+    if _REGISTER_AT_FORK is not None:
+        _REGISTER_AT_FORK(
+            after_in_child=lambda: _invalidate_worker_fork_child(control, monitor),
+        )
     try:
         monitor.start()
         _require_worker_invariants(monitor)
@@ -878,7 +892,8 @@ def _parse_worker_arguments(arguments: list[str]) -> tuple[int, int, int]:
         if not value or not value.isascii() or not value.isdecimal():
             raise ValueError("dedicated computer supervisor worker descriptor is invalid.")
         descriptor = int(value)
-        if descriptor < 3 or descriptor > (1 << 31) - 1:
+        maximum = (1 << 64) - 1 if os.name == "nt" else (1 << 31) - 1
+        if descriptor < 3 or descriptor > maximum:
             raise ValueError("dedicated computer supervisor worker descriptor is invalid.")
         descriptors.append(descriptor)
     parent_pid_value = arguments[2]

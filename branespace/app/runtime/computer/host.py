@@ -11,6 +11,7 @@ from typing import Any, NoReturn, final
 from branespace.kernel.domain.computer.resources.resource_primitives import (
     COMPUTER_RESOURCE_PLATFORM_LINUX,
     COMPUTER_RESOURCE_PLATFORM_MACOS,
+    COMPUTER_RESOURCE_PLATFORM_WINDOWS,
 )
 
 _MACOS_SYSTEM_VERSION_PATH = Path("/System/Library/CoreServices/SystemVersion.plist")
@@ -50,6 +51,7 @@ class ComputerHostFacts:
         if type(platform_family) is not str or platform_family not in (
             COMPUTER_RESOURCE_PLATFORM_MACOS,
             COMPUTER_RESOURCE_PLATFORM_LINUX,
+            COMPUTER_RESOURCE_PLATFORM_WINDOWS,
         ):
             raise ComputerHostFactsUnavailable(COMPUTER_HOST_FACTS_UNAVAILABLE_REASON)
         object.__setattr__(self, "_platform_family", platform_family)
@@ -123,6 +125,10 @@ def resolve_local_computer_host_facts() -> ComputerHostFacts:
         from .linux_host import resolve_local_linux_computer_host_facts
 
         return resolve_local_linux_computer_host_facts()
+    if sys.platform == "win32":
+        from .windows_host import resolve_local_windows_computer_host_facts
+
+        return resolve_local_windows_computer_host_facts()
     raise ComputerHostFactsUnavailable(COMPUTER_HOST_FACTS_UNAVAILABLE_REASON)
 
 

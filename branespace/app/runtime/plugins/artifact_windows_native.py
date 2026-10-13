@@ -207,6 +207,9 @@ class WindowsArtifactApi:
         self._set_info = self._bind(
             kernel, "SetFileInformationByHandle", [_PTR, _I32, _PTR, _U32], _I32
         )
+        self._rename = self._bind(
+            native, "NtSetInformationFile", [_PTR, c.POINTER(_IoStatus), _PTR, _U32, _I32], _I32
+        )
         self._read = self._bind(kernel, "ReadFile", [_PTR, _PTR, _U32, c.POINTER(_U32), _PTR], _I32)
         self._write = self._bind(
             kernel, "WriteFile", [_PTR, _PTR, _U32, c.POINTER(_U32), _PTR], _I32
@@ -412,8 +415,13 @@ class WindowsArtifactApi:
         info = _RenameInfo.from_buffer(buffer)
         info.replace, info.root, info.name_length = 0, parent, len(encoded)
         c.memmove(c.addressof(buffer) + _RenameInfo.name.offset, encoded, len(encoded))
-        if not self._set_info(handle, 3, buffer, len(buffer)):
-            error = self._last_error()
+        # The Win32 wrapper expands relative names before passing RootDirectory
+        # through, producing ERROR_INVALID_PARAMETER. Keep the admitted parent
+        # handle and relative name together at the native boundary instead.
+        status = _IoStatus()
+        code = self._rename(handle, c.byref(status), buffer, len(buffer), 10)
+        if code != 0:
+            error = self._dos_error(code)
             if error in {80, 183}:
                 return False
             self._raise(error)

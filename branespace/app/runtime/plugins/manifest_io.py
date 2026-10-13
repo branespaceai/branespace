@@ -87,14 +87,14 @@ def _read_bounded_regular_manifest(manifest_path: Path) -> bytes:
         raise PluginManifestValidationError("plugin manifest must be a regular file.")
 
     flags = os.O_RDONLY
-    for optional_flag in ("O_CLOEXEC", "O_NONBLOCK", "O_NOFOLLOW"):
+    for optional_flag in ("O_CLOEXEC", "O_NONBLOCK", "O_NOFOLLOW", "O_BINARY"):
         flags |= getattr(os, optional_flag, 0)
     descriptor = os.open(manifest_path, flags)
     try:
         opened = os.fstat(descriptor)
         if not stat.S_ISREG(opened.st_mode) or _manifest_file_fingerprint(
-            opened
-        ) != _manifest_file_fingerprint(before):
+            opened, compare_path=True
+        ) != _manifest_file_fingerprint(before, compare_path=True):
             raise PluginManifestValidationError("plugin manifest must be a stable regular file.")
         with os.fdopen(descriptor, "rb", closefd=False) as manifest_file:
             raw_manifest = manifest_file.read(MAX_PLUGIN_MANIFEST_BYTES + 1)
@@ -106,14 +106,21 @@ def _read_bounded_regular_manifest(manifest_path: Path) -> bytes:
         os.close(descriptor)
 
 
-def _manifest_file_fingerprint(value: os.stat_result) -> tuple[int, int, int, int, int, int]:
+def _manifest_file_fingerprint(
+    value: os.stat_result, *, compare_path: bool = False
+) -> tuple[int, int, int, int, int, int]:
+    # CPython Windows stat(path) exposes creation time as ctime, while
+    # fstat(fd) exposes change time (cpython#157671). Compare birth time across
+    # those APIs, but retain change-time checks on the same descriptor around
+    # the read. File identity, mode, size and mtime are checked in both cases.
+    change_time = value.st_birthtime_ns if os.name == "nt" and compare_path else value.st_ctime_ns
     return (
         value.st_dev,
         value.st_ino,
         value.st_mode,
         value.st_size,
         value.st_mtime_ns,
-        value.st_ctime_ns,
+        change_time,
     )
 
 

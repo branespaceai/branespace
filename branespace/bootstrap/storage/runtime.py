@@ -39,6 +39,24 @@ def require_storage_maintenance(custody: StorageMaintenanceCustody, home: Path) 
 
 @contextmanager
 def _runtime_custody(home: Path, *, shared: bool, require_existing: bool = False):
+    if os.name == "nt":
+        from branespace.bootstrap.windows.custody import locked_directory
+
+        custody = None
+        with locked_directory(
+            home / "config",
+            filename=RUNTIME_LOCK_FILENAME,
+            exclusive=not shared,
+            create=not require_existing,
+        ):
+            if not shared:
+                custody = StorageMaintenanceCustody(home, _key=_MAINTENANCE_KEY)
+            try:
+                yield custody
+            finally:
+                if custody is not None:
+                    custody._active = False
+        return
     if os.name != "posix":
         raise CoreStorageUnavailable("Core runtime custody requires a POSIX host.")
     import fcntl

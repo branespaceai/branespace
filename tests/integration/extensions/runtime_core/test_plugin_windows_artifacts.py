@@ -133,21 +133,24 @@ class WindowsArtifactProtocolTests(unittest.TestCase):
         api = native.WindowsArtifactApi.__new__(native.WindowsArtifactApi)
         recorded = []
 
-        def rename(handle, info_class, buffer, length):
+        def rename(handle, status, buffer, length, info_class):
             info = native._RenameInfo.from_buffer(buffer)
             name = c.string_at(
                 c.addressof(buffer) + native._RenameInfo.name.offset, info.name_length
             ).decode("utf-16-le")
             recorded.append((handle, info_class, info.replace, info.root, name))
-            return 0
+            return -1073741771  # STATUS_OBJECT_NAME_COLLISION
 
-        api._set_info = rename
-        api._last_error = lambda: 183
+        api._rename = rename
+        api._dos_error = Mock(return_value=183)
         self.assertFalse(api.publish(7, 8, "a" * 64))
-        self.assertEqual(recorded, [(7, 3, 0, 8, "a" * 64)])
-        api._last_error = lambda: 5
+        self.assertEqual(recorded, [(7, 10, 0, 8, "a" * 64)])
+        api._dos_error.assert_called_once_with(-1073741771)
+        api._dos_error.return_value = 5
         with self.assertRaises(OSError):
             api.publish(7, 8, "b" * 64)
+        api._rename = Mock(return_value=0)
+        self.assertTrue(api.publish(7, 8, "c" * 64))
 
     def test_native_delete_marshalling_uses_one_byte_boolean(self):
         api = native.WindowsArtifactApi.__new__(native.WindowsArtifactApi)
@@ -485,21 +488,23 @@ class NativeWindowsArtifactTests(unittest.TestCase):
                     _restore_fixture_acl(generated, ("runtime.py",))
 
     def test_real_install_enable_activate_pins_snapshot_loader_bytes(self):
+        from branespace.app.runtime.storage.selection import initialize_selected_core
         from branespace.app.services.extensions.management.lifecycle.commands import activate_plugin
+        from branespace.bootstrap.home.paths import ensure_home
         from branespace.kernel.domain.governance.commands import LOCAL_CLI_COMMAND_ORIGIN
         from tests.support.extensions.runtime_artifacts import (
             PLUGIN_ID as ACTIVATION_PLUGIN_ID,
         )
         from tests.support.extensions.runtime_artifacts import (
             activation_events,
-            initialized_home,
             install_enable,
             write_plugin_release,
         )
 
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
-            home = initialized_home(root)
+            home = ensure_home(root / ".branespace")
+            initialize_selected_core(home)
             sources = root / "plugins"
             manifest = write_plugin_release(
                 sources,
@@ -545,7 +550,6 @@ class NativeWindowsArtifactTests(unittest.TestCase):
             source.mkdir()
             (source / "runtime.py").write_bytes(b"def register(): return 7\n")
             (source / "helper.CMD").write_bytes(b"echo fixture\n")
-            completed = []
             try:
                 first = artifacts.stage_plugin_runtime_artifacts(
                     app_home=home,
@@ -553,7 +557,6 @@ class NativeWindowsArtifactTests(unittest.TestCase):
                     source_root=source,
                     artifact_paths=("runtime.py", "helper.CMD"),
                 )
-                completed.append(first.root_path)
                 self.assertEqual(
                     artifacts.verify_plugin_runtime_artifact_stage(
                         app_home=home,
@@ -580,14 +583,15 @@ class NativeWindowsArtifactTests(unittest.TestCase):
                     source_root=source,
                     artifact_paths=("runtime.py", "helper.CMD"),
                 )
-                completed.append(second.root_path)
                 self.assertNotEqual(
                     first.runtime_artifact_revision, second.runtime_artifact_revision
                 )
                 self.assertTrue(first.root_path.is_dir())
                 self.assertEqual([item.executable for item in first.artifacts], [True, False])
             finally:
-                for stage in completed:
+                # Also restore exact test-owned orphan stages if publication
+                # failed, so cleanup does not mask the original native error.
+                for stage in (home / "runtime_artifacts").iterdir():
                     _restore_fixture_acl(stage, ("runtime.py", "helper.CMD"))
 
     def test_real_hardlink_refused_without_publishing_stage(self):
@@ -606,6 +610,50 @@ class NativeWindowsArtifactTests(unittest.TestCase):
                     artifact_paths=("runtime.py",),
                 )
             self.assertFalse(tuple((home / "runtime_artifacts").iterdir()))
+
+    def test_real_named_stream_refused_without_publishing_stage(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            home, source = root / "home", root / "source"
+            home.mkdir()
+            source.mkdir()
+            (source / "runtime.py").write_bytes(b"fixture")
+            (source / "runtime.py:unexpected").write_bytes(b"hidden stream")
+            with self.assertRaises(PluginRuntimeArtifactError):
+                artifacts.stage_plugin_runtime_artifacts(
+                    app_home=home,
+                    plugin_id=PLUGIN_ID,
+                    source_root=source,
+                    artifact_paths=("runtime.py",),
+                )
+            self.assertFalse(tuple((home / "runtime_artifacts").iterdir()))
+
+    def test_real_seal_blocks_content_write_and_rejects_acl_drift(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            home, source = root / "home", root / "source"
+            home.mkdir()
+            source.mkdir()
+            (source / "runtime.py").write_bytes(b"fixture")
+            try:
+                stage = artifacts.stage_plugin_runtime_artifacts(
+                    app_home=home,
+                    plugin_id=PLUGIN_ID,
+                    source_root=source,
+                    artifact_paths=("runtime.py",),
+                )
+                with self.assertRaises(PermissionError):
+                    (stage.root_path / "runtime.py").write_bytes(b"changed")
+                _restore_fixture_acl(stage.root_path, ("runtime.py",))
+                with self.assertRaises(PluginRuntimeArtifactError):
+                    artifacts.snapshot_plugin_runtime_artifact_stage(
+                        app_home=home,
+                        plugin_id=PLUGIN_ID,
+                        runtime_artifact_revision=stage.runtime_artifact_revision,
+                    )
+            finally:
+                for generated in (home / "runtime_artifacts").iterdir():
+                    _restore_fixture_acl(generated, ("runtime.py",))
 
 
 def _restore_fixture_acl(root: Path, names: tuple[str, ...]) -> None:
