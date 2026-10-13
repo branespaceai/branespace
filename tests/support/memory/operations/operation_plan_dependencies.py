@@ -65,6 +65,7 @@ from tests.support.models.embedding_provider import (
     _write_provider_plugin,
 )
 from tests.support.plugins.lifecycle import install_enable_activate_plugin
+from tests.support.substrate.home import sqlite_storage_provider
 
 MODEL_PROVIDER_PLUGIN_ID = "ai.branespace.fixture.memory_dependency_models"
 MODEL_INFER_PROVIDER_ID = f"{MODEL_PROVIDER_PLUGIN_ID}.infer"
@@ -177,6 +178,7 @@ def _build_dependency_fixture(
     )
     if with_retention_settings:
         replace_plugin_settings(
+            storage_provider=sqlite_storage_provider(fixture.app_home),
             home=fixture.app_home,
             plugin_source_roots=(fixture.source_root,),
             plugin_id=PROVIDER_ONE_PLUGIN_ID,

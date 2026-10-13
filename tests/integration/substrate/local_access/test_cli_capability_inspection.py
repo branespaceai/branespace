@@ -379,7 +379,7 @@ class BranespaceCliTests(LocalCliTestCase):
             self.assertIn("    binding_state: omitted", stdout)
             self.assertIn("    reason: optional capability role was not explicitly bound.", stdout)
 
-    def test_capability_bindings_inspect_reports_missing_database_unavailable(
+    def test_capability_bindings_inspect_requires_initialized_core(
         self,
     ) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
@@ -401,11 +401,10 @@ class BranespaceCliTests(LocalCliTestCase):
                 ]
             )
 
-            self.assertEqual(code, 0)
-            self.assertEqual(stderr, "")
-            self.assertIn("Capability binding plan: unavailable", stdout)
-            self.assertIn("reason: database unavailable (database missing)", stdout)
-            self.assertIn("binding_count: 0", stdout)
+            self.assertEqual(code, 1)
+            self.assertEqual(stdout, "")
+            self.assertIn("Branespace storage recovery required:", stderr)
+            self.assertIn("Core storage binding has not been initialized.", stderr)
             self.assertFalse(database_path(app_home).exists())
 
     def test_capability_bindings_inspect_rejects_invalid_input(self) -> None:

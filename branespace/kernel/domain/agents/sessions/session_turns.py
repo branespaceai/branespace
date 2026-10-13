@@ -141,7 +141,7 @@ TIMESTAMP_PATTERN = re.compile(
     r"^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}\.[0-9]{3}Z$"
 )
 ALLOWED_COMMAND_ORIGINS = frozenset({LOCAL_CLI_COMMAND_ORIGIN, LOCAL_HTTP_COMMAND_ORIGIN})
-RECORDED_COMMAND_ORIGINS = ALLOWED_COMMAND_ORIGINS | {"remote.channel"}
+RECORDED_COMMAND_ORIGINS = ALLOWED_COMMAND_ORIGINS | {"remote.channel", "managed.http"}
 
 
 AGENT_SESSION_ARTIFACT_CONTEXT_SELECTION_SCHEMA_ID = (
@@ -631,6 +631,12 @@ class AgentSessionTurnRecord:
             *AGENT_RUN_SUPPORTED_SEQUENTIAL_EXECUTION_PROFILES,
         ):
             raise AgentSessionTurnValidationError("turn execution profile is unsupported.")
+        if self.command_origin == "managed.http" and (
+            self.execution_profile
+            not in (AGENT_SESSION_EXECUTION_PROFILE, AGENT_SESSION_CONTEXTUAL_EXECUTION_PROFILE)
+            or self.web_presenter_session_id is not None
+        ):
+            raise AgentSessionTurnValidationError("managed turn execution profile is unavailable.")
         if not agent_run_execution_profile_is_sequential(
             self.execution_profile
         ) and agent_run_execution_profile_is_contextual(self.execution_profile) != bool(

@@ -2,17 +2,12 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
-
 from branespace.data_layer.sqlite.agents.challenges import SQLiteSequentialRunChallengeStore
 from branespace.data_layer.sqlite.agents.conversation_turns.store import SQLiteAgentSessionTurnStore
 from branespace.data_layer.sqlite.substrate.branes.store import SQLiteBraneStore
 from branespace.data_layer.sqlite.substrate.events.store import SQLiteEventStore
 from branespace.data_layer.sqlite.substrate.relations.store import SQLiteRelationStore
 from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
-from branespace.kernel.domain.agents.sequential.admission.sequential_run_challenges import (
-    SequentialRunSupervisedChallenge,
-)
 from branespace.kernel.domain.agents.sessions.session_turns import (
     AGENT_SESSION_TURN_ACCEPTED_EVENT_TYPE,
     AGENT_SESSION_TURN_CANCELLATION_REQUESTED_EVENT_TYPE,
@@ -26,18 +21,16 @@ from branespace.kernel.domain.agents.sessions.session_turns import (
     CORE_CONVERSATION_TURN_EXECUTED_AS_AGENT_RUN_RELATION_TYPE,
     CORE_CONVERSATION_TURN_GENERATED_MESSAGE_RELATION_TYPE,
     CORE_CONVERSATION_TURN_SUBMITTED_MESSAGE_RELATION_TYPE,
-    AgentSessionTurnRecord,
+    validate_uuid,
 )
 from branespace.kernel.domain.substrate.branes import (
     BRANE_CREATED_EVENT_TYPE,
     RELATION_CREATED_EVENT_TYPE,
-    Brane,
-    Relation,
 )
-from branespace.kernel.domain.substrate.events import Event
 from branespace.kernel.domain.tools.agent.authority.initial_consent import (
     FUNCTION_TOOL_TURN_RUN_BOUND_EVENT_TYPE,
 )
+from branespace.kernel.ports.agents.personal_turns import FunctionToolTurnRows
 
 TURN_LIFECYCLE_EVENTS = (
     AGENT_SESSION_TURN_ACCEPTED_EVENT_TYPE,
@@ -55,17 +48,6 @@ TURN_INSPECTION_RELATIONS = (
     CORE_CONVERSATION_TURN_EXECUTED_AS_AGENT_RUN_RELATION_TYPE,
     CORE_CONVERSATION_TURN_GENERATED_MESSAGE_RELATION_TYPE,
 )
-
-
-@dataclass(frozen=True, slots=True, repr=False)
-class FunctionToolTurnRows:
-    turn: AgentSessionTurnRecord
-    brane: Brane
-    brane_event: Event
-    lifecycle: tuple[Event, ...]
-    relations: tuple[Relation, ...]
-    relation_events: tuple[Event, ...]
-    challenge: SequentialRunSupervisedChallenge | None = None
 
 
 def function_tool_turn_for_run(connection, *, job_id, run_id):
@@ -167,3 +149,27 @@ def _creation_event(connection, events, record, event_type, identity_field):
     if len(rows) != 1 or rows[0]["id"] != record.source_event_id:
         raise ValueError("function_tool_turn_creation_not_unique")
     return events.get_event(record.source_event_id)
+
+
+class SQLiteFunctionToolTurnStore:
+    def __init__(self, connection, transactions):
+        self._connection, self._transactions = connection, transactions
+
+    def by_id(self, turn_id):
+        return function_tool_turn_by_id(self._connection, turn_id=turn_id)
+
+    def for_run(self, *, job_id, run_id):
+        return function_tool_turn_for_run(
+            self._connection,
+            job_id=validate_uuid("job_id", job_id),
+            run_id=validate_uuid("run_id", run_id),
+        )
+
+    def context_events(self, turn_id):
+        return function_tool_turn_context_events(self._connection, turn_id=turn_id)
+
+    def mark_run_bound(self, *, scope, **transition):
+        self._transactions.require_active_for_connection(scope, connection=self._connection)
+        return SQLiteAgentSessionTurnStore(self._connection).mark_function_tool_run_bound(
+            **transition
+        )

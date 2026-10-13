@@ -14,6 +14,9 @@ from branespace.app.services.extensions.runtime import PluginRuntimeLoadingResul
 from branespace.app.services.governance.capabilities.invocation_preflights import (
     LOCAL_HTTP_MODEL_INFERENCE_UNSUPPORTED_REASON,
 )
+from branespace.app.services.governance.local_access.http_command_authority import (
+    LocalHttpCommandAuthorityVerifier,
+)
 from branespace.app.services.governance.permissions.commands import grant_permission
 from branespace.data_layer.sqlite.database.manager import database_path
 from branespace.kernel.domain.governance.command_idempotency import (
@@ -73,10 +76,28 @@ from tests.support.models.scoped_authority import (
     scoped_fixture,
 )
 from tests.support.plugins.lifecycle import install_enable_activate_plugin
-from tests.support.substrate.home import initialized_home
+from tests.support.substrate.home import initialized_home, sqlite_storage_provider
 
 AUTHORIZATION = {"Authorization": "Bearer local-secret"}
 IDEMPOTENCY = {"Idempotency-Key": "request-1"}
+
+
+def unavailable_storage_surface(app_home):
+    """Inspect inbound behavior independently of normal startup admission."""
+    return create_asgi_app(
+        services=HttpServices(
+            status_service=StaticStatusService(KernelStatus(checks=())),
+            local_http_command_authority_verifier=LocalHttpCommandAuthorityVerifier(
+                expected_token="local-secret", authority_scope="test"
+            ),
+            capability_invocation_command=AppCapabilityInvocationCommand(
+                app_home=app_home,
+                plugin_source_roots=(PLUGIN_SOURCE_ROOT,),
+                runtime_loading_result=PluginRuntimeLoadingResult.empty(),
+                storage_provider=sqlite_storage_provider(app_home),
+            ),
+        )
+    )
 
 
 class HttpCapabilityInvocationTests(unittest.TestCase):
@@ -86,6 +107,7 @@ class HttpCapabilityInvocationTests(unittest.TestCase):
             app_home=Path("/tmp/brane-home"),
             plugin_source_roots=(Path("/tmp/plugins"),),
             runtime_loading_result=runtime_generation,
+            storage_provider=sqlite_storage_provider(Path("/tmp/brane-home")),
         )
         projection = object()
 
@@ -116,12 +138,9 @@ class HttpCapabilityInvocationTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmpdir:
             app_home = Path(tmpdir) / ".branespace"
 
-            response = TestClient(
-                create_server_app_with_local_secret(
-                    app_home=app_home,
-                    plugin_source_roots=(PLUGIN_SOURCE_ROOT,),
-                )
-            ).post("/api/v1/capability-invocations", content="not-json")
+            response = TestClient(unavailable_storage_surface(app_home)).post(
+                "/api/v1/capability-invocations", content="not-json"
+            )
 
             self.assertEqual(response.status_code, 401)
             self.assertFalse(app_home.exists())
@@ -565,12 +584,7 @@ class HttpCapabilityInvocationTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmpdir:
             app_home = Path(tmpdir) / ".branespace"
 
-            response = TestClient(
-                create_server_app_with_local_secret(
-                    app_home=app_home,
-                    plugin_source_roots=(PLUGIN_SOURCE_ROOT,),
-                )
-            ).post(
+            response = TestClient(unavailable_storage_surface(app_home)).post(
                 "/api/v1/capability-invocations",
                 headers={**AUTHORIZATION, **IDEMPOTENCY},
                 json=valid_request_body(payload={}),

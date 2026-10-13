@@ -9,9 +9,6 @@ from branespace.app.services.relevance.maintenance.contracts import (
 from branespace.app.services.relevance.maintenance.runtime import (
     RelevanceExactRecoveryTarget,
     promotion_metadata_is_current,
-    read_abandonment_proof,
-    read_promoted_recovery_record,
-    read_recovery_record,
 )
 from branespace.kernel.domain.capabilities.contract_encoding import canonical_json_bytes
 from branespace.kernel.domain.relevance.host_projection_jobs import (
@@ -87,11 +84,23 @@ def evidence_for_record(record):
     return (FailureEvidence(RelationTargetType.JOB, record.job_id, digest),)
 
 
-def capture_active_failure(owner, record):
-    from .commands import read_active_failure
+def _record_observation(owner, observation):
+    from .commands import mark_reporting_unavailable
 
     try:
-        return read_active_failure(owner.app_home, problem_key(record))
+        with owner.recovery_transaction() as (_, service, scope):
+            return service.observe_failure(observation, scope=scope)
+    except Exception:
+        mark_reporting_unavailable(owner.app_home)
+        return None
+
+
+def capture_active_failure(owner, record):
+    try:
+        with owner.recovery_snapshot() as storage:
+            _, _, failures = storage.operational_failure_services()
+            failures.require_ready()
+            return failures.get_active(problem_key(record))
     except Exception:
         # Promotion may proceed, but cannot resolve an uncaptured episode.
         return None
@@ -156,16 +165,14 @@ def _observation(record, reason_code, *, preserve_unknown=False):
 
 def current_promotion_proves_resolution(owner, record, failure):
     """Require current availability and independent proof of every earlier uncertainty."""
-    from .commands import operational_connection
-
     if problem_key(record) != failure.problem_key or not owner.current_promotion_is_complete(
         record
     ):
         return False
     if failure.outcome != "outcome_unknown":
         return True
-    with operational_connection(owner.app_home, readonly=True) as connection:
-        return _promotion_resolution_evidence(connection, record, failure) is not None
+    with owner.recovery_snapshot() as storage:
+        return _promotion_resolution_evidence(storage, record, failure) is not None
 
 
 def _historical_attempt_is_settled(record):
@@ -190,10 +197,9 @@ def _historical_attempt_is_settled(record):
     )
 
 
-def _promotion_resolution_evidence(connection, record, failure):
+def _promotion_resolution_evidence(storage, record, failure):
     """Read exact owner proof; a replacement's success alone never settles uncertainty."""
-    from .commands import read_failure_history
-
+    _, _, failures = storage.operational_failure_services()
     if problem_key(record) != failure.problem_key:
         return None
     if failure.outcome != "outcome_unknown":
@@ -203,7 +209,7 @@ def _promotion_resolution_evidence(connection, record, failure):
     jobs = set()
     after = 0
     while True:
-        history = read_failure_history(connection, failure.failure_id, limit=100, after=after)
+        history = failures.history(failure.failure_id, limit=100, after=after)
         for event in history:
             if event.event_type != OBSERVED:
                 continue
@@ -221,7 +227,7 @@ def _promotion_resolution_evidence(connection, record, failure):
         return None
     proofs = []
     for job_id in sorted(jobs - {record.job_id}):
-        prior = read_recovery_record(connection, job_id)
+        prior = storage.projections.get(job_id)
         if (
             prior is None
             or problem_key(prior) != failure.problem_key
@@ -245,10 +251,10 @@ def _promotion_resolution_evidence(connection, record, failure):
     )
 
 
-def indexing_resolution_is_current(connection, action, evidence):
-    record = read_recovery_record(connection, action.target_id)
+def indexing_resolution_is_current(action, evidence, *, storage):
+    record = storage.projections.get(action.target_id)
     if action.action_id == "rebuild_index":
-        event = None if record is None else read_abandonment_proof(connection, record)
+        event = None if record is None else storage.projections.read_abandonment(record)
         return (
             event is not None
             and record.authorization_digest == action.binding_id
@@ -258,34 +264,30 @@ def indexing_resolution_is_current(connection, action, evidence):
         record is not None
         and record.authorization_digest == action.binding_id
         and evidence_for_record(record) == evidence
-        and promotion_metadata_is_current(connection, record)
+        and promotion_metadata_is_current(record, storage=storage)
     )
 
 
 def _resolve_promotion(owner, record, captured):
     from branespace.kernel.domain.substrate.operational_failures import OperationalFailureConflict
 
-    from .commands import operational_connection, service_for_connection
-
-    with operational_connection(owner.app_home) as connection:
-        service, transactions, _ = service_for_connection(connection)
-        with transactions.transaction() as scope:
-            if not promotion_metadata_is_current(connection, record):
-                return
-            evidence = _promotion_resolution_evidence(connection, record, captured)
-            if evidence is None:
-                return
-            with suppress(OperationalFailureConflict):
-                service.resolve_failure(
-                    failure_id=captured.failure_id,
-                    expected_revision=captured.revision,
-                    evidence=evidence,
-                    scope=scope,
-                )
+    with owner.recovery_transaction() as (storage, service, scope):
+        if not promotion_metadata_is_current(record, storage=storage):
+            return
+        evidence = _promotion_resolution_evidence(storage, record, captured)
+        if evidence is None:
+            return
+        with suppress(OperationalFailureConflict):
+            service.resolve_failure(
+                failure_id=captured.failure_id,
+                expected_revision=captured.revision,
+                evidence=evidence,
+                scope=scope,
+            )
 
 
 def report_maintenance_attempt(owner, attempt, *, captured=None):
-    from .commands import mark_reporting_unavailable, record_observation
+    from .commands import mark_reporting_unavailable
 
     resolving = attempt.state is AttemptState.PROMOTED
     if resolving:
@@ -312,11 +314,11 @@ def report_maintenance_attempt(owner, attempt, *, captured=None):
             if current_promotion_proves_resolution(owner, record, captured):
                 _resolve_promotion(owner, record, captured)
         elif attempt.reason_code in _FAILURE_REASONS:
-            record_observation(owner.app_home, _observation(record, attempt.reason_code))
+            _record_observation(owner, _observation(record, attempt.reason_code))
         elif attempt.state is AttemptState.RECOVERED and captured is not None:
             # The prior exact receipt is now known, while complete availability may still lag.
-            record_observation(
-                owner.app_home,
+            _record_observation(
+                owner,
                 _observation(
                     record,
                     "indexing_failed",
@@ -437,7 +439,7 @@ def _abandonment_evidence(event):
 
 def reconcile_existing_indexing_failures(owner):
     """Startup-only observation and proof reconciliation, without executing work."""
-    from .commands import mark_reporting_unavailable, record_observation
+    from .commands import mark_reporting_unavailable
 
     try:
         after = ""
@@ -445,8 +447,8 @@ def reconcile_existing_indexing_failures(owner):
             records = owner.list_unresolved_recovery_records(after_job_id=after)
             for record in records:
                 if (
-                    record_observation(
-                        owner.app_home,
+                    _record_observation(
+                        owner,
                         _observation(
                             record, "relevance.maintenance.embedding_effect_outcome_unknown"
                         ),
@@ -468,28 +470,27 @@ def _reconcile_settled_indexing_failures(owner):
         RelevanceHostProjectionMaintenanceUnavailable,
     )
 
-    from .commands import list_active_failures, operational_connection
-
     after = ""
     while True:
-        with operational_connection(owner.app_home, readonly=True) as connection:
-            failures = list_active_failures(connection, limit=100, after=after)
+        with owner.recovery_snapshot() as storage:
+            _, _, store = storage.operational_failure_services()
+            failures = store.list_active(limit=100, after=after)
         for failure in failures:
             if failure.operation != OPERATION:
                 continue
             for item in failure.evidence:
                 if item.target_type is not RelationTargetType.JOB:
                     continue
-                with operational_connection(owner.app_home, readonly=True) as connection:
-                    prior = read_recovery_record(connection, item.target_id)
+                with owner.recovery_snapshot() as storage:
+                    prior = storage.projections.get(item.target_id)
                     if prior is None:
                         continue
                     # Known failures need current availability proof, including
                     # a promotion whose resolution observation was missed.
                     # Unknown effects retain their independent receipt/history
                     # proof requirements even when a successor is available.
-                    promoted = read_promoted_recovery_record(
-                        connection, prior.maintenance_route_digest
+                    promoted = storage.projections.get_promoted_for_route(
+                        prior.maintenance_route_digest
                     )
                 if promoted is None:
                     continue

@@ -152,8 +152,6 @@ class CatalogRunLifetimeAdmissionTests(unittest.TestCase):
     def test_new_admission_cannot_borrow_an_old_successful_requirements_latch(self):
         previous = self.f.h.admission
         new = FunctionToolRunAdmission(
-            connection=previous._connection,
-            transactions=previous._transactions,
             binding=previous._binding,
             job_id=previous._job_id,
             run_id=previous._run_id,
@@ -162,6 +160,8 @@ class CatalogRunLifetimeAdmissionTests(unittest.TestCase):
             read_current_boundary=previous._read_current_boundary,
             remote_tools=tuple(previous._remote_tools.values()),
             execution_facts=previous._execution_facts,
+            storage=previous._storage,
+            expected_history=previous._history,
         )
         self.addCleanup(new.close)
         with catalog_age(self.source) as expired:

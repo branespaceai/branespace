@@ -8,9 +8,6 @@ from branespace.app.services.agents.runs.sequential.execution.currentness.transa
     runtime_currentness_transaction,
 )
 from branespace.app.services.agents.tools.execution.model_moves import FunctionToolModelMoves
-from branespace.data_layer.sqlite.agents.delegations.tool_proposal_rejections import (
-    SQLiteToolProposalRejectionStore,
-)
 from branespace.kernel.domain.tools.agent.execution.operations import (
     validate_tool_proposal_rejection_fact,
 )
@@ -23,10 +20,16 @@ class FunctionToolProposalRejections:
             raise TypeError("tool_rejection_model_invalid")
         self._model, self._admission = model_moves, model_moves._bound.admission
         self._transactions = model_moves._transactions
-        self._store = SQLiteToolProposalRejectionStore(
-            self._admission._connection, transactions=self._transactions
-        )
+        self._storage = model_moves._storage
+        self._store = self._storage.tool_rejections
         self._closed = False
+
+    def _require_storage(self, scope=None):
+        self._model._require_storage(scope)
+        if self._storage is not self._model._storage or (
+            self._store is not self._storage.tool_rejections
+        ):
+            raise RuntimeError("tool_rejection_storage_changed")
 
     def record(self, *, source_model_move_id, proposal_ordinal, binding_digest, diagnostic_code):
         if self._closed or self._model._closed or get_ident() != self._model._thread:
@@ -44,7 +47,8 @@ class FunctionToolProposalRejections:
         )
         scope = None
         try:
-            with runtime_currentness_transaction(self._transactions) as scope:
+            with runtime_currentness_transaction(self._storage) as scope:
+                self._require_storage(scope)
                 self._model._clock()
                 self._admission.require_rejection_record_current(scope=scope)
                 prefix = self._model._completed_prefix()
@@ -56,6 +60,7 @@ class FunctionToolProposalRejections:
                     expected_job_id=self._admission._job_id,
                     expected_binding_digest=self._admission._binding.digest,
                 )
+                self._require_storage(scope)
         except TransactionOutcomeUnknownError:
             self._closed = True
             raise
@@ -64,7 +69,10 @@ class FunctionToolProposalRejections:
             self._transactions.require_rolled_back(scope)
             raise
         try:
-            self._readback(event)
+            with self._model._snapshot():
+                self._require_storage()
+                self._readback(event)
+                self._require_storage()
         except Exception:
             self._closed = True
             raise TransactionOutcomeUnknownError("tool_rejection_acknowledgement_unknown") from None

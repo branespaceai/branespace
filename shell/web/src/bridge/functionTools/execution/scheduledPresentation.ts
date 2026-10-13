@@ -48,6 +48,13 @@ export function createScheduledPresentationVault(client: TrustedRouteClient, cur
       signal?.throwIfAborted();
       if (current().generation !== parent.generation || current().metadata.presenterSessionId !== parent.metadata.presenterSessionId)
         throw new Error("Scheduled presentation authority changed.");
+      if (requireRecord(raw, "Scheduled presentation").state === "pending") {
+        const value = requireExactRecord(raw, ["state", "occurrence_id", "session_id", "turn_id"]);
+        uuid(value.occurrence_id);
+        if (value.session_id !== sessionId || value.turn_id !== turnId)
+          throw new Error("Scheduled presentation handoff mismatch.");
+        return "pending" as const;
+      }
       const value = requireExactRecord(raw, ["occurrence_id", "presenter", "submission", "limits"]);
       uuid(value.occurrence_id);
       const presenter = parseWebShellPresenterSession(value.presenter, parent.metadata.shellOrigin);

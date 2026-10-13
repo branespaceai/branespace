@@ -262,7 +262,7 @@ def run_plugin_registries_catalog(args: argparse.Namespace) -> int:
 def _reconcile_outcome_unknown(
     *,
     label: str,
-    error: Exception,
+    error: PluginRegistrySourceCommandOutcomeUnknown,
     home: Any,
     source_id: str | None = None,
 ) -> int:
@@ -271,12 +271,15 @@ def _reconcile_outcome_unknown(
         if source_id is None:
             result = list_plugin_registry_sources(
                 home=home,
+                storage_provider=error.storage_provider,
                 recommendation=plugin_registry_source_recommendation_from_environment(os.environ),
             )
             print("Authoritative Core state after the ambiguous command:")
             print_plugin_registry_source_list_result(result)
         else:
-            result = get_plugin_registry_source(home=home, source_id=source_id)
+            result = get_plugin_registry_source(
+                home=home, source_id=source_id, storage_provider=error.storage_provider
+            )
             print("Authoritative Core state after the ambiguous command:")
             print_plugin_registry_source_result(result)
     except (PluginRegistrySourceQueryError, ValueError) as refetch_error:

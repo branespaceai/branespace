@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 from collections.abc import Iterable
-from contextlib import closing
 from pathlib import Path
 from typing import Any
 
@@ -15,12 +14,7 @@ from branespace.app.services.governance.capabilities.invocations import (
 from branespace.app.services.governance.capabilities.invocations.queries import (
     generic_capability_denied_invocation_result,
 )
-from branespace.data_layer.sqlite.database.manager import (
-    connect_existing_database,
-    database_path,
-    inspect_database,
-)
-from branespace.data_layer.sqlite.substrate.events.store import SQLiteEventStore
+from branespace.app.services.governance.connections.lifecycle.storage import connection_storage
 from branespace.kernel.domain.agents.construction.sequential_response_construction import (
     AGENT_RUN_SEQUENTIAL_RESPONSE_TRANSFORM_CAPABILITY_NAME,
 )
@@ -116,6 +110,8 @@ def invoke_capability_provider_with_trace(
     provider_id: str | None = None,
     plugin_source_roots: Iterable[Path] = (),
     vault: SecretVault | None = None,
+    storage_provider,
+    native_stats_repository=None,
 ) -> CapabilityProviderTracedInvocationResult:
     if generic_capability_invocation_unsupported_reason(capability_name) is not None:
         denied = generic_capability_denied_invocation_result(
@@ -133,6 +129,7 @@ def invoke_capability_provider_with_trace(
         )
 
     invocation_result = invoke_capability_provider(
+        native_stats_repository=native_stats_repository,
         home=home,
         caller_plugin_id=caller_plugin_id,
         capability_name=capability_name,
@@ -141,6 +138,7 @@ def invoke_capability_provider_with_trace(
         provider_id=provider_id,
         plugin_source_roots=plugin_source_roots,
         vault=vault,
+        storage_provider=storage_provider,
     )
 
     return trace_capability_provider_invocation_result(invocation_result)
@@ -149,11 +147,11 @@ def invoke_capability_provider_with_trace(
 def trace_capability_provider_invocation_result(
     invocation_result: CapabilityProviderInvocationResult,
     *,
-    busy_timeout_ms: int | None = None,
+    wait_for_locks: bool = True,
 ) -> CapabilityProviderTracedInvocationResult:
-    # Optional typed callers can decline SQLite waiting without changing the
+    # Optional typed callers can decline lock waiting without changing the
     # default or the outcome/custody semantics of any other trace consumer.
-    database_options = {} if busy_timeout_ms is None else {"busy_timeout_ms": busy_timeout_ms}
+    storage_options = {"wait_for_locks": wait_for_locks}
     unsupported_capability_name = _dedicated_non_generic_trace_capability_name(invocation_result)
     if unsupported_capability_name is not None:
         denied = generic_capability_denied_invocation_result(
@@ -171,7 +169,7 @@ def trace_capability_provider_invocation_result(
             trace_event_sequence=None,
         )
 
-    if not is_trace_eligible(invocation_result, **database_options):
+    if not is_trace_eligible(invocation_result, **storage_options):
         return CapabilityProviderTracedInvocationResult(
             invocation_result=invocation_result,
             trace_state=TRACE_SKIPPED_STATE,
@@ -181,7 +179,7 @@ def trace_capability_provider_invocation_result(
         )
 
     try:
-        trace_event = record_trace_event(invocation_result, **database_options)
+        trace_event = record_trace_event(invocation_result, **storage_options)
     except Exception:
         return CapabilityProviderTracedInvocationResult(
             invocation_result=invocation_result,
@@ -201,7 +199,7 @@ def trace_capability_provider_invocation_result(
 
 
 def is_trace_eligible(
-    result: CapabilityProviderInvocationResult, *, busy_timeout_ms: int | None = None
+    result: CapabilityProviderInvocationResult, *, wait_for_locks: bool = True
 ) -> bool:
     if _dedicated_non_generic_trace_capability_name(result) is not None:
         return False
@@ -218,17 +216,20 @@ def is_trace_eligible(
     if result.app_home is None:
         return False
 
-    inspection = inspect_database(database_path(result.app_home), busy_timeout_ms=busy_timeout_ms)
-    return (
-        inspection.exists
-        and inspection.reachable
-        and inspection.migration_problem is None
-        and "events" in inspection.tables
-    )
+    try:
+        provider = connection_storage(result._storage_provider)
+        with (
+            provider.session(readonly=True, wait_for_locks=wait_for_locks) as storage,
+            storage.read_snapshot(),
+        ):
+            storage.history.require_current(result._storage_history)
+        return True
+    except Exception:
+        return False
 
 
 def record_trace_event(
-    result: CapabilityProviderInvocationResult, *, busy_timeout_ms: int | None = None
+    result: CapabilityProviderInvocationResult, *, wait_for_locks: bool = True
 ) -> Event:
     unsupported_capability_name = _dedicated_non_generic_trace_capability_name(result)
     if unsupported_capability_name is not None:
@@ -236,18 +237,16 @@ def record_trace_event(
     if result.app_home is None:
         raise ValueError("trace-eligible invocation result must include app_home.")
 
-    with closing(
-        connect_existing_database(database_path(result.app_home), busy_timeout_ms=busy_timeout_ms)
-    ) as connection:
-        from branespace.data_layer.sqlite.governance.authorizations.direct_invocations import (
-            SQLiteDirectResourceInvocationStore,
+    provider = connection_storage(result._storage_provider)
+    with (
+        provider.session(wait_for_locks=wait_for_locks) as storage,
+        storage.transaction() as scope,
+    ):
+        storage.require_participants(scope)
+        storage.history.require_current(result._storage_history, scope=scope)
+        direct = storage.direct_resource_invocations.get_if_direct(
+            _optional_attribute(result.request_envelope, "invocation_id")
         )
-        from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
-
-        direct = SQLiteDirectResourceInvocationStore(
-            connection,
-            transactions=SQLiteUnitOfWork(connection),
-        ).get_if_direct(_optional_attribute(result.request_envelope, "invocation_id"))
         if direct is not None:
             if (
                 direct.settlement is None
@@ -273,7 +272,9 @@ def record_trace_event(
             ):
                 raise ValueError("protected-resource settlement does not match invocation.")
             return direct.events[-1]
-        return SQLiteEventStore(connection).append(
+        if result._direct_resource_invocation:
+            raise ValueError("protected-resource settlement is unavailable.")
+        return storage.events.append(
             event_type=CAPABILITY_INVOCATION_TRACED_EVENT_TYPE,
             actor_id=result.caller_plugin_id,
             source=CAPABILITY_INVOCATION_TRACE_EVENT_SOURCE,

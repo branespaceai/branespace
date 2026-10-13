@@ -1,9 +1,6 @@
-"""Fresh SQLite lineage inspection for one sequential execution custody."""
+"""Selected-storage lineage inspection for one sequential execution custody."""
 
 from __future__ import annotations
-
-from contextlib import closing
-from pathlib import Path
 
 from branespace.app.services.agents.runs.sequential.execution.lifecycle.lifecycle_types import (
     SequentialMoveRole,
@@ -11,14 +8,6 @@ from branespace.app.services.agents.runs.sequential.execution.lifecycle.lifecycl
 from branespace.app.services.agents.runs.sequential.preparation.session.contracts import (
     SequentialAgentSessionCurrentnessPhase,
 )
-from branespace.data_layer.sqlite.agents.delegations.store import (
-    SQLiteSequentialRunDelegationStore,
-)
-from branespace.data_layer.sqlite.database.manager import (
-    connect_readonly_database,
-    database_path,
-)
-from branespace.data_layer.sqlite.extensions.runtime.store import SQLiteRuntimeStore
 from branespace.kernel.domain.agents.sequential.admission.sequential_run_delegations import (
     SequentialRunDelegation,
     SequentialRunDelegationState,
@@ -56,7 +45,8 @@ _LIVE_DELEGATION_STATES = frozenset(
 
 def _inspect_callback_durable_currentness(
     *,
-    app_home: Path,
+    storage_provider,
+    expected_history,
     captured_job: Job,
     captured_run: Run,
     captured_delegation: SequentialRunDelegation,
@@ -100,9 +90,10 @@ def _inspect_callback_durable_currentness(
             delegation=delegation,
         ):
             return SEQUENTIAL_EXECUTION_CURRENTNESS_DENIED
-        with closing(connect_readonly_database(database_path(app_home))) as connection:
-            runtime = SQLiteRuntimeStore(connection)
-            delegations = SQLiteSequentialRunDelegationStore(connection)
+        with storage_provider.session(readonly=True) as storage, storage.read_snapshot():
+            storage.history.require_current(expected_history)
+            runtime = storage.runtime
+            delegations = storage.sequential_delegations
             durable_job = runtime.get_job(job.id)
             durable_run = runtime.get_run(run.id)
             durable_delegation = delegations.get(delegation.delegation_id)
@@ -126,7 +117,8 @@ def _inspect_callback_durable_currentness(
 
 def _inspect_model_effect_durable_currentness(
     *,
-    app_home: Path,
+    storage_provider,
+    expected_history,
     captured_job: Job,
     captured_run: Run,
     captured_delegation: SequentialRunDelegation,
@@ -137,7 +129,8 @@ def _inspect_model_effect_durable_currentness(
     callback_ordinal: int,
 ) -> SequentialExecutionCurrentnessResult:
     return _inspect_effect_durable_currentness(
-        app_home=app_home,
+        storage_provider=storage_provider,
+        expected_history=expected_history,
         captured_job=captured_job,
         captured_run=captured_run,
         captured_delegation=captured_delegation,
@@ -152,7 +145,8 @@ def _inspect_model_effect_durable_currentness(
 
 def _inspect_native_tool_effect_durable_currentness(
     *,
-    app_home: Path,
+    storage_provider,
+    expected_history,
     captured_job: Job,
     captured_run: Run,
     captured_delegation: SequentialRunDelegation,
@@ -166,7 +160,8 @@ def _inspect_native_tool_effect_durable_currentness(
     if role not in {SequentialMoveRole.IMAGE_GENERATION, SequentialMoveRole.WEB_SEARCH}:
         return SEQUENTIAL_EXECUTION_CURRENTNESS_DENIED
     return _inspect_effect_durable_currentness(
-        app_home=app_home,
+        storage_provider=storage_provider,
+        expected_history=expected_history,
         captured_job=captured_job,
         captured_run=captured_run,
         captured_delegation=captured_delegation,
@@ -181,7 +176,8 @@ def _inspect_native_tool_effect_durable_currentness(
 
 def _inspect_effect_durable_currentness(
     *,
-    app_home: Path,
+    storage_provider,
+    expected_history,
     captured_job: Job,
     captured_run: Run,
     captured_delegation: SequentialRunDelegation,
@@ -201,9 +197,10 @@ def _inspect_effect_durable_currentness(
             or run_id != captured_run.id
         ):
             return SEQUENTIAL_EXECUTION_CURRENTNESS_DENIED
-        with closing(connect_readonly_database(database_path(app_home))) as connection:
-            runtime = SQLiteRuntimeStore(connection)
-            delegations = SQLiteSequentialRunDelegationStore(connection)
+        with storage_provider.session(readonly=True) as storage, storage.read_snapshot():
+            storage.history.require_current(expected_history)
+            runtime = storage.runtime
+            delegations = storage.sequential_delegations
             job = runtime.get_job(captured_job.id)
             run = runtime.get_run(run_id)
             delegation = delegations.get(captured_delegation.delegation_id)
@@ -239,7 +236,8 @@ def _inspect_effect_durable_currentness(
 
 def _inspect_lifecycle_durable_currentness(
     *,
-    app_home: Path,
+    storage_provider,
+    expected_history,
     captured_job: Job,
     captured_run: Run,
     captured_delegation: SequentialRunDelegation,
@@ -274,9 +272,10 @@ def _inspect_lifecycle_durable_currentness(
             )
         ):
             return SEQUENTIAL_EXECUTION_CURRENTNESS_DENIED
-        with closing(connect_readonly_database(database_path(app_home))) as connection:
-            runtime = SQLiteRuntimeStore(connection)
-            delegations = SQLiteSequentialRunDelegationStore(connection)
+        with storage_provider.session(readonly=True) as storage, storage.read_snapshot():
+            storage.history.require_current(expected_history)
+            runtime = storage.runtime
+            delegations = storage.sequential_delegations
             if (
                 runtime.get_job(job.id) != job
                 or runtime.get_run(run.id) != run

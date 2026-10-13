@@ -34,6 +34,10 @@ from branespace.app.services.agents.sessions.contracts.errors import AgentSessio
 from branespace.app.services.agents.sessions.runtime.sequential_runtime import (
     ProductionAgentSessionSequentialRunner,
 )
+from branespace.app.services.extensions.runtime import load_plugin_runtime_providers
+from branespace.data_layer.sqlite.agents.conversation_turns.composition import (
+    SQLiteConversationStorageProvider,
+)
 from branespace.data_layer.sqlite.agents.conversation_turns.run_limits import (
     read_sequential_conversation_run_limits,
 )
@@ -58,6 +62,7 @@ from tests.integration.agents.sessions.test_http_sequential_presenter_preflight 
     SHELL_ORIGIN,
 )
 from tests.support.agents.runs.session_service import (
+    CORE_PLUGIN_SOURCE_ROOT,
     TEST_COMPUTER_SELECTION_ID,
     configured_service,
 )
@@ -103,10 +108,12 @@ class CapturedRunLimitsTests(unittest.TestCase):
         self.services = replace(
             route_services(endpoint),
             computer_delegation_policy_endpoint=AppComputerDelegationPolicyEndpoint(
-                app_home=self.service.app_home
+                storage_provider=self.service._execution.provider
             ),
             response_construction_selection_endpoint=AppResponseConstructionSelectionEndpoint(
-                app_home=self.service.app_home
+                storage_provider=SQLiteConversationStorageProvider(
+                    database_path(self.service.app_home)
+                )
             ),
         )
         self.client = TestClient(create_asgi_app(services=self.services))
@@ -180,7 +187,7 @@ class CapturedRunLimitsTests(unittest.TestCase):
                 services=replace(
                     self.services,
                     computer_delegation_policy_endpoint=AppComputerDelegationPolicyEndpoint(
-                        app_home=self.service.app_home
+                        storage_provider=self.service._execution.provider
                     ),
                 )
             )
@@ -294,7 +301,11 @@ class CapturedRunLimitsTests(unittest.TestCase):
             host_generation_id=claimed.claimed_generation_id,
             shell_origin=SHELL_ORIGIN,
             presenter_registry=SimpleNamespace(resolve_active_successor=presenter),
-            runtime_snapshot=None,
+            runtime_snapshot=load_plugin_runtime_providers(
+                home=self.service.app_home,
+                plugin_source_roots=(CORE_PLUGIN_SOURCE_ROOT,),
+                storage_provider=self.service._execution.provider,
+            ),
             computer_resources=SimpleNamespace(
                 resolve_current_resource_reference_for_selection=lambda **_: (
                     "40000000-0000-4000-8000-000000000002"
@@ -333,11 +344,13 @@ class CapturedRunLimitsTests(unittest.TestCase):
                 presenter.call_args.kwargs["minimum_remaining_seconds"],
                 300 + limits.delegation_lifetime_seconds,
             )
-            with closing(
-                connect_readonly_database(database_path(self.service.app_home))
-            ) as connection:
+            with (
+                self.service._execution.provider.session() as session,
+                session.transaction() as scope,
+            ):
                 runner._revalidate_turn(
-                    connection,
+                    session,
+                    scope=scope,
                     claimed=claimed,
                     prepare_request=request,
                     conversation_history=history,
@@ -347,7 +360,8 @@ class CapturedRunLimitsTests(unittest.TestCase):
                     RuntimeError, "durable conversation turn selection changed"
                 ):
                     runner._revalidate_turn(
-                        connection,
+                        session,
+                        scope=scope,
                         claimed=claimed,
                         prepare_request=SequentialRunPrepareRequest(
                             {**request.payload, "computer_allowance": 1}
@@ -439,16 +453,14 @@ class CapturedRunLimitsTests(unittest.TestCase):
             patch(
                 "branespace.app.services.agents.sessions.lifecycle.submission.store_text_blocks_content"
             ) as content,
-            patch(
-                "branespace.app.services.agents.sessions.lifecycle.submission.SQLiteCommandIdempotencyRegistry"
-            ) as idempotency,
+            patch.object(type(self.service._execution.provider), "session") as storage_session,
         ):
             for value in invalid:
                 with self.subTest(value=value):
                     rejected = self.submit(run_defaults=value)
                     self.assertEqual(rejected.status_code, 422, rejected.text)
             content.assert_not_called()
-            idempotency.assert_not_called()
+            storage_session.assert_not_called()
         self.assertEqual(self.service.get_session(session_id=self.session_id).summary.turn_count, 0)
 
     def test_selected_filters_require_trusted_web_before_content_storage(self):

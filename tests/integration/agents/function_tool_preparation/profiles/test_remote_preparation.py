@@ -78,6 +78,7 @@ from tests.support.extensions.mcp_gateway import (
     tool,
 )
 from tests.support.secrets.recording_vault import RecordingReadWriteVault
+from tests.support.substrate.home import sqlite_storage_provider
 
 STATIC_TOKEN = "synthetic-approved-tool-credential"
 STATIC_REFERENCE = "env:SYNTHETIC_MCP_NEVER_READ"
@@ -91,8 +92,11 @@ class RemoteFunctionToolPreparationTests(unittest.TestCase):
         static_bearer=False,
         with_memory=False,
         tool_names=("first", "second"),
+        model_policy=None,
     ):
-        self.harness = harness = fixture.FunctionToolProfilePreparationTests.harness(self)
+        self.harness = harness = fixture.FunctionToolProfilePreparationTests.harness(
+            self, model_policy=model_policy
+        )
         memory_selection = {}
         if with_memory:
             from branespace.kernel.domain.agents.presets.sequential_composition_presets import (
@@ -137,6 +141,7 @@ class RemoteFunctionToolPreparationTests(unittest.TestCase):
                 host_generation_id=self.generation,
             )
         self.authority = RemoteCatalogAuthority(
+            storage_provider=sqlite_storage_provider(harness.home),
             home=harness.home,
             plugin_source_roots=(harness.root,),
             mounted_runtime=harness.mounted,
@@ -157,6 +162,7 @@ class RemoteFunctionToolPreparationTests(unittest.TestCase):
         self.http = self.gateway["http"]
         source_kind = "static_bearer" if static_bearer else "public"
         connection = create_connection(
+            storage_provider=sqlite_storage_provider(harness.home),
             home=harness.home,
             plugin_source_roots=(harness.root,),
             connection_type_id="ai.branespace.integration.mcp." + source_kind,
@@ -375,13 +381,19 @@ class RemoteFunctionToolPreparationTests(unittest.TestCase):
         ):
             before = self.harness.events.list_events()
             self.assertEqual(
-                saved_tool_connection_ids(home=self.harness.home, bindings=bindings), expected
+                saved_tool_connection_ids(
+                    storage_provider=sqlite_storage_provider(self.harness.home),
+                    home=self.harness.home,
+                    bindings=bindings,
+                ),
+                expected,
             )
             self.assertEqual(calls, [selected[0]["observed_catalog_revision"]])
             self.assertEqual(self.harness.events.list_events(), before)
 
         # Later account/catalog choices must not replace the saved coordinate.
         other = create_connection(
+            storage_provider=sqlite_storage_provider(self.harness.home),
             home=self.harness.home,
             plugin_source_roots=(self.harness.root,),
             connection_type_id="ai.branespace.integration.mcp.public",
@@ -395,7 +407,12 @@ class RemoteFunctionToolPreparationTests(unittest.TestCase):
             self.assertEqual(self.catalog.discover(**self.command).status, "observed")
         before = self.harness.events.list_events()
         self.assertEqual(
-            saved_tool_connection_ids(home=self.harness.home, bindings=bindings), expected
+            saved_tool_connection_ids(
+                storage_provider=sqlite_storage_provider(self.harness.home),
+                home=self.harness.home,
+                bindings=bindings,
+            ),
+            expected,
         )
         for key in (
             "connection_binding_digest",
@@ -406,6 +423,7 @@ class RemoteFunctionToolPreparationTests(unittest.TestCase):
             with self.subTest(key=key):
                 self.assertEqual(
                     saved_tool_connection_ids(
+                        storage_provider=sqlite_storage_provider(self.harness.home),
                         home=self.harness.home,
                         bindings=(dict(selected[0]) | {key: "sha256:" + "0" * 64},),
                     ),
@@ -415,7 +433,14 @@ class RemoteFunctionToolPreparationTests(unittest.TestCase):
         with closing(connect_existing_database(database_path(self.harness.home))) as database:
             database.execute("DELETE FROM relations WHERE id = ?", (self.observation.operation_id,))
             database.commit()
-        self.assertEqual(saved_tool_connection_ids(home=self.harness.home, bindings=bindings), {})
+        self.assertEqual(
+            saved_tool_connection_ids(
+                storage_provider=sqlite_storage_provider(self.harness.home),
+                home=self.harness.home,
+                bindings=bindings,
+            ),
+            {},
+        )
 
     def test_identical_refresh_preserves_valid_preparation_and_immutable_saved_lineage(self):
         prepared = prepare_function_tool_profile(**self.arguments())
@@ -549,7 +574,7 @@ class RemoteFunctionToolPreparationTests(unittest.TestCase):
                     )
                 with self.assertRaises(RemoteFunctionToolUnavailable):
                     old.require_current()
-                with self.assertRaises(RemoteFunctionToolUnavailable):
+                with self.assertRaises(FunctionToolProfileUnavailable):
                     prepared.require_current()
                 with self.assertRaises(RemoteCatalogDiscoveryUnavailable):
                     restarted.observation(operation_id=refreshed.operation_id)
@@ -663,7 +688,10 @@ class RemoteFunctionToolPreparationTests(unittest.TestCase):
         fixture.setUp(remote_only=True, static_bearer=True)
         harness = fixture.harness
         authority = RemoteCatalogAuthority(
-            home=harness.home, plugin_source_roots=(harness.root,), mounted_runtime=harness.mounted
+            storage_provider=sqlite_storage_provider(harness.home),
+            home=harness.home,
+            plugin_source_roots=(harness.root,),
+            mounted_runtime=harness.mounted,
         )
         self.addCleanup(authority.close)
         catalog = RemoteCatalogDiscovery(authority=authority, vault=fixture.vault)

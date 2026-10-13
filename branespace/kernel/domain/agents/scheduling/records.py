@@ -84,3 +84,28 @@ class Occurrence:
         if self.state in TERMINAL_OCCURRENCES:
             raise ScheduleConflict("This occurrence is already settled.")
         return replace(self, revision=self.revision + 1, **changes)
+
+
+def require_schedule_transition(value, previous):
+    """Use the same revision/custody rules for new writes and canonical replay."""
+    if type(value) not in (Schedule, Occurrence):
+        raise ScheduleConflict("Invalid schedule record.")
+    if value.revision != (1 if previous is None else previous.revision + 1):
+        raise ScheduleConflict("Schedule revision history is invalid.")
+    if previous is None:
+        if type(value) is Occurrence and value.state not in {"claimed", "skipped"}:
+            raise ScheduleConflict("Occurrence must begin with admission or a skipped time.")
+        return
+    is_schedule = type(value) is Schedule
+    if type(previous) is not type(value) or previous.state in (
+        {"deleted"} if is_schedule else TERMINAL_OCCURRENCES
+    ):
+        raise ScheduleConflict("This schedule record is already settled.")
+    if not is_schedule and (
+        (value.occurrence_id, value.definition_id, value.due_at)
+        != (previous.occurrence_id, previous.definition_id, previous.due_at)
+        or (previous.session_id is not None and value.session_id != previous.session_id)
+        or (previous.turn_id is not None and value.turn_id != previous.turn_id)
+        or (previous.state == "running" and value.state == "claimed")
+    ):
+        raise ScheduleConflict("Occurrence custody cannot change.")

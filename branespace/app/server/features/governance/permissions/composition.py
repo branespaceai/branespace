@@ -35,8 +35,9 @@ from branespace.surfaces.http.features.governance.permissions.contracts import (
 
 
 class AppPermissionGrantReader:
-    def __init__(self, *, app_home: Path) -> None:
+    def __init__(self, *, app_home: Path, storage_provider=None) -> None:
         self._app_home = app_home
+        self._storage_provider = storage_provider
 
     def list_permission_grants(
         self,
@@ -48,6 +49,7 @@ class AppPermissionGrantReader:
         return permission_grant_list_projection_from_result(
             list_permission_grants(
                 home=self._app_home,
+                storage_provider=self._storage_provider,
                 caller_plugin_id=caller_plugin_id,
                 capability_name=capability_name,
                 limit=limit,
@@ -56,8 +58,9 @@ class AppPermissionGrantReader:
 
 
 class AppPermissionGrantAuditReader:
-    def __init__(self, *, app_home: Path) -> None:
+    def __init__(self, *, app_home: Path, storage_provider=None) -> None:
         self._app_home = app_home
+        self._storage_provider = storage_provider
 
     def list_audit_entries(
         self,
@@ -70,6 +73,7 @@ class AppPermissionGrantAuditReader:
         return permission_grant_audit_list_projection_from_result(
             list_permission_grant_audit_entries(
                 home=self._app_home,
+                storage_provider=self._storage_provider,
                 after_sequence=after_sequence,
                 limit=limit,
                 caller_plugin_id=caller_plugin_id,
@@ -85,8 +89,10 @@ class AppPermissionDecisionReader:
         app_home: Path,
         plugin_source_roots: tuple[str | Path, ...],
         runtime_loading_result: PluginRuntimeLoadingResult | MountedPluginRuntime | None = None,
+        storage_provider=None,
     ) -> None:
         self._app_home = app_home
+        self._storage_provider = storage_provider
         self._plugin_source_roots = tuple(Path(root) for root in plugin_source_roots)
         self._runtime_loading_result = runtime_loading_result
 
@@ -99,6 +105,7 @@ class AppPermissionDecisionReader:
         return permission_decision_projection_from_result(
             inspect_permission_decision(
                 home=self._app_home,
+                storage_provider=self._storage_provider,
                 caller_plugin_id=caller_plugin_id,
                 capability_name=capability_name,
                 plugin_source_roots=self._plugin_source_roots,
@@ -118,8 +125,10 @@ class AppPermissionPromptabilityReader:
         app_home: Path,
         plugin_source_roots: tuple[str | Path, ...],
         runtime_loading_result: PluginRuntimeLoadingResult | MountedPluginRuntime | None = None,
+        storage_provider=None,
     ) -> None:
         self._app_home = app_home
+        self._storage_provider = storage_provider
         self._plugin_source_roots = tuple(Path(root) for root in plugin_source_roots)
         self._runtime_loading_result = runtime_loading_result
 
@@ -127,6 +136,7 @@ class AppPermissionPromptabilityReader:
         return permission_promptability_projection_from_result(
             inspect_system_permission_gate_promptability(
                 home=self._app_home,
+                storage_provider=self._storage_provider,
                 plugin_source_roots=self._plugin_source_roots,
                 runtime_loading_result=(
                     None
@@ -143,14 +153,17 @@ class AppPermissionRecoveryCommand:
         *,
         app_home: Path,
         plugin_source_roots: tuple[str | Path, ...],
+        storage_provider=None,
     ) -> None:
         self._app_home = app_home
+        self._storage_provider = storage_provider
         self._plugin_source_roots = tuple(Path(root) for root in plugin_source_roots)
 
     def recover_system_gate(self) -> PermissionRecoveryProjection:
         return permission_recovery_projection_from_result(
             recover_system_permission_gate_prompt_from_local_http(
                 home=self._app_home,
+                storage_provider=self._storage_provider,
                 plugin_source_roots=self._plugin_source_roots,
                 command_origin=LOCAL_HTTP_COMMAND_ORIGIN,
             )

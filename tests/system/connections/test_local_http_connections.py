@@ -44,6 +44,7 @@ from tests.support.connections.fixtures import (
     initialized_home,
     read_events,
 )
+from tests.support.substrate.home import sqlite_storage_provider
 
 
 class LocalHttpConnectionCommandTests(unittest.TestCase):
@@ -53,6 +54,7 @@ class LocalHttpConnectionCommandTests(unittest.TestCase):
             activate_openai_plugin(app_home)
 
             result = create_connection_from_local_http(
+                storage_provider=sqlite_storage_provider(app_home),
                 home=app_home,
                 authority_scope=f"app_home:{app_home}",
                 idempotency_key="create-1",
@@ -181,6 +183,7 @@ class LocalHttpConnectionCommandTests(unittest.TestCase):
             assert created.connection is not None
 
             updated = update_connection_from_local_http(
+                storage_provider=sqlite_storage_provider(app_home),
                 home=app_home,
                 authority_scope=f"app_home:{app_home}",
                 idempotency_key="update-1",
@@ -191,6 +194,7 @@ class LocalHttpConnectionCommandTests(unittest.TestCase):
                 secret_refs={"api_key": "env:OPENAI_API_KEY"},
             )
             defaulted = set_global_default_connection_from_local_http(
+                storage_provider=sqlite_storage_provider(app_home),
                 home=app_home,
                 authority_scope=f"app_home:{app_home}",
                 idempotency_key="default-1",
@@ -198,12 +202,14 @@ class LocalHttpConnectionCommandTests(unittest.TestCase):
                 connection_id=created.connection.connection_id,
             )
             disabled = disable_connection_from_local_http(
+                storage_provider=sqlite_storage_provider(app_home),
                 home=app_home,
                 authority_scope=f"app_home:{app_home}",
                 idempotency_key="disable-1",
                 connection_id=created.connection.connection_id,
             )
             deleted = delete_connection_from_local_http(
+                storage_provider=sqlite_storage_provider(app_home),
                 home=app_home,
                 authority_scope=f"app_home:{app_home}",
                 idempotency_key="delete-1",
@@ -323,6 +329,7 @@ def create_kwargs(
 ) -> dict[str, object]:
     return {
         "home": app_home,
+        "storage_provider": sqlite_storage_provider(app_home),
         "authority_scope": f"app_home:{app_home}",
         "idempotency_key": idempotency_key,
         "plugin_source_roots": PLUGIN_SOURCE_ROOTS,

@@ -45,6 +45,7 @@ from ..runtime.context import (
     _RelevanceQueryCompletionEvidence,
 )
 from ..runtime.query_invocation import narrow_query_context_handler
+from ..sources.connection_authority import bind_relevance_connection
 from ..sources.query_access import RelevanceQuerySourceAccess
 from ..sources.routes import (
     RelevanceRouteNoLongerCurrent,
@@ -437,6 +438,7 @@ def _invoke_while_mounted(
             request=request,
             sealed_route=sealed_route,
         )
+        connection = request.payload["route"]["connection"]
 
         def check_operation_authority() -> bool:
             # This guard runs at every provider-mediated effect.  Full source,
@@ -464,6 +466,12 @@ def _invoke_while_mounted(
         def operation_authority_guard() -> bool:
             return timings.invoke("query_authority", check_operation_authority)
 
+        storage_provider, validate_connection = bind_relevance_connection(
+            mounted_runtime,
+            app_home,
+            expected_digest=connection.get("binding_digest"),
+            require_authority=operation_authority_guard,
+        )
         membrane_handler = narrow_query_context_handler(
             handler,
             operation_binding_context=operation_binding_context,
@@ -471,7 +479,9 @@ def _invoke_while_mounted(
             query_text_inputs=_authority_query_text_inputs(request),
             source_access=(
                 RelevanceQuerySourceAccess(
+                    storage_provider=storage_provider,
                     app_home=app_home,
+                    mounted_runtime=mounted_runtime,
                     focus=request.payload["focus"],
                     query=request.payload["query"],
                     require_authority=operation_authority_guard,
@@ -533,6 +543,8 @@ def _invoke_while_mounted(
         request_envelope=envelope,
         handler_ref=membrane_handler,
         plugin_source_roots=plugin_source_roots,
+        storage_provider=storage_provider,
+        connection_record_validator=validate_connection,
         vault=vault,
         operation_binding_context=operation_binding_context,
         enforce_bound_connection_type=True,

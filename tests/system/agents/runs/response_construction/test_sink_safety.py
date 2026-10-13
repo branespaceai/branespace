@@ -294,7 +294,7 @@ class SequentialResponseConstructionSinkSafetyTests(unittest.TestCase):
 
             with self.assertRaises(SequentialResponseConstructionSourceUnavailable) as source:
                 source_module._claim_strict_successful_sequential_response_construction_source(
-                    app_home=fixture.runtime.app_home,
+                    inspection_reader=fixture.live_custody()._operation._facts.inspection_reader,
                     invocation_id="00000000-0000-4000-8000-000000000099",
                     memory_mode=fixture.binding.payload["memory_mode"],
                     consumed_challenge=fixture.challenge,

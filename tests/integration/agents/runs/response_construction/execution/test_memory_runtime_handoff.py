@@ -321,6 +321,8 @@ class SequentialResponseConstructionMemoryRuntimeHandoffTests(unittest.TestCase)
             fence = runtime._generation_fence  # noqa: SLF001
             execution_custody = _SequentialAgentRunExecutionCustody(
                 prepared=_SequentialPreparedExecution(
+                    image_generation=None,
+                    web_search=None,
                     app_home=arranged.base.app_home,
                     plugin_source_roots=(),
                     mounted_runtime=object(),
@@ -408,6 +410,8 @@ class SequentialResponseConstructionMemoryRuntimeHandoffTests(unittest.TestCase)
             fence = runtime._generation_fence  # noqa: SLF001
             execution_custody = _SequentialAgentRunExecutionCustody(
                 prepared=_SequentialPreparedExecution(
+                    image_generation=None,
+                    web_search=None,
                     app_home=arranged.base.app_home,
                     plugin_source_roots=(),
                     mounted_runtime=object(),

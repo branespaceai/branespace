@@ -2,18 +2,18 @@ from __future__ import annotations
 
 from pathlib import Path
 
+from branespace.app.runtime.storage.selection import select_core_storage
 from branespace.bootstrap.home.paths import resolve_home
-from branespace.data_layer.sqlite.database.manager import database_path
-from branespace.data_layer.sqlite.substrate.relations.store import (
-    RelationReadError,
-    RelationReadResult,
-    read_relation_results_for_target,
-)
 from branespace.kernel.domain.substrate.branes import (
     Relation,
     RelationParticipant,
     require_non_empty,
     validate_relation_target_type,
+)
+from branespace.kernel.ports.agents.conversation_storage import ConversationStorageProvider
+from branespace.kernel.ports.substrate.relations import (
+    RELATION_READ_FAILED_REASON,
+    RelationReadResult,
 )
 
 from .dtos import (
@@ -33,37 +33,29 @@ def list_relations(
     target_type: str,
     target_id: str,
     limit: int = DEFAULT_RELATION_LIMIT,
+    storage_provider: ConversationStorageProvider | None = None,
 ) -> RelationListResult:
     app_home = resolve_home(home)
     normalized_target_type = validate_relation_target_type(target_type).value
     normalized_target_id = require_non_empty("target_id", target_id)
     normalized_limit = validate_limit(limit)
-    db_path = database_path(app_home)
-
-    if not db_path.is_file():
-        return RelationListResult(
-            app_home=app_home,
-            database_error="database missing",
-            target_type=normalized_target_type,
-            target_id=normalized_target_id,
-            limit=normalized_limit,
-            returned_count=0,
-            invalid_relation_count=0,
-            relations=(),
-            invalid_relations=(),
-        )
-
     try:
-        relation_read_results = read_relation_results_for_target(
-            db_path,
-            target_type=normalized_target_type,
-            target_id=normalized_target_id,
-            limit=normalized_limit,
+        provider = (
+            select_core_storage(app_home).conversation_storage()
+            if storage_provider is None
+            else storage_provider
         )
-    except RelationReadError as exc:
+        with provider.session(readonly=True) as session, session.read_snapshot():
+            relation_read_results = session.relations.read_results_for_target(
+                target_type=normalized_target_type,
+                target_id=normalized_target_id,
+                limit=normalized_limit,
+            )
+        # Rows and complete participants become visible only after snapshot settlement.
+    except Exception:
         return RelationListResult(
             app_home=app_home,
-            database_error=str(exc),
+            database_error=RELATION_READ_FAILED_REASON,
             target_type=normalized_target_type,
             target_id=normalized_target_id,
             limit=normalized_limit,

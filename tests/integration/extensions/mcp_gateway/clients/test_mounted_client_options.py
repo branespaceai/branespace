@@ -29,6 +29,7 @@ from tests.integration.extensions.mcp_gateway.catalog.test_catalog_caller_runtim
 )
 from tests.support.connections.fixtures import last_event_sequence
 from tests.support.extensions.mcp_gateway import PLUGIN, load_gateway
+from tests.support.substrate.home import sqlite_storage_provider
 
 from . import test_client_options as fixture
 
@@ -124,6 +125,7 @@ class MountedRemoteClientOptionsTests(unittest.TestCase):
                 if facet.payload["authentication_class"] == "none"
             )
             connection = create_connection(
+                storage_provider=sqlite_storage_provider(home),
                 home=home,
                 plugin_source_roots=roots,
                 connection_type_id=facet.payload["connection_type_id"],
@@ -133,6 +135,7 @@ class MountedRemoteClientOptionsTests(unittest.TestCase):
                 command_origin="local.cli",
             )
             source = create_custom_remote_source(
+                storage_provider=sqlite_storage_provider(home),
                 home=home,
                 plugin_source_roots=roots,
                 connection_id=connection.connection_id,
@@ -149,7 +152,10 @@ class MountedRemoteClientOptionsTests(unittest.TestCase):
             runtime = load_plugin_runtime_providers(home=home, plugin_source_roots=roots)
             mounted = mount_plugin_runtime(home=home, loading_result=runtime, source_roots=roots)
             catalog = options_owner.RemoteToolClientOptionsCatalog(
-                home=home, plugin_source_roots=roots, mounted_runtime=mounted
+                storage_provider=sqlite_storage_provider(home),
+                home=home,
+                plugin_source_roots=roots,
+                mounted_runtime=mounted,
             )
             before = last_event_sequence(home)
             try:
@@ -173,7 +179,9 @@ class MountedRemoteClientOptionsTests(unittest.TestCase):
                         source_id=source.source_brane_id, connection_id=connection.connection_id
                     )
                 self.assertEqual(result.options, ())
-                loaded.assert_called_once_with(home=home, plugin_source_roots=roots)
+                loaded.assert_called_once_with(
+                    home=home, plugin_source_roots=roots, storage_provider=catalog._provider
+                )
                 self.assertEqual(last_event_sequence(home), before)
             finally:
                 catalog.close()

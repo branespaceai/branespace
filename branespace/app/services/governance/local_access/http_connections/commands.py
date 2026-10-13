@@ -51,6 +51,7 @@ from branespace.kernel.domain.substrate.connections import (
     ConnectionValidationError,
     validate_secret_ref_map,
 )
+from branespace.kernel.ports.agents.conversation_storage import ConversationStorageProvider
 
 from .dtos import LocalHttpConnectionCommandResult
 
@@ -61,6 +62,7 @@ CONNECTION_COMMAND_FAILURE_REASON = "command_failed"
 def create_connection_from_local_http(
     *,
     home: Path | None,
+    storage_provider: ConversationStorageProvider,
     authority_scope: str,
     idempotency_key: str,
     plugin_source_roots: Iterable[Path],
@@ -80,12 +82,13 @@ def create_connection_from_local_http(
         "secret_refs": secret_refs_payload,
     }
     return _run_connection_command(
-        home=home,
+        storage_provider=storage_provider,
         authority_scope=authority_scope,
         idempotency_key=idempotency_key,
         command_name=CONNECTION_CREATE_COMMAND,
         payload=payload,
         operation=lambda: create_connection(
+            storage_provider=storage_provider,
             home=home,
             plugin_source_roots=plugin_source_roots,
             connection_type_id=connection_type_id,
@@ -102,6 +105,7 @@ def create_connection_from_local_http(
 def update_connection_from_local_http(
     *,
     home: Path | None,
+    storage_provider: ConversationStorageProvider,
     authority_scope: str,
     idempotency_key: str,
     plugin_source_roots: Iterable[Path],
@@ -121,12 +125,13 @@ def update_connection_from_local_http(
         "secret_refs": secret_refs_payload,
     }
     return _run_connection_command(
-        home=home,
+        storage_provider=storage_provider,
         authority_scope=authority_scope,
         idempotency_key=idempotency_key,
         command_name=CONNECTION_UPDATE_COMMAND,
         payload=payload,
         operation=lambda: update_connection(
+            storage_provider=storage_provider,
             home=home,
             plugin_source_roots=plugin_source_roots,
             connection_id=connection_id,
@@ -143,6 +148,7 @@ def update_connection_from_local_http(
 def disable_connection_from_local_http(
     *,
     home: Path | None,
+    storage_provider: ConversationStorageProvider,
     authority_scope: str,
     idempotency_key: str,
     connection_id: str,
@@ -151,12 +157,13 @@ def disable_connection_from_local_http(
 ) -> LocalHttpConnectionCommandResult:
     payload = {"connection_id": connection_id}
     return _run_connection_command(
-        home=home,
+        storage_provider=storage_provider,
         authority_scope=authority_scope,
         idempotency_key=idempotency_key,
         command_name=CONNECTION_DISABLE_COMMAND,
         payload=payload,
         operation=lambda: disable_connection(
+            storage_provider=storage_provider,
             home=home,
             connection_id=connection_id,
             command_origin=LOCAL_HTTP_COMMAND_ORIGIN,
@@ -169,6 +176,7 @@ def disable_connection_from_local_http(
 def delete_connection_from_local_http(
     *,
     home: Path | None,
+    storage_provider: ConversationStorageProvider,
     authority_scope: str,
     idempotency_key: str,
     connection_id: str,
@@ -178,12 +186,13 @@ def delete_connection_from_local_http(
 ) -> LocalHttpConnectionCommandResult:
     payload = {"connection_id": connection_id}
     return _run_connection_command(
-        home=home,
+        storage_provider=storage_provider,
         authority_scope=authority_scope,
         idempotency_key=idempotency_key,
         command_name=CONNECTION_DELETE_COMMAND,
         payload=payload,
         operation=lambda: delete_connection(
+            storage_provider=storage_provider,
             home=home,
             connection_id=connection_id,
             command_origin=LOCAL_HTTP_COMMAND_ORIGIN,
@@ -197,6 +206,7 @@ def delete_connection_from_local_http(
 def set_global_default_connection_from_local_http(
     *,
     home: Path | None,
+    storage_provider: ConversationStorageProvider,
     authority_scope: str,
     idempotency_key: str,
     connection_type_id: str,
@@ -209,12 +219,13 @@ def set_global_default_connection_from_local_http(
         "connection_id": connection_id,
     }
     return _run_connection_command(
-        home=home,
+        storage_provider=storage_provider,
         authority_scope=authority_scope,
         idempotency_key=idempotency_key,
         command_name=CONNECTION_DEFAULT_SET_COMMAND,
         payload=payload,
         operation=lambda: set_global_default_connection(
+            storage_provider=storage_provider,
             home=home,
             connection_type_id=connection_type_id,
             connection_id=connection_id,
@@ -249,7 +260,7 @@ def _secret_refs_payload(secret_refs: Mapping[str, str]) -> Mapping[str, str]:
 
 def _run_connection_command(
     *,
-    home: Path | None,
+    storage_provider: ConversationStorageProvider,
     authority_scope: str,
     idempotency_key: str,
     command_name: str,
@@ -261,7 +272,7 @@ def _run_connection_command(
     request_digest = setup_request_digest(scope=scope, payload=payload)
     now = clock()
     reservation = reserve_command_idempotency(
-        home=home,
+        storage_provider=storage_provider,
         scope=scope,
         idempotency_key=idempotency_key,
         request_digest=request_digest,
@@ -282,7 +293,7 @@ def _run_connection_command(
     except ConnectionCommandError as exc:
         with suppress(CommandIdempotencyCommandError):
             fail_command_idempotency(
-                home=home,
+                storage_provider=storage_provider,
                 expected_reservation=reservation.record,
                 scope=scope,
                 idempotency_key=idempotency_key,
@@ -297,7 +308,7 @@ def _run_connection_command(
         raise ConnectionCommandError(str(exc)) from None
 
     completed = complete_command_idempotency(
-        home=home,
+        storage_provider=storage_provider,
         expected_reservation=reservation.record,
         scope=scope,
         idempotency_key=idempotency_key,

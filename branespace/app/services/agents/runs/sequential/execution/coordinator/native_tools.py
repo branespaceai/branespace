@@ -27,9 +27,9 @@ from branespace.app.services.agents.runs.sequential.execution.lifecycle.lifecycl
 from branespace.app.services.agents.sessions.context.operation_workspace import (
     AgentSessionOperationWorkspace,
 )
-from branespace.data_layer.sqlite.substrate.events.store import SQLiteEventStore
-from branespace.data_layer.sqlite.substrate.relations.store import SQLiteRelationStore
-from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
+from branespace.kernel.ports.agents.conversation_storage import ConversationEventStore
+from branespace.kernel.ports.substrate.relations import RelationStore
+from branespace.kernel.ports.substrate.transactions import RollbackVerifyingTransactionManager
 from branespace.kernel.services.branes.service import BraneRegistryService
 
 from .preparation import (
@@ -48,9 +48,9 @@ def _compose_sequential_native_tool_callbacks(
     *,
     prepared: _SequentialPreparedExecution,
     metadata: Mapping[str, Any],
-    transactions: SQLiteUnitOfWork,
-    events: SQLiteEventStore,
-    relations: SQLiteRelationStore,
+    transactions: RollbackVerifyingTransactionManager,
+    events: ConversationEventStore,
+    relations: RelationStore,
     branes: BraneRegistryService,
     lifecycle: SequentialAgentMoveLifecycleOwner,
     output_workspace: AgentSessionOperationWorkspace | None,

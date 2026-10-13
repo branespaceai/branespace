@@ -7,23 +7,9 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-from branespace.app.runtime.plugins.sources import (
-    discover_activation_manifest_candidates,
-    discover_source_plugins,
-)
+from branespace.app.runtime.plugins.sources import discover_source_plugins
 from branespace.app.services.extensions.domain_records.catalog import ActivatedDomainRecordType
-from branespace.app.services.extensions.management.lifecycle.queries import (
-    activation_statuses_for_home,
-    lifecycle_records_for_home,
-)
-from branespace.app.services.extensions.management.settings import (
-    PluginSettingsInspectResult,
-    PluginSettingsSnapshotResult,
-    get_plugin_settings,
-)
-from branespace.app.services.extensions.management.settings.commands import (
-    resolve_activated_plugin_settings_schema,
-)
+from branespace.app.services.extensions.management.settings import PluginSettingsSnapshotResult
 from branespace.app.services.extensions.runtime.facets.model_embedding_artifact_facets import (
     ModelEmbeddingProviderRuntimeArtifactFacet,
 )
@@ -43,18 +29,12 @@ from branespace.app.services.models.embedding.bound_invocations import (
 from branespace.app.services.models.embedding.bound_types import _scope_from_binding
 from branespace.app.services.models.embedding.multimodal_binding import (
     MultimodalEmbeddingTargetBinding,
-    _resolve_compatible_projection_embedding_binding,
+)
+from branespace.app.services.relevance.persistence.authorization import (
+    create_query_authorization_ceremony,
 )
 from branespace.bootstrap.home.paths import resolve_home
-from branespace.data_layer.sqlite.database.manager import (
-    DatabaseSessionFactory,
-    SQLiteDatabaseSessionFactory,
-    database_path,
-)
-from branespace.data_layer.sqlite.extensions.domain_records.store import (
-    DomainRecordCorpusAdvanced,
-    SQLiteDomainRecordProjectionStore,
-)
+from branespace.kernel.domain.domain_records.projections import DomainRecordCorpusAdvanced
 from branespace.kernel.domain.extensions.plugin_settings import (
     PluginSettingsModelSelector,
     PluginSettingsSchemaArtifact,
@@ -79,7 +59,6 @@ from branespace.kernel.ports.relevance.relevance_projections import (
 from branespace.kernel.ports.substrate.secrets import SecretVault
 from branespace.kernel.services.extensions.plugins.activated_contracts import (
     ActivatedPluginManifest,
-    currently_activated_plugin_manifests,
 )
 from branespace.kernel.services.extensions.plugins.activation import manifest_contract_digest
 from branespace.kernel.services.extensions.plugins.source_catalog import SourcePluginRecord
@@ -109,18 +88,24 @@ from ..maintenance.runtime import (
     RelevanceHostProjectionMaintenanceRuntime,
     create_relevance_host_projection_maintenance_runtime,
 )
+from ..persistence.projections import RelevanceProjectionStorage
 from ..query.authorization import RelevanceAuthorizationCeremony
 from ..query.local_execution import (
     RelevanceHostLocalExecutionUnavailable,
 )
 from ..query.preparation import ProductionRelevanceQueryService
-from ..sources.canonical import canonical_source_changes, is_message_source
+from ..sources.canonical import is_message_source
 from ..sources.coordinates import RelevanceHostLocalSourceCoordinate
 from ..sources.routes import ActivatedRelevanceSource, SealedRelevanceRoute
 from .context import RelevanceQueryLocalExecutionBinding
 from .embedding_authority import require_embedding_grant
 from .embedding_plans import ProjectionEmbeddingPlanBindings
-from .projection_compatibility import compatible_promoted_selection, selection_reuses_record
+from .planner_facts import read_planner_configuration
+from .projection_compatibility import (
+    compatible_projection_binding,
+    compatible_promoted_selection,
+    selection_reuses_record,
+)
 from .query_binding import resolve_query_binding
 
 if TYPE_CHECKING:
@@ -207,7 +192,6 @@ class _ProductionRelevanceResolver:
         app_home: Path,
         plugin_source_roots: tuple[Path, ...],
         mounted_runtime: MountedPluginRuntime,
-        database_sessions: DatabaseSessionFactory,
         vault: SecretVault | None,
     ) -> None:
         self._app_home = resolve_home(app_home)
@@ -223,7 +207,7 @@ class _ProductionRelevanceResolver:
         ):
             raise ValueError("production relevance resolver is unavailable")
         self._mounted_runtime = mounted_runtime
-        self._database_sessions = database_sessions
+        self._storage = RelevanceProjectionStorage(self._app_home, mounted_runtime=mounted_runtime)
         self._vault = vault
         self._embedding_bindings = ProjectionEmbeddingPlanBindings()
 
@@ -389,10 +373,8 @@ class _ProductionRelevanceResolver:
         source_coordinate: RelevanceHostLocalSourceCoordinate,
     ) -> int:
         if is_message_source(source):
-            with self._database_sessions.readonly() as connection:
-                return canonical_source_changes(connection, source).count() * len(
-                    source.semantic_facets
-                )
+            with self._storage.open(readonly=True) as storage, storage.snapshot():
+                return storage.source.messages.count() * len(source.semantic_facets)
         if (
             type(source) is not ActivatedRelevanceSource
             or type(activated_records) is not tuple
@@ -416,13 +398,13 @@ class _ProductionRelevanceResolver:
             identity = (record.declaration.record_type_id, record.declaration_digest)
             multiplicities[identity] = multiplicities.get(identity, 0) + 1
         identities = tuple(sorted(multiplicities))
-        with self._database_sessions.readonly() as connection:
-            active_record_counts = SQLiteDomainRecordProjectionStore(
-                connection
-            ).count_active_records_for_declarations(
-                declaring_plugin_id=source.source_plugin_id,
-                declaration_identities=identities,
-                expected_corpus_revision=source_coordinate.corpus_revision,
+        with self._storage.open(readonly=True) as storage, storage.snapshot():
+            active_record_counts = (
+                storage.source.domain_records.count_active_records_for_declarations(
+                    declaring_plugin_id=source.source_plugin_id,
+                    declaration_identities=identities,
+                    expected_corpus_revision=source_coordinate.corpus_revision,
+                )
             )
         upper_bound = sum(
             count * multiplicities[identity]
@@ -476,11 +458,11 @@ class _ProductionRelevanceResolver:
             reuse_source_proof=reuse_source_proof,
         )
         require_embedding_grant(
-            app_home=self._app_home,
             binding_digest=selected.binding.digest,
             caller_plugin_id=facts.activated_provider.plugin_id,
             authority_scope=selected.authority_scope,
             compatible_promoted_generation=selected.compatible_promoted_generation,
+            storage=self._storage,
         )
         return selected
 
@@ -537,8 +519,8 @@ class _ProductionRelevanceResolver:
             activated_provider=facts.activated_provider,
         )
         if embedding_preplan.compatible_promoted_generation is not None:
-            binding = _resolve_compatible_projection_embedding_binding(
-                home=self._app_home,
+            binding = compatible_projection_binding(
+                resolver=self,
                 runtime_snapshot=facts.runtime_snapshot,
                 resolution=resolution,
                 expected_vector_space_digest=(
@@ -555,11 +537,11 @@ class _ProductionRelevanceResolver:
         ):
             raise ValueError
         require_embedding_grant(
-            app_home=self._app_home,
             binding_digest=binding.digest,
             caller_plugin_id=facts.activated_provider.plugin_id,
             authority_scope=authority_scope,
             compatible_promoted_generation=embedding_preplan.compatible_promoted_generation,
+            storage=self._storage,
         )
         return _SelectedEmbedding(
             facts=facts,
@@ -647,30 +629,18 @@ class _ProductionRelevanceResolver:
             or runtime_snapshot is not self._mounted_runtime.loading_result
         ):
             raise ValueError
-        activated_provider = self._activated_provider(
-            sealed_route,
-            runtime_snapshot=runtime_snapshot,
+        activated_provider, artifact, snapshot = read_planner_configuration(
+            self, sealed_route, runtime_snapshot
         )
         planner = self._planner_facet(
             sealed_route,
             runtime_snapshot=runtime_snapshot,
         )
-        artifact = resolve_activated_plugin_settings_schema(
-            home=self._app_home,
-            plugin_source_roots=self._plugin_source_roots,
-            plugin_id=activated_provider.plugin_id,
-        )
-        inspection = get_plugin_settings(
-            home=self._app_home,
-            plugin_id=activated_provider.plugin_id,
-        )
         if (
             type(artifact) is not PluginSettingsSchemaArtifact
-            or type(inspection) is not PluginSettingsInspectResult
-            or type(inspection.snapshot) is not PluginSettingsSnapshotResult
+            or type(snapshot) is not PluginSettingsSnapshotResult
         ):
             raise ValueError
-        snapshot = inspection.snapshot
         if (
             artifact.plugin_id != activated_provider.plugin_id
             or artifact.plugin_version != activated_provider.version
@@ -703,44 +673,6 @@ class _ProductionRelevanceResolver:
             validated_settings=document.settings,
             eligible_targets=targets,
         )
-
-    def _activated_provider(
-        self,
-        sealed_route: SealedRelevanceRoute,
-        *,
-        runtime_snapshot: PluginRuntimeLoadingResult,
-    ) -> ActivatedPluginManifest:
-        discovery = discover_source_plugins(self._plugin_source_roots)
-        lifecycle_records, lifecycle_error = lifecycle_records_for_home(self._app_home)
-        activation_statuses, activation_error = activation_statuses_for_home(self._app_home)
-        if lifecycle_error is not None or activation_error is not None:
-            raise ValueError
-        provider = sealed_route.provider
-        matches = tuple(
-            activated
-            for activated in currently_activated_plugin_manifests(
-                lifecycle_records=lifecycle_records,
-                activation_candidates=discover_activation_manifest_candidates(discovery),
-                activation_statuses=activation_statuses,
-            )
-            if activated.plugin_id == provider.provider_plugin_id
-            and activated.version == provider.provider_plugin_version
-            and activated.manifest_digest == provider.provider_manifest_digest
-            and activated.runtime_artifact_revision == provider.provider_runtime_artifact_revision
-        )
-        if len(matches) != 1:
-            raise ValueError
-        activated = matches[0]
-        runtime_matches = tuple(
-            identity
-            for identity in runtime_snapshot.activated_manifest_digests
-            if identity.plugin_id == activated.plugin_id
-            and identity.manifest_digest == activated.manifest_digest
-            and identity.runtime_artifact_revision == activated.runtime_artifact_revision
-        )
-        if len(runtime_matches) != 1:
-            raise ValueError
-        return activated
 
     @staticmethod
     def _planner_facet(
@@ -891,19 +823,16 @@ def create_production_relevance_composition(
 
     home = resolve_home(app_home)
     roots = tuple(Path(root).expanduser().resolve() for root in plugin_source_roots)
-    database_sessions = SQLiteDatabaseSessionFactory(database_path(home))
     resolver = _ProductionRelevanceResolver(
         app_home=home,
         plugin_source_roots=roots,
         mounted_runtime=mounted_runtime,
-        database_sessions=database_sessions,
         vault=vault,
     )
     maintenance = create_relevance_host_projection_maintenance_runtime(
         app_home=home,
         plugin_source_roots=roots,
         mounted_runtime=mounted_runtime,
-        database_sessions=database_sessions,
         resolve_embedding_preplan=resolver.resolve_embedding_preplan,
         complete_provider_plan=resolver.complete_provider_plan,
         vault=vault,
@@ -915,24 +844,17 @@ def create_production_relevance_composition(
         app_home=home,
         plugin_source_roots=roots,
         mounted_runtime=mounted_runtime,
-        database_sessions=database_sessions,
         resolve_host_local_execution_binding=resolver.resolve_query_binding,
         host_local_maintenance_pending=maintenance.incremental_maintenance_pending,
         vault=vault,
     )
-    ceremony = RelevanceAuthorizationCeremony(
-        app_home=home,
-        inspector=query_service,
-        database_sessions=database_sessions,
-    )
+    ceremony = create_query_authorization_ceremony(query_service)
     maintenance_authorization_ceremony = RelevanceMaintenanceAuthorizationCeremony(
         app_home=home,
-        database_sessions=database_sessions,
         planner=RelevanceHostProjectionPlanner(
             app_home=home,
             plugin_source_roots=roots,
             mounted_runtime=mounted_runtime,
-            database_sessions=database_sessions,
             resolve_embedding_preplan=resolver.resolve_embedding_preplan,
             complete_provider_plan=resolver.complete_provider_plan,
         ),

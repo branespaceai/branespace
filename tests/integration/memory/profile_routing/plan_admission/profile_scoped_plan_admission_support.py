@@ -128,6 +128,7 @@ from tests.support.memory.profiles.profile_plan_admission import (
 )
 from tests.support.memory.providers import plugin as pin_fixtures
 from tests.support.plugins.lifecycle import install_enable_activate_plugin
+from tests.support.substrate.home import sqlite_storage_provider
 
 _GENERIC_SOURCE_HASHES = {
     "_admit_memory_recall_plan": (
@@ -496,6 +497,7 @@ def _empty_observe_callback_drift(
     if drift_kind == "settings":
         return _DriftControl(
             mutate=lambda: replace_plugin_settings(
+                storage_provider=sqlite_storage_provider(fixture.pin.app_home),
                 home=fixture.pin.app_home,
                 plugin_source_roots=(fixture.pin.source_root,),
                 plugin_id=pin_fixtures.MEMORY_PLUGIN_ID,

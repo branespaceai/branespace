@@ -3,7 +3,6 @@ from __future__ import annotations
 import pickle
 import unittest
 from hashlib import sha256
-from pathlib import Path
 from unittest.mock import Mock, patch
 
 from branespace.app.services.agents.runs.sequential.execution.coordinator.results import (
@@ -219,11 +218,10 @@ class SequentialExecutionCommandProjectionTests(unittest.TestCase):
         inspector = Mock()
         inspector.inspect.return_value = inspection
         with (
-            patch.object(subject, "SQLiteSequentialInspectionSnapshotReader"),
             patch.object(subject, "SequentialAgentRunInspector", return_value=inspector),
         ):
             evidence = subject._strictly_read_sequential_execution_evidence(
-                app_home=Path("/tmp/brane"),
+                inspection_reader=Mock(),
                 invocation_id=INVOCATION_ID,
                 memory_mode="disabled",
                 execution=execution,
@@ -240,11 +238,10 @@ class SequentialExecutionCommandProjectionTests(unittest.TestCase):
         inspector = Mock()
         inspector.inspect.return_value = inspection
         with (
-            patch.object(subject, "SQLiteSequentialInspectionSnapshotReader"),
             patch.object(subject, "SequentialAgentRunInspector", return_value=inspector),
         ):
             return subject.project_sequential_execution_start_result(
-                app_home=Path("/tmp/brane"),
+                inspection_reader=Mock(),
                 challenge_id=CHALLENGE_ID,
                 invocation_id=INVOCATION_ID,
                 memory_mode="disabled",

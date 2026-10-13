@@ -4,22 +4,6 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from branespace.data_layer.sqlite.database.manager import (
-    DatabaseSessionFactory,
-)
-from branespace.data_layer.sqlite.extensions.runtime.store import SQLiteRuntimeStore
-from branespace.data_layer.sqlite.governance.permissions.scoped_store import (
-    SQLiteScopedPermissionGrantStore,
-)
-from branespace.data_layer.sqlite.relevance.projections.store import (
-    SQLiteRelevanceHostProjectionCoordinationStore,
-)
-from branespace.data_layer.sqlite.substrate.events.store import SQLiteEventStore
-from branespace.data_layer.sqlite.transactions.admission import (
-    SQLiteWriteAdmissionBusy,
-    defer_unstarted_write,
-)
-from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
 from branespace.kernel.domain.extensions.runtime import JobState
 from branespace.kernel.domain.governance.scoped_permissions import (
     ScopedPermissionGrantStatus,
@@ -38,8 +22,9 @@ from branespace.kernel.domain.relevance.host_projection_maintenance_authority im
 from branespace.kernel.ports.relevance.relevance_projections import (
     RelevanceHostProjectionCoordinationRecord,
 )
-from branespace.kernel.services.extensions.runtime.service import RuntimeService
+from branespace.kernel.ports.substrate.transactions import TransactionAdmissionBusy
 
+from ..persistence.projections import RelevanceProjectionStorage
 from .authorization import (
     relevance_host_projection_maintenance_scope_from_record,
     require_relevance_host_projection_maintenance_grant_record,
@@ -70,7 +55,7 @@ def database_admission_wait(record):
 def execute_after_operation_admission(
     owner,
     *,
-    store,
+    storage,
     record,
     prepared,
     batch,
@@ -80,22 +65,23 @@ def execute_after_operation_admission(
 ):
     """Wait only on proven host admission contention, before provider dispatch."""
     try:
-        opened = store.begin_operation(
-            job_id=record.job_id,
-            authorization_digest=record.authorization_digest,
-            expected_acquisition_generation=record.acquisition_generation,
-            expected_checkpoint_revision=record.checkpoint.revision,
-            expected_target_revision=record.checkpoint.target_revision,
-            operation_id=owner._operation_id(),
-            operation_kind=operation_kind,
-            from_revision=from_revision,
-            through_revision=through_revision,
-            batch_digest=None if batch is None else batch.batch_digest,
-            now=owner._now(),
-        )
-    except SQLiteWriteAdmissionBusy:
+        with owner._write_projection(storage, prepared.maintenance_authority_scope) as store:
+            opened = store.begin_operation(
+                job_id=record.job_id,
+                authorization_digest=record.authorization_digest,
+                expected_acquisition_generation=record.acquisition_generation,
+                expected_checkpoint_revision=record.checkpoint.revision,
+                expected_target_revision=record.checkpoint.target_revision,
+                operation_id=owner._operation_id(),
+                operation_kind=operation_kind,
+                from_revision=from_revision,
+                through_revision=through_revision,
+                batch_digest=None if batch is None else batch.batch_digest,
+                now=owner._now(),
+            )
+    except TransactionAdmissionBusy:
         return database_admission_wait(record)
-    return owner._execute_operation(store=store, record=opened, prepared=prepared, batch=batch)
+    return owner._execute_operation(storage=storage, record=opened, prepared=prepared, batch=batch)
 
 
 class RelevanceHostProjectionJobCustody:
@@ -105,10 +91,17 @@ class RelevanceHostProjectionJobCustody:
         self,
         app_home: Path,
         *,
-        database_sessions: DatabaseSessionFactory,
+        storage_provider=None,
+        expected_history=None,
+        mounted_runtime=None,
     ) -> None:
         self._app_home = app_home
-        self._database_sessions = database_sessions
+        self._storage = RelevanceProjectionStorage(
+            app_home,
+            storage_provider=storage_provider,
+            expected_history=expected_history,
+            mounted_runtime=mounted_runtime,
+        )
 
     def create_job(
         self,
@@ -174,18 +167,9 @@ class RelevanceHostProjectionJobCustody:
                 route.source_coordinate.maintenance_authority_scope_digest
             ),
         )
-        with self._database_sessions.existing() as connection:
-            transactions = SQLiteUnitOfWork(connection)
-            runtime = RuntimeService(
-                runtime=SQLiteRuntimeStore(connection),
-                events=SQLiteEventStore(connection),
-                transactions=transactions,
-            )
-            store = SQLiteRelevanceHostProjectionCoordinationStore(
-                connection,
-                transactions=transactions,
-            )
-            with transactions.transaction() as scope:
+        with self._storage.open() as storage:
+            store = storage.projections
+            with storage.transaction() as scope:
                 if operator_requested:
                     previous = store.get_latest_for_source(
                         source_plugin_id=route.source.source_plugin_id,
@@ -212,7 +196,7 @@ class RelevanceHostProjectionJobCustody:
                     )
                 grant = route.maintenance_authority_scope.grant
                 grant_record = self._permission_record(
-                    connection,
+                    storage,
                     caller_plugin_id=grant.caller_plugin_id,
                     capability_name=grant.capability_name,
                     risk_class=grant.risk_class,
@@ -227,7 +211,7 @@ class RelevanceHostProjectionJobCustody:
                     record=grant_record,
                     authority_scope=route.maintenance_authority_scope,
                 )
-                job = runtime.create_job_in_current_transaction(
+                job = storage.jobs.create_job_in_current_transaction(
                     scope=scope,
                     job_type=RELEVANCE_HOST_PROJECTION_JOB_TYPE,
                     payload=metadata.payload,
@@ -249,13 +233,9 @@ class RelevanceHostProjectionJobCustody:
                 )
 
     def transition_job(self, job_id: str, state: JobState) -> None:
-        with self._database_sessions.existing() as connection:
-            transactions = SQLiteUnitOfWork(connection)
-            RuntimeService(
-                runtime=SQLiteRuntimeStore(connection),
-                events=SQLiteEventStore(connection),
-                transactions=transactions,
-            ).transition_job(
+        with self._storage.open() as storage, storage.transaction() as scope:
+            storage.jobs.transition_job_in_current_transaction(
+                scope=scope,
                 job_id=job_id,
                 state=state,
                 actor_id=RELEVANCE_HOST_PROJECTION_ACTOR_ID,
@@ -281,22 +261,9 @@ class RelevanceHostProjectionJobCustody:
             raise RelevanceHostProjectionMaintenanceUnavailable(
                 "relevance acquisition authority does not match its Job"
             )
-        with self._database_sessions.existing() as connection:
-            transactions = SQLiteUnitOfWork(connection)
-            runtime_store = SQLiteRuntimeStore(connection)
-            runtime = RuntimeService(
-                runtime=runtime_store,
-                events=SQLiteEventStore(connection),
-                transactions=transactions,
-            )
-            store = SQLiteRelevanceHostProjectionCoordinationStore(
-                connection,
-                transactions=transactions,
-            )
-            with (
-                defer_unstarted_write(connection),
-                transactions.transaction() as transaction_scope,
-            ):
+        with self._storage.open() as storage:
+            store = storage.projections
+            with storage.admission_transaction() as transaction_scope:
                 current = store.get(record.job_id)
                 if current != record:
                     raise RelevanceHostProjectionMaintenanceUnavailable(
@@ -305,7 +272,7 @@ class RelevanceHostProjectionJobCustody:
                 if authority_scope is not None:
                     grant = authority_scope.grant
                     grant_record = self._permission_record(
-                        connection,
+                        storage,
                         caller_plugin_id=grant.caller_plugin_id,
                         capability_name=grant.capability_name,
                         risk_class=grant.risk_class,
@@ -320,13 +287,13 @@ class RelevanceHostProjectionJobCustody:
                         record=grant_record,
                         authority_scope=authority_scope,
                     )
-                job = runtime_store.get_job(record.job_id)
+                job = storage.runtime.get_job(record.job_id)
                 if job is None:
                     raise RelevanceHostProjectionMaintenanceUnavailable(
                         "relevance projection Job disappeared"
                     )
                 if job.state is JobState.QUEUED:
-                    runtime.transition_job_in_current_transaction(
+                    storage.jobs.transition_job_in_current_transaction(
                         scope=transaction_scope,
                         job_id=record.job_id,
                         state=JobState.RUNNING,
@@ -360,26 +327,16 @@ class RelevanceHostProjectionJobCustody:
         grant = relevance_host_projection_maintenance_grant(
             authority_scope_digest=authority_scope_digest
         )
-        with self._database_sessions.existing() as connection:
-            transactions = SQLiteUnitOfWork(connection)
-            runtime_store = SQLiteRuntimeStore(connection)
-            runtime = RuntimeService(
-                runtime=runtime_store,
-                events=SQLiteEventStore(connection),
-                transactions=transactions,
-            )
-            store = SQLiteRelevanceHostProjectionCoordinationStore(
-                connection,
-                transactions=transactions,
-            )
-            with transactions.transaction() as transaction_scope:
+        with self._storage.open() as storage:
+            store = storage.projections
+            with storage.transaction() as transaction_scope:
                 current = store.get(record.job_id)
                 if current != record:
                     raise RelevanceHostProjectionMaintenanceUnavailable(
                         "relevance invalidation lost its exact coordination fence"
                     )
                 grant_record = self._permission_record(
-                    connection,
+                    storage,
                     caller_plugin_id=grant.caller_plugin_id,
                     capability_name=grant.capability_name,
                     risk_class=grant.risk_class,
@@ -406,22 +363,22 @@ class RelevanceHostProjectionJobCustody:
                     expected_target_revision=current.checkpoint.target_revision,
                     now=now,
                 )
-                job = runtime_store.get_job(record.job_id)
+                job = storage.runtime.get_job(record.job_id)
                 if job is None:
                     raise RelevanceHostProjectionMaintenanceUnavailable(
                         "relevance projection Job disappeared"
                     )
                 if job.state is JobState.QUEUED:
-                    runtime.transition_job_in_current_transaction(
+                    storage.jobs.transition_job_in_current_transaction(
                         scope=transaction_scope,
                         job_id=record.job_id,
                         state=JobState.RUNNING,
                         actor_id=RELEVANCE_HOST_PROJECTION_ACTOR_ID,
                     )
-                    job = runtime_store.get_job(record.job_id)
+                    job = storage.runtime.get_job(record.job_id)
                     assert job is not None
                 if job.state is JobState.RUNNING:
-                    runtime.transition_job_in_current_transaction(
+                    storage.jobs.transition_job_in_current_transaction(
                         scope=transaction_scope,
                         job_id=record.job_id,
                         state=JobState.FAILED,
@@ -434,9 +391,9 @@ class RelevanceHostProjectionJobCustody:
                 return invalidated
 
     @staticmethod
-    def _permission_record(connection, **identity):
+    def _permission_record(storage, **identity):
         try:
-            return SQLiteScopedPermissionGrantStore(connection).get(**identity)
+            return storage.permission_record(**identity)
         except Exception as exc:
             raise RelevanceHostProjectionPermissionUnavailable(
                 "relevance maintenance permission registry is unavailable"
@@ -445,15 +402,8 @@ class RelevanceHostProjectionJobCustody:
     def terminalize_job(self, job_id: str, state: JobState) -> None:
         if state not in {JobState.COMPLETED, JobState.FAILED}:
             raise ValueError("relevance terminal Job state is invalid")
-        with self._database_sessions.existing() as connection:
-            transactions = SQLiteUnitOfWork(connection)
-            runtime_store = SQLiteRuntimeStore(connection)
-            runtime = RuntimeService(
-                runtime=runtime_store,
-                events=SQLiteEventStore(connection),
-                transactions=transactions,
-            )
-            job = runtime_store.get_job(job_id)
+        with self._storage.open() as storage, storage.transaction() as scope:
+            job = storage.runtime.get_job(job_id)
             if job is None:
                 raise RelevanceHostProjectionMaintenanceUnavailable(
                     "relevance projection Job disappeared"
@@ -461,7 +411,8 @@ class RelevanceHostProjectionJobCustody:
             if job.state is state:
                 return
             if job.state is JobState.QUEUED:
-                job = runtime.transition_job(
+                job = storage.jobs.transition_job_in_current_transaction(
+                    scope=scope,
                     job_id=job_id,
                     state=JobState.RUNNING,
                     actor_id=RELEVANCE_HOST_PROJECTION_ACTOR_ID,
@@ -470,7 +421,8 @@ class RelevanceHostProjectionJobCustody:
                 raise RelevanceHostProjectionMaintenanceUnavailable(
                     "relevance projection Job is already terminal"
                 )
-            runtime.transition_job(
+            storage.jobs.transition_job_in_current_transaction(
+                scope=scope,
                 job_id=job_id,
                 state=state,
                 actor_id=RELEVANCE_HOST_PROJECTION_ACTOR_ID,

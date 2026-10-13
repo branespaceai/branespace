@@ -1,10 +1,10 @@
 """Compose the trusted local facade for Agent model-round policy."""
 
+from branespace.app.runtime.storage.selection import select_core_storage
 from branespace.app.services.governance.agent_run_policy import (
     AgentRunPolicyConflict,
     AgentRunPolicyOutcomeUnknown,
     AgentRunPolicyRejected,
-    AgentRunPolicyUnavailable,
     inspect_agent_run_policy,
     replace_agent_run_policy,
 )
@@ -18,8 +18,9 @@ from branespace.surfaces.http.features.governance.agent_run_policy.contracts imp
 
 
 class AppAgentRunPolicyEndpoint:
-    def __init__(self, *, app_home):
+    def __init__(self, *, app_home, storage_provider=None):
         self._home = app_home
+        self._storage_provider = storage_provider
 
     def inspect(self):
         return self._call(inspect_agent_run_policy)
@@ -35,14 +36,18 @@ class AppAgentRunPolicyEndpoint:
 
     def _call(self, operation, *, mutation=False, **arguments):
         try:
-            result = operation(home=self._home, **arguments)
+            if self._storage_provider is None:
+                self._storage_provider = select_core_storage(self._home).conversation_storage()
+            result = operation(
+                home=self._home, storage_provider=self._storage_provider, **arguments
+            )
         except AgentRunPolicyConflict:
             raise AgentRunPolicyEndpointConflict from None
         except AgentRunPolicyRejected:
             raise AgentRunPolicyEndpointRejected from None
         except AgentRunPolicyOutcomeUnknown:
             raise AgentRunPolicyEndpointOutcomeUnknown from None
-        except AgentRunPolicyUnavailable:
+        except Exception:
             raise AgentRunPolicyEndpointUnavailable from None
         try:
             return AgentRunPolicyProjection(result.revision, result.policy.value())

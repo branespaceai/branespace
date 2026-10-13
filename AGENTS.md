@@ -105,8 +105,11 @@ plugins/               # repo-local plugin source catalog; not a Python package
 shell/                 # human-facing shell source; not durable truth
 ```
 
-- SQL, SQLite imports, migrations, and database routines live only under
-  `branespace/data_layer`.
+- Bundled SQL, driver imports, migrations, and database routines live under
+  `branespace/data_layer`. Under ADR-175, an explicitly admitted startup storage
+  provider may own those routines inside its own implementation package. This
+  exception does not permit ordinary feature plugins to mutate Core tables or
+  move database code into kernel, bootstrap, application services or surfaces.
 - `kernel` must not import `branespace.app`, `branespace.bootstrap`,
   `branespace.surfaces`, or `branespace.data_layer`.
 - `data_layer` must not import `branespace.app` or `branespace.bootstrap`.
@@ -115,6 +118,10 @@ shell/                 # human-facing shell source; not durable truth
   only to start a blank local node before plugins are available.
 - Provider-specific storage, model, channel, device, robotics, cloud, or
   external-service integrations are plugins, not bootstrap adapters.
+- Startup storage providers use ADR-175's independent infrastructure admission;
+  database-backed feature activation cannot authorize the adapter needed to open
+  that database. SQLite remains bundled/default. Failed selection or unavailable
+  remote storage never silently falls back to a new SQLite home.
 - `surfaces` contains inbound protocol and UI boundaries. `surfaces/http` may
   import transport-neutral kernel domain objects, ports, service protocols, and
   DTO/schema adapters, but not `branespace.app`, `branespace.bootstrap`,

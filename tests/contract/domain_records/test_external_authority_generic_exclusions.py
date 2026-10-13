@@ -42,6 +42,7 @@ from branespace.kernel.domain.governance.commands import (
     LOCAL_CLI_COMMAND_ORIGIN,
     LOCAL_HTTP_COMMAND_ORIGIN,
 )
+from tests.support.substrate.home import sqlite_storage_provider
 
 _CALLER_PLUGIN_ID = "ai.example.domain_records"
 _PROVIDER_ID = "ai.example.domain_records.external"
@@ -172,6 +173,7 @@ class ExternalDomainRecordAuthorityGenericExclusionTests(unittest.TestCase):
             "prepare_capability_provider_invocation",
         ) as prepare:
             result = invoke_capability_provider(
+                storage_provider=object(),
                 home=Path("/must/not/be-resolved"),
                 caller_plugin_id=_CALLER_PLUGIN_ID,
                 capability_name=DOMAIN_RECORD_EXTERNAL_AUTHORITY_CAPABILITY_NAME,
@@ -279,6 +281,7 @@ class ExternalDomainRecordAuthorityGenericExclusionTests(unittest.TestCase):
             ) as trace,
         ):
             result = invoke_capability_provider_with_trace(
+                storage_provider=sqlite_storage_provider(Path("/must/not/be-resolved")),
                 home=Path("/must/not/be-resolved"),
                 caller_plugin_id=_CALLER_PLUGIN_ID,
                 capability_name=DOMAIN_RECORD_EXTERNAL_AUTHORITY_CAPABILITY_NAME,
@@ -334,7 +337,7 @@ class ExternalDomainRecordAuthorityGenericExclusionTests(unittest.TestCase):
                     request_name=request_name,
                     selected_name=selected_name,
                 ),
-                patch.object(trace_commands, "inspect_database") as inspect_database,
+                patch.object(trace_commands, "connection_storage") as connection_storage,
                 patch.object(trace_commands, "record_trace_event") as record_trace,
             ):
                 traced = trace_capability_provider_invocation_result(forged)
@@ -342,7 +345,7 @@ class ExternalDomainRecordAuthorityGenericExclusionTests(unittest.TestCase):
             self.assertEqual(traced.invocation_result.invocation_state, "command_denied")
             self.assertEqual(traced.invocation_result.invocation_reason, _UNSUPPORTED_REASON)
             self.assertEqual(traced.trace_state, "skipped")
-            inspect_database.assert_not_called()
+            connection_storage.assert_not_called()
             record_trace.assert_not_called()
 
         forged = _forged_result(
@@ -398,6 +401,7 @@ class PluginLocalDomainRecordAuthorityGenericExclusionTests(unittest.TestCase):
             "prepare_capability_provider_invocation",
         ) as prepare:
             invocation = invoke_capability_provider(
+                storage_provider=object(),
                 home=Path("/must/not-be-resolved"),
                 caller_plugin_id=_CALLER_PLUGIN_ID,
                 capability_name=DOMAIN_RECORD_PLUGIN_LOCAL_AUTHORITY_CAPABILITY_NAME,
@@ -419,6 +423,7 @@ class PluginLocalDomainRecordAuthorityGenericExclusionTests(unittest.TestCase):
             ) as trace,
         ):
             traced = invoke_capability_provider_with_trace(
+                storage_provider=sqlite_storage_provider(Path("/must/not-be-resolved")),
                 home=Path("/must/not-be-resolved"),
                 caller_plugin_id=_CALLER_PLUGIN_ID,
                 capability_name=DOMAIN_RECORD_PLUGIN_LOCAL_AUTHORITY_CAPABILITY_NAME,
@@ -448,6 +453,7 @@ class PluginLocalDomainRecordAuthorityGenericExclusionTests(unittest.TestCase):
                 capability_name=DOMAIN_RECORD_PLUGIN_LOCAL_AUTHORITY_CAPABILITY_NAME,
                 payload=object(),
                 provider_id=_PROVIDER_ID,
+                storage_provider=None,
             )
 
         self.assertEqual(local_http.result_state, "command_denied")
@@ -574,7 +580,7 @@ class PluginLocalDomainRecordAuthorityGenericExclusionTests(unittest.TestCase):
                     request_name=request_name,
                     selected_name=selected_name,
                 ),
-                patch.object(trace_commands, "inspect_database") as inspect_database,
+                patch.object(trace_commands, "connection_storage") as connection_storage,
                 patch.object(trace_commands, "record_trace_event") as record_trace,
             ):
                 traced = trace_capability_provider_invocation_result(forged)
@@ -585,7 +591,7 @@ class PluginLocalDomainRecordAuthorityGenericExclusionTests(unittest.TestCase):
                 _PLUGIN_LOCAL_UNSUPPORTED_REASON,
             )
             self.assertEqual(traced.trace_state, "skipped")
-            inspect_database.assert_not_called()
+            connection_storage.assert_not_called()
             record_trace.assert_not_called()
 
 

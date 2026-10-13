@@ -29,6 +29,7 @@ from branespace.kernel.domain.agents.sequential.contracts.sequential_session_met
     SequentialAgentRunBinding,
 )
 from branespace.kernel.domain.extensions.runtime import Job, Run
+from branespace.kernel.domain.substrate.storage import CoreHistoryAdmission
 
 from .terminal_projection import (
     _SequentialResponseConstructionSessionTerminalProjectionCustody,
@@ -40,7 +41,7 @@ _RECOVERY_UNAVAILABLE = "selected v2 session recovery aggregate is unavailable."
 def _valid_commit_proof(proof: object) -> bool:
     return (
         type(proof) is tuple
-        and len(proof) == 9
+        and len(proof) == 11
         and isinstance(proof[0], Path)
         and type(proof[1]) is SequentialRunResponseConstructionSupervisedChallenge
         and type(proof[2]) is SequentialRunResponseConstructionChallengeConsumptionReceipt
@@ -50,6 +51,8 @@ def _valid_commit_proof(proof: object) -> bool:
         and type(proof[6]) is AgentRunInitiator
         and type(proof[7]) is SequentialAgentRunBinding
         and type(proof[8]) is SequentialAgentRunAuthorityScope
+        and callable(getattr(proof[9], "session", None))
+        and (proof[10] is None or type(proof[10]) is CoreHistoryAdmission)
     )
 
 
@@ -240,6 +243,8 @@ def _deposit_pre_live_session_recovery_record(
     initiator: object,
     binding: object,
     authority_scope: object,
+    storage_provider: object,
+    expected_history: object,
 ) -> None:
     handoff._require_thread()  # type: ignore[attr-defined]
     proof = (
@@ -252,6 +257,8 @@ def _deposit_pre_live_session_recovery_record(
         initiator,
         binding,
         authority_scope,
+        storage_provider,
+        expected_history,
     )
     with handoff._lock:  # type: ignore[attr-defined]
         handoff._require_thread()  # type: ignore[attr-defined]

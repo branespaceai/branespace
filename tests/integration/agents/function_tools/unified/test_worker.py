@@ -23,6 +23,7 @@ from tests.integration.agents.function_tool_preparation.coordinators import (
     test_native as native,
 )
 from tests.integration.agents.function_tool_preparation.profiles import test_preparation as profile
+from tests.support.substrate.home import sqlite_storage_provider
 
 WORKER = """
 from branespace.plugin_api.contracts.model_infer_tools_v1 import ModelAssistantOutput
@@ -134,6 +135,7 @@ class UnifiedWorkerTests(unittest.TestCase):
         # after custody closes, even though there is no saved-tool receipt.
         for after_sequence in (0, 999999):
             page = read_function_tool_turn_receipts(
+                storage_provider=sqlite_storage_provider(fixture.f.owner.harness.home),
                 home=fixture.f.owner.harness.home,
                 session_id=fixture.f.turn.conversation_id,
                 turn_id=fixture.f.turn.turn_id,
@@ -160,7 +162,9 @@ class UnifiedWorkerTests(unittest.TestCase):
             self.assertEqual(remote_calls, [])
             self.assertEqual(staged_prefixes, [])
             inspected = inspect_function_tool_run(
-                home=fixture.f.owner.harness.home, job_id=result.job_id
+                storage_provider=sqlite_storage_provider(fixture.f.owner.harness.home),
+                home=fixture.f.owner.harness.home,
+                job_id=result.job_id,
             )
             self.assertEqual(inspected["record"]["run_state"], "running")
             return
@@ -183,7 +187,9 @@ class UnifiedWorkerTests(unittest.TestCase):
         self.assertIn("Synthetic native answer", exchange[1]["canonical_json_content"])
         self.assertNotIn("Synthetic native answer", requests[1]["instructions"])
         self.assertFalse(h.computer_calls.exists())
-        observed = inspect_function_tool_run(home=h.home, job_id=result.job_id)
+        observed = inspect_function_tool_run(
+            storage_provider=sqlite_storage_provider(h.home), home=h.home, job_id=result.job_id
+        )
         self.assertEqual(observed["record"]["move_count"], 3)
         self.assertEqual(observed["record"]["run_state"], "completed")
         moves = h.store.list_moves_for_run(observed["record"]["run_id"])

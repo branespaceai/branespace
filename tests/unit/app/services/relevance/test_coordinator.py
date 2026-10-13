@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import tempfile
 import time
 import unittest
 import uuid
@@ -8,8 +9,9 @@ from dataclasses import replace
 from pathlib import Path
 from threading import Barrier, Lock
 from types import SimpleNamespace
-from unittest.mock import MagicMock, patch
+from unittest.mock import patch
 
+from branespace.app.runtime.storage.selection import initialize_selected_core
 from branespace.app.services.relevance.query.coordinator import (
     PreparedRelevanceLaneFacts,
     RelevanceCoordinationContext,
@@ -48,6 +50,7 @@ from branespace.kernel.domain.relevance.query_v1 import (
     validate_relevance_query_request_for_grant,
     validate_relevance_query_response_for_request,
 )
+from tests.support.substrate.home import sqlite_storage_provider
 from tests.unit.app.services.relevance._route_fixtures import (
     SOURCE_MANIFEST_DIGEST,
 )
@@ -364,11 +367,16 @@ class RelevanceCoordinatorTests(unittest.TestCase):
             focus_session_id=_id(1),
             focus_turn_id=None,
         )
+        home = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        initialize_selected_core(home)
         service = ProductionRelevanceQueryService(
-            app_home=Path("/tmp/branespace-relevance-route-tests"),
+            app_home=home,
             plugin_source_roots=(),
-            mounted_runtime=_mounted_runtime(provider_manifest_digest=SOURCE_MANIFEST_DIGEST),
-            database_sessions=MagicMock(),
+            mounted_runtime=_mounted_runtime(
+                provider_manifest_digest=SOURCE_MANIFEST_DIGEST,
+                app_home=home,
+                storage_provider=sqlite_storage_provider(home),
+            ),
             now_unix_ms=lambda: clock[0],
         )
         operation = SimpleNamespace(operation_id=_id(101))

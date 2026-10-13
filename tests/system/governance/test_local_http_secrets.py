@@ -39,7 +39,10 @@ from branespace.kernel.domain.substrate.secrets import (
     SecretRef,
     SecretValue,
 )
-from branespace.kernel.ports.substrate.secrets import SecretVaultError
+from branespace.kernel.ports.substrate.secrets import (
+    SecretBackendPreconditionUnavailable,
+    SecretVaultError,
+)
 from tests.support.connections.fixtures import (
     LOCAL_HTTP_EVENT_ORIGIN,
     OPENAI_CONNECTION_TYPE_ID,
@@ -50,6 +53,7 @@ from tests.support.connections.fixtures import (
     read_events,
 )
 from tests.support.secrets.local_http import RecordingSecretVault
+from tests.support.substrate.home import sqlite_storage_provider
 
 
 class LocalHttpSecretCommandTests(unittest.TestCase):
@@ -69,6 +73,7 @@ class LocalHttpSecretCommandTests(unittest.TestCase):
             vault = RecordingSecretVault()
 
             result = store_secret_from_local_http(
+                storage_provider=sqlite_storage_provider(app_home),
                 home=app_home,
                 authority_scope=f"app_home:{app_home}",
                 idempotency_key="store-1",
@@ -163,6 +168,7 @@ class LocalHttpSecretCommandTests(unittest.TestCase):
             vault = RecordingSecretVault()
 
             stored = store_secret_from_local_http(
+                storage_provider=sqlite_storage_provider(app_home),
                 home=app_home,
                 authority_scope=f"app_home:{app_home}",
                 idempotency_key="store-1",
@@ -171,6 +177,7 @@ class LocalHttpSecretCommandTests(unittest.TestCase):
                 vault=vault,
             )
             updated = update_secret_from_local_http(
+                storage_provider=sqlite_storage_provider(app_home),
                 home=app_home,
                 authority_scope=f"app_home:{app_home}",
                 idempotency_key="update-1",
@@ -179,6 +186,7 @@ class LocalHttpSecretCommandTests(unittest.TestCase):
                 vault=vault,
             )
             deleted = delete_secret_from_local_http(
+                storage_provider=sqlite_storage_provider(app_home),
                 home=app_home,
                 authority_scope=f"app_home:{app_home}",
                 idempotency_key="delete-1",
@@ -217,75 +225,65 @@ class LocalHttpSecretCommandTests(unittest.TestCase):
         )
         self.assertEqual([row["command_origin"] for row in rows], ["local.http"] * 3)
 
-    def test_secret_failure_marks_idempotency_failed_with_sanitized_error(self) -> None:
+    def test_uncertain_vault_failure_keeps_receipt_pending_without_retry(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             app_home = initialized_home(tmpdir)
             vault = FailingSecretVault()
-
-            with self.assertRaises(SecretCommandError) as context:
-                store_secret_from_local_http(
-                    home=app_home,
-                    authority_scope=f"app_home:{app_home}",
-                    idempotency_key="store-invalid",
-                    secret_ref="os:openai.personal",
-                    secret_value="raw-invalid-secret",
-                    vault=vault,
-                )
+            kwargs = store_kwargs(app_home, vault=vault)
+            result = store_secret_from_local_http(**kwargs, secret_value="raw-invalid-secret")
+            duplicate = store_secret_from_local_http(**kwargs, secret_value="raw-invalid-secret")
             rows = command_idempotency_rows(app_home)
 
-        self.assertIsNone(context.exception.__cause__)
-        self.assertNotIn("raw-invalid-secret", str(context.exception))
+        self.assertEqual(result.result_state, "outcome_unknown")
+        self.assertIsNone(result.secret)
+        self.assertEqual(duplicate.result_state, "duplicate_in_progress")
+        self.assertNotIn("raw-invalid-secret", repr((result, rows)))
+        self.assertNotIn("raw vault failure details", repr((result, rows)))
         self.assertEqual(vault.calls, [("store", "os:openai.personal")])
         self.assertEqual(len(rows), 1)
-        self.assertEqual(rows[0]["state"], "failed")
-        self.assertEqual(rows[0]["failure_category"], "secret_command")
-        self.assertEqual(rows[0]["failure_reason"], "command_failed")
+        self.assertEqual(rows[0]["state"], "in_progress")
+        self.assertEqual(rows[0]["failure_category"], "")
+        self.assertEqual(rows[0]["failure_reason"], "")
 
     def test_stale_failure_finalization_does_not_mask_the_secret_error(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             app_home = initialized_home(tmpdir)
-            vault = FailingSecretVault()
-
+            vault = RecordingSecretVault()
             with (
+                patch.object(
+                    vault,
+                    "store_secret",
+                    side_effect=SecretBackendPreconditionUnavailable("private backend detail"),
+                ),
                 patch(
                     "branespace.app.services.governance.local_access.http_secrets.commands.fail_command_idempotency",
                     side_effect=CommandIdempotencyCommandError("stale reservation"),
-                ),
-                self.assertRaises(SecretCommandError),
+                ) as fail,
+                self.assertRaises(SecretCommandError) as error,
             ):
                 store_secret_from_local_http(
-                    home=app_home,
-                    authority_scope=f"app_home:{app_home}",
-                    idempotency_key="store-invalid",
-                    secret_ref="os:openai.personal",
-                    secret_value="raw-invalid-secret",
-                    vault=vault,
+                    **store_kwargs(app_home, vault=vault), secret_value="raw-invalid-secret"
                 )
-
+            fail.assert_called_once()
+            self.assertIn("OS credential storage is unavailable", str(error.exception))
+            self.assertNotIn("private backend detail", str(error.exception))
+            self.assertEqual(vault.calls, [])
             self.assertEqual(command_idempotency_rows(app_home)[0]["state"], "in_progress")
 
-    def test_stale_completion_propagates_without_claiming_secret_success(self) -> None:
+    def test_stale_completion_withholds_success_and_does_not_repeat_secret_effect(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             app_home = initialized_home(tmpdir)
             vault = RecordingSecretVault()
-
-            with (
-                patch(
-                    "branespace.app.services.governance.local_access.http_secrets.commands."
-                    "complete_command_idempotency",
-                    side_effect=CommandIdempotencyCommandError("stale reservation"),
-                ),
-                self.assertRaisesRegex(CommandIdempotencyCommandError, "stale reservation"),
+            kwargs = store_kwargs(app_home, vault=vault)
+            with patch(
+                "branespace.app.services.governance.local_access.http_secrets.commands.complete_command_idempotency",
+                side_effect=CommandIdempotencyCommandError("stale reservation"),
             ):
-                store_secret_from_local_http(
-                    home=app_home,
-                    authority_scope=f"app_home:{app_home}",
-                    idempotency_key="store-uncertain",
-                    secret_ref="os:openai.personal",
-                    secret_value="raw-secret",
-                    vault=vault,
-                )
-
+                result = store_secret_from_local_http(**kwargs, secret_value="raw-secret")
+            duplicate = store_secret_from_local_http(**kwargs, secret_value="raw-secret")
+            self.assertEqual(result.result_state, "outcome_unknown")
+            self.assertIsNone(result.secret)
+            self.assertEqual(duplicate.result_state, "duplicate_in_progress")
             self.assertEqual(vault.calls, [("store", "os:openai.personal")])
             self.assertEqual(command_idempotency_rows(app_home)[0]["state"], "in_progress")
 
@@ -296,6 +294,7 @@ class LocalHttpSecretCommandTests(unittest.TestCase):
 
             with self.assertRaisesRegex(SecretCommandError, "secret ref must use"):
                 store_secret_from_local_http(
+                    storage_provider=sqlite_storage_provider(app_home),
                     home=app_home,
                     authority_scope=f"app_home:{app_home}",
                     idempotency_key="store-invalid",
@@ -427,6 +426,7 @@ class FailingSecretVault:
 def store_kwargs(app_home: Path, *, vault: RecordingSecretVault) -> dict[str, object]:
     return {
         "home": app_home,
+        "storage_provider": sqlite_storage_provider(app_home),
         "authority_scope": f"app_home:{app_home}",
         "idempotency_key": "store-1",
         "secret_ref": "os:openai.personal",
@@ -442,6 +442,7 @@ def onboard_kwargs(
 ) -> dict[str, object]:
     return {
         "home": app_home,
+        "storage_provider": sqlite_storage_provider(app_home),
         "authority_scope": f"app_home:{app_home}",
         "idempotency_key": "onboard-1",
         "plugin_source_roots": PLUGIN_SOURCE_ROOTS,

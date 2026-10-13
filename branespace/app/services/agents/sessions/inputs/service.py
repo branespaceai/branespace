@@ -1,25 +1,25 @@
 """Transport-neutral composition of durable operator intent and existing turn owners."""
 
 import hashlib
-import json
-from contextlib import closing, contextmanager
+from contextlib import contextmanager
 from uuid import UUID
 
+from branespace.app.services.agents.sessions.inputs.admission import (
+    read_command,
+    selected_text_command,
+)
+from branespace.app.services.agents.sessions.personal.storage import (
+    personal_turn_session,
+    select_personal_execution_storage,
+)
 from branespace.bootstrap.adapters.object_store.local.store import LocalObjectStore
-from branespace.data_layer.sqlite.agents.conversation_turns.store import SQLiteAgentSessionTurnStore
-from branespace.data_layer.sqlite.agents.pending_inputs.store import SQLitePendingInputStore
-from branespace.data_layer.sqlite.agents.routing.attempts import SQLiteRoutingAttemptStore
-from branespace.data_layer.sqlite.database.manager import connect_database, database_path
-from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
 from branespace.kernel.domain.agents.sessions.pending_inputs import (
-    INPUT_SOURCE,
     MAX_PENDING_INPUTS,
     MAX_STEERING_BYTES,
     PendingInput,
     PendingInputConflict,
 )
 from branespace.kernel.domain.capabilities.contract_encoding import canonical_json_bytes
-from branespace.kernel.domain.substrate.objects import ObjectId
 from branespace.kernel.domain.tools.agent.authority.scopes import (
     CONTEXTUAL_FUNCTION_TOOLS_PROFILE,
     FUNCTION_TOOLS_PROFILE,
@@ -41,23 +41,27 @@ TERMINAL = frozenset({"completed", "failed", "cancelled", "outcome_unknown"})
 
 
 class PendingInputs:
-    def __init__(self, home):
+    def __init__(self, home, *, execution=None):
         self.home = home
+        self.execution = select_personal_execution_storage(home) if execution is None else execution
         self.objects = LocalObjectStore(root=home / "objects")
 
     @contextmanager
-    def transaction(self):
-        with (
-            closing(connect_database(database_path(self.home))) as db,
-            SQLiteUnitOfWork(db).transaction(),
-        ):
-            yield SQLitePendingInputStore(db)
+    def transaction(self, *, readonly=False):
+        with personal_turn_session(self.execution, readonly=readonly) as context:
+            if readonly:
+                with context.session.personal_inputs.reader(context.principal_scope) as reader:
+                    yield reader
+            else:
+                yield context.session.personal_inputs.bound(context.principal_scope, context.scope)
 
-    def command(self, record):
-        raw = self.objects.get_bounded(ObjectId(record.command_object_id), max_bytes=2_000_000)
-        if raw is None:
-            raise PendingInputConflict("Pending input content is unavailable.")
-        return json.loads(raw)
+    def command(self, record, *, store=None):
+        if store is None:
+            with self.transaction(readonly=True) as current:
+                return self.command(record, store=current)
+        if store.get(record.input_id) != record:
+            raise PendingInputConflict("Pending input changed before content access.")
+        return read_command(self.objects, record)
 
     def _object(self, command):
         raw = canonical_json_bytes(command)
@@ -66,33 +70,49 @@ class PendingInputs:
         return self.objects.put(raw).object_id.value
 
     def snapshot(self, session_id):
+        with self.transaction(readonly=True) as store:
+            session = store.latest_turn(session_id)
+            records, changes, pause = self._reconciliation(store, session)
+            if not changes and pause is None:
+                return self._snapshot(store, session, records)
+        # The observed need to reconcile is not permission to apply stale facts.
+        # Reopen the writer and derive every transition from its current snapshot.
         with self.transaction() as store:
             session = store.latest_turn(session_id)
             records = self._reconcile(store, session)
-            active = (
-                None
-                if session.active_turn_id is None
-                else SQLiteAgentSessionTurnStore(store.db).get(session.active_turn_id)
-            )
-            return dict(
-                control=store.control(session_id),
-                steering_turn_id=(
-                    active.turn_id
-                    if active
-                    and active.state == "running"
-                    and active.execution_profile in STEER_PROFILES
-                    else None
-                ),
-                items=[
-                    dict(**record.payload(), command=self.command(record)["submission"])
-                    for record in records
-                ],
-            )
+            return self._snapshot(store, session, records)
+
+    def _snapshot(self, store, session, records):
+        active = None if session.active_turn_id is None else store.get_turn(session.active_turn_id)
+        return dict(
+            control=store.control(session.conversation_id),
+            steering_turn_id=(
+                active.turn_id
+                if active
+                and active.state == "running"
+                and active.execution_profile in STEER_PROFILES
+                else None
+            ),
+            items=[
+                dict(**record.payload(), command=self.command(record, store=store)["submission"])
+                for record in records
+            ],
+        )
 
     def enqueue(self, *, session_id, input_id, mode, command, target_turn_id=None):
         if str(UUID(input_id)) != input_id or mode not in {"queue", "steer"}:
             raise PendingInputConflict("Invalid pending input identity or mode.")
         submission = command["submission"]
+        selected_steering = (
+            mode == "steer"
+            and command.get("family") == "steer"
+            and isinstance(submission, dict)
+            and set(submission) == {"text"}
+        )
+        if not selected_text_command(command) and not selected_steering:
+            # Selected steering supplies text to an already admitted exact turn;
+            # it never extends the queue's supported execution families.
+            self.execution.require_legacy()
         text = (
             submission["text"]
             if mode == "steer"
@@ -143,11 +163,7 @@ class PendingInputs:
             )
 
     def _require_steering(self, store, session, target_turn_id, command):
-        turn = (
-            None
-            if target_turn_id is None
-            else SQLiteAgentSessionTurnStore(store.db).get(target_turn_id)
-        )
+        turn = None if target_turn_id is None else store.get_turn(target_turn_id)
         if (
             turn is None
             or turn.turn_id != session.active_turn_id
@@ -181,7 +197,7 @@ class PendingInputs:
                     raise PendingInputConflict(
                         "The edited prompt must be between 1 and 16,384 bytes."
                     )
-                command = self.command(item)
+                command = self.command(item, store=store)
                 if item.mode == "steer":
                     command["submission"]["text"] = text
                 else:
@@ -206,7 +222,7 @@ class PendingInputs:
                 for item in store.list(session_id):
                     if item.mode != "queue" or item.state != "pending":
                         continue
-                    command = self.command(item)
+                    command = self.command(item, store=store)
                     prior = command["surface"]
                     if any(
                         prior[key] != presenter_surface[key]
@@ -229,35 +245,45 @@ class PendingInputs:
                 ),
             )
 
-    def _reconcile(self, store, session):
+    def _reconciliation(self, store, session):
         records = store.list(session.conversation_id)
-        turns = SQLiteAgentSessionTurnStore(store.db)
+        changes = []
         for item in records:
             target = item.turn_id if item.mode == "queue" else item.target_turn_id
-            turn = None if target is None else turns.get(target)
+            turn = None if target is None else store.get_turn(target)
             if turn is not None and turn.state in TERMINAL:
                 if item.state in {"running", "applied"}:
-                    store.advance(
-                        item,
-                        state="completed" if turn.state == "completed" else "held",
-                        reason=None if turn.state == "completed" else "turn_" + turn.state,
+                    changes.append(
+                        (
+                            item,
+                            dict(
+                                state="completed" if turn.state == "completed" else "held",
+                                reason=None if turn.state == "completed" else "turn_" + turn.state,
+                            ),
+                        )
                     )
                 elif item.mode == "steer" and item.state == "pending":
-                    store.advance(item, state="held", reason="update_not_delivered")
+                    changes.append((item, dict(state="held", reason="update_not_delivered")))
         control = store.control(session.conversation_id)
         route = store.routing_since_control(session.conversation_id)
         if (
-            (
-                session.latest_turn_state in TERMINAL - {"completed"}
-                and control["reviewed_turn_id"] != session.latest_turn_id
-                or route is not None and route.state in {"failed", "cancelled", "outcome_unknown"}
-            )
-            and not control["paused"]
-        ):
+            session.latest_turn_state in TERMINAL - {"completed"}
+            and control["reviewed_turn_id"] != session.latest_turn_id
+            or route is not None
+            and route.state in {"failed", "cancelled", "outcome_unknown"}
+        ) and not control["paused"]:
+            return records, changes, control
+        return records, changes, None
+
+    def _reconcile(self, store, session):
+        records, changes, pause = self._reconciliation(store, session)
+        for item, change in changes:
+            store.advance(item, **change)
+        if pause is not None:
             store.set_control(
-                session.conversation_id, expected_revision=control["revision"], paused=True
+                session.conversation_id, expected_revision=pause["revision"], paused=True
             )
-        return store.list(session.conversation_id)
+        return store.list(session.conversation_id) if changes else records
 
     def claim(self, session_id):
         with self.transaction() as store:
@@ -266,7 +292,7 @@ class PendingInputs:
             if (
                 session.active_turn_id
                 or store.control(session_id)["paused"]
-                or SQLiteRoutingAttemptStore(store.db).active_for_conversation(session_id)
+                or store.active_route(session_id)
                 or any(r.state in {"dispatching", "running"} for r in items)
             ):
                 return None
@@ -316,7 +342,7 @@ class PendingInputs:
                                 canonical_json_bytes("pending-input-" + item.input_id)
                             ).hexdigest()
                         )
-                        route = SQLiteRoutingAttemptStore(store.db).by_request(digest)
+                        route = store.route_by_request(digest)
                     if route is not None and route.turn_id is not None:
                         self.acknowledge(item, route.turn_id)
                     else:
@@ -324,37 +350,35 @@ class PendingInputs:
 
     def model_updates(self, *, run_id, invocation_id):
         with self.transaction() as store:
-            turn = store.turn_for_run(run_id)
-            if (
-                turn is None
-                or turn.state != "running"
-                or turn.execution_profile not in STEER_PROFILES
-            ):
-                return ()
-            items = [
-                r
-                for r in store.list(turn.conversation_id)
-                if r.mode == "steer"
-                and r.target_turn_id == turn.turn_id
-                and r.state in {"pending", "applied"}
-            ]
-            texts = tuple(
-                "User update submitted during this job:\n" + self.command(r)["submission"]["text"]
-                for r in items
+            return self.model_updates_in_current_transaction(
+                store=store, run_id=run_id, invocation_id=invocation_id
             )
-            for item in items:
-                if item.state == "pending":
-                    store.advance(item, state="applied", turn_id=turn.turn_id)
-            if items:
-                store.events.append(
-                    event_type="kernel.conversation_inputs.model_context.selected",
-                    actor_id="local.node.operator",
-                    source=INPUT_SOURCE,
-                    payload=dict(
-                        turn_id=turn.turn_id,
-                        run_id=run_id,
-                        invocation_id=invocation_id,
-                        input_ids=[r.input_id for r in items],
-                    ),
-                )
-            return texts
+
+    def model_updates_in_current_transaction(self, *, store, run_id, invocation_id):
+        """Use the exact principal- and scope-bound pending-input participant."""
+        turn = store.turn_for_run(run_id)
+        if turn is None or turn.state != "running" or turn.execution_profile not in STEER_PROFILES:
+            return ()
+        items = [
+            r
+            for r in store.list(turn.conversation_id)
+            if r.mode == "steer"
+            and r.target_turn_id == turn.turn_id
+            and r.state in {"pending", "applied"}
+        ]
+        texts = tuple(
+            "User update submitted during this job:\n"
+            + self.command(r, store=store)["submission"]["text"]
+            for r in items
+        )
+        for item in items:
+            if item.state == "pending":
+                store.advance(item, state="applied", turn_id=turn.turn_id)
+        if items:
+            store.record_model_context(
+                turn_id=turn.turn_id,
+                run_id=run_id,
+                invocation_id=invocation_id,
+                input_ids=tuple(r.input_id for r in items),
+            )
+        return texts

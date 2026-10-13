@@ -66,6 +66,7 @@ from tests.support.memory.providers.active_generation import (
     _only_handler_call,
     _set_mode,
 )
+from tests.support.substrate.home import sqlite_storage_provider
 
 _COMPETING_GENERATION_PIN = "fixture-private-competing-generation-3e8c"
 
@@ -420,6 +421,7 @@ class MemoryActiveGenerationSemanticInvocationTests(unittest.TestCase):
         _grant_observe(self.fixture, materialized)
         _grant_embedding(self.fixture)
         replacement = replace_plugin_settings(
+            storage_provider=sqlite_storage_provider(self.fixture.app_home),
             home=self.fixture.app_home,
             plugin_source_roots=(self.fixture.source_root,),
             plugin_id=pin_fixtures.MEMORY_PLUGIN_ID,

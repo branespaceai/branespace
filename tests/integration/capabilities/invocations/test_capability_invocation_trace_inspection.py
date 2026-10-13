@@ -48,7 +48,7 @@ from tests.support.capabilities.invocation_traces import (
     PROVIDER_PLUGIN_ID,
 )
 from tests.support.plugins.lifecycle import install_enable_activate_plugin
-from tests.support.substrate.home import initialized_home
+from tests.support.substrate.home import initialized_home, sqlite_storage_provider
 
 
 class CapabilityInvocationTraceInspectionTests(unittest.TestCase):
@@ -56,7 +56,9 @@ class CapabilityInvocationTraceInspectionTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmpdir:
             app_home = (Path(tmpdir) / ".branespace").resolve()
 
-            result = list_capability_invocation_traces(home=app_home)
+            result = list_capability_invocation_traces(
+                storage_provider=sqlite_storage_provider(app_home), home=app_home
+            )
 
             self.assertEqual(result.app_home, app_home)
             self.assertIsNotNone(result.database_error)
@@ -74,7 +76,9 @@ class CapabilityInvocationTraceInspectionTests(unittest.TestCase):
             db_path.parent.mkdir(parents=True, exist_ok=True)
             db_path.write_text("not a sqlite database", encoding="utf-8")
 
-            result = list_capability_invocation_traces(home=app_home)
+            result = list_capability_invocation_traces(
+                storage_provider=sqlite_storage_provider(app_home), home=app_home
+            )
 
         self.assertEqual(result.app_home, app_home)
         self.assertIsNotNone(result.database_error)
@@ -85,11 +89,13 @@ class CapabilityInvocationTraceInspectionTests(unittest.TestCase):
 
     def test_invalid_pagination_arguments_raise_value_error(self) -> None:
         with self.assertRaisesRegex(ValueError, "after_sequence must be non-negative"):
-            list_capability_invocation_traces(home=None, after_sequence=-1)
+            list_capability_invocation_traces(
+                storage_provider=object(), home=None, after_sequence=-1
+            )
         with self.assertRaisesRegex(ValueError, "limit must be between 1 and 100"):
-            list_capability_invocation_traces(home=None, limit=0)
+            list_capability_invocation_traces(storage_provider=object(), home=None, limit=0)
         with self.assertRaisesRegex(ValueError, "limit must be between 1 and 100"):
-            list_capability_invocation_traces(home=None, limit=101)
+            list_capability_invocation_traces(storage_provider=object(), home=None, limit=101)
 
     def test_successful_invocation_trace_inspection_returns_typed_metadata_only_entry(
         self,
@@ -99,6 +105,7 @@ class CapabilityInvocationTraceInspectionTests(unittest.TestCase):
             install_enable_activate_plugin(app_home, PROVIDER_PLUGIN_ID)
             install_enable_activate_plugin(app_home, CALLER_PLUGIN_ID)
             invocation = invoke_capability_provider_with_trace(
+                storage_provider=sqlite_storage_provider(app_home),
                 home=app_home,
                 caller_plugin_id=CALLER_PLUGIN_ID,
                 capability_name=CAPABILITY_NAME,
@@ -107,7 +114,9 @@ class CapabilityInvocationTraceInspectionTests(unittest.TestCase):
                 plugin_source_roots=(PLUGIN_SOURCE_ROOT,),
             )
 
-            result = list_capability_invocation_traces(home=app_home)
+            result = list_capability_invocation_traces(
+                storage_provider=sqlite_storage_provider(app_home), home=app_home
+            )
 
         self.assertEqual(invocation.trace_state, TRACE_RECORDED_STATE)
         self.assertEqual(result.database_error, None)
@@ -151,6 +160,7 @@ class CapabilityInvocationTraceInspectionTests(unittest.TestCase):
                 plugin_source_root,
             )
             invoke_capability_provider_with_trace(
+                storage_provider=sqlite_storage_provider(app_home),
                 home=app_home,
                 caller_plugin_id=FAILING_CALLER_PLUGIN_ID,
                 capability_name=FAILING_CAPABILITY_NAME,
@@ -159,7 +169,9 @@ class CapabilityInvocationTraceInspectionTests(unittest.TestCase):
                 plugin_source_roots=(plugin_source_root,),
             )
 
-            result = list_capability_invocation_traces(home=app_home)
+            result = list_capability_invocation_traces(
+                storage_provider=sqlite_storage_provider(app_home), home=app_home
+            )
 
         self.assertEqual(result.traces[0].invocation_state, "provider_failed")
         self.assertEqual(result.traces[0].provider_error_type, "ProviderError")
@@ -184,6 +196,7 @@ class CapabilityInvocationTraceInspectionTests(unittest.TestCase):
                 plugin_source_root,
             )
             invoke_capability_provider_with_trace(
+                storage_provider=sqlite_storage_provider(app_home),
                 home=app_home,
                 caller_plugin_id=HOSTILE_RETURN_CALLER_PLUGIN_ID,
                 capability_name=HOSTILE_RETURN_CAPABILITY_NAME,
@@ -192,7 +205,9 @@ class CapabilityInvocationTraceInspectionTests(unittest.TestCase):
                 plugin_source_roots=(plugin_source_root,),
             )
 
-            result = list_capability_invocation_traces(home=app_home)
+            result = list_capability_invocation_traces(
+                storage_provider=sqlite_storage_provider(app_home), home=app_home
+            )
 
         self.assertEqual(result.traces[0].invocation_state, "response_invalid")
         self.assertNotIn("HOSTILE", repr(result))
@@ -204,6 +219,7 @@ class CapabilityInvocationTraceInspectionTests(unittest.TestCase):
             install_enable_activate_plugin(app_home, PROVIDER_PLUGIN_ID)
             install_enable_activate_plugin(app_home, CALLER_PLUGIN_ID)
             first = invoke_capability_provider_with_trace(
+                storage_provider=sqlite_storage_provider(app_home),
                 home=app_home,
                 caller_plugin_id=CALLER_PLUGIN_ID,
                 capability_name=CAPABILITY_NAME,
@@ -212,6 +228,7 @@ class CapabilityInvocationTraceInspectionTests(unittest.TestCase):
                 plugin_source_roots=(PLUGIN_SOURCE_ROOT,),
             )
             invoke_capability_provider_with_trace(
+                storage_provider=sqlite_storage_provider(app_home),
                 home=app_home,
                 caller_plugin_id=CALLER_PLUGIN_ID,
                 capability_name=CAPABILITY_NAME,
@@ -220,6 +237,7 @@ class CapabilityInvocationTraceInspectionTests(unittest.TestCase):
                 plugin_source_roots=(PLUGIN_SOURCE_ROOT,),
             )
             invoke_capability_provider_with_trace(
+                storage_provider=sqlite_storage_provider(app_home),
                 home=app_home,
                 caller_plugin_id=CALLER_PLUGIN_ID,
                 capability_name=CAPABILITY_NAME,
@@ -229,6 +247,7 @@ class CapabilityInvocationTraceInspectionTests(unittest.TestCase):
             )
 
             result = list_capability_invocation_traces(
+                storage_provider=sqlite_storage_provider(app_home),
                 home=app_home,
                 after_sequence=first.trace_event_sequence or 0,
                 limit=1,
@@ -254,7 +273,9 @@ class CapabilityInvocationTraceInspectionTests(unittest.TestCase):
                     },
                 )
 
-            result = list_capability_invocation_traces(home=app_home)
+            result = list_capability_invocation_traces(
+                storage_provider=sqlite_storage_provider(app_home), home=app_home
+            )
 
         self.assertEqual(result.returned_count, 1)
         self.assertEqual(result.invalid_trace_count, 1)
@@ -296,7 +317,9 @@ class CapabilityInvocationTraceInspectionTests(unittest.TestCase):
                     payload=payload,
                 )
 
-            result = list_capability_invocation_traces(home=app_home)
+            result = list_capability_invocation_traces(
+                storage_provider=sqlite_storage_provider(app_home), home=app_home
+            )
 
         self.assertEqual(result.traces, ())
         self.assertEqual(result.invalid_trace_count, 1)
@@ -337,7 +360,9 @@ class CapabilityInvocationTraceInspectionTests(unittest.TestCase):
                     (event_id,),
                 ).fetchone()
 
-            result = list_capability_invocation_traces(home=app_home)
+            result = list_capability_invocation_traces(
+                storage_provider=sqlite_storage_provider(app_home), home=app_home
+            )
 
         self.assertEqual(result.returned_count, 1)
         self.assertEqual(result.invalid_trace_count, 1)
@@ -381,7 +406,9 @@ class CapabilityInvocationTraceInspectionTests(unittest.TestCase):
                     ),
                 )
 
-            result = list_capability_invocation_traces(home=app_home)
+            result = list_capability_invocation_traces(
+                storage_provider=sqlite_storage_provider(app_home), home=app_home
+            )
 
         self.assertEqual(result.returned_count, 1)
         self.assertEqual(result.invalid_trace_count, 1)
@@ -420,8 +447,8 @@ class CapabilityInvocationTraceInspectionTests(unittest.TestCase):
             )
 
             with patch(
-                "branespace.app.services.governance.capabilities.invocation_traces.queries."
-                "read_event_results_by_type_after",
+                "branespace.data_layer.sqlite.substrate.events.store."
+                "SQLiteEventStore.read_results_after",
                 return_value=(
                     EventReadResult(
                         sequence=event.sequence,
@@ -433,7 +460,9 @@ class CapabilityInvocationTraceInspectionTests(unittest.TestCase):
                     ),
                 ),
             ):
-                result = list_capability_invocation_traces(home=app_home)
+                result = list_capability_invocation_traces(
+                    storage_provider=sqlite_storage_provider(app_home), home=app_home
+                )
 
         self.assertEqual(result.returned_count, 1)
         self.assertEqual(result.invalid_trace_count, 1)
@@ -476,13 +505,17 @@ class CapabilityInvocationTraceInspectionTests(unittest.TestCase):
                 ),
                 self.assertRaisesRegex(RuntimeError, "programming failure"),
             ):
-                list_capability_invocation_traces(home=app_home)
+                list_capability_invocation_traces(
+                    storage_provider=sqlite_storage_provider(app_home), home=app_home
+                )
 
     def test_trace_inspection_does_not_append_events(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             app_home = initialized_home(Path(tmpdir))
             before_event_types = event_types(app_home)
 
-            list_capability_invocation_traces(home=app_home)
+            list_capability_invocation_traces(
+                storage_provider=sqlite_storage_provider(app_home), home=app_home
+            )
 
             self.assertEqual(event_types(app_home), before_event_types)

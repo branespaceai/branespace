@@ -13,6 +13,9 @@ from branespace.app.services.agents.conversations import (
 from branespace.app.services.agents.conversations.contracts.identities import (
     CORE_MODEL_INVOCATION_REQUESTED_CAPABILITY_INVOCATION_RELATION_TYPE,
 )
+from branespace.data_layer.sqlite.agents.conversation_turns.composition import (
+    SQLiteConversationStorageProvider,
+)
 from branespace.data_layer.sqlite.database.manager import connect_database, database_path
 from branespace.data_layer.sqlite.substrate.branes.store import SQLiteBraneStore
 from branespace.data_layer.sqlite.substrate.events.store import SQLiteEventStore
@@ -39,6 +42,7 @@ class ModelCapabilityRequestCausalityInspectionTests(unittest.TestCase):
             model_event = append_model_invocation_event(app_home, terminal_state="completed")
             trace_event = append_capability_trace_event(app_home)
             recorded = record_model_capability_request_causality(
+                storage_provider=SQLiteConversationStorageProvider(database_path(app_home)),
                 home=app_home,
                 plugin_source_roots=(CONVERSATION_PLUGIN_SOURCE_ROOT,),
                 model_invocation_event_id=model_event.id,
@@ -47,6 +51,7 @@ class ModelCapabilityRequestCausalityInspectionTests(unittest.TestCase):
             )
 
             result = inspect_model_invocation_capability_request_links(
+                storage_provider=SQLiteConversationStorageProvider(database_path(app_home)),
                 home=app_home,
                 model_invocation_event_id=model_event.id,
             )
@@ -77,6 +82,7 @@ class ModelCapabilityRequestCausalityInspectionTests(unittest.TestCase):
             model_event = append_model_invocation_event(app_home, terminal_state="completed")
             trace_event = append_capability_trace_event(app_home)
             recorded = record_model_capability_request_causality(
+                storage_provider=SQLiteConversationStorageProvider(database_path(app_home)),
                 home=app_home,
                 plugin_source_roots=(CONVERSATION_PLUGIN_SOURCE_ROOT,),
                 model_invocation_event_id=model_event.id,
@@ -85,6 +91,7 @@ class ModelCapabilityRequestCausalityInspectionTests(unittest.TestCase):
             )
 
             result = inspect_capability_invocation_model_request_links(
+                storage_provider=SQLiteConversationStorageProvider(database_path(app_home)),
                 home=app_home,
                 capability_invocation_trace_event_id=trace_event.id,
             )
@@ -109,11 +116,12 @@ class ModelCapabilityRequestCausalityInspectionTests(unittest.TestCase):
             app_home = Path(tmpdir) / "missing-home"
 
             result = inspect_model_invocation_capability_request_links(
+                storage_provider=SQLiteConversationStorageProvider(database_path(app_home)),
                 home=app_home,
                 model_invocation_event_id="missing-model-event",
             )
 
-        self.assertEqual(result.database_error, "database missing")
+        self.assertEqual(result.database_error, "Conversation storage is unavailable.")
         self.assertFalse(app_home.exists())
         self.assertFalse(result.model_invocation_event.found)
         self.assertEqual(result.relation_count, 0)
@@ -123,11 +131,12 @@ class ModelCapabilityRequestCausalityInspectionTests(unittest.TestCase):
             app_home = Path(tmpdir) / "missing-home"
 
             result = inspect_capability_invocation_model_request_links(
+                storage_provider=SQLiteConversationStorageProvider(database_path(app_home)),
                 home=app_home,
                 capability_invocation_trace_event_id="missing-trace-event",
             )
 
-        self.assertEqual(result.database_error, "database missing")
+        self.assertEqual(result.database_error, "Conversation storage is unavailable.")
         self.assertFalse(app_home.exists())
         self.assertFalse(result.trace_event.found)
         self.assertEqual(result.relation_count, 0)
@@ -144,6 +153,7 @@ class ModelCapabilityRequestCausalityInspectionTests(unittest.TestCase):
             )
 
             result = inspect_model_invocation_capability_request_links(
+                storage_provider=SQLiteConversationStorageProvider(database_path(app_home)),
                 home=app_home,
                 model_invocation_event_id=model_event.id,
             )
@@ -169,6 +179,7 @@ class ModelCapabilityRequestCausalityInspectionTests(unittest.TestCase):
             )
 
             result = inspect_model_invocation_capability_request_links(
+                storage_provider=SQLiteConversationStorageProvider(database_path(app_home)),
                 home=app_home,
                 model_invocation_event_id=model_event.id,
             )

@@ -16,6 +16,10 @@ def is_response_construction_selection_coordinate(
     return (scope_type, scope_id, key) == ("app", "response_construction", "selection.v1")
 
 
+class ResponseConstructionSelectionRevisionConflict(ValueError):
+    """The canonical selection changed before replacement."""
+
+
 @dataclass(frozen=True, slots=True)
 class ResponseConstructionSelection:
     operator_provider_ids: tuple[str, ...] | None = None
@@ -39,6 +43,20 @@ class ResponseConstructionSelection:
             if self.operator_provider_ids is None
             else list(self.operator_provider_ids)
         }
+
+
+@dataclass(frozen=True, slots=True)
+class ResponseConstructionSelectionSnapshot:
+    revision: int | None
+    selection: ResponseConstructionSelection
+
+    def __post_init__(self):
+        if self.revision is not None and (
+            type(self.revision) is not int or not 1 <= self.revision <= 2**53 - 1
+        ):
+            raise ValueError("response_construction_selection_revision_invalid")
+        if type(self.selection) is not ResponseConstructionSelection:
+            raise ValueError("response_construction_selection_invalid")
 
 
 def response_construction_selection_from_value(value):

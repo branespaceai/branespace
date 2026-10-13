@@ -6,6 +6,16 @@ Date: 2026-07-02
 
 Accepted
 
+Amended by ADR-175 on 2026-10-05 only for native-authenticated pre-Core boot
+credential creation and exact owned recovery. That ceremony uses bounded
+non-secret bootstrap custody before a database exists, then canonical storage
+admission binds its non-secret selection. It does not invent earlier secret
+events, create a Connection, expose secret reads or alter ordinary vault upserts.
+All other connection/secret mutations retain this ADR's database-backed command,
+metadata-event, scope and uncertainty rules.
+
+Amended by ADR-173 on 2026-10-05 for principal/space/node-scoped connection and credential custody; co-location grants no cross-principal secret access.
+
 Amended by ADR-168 on 2026-09-21 to admit an optional, revocable numeric
 native-statistics reporting callback on an admitted model invocation context. The
 host fixes attribution; the callback grants no connection, effect, ledger-write

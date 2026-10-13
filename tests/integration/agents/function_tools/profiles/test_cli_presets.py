@@ -3,34 +3,50 @@
 from __future__ import annotations
 
 import json
+import tempfile
 import unittest
 from dataclasses import replace
+from pathlib import Path
 from unittest.mock import patch
 
+from branespace.data_layer.sqlite.agents.sequential_presets.store import (
+    SQLiteSequentialAgentRunCompositionPresetStore,
+)
+from branespace.data_layer.sqlite.database.manager import connect_database, database_path
+from branespace.data_layer.sqlite.substrate.events.store import SQLiteEventStore
+from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
 from branespace.kernel.domain.tools.agent.declarations.arguments import AgentToolArgumentsSchema
 from branespace.kernel.domain.tools.agent.declarations.bindings import (
     SavedToolBinding,
     SavedToolBindingSet,
 )
 from branespace.kernel.domain.tools.agent.declarations.definitions import AgentToolDefinition
+from branespace.kernel.services.composition_presets.sequential_agent_run import (
+    SequentialAgentRunCompositionPresetService,
+)
 from tests.integration.agents.function_tools.profiles import test_saved_presets as fixture
 from tests.integration.agents.runs.composition.test_cli_sequential_presets import run_cli
 from tests.integration.agents.runs.composition.test_sequential_preset_v5_store import (
     _document_v5,
 )
+from tests.support.substrate.home import initialized_home
 
 
 class FunctionToolCliPresetTests(unittest.TestCase):
-    @classmethod
-    def setUpClass(cls):
-        fixture.FunctionToolSavedPresetTests.setUpClass.__func__(cls)
-
-    @classmethod
-    def tearDownClass(cls):
-        fixture.FunctionToolSavedPresetTests.tearDownClass.__func__(cls)
-
     def setUp(self):
-        fixture.FunctionToolSavedPresetTests.setUp(self)
+        self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        self.home = initialized_home(Path(self.temp.name) / "home")
+        self.connection = connect_database(database_path(self.home))
+        self.addCleanup(self.connection.close)
+        self.store = SQLiteSequentialAgentRunCompositionPresetStore(self.connection)
+        self.events = SQLiteEventStore(self.connection)
+        self.transactions = SQLiteUnitOfWork(self.connection)
+        self.service = SequentialAgentRunCompositionPresetService(
+            presets=self.store, events=self.events, transactions=self.transactions
+        )
+        self.before_events = self.events.list_events()
+        self.before = len(self.before_events)
 
     def create(self, value=None):
         return fixture.FunctionToolSavedPresetTests.create(self, value)
@@ -81,7 +97,7 @@ class FunctionToolCliPresetTests(unittest.TestCase):
             return True
 
         with patch(
-            "branespace.data_layer.sqlite.agents.conversation_turns.store.SQLiteAgentSessionTurnStore.has_nonterminal_for_preset_revision",
+            "branespace.data_layer.sqlite.agents.conversation_turns.sequential_revision_use.SQLiteSequentialPresetRevisionUse.has_nonterminal_for_preset_revision",
             in_use,
         ):
             code, output, error = self.cli(
@@ -90,16 +106,16 @@ class FunctionToolCliPresetTests(unittest.TestCase):
         self.assertEqual((code, output), (1, ""))
         self.assertIn("in use", error)
         self.assertEqual(self.store.get(fixture.PRESET), created)
-        self.assertEqual(len(self.events.list_events()), 1)
+        self.assertEqual(len(self.events.list_events()), self.before + 1)
 
     def test_family_filtered_pagination_and_legacy_isolation(self):
         self.create()
-        legacy = self.store.create(
+        legacy = self.service.create(
             preset_id=fixture.LEGACY,
             document=_document_v5(display_name="Old", selection_digit="b"),
-            revision="rev_" + "b" * 32,
             timestamp=fixture.TIME,
-        )
+            **fixture.ORIGIN,
+        ).record
         third_id = "preset_" + "3" * 32
         self.service.create(
             preset_id=third_id,
@@ -145,7 +161,7 @@ class FunctionToolCliPresetTests(unittest.TestCase):
             self.assertEqual(
                 error, "branespace: error: unrecognized arguments for sensitive command.\n"
             )
-        self.assertEqual(self.events.list_events(), ())
+        self.assertEqual(self.events.list_events(), self.before_events)
 
     def test_provider_labels_are_quoted_data_in_terminal_output(self):
         base = fixture.document()

@@ -4,8 +4,7 @@ import copy
 import pickle
 import unittest
 from collections.abc import Mapping
-from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 from branespace.app.services.agents.runs.sequential.construction.production import (
     command_projection as subject,
@@ -33,7 +32,7 @@ from tests.integration.agents.runs.response_construction.preparation.test_challe
     _v2_challenge,
 )
 
-_APP_HOME = Path("/tmp/brane")
+_INSPECTION_READER = Mock(spec=("read_sequential_inspection_snapshot",))
 _CHALLENGE_ID = "00000000-0000-4000-8000-000000000001"
 _INVOCATION_ID = "00000000-0000-4000-8000-000000000002"
 _JOB_ID = "00000000-0000-4000-8000-000000000003"
@@ -319,7 +318,7 @@ class SequentialResponseConstructionCommandProjectionTests(unittest.TestCase):
             (
                 "public",
                 lambda: subject.project_sequential_response_construction_execution_result(
-                    app_home=_APP_HOME,
+                    inspection_reader=_INSPECTION_READER,
                     consumed_challenge=challenge,
                     execution=execution,
                 ),
@@ -467,7 +466,7 @@ class SequentialResponseConstructionCommandProjectionTests(unittest.TestCase):
             side_effect=_PrivateBaseException("PRIVATE_READBACK_SENTINEL"),
         ):
             result = subject.project_sequential_response_construction_execution_result(
-                app_home=_APP_HOME,
+                inspection_reader=_INSPECTION_READER,
                 consumed_challenge=_challenge("consumed"),
                 execution=execution,
             )
@@ -514,12 +513,12 @@ class SequentialResponseConstructionCommandProjectionTests(unittest.TestCase):
             return_value=evidence,
         ) as strict_read:
             result = subject.project_sequential_response_construction_execution_result(
-                app_home=_APP_HOME,
+                inspection_reader=_INSPECTION_READER,
                 consumed_challenge=_challenge("consumed"),
                 execution=execution,
             )
         strict_read.assert_called_once_with(
-            app_home=_APP_HOME,
+            inspection_reader=_INSPECTION_READER,
             invocation_id=_INVOCATION_ID,
             memory_mode="bound",
             execution=execution,

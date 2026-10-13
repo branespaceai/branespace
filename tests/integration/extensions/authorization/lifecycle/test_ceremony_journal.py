@@ -122,7 +122,7 @@ class CeremonyJournalTests(unittest.TestCase):
         self.fail_participant = None
         self.store = self.make_store(self.database, self.transactions)
         clock = patch(
-            "branespace.data_layer.sqlite.governance.authorizations.ceremonies.time.time_ns",
+            "branespace.data_layer.authorization_journal.ceremonies.time.time_ns",
             return_value=EPOCH * 1_000_000,
         )
         self.clock = clock.start()

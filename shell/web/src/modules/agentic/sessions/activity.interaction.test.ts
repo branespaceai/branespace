@@ -2,7 +2,7 @@ import { createWorkspaceFixture } from "../interactionFixtures/workspace.test.fi
 import { describe, test, vi, expect } from "vitest";
 import { completedSessionTurn, completedSubmission, sessionWithTurn, emptySession, sessionActivity, SESSION_ID } from "../interactionFixtures/sessions.test.fixture";
 import type { AgentSessionTurn, AgentSessionView, AgentSessionActivity, AgenticViewOperations } from "../../../contracts/agents/agentic";
-import { waitForAbort, waitFor, queryButton, flushMicrotasks } from "../interactionFixtures/browser.test.fixture";
+import { waitForAbort, waitFor, flushMicrotasks } from "../interactionFixtures/browser.test.fixture";
 describe("Agentic workspace interaction boundary", () => {
   const { renderAgentic } = createWorkspaceFixture();
 
@@ -629,7 +629,8 @@ describe("Agentic workspace interaction boundary", () => {
       expect(getAgentSession).toHaveBeenCalledTimes(1);
       expect(streamAgentSession).toHaveBeenCalledTimes(1);
 
-      queryButton(host, "Refresh")?.click();
+      await controller.deactivate?.();
+      await controller.activate?.();
       await vi.advanceTimersByTimeAsync(250);
       expect(getAgentSession).toHaveBeenCalledTimes(2);
       expect(streamAgentSession).toHaveBeenCalledTimes(2);

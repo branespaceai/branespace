@@ -29,6 +29,7 @@ from branespace.kernel.domain.substrate.branes import (
 from branespace.kernel.domain.substrate.objects import (
     StoredObject,
 )
+from branespace.kernel.services.branes.resource_ownership import record_resource_ownership
 from branespace.kernel.services.branes.service import BraneRegistryService
 
 
@@ -54,15 +55,27 @@ def _record_output_artifact_graphs(
     drafts: tuple[AgentRunArtifactDraft, ...],
     stored_objects: tuple[StoredObject, ...],
     actor_id: str | None,
+    ownership=None,
+    principal_scope=None,
 ) -> tuple[AgentSessionTurnOutputArtifact, ...]:
     if len(drafts) != len(stored_objects):
         raise AgentSessionUnavailable("Agent Run artifact output custody is incomplete.")
+    if drafts and (ownership is None or principal_scope is None):
+        raise AgentSessionUnavailable("Artifact output ownership is unavailable.")
     published: list[AgentSessionTurnOutputArtifact] = []
     for draft, stored_object in zip(drafts, stored_objects, strict=True):
         graph = record_artifact_graph_in_current_transaction(
             registry=registry,
             scope=scope,
             stored_object=stored_object,
+            actor_id=actor_id,
+        )
+        record_resource_ownership(
+            registry=registry,
+            ownership=ownership,
+            transaction_scope=scope,
+            principal_scope=principal_scope,
+            resource_id=graph.artifact.id,
             actor_id=actor_id,
         )
         _create_relation(

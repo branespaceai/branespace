@@ -15,6 +15,9 @@ from branespace.app.services.extensions.domain_records.tool_service import (
     prepare_domain_record_service,
 )
 from branespace.kernel.domain.tools.agent.declarations.policy import EFFECT_ORDER, RISK_ORDER
+from branespace.kernel.ports.agents.conversation_storage import ConversationStorageProvider
+
+from .storage import runtime_storage_provider
 
 
 class ToolHostServiceBindingChanged(ValueError):
@@ -48,9 +51,18 @@ class PreparedToolServices:
 
 
 def prepare_tool_services(
-    *, home, plugin_source_roots, mounted_runtime, resolved, binding=None, vault=None
+    *,
+    home,
+    plugin_source_roots,
+    mounted_runtime,
+    resolved,
+    storage_provider: ConversationStorageProvider,
+    binding=None,
+    vault=None,
 ) -> PreparedToolServices:
     """Read selected service coordinates; never grant, dispatch or select a source."""
+    if storage_provider is None:
+        raise TypeError("tool service preparation requires a storage provider")
     descriptor = resolved.family.execution_context
     if descriptor is None:
         raise ValueError("tool_execution_context_unavailable")
@@ -72,6 +84,7 @@ def prepare_tool_services(
                 mounted_runtime=mounted_runtime,
                 provider_plugin_id=resolved.provider.provider_plugin_id,
                 scope=requirement["scope"],
+                storage_provider=storage_provider,
                 vault=vault,
             )
         except Exception:
@@ -94,6 +107,7 @@ def prepare_tool_services(
             tuple(plugin_source_roots),
             mounted_runtime,
             resolved.provider.provider_plugin_id,
+            storage_provider,
         ),
     )
     if not result.services and resolved.effective_policy["data_egress_floor"] != "none":
@@ -126,6 +140,7 @@ def prepare_profile_tool_services(profile) -> tuple:
                 mounted_runtime=profile.mounted_runtime,
                 resolved=projections[binding.payload["projection_id"]],
                 binding=binding,
+                storage_provider=runtime_storage_provider(profile.home, profile.agent.generation),
             ),
         )
         for binding in profile.record.document.function_tool_bindings.bindings
@@ -158,6 +173,7 @@ def require_profile_tool_services(profile, *, selected=None) -> None:
                 profile.source_roots,
                 profile.mounted_runtime,
                 binding.payload["provider_plugin_id"],
+                runtime_storage_provider(profile.home, profile.agent.generation),
             )
             or prepared.bindings != tuple(binding.payload["host_service_bindings"])
         ):

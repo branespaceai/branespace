@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import re
 from collections.abc import Mapping
+from contextlib import closing
 from pathlib import Path
 from typing import Any
 
@@ -11,9 +12,9 @@ from branespace.app.runtime.plugins.artifacts import (
 from branespace.app.services.extensions.runtime.facets.model_embedding_artifact_facets import (
     ModelEmbeddingProviderRuntimeArtifactFacet,
 )
-from branespace.data_layer.sqlite.database.manager import database_path
-from branespace.data_layer.sqlite.substrate.events.store import (
-    read_distinct_plugin_runtime_fallback_events,
+from branespace.app.services.extensions.runtime.loading.queries import PluginRuntimeLoadingResult
+from branespace.app.services.extensions.runtime.mounted.publication_metadata import (
+    RuntimePublicationMetadata,
 )
 from branespace.kernel.domain.extensions.plugins import (
     PLUGIN_ACTIVATION_SUCCEEDED_EVENT_TYPE,
@@ -32,6 +33,7 @@ from branespace.kernel.domain.models.model_embedding_multimodal import (
     ModelMultimodalEmbeddingVectorSpace,
 )
 from branespace.kernel.domain.substrate.json_values import FrozenJsonArray
+from branespace.kernel.domain.substrate.storage import CoreHistoryAdmission
 
 _MAX_PROVIDER_ACTIVATION_HISTORY = 4_096
 _PROVIDER_RUNTIME_ARTIFACTS_FIELD = "provider_runtime_artifacts"
@@ -45,6 +47,7 @@ class ModelEmbeddingProviderArtifactCompatibilityError(RuntimeError):
 def resolve_compatible_model_embedding_vector_space(
     *,
     app_home: Path,
+    runtime_snapshot: PluginRuntimeLoadingResult,
     current_vector_space: ModelEmbeddingVectorSpace | ModelMultimodalEmbeddingVectorSpace,
     artifact_facet: ModelEmbeddingProviderRuntimeArtifactFacet,
     expected_vector_space_digest: str,
@@ -58,6 +61,7 @@ def resolve_compatible_model_embedding_vector_space(
     """
 
     try:
+        read_history = _runtime_history_reader(app_home, runtime_snapshot, _history_reader)
         current = _validate_current_vector_space(
             current_vector_space=current_vector_space,
             artifact_facet=artifact_facet,
@@ -76,7 +80,7 @@ def resolve_compatible_model_embedding_vector_space(
             current=current,
             artifact_facet=artifact_facet,
             expected_digest=expected_digest,
-            _history_reader=_history_reader,
+            _history_reader=read_history,
         )
     except ModelEmbeddingProviderArtifactCompatibilityError:
         raise
@@ -84,6 +88,37 @@ def resolve_compatible_model_embedding_vector_space(
         raise ModelEmbeddingProviderArtifactCompatibilityError(
             "model embedding provider artifact compatibility unavailable."
         ) from None
+
+
+def _runtime_history_reader(app_home, runtime_snapshot, borrowed_reader):
+    """Read through the captured publication; only an owned transport is closed here."""
+    if type(runtime_snapshot) is not PluginRuntimeLoadingResult:
+        raise _unavailable()
+    publication = runtime_snapshot._publication_metadata
+    if (
+        type(publication) is not RuntimePublicationMetadata
+        or publication.home != app_home.expanduser().resolve()
+        or publication.storage_provider is None
+        or type(publication.history) is not CoreHistoryAdmission
+        or (publication.cursor.store_id, publication.cursor.history_id)
+        != (publication.history.identity.store_id, publication.history.history_id)
+        or not runtime_snapshot.active_capabilities.sealed
+    ):
+        raise _unavailable()
+
+    def read(**selectors):
+        if runtime_snapshot._publication_metadata is not publication:
+            raise _unavailable()
+        if borrowed_reader is not None:
+            result = borrowed_reader(**selectors)
+        else:
+            with closing(publication.storage_provider.preparation_reader()) as reader:
+                result = reader.read_runtime_history(cursor=publication.cursor, **selectors)
+        if runtime_snapshot._publication_metadata is not publication:
+            raise _unavailable()
+        return result
+
+    return read
 
 
 def _validate_current_vector_space(
@@ -119,13 +154,9 @@ def _historical_compatible_space(
     current: ModelEmbeddingVectorSpace | ModelMultimodalEmbeddingVectorSpace,
     artifact_facet: ModelEmbeddingProviderRuntimeArtifactFacet,
     expected_digest: str,
-    _history_reader=None,
+    _history_reader,
 ) -> ModelEmbeddingVectorSpace | ModelMultimodalEmbeddingVectorSpace:
-    read_history = (
-        read_distinct_plugin_runtime_fallback_events if _history_reader is None else _history_reader
-    )
-    events = read_history(
-        database_path(app_home),
+    events = _history_reader(
         event_types=(PLUGIN_ACTIVATION_SUCCEEDED_EVENT_TYPE,),
         event_source=PLUGIN_EVENT_SOURCE,
         plugin_id=artifact_facet.provider_plugin_id,

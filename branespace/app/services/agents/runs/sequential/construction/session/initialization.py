@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from contextlib import closing, suppress
+from contextlib import suppress
 from dataclasses import dataclass
 from pathlib import Path
 from uuid import uuid4
@@ -31,7 +31,6 @@ from branespace.app.services.agents.runs.sequential.execution.currentness.transa
 )
 from branespace.app.services.agents.runs.sequential.preparation.session.challenge_initialization import (
     _scope_seed_matches_computer_profile,
-    _transaction_utc_timestamp,
 )
 from branespace.app.services.agents.runs.sequential.preparation.session.consumption_authority import (
     _memory_consumption_authority_facts,
@@ -54,17 +53,6 @@ from branespace.app.services.computer_executions.custody.live_challenge_owners i
     LiveComputerChallengeOwnerTransitionCustody,
     claim_live_computer_challenge_owner_transition,
 )
-from branespace.data_layer.sqlite.agents.challenges import (
-    SQLiteSequentialRunChallengeStore,
-)
-from branespace.data_layer.sqlite.database.manager import (
-    connect_existing_database,
-    database_path,
-)
-from branespace.data_layer.sqlite.governance.computer_delegation_policy import (
-    read_computer_delegation_policy,
-)
-from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
 from branespace.kernel.domain.agents.construction.sequential_response_construction_challenge_custody import (
     SequentialRunResponseConstructionChallengeTokenCustody,
 )
@@ -94,6 +82,9 @@ from branespace.kernel.domain.agents.sequential.contracts.sequential_session_met
     SequentialAgentRunBinding,
 )
 from branespace.kernel.domain.extensions.runtime import Job, Run
+from branespace.kernel.domain.substrate.storage import CoreHistoryAdmission
+from branespace.kernel.ports.agents.conversation_storage import ConversationStorageProvider
+from branespace.kernel.ports.agents.sequential_run_challenges import SequentialRunChallengeStore
 from branespace.kernel.ports.substrate.transactions import (
     TransactionOutcomeUnknownError,
     TransactionScope,
@@ -181,6 +172,7 @@ def _initialize_approved_sequential_response_construction_agent_session(
     binding: SequentialAgentRunBinding | None = None
     authority_scope: SequentialAgentRunAuthorityScope | None = None
     failure_state: str | None = None
+    storage_inputs: dict = {}
     try:
         prior_publication = _recover_prior_session_initialization_publication_state(
             handoff,
@@ -211,6 +203,7 @@ def _initialize_approved_sequential_response_construction_agent_session(
         ) = approved._claim_for_session_initialization(handoff=handoff)
         del approved
         claimed = True
+        storage_inputs = currentness._storage_inputs(app_home)
         handoff._bind(challenge_id=approved_challenge.challenge_id)
         prepare_result = _require_initialization_inputs(
             app_home=app_home,
@@ -268,14 +261,11 @@ def _initialize_approved_sequential_response_construction_agent_session(
                 authority_scope=authority_scope,
             )
 
-        with closing(connect_existing_database(database_path(app_home))) as connection:
-            transactions = SQLiteUnitOfWork(connection)
-            challenge_store = SQLiteSequentialRunChallengeStore(
-                connection,
-                transactions=transactions,
-            )
-            with runtime_currentness_transaction(transactions) as scope:
-                transaction_now = _transaction_utc_timestamp(connection)
+        with storage_inputs["storage_provider"].session() as storage:
+            challenge_store = storage.sequential_challenges
+            with runtime_currentness_transaction(storage) as scope:
+                storage.history.require_current(storage_inputs["expected_history"], scope=scope)
+                transaction_now = storage.transaction_utc_timestamp(scope)
                 inspection = currentness.inspect_before_consumption(challenge=approved_challenge)
                 if inspection.state == "drift":
                     if inspection.invalidation_code is None:
@@ -300,8 +290,7 @@ def _initialize_approved_sequential_response_construction_agent_session(
                         observe=observe,
                     )
                     if not _memory_consumption_authority_is_current_in_current_transaction(
-                        connection=connection,
-                        transactions=transactions,
+                        storage=storage,
                         scope=scope,
                         facts=facts,
                     ):
@@ -315,8 +304,8 @@ def _initialize_approved_sequential_response_construction_agent_session(
                             transitioned_at=transaction_now,
                         )
                 if invalidated is None:
-                    transactions.require_active_for_connection(scope, connection=connection)
-                    read_computer_delegation_policy(connection).policy.require_permits(
+                    storage.require_participants(scope)
+                    storage.computer_delegation_policy.inspect().policy.require_permits(
                         computer_allowance=computer_policy.payload["computer_allowance"],
                         delegation_lifetime_seconds=(
                             computer_policy.payload["delegation_lifetime_seconds"]
@@ -329,8 +318,7 @@ def _initialize_approved_sequential_response_construction_agent_session(
                         lifetime_seconds=computer_policy.payload["delegation_lifetime_seconds"],
                     )
                     job, run, delegation = _create_zero_move_lifecycle_in_current_transaction(
-                        connection=connection,
-                        transactions=transactions,
+                        storage=storage,
                         scope=scope,
                         initiator=initiator,
                         binding=binding,
@@ -361,6 +349,7 @@ def _initialize_approved_sequential_response_construction_agent_session(
                     )
                     _deposit_pre_live_session_recovery_record(
                         handoff,
+                        **storage_inputs,
                         app_home=app_home,
                         challenge=approved_challenge,
                         currentness=currentness,
@@ -372,7 +361,8 @@ def _initialize_approved_sequential_response_construction_agent_session(
                         binding=binding,
                         authority_scope=authority_scope,
                     )
-                transactions.require_active_for_connection(scope, connection=connection)
+                storage.require_participants(scope)
+                storage.history.require_current(storage_inputs["expected_history"], scope=scope)
             if invalidated is None:
                 handoff._mark_lifecycle_committed()
                 committed = True
@@ -386,6 +376,7 @@ def _initialize_approved_sequential_response_construction_agent_session(
     if failure_state is not None:
         recovered = _recover_committed_pre_live_session_cleanup(
             handoff,
+            **storage_inputs,
             app_home=app_home,
             challenge=approved_challenge,
             currentness=currentness if claimed else None,
@@ -404,6 +395,7 @@ def _initialize_approved_sequential_response_construction_agent_session(
     if invalidated is not None:
         try:
             durable_invalidated = _strict_v2_challenge_readback(
+                **storage_inputs,
                 app_home=app_home,
                 expected=invalidated,
             )
@@ -433,6 +425,7 @@ def _initialize_approved_sequential_response_construction_agent_session(
         ):
             raise RuntimeError(_INITIALIZATION_OUTCOME_UNKNOWN)
         readback = _strict_session_initialization_readback(
+            **storage_inputs,
             app_home=app_home,
             expected_job=job,
             expected_run=run,
@@ -443,6 +436,7 @@ def _initialize_approved_sequential_response_construction_agent_session(
             authority_scope=authority_scope,
         )
         durable_consumed = _strict_v2_challenge_readback(
+            **storage_inputs,
             app_home=app_home,
             expected=receipt.challenge,
         )
@@ -452,6 +446,7 @@ def _initialize_approved_sequential_response_construction_agent_session(
                 consumed_claim=consumed_claim,
             )
         session_custody = InitializedSequentialAgentSessionCustody(
+            **storage_inputs,
             _guard=_SESSION_CUSTODY_GUARD,
             job=readback[0],
             run=readback[1],
@@ -498,6 +493,7 @@ def _initialize_approved_sequential_response_construction_agent_session(
             return _cleanup_required_result()
         if _recover_committed_pre_live_session_cleanup(
             handoff,
+            **storage_inputs,
             app_home=app_home,
             challenge=approved_challenge,
             currentness=currentness,
@@ -608,7 +604,7 @@ def _require_initialization_lineage(
 def _invalidate_currentness_drift_in_current_transaction(
     *,
     scope: TransactionScope,
-    store: SQLiteSequentialRunChallengeStore,
+    store: SequentialRunChallengeStore,
     expected: SequentialRunResponseConstructionSupervisedChallenge,
     invalidation_code: object,
     transitioned_at: str,
@@ -661,8 +657,12 @@ def _strict_v2_challenge_readback(
     *,
     app_home: Path,
     expected: SequentialRunResponseConstructionSupervisedChallenge,
+    storage_provider: ConversationStorageProvider,
+    expected_history: CoreHistoryAdmission | None,
 ) -> SequentialRunResponseConstructionSupervisedChallenge:
     current = read_durable_sequential_run_response_construction_challenge(
+        storage_provider=storage_provider,
+        expected_history=expected_history,
         app_home=app_home,
         challenge_id=expected.challenge_id,
     )

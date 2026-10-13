@@ -33,13 +33,22 @@ from branespace.kernel.domain.governance.remote_channels import ChannelRouteConf
 from branespace.kernel.services.permissions.scoped_grants import ScopedPermissionGrantService
 from tests.integration.agents.function_tools.execution import test_remote as fixture
 from tests.support.extensions.mcp_gateway import fault_server, reply
+from tests.support.substrate.home import sqlite_storage_provider
 
 
 class RemoteToolDecisionTests(unittest.TestCase):
     def setUp(self):
         self.f = fixture.RemoteFunctionToolExecutionTests()
         self.addCleanup(self.f.doCleanups)
-        self.f.setUp(remote_only=True)
+        from branespace.kernel.domain.governance.agent_run_policy import (
+            AgentRunPolicy,
+            AgentRunPolicySnapshot,
+        )
+
+        base = fixture.remote_fixture.RemoteFunctionToolPreparationTests()
+        self.addCleanup(base.doCleanups)
+        base.setUp(remote_only=True, model_policy=AgentRunPolicySnapshot(None, AgentRunPolicy()))
+        self.f.setUp(remote_only=True, selected_storage=True, base=base)
         h = self.h = self.f.harness
         self.command = self.f.proposal(
             index=0,
@@ -67,7 +76,13 @@ class RemoteToolDecisionTests(unittest.TestCase):
             True,
             direction="incoming",
         )
-        with _channel_records(h.home) as (authority, transactions), transactions.transaction() as s:
+        with (
+            _channel_records(sqlite_storage_provider(h.home), readonly=False) as (
+                authority,
+                transactions,
+            ),
+            transactions.transaction() as s,
+        ):
             event = authority.events.append(
                 event_type="fixture.session",
                 source="fixture",
@@ -90,7 +105,9 @@ class RemoteToolDecisionTests(unittest.TestCase):
         # Only native transport admission/dispatch is a fixture. The sealed
         # route, input receipts, original Run owner, grants and CAS remain real.
         transport = self.transport = object.__new__(_ChannelRouteTransport)
-        transport.calls = SimpleNamespace(home=h.home)
+        transport.calls = SimpleNamespace(
+            home=h.home, _storage_provider=sqlite_storage_provider(h.home)
+        )
         transport.route, transport._closed = route, False
         transport.binding = config.binding(
             revision=route.revision,
@@ -129,7 +146,13 @@ class RemoteToolDecisionTests(unittest.TestCase):
 
     def send(self, *, source_event_id, purpose, text):
         self.texts.append(text)
-        with _channel_records(self.h.home) as (authority, tx), tx.transaction() as scope:
+        with (
+            _channel_records(sqlite_storage_provider(self.h.home), readonly=False) as (
+                authority,
+                tx,
+            ),
+            tx.transaction() as scope,
+        ):
             intent = authority.begin_delivery(
                 self.transport.binding.route_id,
                 expected_revision=self.transport.binding.revision,
@@ -139,7 +162,13 @@ class RemoteToolDecisionTests(unittest.TestCase):
                 content=text,
                 scope=scope,
             )
-        with _channel_records(self.h.home) as (authority, tx), tx.transaction() as scope:
+        with (
+            _channel_records(sqlite_storage_provider(self.h.home), readonly=False) as (
+                authority,
+                tx,
+            ),
+            tx.transaction() as scope,
+        ):
             return authority.finish_delivery(
                 intent.delivery.delivery_id,
                 state=self.delivery_state,
@@ -175,7 +204,13 @@ class RemoteToolDecisionTests(unittest.TestCase):
         return self.owner.decide_from_remote_channel()
 
     def pause(self):
-        with _channel_records(self.h.home) as (authority, tx), tx.transaction() as scope:
+        with (
+            _channel_records(sqlite_storage_provider(self.h.home), readonly=False) as (
+                authority,
+                tx,
+            ),
+            tx.transaction() as scope,
+        ):
             authority.transition_route(
                 self.transport.binding.route_id,
                 expected_revision=self.transport.binding.revision,

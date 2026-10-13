@@ -277,12 +277,14 @@ def _prepare_local_cli_initial_challenge_attempt(
         ):
             persisted = prepare_durable_sequential_run_response_construction_challenge(
                 app_home=app_home,
+                **live_currentness._storage_inputs(app_home),
                 challenge=challenge,
                 now=now,
             )
             committed = persisted.state is SequentialRunChallengePreparationState.PREPARED
             reconcile_live_computer_challenge_owner(
                 app_home=app_home,
+                **live_currentness._storage_inputs(app_home),
                 authority_scope=challenge.payload["authority_scope"],
                 physical_resource_lock_id=challenge.payload["physical_resource_lock_id"],
             )
@@ -307,6 +309,7 @@ def _prepare_local_cli_initial_challenge_attempt(
             )
             register_sequential_live_computer_challenge_owner(
                 app_home=app_home,
+                **live_currentness._storage_inputs(app_home),
                 authority_scope=challenge.payload["authority_scope"],
                 physical_resource_lock_id=challenge.payload["physical_resource_lock_id"],
                 challenge_id=challenge.challenge_id,
@@ -423,6 +426,7 @@ def _present_and_approve_local_cli_initial_challenge_attempt(
         )
         immutable = read_durable_sequential_run_response_construction_challenge(
             app_home=app_home,
+            **currentness._storage_inputs(app_home),
             challenge_id=custody.challenge_id,
         )
         durable_approved = immutable.state is SequentialRunSupervisedChallengeState.APPROVED
@@ -443,6 +447,7 @@ def _present_and_approve_local_cli_initial_challenge_attempt(
             custody.validate_snapshot(immutable)
             accessed = access_durable_sequential_run_response_construction_challenge(
                 app_home=app_home,
+                **currentness._storage_inputs(app_home),
                 challenge_id=custody.challenge_id,
                 now=_current_utc_timestamp(),
             )
@@ -523,6 +528,7 @@ def _present_and_approve_local_cli_initial_challenge_attempt(
             receipt = (
                 apply_cli_sequential_run_response_construction_challenge_decision_with_receipt(
                     app_home=app_home,
+                    **currentness._storage_inputs(app_home),
                     expected=accessed,
                     prepare_result=prepare_result,
                     approval_phrase=(
@@ -554,6 +560,7 @@ def _present_and_approve_local_cli_initial_challenge_attempt(
             custody.validate_snapshot(decided)
             current = access_durable_sequential_run_response_construction_challenge(
                 app_home=app_home,
+                **currentness._storage_inputs(app_home),
                 challenge_id=decided.challenge_id,
                 now=_current_utc_timestamp(),
             )
@@ -637,6 +644,7 @@ def _invalidate_and_abandon(
     try:
         invalidated = invalidate_durable_sequential_run_response_construction_challenge(
             app_home=app_home,
+            **currentness._storage_inputs(app_home),
             expected=expected,
             invalidation_code=invalidation_code,
             transitioned_at=_current_utc_timestamp(),

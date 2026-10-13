@@ -256,6 +256,9 @@ class _SequentialBoundMemoryPreparation:
         elif remote is not None:
             raise RuntimeError
         try:
+            authority_runtime = mounted_runtime.loading_result_for_host(
+                app_home=app_home, source_roots=source_roots
+            )
             recall_plan = self._recall_admitted.plan
             observe_plan = self._observe_admitted.plan
             execution_identity = self._own(
@@ -278,12 +281,14 @@ class _SequentialBoundMemoryPreparation:
             self._own(observe_seal)
             if remote is None:
                 _grant_sequential_memory_profile_pair_authority(
+                    storage_provider=authority_runtime._publication_metadata.storage_provider,
                     home=app_home,
                     execution_identity=execution_identity,
                     recall_plan=recall_plan,
                     observe_plan=observe_plan,
                     command_origin=command_origin,
                     actor_id=None,
+                    runtime_snapshot=authority_runtime,
                 )
             # Remote consumption uses already granted exact Memory scopes.
             # The original initial transaction rechecks them before Run creation.
@@ -348,6 +353,9 @@ class _SequentialBoundMemoryPreparation:
             raise RuntimeError
         owner: SequentialResponseConstructionBoundMemoryInitialOwner | None = None
         try:
+            authority_runtime = mounted_runtime.loading_result_for_host(
+                app_home=app_home, source_roots=source_roots
+            )
             recall_plan = self._recall_admitted.plan
             observe_plan = self._observe_admitted.plan
             execution_identity = self._own(
@@ -369,6 +377,8 @@ class _SequentialBoundMemoryPreparation:
             self._own(recall_seal)
             self._own(observe_seal)
             _grant_sequential_memory_profile_pair_authority(
+                storage_provider=authority_runtime._publication_metadata.storage_provider,
+                runtime_snapshot=authority_runtime,
                 home=app_home,
                 execution_identity=execution_identity,
                 recall_plan=recall_plan,

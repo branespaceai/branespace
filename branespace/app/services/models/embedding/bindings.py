@@ -174,6 +174,7 @@ def resolve_model_embedding_binding(
     caller_plugin_id: str,
     provider_id: str,
     model_id: str,
+    storage_provider=None,
 ) -> ModelEmbeddingBindingResolution:
     """Resolve exact runtime evidence without invoking the embedding handler."""
     try:
@@ -184,6 +185,7 @@ def resolve_model_embedding_binding(
             caller_plugin_id=_require_text("caller_plugin_id", caller_plugin_id),
             provider_id=_require_text("provider_id", provider_id),
             model_id=_require_text("model_id", model_id),
+            storage_provider=storage_provider,
         )
         binding = _binding_from_evidence(
             caller_plugin_id=caller_plugin_id,
@@ -210,6 +212,7 @@ def resolve_model_embedding_operation_binding(
     caller_plugin_id: str,
     provider_id: str,
     model_id: str,
+    storage_provider=None,
 ) -> ModelEmbeddingOperationBindingContext:
     return resolve_model_embedding_binding(
         home=home,
@@ -218,6 +221,7 @@ def resolve_model_embedding_operation_binding(
         caller_plugin_id=caller_plugin_id,
         provider_id=provider_id,
         model_id=model_id,
+        storage_provider=storage_provider,
     ).binding
 
 
@@ -227,6 +231,7 @@ def _resolve_compatible_model_embedding_operation_binding(
     runtime_snapshot: PluginRuntimeLoadingResult,
     binding: ModelEmbeddingOperationBindingContext,
     expected_vector_space_digest: str,
+    _history_reader=None,
 ) -> ModelEmbeddingOperationBindingContext:
     """Bind a current runtime to one host-proven equivalent legacy vector space."""
 
@@ -249,9 +254,11 @@ def _resolve_compatible_model_embedding_operation_binding(
             raise ModelEmbeddingBindingError(MODEL_EMBED_BINDING_UNAVAILABLE_REASON)
         vector_space = resolve_compatible_model_embedding_vector_space(
             app_home=resolve_home(home),
+            runtime_snapshot=runtime_snapshot,
             current_vector_space=binding.vector_space,
             artifact_facet=facet,
             expected_vector_space_digest=expected_vector_space_digest,
+            _history_reader=_history_reader,
         )
         compatible = _model_embedding_binding_with_vector_space(
             binding=binding,
@@ -364,9 +371,15 @@ def _resolve_compatible_profile_scoped_model_embedding_operation_binding(
         )
         vector_space = resolve_compatible_model_embedding_vector_space(
             app_home=route.app_home,
+            runtime_snapshot=runtime_snapshot,
             current_vector_space=binding.vector_space,
             artifact_facet=route._static.provider_artifact_facet,
             expected_vector_space_digest=expected_vector_space_digest,
+            _history_reader=(
+                route._publication._read_runtime_history
+                if route._publication is not None and route._publication._mounted is not None
+                else None
+            ),
         )
         compatible = _model_embedding_binding_with_vector_space(
             binding=binding,
@@ -496,6 +509,7 @@ def _resolve_model_embedding_vector_space(
     runtime_snapshot: PluginRuntimeLoadingResult,
     model_id: str,
     static: _ModelEmbeddingStaticEvidence,
+    storage_provider=None,
 ) -> ModelEmbeddingVectorSpace:
     provider_id = static.provider_descriptor.provider_id
     option = resolve_model_provider_option(
@@ -504,6 +518,7 @@ def _resolve_model_embedding_vector_space(
         runtime_snapshot=runtime_snapshot,
         provider_id=provider_id,
         model_id=model_id,
+        storage_provider=storage_provider,
     )
     return _model_embedding_vector_space_from_option(
         option=option,
@@ -529,6 +544,7 @@ def _resolve_profile_scoped_model_embedding_vector_space(
 
     option = _resolve_model_provider_option_with_captured_resolver(
         app_home=route.app_home,
+        runtime_snapshot=runtime_snapshot,
         plugin_source_roots=route._source_roots,
         provider=route._static.provider_descriptor,
         resolver_reference=route.options_resolver,
@@ -555,6 +571,7 @@ def _resolve_model_embedding_binding_evidence(
     caller_plugin_id: str,
     provider_id: str,
     model_id: str,
+    storage_provider=None,
 ) -> _ModelEmbeddingBindingEvidence:
     static = _resolve_model_embedding_static_evidence(
         plugin_source_roots=plugin_source_roots,
@@ -569,6 +586,7 @@ def _resolve_model_embedding_binding_evidence(
         runtime_snapshot=runtime_snapshot,
         model_id=model_id,
         static=static,
+        storage_provider=storage_provider,
     )
     return _ModelEmbeddingBindingEvidence(
         provider_descriptor=static.provider_descriptor,
@@ -957,6 +975,7 @@ def _require_profile_scoped_model_embedding_binding_matches_route(
     try:
         compatible_vector_space = resolve_compatible_model_embedding_vector_space(
             app_home=route.app_home,
+            runtime_snapshot=route._runtime_route._runtime_snapshot,
             current_vector_space=ModelEmbeddingVectorSpace.from_payload(current_payload),
             artifact_facet=static.provider_artifact_facet,
             expected_vector_space_digest=binding.vector_space_digest,

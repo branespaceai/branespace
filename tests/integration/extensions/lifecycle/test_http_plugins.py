@@ -8,6 +8,7 @@ from pathlib import Path
 
 from fastapi.testclient import TestClient
 
+from branespace.app.runtime.storage.selection import initialize_selected_core
 from branespace.app.services.extensions.management.lifecycle.commands import (
     activate_plugin,
     disable_plugin,
@@ -18,10 +19,10 @@ from branespace.bootstrap.home.paths import ensure_home
 from branespace.data_layer.sqlite.database.manager import (
     connect_database,
     database_path,
-    initialize_database,
 )
 from branespace.kernel.domain.extensions.plugins import PluginLifecycleState
 from branespace.kernel.domain.governance.commands import LOCAL_CLI_COMMAND_ORIGIN
+from branespace.kernel.ports.extensions.configuration import PluginConfigurationStorageError
 from tests.support.extensions.http_plugins import (
     read_plugin_runtime_observation_events,
     runtime_register_count,
@@ -38,7 +39,7 @@ class HttpPluginSurfaceTests(unittest.TestCase):
 
         with tempfile.TemporaryDirectory() as tmpdir:
             app_home = ensure_home(Path(tmpdir) / ".branespace")
-            initialize_database(app_home)
+            initialize_selected_core(app_home)
             payload_json = '{"n":' + ("9" * 5_000) + "}"
             with closing(connect_database(database_path(app_home))) as connection:
                 connection.execute(
@@ -55,11 +56,10 @@ class HttpPluginSurfaceTests(unittest.TestCase):
                     ),
                 )
 
-            app = create_server_app(app_home=app_home)
-            response = TestClient(app, raise_server_exceptions=False).get("/api/v1/plugins")
-
-            self.assertEqual(response.status_code, 200)
-            self.assertIsNotNone(response.json()["activation_error"])
+            with self.assertRaisesRegex(
+                PluginConfigurationStorageError, "Selected runtime storage facts are unavailable"
+            ):
+                create_server_app(app_home=app_home)
 
     def test_plugin_mutation_commands_require_explicit_command_origin(self) -> None:
         for command in (install_plugin, enable_plugin, disable_plugin, activate_plugin):
@@ -75,7 +75,7 @@ class HttpPluginSurfaceTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmpdir:
             root = Path(tmpdir)
             app_home = ensure_home(root / ".branespace")
-            initialize_database(app_home)
+            initialize_selected_core(app_home)
             (app_home / "plugins").mkdir(exist_ok=True)
             plugin_source_root = root / "plugin-sources"
             enabled_manifest = plugin_source_root / "fixture.enabled" / "plugin.json"
@@ -179,7 +179,7 @@ class HttpPluginSurfaceTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmpdir:
             root = Path(tmpdir)
             app_home = ensure_home(root / ".branespace")
-            initialize_database(app_home)
+            initialize_selected_core(app_home)
             plugin_source_root = root / "plugin-sources"
             plugin_dir = plugin_source_root / "fixture.loaded"
             manifest_path = plugin_dir / "plugin.json"
@@ -272,7 +272,7 @@ class HttpPluginSurfaceTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmpdir:
             root = Path(tmpdir)
             app_home = ensure_home(root / ".branespace")
-            initialize_database(app_home)
+            initialize_selected_core(app_home)
             plugin_source_root = root / "plugin-sources"
             plugin_dir = plugin_source_root / "fixture.loaded"
             manifest_path = plugin_dir / "plugin.json"
@@ -346,7 +346,7 @@ class HttpPluginSurfaceTests(unittest.TestCase):
                     "runtime_generation_id": (
                         app.state.plugin_runtime.computer_resources.host_generation_id
                     ),
-                    "source_roots": [str(plugin_source_root)],
+                    "source_roots": [str(plugin_source_root), str(app_home / "plugins")],
                     "source_error_count": 0,
                     "source_conflict_count": 0,
                     "lifecycle_error": None,
@@ -411,7 +411,7 @@ class HttpPluginSurfaceTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmpdir:
             root = Path(tmpdir)
             app_home = ensure_home(root / ".branespace")
-            initialize_database(app_home)
+            initialize_selected_core(app_home)
             plugin_source_root = root / "plugin-sources"
             plugin_dir = plugin_source_root / "fixture.loaded"
             manifest_path = plugin_dir / "plugin.json"
@@ -493,7 +493,7 @@ class HttpPluginSurfaceTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmpdir:
             root = Path(tmpdir)
             app_home = ensure_home(root / ".branespace")
-            initialize_database(app_home)
+            initialize_selected_core(app_home)
             plugin_source_root = root / "plugin-sources"
             plugin_dir = plugin_source_root / "fixture.loaded"
             manifest_path = plugin_dir / "plugin.json"
@@ -599,7 +599,7 @@ class HttpPluginSurfaceTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmpdir:
             root = Path(tmpdir)
             app_home = ensure_home(root / ".branespace")
-            initialize_database(app_home)
+            initialize_selected_core(app_home)
             plugin_source_root = root / "plugin-sources"
             plugin_dir = plugin_source_root / "fixture.observer"
             manifest_path = plugin_dir / "plugin.json"
@@ -687,7 +687,7 @@ class HttpPluginSurfaceTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmpdir:
             root = Path(tmpdir)
             app_home = ensure_home(root / ".branespace")
-            initialize_database(app_home)
+            initialize_selected_core(app_home)
             plugin_source_root = root / "plugin-sources"
             plugin_dir = plugin_source_root / "fixture.observer"
             manifest_path = plugin_dir / "plugin.json"
@@ -749,7 +749,7 @@ class HttpPluginSurfaceTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmpdir:
             root = Path(tmpdir)
             app_home = ensure_home(root / ".branespace")
-            initialize_database(app_home)
+            initialize_selected_core(app_home)
             plugin_source_root = root / "plugin-sources"
             plugin_dir = plugin_source_root / "fixture.observer"
             manifest_path = plugin_dir / "plugin.json"
@@ -827,7 +827,7 @@ class HttpPluginSurfaceTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmpdir:
             root = Path(tmpdir)
             app_home = ensure_home(root / ".branespace")
-            initialize_database(app_home)
+            initialize_selected_core(app_home)
             plugin_source_root = root / "plugin-sources"
             plugin_dir = plugin_source_root / "fixture.failed"
             manifest_path = plugin_dir / "plugin.json"
@@ -908,7 +908,7 @@ class HttpPluginSurfaceTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmpdir:
             root = Path(tmpdir)
             app_home = ensure_home(root / ".branespace")
-            initialize_database(app_home)
+            initialize_selected_core(app_home)
             plugin_source_root = root / "plugin-sources"
             manifest_path = plugin_source_root / "fixture.enabled" / "plugin.json"
             plugin_id = "ai.branespace.fixture.enabled"
@@ -939,7 +939,7 @@ class HttpPluginSurfaceTests(unittest.TestCase):
                 response.json(),
                 {
                     "app_home": str(app_home),
-                    "source_roots": [str(plugin_source_root)],
+                    "source_roots": [str(plugin_source_root), str(app_home / "plugins")],
                     "source_discovered_count": 1,
                     "source_error_count": 0,
                     "source_conflict_count": 0,

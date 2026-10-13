@@ -10,7 +10,6 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 from dataclasses import dataclass, field
-from pathlib import Path
 from typing import Any, NoReturn
 
 from branespace.app.services.agents.runs.sequential.execution.coordinator.results import (
@@ -19,9 +18,6 @@ from branespace.app.services.agents.runs.sequential.execution.coordinator.result
 from branespace.app.services.agents.runs.sequential.inspection.inspection import (
     SequentialAgentRunInspection,
     SequentialAgentRunInspector,
-)
-from branespace.app.services.agents.runs.sequential.inspection.sqlite import (
-    SQLiteSequentialInspectionSnapshotReader,
 )
 from branespace.kernel.domain.agents.sequential.admission.sequential_command_results import (
     AGENT_RUN_SEQUENTIAL_COMMAND_RESULT_SCHEMA_ID,
@@ -66,7 +62,7 @@ class _SequentialExecutionStrictReadbackEvidence:
 
 def project_sequential_execution_start_result(
     *,
-    app_home: Path,
+    inspection_reader,
     challenge_id: str,
     invocation_id: str,
     memory_mode: str,
@@ -77,7 +73,7 @@ def project_sequential_execution_start_result(
     if type(challenge_id) is not str:
         raise TypeError("Sequential agent Run execution projection is invalid.")
     evidence = _strictly_read_sequential_execution_evidence(
-        app_home=app_home,
+        inspection_reader=inspection_reader,
         invocation_id=invocation_id,
         memory_mode=memory_mode,
         execution=execution,
@@ -119,7 +115,7 @@ def project_sequential_execution_start_result(
 
 def _strictly_read_sequential_execution_evidence(
     *,
-    app_home: Path,
+    inspection_reader,
     invocation_id: str,
     memory_mode: str,
     execution: SequentialAgentRunExecutionResult,
@@ -127,15 +123,15 @@ def _strictly_read_sequential_execution_evidence(
     """Retain exact transient response custody only after one fresh readback."""
 
     if (
-        not isinstance(app_home, Path)
+        not callable(getattr(inspection_reader, "read_sequential_inspection_snapshot", None))
         or type(invocation_id) is not str
         or memory_mode not in {"disabled", "bound"}
         or type(execution) is not SequentialAgentRunExecutionResult
     ):
         raise TypeError("Sequential agent Run execution projection is invalid.")
-    inspection = SequentialAgentRunInspector(
-        SQLiteSequentialInspectionSnapshotReader(app_home=app_home)
-    ).inspect(job_id=execution.job_id, after_sequence=0, page_limit=1)
+    inspection = SequentialAgentRunInspector(inspection_reader).inspect(
+        job_id=execution.job_id, after_sequence=0, page_limit=1
+    )
     record = _correlated_inspection_record(
         inspection,
         expected_invocation_id=invocation_id,

@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import sqlite3
 from collections.abc import Mapping
+from contextlib import nullcontext
 from pathlib import Path
 from typing import Any
 
@@ -12,6 +13,7 @@ from branespace.data_layer.sqlite.serialization.json_codec import (
     encode_canonical_json,
 )
 from branespace.data_layer.sqlite.substrate.events.store import event_from_row
+from branespace.data_layer.sqlite.transactions.snapshots import sqlite_read_snapshot
 from branespace.kernel.domain.substrate.connections import (
     CONNECTION_CREATED_EVENT_TYPE,
     CONNECTION_DELETED_EVENT_TYPE,
@@ -54,6 +56,14 @@ class SQLiteConnectionStore:
         The event sequence fences updates even when SQLite timestamps coincide.
         This does not change the existing connection-binding digest protocol.
         """
+        with (
+            nullcontext()
+            if self._connection.in_transaction
+            else sqlite_read_snapshot(self._connection)
+        ):
+            return self._active_with_event_revision(connection_id)
+
+    def _active_with_event_revision(self, connection_id: str) -> tuple[ConnectionRecord, int]:
         record = self.get(validate_connection_id(connection_id))
         row = self._connection.execute(
             """SELECT * FROM events

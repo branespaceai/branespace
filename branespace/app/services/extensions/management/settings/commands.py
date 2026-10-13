@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 from collections.abc import Iterable, Mapping
-from contextlib import closing
 from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any
@@ -19,26 +18,6 @@ from branespace.app.services.models.provider_options import (
     inspect_model_provider_option,
 )
 from branespace.bootstrap.home.paths import resolve_home
-from branespace.data_layer.sqlite.database.manager import (
-    DATABASE_OPERATION_ERRORS,
-    connect_existing_database,
-    database_path,
-)
-from branespace.data_layer.sqlite.extensions.plugin_settings.schema_current import (
-    SQLitePluginSettingsSchemaCurrentReader,
-    read_current_plugin_settings_schema,
-)
-from branespace.data_layer.sqlite.extensions.plugin_settings.store import (
-    PluginSettingsReadError,
-    PluginSettingsStorageError,
-    SQLitePluginSettingsStore,
-    read_plugin_settings,
-)
-from branespace.data_layer.sqlite.substrate.events.store import SQLiteEventStore
-from branespace.data_layer.sqlite.transactions.unit_of_work import (
-    SQLiteUnitOfWork,
-    TransactionError,
-)
 from branespace.kernel.domain.extensions.domain_record_authorities import (
     domain_record_authority_declaration_digest,
 )
@@ -67,8 +46,17 @@ from branespace.kernel.domain.substrate.events import (
     Event,
     EventValidationError,
 )
+from branespace.kernel.ports.agents.conversation_storage import ConversationStorageError
+from branespace.kernel.ports.extensions.configuration import (
+    PluginConfigurationProvider,
+    PluginConfigurationStorageError,
+)
 from branespace.kernel.ports.extensions.plugin_settings import (
     PluginSettingsSchemaActivationResolver,
+)
+from branespace.kernel.ports.substrate.transactions import (
+    TransactionError,
+    TransactionOutcomeUnknownError,
 )
 from branespace.kernel.services.commands import CommandPolicy, CommandPolicyDenied
 from branespace.kernel.services.extensions.plugin_settings import (
@@ -140,12 +128,12 @@ class PreparedPluginSettingsReplacement:
     """Validated, effect-free inputs for one exact settings CAS."""
 
     app_home: Path
-    database_path: Path
     plugin_source_roots: tuple[Path, ...]
     plugin_id: str
     expected_revision: str | None
     schema_artifact: PluginSettingsSchemaArtifact
     document: ValidatedPluginSettingsDocument
+    storage_provider: PluginConfigurationProvider
     schema_current_resolver: PluginSettingsSchemaActivationResolver
 
 
@@ -154,6 +142,7 @@ def resolve_activated_plugin_settings_schema(
     home: Path | None,
     plugin_source_roots: Iterable[Path],
     plugin_id: str,
+    storage_provider: PluginConfigurationProvider,
 ) -> PluginSettingsSchemaArtifact:
     """Seal one exact current activation's inert settings schema artifact."""
 
@@ -163,18 +152,21 @@ def resolve_activated_plugin_settings_schema(
         raise PluginSettingsContractResolutionError(
             PLUGIN_SETTINGS_CONTRACT_UNAVAILABLE_REASON
         ) from exc
-    app_home = resolve_home(home)
-    db_path = database_path(app_home)
-    if not db_path.is_file():
-        raise PluginSettingsContractResolutionError(PLUGIN_SETTINGS_CONTRACT_UNAVAILABLE_REASON)
-
-    artifact = read_current_plugin_settings_schema(
-        db_path,
-        resolver=_settings_schema_activation_resolver(
-            plugin_source_roots=tuple(plugin_source_roots),
-            plugin_id=normalized_plugin_id,
-        ),
-    )
+    try:
+        with (
+            storage_provider.session(readonly=True) as session,
+            session.read_snapshot(),
+        ):
+            artifact = session.settings_schema_reader(
+                _settings_schema_activation_resolver(
+                    plugin_source_roots=tuple(plugin_source_roots),
+                    plugin_id=normalized_plugin_id,
+                )
+            )()
+    except PluginConfigurationStorageError, ConversationStorageError, TransactionError, ValueError:
+        raise PluginSettingsContractResolutionError(
+            PLUGIN_SETTINGS_CONTRACT_UNAVAILABLE_REASON
+        ) from None
     if artifact is None:
         raise PluginSettingsContractResolutionError(PLUGIN_SETTINGS_CONTRACT_UNAVAILABLE_REASON)
     return artifact
@@ -257,11 +249,13 @@ def replace_plugin_settings(
     domain_record_authority_transition_admission: (
         DomainRecordAuthoritySettingsTransitionAdmission | None
     ) = None,
+    storage_provider: PluginConfigurationProvider,
 ) -> PluginSettingsSnapshotResult:
     """Replace one complete plugin-owned settings document under revision CAS."""
 
     prepared = prepare_plugin_settings_replacement(
         home=home,
+        storage_provider=storage_provider,
         plugin_source_roots=plugin_source_roots,
         plugin_id=plugin_id,
         settings=settings,
@@ -273,15 +267,14 @@ def replace_plugin_settings(
     )
 
     try:
-        with closing(connect_existing_database(prepared.database_path)) as connection:
-            current_schema_artifact = SQLitePluginSettingsSchemaCurrentReader(
-                connection=connection,
-                resolver=prepared.schema_current_resolver,
+        with prepared.storage_provider.session() as session:
+            current_schema_artifact = session.settings_schema_reader(
+                prepared.schema_current_resolver
             )
             service = PluginSettingsService(
-                settings=SQLitePluginSettingsStore(connection),
-                events=SQLiteEventStore(connection),
-                transactions=SQLiteUnitOfWork(connection),
+                settings=session.settings,
+                events=session.events,
+                transactions=session,
             )
             snapshot = service.replace(
                 schema_artifact=prepared.schema_artifact,
@@ -292,14 +285,17 @@ def replace_plugin_settings(
             )
     except KernelPluginSettingsRevisionConflictError as exc:
         raise PluginSettingsRevisionConflictError("plugin settings revision conflict.") from exc
+    except TransactionOutcomeUnknownError:
+        raise
     except (
         EventValidationError,
         PluginSettingsPersistenceError,
         PluginSettingsSchemaDriftError,
-        PluginSettingsStorageError,
+        ConversationStorageError,
+        PluginConfigurationStorageError,
         PluginSettingsValidationError,
         TransactionError,
-        *DATABASE_OPERATION_ERRORS,
+        ValueError,
     ) as exc:
         raise PluginSettingsUnavailableError(PLUGIN_SETTINGS_COMMAND_UNAVAILABLE_REASON) from exc
 
@@ -328,16 +324,12 @@ def prepare_plugin_settings_replacement(
     domain_record_authority_transition_admission: (
         DomainRecordAuthoritySettingsTransitionAdmission | None
     ) = None,
+    storage_provider: PluginConfigurationProvider,
 ) -> PreparedPluginSettingsReplacement:
     """Validate one settings replacement without performing its durable write."""
 
     _require_command_allowed(command_origin=command_origin, actor_id=actor_id)
     app_home = resolve_home(home)
-    db_path = database_path(app_home)
-    if not db_path.is_file():
-        raise PluginSettingsUnavailableError(
-            "Branespace home is not initialized; run `branespace init` first."
-        )
     try:
         normalized_plugin_id = validate_plugin_settings_plugin_id(plugin_id)
         normalized_expected_revision = validate_plugin_settings_revision(expected_revision)
@@ -345,9 +337,9 @@ def prepare_plugin_settings_replacement(
         raise PluginSettingsCommandValidationError(str(exc)) from exc
 
     # This storage-only precheck deliberately precedes schema/runtime discovery and
-    # provider metadata.  The service repeats the CAS inside BEGIN IMMEDIATE.
+    # provider metadata. The service repeats the CAS inside its write transaction.
     current_snapshot = _require_expected_revision_current(
-        db_path=db_path,
+        storage_provider=storage_provider,
         plugin_id=normalized_plugin_id,
         expected_revision=normalized_expected_revision,
     )
@@ -356,6 +348,7 @@ def prepare_plugin_settings_replacement(
     try:
         schema_artifact = resolve_activated_plugin_settings_schema(
             home=app_home,
+            storage_provider=storage_provider,
             plugin_source_roots=source_roots,
             plugin_id=normalized_plugin_id,
         )
@@ -370,6 +363,12 @@ def prepare_plugin_settings_replacement(
         plugin_source_roots=source_roots,
         schema_artifact=schema_artifact,
     )
+    if (manifest.domain_record_authority is not None or document.model_selectors) and not callable(
+        getattr(storage_provider, "runtime_session", None)
+    ):
+        raise PluginSettingsUnavailableError(
+            "Settings requiring runtime authority are unavailable through the configuration-only storage profile."
+        )
     declaration = manifest.domain_record_authority
     if declaration is not None:
         if current_snapshot is not None and (
@@ -407,10 +406,11 @@ def prepare_plugin_settings_replacement(
         plugin_source_roots=source_roots,
         runtime_snapshot=runtime_snapshot,
         document=document,
+        storage_provider=storage_provider,
     )
     return PreparedPluginSettingsReplacement(
         app_home=app_home,
-        database_path=db_path,
+        storage_provider=storage_provider,
         plugin_source_roots=source_roots,
         plugin_id=normalized_plugin_id,
         expected_revision=normalized_expected_revision,
@@ -442,13 +442,19 @@ def _require_command_allowed(
 
 def _require_expected_revision_current(
     *,
-    db_path: Path,
+    storage_provider: PluginConfigurationProvider,
     plugin_id: str,
     expected_revision: str | None,
 ) -> PluginSettingsSnapshot | None:
     try:
-        current = read_plugin_settings(db_path, plugin_id=plugin_id)
-    except (PluginSettingsReadError, PluginSettingsStorageError, ValueError) as exc:
+        with storage_provider.session(readonly=True) as session, session.read_snapshot():
+            current = session.settings.get(plugin_id=plugin_id)
+    except (
+        PluginConfigurationStorageError,
+        ConversationStorageError,
+        TransactionError,
+        ValueError,
+    ) as exc:
         raise PluginSettingsUnavailableError(PLUGIN_SETTINGS_COMMAND_UNAVAILABLE_REASON) from exc
     current_revision = None if current is None else current.revision
     if current_revision != expected_revision:
@@ -484,6 +490,7 @@ def _validate_model_selectors(
     plugin_source_roots: tuple[Path, ...],
     runtime_snapshot: PluginRuntimeLoadingResult | None,
     document: ValidatedPluginSettingsDocument,
+    storage_provider: PluginConfigurationProvider,
 ) -> None:
     selectors = tuple(sorted(document.model_selectors, key=lambda selector: selector.field_path))
     if not selectors:
@@ -494,6 +501,7 @@ def _validate_model_selectors(
             snapshot = load_plugin_runtime_providers(
                 home=app_home,
                 plugin_source_roots=plugin_source_roots,
+                storage_provider=storage_provider,
             )
         except Exception as exc:
             raise PluginSettingsUnavailableError(
@@ -512,6 +520,7 @@ def _validate_model_selectors(
                 provider_id=selector.provider_id,
                 model_id=selector.model_id,
                 capability_name=selector.capability_name,
+                storage_provider=storage_provider,
             )
         except Exception as exc:
             raise PluginSettingsUnavailableError(

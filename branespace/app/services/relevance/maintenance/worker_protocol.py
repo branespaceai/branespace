@@ -12,21 +12,9 @@ from branespace.app.services.models.embedding.bound_invocations import (
     _invoke_presealed_model_embedding,
 )
 from branespace.bootstrap.home.paths import resolve_home
-from branespace.data_layer.sqlite.database.manager import (
-    DatabaseSessionFactory,
-)
-from branespace.data_layer.sqlite.extensions.runtime.store import SQLiteRuntimeStore
-from branespace.data_layer.sqlite.governance.permissions.scoped_store import (
-    SQLiteScopedPermissionGrantStore,
-)
-from branespace.data_layer.sqlite.relevance.projections.abandonments import read_abandonment
 from branespace.data_layer.sqlite.relevance.projections.provider_database import (
     RelevanceProviderDatabaseMode,
 )
-from branespace.data_layer.sqlite.relevance.projections.store import (
-    SQLiteRelevanceHostProjectionCoordinationStore,
-)
-from branespace.data_layer.sqlite.transactions.snapshots import sqlite_read_snapshot
 from branespace.kernel.domain.extensions.runtime import JobState
 from branespace.kernel.domain.governance.commands import (
     INTERNAL_RELEVANCE_PROJECTION_MAINTENANCE_COMMAND_ORIGIN,
@@ -51,6 +39,7 @@ from branespace.kernel.ports.relevance.relevance_projections import (
 )
 from branespace.kernel.ports.substrate.secrets import SecretVault
 
+from ..persistence.projections import projection_storage_snapshot
 from ..runtime.context import (
     RELEVANCE_HOST_PROJECTION_WORKER_OPERATION_BINDING_SCHEMA_ID,
     RelevanceHostProjectionWorkerOperationBindingContext,
@@ -61,7 +50,8 @@ from ..runtime.database import (
     open_relevance_provider_database_controller,
     prepare_relevance_provider_database_binding,
 )
-from ..sources.canonical import canonical_growth_preserves_material
+from ..sources.canonical import is_message_source
+from ..sources.message_images import require_message_image_material_authority
 from .authorization import (
     require_relevance_host_projection_maintenance_authorization,
 )
@@ -156,7 +146,6 @@ class RelevanceHostProjectionWorkerInvoker:
         app_home: Path,
         plugin_source_roots: Iterable[Path],
         mounted_runtime: MountedPluginRuntime,
-        database_sessions: DatabaseSessionFactory,
         planner: RelevanceHostProjectionPlanner,
         vault: SecretVault | None,
     ) -> None:
@@ -165,8 +154,8 @@ class RelevanceHostProjectionWorkerInvoker:
             Path(root).expanduser().resolve() for root in plugin_source_roots
         )
         self._mounted_runtime = mounted_runtime
-        self._database_sessions = database_sessions
         self._planner = planner
+        self._storage = planner._storage
         self._vault = vault
 
     def invoke(
@@ -199,7 +188,7 @@ class RelevanceHostProjectionWorkerInvoker:
             prepared=prepared,
             operation=operation,
             phase=request.payload["phase"],
-            database_sessions=self._database_sessions,
+            storage=self._storage,
         )
         if request.payload.get("base_generation_handoff") != handoff:
             raise RelevanceHostProjectionMaintenanceUnavailable("base-generation handoff changed")
@@ -232,6 +221,35 @@ class RelevanceHostProjectionWorkerInvoker:
                 require_exact_target=require_exact_target,
                 retirement=retirement,
             )
+            require_material_authority()
+
+        def require_material_authority() -> None:
+            # A retained batch is no authority to disclose a now-unowned resource.
+            # Recovery-only requests carry no items and gain no content access.
+            with projection_storage_snapshot(storage=self._storage) as storage:
+                for item, tombstone in (
+                    *((item, False) for item in request.payload.get("items", ())),
+                    *((item, True) for item in request.payload.get("tombstones", ())),
+                ):
+                    identity = item["target"]["brane_id"]
+                    if is_message_source(prepared.source):
+                        message = storage.source.messages.get(identity)
+                        if message is None:
+                            raise RelevanceHostProjectionMaintenanceUnavailable(
+                                "relevance source authority is unavailable"
+                            )
+                        storage.source.require_message_material_authority(
+                            message, tombstone=tombstone
+                        )
+                        if not tombstone:
+                            require_message_image_material_authority(
+                                storage.source,
+                                source=message,
+                                item=item,
+                                declaration=prepared.source,
+                            )
+                    else:
+                        storage.source.require_owned_record(identity)
 
         def require_database_effect_current() -> None:
             # The full source/provider/ranking plan is fenced before provider
@@ -245,6 +263,10 @@ class RelevanceHostProjectionWorkerInvoker:
                 operation=operation,
                 retirement=retirement,
             )
+
+        def require_embedding_current() -> None:
+            require_database_effect_current()
+            require_material_authority()
 
         database = open_relevance_provider_database_controller(
             binding=database_binding,
@@ -314,10 +336,10 @@ class RelevanceHostProjectionWorkerInvoker:
                     raise RelevanceHostProjectionMaintenanceUnavailable("material batch changed")
 
             def prepare_dispatch() -> None:
-                require_database_effect_current()
+                require_embedding_current()
                 if before_dispatch is not None:
                     before_dispatch()
-                require_database_effect_current()
+                require_embedding_current()
 
             result = _invoke_presealed_model_embedding(
                 app_home=self._app_home,
@@ -328,14 +350,10 @@ class RelevanceHostProjectionWorkerInvoker:
                 material_inputs=material_inputs,
                 command_origin=INTERNAL_RELEVANCE_PROJECTION_MAINTENANCE_COMMAND_ORIGIN,
                 vault=self._vault,
-                # Full outer-plan currentness was checked immediately before
-                # entering the bound embedding service. Its own sink rechecks
-                # the exact child runtime/model grant; the high-frequency outer
-                # guard only needs the still-open operation and maintenance
-                # grant, matching host-local query embedding semantics.
-                pre_provider_revalidation=lambda: embedding_revalidation(
-                    require_database_effect_current
-                ),
+                # The child sink rechecks its exact model/runtime grant. Keep
+                # operation, maintenance and resource ownership current at the
+                # actual model boundary, after any intervening preparation.
+                pre_provider_revalidation=lambda: embedding_revalidation(require_embedding_current),
                 before_provider_dispatch=prepare_dispatch,
             )
             if result.invocation_state != "succeeded" or result.response is None:
@@ -419,10 +437,10 @@ class RelevanceHostProjectionWorkerInvoker:
             return
 
         def require_authorized(authority_scope) -> None:
-            require_relevance_host_projection_maintenance_authorization(
-                app_home=self._app_home,
-                authority_scope=authority_scope,
-            )
+            with projection_storage_snapshot(storage=self._storage) as storage:
+                require_relevance_host_projection_maintenance_authorization(
+                    authority_scope=authority_scope, storage=storage
+                )
 
         current = self._planner.revalidate_prepared(
             record=record,
@@ -436,13 +454,15 @@ class RelevanceHostProjectionWorkerInvoker:
             # was sealed. Prove that only immutable messages were appended;
             # retain the exact batch/operation and coalesce after its receipt.
             # Eligibility changes, change-back and other sources still fail.
-            with self._database_sessions.readonly() as connection:
-                if canonical_growth_preserves_material(
-                    connection,
-                    current.source,
-                    after_revision=target_revision,
-                    minimum_revision=current_revision,
-                ):
+            with projection_storage_snapshot(storage=self._storage) as storage:
+                growth = (
+                    storage.source.messages.growth_preserves_messages(
+                        after_revision=target_revision, minimum_revision=current_revision
+                    )
+                    if is_message_source(current.source)
+                    else False
+                )
+                if growth:
                     return
         if current_revision < target_revision or (
             require_exact_target and current_revision != target_revision
@@ -461,16 +481,21 @@ class RelevanceHostProjectionWorkerInvoker:
     ) -> None:
         """Fence one private database effect without reconstructing the full plan."""
 
-        with self._database_sessions.readonly() as connection:
-            store = SQLiteRelevanceHostProjectionCoordinationStore(connection)
+        with projection_storage_snapshot(storage=self._storage) as storage:
+            store = storage.projections
             durable = store.get(record.job_id)
             frozen = store.get_outcome_unknown_for_source(
                 source_authority_id=record.authorization.payload["source_authority_id"],
                 source_corpus_id=record.authorization.payload["source_corpus_id"],
                 source_plugin_id=record.authorization.payload["source_plugin_id"],
             )
-            job = SQLiteRuntimeStore(connection).get_job(record.job_id)
-            abandoned = read_abandonment(connection, record) if retirement else None
+            job = storage.runtime.get_job(record.job_id)
+            abandoned = store.read_abandonment(record) if retirement else None
+            if not retirement and type(prepared) is not PreparedRelevanceHostProjectionRecovery:
+                require_relevance_host_projection_maintenance_authorization(
+                    authority_scope=prepared.maintenance_authority_scope,
+                    storage=storage,
+                )
         if retirement:
             if (
                 type(prepared) is not PreparedRelevanceHostProjectionRecovery
@@ -502,10 +527,6 @@ class RelevanceHostProjectionWorkerInvoker:
             )
         if type(prepared) is PreparedRelevanceHostProjectionRecovery:
             return
-        require_relevance_host_projection_maintenance_authorization(
-            app_home=self._app_home,
-            authority_scope=prepared.maintenance_authority_scope,
-        )
 
 
 @dataclass(frozen=True, slots=True, repr=False)
@@ -582,7 +603,7 @@ def build_relevance_host_projection_worker_request(
     operation: RelevanceHostProjectionOperation,
     phase: str,
     batch: RelevanceHostProjectionBatch | None,
-    database_sessions: DatabaseSessionFactory | None = None,
+    storage,
 ) -> RelevanceHostProjectionWorkerRequest:
     payload: dict[str, Any] = {
         "schema_id": RELEVANCE_HOST_PROJECTION_WORKER_REQUEST_SCHEMA_ID,
@@ -633,7 +654,7 @@ def build_relevance_host_projection_worker_request(
         prepared=prepared,
         operation=operation,
         phase=phase,
-        database_sessions=database_sessions,
+        storage=storage,
     )
     if handoff is not None:
         payload["base_generation_handoff"] = handoff
@@ -652,7 +673,7 @@ def build_relevance_host_projection_worker_request(
     return RelevanceHostProjectionWorkerRequest(payload)
 
 
-def _base_generation_handoff(*, record, prepared, operation, phase, database_sessions):
+def _base_generation_handoff(*, record, prepared, operation, phase, storage):
     """Reconstruct prior custody; the historical grant supplies facts, never authority."""
     base = record.base_generation
     if (
@@ -661,12 +682,10 @@ def _base_generation_handoff(*, record, prepared, operation, phase, database_ses
         or base.maintenance_route_digest == record.maintenance_route_digest
     ):
         return None
-    if database_sessions is None:
-        raise RelevanceHostProjectionMaintenanceUnavailable("base-generation custody unavailable")
-    with database_sessions.readonly() as connection, sqlite_read_snapshot(connection):
-        store = SQLiteRelevanceHostProjectionCoordinationStore(connection)
+    with projection_storage_snapshot(storage=storage) as session:
+        store = session.projections
         previous = store.get(base.job_id)
-        job = SQLiteRuntimeStore(connection).get_job(base.job_id)
+        job = session.runtime.get_job(base.job_id)
         if (
             previous is None
             or previous.as_promoted_base_generation() != base
@@ -681,9 +700,7 @@ def _base_generation_handoff(*, record, prepared, operation, phase, database_ses
             raise RelevanceHostProjectionMaintenanceUnavailable("base-generation custody changed")
         digest = previous.authorization.payload["maintenance_authority_scope_digest"]
         grant = relevance_host_projection_maintenance_grant(authority_scope_digest=digest)
-        retained, _revision = SQLiteScopedPermissionGrantStore(
-            connection
-        ).get_current_with_event_revision(
+        retained, _revision = session.grants.get_current_with_event_revision(
             caller_plugin_id=grant.caller_plugin_id,
             capability_name=grant.capability_name,
             risk_class=grant.risk_class,

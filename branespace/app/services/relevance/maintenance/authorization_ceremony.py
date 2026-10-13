@@ -7,19 +7,6 @@ from enum import StrEnum
 from pathlib import Path
 
 from branespace.bootstrap.home.paths import resolve_home
-from branespace.data_layer.sqlite.database.manager import (
-    DatabaseSessionError,
-    DatabaseSessionFactory,
-)
-from branespace.data_layer.sqlite.governance.permissions.scoped_store import (
-    SQLiteScopedPermissionGrantStore,
-)
-from branespace.data_layer.sqlite.serialization.json_codec import JsonCodecError
-from branespace.data_layer.sqlite.substrate.events.store import SQLiteEventStore
-from branespace.data_layer.sqlite.transactions.unit_of_work import (
-    SQLiteUnitOfWork,
-    TransactionError,
-)
 from branespace.kernel.domain.extensions.relevance_declarations import RelevanceRouteKind
 from branespace.kernel.domain.governance.permissions import PermissionValidationError
 from branespace.kernel.domain.governance.scoped_permissions import (
@@ -40,8 +27,13 @@ from branespace.kernel.domain.relevance.host_projection_maintenance_authority im
     RelevanceHostProjectionMaintenanceAuthorityScope,
 )
 from branespace.kernel.domain.substrate.events import EventValidationError
+from branespace.kernel.domain.substrate.storage import CoreStorageUnavailable
+from branespace.kernel.ports.agents.conversation_storage import ConversationStorageError
+from branespace.kernel.ports.governance.permissions import ScopedPermissionGrantReadError
+from branespace.kernel.ports.substrate.transactions import TransactionError
 from branespace.kernel.services.permissions.scoped_grants import (
     ScopedPermissionGrantService,
+    ScopedPermissionRevokeResult,
 )
 
 from ..query.authorization import (
@@ -193,14 +185,13 @@ class RelevanceMaintenanceAuthorizationCeremony:
         self,
         *,
         app_home: Path,
-        database_sessions: DatabaseSessionFactory,
         planner: RelevanceHostProjectionPlanner,
     ) -> None:
         self._app_home = resolve_home(app_home)
-        self._database_sessions = database_sessions
         if type(planner) is not RelevanceHostProjectionPlanner:
             raise TypeError("relevance maintenance authorization planner is unavailable")
         self._planner = planner
+        self._storage = planner._storage
 
     def inspect(
         self, *, source_plugin_ids: frozenset[str] | None = None
@@ -226,10 +217,11 @@ class RelevanceMaintenanceAuthorizationCeremony:
                     records=records_by_plugin.get(source.source_plugin_id, ()),
                     generation=None,
                 )
-                grant = active_relevance_host_projection_maintenance_grant(
-                    app_home=self._app_home,
-                    authority_scope=prepared.maintenance_authority_scope,
-                )
+                with self._storage.open(readonly=True) as storage, storage.snapshot():
+                    grant = active_relevance_host_projection_maintenance_grant(
+                        authority_scope=prepared.maintenance_authority_scope,
+                        storage=storage,
+                    )
                 routes.append(
                     RelevanceMaintenanceAuthorizationRouteInspection(
                         source_plugin_id=source.source_plugin_id,
@@ -262,7 +254,11 @@ class RelevanceMaintenanceAuthorizationCeremony:
                         settings_review=exc.review,
                     )
                 )
-            except RelevanceHostProjectionMaintenanceUnavailable:
+            except (
+                RelevanceHostProjectionMaintenanceUnavailable,
+                CoreStorageUnavailable,
+                ConversationStorageError,
+            ):
                 routes.append(
                     RelevanceMaintenanceAuthorizationRouteInspection(
                         source_plugin_id=source.source_plugin_id,
@@ -303,7 +299,8 @@ class RelevanceMaintenanceAuthorizationCeremony:
             raise RelevanceAuthorizationCeremonyConflict("Selected embedding permission changed.")
         scope = permission.authority_scope
         self._mutate(
-            lambda service: service.grant(
+            lambda service, transaction: service.grant_in_current_transaction(
+                scope=transaction,
                 caller_plugin_id=permission.caller_plugin_id,
                 capability_name=MODEL_EMBED_CAPABILITY_NAME,
                 risk_class=MODEL_EMBED_REQUIRED_RISK_CLASS,
@@ -390,7 +387,8 @@ class RelevanceMaintenanceAuthorizationCeremony:
         scope: RelevanceHostProjectionMaintenanceAuthorityScope,
     ) -> None:
         self._mutate(
-            lambda service: service.grant(
+            lambda service, transaction: service.grant_in_current_transaction(
+                scope=transaction,
                 caller_plugin_id=(RELEVANCE_HOST_PROJECTION_MAINTENANCE_CALLER_PLUGIN_ID),
                 capability_name=RELEVANCE_HOST_PROJECTION_MAINTENANCE_PERMISSION_NAME,
                 risk_class=RELEVANCE_HOST_PROJECTION_MAINTENANCE_REQUIRED_RISK_CLASS,
@@ -404,7 +402,8 @@ class RelevanceMaintenanceAuthorizationCeremony:
 
     def _revoke(self, scope_digest: str) -> None:
         self._mutate(
-            lambda service: service.revoke(
+            lambda service, transaction: service.revoke_in_current_transaction(
+                scope=transaction,
                 caller_plugin_id=(RELEVANCE_HOST_PROJECTION_MAINTENANCE_CALLER_PLUGIN_ID),
                 capability_name=RELEVANCE_HOST_PROJECTION_MAINTENANCE_PERMISSION_NAME,
                 risk_class=RELEVANCE_HOST_PROJECTION_MAINTENANCE_REQUIRED_RISK_CLASS,
@@ -419,22 +418,35 @@ class RelevanceMaintenanceAuthorizationCeremony:
 
     def _mutate(self, operation, *, failure: str) -> None:
         try:
-            with self._database_sessions.existing() as connection:
-                transactions = SQLiteUnitOfWork(connection)
-                operation(
+            with self._storage.open() as storage, storage.transaction() as transaction:
+                result = operation(
                     ScopedPermissionGrantService(
-                        grants=SQLiteScopedPermissionGrantStore(connection),
-                        events=SQLiteEventStore(connection),
-                        transactions=transactions,
-                    )
+                        grants=storage.grants,
+                        events=storage.source.events,
+                        transactions=storage.source.transactions,
+                    ),
+                    transaction,
                 )
+                record = result.record if type(result) is ScopedPermissionRevokeResult else result
+                if record is not None:
+                    current = storage.permission_record(
+                        caller_plugin_id=record.caller_plugin_id,
+                        capability_name=record.capability_name,
+                        risk_class=record.risk_class,
+                        authority_scope_schema_id=record.authority_scope_schema_id,
+                        authority_scope_digest=record.authority_scope_digest,
+                    )
+                    if current != record:
+                        raise ScopedPermissionValidationError("Permission readback changed.")
         except (
             EventValidationError,
-            JsonCodecError,
+            ValueError,
             PermissionValidationError,
             ScopedPermissionValidationError,
             TransactionError,
-            DatabaseSessionError,
+            CoreStorageUnavailable,
+            ConversationStorageError,
+            ScopedPermissionGrantReadError,
         ) as exc:
             raise RelevanceAuthorizationCeremonyUnavailable(failure) from exc
 

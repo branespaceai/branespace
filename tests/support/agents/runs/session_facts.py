@@ -91,6 +91,7 @@ from tests.support.agents.runs.bindings import (
     MODEL_PROVIDER_ID,
     runtime_snapshot,
 )
+from tests.support.substrate.home import sqlite_storage_provider
 
 _RESERVED_AT = "2026-08-24T00:00:00Z"
 _FINALIZED_AT = "2026-08-24T00:00:01Z"
@@ -155,7 +156,7 @@ def begin_canonical_agent_run(
         requested_provider_id=agent_provider_id,
     )
     reservation = reserve_command_idempotency(
-        home=app_home,
+        storage_provider=sqlite_storage_provider(app_home),
         scope=scope,
         idempotency_key=idempotency_key,
         request_digest=command_idempotency_request_digest(
@@ -220,7 +221,7 @@ def finish_canonical_agent_run(
             raise AssertionError(f"canonical Agent Run did not complete: {terminal}")
         record = (
             complete_command_idempotency(
-                home=fixture.app_home,
+                storage_provider=sqlite_storage_provider(fixture.app_home),
                 expected_reservation=fixture.reservation,
                 scope=fixture.scope,
                 idempotency_key=fixture.idempotency_key,
@@ -250,7 +251,7 @@ def finish_canonical_agent_run(
             raise AssertionError(f"canonical Agent Run did not fail: {terminal}")
         record = (
             fail_command_idempotency(
-                home=fixture.app_home,
+                storage_provider=sqlite_storage_provider(fixture.app_home),
                 expected_reservation=fixture.reservation,
                 scope=fixture.scope,
                 idempotency_key=fixture.idempotency_key,

@@ -10,6 +10,7 @@ from contextlib import closing
 from pathlib import Path
 from unittest.mock import patch
 
+from branespace.app.runtime.storage.selection import initialize_selected_core
 from branespace.app.services.extensions.management.lifecycle.commands import (
     activate_plugin,
     enable_plugin,
@@ -37,7 +38,6 @@ from branespace.bootstrap.home.paths import ensure_home
 from branespace.data_layer.sqlite.database.manager import (
     connect_database,
     database_path,
-    initialize_database,
 )
 from branespace.data_layer.sqlite.substrate.events.store import SQLiteEventStore
 from branespace.kernel.domain.governance.commands import (
@@ -60,9 +60,9 @@ from branespace.kernel.ports.substrate.secrets import (
     SecretBackendUnavailable,
 )
 from branespace.kernel.services.secrets.service import SecretService
-from tools.repository.repository_paths import REPOSITORY_ROOT as PROJECT_ROOT
+from tests.support.plugins.catalog import PLUGIN_SOURCE_ROOTS
+from tests.support.substrate.home import sqlite_storage_provider
 
-PLUGIN_SOURCE_ROOTS = (PROJECT_ROOT / "plugins",)
 OPENAI_PLUGIN_ID = "ai.branespace.provider.openai"
 OPENAI_CONNECTION_TYPE_ID = "ai.branespace.provider.openai.connection.account"
 RAW_SECRET = "onboard-secret-value"
@@ -87,7 +87,9 @@ class ConnectionOnboardingTests(unittest.TestCase):
                 )
                 with (
                     patch.object(
-                        vault, "store_secret", side_effect=[
+                        vault,
+                        "store_secret",
+                        side_effect=[
                             *([None] * completed),
                             SecretBackendPreconditionUnavailable(RAW_SECRET),
                         ],
@@ -116,6 +118,7 @@ class ConnectionOnboardingTests(unittest.TestCase):
             vault = RecordingSecretVault()
 
             result = onboard_connection(
+                storage_provider=sqlite_storage_provider(app_home),
                 home=app_home,
                 plugin_source_roots=PLUGIN_SOURCE_ROOTS,
                 connection_type_id=OPENAI_CONNECTION_TYPE_ID,
@@ -154,6 +157,7 @@ class ConnectionOnboardingTests(unittest.TestCase):
             vault = RecordingSecretVault()
 
             onboarded = onboard_connection(
+                storage_provider=sqlite_storage_provider(app_home),
                 home=app_home,
                 plugin_source_roots=PLUGIN_SOURCE_ROOTS,
                 connection_type_id=OPENAI_CONNECTION_TYPE_ID,
@@ -169,6 +173,7 @@ class ConnectionOnboardingTests(unittest.TestCase):
             before_delete_sequence = last_event_sequence(app_home)
 
             deleted = delete_connection(
+                storage_provider=sqlite_storage_provider(app_home),
                 home=app_home,
                 connection_id=onboarded.connection_id,
                 command_origin=LOCAL_CLI_COMMAND_ORIGIN,
@@ -210,6 +215,7 @@ class ConnectionOnboardingTests(unittest.TestCase):
                 vault = RecordingSecretVault(existing_refs=(explicit_ref,))
 
                 onboarded = onboard_connection(
+                    storage_provider=sqlite_storage_provider(app_home),
                     home=app_home,
                     plugin_source_roots=PLUGIN_SOURCE_ROOTS,
                     connection_type_id=OPENAI_CONNECTION_TYPE_ID,
@@ -224,6 +230,7 @@ class ConnectionOnboardingTests(unittest.TestCase):
                 before_delete_sequence = last_event_sequence(app_home)
 
                 deleted = delete_connection(
+                    storage_provider=sqlite_storage_provider(app_home),
                     home=app_home,
                     connection_id=onboarded.connection_id,
                     command_origin=LOCAL_CLI_COMMAND_ORIGIN,
@@ -253,6 +260,7 @@ class ConnectionOnboardingTests(unittest.TestCase):
                 return_value=connection_id,
             ):
                 created = create_connection(
+                    storage_provider=sqlite_storage_provider(app_home),
                     home=app_home,
                     plugin_source_roots=PLUGIN_SOURCE_ROOTS,
                     connection_type_id=OPENAI_CONNECTION_TYPE_ID,
@@ -264,6 +272,7 @@ class ConnectionOnboardingTests(unittest.TestCase):
             before_delete_sequence = last_event_sequence(app_home)
 
             deleted = delete_connection(
+                storage_provider=sqlite_storage_provider(app_home),
                 home=app_home,
                 connection_id=created.connection_id,
                 command_origin=LOCAL_CLI_COMMAND_ORIGIN,
@@ -287,6 +296,7 @@ class ConnectionOnboardingTests(unittest.TestCase):
             vault = RecordingSecretVault()
 
             onboarded = onboard_connection(
+                storage_provider=sqlite_storage_provider(app_home),
                 home=app_home,
                 plugin_source_roots=PLUGIN_SOURCE_ROOTS,
                 connection_type_id=OPENAI_CONNECTION_TYPE_ID,
@@ -299,6 +309,7 @@ class ConnectionOnboardingTests(unittest.TestCase):
                 vault=vault,
             )
             first = delete_connection(
+                storage_provider=sqlite_storage_provider(app_home),
                 home=app_home,
                 connection_id=onboarded.connection_id,
                 command_origin=LOCAL_CLI_COMMAND_ORIGIN,
@@ -307,6 +318,7 @@ class ConnectionOnboardingTests(unittest.TestCase):
             before_second_delete_sequence = last_event_sequence(app_home)
 
             second = delete_connection(
+                storage_provider=sqlite_storage_provider(app_home),
                 home=app_home,
                 connection_id=onboarded.connection_id,
                 command_origin=LOCAL_CLI_COMMAND_ORIGIN,
@@ -333,6 +345,7 @@ class ConnectionOnboardingTests(unittest.TestCase):
             onboard_vault = RecordingSecretVault()
 
             onboarded = onboard_connection(
+                storage_provider=sqlite_storage_provider(app_home),
                 home=app_home,
                 plugin_source_roots=PLUGIN_SOURCE_ROOTS,
                 connection_type_id=OPENAI_CONNECTION_TYPE_ID,
@@ -349,13 +362,18 @@ class ConnectionOnboardingTests(unittest.TestCase):
 
             with self.assertRaises(ConnectionCommandError) as context:
                 delete_connection(
+                    storage_provider=sqlite_storage_provider(app_home),
                     home=app_home,
                     connection_id=onboarded.connection_id,
                     command_origin=LOCAL_CLI_COMMAND_ORIGIN,
                     vault=failing_vault,
                 )
 
-            inspected = get_connection(home=app_home, connection_id=onboarded.connection_id)
+            inspected = get_connection(
+                storage_provider=sqlite_storage_provider(app_home),
+                home=app_home,
+                connection_id=onboarded.connection_id,
+            )
             events = read_events_after(app_home, before_delete_sequence)
 
         self.assertEqual(inspected.connection.status, "deleted")
@@ -378,6 +396,7 @@ class ConnectionOnboardingTests(unittest.TestCase):
             onboard_vault = RecordingSecretVault()
 
             onboarded = onboard_connection(
+                storage_provider=sqlite_storage_provider(app_home),
                 home=app_home,
                 plugin_source_roots=PLUGIN_SOURCE_ROOTS,
                 connection_type_id=OPENAI_CONNECTION_TYPE_ID,
@@ -391,6 +410,7 @@ class ConnectionOnboardingTests(unittest.TestCase):
             )
             with self.assertRaises(ConnectionCommandError):
                 delete_connection(
+                    storage_provider=sqlite_storage_provider(app_home),
                     home=app_home,
                     connection_id=onboarded.connection_id,
                     command_origin=LOCAL_CLI_COMMAND_ORIGIN,
@@ -399,6 +419,7 @@ class ConnectionOnboardingTests(unittest.TestCase):
             retry_vault = RecordingSecretVault()
 
             result = delete_connection(
+                storage_provider=sqlite_storage_provider(app_home),
                 home=app_home,
                 connection_id=onboarded.connection_id,
                 command_origin=LOCAL_CLI_COMMAND_ORIGIN,
@@ -419,6 +440,7 @@ class ConnectionOnboardingTests(unittest.TestCase):
             vault = RecordingSecretVault()
 
             onboarded = onboard_connection(
+                storage_provider=sqlite_storage_provider(app_home),
                 home=app_home,
                 plugin_source_roots=PLUGIN_SOURCE_ROOTS,
                 connection_type_id=OPENAI_CONNECTION_TYPE_ID,
@@ -432,33 +454,30 @@ class ConnectionOnboardingTests(unittest.TestCase):
             )
             before_delete_sequence = last_event_sequence(app_home)
 
-            class FailingEventStore:
-                def __init__(self, connection: object) -> None:
-                    self.connection = connection
+            original_append = SQLiteEventStore.append
 
-                def list_events_by_type(self, *, event_types: tuple[str, ...]):
-                    return SQLiteEventStore(self.connection).list_events_by_type(
-                        event_types=event_types
-                    )
-
-                def append(self, **kwargs: object) -> object:
+            def fail_delete_metadata(store, **kwargs):
+                if kwargs["event_type"] == SECRET_DELETED_EVENT_TYPE:
                     raise sqlite3.OperationalError(raw_failure_detail)
+                return original_append(store, **kwargs)
 
             with (
-                patch(
-                    "branespace.app.services.governance.connections.lifecycle.secret_cleanup.SQLiteEventStore",
-                    FailingEventStore,
-                ),
+                patch.object(SQLiteEventStore, "append", fail_delete_metadata),
                 self.assertRaises(ConnectionCommandError) as context,
             ):
                 delete_connection(
+                    storage_provider=sqlite_storage_provider(app_home),
                     home=app_home,
                     connection_id=onboarded.connection_id,
                     command_origin=LOCAL_CLI_COMMAND_ORIGIN,
                     vault=vault,
                 )
 
-            inspected = get_connection(home=app_home, connection_id=onboarded.connection_id)
+            inspected = get_connection(
+                storage_provider=sqlite_storage_provider(app_home),
+                home=app_home,
+                connection_id=onboarded.connection_id,
+            )
             events = read_events_after(app_home, before_delete_sequence)
 
         generated_ref = f"os:{onboarded.connection_id}.api_key"
@@ -510,6 +529,7 @@ class ConnectionOnboardingTests(unittest.TestCase):
             vault = RecordingSecretVault()
 
             result = onboard_connection(
+                storage_provider=sqlite_storage_provider(app_home),
                 home=app_home,
                 plugin_source_roots=PLUGIN_SOURCE_ROOTS,
                 connection_type_id=OPENAI_CONNECTION_TYPE_ID,
@@ -565,6 +585,7 @@ class ConnectionOnboardingTests(unittest.TestCase):
             vault = RecordingSecretVault(existing_refs=("env:OPENAI_API_KEY",))
 
             result = onboard_connection(
+                storage_provider=sqlite_storage_provider(app_home),
                 home=app_home,
                 plugin_source_roots=PLUGIN_SOURCE_ROOTS,
                 connection_type_id=OPENAI_CONNECTION_TYPE_ID,
@@ -595,6 +616,7 @@ class ConnectionOnboardingTests(unittest.TestCase):
 
                 with self.assertRaises(SecretCommandError) as context:
                     onboard_connection(
+                        storage_provider=sqlite_storage_provider(app_home),
                         home=app_home,
                         plugin_source_roots=PLUGIN_SOURCE_ROOTS,
                         connection_type_id=OPENAI_CONNECTION_TYPE_ID,
@@ -640,6 +662,7 @@ class ConnectionOnboardingTests(unittest.TestCase):
 
                 with self.assertRaisesRegex(ConnectionCommandError, expected_message):
                     onboard_connection(
+                        storage_provider=sqlite_storage_provider(app_home),
                         home=app_home,
                         plugin_source_roots=PLUGIN_SOURCE_ROOTS,
                         connection_type_id=OPENAI_CONNECTION_TYPE_ID,
@@ -667,6 +690,7 @@ class ConnectionOnboardingTests(unittest.TestCase):
 
             with self.assertRaises(ConnectionCommandError) as context:
                 onboard_connection(
+                    storage_provider=sqlite_storage_provider(app_home),
                     home=app_home,
                     plugin_source_roots=PLUGIN_SOURCE_ROOTS,
                     connection_type_id=OPENAI_CONNECTION_TYPE_ID,
@@ -694,21 +718,15 @@ class ConnectionOnboardingTests(unittest.TestCase):
             before_sequence = last_event_sequence(app_home)
             vault = RecordingSecretVault()
 
-            class FailingEventStore:
-                def __init__(self, connection: object) -> None:
-                    self.connection = connection
-
-                def append(self, **kwargs: object) -> object:
-                    raise sqlite3.OperationalError(f"append failed with {raw_value}")
-
             with (
                 patch(
-                    "branespace.app.services.governance.connections.lifecycle.onboarding.SQLiteEventStore",
-                    FailingEventStore,
+                    "branespace.data_layer.sqlite.substrate.events.store.SQLiteEventStore.append",
+                    side_effect=sqlite3.OperationalError(f"append failed with {raw_value}"),
                 ),
                 self.assertRaises(SecretCommandError) as context,
             ):
                 onboard_connection(
+                    storage_provider=sqlite_storage_provider(app_home),
                     home=app_home,
                     plugin_source_roots=PLUGIN_SOURCE_ROOTS,
                     connection_type_id=OPENAI_CONNECTION_TYPE_ID,
@@ -741,6 +759,7 @@ class ConnectionOnboardingTests(unittest.TestCase):
 
                 with self.assertRaises(SecretCommandError) as context:
                     onboard_connection(
+                        storage_provider=sqlite_storage_provider(app_home),
                         home=app_home,
                         plugin_source_roots=PLUGIN_SOURCE_ROOTS,
                         connection_type_id=OPENAI_CONNECTION_TYPE_ID,
@@ -823,7 +842,7 @@ class FailingDeleteSecretVault:
 
 def initialized_home(root: Path) -> Path:
     app_home = ensure_home(root / ".branespace")
-    initialize_database(app_home)
+    initialize_selected_core(app_home)
     return app_home
 
 

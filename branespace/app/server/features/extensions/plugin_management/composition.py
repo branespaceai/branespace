@@ -34,13 +34,16 @@ from branespace.app.services.extensions.management.lifecycle import (
 from branespace.app.services.extensions.management.lifecycle import (
     PluginLifecycleIdentityConflict as AppPluginLifecycleIdentityConflict,
 )
+from branespace.app.services.extensions.management.lifecycle.activity import (
+    selected_agent_activity_reader,
+)
 from branespace.app.services.extensions.management.lifecycle.admission import (
     PluginLifecycleAdmission,
     PluginLifecycleAdmissionUnavailable,
     PluginLifecycleAgentActivity,
 )
 from branespace.app.services.extensions.management.lifecycle.queries import (
-    activation_statuses_for_home,
+    configuration_facts_for_home,
 )
 from branespace.app.services.extensions.management.settings import (
     PluginSettingsCommandValidationError,
@@ -59,11 +62,9 @@ from branespace.app.services.extensions.runtime import (
     PluginRuntimeLoadState,
     current_runtime_loading_result,
 )
-from branespace.data_layer.sqlite.database.manager import database_path
-from branespace.data_layer.sqlite.extensions.plugins.agent_activity import (
-    has_pending_agent_activity,
-)
 from branespace.kernel.domain.governance.commands import LOCAL_HTTP_COMMAND_ORIGIN
+from branespace.kernel.ports.extensions.configuration import PluginConfigurationProvider
+from branespace.kernel.ports.substrate.transactions import TransactionOutcomeUnknownError
 from branespace.kernel.services.extensions.plugins.activation import manifest_contract_digest
 from branespace.surfaces.http.features.extensions.plugin_management.contracts import (
     ActivatedCapabilityDeclarationProjection,
@@ -95,6 +96,7 @@ from branespace.surfaces.http.features.extensions.plugin_management.contracts im
     PluginPreflightProjection,
     PluginSettingsListProjection,
     PluginSettingsNotFound,
+    PluginSettingsOutcomeUnknown,
     PluginSettingsProjection,
     PluginSettingsRevisionConflict,
     PluginSettingsUnavailable,
@@ -112,15 +114,18 @@ class AppActivatedPluginContractReader:
         *,
         app_home: Path,
         plugin_source_roots: Iterable[str | Path],
+        storage_provider: PluginConfigurationProvider | None = None,
     ) -> None:
         self._app_home = app_home
         self._plugin_source_roots = tuple(Path(root) for root in plugin_source_roots)
+        self._storage_provider = storage_provider
 
     def list_activated_plugin_contracts(self) -> ActivatedPluginContractCatalogProjection:
         return activated_plugin_contract_catalog_projection_from_result(
             list_activated_plugin_contracts(
                 home=self._app_home,
                 plugin_source_roots=self._plugin_source_roots,
+                storage_provider=self._storage_provider,
             )
         )
 
@@ -332,7 +337,11 @@ class AppPluginListReader:
         plugin_source_roots: Iterable[str | Path],
         runtime_loaded_plugin_ids: Iterable[str] = (),
         mounted_runtime: MountedPluginRuntime | None = None,
+        storage_provider: PluginConfigurationProvider,
     ) -> None:
+        if storage_provider is None:
+            raise TypeError("Plugin inspection requires selected storage.")
+        self._storage_provider = storage_provider
         self._app_home = app_home
         self._plugin_source_roots = tuple(Path(root) for root in plugin_source_roots)
         self._runtime_loaded_plugin_ids = tuple(runtime_loaded_plugin_ids)
@@ -344,6 +353,7 @@ class AppPluginListReader:
                 home=self._app_home,
                 plugin_source_roots=self._plugin_source_roots,
                 runtime_loaded_plugin_ids=self._current_runtime_loaded_plugin_ids(),
+                storage_provider=self._storage_provider,
             )
         )
         if (
@@ -352,7 +362,9 @@ class AppPluginListReader:
             or projection.lifecycle_error
         ):
             return projection
-        activations, error = activation_statuses_for_home(self._app_home)
+        _, (activations, error) = configuration_facts_for_home(
+            self._app_home, storage_provider=self._storage_provider
+        )
         if error is not None:
             return projection
         entries = []
@@ -393,9 +405,15 @@ class AppPluginLifecycleCommand:
         plugin_source_roots: Iterable[str | Path],
         lifecycle_admission: PluginLifecycleAdmission | None = None,
         mounted_runtime: MountedPluginRuntime | None = None,
+        storage_provider: PluginConfigurationProvider,
     ) -> None:
+        if storage_provider is None:
+            raise TypeError("Plugin lifecycle requires selected storage.")
+        self._storage_provider = storage_provider
         self._lifecycle_admission = lifecycle_admission or PluginLifecycleAdmission(
-            has_pending_activity=lambda: has_pending_agent_activity(database_path(app_home)),
+            has_pending_activity=selected_agent_activity_reader(
+                app_home, storage_provider=storage_provider
+            ),
         )
         self._app_home = app_home
         self._plugin_source_roots = tuple(Path(root) for root in plugin_source_roots)
@@ -413,6 +431,7 @@ class AppPluginLifecycleCommand:
         try:
             result = self._lifecycle_admission.change_plugin(
                 install_plugin,
+                storage_provider=self._storage_provider,
                 home=self._app_home,
                 plugin_id=plugin_id,
                 plugin_source_roots=self._plugin_source_roots,
@@ -485,6 +504,7 @@ class AppPluginLifecycleCommand:
         try:
             result = self._lifecycle_admission.change_plugin(
                 command,
+                storage_provider=self._storage_provider,
                 home=self._app_home,
                 plugin_id=plugin_id,
                 command_origin=LOCAL_HTTP_COMMAND_ORIGIN,
@@ -519,6 +539,7 @@ class AppPluginLifecycleCommand:
         try:
             with self._lifecycle_admission.plugin_change():
                 result = activate_plugin(
+                    storage_provider=self._storage_provider,
                     home=self._app_home,
                     plugin_id=plugin_id,
                     plugin_source_roots=self._plugin_source_roots,
@@ -706,13 +727,18 @@ class AppPluginPreflightReader:
         *,
         app_home: Path,
         plugin_source_roots: Iterable[str | Path],
+        storage_provider: PluginConfigurationProvider,
     ) -> None:
+        if storage_provider is None:
+            raise TypeError("Plugin preflight requires selected storage.")
+        self._storage_provider = storage_provider
         self._app_home = app_home
         self._plugin_source_roots = tuple(Path(root) for root in plugin_source_roots)
 
     def preflight(self) -> PluginPreflightProjection:
         return plugin_preflight_projection_from_result(
             preflight_plugins(
+                storage_provider=self._storage_provider,
                 home=self._app_home,
                 plugin_source_roots=self._plugin_source_roots,
             )
@@ -776,7 +802,9 @@ class AppPluginSettingsService:
         app_home: Path | None,
         plugin_source_roots: Iterable[str | Path],
         runtime_snapshot: PluginRuntimeLoadingResult | MountedPluginRuntime,
+        storage_provider: PluginConfigurationProvider,
     ) -> None:
+        self._storage_provider = storage_provider
         self._app_home = app_home
         self._plugin_source_roots = tuple(Path(root) for root in plugin_source_roots)
         self._runtime_snapshot = runtime_snapshot
@@ -785,6 +813,7 @@ class AppPluginSettingsService:
         try:
             result = list_plugin_settings(
                 home=self._app_home,
+                storage_provider=self._storage_provider,
                 limit=limit,
             )
         except PluginSettingsQueryError:
@@ -797,7 +826,9 @@ class AppPluginSettingsService:
 
     def get_plugin_settings(self, *, plugin_id: str) -> PluginSettingsProjection:
         try:
-            result = get_plugin_settings(home=self._app_home, plugin_id=plugin_id)
+            result = get_plugin_settings(
+                home=self._app_home, plugin_id=plugin_id, storage_provider=self._storage_provider
+            )
         except PluginSettingsNotFoundError:
             raise PluginSettingsNotFound from None
         except PluginSettingsQueryError:
@@ -814,6 +845,7 @@ class AppPluginSettingsService:
         try:
             result = replace_plugin_settings(
                 home=self._app_home,
+                storage_provider=self._storage_provider,
                 plugin_source_roots=self._plugin_source_roots,
                 plugin_id=plugin_id,
                 settings=settings,
@@ -822,6 +854,8 @@ class AppPluginSettingsService:
                 actor_id=None,
                 runtime_snapshot=current_runtime_loading_result(self._runtime_snapshot),
             )
+        except TransactionOutcomeUnknownError:
+            raise PluginSettingsOutcomeUnknown from None
         except PluginSettingsRevisionConflictError:
             raise PluginSettingsRevisionConflict from None
         except PluginSettingsCommandValidationError:

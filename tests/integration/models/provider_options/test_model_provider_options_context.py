@@ -27,6 +27,7 @@ from tests.support.models.provider_options import (
     _resolver_body,
     _write_json,
 )
+from tests.support.substrate.home import sqlite_storage_provider
 
 
 class ModelProviderOptionsConnectionContextTests(unittest.TestCase):
@@ -188,6 +189,7 @@ class ModelProviderOptionsConnectionContextTests(unittest.TestCase):
             retained = _build_fixture(Path(retained_tmpdir))
             context = ModelProviderOptionsContext(
                 app_home=retained.app_home,
+                storage_provider=sqlite_storage_provider(retained.app_home),
                 plugin_source_roots=(retained.plugin_source_root,),
                 selected_provider_plugin_id=PROVIDER_PLUGIN_ID,
                 bound_connection_type_id=CONNECTION_TYPE_ID,

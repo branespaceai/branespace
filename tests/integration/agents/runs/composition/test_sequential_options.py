@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import asyncio
+import os
 import tempfile
 import unittest
 from contextlib import closing
@@ -44,6 +46,8 @@ from branespace.kernel.domain.computer.resources.resource_selections import (
 )
 from branespace.kernel.domain.models.model_inference import MODEL_INFER_CAPABILITY_NAME
 from branespace.kernel.domain.substrate.json_values import to_json_compatible
+from tests.integration.substrate.persistence import test_conversation_storage as _storage_base
+from tests.integration.substrate.persistence import test_runtime_storage as _runtime_base
 from tests.support.agents.sequential.runtime import (
     AGENT_PROVIDER_ID,
     SequentialRuntimeFixture,
@@ -699,3 +703,171 @@ def _nested_keys(value: object) -> set[str]:
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class SelectedSequentialOptionsContract:
+    def test_real_selected_model_computer_options_and_partial_profile_guards(self):
+        from branespace.app.services.agents.sequential_presets import (
+            create_sequential_agent_run_composition_preset_v5,
+            inspect_sequential_agent_run_composition_preset_availability,
+        )
+        from branespace.app.services.agents.sequential_presets.storage import (
+            select_sequential_profile_storage,
+        )
+        from branespace.app.services.extensions.management.lifecycle.commands import disable_plugin
+        from branespace.app.services.extensions.runtime import (
+            load_plugin_runtime_providers,
+            mount_plugin_runtime,
+        )
+        from tests.support.agents.sequential import runtime as sequential
+        from tests.support.plugins.catalog import CORE_PLUGIN_SOURCE_ROOT
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            source = Path(tmpdir)
+            call_log = source / "computer-calls.log"
+            sequential._write_computer_plugin(
+                source,
+                response_payload={"schema_version": 1, "outcome": "launch_failed"},
+                call_log_path=call_log,
+            )
+            roots = (
+                CORE_PLUGIN_SOURCE_ROOT,
+                Path(os.environ["BRANESPACE_TEST_ENGINE_ROOT"]),
+                source,
+            )
+            agent_plugin = "ai.branespace.core.agentic_engine"
+            agent_provider = agent_plugin + ".agent_run.sequential_trusted_host"
+            model_plugin = "ai.branespace.provider.openai"
+            model_provider = model_plugin + ".default"
+            for plugin in (agent_plugin, model_plugin, sequential.COMPUTER_PLUGIN_ID):
+                result = _runtime_base.RuntimeStorageContract.activate(self, plugin, roots)
+                self.assertTrue(result.activated)
+            runtime = load_plugin_runtime_providers(
+                home=self.home,
+                storage_provider=self.provider,
+                plugin_source_roots=roots,
+            )
+            mounted = mount_plugin_runtime(
+                home=self.home, source_roots=roots, loading_result=runtime
+            )
+            self.addCleanup(lambda: asyncio.run(mounted.stop()))
+            context = select_sequential_profile_storage(self.home, self.provider)
+            args = dict(
+                home=self.home,
+                plugin_source_roots=roots,
+                mounted_runtime=mounted,
+                agent_provider_id=agent_provider,
+                exact_model_provider_id=model_provider,
+                exact_model_id="gpt-5.6",
+                exact_model_only=True,
+                storage_context=context,
+            )
+            result = query_sequential_run_composition_options(**args)
+            self.assertEqual(
+                result.state, SequentialRunCompositionOptionsState.READY, result.reason
+            )
+            self.assertEqual(result.options.model_options[0].model_id, "gpt-5.6")
+            self.assertEqual(len(result.options.computer_options), 1)
+            created = create_sequential_agent_run_composition_preset_v5(
+                home=self.home,
+                storage_provider=self.provider,
+                display_name="Selected profile",
+                agent_provider_id=agent_provider,
+                agent_provider_plugin_id=agent_plugin,
+                model_provider_id=model_provider,
+                model_provider_plugin_id=model_plugin,
+                model_id="gpt-5.6",
+                memory_mode="disabled",
+                memory_plugin_id=None,
+                memory_recall_provider_id=None,
+                memory_observe_provider_id=None,
+                memory_scope_id=None,
+                image_generation_provider_id=None,
+                image_generation_provider_plugin_id=None,
+                image_generation_model_id=None,
+                web_search_provider_id=None,
+                web_search_provider_plugin_id=None,
+                web_search_model_id=None,
+                computer_selection_id=result.options.computer_options[0].computer_selection_id,
+                command_origin="local.cli",
+            ).preset
+            availability_args = dict(
+                home=self.home,
+                plugin_source_roots=roots,
+                mounted_runtime=mounted,
+                storage_context=context,
+            )
+            available = inspect_sequential_agent_run_composition_preset_availability(
+                created,
+                **availability_args,
+            )
+            self.assertEqual(available.state, "available", available.reason)
+            with (
+                patch(
+                    "branespace.app.services.agents.sequential_presets.availability."
+                    "prepare_sequential_memory_child_authority",
+                    side_effect=AssertionError("partial profile must not prepare local Memory"),
+                ),
+                patch(
+                    "branespace.app.services.agents.sequential_presets.availability."
+                    "resolve_agent_tool_provider_option",
+                    side_effect=AssertionError(
+                        "partial profile must not inspect local tool checks"
+                    ),
+                ),
+            ):
+                for replacement in (
+                    {"memory_mode": "bound", "memory_plugin_id": "fixture.memory"},
+                    {"image_generation_provider_id": "fixture.image"},
+                    {"web_search_provider_id": "fixture.search"},
+                ):
+                    blocked = inspect_sequential_agent_run_composition_preset_availability(
+                        replace(created, **replacement),
+                        **availability_args,
+                    )
+                    self.assertEqual(blocked.state, "indeterminate")
+            candidates = (
+                SequentialRunMemoryScopeCandidate(
+                    memory_recall_provider_id="fixture.memory.recall",
+                    memory_observe_provider_id="fixture.memory.observe",
+                    memory_scope_id="fixture.memory.scope",
+                ),
+            )
+            blocked = query_sequential_run_composition_options(
+                **args,
+                memory_scope_candidates=candidates,
+            )
+            self.assertEqual(blocked.state, SequentialRunCompositionOptionsState.READY)
+            self.assertEqual(blocked.options.memory_bound_options, ())
+            disable_plugin(
+                home=self.home,
+                storage_provider=self.provider,
+                plugin_id=model_plugin,
+                command_origin="local.cli",
+            )
+            stale = query_sequential_run_composition_options(**args)
+            self.assertEqual(stale.state, SequentialRunCompositionOptionsState.UNAVAILABLE)
+            self.assertFalse(call_log.exists())
+        if hasattr(self, "destination"):
+            self.assertFalse(database_path(self.home).exists())
+
+
+@unittest.skipUnless(
+    os.environ.get("BRANESPACE_TEST_ENGINE_ROOT"), "standalone source not supplied"
+)
+class SQLiteSelectedSequentialOptionsTests(SelectedSequentialOptionsContract, unittest.TestCase):
+    setUp = _runtime_base.SQLiteRuntimeStorageTests.setUp
+    reopen = _storage_base.SQLiteConversationStorageTests.reopen
+
+
+@unittest.skipUnless(
+    os.environ.get("BRANESPACE_TEST_ENGINE_ROOT")
+    and os.environ.get("BRANESPACE_TEST_POSTGRES_ENV")
+    and os.environ.get("BRANESPACE_TEST_POSTGRES_PORT"),
+    "disposable PostgreSQL/source not supplied",
+)
+class PostgreSQLSelectedSequentialOptionsTests(
+    SelectedSequentialOptionsContract, unittest.TestCase
+):
+    setUp = _storage_base.PostgreSQLConversationStorageTests.setUp
+    reopen = _storage_base.PostgreSQLConversationStorageTests.reopen

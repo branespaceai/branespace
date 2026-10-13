@@ -41,6 +41,7 @@ from tests.integration.agents.function_tool_preparation.submissions import (
 )
 from tests.integration.agents.function_tools.profiles.test_http_presets import PATH, services
 from tests.support.extensions.mcp_gateway import fault_server, reply, tool
+from tests.support.substrate.home import sqlite_storage_provider
 
 
 class FunctionToolCatalogChangeResponseTests(unittest.TestCase):
@@ -252,6 +253,7 @@ class FunctionToolCatalogChangeResponseTests(unittest.TestCase):
 
         hosted = self.f.f.f
         restarted = AppFunctionToolWebEndpoint(
+            storage_provider=sqlite_storage_provider(self.profile.home),
             app_home=self.profile.home,
             plugin_source_roots=self.profile.source_roots,
             mounted_runtime=self.profile.mounted_runtime,

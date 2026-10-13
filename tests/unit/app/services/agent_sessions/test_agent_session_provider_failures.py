@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import unittest
 from dataclasses import replace
-from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
@@ -69,6 +68,26 @@ _OTHER_DIGEST = "sha256:" + ("b" * 64)
 
 
 class AgentSessionProviderFailureProjectionTests(unittest.TestCase):
+    def test_bound_model_reads_the_same_selected_snapshot_and_reuses_its_head(self):
+        provider, storage = _provider()
+        with patch(
+            "branespace.app.services.agents.sessions.projections.provider_failures.validate_agent_run_facts",
+            return_value=_facts(provider_failure_code="timeout"),
+        ) as validator:
+            reader = AgentSessionProviderFailureCodeReader(storage_provider=provider)
+            self.assertEqual(reader(_turn()), "timeout")
+            self.assertEqual(reader(_turn()), "timeout")
+            validator.assert_called_once_with(
+                runtime=storage.runtime,
+                events=storage.events,
+                relations=storage.relations,
+                job_id=_JOB_ID,
+            )
+            storage.events.head_sequence.return_value = 1
+            self.assertEqual(reader(_turn()), "timeout")
+            self.assertEqual(validator.call_count, 2)
+            storage.sequential_diagnostics.read_failed_model_tail.assert_not_called()
+
     def test_exact_linked_terminal_projects_specific_code(self) -> None:
         self.assertEqual(
             provider_failure_code_from_validated_agent_run_facts(
@@ -138,25 +157,21 @@ class AgentSessionProviderFailureProjectionTests(unittest.TestCase):
                 )
 
     def test_missing_turn_provenance_and_failed_reads_remain_generic(self) -> None:
+        provider, storage = _provider()
         with patch(
-            "branespace.app.services.agents.sessions.projections.provider_failures.read_agent_run_facts",
+            "branespace.app.services.agents.sessions.projections.provider_failures.validate_agent_run_facts",
             side_effect=RuntimeError("database unavailable"),
         ):
-            self.assertIsNone(
-                read_agent_session_turn_provider_failure_code(
-                    app_home=Path("/unused"),
-                    turn=_turn(),
-                )
-            )
+            reader = AgentSessionProviderFailureCodeReader(storage_provider=provider)
+            self.assertIsNone(reader(_turn()))
 
         without_job = replace(_turn(), job_id=None)
         with patch(
-            "branespace.app.services.agents.sessions.projections.provider_failures.read_agent_run_facts"
+            "branespace.app.services.agents.sessions.projections.provider_failures.validate_agent_run_facts"
         ) as reader:
             self.assertIsNone(
                 read_agent_session_turn_provider_failure_code(
-                    app_home=Path("/unused"),
-                    turn=without_job,
+                    storage_session=storage, turn=without_job
                 )
             )
             reader.assert_not_called()
@@ -165,6 +180,7 @@ class AgentSessionProviderFailureProjectionTests(unittest.TestCase):
         self,
     ) -> None:
         turn = _sequential_turn()
+        _, storage = _provider()
         inspection = _sequential_inspection()
         terminal = _sequential_terminal(provider_failure_code="transport_failed")
         trace = _sequential_trace(provider_failure_code="transport_failed")
@@ -198,12 +214,12 @@ class AgentSessionProviderFailureProjectionTests(unittest.TestCase):
         ) as sequential_reader:
             self.assertEqual(
                 read_agent_session_turn_provider_failure_code(
-                    app_home=Path("/unused"),
+                    storage_session=storage,
                     turn=turn,
                 ),
                 "transport_failed",
             )
-        sequential_reader.assert_called_once_with(app_home=Path("/unused"), turn=turn)
+        sequential_reader.assert_called_once_with(storage_session=storage, turn=turn)
 
     def test_sequential_failure_read_uses_one_bounded_tail_snapshot(self) -> None:
         turn = _sequential_turn()
@@ -232,8 +248,8 @@ class AgentSessionProviderFailureProjectionTests(unittest.TestCase):
             observation_fact_count=0,
             resource_quarantined=False,
         )
-        sqlite_reader = MagicMock()
-        sqlite_reader.read.return_value = rows
+        provider, storage = _provider()
+        storage.sequential_diagnostics.read_failed_model_tail.return_value = rows
         inspector = MagicMock()
         inspector.inspect.return_value = _sequential_inspection(
             move_count=1_000,
@@ -244,12 +260,7 @@ class AgentSessionProviderFailureProjectionTests(unittest.TestCase):
         with (
             patch(
                 "branespace.app.services.agents.sessions.projections.provider_failures."
-                "SQLiteSequentialInspectionReader",
-                return_value=sqlite_reader,
-            ) as reader_type,
-            patch(
-                "branespace.app.services.agents.sessions.projections.provider_failures."
-                "sequential_inspection_snapshot_from_sqlite_rows",
+                "sequential_inspection_snapshot_from_rows",
                 return_value=snapshot,
             ) as snapshot_from_rows,
             patch(
@@ -258,7 +269,7 @@ class AgentSessionProviderFailureProjectionTests(unittest.TestCase):
                 return_value=inspector,
             ),
         ):
-            code_reader = AgentSessionProviderFailureCodeReader(app_home=Path("/unused"))
+            code_reader = AgentSessionProviderFailureCodeReader(storage_provider=provider)
             self.assertEqual(
                 code_reader(turn),
                 "transport_failed",
@@ -268,12 +279,11 @@ class AgentSessionProviderFailureProjectionTests(unittest.TestCase):
                 "transport_failed",
             )
 
-        reader_type.assert_called_once()
-        sqlite_reader.read.assert_called_once_with(
-            job_id=_JOB_ID,
-            after_sequence=(1 << 63) - 1,
-            page_limit=1,
-            move_chunk_validator=None,
+        storage.sequential_diagnostics.read_failed_model_tail.assert_called_once()
+        call = storage.sequential_diagnostics.read_failed_model_tail.call_args.kwargs
+        self.assertEqual(call["job_id"], _JOB_ID)
+        self.assertEqual(
+            call["vocabulary"].model_move_type, AGENT_RUN_SEQUENTIAL_MODEL_INFERENCE_MOVE_TYPE
         )
         snapshot_from_rows.assert_called_once_with(rows)
         inspector.inspect.assert_called_once_with(
@@ -285,6 +295,7 @@ class AgentSessionProviderFailureProjectionTests(unittest.TestCase):
     def test_provider_failure_cache_reuses_none_and_invalidates_changed_turn(
         self,
     ) -> None:
+        provider, storage = _provider()
         turn = _sequential_turn()
         changed_turn = replace(
             turn,
@@ -296,17 +307,18 @@ class AgentSessionProviderFailureProjectionTests(unittest.TestCase):
             "read_agent_session_turn_provider_failure_code",
             side_effect=(None, "timeout"),
         ) as uncached_reader:
-            code_reader = AgentSessionProviderFailureCodeReader(app_home=Path("/unused"))
+            code_reader = AgentSessionProviderFailureCodeReader(storage_provider=provider)
             self.assertIsNone(code_reader(turn))
             self.assertIsNone(code_reader(turn))
             self.assertEqual(code_reader(changed_turn), "timeout")
             self.assertEqual(code_reader(changed_turn), "timeout")
 
         self.assertEqual(uncached_reader.call_count, 2)
-        uncached_reader.assert_any_call(app_home=Path("/unused"), turn=turn)
-        uncached_reader.assert_any_call(app_home=Path("/unused"), turn=changed_turn)
+        uncached_reader.assert_any_call(storage_session=storage, turn=turn)
+        uncached_reader.assert_any_call(storage_session=storage, turn=changed_turn)
 
     def test_provider_failure_cache_evicts_least_recently_used_entry(self) -> None:
+        provider, storage = _provider()
         turn = _sequential_turn()
         first_turn = replace(
             turn,
@@ -319,7 +331,7 @@ class AgentSessionProviderFailureProjectionTests(unittest.TestCase):
             "read_agent_session_turn_provider_failure_code",
             return_value="timeout",
         ) as uncached_reader:
-            code_reader = AgentSessionProviderFailureCodeReader(app_home=Path("/unused"))
+            code_reader = AgentSessionProviderFailureCodeReader(storage_provider=provider)
             for index in range(513):
                 self.assertEqual(
                     code_reader(
@@ -645,3 +657,11 @@ def _sequential_trace(*, provider_failure_code: str) -> Event:
 
 if __name__ == "__main__":
     unittest.main()
+
+
+def _provider():
+    provider, storage = MagicMock(), MagicMock()
+    provider.session.return_value.__enter__.return_value = storage
+    storage.history.require_current.return_value = "fixture-history"
+    storage.events.head_sequence.return_value = 0
+    return provider, storage

@@ -80,6 +80,8 @@ class SequentialAgentPrelaunchFailureCurrentnessCustody:
 
     __slots__ = (
         "_app_home",
+        "_storage_provider",
+        "_history",
         "_authority_scope",
         "_binding",
         "_computer_currentness",
@@ -102,6 +104,8 @@ class SequentialAgentPrelaunchFailureCurrentnessCustody:
         *,
         _guard: object,
         app_home: Path,
+        storage_provider,
+        expected_history,
         source_roots: tuple[Path, ...],
         mounted_runtime: MountedPluginRuntime,
         runtime_scope: PluginRuntimeOperationScope,
@@ -121,6 +125,8 @@ class SequentialAgentPrelaunchFailureCurrentnessCustody:
                 SEQUENTIAL_EXECUTION_CURRENTNESS_UNAVAILABLE_REASON
             )
         self._app_home = app_home
+        self._storage_provider = storage_provider
+        self._history = expected_history
         self._source_roots = source_roots
         self._mounted_runtime = mounted_runtime
         self._mounted_loading_result = mounted_runtime.loading_result
@@ -161,7 +167,8 @@ class SequentialAgentPrelaunchFailureCurrentnessCustody:
             return SEQUENTIAL_EXECUTION_CURRENTNESS_DENIED
         with plugin_runtime_callback_gate(), self._lock:
             durable = _inspect_lifecycle_durable_currentness(
-                app_home=self._app_home,
+                storage_provider=self._storage_provider,
+                expected_history=self._history,
                 captured_job=self._job,
                 captured_run=self._run,
                 captured_delegation=self._delegation,
@@ -374,6 +381,8 @@ def capture_sequential_agent_prelaunch_failure_currentness_custody(
             raise ValueError
         custody = SequentialAgentPrelaunchFailureCurrentnessCustody(
             _guard=_PRELAUNCH_CURRENTNESS_GUARD,
+            storage_provider=session._storage_provider,
+            expected_history=session._history,
             app_home=home,
             source_roots=source_roots,
             mounted_runtime=mounted_runtime,

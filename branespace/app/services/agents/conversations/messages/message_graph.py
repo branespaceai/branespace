@@ -1,22 +1,13 @@
 from __future__ import annotations
 
 from collections.abc import Iterable, Sequence
-from contextlib import closing
 from dataclasses import dataclass
 from pathlib import Path
 
 from branespace.bootstrap.adapters.object_store.local.store import LocalObjectStore
-from branespace.data_layer.sqlite.database.manager import (
-    DATABASE_OPERATION_ERRORS,
-    connect_database,
-    database_path,
-)
-from branespace.data_layer.sqlite.substrate.branes.store import SQLiteBraneStore
-from branespace.data_layer.sqlite.substrate.events.store import SQLiteEventStore
-from branespace.data_layer.sqlite.substrate.relations.store import SQLiteRelationStore
-from branespace.data_layer.sqlite.transactions.unit_of_work import (
-    SQLiteUnitOfWork,
-    TransactionError,
+from branespace.kernel.domain.governance.identity import (
+    LocalIdentityUnavailable,
+    ResourceAuthorityError,
 )
 from branespace.kernel.domain.substrate.branes import (
     BraneValidationError,
@@ -24,7 +15,7 @@ from branespace.kernel.domain.substrate.branes import (
     RelationParticipant,
     RelationTargetType,
 )
-from branespace.kernel.domain.substrate.events import EventValidationError
+from branespace.kernel.domain.substrate.events import Event, EventValidationError
 from branespace.kernel.domain.substrate.message_content import (
     MESSAGE_CONTENT_SCHEMA_ID,
     MessageContentValidationError,
@@ -34,7 +25,22 @@ from branespace.kernel.domain.substrate.objects import (
     ObjectStoreIntegrityError,
     StoredObject,
 )
-from branespace.kernel.ports.substrate.transactions import TransactionScope
+from branespace.kernel.ports.agents.conversation_storage import (
+    ConversationStorageError,
+    ConversationStorageProvider,
+)
+from branespace.kernel.ports.substrate.branes import BraneReadError
+from branespace.kernel.ports.substrate.events import EventReadError
+from branespace.kernel.ports.substrate.relations import RelationReadError
+from branespace.kernel.ports.substrate.storage import CoreHistoryAdmission
+from branespace.kernel.ports.substrate.transactions import (
+    TransactionCommitOutcomeUnknownError,
+    TransactionError,
+    TransactionOutcomeUnknownError,
+    TransactionRollbackOutcomeUnknownError,
+    TransactionScope,
+)
+from branespace.kernel.services.branes.identity_facts import require_relation_fact
 from branespace.kernel.services.branes.service import BraneRegistryService
 
 from ..contracts.identities import (
@@ -43,17 +49,27 @@ from ..contracts.identities import (
     CORE_MESSAGE_BRANE_TYPE,
     CORE_MESSAGE_HAS_CONTENT_OBJECT_RELATION_TYPE,
 )
+from .storage import owned_message_parent, registry_for, require_owned_conversation
 
 MESSAGE_GRAPH_OPERATION_ERRORS = (
     BraneValidationError,
     EventValidationError,
     TransactionError,
-    *DATABASE_OPERATION_ERRORS,
+    BraneReadError,
+    RelationReadError,
+    EventReadError,
+    ConversationStorageError,
+    LocalIdentityUnavailable,
+    ResourceAuthorityError,
 )
 
 
 class MessageGraphWriteError(RuntimeError):
     """Raised when trusted local message graph facts cannot be recorded."""
+
+
+class MessageGraphWriteUnconfirmedError(RuntimeError):
+    """A write may have committed; do not automatically repeat the operation."""
 
 
 @dataclass(frozen=True)
@@ -69,24 +85,29 @@ class MessageGraphRecord:
 def record_text_blocks_message_for_conversation(
     *,
     app_home: Path,
+    storage_provider,
+    expected_history=None,
     conversation_id: str,
     text_blocks: Sequence[str],
     actor_id: str | None,
 ) -> MessageGraphRecord:
     try:
-        with closing(connect_database(database_path(app_home))) as connection:
-            transactions = SQLiteUnitOfWork(connection)
-            registry = _brane_registry(connection, transactions=transactions)
-            with transactions.transaction() as scope:
-                stored_object = store_text_blocks_content(app_home, text_blocks)
-                record = _record_message_graph_in_current_transaction(
-                    registry=registry,
-                    scope=scope,
-                    conversation_id=conversation_id,
-                    content_object_id=stored_object.object_id.value,
-                    content_size_bytes=stored_object.size_bytes,
-                    actor_id=actor_id,
-                )
+        with storage_provider.session() as session, session.transaction() as scope:
+            session.require_participants(scope)
+            session.history.require_current(expected_history, scope=scope)
+            registry = registry_for(session)
+            require_owned_conversation(session, conversation_id)
+            stored_object = store_text_blocks_content(app_home, text_blocks)
+            record = _record_message_graph_in_current_transaction(
+                registry=registry,
+                scope=scope,
+                conversation_id=conversation_id,
+                content_object_id=stored_object.object_id.value,
+                content_size_bytes=stored_object.size_bytes,
+                actor_id=actor_id,
+            )
+    except TransactionCommitOutcomeUnknownError, TransactionRollbackOutcomeUnknownError:
+        raise MessageGraphWriteUnconfirmedError("Conversation write is unconfirmed.") from None
     except MESSAGE_GRAPH_OPERATION_ERRORS:
         raise MessageGraphWriteError("conversation graph could not be recorded.") from None
 
@@ -96,6 +117,8 @@ def record_text_blocks_message_for_conversation(
 def record_text_blocks_message_with_model_invocation_relation_for_conversation(
     *,
     app_home: Path,
+    storage_provider,
+    expected_history=None,
     conversation_id: str,
     text_blocks: Sequence[str],
     terminal_event_id: str,
@@ -103,34 +126,37 @@ def record_text_blocks_message_with_model_invocation_relation_for_conversation(
     actor_id: str | None,
 ) -> tuple[MessageGraphRecord, str]:
     try:
-        with closing(connect_database(database_path(app_home))) as connection:
-            transactions = SQLiteUnitOfWork(connection)
-            registry = _brane_registry(connection, transactions=transactions)
-            with transactions.transaction() as scope:
-                stored_object = store_text_blocks_content(app_home, text_blocks)
-                record = _record_message_graph_in_current_transaction(
-                    registry=registry,
-                    scope=scope,
-                    conversation_id=conversation_id,
-                    content_object_id=stored_object.object_id.value,
-                    content_size_bytes=stored_object.size_bytes,
-                    actor_id=actor_id,
-                )
-                try:
-                    provenance_relation = (
-                        _record_message_model_invocation_relation_in_current_transaction(
-                            registry=registry,
-                            scope=scope,
-                            message_id=record.message_id,
-                            terminal_event_id=terminal_event_id,
-                            relation_type=relation_type,
-                            actor_id=actor_id,
-                        )
+        with storage_provider.session() as session, session.transaction() as scope:
+            session.require_participants(scope)
+            session.history.require_current(expected_history, scope=scope)
+            registry = registry_for(session)
+            require_owned_conversation(session, conversation_id)
+            stored_object = store_text_blocks_content(app_home, text_blocks)
+            record = _record_message_graph_in_current_transaction(
+                registry=registry,
+                scope=scope,
+                conversation_id=conversation_id,
+                content_object_id=stored_object.object_id.value,
+                content_size_bytes=stored_object.size_bytes,
+                actor_id=actor_id,
+            )
+            try:
+                provenance_relation = (
+                    _record_message_model_invocation_relation_in_current_transaction(
+                        registry=registry,
+                        scope=scope,
+                        message_id=record.message_id,
+                        terminal_event_id=terminal_event_id,
+                        relation_type=relation_type,
+                        actor_id=actor_id,
                     )
-                except MESSAGE_GRAPH_OPERATION_ERRORS:
-                    raise MessageGraphWriteError(
-                        "message provenance relation could not be recorded.",
-                    ) from None
+                )
+            except MESSAGE_GRAPH_OPERATION_ERRORS:
+                raise MessageGraphWriteError(
+                    "message provenance relation could not be recorded.",
+                ) from None
+    except TransactionCommitOutcomeUnknownError, TransactionRollbackOutcomeUnknownError:
+        raise MessageGraphWriteUnconfirmedError("Conversation write is unconfirmed.") from None
     except MessageGraphWriteError:
         raise
     except MESSAGE_GRAPH_OPERATION_ERRORS:
@@ -142,44 +168,76 @@ def record_text_blocks_message_with_model_invocation_relation_for_conversation(
 def record_text_blocks_message_with_capability_invocation_relation_for_conversation(
     *,
     app_home: Path,
+    storage_provider: ConversationStorageProvider,
+    expected_history: CoreHistoryAdmission,
     conversation_id: str,
     text_blocks: Sequence[str],
-    trace_event_id: str,
+    expected_trace: Event,
     relation_type: str,
     actor_id: str | None,
 ) -> tuple[MessageGraphRecord, str]:
     try:
-        with closing(connect_database(database_path(app_home))) as connection:
-            transactions = SQLiteUnitOfWork(connection)
-            registry = _brane_registry(connection, transactions=transactions)
-            with transactions.transaction() as scope:
-                stored_object = store_text_blocks_content(app_home, text_blocks)
-                record = _record_message_graph_in_current_transaction(
-                    registry=registry,
-                    scope=scope,
-                    conversation_id=conversation_id,
-                    content_object_id=stored_object.object_id.value,
-                    content_size_bytes=stored_object.size_bytes,
-                    actor_id=actor_id,
-                )
-                try:
-                    provenance_relation = _record_message_event_relation_in_current_transaction(
-                        registry=registry,
-                        scope=scope,
-                        message_id=record.message_id,
-                        event_id=trace_event_id,
-                        event_role="capability_invocation_event",
-                        relation_type=relation_type,
-                        actor_id=actor_id,
-                    )
-                except MESSAGE_GRAPH_OPERATION_ERRORS:
-                    raise MessageGraphWriteError(
-                        "message provenance relation could not be recorded.",
-                    ) from None
+        with storage_provider.session() as session, session.transaction() as scope:
+            session.require_participants(scope)
+            session.history.require_current(expected_history, scope=scope)
+            require_owned_conversation(session, conversation_id)
+            if session.events.get_event(expected_trace.id) != expected_trace:
+                raise MessageGraphWriteError("capability invocation trace is no longer current.")
+            registry = registry_for(session)
+            stored_object = store_text_blocks_content(app_home, text_blocks)
+            record = _record_message_graph_in_current_transaction(
+                registry=registry,
+                scope=scope,
+                conversation_id=conversation_id,
+                content_object_id=stored_object.object_id.value,
+                content_size_bytes=stored_object.size_bytes,
+                actor_id=actor_id,
+            )
+            provenance_relation = _record_message_event_relation_in_current_transaction(
+                registry=registry,
+                scope=scope,
+                message_id=record.message_id,
+                event_id=expected_trace.id,
+                event_role="capability_invocation_event",
+                relation_type=relation_type,
+                actor_id=actor_id,
+            )
+            required_relations = (
+                session.relations.get_relation(record.conversation_message_relation_id),
+                session.relations.get_relation(record.message_content_relation_id),
+                provenance_relation,
+            )
+            if any(relation is None for relation in required_relations):
+                raise MessageGraphWriteError("conversation graph could not be recorded.")
+    except TransactionOutcomeUnknownError:
+        raise MessageGraphWriteUnconfirmedError("Conversation write is unconfirmed.") from None
     except MessageGraphWriteError:
         raise
     except MESSAGE_GRAPH_OPERATION_ERRORS:
         raise MessageGraphWriteError("conversation graph could not be recorded.") from None
+
+    try:
+        with storage_provider.session(readonly=True) as session, session.read_snapshot():
+            session.history.require_current(expected_history)
+            parent = owned_message_parent(session, record.message_id)
+            if (
+                parent is None
+                or parent.id != conversation_id
+                or session.events.get_event(expected_trace.id) != expected_trace
+            ):
+                raise MessageGraphWriteUnconfirmedError("Conversation write is unconfirmed.")
+            for expected in required_relations:
+                actual = session.relations.get_relation(expected.id)
+                if actual != expected:
+                    raise MessageGraphWriteUnconfirmedError("Conversation write is unconfirmed.")
+                require_relation_fact(
+                    actual,
+                    session.events.get_event(actual.source_event_id),
+                    relation_type=expected.relation_type,
+                    participants=expected.participants,
+                )
+    except MESSAGE_GRAPH_OPERATION_ERRORS:
+        raise MessageGraphWriteUnconfirmedError("Conversation write is unconfirmed.") from None
 
     return record, provenance_relation.id
 
@@ -222,19 +280,6 @@ def record_message_graph_in_current_transaction(
         content_object_id=content_object_id,
         content_size_bytes=content_size_bytes,
         actor_id=actor_id,
-    )
-
-
-def _brane_registry(
-    connection,
-    *,
-    transactions: SQLiteUnitOfWork,
-) -> BraneRegistryService:
-    return BraneRegistryService(
-        branes=SQLiteBraneStore(connection),
-        relations=SQLiteRelationStore(connection),
-        events=SQLiteEventStore(connection),
-        transactions=transactions,
     )
 
 
@@ -308,24 +353,30 @@ def _record_message_graph_in_current_transaction(
 def record_message_model_invocation_relation(
     *,
     app_home: Path,
+    storage_provider,
+    expected_history=None,
     message_id: str,
     terminal_event_id: str,
     relation_type: str,
     actor_id: str | None,
 ) -> str:
     try:
-        with closing(connect_database(database_path(app_home))) as connection:
-            transactions = SQLiteUnitOfWork(connection)
-            registry = _brane_registry(connection, transactions=transactions)
-            with transactions.transaction() as scope:
-                relation = _record_message_model_invocation_relation_in_current_transaction(
-                    registry=registry,
-                    scope=scope,
-                    message_id=message_id,
-                    terminal_event_id=terminal_event_id,
-                    relation_type=relation_type,
-                    actor_id=actor_id,
-                )
+        with storage_provider.session() as session, session.transaction() as scope:
+            session.require_participants(scope)
+            session.history.require_current(expected_history, scope=scope)
+            registry = registry_for(session)
+            if owned_message_parent(session, message_id) is None:
+                raise ResourceAuthorityError("Private message is unavailable.")
+            relation = _record_message_model_invocation_relation_in_current_transaction(
+                registry=registry,
+                scope=scope,
+                message_id=message_id,
+                terminal_event_id=terminal_event_id,
+                relation_type=relation_type,
+                actor_id=actor_id,
+            )
+    except TransactionCommitOutcomeUnknownError, TransactionRollbackOutcomeUnknownError:
+        raise MessageGraphWriteUnconfirmedError("Conversation write is unconfirmed.") from None
     except MESSAGE_GRAPH_OPERATION_ERRORS:
         raise MessageGraphWriteError("message provenance relation could not be recorded.") from None
 
@@ -335,27 +386,33 @@ def record_message_model_invocation_relation(
 def record_message_model_invocation_relations(
     *,
     app_home: Path,
+    storage_provider,
+    expected_history=None,
     message_ids: Iterable[str],
     terminal_event_id: str,
     relation_type: str,
     actor_id: str | None,
 ) -> tuple[str, ...]:
     try:
-        with closing(connect_database(database_path(app_home))) as connection:
-            transactions = SQLiteUnitOfWork(connection)
-            registry = _brane_registry(connection, transactions=transactions)
-            with transactions.transaction() as scope:
-                relation_ids: list[str] = []
-                for message_id in message_ids:
-                    relation = _record_message_model_invocation_relation_in_current_transaction(
-                        registry=registry,
-                        scope=scope,
-                        message_id=message_id,
-                        terminal_event_id=terminal_event_id,
-                        relation_type=relation_type,
-                        actor_id=actor_id,
-                    )
-                    relation_ids.append(relation.id)
+        with storage_provider.session() as session, session.transaction() as scope:
+            session.require_participants(scope)
+            session.history.require_current(expected_history, scope=scope)
+            registry = registry_for(session)
+            relation_ids: list[str] = []
+            for message_id in message_ids:
+                if owned_message_parent(session, message_id) is None:
+                    raise ResourceAuthorityError("Private message is unavailable.")
+                relation = _record_message_model_invocation_relation_in_current_transaction(
+                    registry=registry,
+                    scope=scope,
+                    message_id=message_id,
+                    terminal_event_id=terminal_event_id,
+                    relation_type=relation_type,
+                    actor_id=actor_id,
+                )
+                relation_ids.append(relation.id)
+    except TransactionCommitOutcomeUnknownError, TransactionRollbackOutcomeUnknownError:
+        raise MessageGraphWriteUnconfirmedError("Conversation write is unconfirmed.") from None
     except MESSAGE_GRAPH_OPERATION_ERRORS:
         raise MessageGraphWriteError("message provenance relation could not be recorded.") from None
 

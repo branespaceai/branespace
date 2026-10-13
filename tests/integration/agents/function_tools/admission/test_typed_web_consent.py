@@ -36,6 +36,7 @@ from tests.integration.agents.function_tool_preparation.profiles import (
 from tests.integration.agents.function_tool_preparation.submissions import test_web_controls
 from tests.integration.agents.function_tools.profiles import test_business_plugin_dml as business
 from tests.integration.agents.function_tools.profiles.test_http_presets import AUTHORIZATION
+from tests.support.substrate.home import sqlite_storage_provider
 
 
 class TypedWebConsentTests(unittest.TestCase):
@@ -197,7 +198,8 @@ class TypedWebConsentTests(unittest.TestCase):
             len([event for event in events if event.event_type == "crm.contact.created"]), 1
         )
         (consent,) = list_remembered_tool_consents(
-            home=f.h.home, profile_id=f.f.roles.profile.record.preset_id
+            storage_provider=sqlite_storage_provider(f.h.home),
+            profile_id=f.f.roles.profile.record.preset_id,
         )["approvals"]
         self.assertEqual(consent["scope"], "conversation")
         self.assertEqual(consent["conversation_id"], turn.session_id)

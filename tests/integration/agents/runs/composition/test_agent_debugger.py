@@ -4,9 +4,12 @@ import json
 import unittest
 import uuid
 from dataclasses import replace
+from pathlib import Path
+from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 from unittest.mock import patch
 
+from branespace.app.runtime.storage.selection import initialize_selected_core
 from branespace.app.server.features.agents.agent_runs import debugger
 from branespace.app.server.features.agents.agent_sessions.function_tools import (
     AppFunctionToolWebEndpoint,
@@ -16,6 +19,8 @@ from branespace.app.services.governance.local_access.web_shell_presenter import 
     InMemoryWebShellPresenterRegistry,
     WebShellPresenterBootstrap,
 )
+from branespace.bootstrap.home.paths import ensure_home
+from branespace.data_layer.sqlite.database.manager import database_path
 from branespace.surfaces.http.features.agents.agent_debugger.contracts import (
     AgentDebuggerNotFound,
     AgentDebuggerRejected,
@@ -31,10 +36,17 @@ from tests.integration.agents.function_tool_preparation.submissions import (
     test_web_controls as hosted,
 )
 from tests.integration.agents.function_tools.profiles import test_saved_presets as fixture
+from tests.support.substrate.home import sqlite_storage_provider
 
 
 class AgentDebuggerEndpointTests(unittest.TestCase):
-    setUpClass = classmethod(fixture.FunctionToolSavedPresetTests.setUpClass.__func__)
+    @classmethod
+    def setUpClass(cls):
+        cls.template_dir = TemporaryDirectory()
+        home = ensure_home(Path(cls.template_dir.name) / "initialized")
+        initialize_selected_core(home)
+        cls.template = database_path(home)
+
     tearDownClass = classmethod(fixture.FunctionToolSavedPresetTests.tearDownClass.__func__)
     create = fixture.FunctionToolSavedPresetTests.create
 
@@ -63,6 +75,7 @@ class AgentDebuggerEndpointTests(unittest.TestCase):
         )
         self.endpoint = debugger.AppAgentDebuggerEndpoint(
             app_home=self.home,
+            storage_provider=sqlite_storage_provider(self.home),
             capture_store=self.capture,
             presenter_registry=self.registry,
             shell_origin=self.origin,
@@ -188,7 +201,7 @@ class AgentDebuggerEndpointTests(unittest.TestCase):
         ):
             with (
                 self.subTest(changes=changes),
-                patch.object(debugger, "get_sequential_agent_run_composition_preset") as read,
+                patch.object(self.endpoint, "_profile") as read,
                 self.assertRaises(AgentDebuggerUnavailable),
             ):
                 self.endpoint.inspect_profile(**self.selection, **(self.surface | changes))
@@ -400,6 +413,7 @@ class AgentDebuggerHostedBridgeTests(unittest.TestCase):
         record = profile.record
         endpoint = debugger.AppAgentDebuggerEndpoint(
             app_home=harness.h.home,
+            storage_provider=sqlite_storage_provider(harness.h.home),
             capture_store=capture,
             presenter_registry=harness.f.registry,
             shell_origin=harness.surface["shell_origin"],

@@ -13,25 +13,31 @@ from branespace.bootstrap.home.paths import ensure_home
 from branespace.data_layer.sqlite.database.manager import (
     connect_database,
     database_path,
-    initialize_database,
 )
 from branespace.data_layer.sqlite.substrate.events.store import SQLiteEventStore
+from tests.support.substrate.cli import LocalCliTestCase
 
 AUTHORIZATION = {"Authorization": "Bearer local-secret"}
 
 
-class HttpEventSurfaceTests(unittest.TestCase):
+class HttpEventSurfaceTests(LocalCliTestCase):
+    def initialize(self, app_home: Path) -> int:
+        code, stdout, stderr = self.run_cli(["init", "--home", str(app_home)])
+        self.assertEqual(code, 0, stdout + stderr)
+        with closing(connect_database(database_path(app_home))) as connection:
+            return SQLiteEventStore(connection).list_events()[-1].sequence
+
     def test_events_endpoint_returns_bounded_append_ordered_ledger_slice(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             app_home = ensure_home(Path(tmpdir) / ".branespace")
-            initialize_database(app_home)
-            append_event(app_home, event_type="kernel.first", payload={"order": 1})
+            self.initialize(app_home)
+            first = append_event(app_home, event_type="kernel.first", payload={"order": 1})
             second = append_event(app_home, event_type="kernel.second", payload={"order": 2})
             append_event(app_home, event_type="kernel.third", payload={"order": 3})
 
             response = authorized_event_client(app_home).get(
                 "/api/v1/events",
-                params={"after_sequence": 1, "limit": 1},
+                params={"after_sequence": first.sequence, "limit": 1},
                 headers=AUTHORIZATION,
             )
 
@@ -42,7 +48,7 @@ class HttpEventSurfaceTests(unittest.TestCase):
                 {
                     "app_home": str(app_home),
                     "database_error": None,
-                    "after_sequence": 1,
+                    "after_sequence": first.sequence,
                     "limit": 1,
                     "returned_count": 1,
                     "invalid_event_count": 0,
@@ -64,7 +70,7 @@ class HttpEventSurfaceTests(unittest.TestCase):
     def test_events_endpoint_returns_nested_payload_as_plain_json(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             app_home = ensure_home(Path(tmpdir) / ".branespace")
-            initialize_database(app_home)
+            baseline = self.initialize(app_home)
             event = append_event(
                 app_home,
                 event_type="kernel.nested",
@@ -73,6 +79,7 @@ class HttpEventSurfaceTests(unittest.TestCase):
 
             response = authorized_event_client(app_home).get(
                 "/api/v1/events",
+                params={"after_sequence": baseline},
                 headers=AUTHORIZATION,
             )
 
@@ -95,7 +102,7 @@ class HttpEventSurfaceTests(unittest.TestCase):
     def test_events_endpoint_reports_invalid_rows_without_raw_payload(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             app_home = ensure_home(Path(tmpdir) / ".branespace")
-            initialize_database(app_home)
+            baseline = self.initialize(app_home)
             valid = append_event(app_home, event_type="kernel.valid", payload={"order": 1})
             invalid_event_id = "invalid-event-row"
             raw_payload_json = '{"token":"never-print-this"}'
@@ -124,6 +131,7 @@ class HttpEventSurfaceTests(unittest.TestCase):
 
             response = authorized_event_client(app_home).get(
                 "/api/v1/events",
+                params={"after_sequence": baseline},
                 headers=AUTHORIZATION,
             )
 
@@ -151,7 +159,7 @@ class HttpEventSurfaceTests(unittest.TestCase):
     def test_events_endpoint_contains_sqlite_valid_oversized_integer_row(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             app_home = ensure_home(Path(tmpdir) / ".branespace")
-            initialize_database(app_home)
+            baseline = self.initialize(app_home)
             payload_json = '{"n":' + ("9" * 5_000) + "}"
             with closing(connect_database(database_path(app_home))) as connection:
                 connection.execute(
@@ -165,7 +173,7 @@ class HttpEventSurfaceTests(unittest.TestCase):
             response = authorized_event_client(
                 app_home,
                 raise_server_exceptions=False,
-            ).get("/api/v1/events", headers=AUTHORIZATION)
+            ).get("/api/v1/events", params={"after_sequence": baseline}, headers=AUTHORIZATION)
 
             self.assertEqual(response.status_code, 200)
             body = response.json()
@@ -177,7 +185,8 @@ class HttpEventSurfaceTests(unittest.TestCase):
     def test_events_endpoint_does_not_echo_malformed_sqlite_text(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             app_home = ensure_home(Path(tmpdir) / ".branespace")
-            initialize_database(app_home)
+            baseline = self.initialize(app_home)
+            client = authorized_event_client(app_home, raise_server_exceptions=False)
             with closing(connect_database(database_path(app_home))) as connection:
                 connection.execute(
                     """
@@ -193,10 +202,9 @@ class HttpEventSurfaceTests(unittest.TestCase):
                     ("malformed-text-event", "system", "test", "{}"),
                 )
 
-            response = authorized_event_client(
-                app_home,
-                raise_server_exceptions=False,
-            ).get("/api/v1/events", headers=AUTHORIZATION)
+            response = client.get(
+                "/api/v1/events", params={"after_sequence": baseline}, headers=AUTHORIZATION
+            )
 
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.json()["database_error"], "event ledger could not be read.")
@@ -205,7 +213,7 @@ class HttpEventSurfaceTests(unittest.TestCase):
     def test_events_authority_precedes_query_validation_and_settings_payload_read(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             app_home = ensure_home(Path(tmpdir) / ".branespace")
-            initialize_database(app_home)
+            baseline = self.initialize(app_home)
             append_event(
                 app_home,
                 event_type="kernel.plugin_settings.replaced",
@@ -233,7 +241,9 @@ class HttpEventSurfaceTests(unittest.TestCase):
                     ("Authorization", "Bearer wrong"),
                 ],
             )
-            authorized = client.get("/api/v1/events", headers=AUTHORIZATION)
+            authorized = client.get(
+                "/api/v1/events", params={"after_sequence": baseline}, headers=AUTHORIZATION
+            )
 
         self.assertEqual(unauthorized.status_code, 401)
         self.assertEqual(authorized_invalid.status_code, 422)
@@ -271,7 +281,7 @@ def authorized_event_client(
     from branespace.app.server.application.main import create_server_app
 
     with patch(
-        "branespace.app.server.application.main.generate_local_http_command_authority_token",
+        "branespace.app.server.application.main._generate_http_command_authority_secret",
         return_value="local-secret",
     ):
         app = create_server_app(app_home=app_home)

@@ -45,3 +45,11 @@ class ConnectionStore(Protocol):
         connection_id: str,
     ) -> ConnectionDefaultRecord: ...
     def get_global_default(self, connection_type_id: str) -> ConnectionDefaultRecord | None: ...
+
+
+class ConnectionCurrentReader(Protocol):
+    """Canonical revision fence used before resolving a selected credential."""
+
+    def get_active_with_event_revision(
+        self, connection_id: str
+    ) -> tuple[ConnectionRecord, int]: ...

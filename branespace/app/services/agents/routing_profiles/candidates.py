@@ -1,17 +1,7 @@
 """Canonical configuration lookup, not destination runtime or effect authority."""
 
-from contextlib import closing
 from dataclasses import dataclass
 
-from branespace.bootstrap.home.paths import resolve_home
-from branespace.data_layer.sqlite.agents.composition_presets.store import (
-    SQLiteAgentRunCompositionPresetStore,
-)
-from branespace.data_layer.sqlite.agents.sequential_presets.store import (
-    SQLiteSequentialAgentRunCompositionPresetStore,
-)
-from branespace.data_layer.sqlite.database.manager import connect_readonly_database, database_path
-from branespace.data_layer.sqlite.transactions.snapshots import sqlite_read_snapshot
 from branespace.kernel.domain.agents.presets.composition_presets import (
     AGENT_RUN_COMPOSITION_PRESET_EXECUTION_PROFILE,
     AGENT_RUN_COMPOSITION_PRESET_FAMILY,
@@ -33,23 +23,14 @@ class CanonicalRoutingCandidate:
     execution_profile: str
 
 
-def resolve_routing_candidates(home, candidates, *, connection=None):
-    if connection is None:
-        with (
-            closing(connect_readonly_database(database_path(resolve_home(home)))) as database,
-            sqlite_read_snapshot(database),
-        ):
-            return resolve_routing_candidates(home, candidates, connection=database)
+def resolve_routing_candidates(candidates, *, session):
+    session.require_coherent_read()
     result = []
     for candidate in candidates:
         if type(candidate) is not RoutingProfileCandidate:
             raise ValueError("Routing candidate must be exact saved configuration.")
         basic = candidate.family == AGENT_RUN_COMPOSITION_PRESET_FAMILY
-        store = (
-            SQLiteAgentRunCompositionPresetStore(connection)
-            if basic
-            else SQLiteSequentialAgentRunCompositionPresetStore(connection)
-        )
+        store = session.presets if basic else session.agent_profile_presets
         record = store.get(candidate.preset_id)
         if (
             record is None

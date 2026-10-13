@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from contextlib import closing, suppress
+from contextlib import suppress
 from os import getpid
 from threading import RLock, current_thread, get_ident
 from typing import NoReturn
@@ -22,14 +22,6 @@ from branespace.app.services.agents.runs.sequential.preparation.session.readback
 from branespace.app.services.computer_executions.custody.live_challenge_owners import (
     LiveComputerChallengeOwnerTransitionCustody,
 )
-from branespace.data_layer.sqlite.agents.delegations.store import (
-    SQLiteSequentialRunDelegationStore,
-)
-from branespace.data_layer.sqlite.database.manager import (
-    connect_readonly_database,
-    database_path,
-)
-from branespace.data_layer.sqlite.extensions.runtime.store import SQLiteRuntimeStore
 
 from .recovery import (
     _deposit_pre_live_session_recovery_record as _deposit_pre_live_session_recovery_record,
@@ -279,10 +271,14 @@ def _classify_pre_live_commit(*, terminal: object, proof: object) -> str:
             initiator,
             binding,
             authority_scope,
+            storage_provider,
+            expected_history,
         ) = proof
         try:
             readback = _strict_session_initialization_readback(
                 app_home=app_home,
+                storage_provider=storage_provider,
+                expected_history=expected_history,
                 expected_job=job,
                 expected_run=run,
                 expected_delegation=delegation,
@@ -293,6 +289,8 @@ def _classify_pre_live_commit(*, terminal: object, proof: object) -> str:
             )
             durable = read_durable_sequential_run_response_construction_challenge(
                 app_home=app_home,
+                storage_provider=storage_provider,
+                expected_history=expected_history,
                 challenge_id=challenge.challenge_id,
             )
         except BaseException:
@@ -303,17 +301,13 @@ def _classify_pre_live_commit(*, terminal: object, proof: object) -> str:
                 return "committed"
             return "unknown"
         try:
-            with closing(connect_readonly_database(database_path(app_home))) as connection:
-                runtime = SQLiteRuntimeStore(connection)
-                retained_job = runtime.get_job(job.id)
-                retained_run = runtime.get_run(run.id)
-                retained_delegation = SQLiteSequentialRunDelegationStore(connection).get(
-                    delegation.delegation_id
-                )
-            durable = read_durable_sequential_run_response_construction_challenge(
-                app_home=app_home,
-                challenge_id=challenge.challenge_id,
-            )
+            with storage_provider.session(readonly=True) as storage, storage.read_snapshot():
+                storage.history.require_current(expected_history)
+                retained_job = storage.runtime.get_job(job.id)
+                retained_run = storage.runtime.get_run(run.id)
+                retained_delegation = storage.sequential_delegations.get(delegation.delegation_id)
+                durable = storage.sequential_challenges.get(challenge.challenge_id)
+                storage.history.require_current(expected_history)
         except BaseException:
             return "unknown"
         if (
@@ -503,6 +497,8 @@ def _recover_committed_pre_live_session_cleanup(
             initiator,
             binding,
             authority_scope,
+            values.get("storage_provider"),
+            values.get("expected_history"),
         )
         if (
             type(currentness) is not SequentialRunResponseConstructionInitialCurrentnessCustody

@@ -23,6 +23,11 @@ class CapabilityProviderInvocationResult:
     provider_error_type: str | None
     provider_error_reason: str | None
     response_error: str | None
+    _storage_provider: Any | None = field(default=None, repr=False, compare=False, kw_only=True)
+    _storage_history: Any | None = field(default=None, repr=False, compare=False, kw_only=True)
+    _direct_resource_invocation: bool = field(
+        default=False, repr=False, compare=False, kw_only=True
+    )
 
 
 @dataclass(frozen=True)
@@ -35,3 +40,7 @@ class PreparedCapabilityProviderInvocation:
     operation_binding_context: Any | None = None
     runtime_loading_result: Any | None = None
     _oauth_admission: Any | None = field(default=None, repr=False, compare=False)
+    _storage_provider: Any | None = field(default=None, repr=False, compare=False, kw_only=True)
+    _native_stats_repository: Any | None = field(
+        default=None, repr=False, compare=False, kw_only=True
+    )

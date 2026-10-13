@@ -35,6 +35,7 @@ from tests.integration.extensions.mcp_gateway.catalog import (
 )
 from tests.support.connections.fixtures import last_event_sequence
 from tests.support.extensions.mcp_gateway import fault_server, reply, save_client_selection, tool
+from tests.support.substrate.home import sqlite_storage_provider
 
 from . import test_client_options as fixture
 
@@ -128,6 +129,7 @@ class RemoteClientSelectionTests(unittest.TestCase):
         with self.assertRaises(RemoteToolClientOptionsUnavailable):
             self.clear(command_origin="plugin")
         update_connection(
+            storage_provider=sqlite_storage_provider(self.f.home),
             home=self.f.home,
             plugin_source_roots=self.f.roots,
             connection_id=self.f.connection.connection_id,

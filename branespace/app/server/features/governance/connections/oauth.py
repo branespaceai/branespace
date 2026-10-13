@@ -20,6 +20,7 @@ from branespace.app.services.governance.authorizations.lifecycle.reconciliation 
 from branespace.app.services.governance.authorizations.registration.clients import (
     oauth_callback_uri,
 )
+from branespace.app.services.governance.connections.lifecycle.storage import connection_storage
 from branespace.kernel.domain.governance.commands import CommandDescriptor, CommandRequest
 from branespace.kernel.services.commands import CommandPolicy
 from branespace.surfaces.http.features.governance.connections.oauth_contracts import (
@@ -34,8 +35,9 @@ _POLICY = CommandPolicy(
 )
 
 
-def compose_oauth_endpoint(home, roots, mounted, port, presenters):
+def compose_oauth_endpoint(home, roots, mounted, port, presenters, *, storage_provider):
     return AppOAuthCallbackEndpoint(
+        storage_provider=storage_provider,
         app_home=home,
         plugin_source_roots=roots,
         mounted_runtime=mounted,
@@ -46,8 +48,16 @@ def compose_oauth_endpoint(home, roots, mounted, port, presenters):
 
 class AppOAuthCallbackEndpoint:
     def __init__(
-        self, *, app_home, plugin_source_roots, mounted_runtime, core_port, presenter_registry=None
+        self,
+        *,
+        app_home,
+        plugin_source_roots,
+        mounted_runtime,
+        core_port,
+        storage_provider,
+        presenter_registry=None,
     ):
+        self._provider = connection_storage(storage_provider)
         self._home, self._roots = app_home, tuple(plugin_source_roots)
         self._mounted, self._port = mounted_runtime, core_port
         self._callback = oauth_callback_uri(core_port)
@@ -56,6 +66,7 @@ class AppOAuthCallbackEndpoint:
             None
             if presenter_registry is None
             else OAuthWebSetup(
+                storage_provider=self._provider,
                 home=app_home,
                 plugin_source_roots=self._roots,
                 mounted_runtime=mounted_runtime,
@@ -65,7 +76,9 @@ class AppOAuthCallbackEndpoint:
         )
 
     def inspect_authorization(self, *, connection_id):
-        return inspect_oauth_authorization(home=self._home, connection_id=connection_id)
+        return inspect_oauth_authorization(
+            home=self._home, connection_id=connection_id, storage_provider=self._provider
+        )
 
     def authorization_setup(self, *, action, connection_id, values, shell_origin):
         if self._setup is None:
@@ -93,6 +106,7 @@ class AppOAuthCallbackEndpoint:
                 "connection.authorization.oauth." + action, "local.http", "local.node.operator"
             )
         )
+        provider = self._provider
         if action == "disconnect":
             disconnect_oauth_authorization(
                 home=self._home,
@@ -102,6 +116,7 @@ class AppOAuthCallbackEndpoint:
                     values["expected_authorization_revision"],
                     values["expected_lease_generation"],
                 ),
+                storage_provider=provider,
             )
         else:
             before = self.inspect_authorization(connection_id=connection_id)
@@ -115,6 +130,7 @@ class AppOAuthCallbackEndpoint:
                 mounted_runtime=self._mounted,
                 core_port=self._port,
                 operation_id=values["operation_id"],
+                storage_provider=provider,
             )
         return self.inspect_authorization(connection_id=connection_id)
 
@@ -122,6 +138,7 @@ class AppOAuthCallbackEndpoint:
         if scheme != "http" or authority != self._authority:
             return
         with open_oauth_callback(
+            storage_provider=self._provider,
             home=self._home,
             plugin_source_roots=self._roots,
             mounted_runtime=self._mounted,

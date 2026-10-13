@@ -23,6 +23,7 @@ from tests.integration.agents.function_tool_preparation.coordinators import (
     test_coordinator as fixture,
 )
 from tests.support.extensions.mcp_gateway import reply
+from tests.support.substrate.home import sqlite_storage_provider
 from tools.repository.repository_paths import REPOSITORY_ROOT
 
 
@@ -58,10 +59,19 @@ class FunctionToolCancellationTests(unittest.TestCase):
         self.assertIsNone(terminal.output_message_id)
         self.assertEqual(seen, [])
         self.assertEqual(self.f.displays, [])
-        inspection = inspect_function_tool_run(home=self.home, job_id=self.turn.job_id)
+        inspection = inspect_function_tool_run(
+            storage_provider=sqlite_storage_provider(self.home),
+            home=self.home,
+            job_id=self.turn.job_id,
+        )
         self.assertEqual(inspection["classification"], "cancelled")
         self.assertEqual(inspection["record"]["move_count"], 1)
-        self.assertEqual(inspection["record"]["known_attempt_count"], 0)
+        self.assertEqual(inspection["record"]["known_attempt_count"], 1)
+        (receipt,) = inspection["record"]["receipts"]["items"]
+        self.assertIsNone(receipt["move_id"])
+        self.assertEqual(receipt["stage"], "proposal")
+        self.assertEqual(receipt["effect_certainty"], "no_effect")
+        self.assertEqual(receipt["reason_code"], "binding_drifted")
         self.assertEqual(inspection["record"]["delegation_state"], "closed")
 
     def test_cancel_after_dispatch_preserves_known_effect_without_delivering_result(self):
@@ -76,7 +86,11 @@ class FunctionToolCancellationTests(unittest.TestCase):
         self.assertIsNone(terminal.output_message_id)
         self.assertEqual(len(seen), 1)
         self.assertEqual(len(self.f.f.owner.harness.requests()), 1)
-        inspection = inspect_function_tool_run(home=self.home, job_id=self.turn.job_id)
+        inspection = inspect_function_tool_run(
+            storage_provider=sqlite_storage_provider(self.home),
+            home=self.home,
+            job_id=self.turn.job_id,
+        )
         self.assertEqual(inspection["classification"], "cancelled")
         self.assertEqual(inspection["record"]["move_count"], 2)
         self.assertEqual(inspection["record"]["known_attempt_count"], 1)
@@ -102,7 +116,11 @@ class FunctionToolCancellationTests(unittest.TestCase):
         self.assertIsNone(terminal.output_message_id)
         self.assertEqual(seen, [])
         self.assertEqual(self.f.displays, [])
-        inspection = inspect_function_tool_run(home=self.home, job_id=self.turn.job_id)
+        inspection = inspect_function_tool_run(
+            storage_provider=sqlite_storage_provider(self.home),
+            home=self.home,
+            job_id=self.turn.job_id,
+        )
         self.assertEqual(inspection["classification"], "cancelled")
         self.assertEqual(inspection["record"]["move_count"], 1)
         self.assertEqual(inspection["record"]["known_attempt_count"], 0)
@@ -120,7 +138,11 @@ class FunctionToolCancellationTests(unittest.TestCase):
         self.assertIsNone(terminal.output_message_id)
         self.assertEqual(len(self.f.displays), 1)
         self.assertEqual(seen, [])
-        inspection = inspect_function_tool_run(home=self.home, job_id=self.turn.job_id)
+        inspection = inspect_function_tool_run(
+            storage_provider=sqlite_storage_provider(self.home),
+            home=self.home,
+            job_id=self.turn.job_id,
+        )
         self.assertEqual(inspection["classification"], "cancelled")
         self.assertEqual(inspection["record"]["move_count"], 1)
         self.assertEqual(inspection["record"]["known_attempt_count"], 1)
@@ -138,7 +160,11 @@ class FunctionToolCancellationTests(unittest.TestCase):
         self.assertIsNone(terminal.output_message_id)
         self.assertEqual(len(seen), 1)
         self.assertEqual(len(self.f.f.owner.harness.requests()), 1)
-        inspection = inspect_function_tool_run(home=self.home, job_id=self.turn.job_id)
+        inspection = inspect_function_tool_run(
+            storage_provider=sqlite_storage_provider(self.home),
+            home=self.home,
+            job_id=self.turn.job_id,
+        )
         self.assertEqual(inspection["classification"], "outcome_unknown")
         self.assertEqual(inspection["record"]["run_state"], "running")
         self.assertEqual(inspection["record"]["delegation_state"], "revoked")
@@ -196,7 +222,11 @@ class FunctionToolCancellationTests(unittest.TestCase):
         self.assertEqual(len(lost), 1)
         self.assertIs(terminal.state, AgentSessionTurnState.OUTCOME_UNKNOWN)
         self.assertEqual(seen, [])
-        inspection = inspect_function_tool_run(home=self.home, job_id=self.turn.job_id)
+        inspection = inspect_function_tool_run(
+            storage_provider=sqlite_storage_provider(self.home),
+            home=self.home,
+            job_id=self.turn.job_id,
+        )
         self.assertEqual(inspection["classification"], "outcome_unknown")
         self.assertEqual(inspection["record"]["delegation_state"], "revoked")
         self.assertEqual(inspection["record"]["run_state"], "running")

@@ -49,6 +49,7 @@ from tests.support.connections.fixtures import (
     read_events,
     read_events_after,
 )
+from tests.support.substrate.home import sqlite_storage_provider
 
 
 class ConnectionCommandTests(unittest.TestCase):
@@ -115,6 +116,7 @@ class ConnectionCommandTests(unittest.TestCase):
             activate_openai_plugin(app_home)
 
             created = create_connection(
+                storage_provider=sqlite_storage_provider(app_home),
                 home=app_home,
                 plugin_source_roots=PLUGIN_SOURCE_ROOTS,
                 connection_type_id=OPENAI_CONNECTION_TYPE_ID,
@@ -124,6 +126,7 @@ class ConnectionCommandTests(unittest.TestCase):
                 command_origin=LOCAL_HTTP_COMMAND_ORIGIN,
             )
             update_connection(
+                storage_provider=sqlite_storage_provider(app_home),
                 home=app_home,
                 plugin_source_roots=PLUGIN_SOURCE_ROOTS,
                 connection_id=created.connection_id,
@@ -133,17 +136,20 @@ class ConnectionCommandTests(unittest.TestCase):
                 command_origin=LOCAL_HTTP_COMMAND_ORIGIN,
             )
             set_global_default_connection(
+                storage_provider=sqlite_storage_provider(app_home),
                 home=app_home,
                 connection_type_id=OPENAI_CONNECTION_TYPE_ID,
                 connection_id=created.connection_id,
                 command_origin=LOCAL_HTTP_COMMAND_ORIGIN,
             )
             disable_connection(
+                storage_provider=sqlite_storage_provider(app_home),
                 home=app_home,
                 connection_id=created.connection_id,
                 command_origin=LOCAL_HTTP_COMMAND_ORIGIN,
             )
             delete_connection(
+                storage_provider=sqlite_storage_provider(app_home),
                 home=app_home,
                 connection_id=created.connection_id,
                 command_origin=LOCAL_HTTP_COMMAND_ORIGIN,
@@ -185,6 +191,7 @@ class ConnectionCommandTests(unittest.TestCase):
             vault = RecordingSecretVault()
 
             onboarded = onboard_connection(
+                storage_provider=sqlite_storage_provider(app_home),
                 home=app_home,
                 plugin_source_roots=PLUGIN_SOURCE_ROOTS,
                 connection_type_id=OPENAI_CONNECTION_TYPE_ID,
@@ -199,6 +206,7 @@ class ConnectionCommandTests(unittest.TestCase):
             before_delete_sequence = last_event_sequence(app_home)
 
             deleted = delete_connection(
+                storage_provider=sqlite_storage_provider(app_home),
                 home=app_home,
                 connection_id=onboarded.connection_id,
                 command_origin=LOCAL_HTTP_COMMAND_ORIGIN,
@@ -224,6 +232,7 @@ class ConnectionCommandTests(unittest.TestCase):
             activate_openai_plugin(app_home)
 
             created = create_connection(
+                storage_provider=sqlite_storage_provider(app_home),
                 home=app_home,
                 plugin_source_roots=PLUGIN_SOURCE_ROOTS,
                 connection_type_id=OPENAI_CONNECTION_TYPE_ID,
@@ -233,6 +242,7 @@ class ConnectionCommandTests(unittest.TestCase):
                 command_origin=LOCAL_CLI_COMMAND_ORIGIN,
             )
             updated = update_connection(
+                storage_provider=sqlite_storage_provider(app_home),
                 home=app_home,
                 plugin_source_roots=PLUGIN_SOURCE_ROOTS,
                 connection_id=created.connection_id,
@@ -242,17 +252,25 @@ class ConnectionCommandTests(unittest.TestCase):
                 command_origin=LOCAL_CLI_COMMAND_ORIGIN,
             )
             disabled = disable_connection(
+                storage_provider=sqlite_storage_provider(app_home),
                 home=app_home,
                 connection_id=created.connection_id,
                 command_origin=LOCAL_CLI_COMMAND_ORIGIN,
             )
             deleted = delete_connection(
+                storage_provider=sqlite_storage_provider(app_home),
                 home=app_home,
                 connection_id=created.connection_id,
                 command_origin=LOCAL_CLI_COMMAND_ORIGIN,
             )
-            listed = list_connections(home=app_home)
-            inspected = get_connection(home=app_home, connection_id=created.connection_id)
+            listed = list_connections(
+                storage_provider=sqlite_storage_provider(app_home), home=app_home
+            )
+            inspected = get_connection(
+                storage_provider=sqlite_storage_provider(app_home),
+                home=app_home,
+                connection_id=created.connection_id,
+            )
 
         self.assertTrue(created.connection_id.startswith("conn_"))
         self.assertEqual(created.event_type, CONNECTION_CREATED_EVENT_TYPE)
@@ -288,6 +306,7 @@ class ConnectionCommandTests(unittest.TestCase):
                 "connection type is not activated",
             ):
                 create_connection(
+                    storage_provider=sqlite_storage_provider(app_home),
                     home=app_home,
                     plugin_source_roots=PLUGIN_SOURCE_ROOTS,
                     connection_type_id=OPENAI_CONNECTION_TYPE_ID,
@@ -303,6 +322,7 @@ class ConnectionCommandTests(unittest.TestCase):
 
             with self.assertRaises(ConnectionCommandError) as context:
                 create_connection(
+                    storage_provider=sqlite_storage_provider(app_home),
                     home=app_home,
                     plugin_source_roots=PLUGIN_SOURCE_ROOTS,
                     connection_type_id="not valid",
@@ -320,6 +340,7 @@ class ConnectionCommandTests(unittest.TestCase):
 
             with self.assertRaises(ConnectionCommandError) as context:
                 update_connection(
+                    storage_provider=sqlite_storage_provider(app_home),
                     home=app_home,
                     plugin_source_roots=PLUGIN_SOURCE_ROOTS,
                     connection_id="not valid",
@@ -366,6 +387,7 @@ class ConnectionCommandTests(unittest.TestCase):
 
                 with self.assertRaisesRegex(ConnectionCommandError, message):
                     create_connection(
+                        storage_provider=sqlite_storage_provider(app_home),
                         home=app_home,
                         plugin_source_roots=PLUGIN_SOURCE_ROOTS,
                         connection_type_id=OPENAI_CONNECTION_TYPE_ID,
@@ -521,6 +543,7 @@ class ConnectionCommandTests(unittest.TestCase):
             app_home = initialized_home(tmpdir)
             activate_openai_plugin(app_home)
             created = create_connection(
+                storage_provider=sqlite_storage_provider(app_home),
                 home=app_home,
                 plugin_source_roots=PLUGIN_SOURCE_ROOTS,
                 connection_type_id=OPENAI_CONNECTION_TYPE_ID,
@@ -531,12 +554,14 @@ class ConnectionCommandTests(unittest.TestCase):
             )
 
             result = set_global_default_connection(
+                storage_provider=sqlite_storage_provider(app_home),
                 home=app_home,
                 connection_type_id=OPENAI_CONNECTION_TYPE_ID,
                 connection_id=created.connection_id,
                 command_origin=LOCAL_CLI_COMMAND_ORIGIN,
             )
             disable_connection(
+                storage_provider=sqlite_storage_provider(app_home),
                 home=app_home,
                 connection_id=created.connection_id,
                 command_origin=LOCAL_CLI_COMMAND_ORIGIN,
@@ -545,6 +570,7 @@ class ConnectionCommandTests(unittest.TestCase):
                 ConnectionCommandError, "default connection is unavailable"
             ):
                 set_global_default_connection(
+                    storage_provider=sqlite_storage_provider(app_home),
                     home=app_home,
                     connection_type_id=OPENAI_CONNECTION_TYPE_ID,
                     connection_id=created.connection_id,
@@ -560,6 +586,7 @@ class ConnectionCommandTests(unittest.TestCase):
             app_home = initialized_home(tmpdir)
             activate_openai_plugin(app_home)
             created = create_connection(
+                storage_provider=sqlite_storage_provider(app_home),
                 home=app_home,
                 plugin_source_roots=PLUGIN_SOURCE_ROOTS,
                 connection_type_id=OPENAI_CONNECTION_TYPE_ID,
@@ -569,6 +596,7 @@ class ConnectionCommandTests(unittest.TestCase):
                 command_origin=LOCAL_CLI_COMMAND_ORIGIN,
             )
             set_global_default_connection(
+                storage_provider=sqlite_storage_provider(app_home),
                 home=app_home,
                 connection_type_id=OPENAI_CONNECTION_TYPE_ID,
                 connection_id=created.connection_id,
@@ -576,6 +604,7 @@ class ConnectionCommandTests(unittest.TestCase):
             )
 
             result = resolve_global_default_connection(
+                storage_provider=sqlite_storage_provider(app_home),
                 home=app_home,
                 plugin_source_roots=PLUGIN_SOURCE_ROOTS,
                 connection_type_id=OPENAI_CONNECTION_TYPE_ID,
@@ -596,6 +625,7 @@ class ConnectionCommandTests(unittest.TestCase):
                 app_home = initialized_home(tmpdir)
                 activate_openai_plugin(app_home)
                 created = create_connection(
+                    storage_provider=sqlite_storage_provider(app_home),
                     home=app_home,
                     plugin_source_roots=PLUGIN_SOURCE_ROOTS,
                     connection_type_id=OPENAI_CONNECTION_TYPE_ID,
@@ -605,6 +635,7 @@ class ConnectionCommandTests(unittest.TestCase):
                     command_origin=LOCAL_CLI_COMMAND_ORIGIN,
                 )
                 set_global_default_connection(
+                    storage_provider=sqlite_storage_provider(app_home),
                     home=app_home,
                     connection_type_id=OPENAI_CONNECTION_TYPE_ID,
                     connection_id=created.connection_id,
@@ -612,12 +643,14 @@ class ConnectionCommandTests(unittest.TestCase):
                 )
                 if case == "disabled":
                     disable_connection(
+                        storage_provider=sqlite_storage_provider(app_home),
                         home=app_home,
                         connection_id=created.connection_id,
                         command_origin=LOCAL_CLI_COMMAND_ORIGIN,
                     )
                 elif case == "deleted":
                     delete_connection(
+                        storage_provider=sqlite_storage_provider(app_home),
                         home=app_home,
                         connection_id=created.connection_id,
                         command_origin=LOCAL_CLI_COMMAND_ORIGIN,
@@ -635,6 +668,7 @@ class ConnectionCommandTests(unittest.TestCase):
                         )
 
                 result = resolve_global_default_connection(
+                    storage_provider=sqlite_storage_provider(app_home),
                     home=app_home,
                     plugin_source_roots=PLUGIN_SOURCE_ROOTS,
                     connection_type_id=OPENAI_CONNECTION_TYPE_ID,

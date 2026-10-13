@@ -196,7 +196,7 @@ class FunctionToolInitialConsentTests(unittest.TestCase):
             self.assertNotIn(private, durable)
 
     def test_profile_and_computer_drift_expiry_and_foreign_thread_refuse_currentness(self):
-        support, h, inputs = self.harness(profile=CONTEXTUAL_FUNCTION_TOOLS_PROFILE)
+        support, h, inputs = self.harness()
         prepared = prepare_function_tool_initial_consent(**inputs)
         prepared.require_current()
         deadline = datetime.fromisoformat(
@@ -257,11 +257,33 @@ class FunctionToolInitialConsentTests(unittest.TestCase):
         self.assertEqual(h.events.list_events(), before)
         self.assertEqual(h.requests(), [])
 
-    def test_unimplemented_native_roles_and_naive_clock_are_not_silently_dropped(self):
-        _, h, inputs = self.harness(native=True)
+    def test_attachment_required_profile_refuses_missing_artifact_inputs(self):
+        _, h, inputs = self.harness(profile=CONTEXTUAL_FUNCTION_TOOLS_PROFILE)
         before = h.events.list_events()
         with self.assertRaises(FunctionToolInitialConsentUnavailable):
             prepare_function_tool_initial_consent(**inputs)
+        self.assertEqual(h.events.list_events(), before)
+        self.assertEqual(h.requests(), [])
+        self.assertFalse(h.computer_calls.exists())
+
+    def test_supported_native_roles_remain_in_consent_and_naive_clock_is_refused(self):
+        _, h, inputs = self.harness(native=True)
+        before = h.events.list_events()
+        prepared = prepare_function_tool_initial_consent(**inputs)
+        for name in ("image_generation", "web_search"):
+            role = getattr(prepared.profile, name)
+            self.assertIsNotNone(role)
+            self.assertEqual(getattr(prepared.binding, name + "_binding"), role.binding)
+            for field in ("provider_id", "provider_plugin_id", "model_id"):
+                self.assertEqual(
+                    prepared.prepare_result.challenge_packet.prepare_request.payload[
+                        name + "_" + field
+                    ],
+                    role.binding.payload[field],
+                )
+        self.assertEqual(
+            prepared.prepare_result.plan.payload["agent_binding_digest"], prepared.binding.digest
+        )
         self.assertEqual(h.events.list_events(), before)
         self.assertEqual(h.requests(), [])
         self.assertFalse(h.computer_calls.exists())

@@ -1,11 +1,5 @@
 """Distinguish a missing model grant from unavailable relevance infrastructure."""
 
-from pathlib import Path
-
-from branespace.data_layer.sqlite.database.manager import database_path
-from branespace.data_layer.sqlite.governance.permissions.scoped_store import (
-    read_scoped_permission_grant_snapshot,
-)
 from branespace.kernel.domain.governance.scoped_permissions import (
     ScopedPermissionGrant,
     ScopedPermissionGrantRecord,
@@ -22,11 +16,11 @@ from ..maintenance.contracts import RelevanceEmbeddingPermission, RelevanceEmbed
 
 def require_embedding_grant(
     *,
-    app_home: Path,
     caller_plugin_id: str,
     authority_scope: ModelEmbeddingAuthorityScope,
     binding_digest: str,
     compatible_promoted_generation=None,
+    storage,
 ) -> None:
     grant = ScopedPermissionGrant(
         caller_plugin_id=caller_plugin_id,
@@ -35,10 +29,14 @@ def require_embedding_grant(
         authority_scope_schema_id=authority_scope.schema_id,
         authority_scope_digest=authority_scope.digest,
     )
-    records = read_scoped_permission_grant_snapshot(database_path(app_home), grants=(grant,))
-    if len(records) != 1:
-        raise ValueError
-    record = records[0]
+    with storage.open(readonly=True) as session, session.snapshot():
+        record = session.permission_record(
+            caller_plugin_id=grant.caller_plugin_id,
+            capability_name=grant.capability_name,
+            risk_class=grant.risk_class,
+            authority_scope_schema_id=grant.authority_scope_schema_id,
+            authority_scope_digest=grant.authority_scope_digest,
+        )
     if record is not None:
         if (
             type(record) is not ScopedPermissionGrantRecord

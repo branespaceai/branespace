@@ -4,6 +4,10 @@ import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { createTrustedShellSession } from "./trustedShellSession";
 import { createStableShellAuthorityController } from "./stableShellAuthority";
 import type { BrowserBindingOperations } from "./browserBindingClient";
+import {
+  jsonResponse,
+  sequentialPresetCatalogResponse,
+} from "../agents/agenticClient.test.fixture";
 
 const ACTIVE_AT = "2026-08-02T10:00:00Z";
 const EXPIRES_AT = "2026-08-02T10:00:05Z";
@@ -30,6 +34,123 @@ describe("trusted Web Shell session expiry", () => {
     vi.restoreAllMocks();
   });
 
+  test("shares sequential catalog reads between Shell commands and Agent views", async () => {
+    const response = deferred<Response>();
+    const fetchImpl = vi.fn<typeof fetch>(() => response.promise);
+    const session = await trustedSession(fetchImpl);
+    const view = session.commands.bindAgenticView({ moduleId: "test", viewId: "onboarding" });
+    const controller = new AbortController();
+    const command = session.commands.listSequentialCompositionPresets;
+    const viewRead = view.listSequentialCompositionPresets!;
+    const cancelled = expect(command({ signal: controller.signal })).rejects.toMatchObject({ name: "AbortError" });
+    const wizard = viewRead();
+    const monitor = command();
+    expect(fetchImpl).toHaveBeenCalledOnce();
+    controller.abort();
+    await cancelled;
+    expect(fetchImpl.mock.calls[0]![1]!.signal!.aborted).toBe(false);
+    const value = sequentialPresetCatalogResponse();
+    response.resolve(jsonResponse(value));
+    const [wizardCatalog, monitorCatalog] = await Promise.all([wizard, monitor]);
+    expect(wizardCatalog).toEqual(monitorCatalog);
+    fetchImpl.mockResolvedValueOnce(jsonResponse(value));
+    await command();
+    expect(fetchImpl).toHaveBeenCalledTimes(2);
+    session.invalidate();
+  });
+
+  test.each([true, false])("catalog reads stay fresh across a command (success: %s)", async success => {
+    const reads: { response: ReturnType<typeof deferred<Response>>; signal: AbortSignal }[] = [];
+    const changed = deferred<Response>();
+    const fetchImpl = vi.fn<typeof fetch>((_input, init) => {
+      if (init?.method === "DELETE") return changed.promise;
+      const response = deferred<Response>();
+      reads.push({ response, signal: init!.signal! });
+      return response.promise;
+    });
+    const session = await trustedSession(fetchImpl);
+    const view = session.commands.bindAgenticView({ moduleId: "test", viewId: "composer" });
+    const before = session.commands.listSequentialCompositionPresets();
+    const change = session.commands.clearDefaultSequentialCompositionPreset({
+      expectedPresetId: null, expectedPresetRevision: null,
+    }).catch(error => error);
+    const during = view.listSequentialCompositionPresets!();
+    expect(reads).toHaveLength(2);
+    changed.resolve(success ? jsonResponse({}) : new Response("Conflict", { status: 409 }));
+    const outcome = await change;
+    if (success) expect(outcome).toBeUndefined();
+    else expect(outcome).toMatchObject({ status: 409 });
+    const after = session.commands.listSequentialCompositionPresets();
+    const shared = view.listSequentialCompositionPresets!();
+    expect(reads).toHaveLength(3);
+    expect(reads.every(read => !read.signal.aborted)).toBe(true);
+    const previous = sequentialPresetCatalogResponse();
+    reads[2]!.response.resolve(jsonResponse({ ...previous, default: null }));
+    await expect(after).resolves.toMatchObject({ defaultPresetId: null });
+    await expect(shared).resolves.toMatchObject({ defaultPresetId: null });
+    reads[0]!.response.resolve(jsonResponse(previous));
+    reads[1]!.response.resolve(jsonResponse(previous));
+    await expect(before).resolves.toMatchObject({ defaultPresetId: previous.default.preset_id });
+    await expect(during).resolves.toMatchObject({ defaultPresetId: previous.default.preset_id });
+    session.invalidate();
+  });
+
+  test.each(["invalidate", "expiry", "401"] as const)("%s retires catalog reads detached by commands", async cause => {
+    const signals: AbortSignal[] = [];
+    const fetchImpl = vi.fn<typeof fetch>(async (_input, init) => {
+      if (init?.method === "DELETE") return jsonResponse({});
+      if (init?.method === "PUT") return new Response("Unauthorized", { status: 401 });
+      signals.push(init!.signal!);
+      return new Promise<Response>(() => undefined); // A late transport cannot retain reader authority.
+    });
+    const session = await trustedSession(fetchImpl);
+    const before = expect(session.commands.listSequentialCompositionPresets()).rejects.toMatchObject({ name: "AbortError" });
+    await session.commands.clearDefaultCompositionPreset({ expectedPresetId: null, expectedPresetRevision: null });
+    const after = expect(session.commands.listSequentialCompositionPresets()).rejects.toMatchObject({ name: "AbortError" });
+    expect(signals).toHaveLength(2);
+    if (cause === "expiry") await vi.advanceTimersByTimeAsync(5_000);
+    else if (cause === "401") {
+      await expect(session.commands.setDefaultCompositionPreset({
+        presetId: "preset_" + "1".repeat(32), expectedRevision: "rev_" + "2".repeat(32),
+      })).rejects.toMatchObject({ status: 401 });
+    } else session.invalidate();
+    await Promise.all([before, after]);
+    expect(signals.every(signal => signal.aborted)).toBe(true);
+    expect(session.isActive()).toBe(false);
+    await expect(session.commands.listSequentialCompositionPresets()).rejects.toThrow("Command authority unavailable.");
+    expect(signals).toHaveLength(2);
+  });
+
+  test("catalog sharing never crosses authority sessions", async () => {
+    const responses: ReturnType<typeof deferred<Response>>[] = [];
+    const fetchImpl = vi.fn<typeof fetch>(() => {
+      const response = deferred<Response>();
+      responses.push(response);
+      return response.promise;
+    });
+    const first = await trustedSession(fetchImpl);
+    const second = await trustedSession(fetchImpl);
+    const firstRead = expect(first.commands.listSequentialCompositionPresets()).rejects.toMatchObject({ name: "AbortError" });
+    const secondRead = second.commands.listSequentialCompositionPresets();
+    expect(responses).toHaveLength(2);
+    first.invalidate();
+    await firstRead;
+    expect(second.isActive()).toBe(true);
+    responses[1]!.resolve(jsonResponse(sequentialPresetCatalogResponse()));
+    await expect(secondRead).resolves.toHaveProperty("presets");
+    second.invalidate();
+  });
+
+  test("a shared catalog cannot skip absolute expiry while the timer is delayed", async () => {
+    const fetchImpl = vi.fn<typeof fetch>(() => new Promise<Response>(() => undefined));
+    const session = await trustedSession(fetchImpl);
+    const pending = expect(session.commands.listSequentialCompositionPresets()).rejects.toMatchObject({ name: "AbortError" });
+    vi.setSystemTime(new Date("2026-08-02T10:00:06Z"));
+    await expect(session.commands.listSequentialCompositionPresets()).rejects.toThrow("Command authority unavailable.");
+    await pending;
+    expect(fetchImpl).toHaveBeenCalledOnce();
+  });
+
   test("exposes only the admitted typed command surface", async () => {
     const fetchImpl = vi.fn<typeof fetch>();
     const session = await trustedSession(fetchImpl);
@@ -52,6 +173,7 @@ describe("trusted Web Shell session expiry", () => {
       "clearDefaultSequentialCompositionPreset",
       "clearRemoteClientSelection",
       "configureDefaultConnectionCredential",
+      "coreStorage",
       "createCompositionPreset",
       "createConnection",
       "createDomainRecord",
@@ -126,6 +248,9 @@ describe("trusted Web Shell session expiry", () => {
       "listRemoteSources",
       "listSequentialCompositionOptions",
       "listSequentialCompositionPresets",
+      "managedContexts",
+      "managedConversations",
+      "managedQueue",
       "memoryRebuildStatus",
       "nativeStats",
       "onboardConnection",
@@ -166,6 +291,7 @@ describe("trusted Web Shell session expiry", () => {
       "revokeRemoteCatalog",
       "routingProfiles",
       "saveRemoteClientSelection",
+      "scheduler",
       "selectExternalDomainRecordAuthority",
       "selectLocalDomainRecordAuthority",
       "selectOAuthSetup",
@@ -185,6 +311,8 @@ describe("trusted Web Shell session expiry", () => {
       "updateSetup",
     ]);
 
+    expect(Object.keys(session.commands.coreStorage ?? {})).toEqual(["inspect"]);
+    expect(Object.keys(session.commands.managedContexts ?? {})).toEqual(["list", "review", "start", "inspect", "complete", "cancel", "leave"]);
     expect(Object.keys(session.commands.nativeStats ?? {})).toEqual(["readTokenUsage"]);
     expect(fetchImpl).not.toHaveBeenCalled();
     session.invalidate();
@@ -199,6 +327,26 @@ describe("trusted Web Shell session expiry", () => {
     expect(session.commands.updateSetup).not.toHaveProperty("preferenceScope");
     expect(fetchImpl).not.toHaveBeenCalled();
     authority.dispose();
+  });
+
+  test("managed context inspection survives the stable facade and retains local authority in transport", async () => {
+    const fetchImpl = vi.fn<typeof fetch>().mockImplementation(async () => new Response(
+      JSON.stringify({ contexts: [] }), { headers: { "Content-Type": "application/json" } },
+    ));
+    const session = await trustedSession(fetchImpl);
+    const authority = createStableShellAuthorityController(session);
+    const operations = authority.commands.managedContexts!;
+    expect(Object.keys(operations).sort()).toEqual(["cancel", "complete", "inspect", "leave", "list", "review", "start"]);
+    await expect(operations.list()).resolves.toEqual([]);
+    expect(fetchImpl).toHaveBeenCalledOnce();
+    const [url, init] = fetchImpl.mock.calls[0]!;
+    expect(String(url)).toContain("/api/v1/identity/contexts/query");
+    expect(init?.method).toBe("POST");
+    expect(init?.headers).toMatchObject({ Authorization: "Bearer opaque-authority-token" });
+    expect(JSON.parse(String(init?.body))).toEqual({});
+    authority.dispose();
+    await expect(operations.list()).rejects.toThrow();
+    expect(fetchImpl).toHaveBeenCalledOnce();
   });
 
   test("reads native usage through retained authority and refuses dispatch after expiry", async () => {
@@ -371,6 +519,44 @@ describe("trusted Web Shell session expiry", () => {
     expect(fetchImpl).toHaveBeenCalledOnce();
   });
 
+  test("a managed human sign-in expiry preserves independent Personal Shell authority", async () => {
+    const fetchImpl = vi.fn<typeof fetch>(async () => new Response(JSON.stringify({ detail: "managed_conversation.authentication_required" }), { status: 401, headers: { "content-type": "application/json" } }));
+    const session = await trustedSession(fetchImpl);
+    await expect(session.commands.managedConversations!.list("10000000-0000-0000-0000-000000000001")).rejects.toMatchObject({ code: "authentication_required" });
+    expect(session.isActive()).toBe(true);
+    await expect(session.commands.managedQueue!.query("10000000-0000-0000-0000-000000000001", "20000000-0000-0000-0000-000000000002")).rejects.toMatchObject({ code: "authentication_required" });
+    expect(session.isActive()).toBe(true);
+    fetchImpl.mockResolvedValue(new Response("Unauthorized", { status: 401 }));
+    await expect(session.commands.managedConversations!.list("10000000-0000-0000-0000-000000000001")).rejects.toThrow();
+    expect(session.isActive()).toBe(false);
+  });
+
+  test.each(["upload", "inspection", "download"] as const)("managed material %s expiry preserves Personal authority but an untyped 401 retires it", async action => {
+    const context = "10000000-0000-0000-0000-000000000001", resource = "20000000-0000-0000-0000-000000000002";
+    const fetchImpl = vi.fn<typeof fetch>(async () => new Response(JSON.stringify({detail:"managed_conversation.authentication_required"}), {status:401}));
+    const session = await trustedSession(fetchImpl), operations = session.commands.managedConversations!;
+    const invoke = () => action === "upload" ? operations.importArtifact(context, resource, new File(["a"],"synthetic.txt")) : action === "inspection" ? operations.inspectArtifactImport(context, resource) : operations.artifactContent(context, resource, resource);
+    await expect(invoke()).rejects.toThrow();
+    expect(session.isActive()).toBe(true);
+    expect(fetchImpl.mock.calls[0]![1]).toMatchObject({method:"POST", headers:expect.objectContaining({Authorization:expect.stringMatching(/^Bearer /)})});
+    fetchImpl.mockResolvedValueOnce(new Response("Unauthorized", {status:401}));
+    await expect(invoke()).rejects.toThrow();
+    expect(session.isActive()).toBe(false);
+  });
+
+  test("precise pre-send refusal preserves Personal authority only on the exact send route", async () => {
+    const context = "10000000-0000-0000-0000-000000000001", conversation = "20000000-0000-0000-0000-000000000002";
+    const fetchImpl = vi.fn<typeof fetch>(async () => new Response(JSON.stringify({ detail: "managed_conversation.authentication_required_before_send" }), { status: 401, headers: { "content-type": "application/json" } }));
+    const session = await trustedSession(fetchImpl);
+    await expect(session.commands.managedConversations!.send(context, conversation, {
+      operation_id: "30000000-0000-0000-0000-000000000003", preset_id: "preset_" + "a".repeat(32), preset_revision: "rev_" + "b".repeat(32), text_blocks: ["Synthetic message"],
+    })).rejects.toMatchObject({ code: "authentication_required_before_send" });
+    expect(session.isActive()).toBe(true);
+    await expect(session.commands.managedConversations!.list(context)).rejects.toThrow();
+    expect(session.isActive()).toBe(false);
+    expect(fetchImpl).toHaveBeenCalledTimes(2);
+  });
+
   test.each(["invalidation", "expiry", "401"] as const)("a late successful probe cannot revive authority after %s", async cause => {
     const status = deferred<Response>();
     let probeSignal: AbortSignal | null | undefined;
@@ -444,15 +630,33 @@ describe("trusted Web Shell session expiry", () => {
   });
 
   test("routes the Spatial record lane only through the relevance federation", async () => {
-    const fetchImpl = vi.fn<typeof fetch>().mockResolvedValue(
-      new Response(
+    const fetchImpl = vi.fn<typeof fetch>(async input => {
+      const path = new URL(String(input), "http://localhost").pathname;
+      if (path === "/api/v1/domain-record-types") return jsonResponse({ schema_version: 1, record_types: [{
+        declaring_plugin_id: "ai.example.records", record_type_id: "example.record.v1",
+        declaration_digest: `sha256:${"a".repeat(64)}`, stable_brane_type: "example.record",
+        version_brane_type: "example.record.version", has_version_relation_type: "example.record.has_version",
+        version_content_relation_type: "example.record.content", created_event_type: "example.record.created",
+        replaced_event_type: "example.record.replaced", tombstoned_event_type: "example.record.tombstoned",
+        record_schema_id: "example.record.schema.v1", record_schema: { type: "object", additionalProperties: false,
+          properties: { label: { type: "string", maxLength: 160 } }, required: ["label"] },
+        display: { label_field: "/label", summary_fields: [] }, semantic_fields: ["/label"], presentations: [],
+      }] });
+      if (path === "/api/v1/domain-record-authorities") return jsonResponse({ authorities: [{
+        plugin_id: "ai.example.records", plugin_version: "1.0.0", manifest_digest: `sha256:${"a".repeat(64)}`,
+        settings_revision: null, selected_mode_id: "local", record_type_ids: ["example.record.v1"],
+        disclosure_codes: ["remote_canonical_ownership", "user_owned_remote_egress", "remote_record_mutation", "no_synchronization", "dataset_switch"],
+        modes: [{ mode_id: "local", kind: "core_local", selected: true, ready: true, blocker_codes: [] }],
+      }] });
+      if (path !== "/api/v1/relevance-federations/query") throw new Error("Unexpected Spatial route.");
+      return new Response(
         JSON.stringify({ detail: "Relevance-federation query permission is needed." }),
         {
           status: 403,
           headers: { "Content-Type": "application/json" },
         },
-      ),
-    );
+      );
+    });
     const session = await trustedSession(fetchImpl);
 
     await expect(
@@ -461,8 +665,8 @@ describe("trusted Web Shell session expiry", () => {
         pageSize: 24,
       }),
     ).rejects.toMatchObject({ outcome: "permission_needed" });
-    expect(fetchImpl).toHaveBeenCalledOnce();
-    const [url] = fetchImpl.mock.calls[0] ?? [];
+    expect(fetchImpl).toHaveBeenCalledTimes(3);
+    const [url] = fetchImpl.mock.calls[2] ?? [];
     expect(String(url)).toContain("/api/v1/relevance-federations/query");
     expect(String(url)).not.toContain("semantic-record-neighborhood");
   });

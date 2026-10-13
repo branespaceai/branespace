@@ -14,6 +14,7 @@ from branespace.app.services.agents.runs.sequential.preparation.session.initiali
 from branespace.app.services.agents.sessions.runtime.function_tool_run_binding import (
     read_bound_function_tool_turn,
 )
+from branespace.app.services.agents.tools.preparation.storage import runtime_storage_provider
 from branespace.kernel.domain.agents.sequential.contracts.sequential_worker_contracts import (
     AgentRunSequentialComputerPlan,
 )
@@ -67,7 +68,15 @@ class FunctionToolInitialLaunchCustody:
             }
         )
         self._prepared, self._token, self._session = prepared, token, session
-        self._turn = read_bound_function_tool_turn(consent=prepared, challenge=token.challenge)
+        self._turn_storage = {
+            "storage_provider": runtime_storage_provider(
+                prepared.profile.home, prepared.profile.agent.generation
+            ),
+            "expected_history": prepared.computer._storage_history,
+        }
+        self._turn = read_bound_function_tool_turn(
+            consent=prepared, challenge=token.challenge, **self._turn_storage
+        )
         self._runtime_scope = runtime_scope
         self._memory = memory
         self._initial_proof_digest = initial_proof_digest
@@ -96,7 +105,9 @@ class FunctionToolInitialLaunchCustody:
         ):
             raise RuntimeError(_UNAVAILABLE)
         if (
-            read_bound_function_tool_turn(consent=prepared, challenge=self._token.challenge)
+            read_bound_function_tool_turn(
+                consent=prepared, challenge=self._token.challenge, **self._turn_storage
+            )
             != self._turn
         ):
             raise RuntimeError(_UNAVAILABLE)
@@ -122,6 +133,7 @@ class FunctionToolInitialLaunchCustody:
             self._prepared = self._token = self._session = self._computer_plan = None
             self._memory = None
             self._turn = None
+            self._turn_storage = None
 
     def __repr__(self):
         return "<private function-tool initial launch custody>"

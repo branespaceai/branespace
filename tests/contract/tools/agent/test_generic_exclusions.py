@@ -92,7 +92,9 @@ class AgentToolGenericExclusionTests(unittest.TestCase):
                 self.assertEqual(result.preflight_state, "command_denied")
                 admission.assert_not_called()
             with patch.object(invocations, "prepare_capability_provider_invocation") as prepare:
-                result = invocations.invoke_capability_provider(**kwargs, payload=object())
+                result = invocations.invoke_capability_provider(
+                    storage_provider=object(), **kwargs, payload=object()
+                )
                 self.assertEqual(result.invocation_state, "command_denied")
                 prepare.assert_not_called()
             with patch(
@@ -110,6 +112,7 @@ class AgentToolGenericExclusionTests(unittest.TestCase):
                     capability_name=name,
                     payload=object(),
                     provider_id=PROVIDER,
+                    storage_provider=None,
                 )
                 self.assertEqual(result.result_state, "command_denied")
                 prepare.assert_not_called()
@@ -168,6 +171,7 @@ class AgentToolGenericExclusionTests(unittest.TestCase):
                 patch.object(traces, "trace_capability_provider_invocation_result") as record,
             ):
                 result = traces.invoke_capability_provider_with_trace(
+                    storage_provider=object(),
                     home=Path("/must-not-be-used"),
                     caller_plugin_id=CALLER,
                     capability_name=name,

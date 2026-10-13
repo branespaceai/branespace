@@ -522,7 +522,9 @@ class FunctionToolSavedPresetTests(unittest.TestCase):
                 )
                 with self.assertRaises(SequentialAgentRunCompositionPresetValidationError):
                     self.rebuild(preset_id)
-                self.assertEqual(self.store.get(preset_id), created)
+                self.assertEqual(self.store._get_projection(preset_id), created)
+                with self.assertRaises(SequentialAgentRunCompositionPresetValidationError):
+                    self.store.get(preset_id)
 
     def test_replay_requires_creation_predecessor_and_active_transaction(self):
         self.create()
@@ -536,7 +538,9 @@ class FunctionToolSavedPresetTests(unittest.TestCase):
         )
         with self.assertRaises(SequentialAgentRunCompositionPresetValidationError):
             self.rebuild(missing_id)
-        self.assertIsNone(self.store.get(missing_id))
+        self.assertIsNone(self.store._get_projection(missing_id))
+        with self.assertRaises(SequentialAgentRunCompositionPresetValidationError):
+            self.store.get(missing_id)
         with self.transactions.transaction() as scope:
             pass
         with self.assertRaises(TransactionScopeError):
@@ -580,13 +584,29 @@ class FunctionToolSavedPresetTests(unittest.TestCase):
         )
         with self.assertRaises(SequentialAgentRunCompositionPresetValidationError):
             old_store.mark_deleted(preset_id=PRESET, revision="rev_" + "c" * 32, timestamp=LATER)
-        default = self.store.set_default(
-            preset_id=PRESET, preset_revision=created.revision, timestamp=TIME
-        )
+        default = self.service.set_default(
+            preset_id=PRESET, expected_revision=created.revision, timestamp=TIME, **ORIGIN
+        ).default
         self.assertEqual(self.store.get(PRESET), created)
         self.assertEqual(old_store.get_default(), default)
 
     def test_legacy_application_queries_and_delete_keep_new_family_private(self):
+        from tests.support.substrate.home import initialized_home
+
+        self.connection.close()
+        self.home = initialized_home(Path(self.temp.name) / "selected")
+        self.path = self.home / "data" / "branespace.sqlite3"
+        self.connection = connect_database(self.path)
+        self.addCleanup(self.connection.close)
+        self.store = SQLiteSequentialAgentRunCompositionPresetStore(self.connection)
+        self.events = SQLiteEventStore(self.connection)
+        self.transactions = SQLiteUnitOfWork(self.connection)
+        self.service = SequentialAgentRunCompositionPresetService(
+            presets=self.store,
+            events=self.events,
+            transactions=self.transactions,
+            revision_use=SimpleNamespace(has_nonterminal_for_preset_revision=lambda **_: False),
+        )
         created = self.create()
         legacy = self.service.create(
             preset_id=LEGACY,

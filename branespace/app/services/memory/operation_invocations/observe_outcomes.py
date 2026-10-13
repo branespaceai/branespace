@@ -59,7 +59,10 @@ from branespace.app.services.memory.operation_invocations.observe_context_values
     _same_prepared_observe_participant,
 )
 from branespace.app.services.models.embedding.bound_invocations import _PresealedModelEmbeddingChild
-from branespace.app.services.models.inference.bound_invocations import _PresealedModelInferenceChild
+from branespace.app.services.models.inference.bound_invocations import (
+    _preseal_model_inference_child,
+    _PresealedModelInferenceChild,
+)
 from branespace.bootstrap.home.paths import resolve_home
 from branespace.kernel.domain.memory.memory_operation_invocations import (
     MEMORY_OBSERVE_SUCCEEDED_REASON,
@@ -146,6 +149,7 @@ def _revalidate_memory_observe_profile_lane(
     grant_state = _inspect_current_memory_observe_authority(
         app_home=app_home,
         participant=metadata,
+        runtime_snapshot=mounted_runtime.loading_result,
     )
     if grant_state is _MemoryOperationAuthorityInspectionState.DENIED:
         return _OUTER_AUTHORITY_DENIED
@@ -169,6 +173,7 @@ def _revalidate_memory_observe_profile_lane(
     final_grant = _inspect_current_memory_observe_authority(
         app_home=app_home,
         participant=metadata,
+        runtime_snapshot=mounted_runtime.loading_result,
     )
     if final_grant is _MemoryOperationAuthorityInspectionState.DENIED:
         return _OUTER_AUTHORITY_DENIED
@@ -190,20 +195,35 @@ def _profile_revalidation_result_state(
 
 def _retention_inference_child(
     participant: PreparedMemoryObserveParticipant,
+    *,
+    app_home: Path,
+    plugin_source_roots: tuple[Path, ...],
+    mounted_runtime: MountedPluginRuntime,
 ) -> _PresealedModelInferenceChild | None:
     dependency = participant.selection.dependency.retention_inference
     if dependency is None:
         return None
     if type(dependency) is not MemoryRetentionInferenceDependency:
         raise ValueError
-    return _PresealedModelInferenceChild(
+    runtime = mounted_runtime.loading_result_for_host(
+        app_home=app_home, source_roots=plugin_source_roots
+    )
+    publication = runtime._publication_metadata
+    child = _preseal_model_inference_child(
         caller_activation=dependency.caller_activation,
         provider=dependency.provider,
         provider_activation=dependency.provider_activation,
         provider_contract=dependency.provider_contract,
         authority_scope=dependency.authority_scope,
-        binding_context=dependency.binding_context,
+        loading_result=runtime,
+        app_home=app_home,
+        plugin_source_roots=plugin_source_roots,
+        mounted_runtime=mounted_runtime,
+        storage_provider=None if publication is None else publication.storage_provider,
     )
+    if child.binding_context != dependency.binding_context:
+        raise ValueError
+    return child
 
 
 def _document_embedding_child(
@@ -267,6 +287,7 @@ def _pre_handler_gate(
     final_grant = _inspect_current_memory_observe_authority(
         app_home=app_home,
         participant=current.participant,
+        runtime_snapshot=mounted_runtime.loading_result,
     )
     if final_grant is _MemoryOperationAuthorityInspectionState.DENIED:
         return "authority_denied"

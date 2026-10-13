@@ -8,7 +8,6 @@ from typing import Any
 
 from branespace.app.services.agents.sessions import (
     AgentSessionUnavailable,
-    read_agent_session_corpus_revision,
 )
 from branespace.app.services.extensions.runtime import (
     MountedPluginRuntime,
@@ -25,14 +24,10 @@ from branespace.app.services.governance.capabilities.invocations import invoke_c
 from branespace.app.services.governance.capabilities.invocations.dtos import (
     CapabilityProviderInvocationResult,
 )
-from branespace.bootstrap.home.paths import resolve_home
-from branespace.data_layer.sqlite.relevance.spatial_neighborhoods import (
-    SpatialSemanticFocusPage,
-    SpatialSemanticFocusPageCursor,
-    SpatialSemanticFocusPageStoreError,
-    SpatialSemanticFocusPageValidationError,
-    read_spatial_semantic_focus_page,
+from branespace.app.services.relevance.spatial_neighborhoods.candidates import (
+    SpatialCandidateAccess,
 )
+from branespace.bootstrap.home.paths import resolve_home
 from branespace.kernel.domain.agents.sessions.session_turns import (
     AgentSessionTurnValidationError,
 )
@@ -56,6 +51,13 @@ from branespace.kernel.domain.spatial.semantic_neighborhood_rank_v2 import (
     spatial_semantic_neighborhood_focus_batch_digest,
     validate_rank_v2_response_for_request,
 )
+from branespace.kernel.ports.relevance.spatial_candidates import (
+    SpatialSemanticCandidateStoreError,
+    SpatialSemanticFocusPage,
+    SpatialSemanticFocusPageCursor,
+    SpatialSemanticFocusPageStoreError,
+    SpatialSemanticFocusPageValidationError,
+)
 
 from .dtos import (
     SpatialSemanticNeighborhoodProvider,
@@ -73,7 +75,6 @@ from .page_projection_v2 import (
     _page_item,
     _page_item_from_payload,
     _page_item_payload,
-    _read_candidate_snapshot,
     _result,
     _result_from_items,
     _selection_failure,
@@ -105,7 +106,6 @@ from .queries import (
     SpatialSemanticNeighborhoodConflict,
     SpatialSemanticNeighborhoodNotFound,
     SpatialSemanticNeighborhoodUnavailable,
-    _inspect_durable_plugin_runtime_identity,
 )
 
 _ALLOWED_ORIGINS = frozenset((LOCAL_CLI_COMMAND_ORIGIN, LOCAL_HTTP_COMMAND_ORIGIN))
@@ -127,6 +127,7 @@ class SpatialSemanticNeighborhoodV2Service:
         self,
         *,
         app_home: Path,
+        storage_provider,
         plugin_source_roots: Iterable[str | Path],
         runtime_loading_result: PluginRuntimeLoadingResult | MountedPluginRuntime | None = None,
         provider_invoker: Callable[..., CapabilityProviderInvocationResult] = (
@@ -139,22 +140,21 @@ class SpatialSemanticNeighborhoodV2Service:
         provider_runtime_route_revalidator: Callable[..., None] = (
             _revalidate_exact_provider_runtime_route
         ),
-        provider_durable_lifecycle_inspector: Callable[..., Any] = (
-            _inspect_durable_plugin_runtime_identity
-        ),
+        provider_durable_lifecycle_inspector: Callable[..., Any] | None = None,
         provider_invocation_lane: SpatialProviderInvocationLane | None = None,
         page_cursor_store: SpatialSemanticPageCursorStore | None = None,
         provider_deadline_seconds: float = DEFAULT_SPATIAL_PROVIDER_DEADLINE_SECONDS,
         query_deadline_seconds: float = DEFAULT_SPATIAL_V2_QUERY_DEADLINE_SECONDS,
         clock: Callable[[], float] = time.monotonic,
-        corpus_revision_reader: Callable[..., int] = read_agent_session_corpus_revision,
-        focus_page_reader: Callable[..., SpatialSemanticFocusPage | None] = (
-            read_spatial_semantic_focus_page
-        ),
+        corpus_revision_reader: Callable[..., int] | None = None,
+        focus_page_reader: Callable[..., SpatialSemanticFocusPage | None] | None = None,
     ) -> None:
         _validate_deadline(provider_deadline_seconds, "provider_deadline_seconds")
         _validate_deadline(query_deadline_seconds, "query_deadline_seconds")
         self._app_home = resolve_home(app_home)
+        self._storage = SpatialCandidateAccess.for_runtime(
+            self._app_home, storage_provider, runtime_loading_result
+        )
         self._plugin_source_roots = tuple(Path(root) for root in plugin_source_roots)
         self._provider = SpatialMessageRankProvider(
             app_home=self._app_home,
@@ -164,7 +164,8 @@ class SpatialSemanticNeighborhoodV2Service:
             provider_preflight_inspector=provider_preflight_inspector,
             provider_runtime_route_sealer=provider_runtime_route_sealer,
             provider_runtime_route_revalidator=provider_runtime_route_revalidator,
-            provider_durable_lifecycle_inspector=provider_durable_lifecycle_inspector,
+            provider_durable_lifecycle_inspector=provider_durable_lifecycle_inspector
+            or self._storage.lifecycle_identity,
             provider_invocation_lane=provider_invocation_lane or SpatialProviderInvocationLane(),
             provider_deadline_seconds=provider_deadline_seconds,
             clock=clock,
@@ -172,10 +173,22 @@ class SpatialSemanticNeighborhoodV2Service:
         self._page_cursor_store = page_cursor_store or SpatialSemanticPageCursorStore()
         self._query_deadline_seconds = query_deadline_seconds
         self._clock = clock
-        self._corpus_revision_reader = corpus_revision_reader
-        self._focus_page_reader = focus_page_reader
+        self._corpus_revision_reader = corpus_revision_reader or self._storage.revision
+        self._focus_page_reader = focus_page_reader or self._storage.read_focus_page
 
     def paged_query(
+        self, query: SpatialSemanticNeighborhoodV2Query
+    ) -> SpatialSemanticNeighborhoodV2Result:
+        try:
+            result = self._paged_query(query)
+            self._storage.require_disclosure(result.nodes, focus_session_id=query.focus_session_id)
+            return result
+        except SpatialSemanticCandidateStoreError as exc:
+            raise SpatialSemanticNeighborhoodUnavailable(
+                "Spatial source authority is unavailable."
+            ) from exc
+
+    def _paged_query(
         self,
         query: SpatialSemanticNeighborhoodV2Query,
     ) -> SpatialSemanticNeighborhoodV2Result:
@@ -340,7 +353,7 @@ class SpatialSemanticNeighborhoodV2Service:
             self._require_query_current(revision, selection, deadline=deadline)
 
             self._require_query_deadline(deadline)
-            candidate_snapshot = _read_candidate_snapshot(
+            candidate_snapshot = self._storage.read_for_home(
                 app_home=self._app_home,
                 focus_session_id=focus_session_id,
                 focus_turn_id=focus_turn_id,
@@ -714,7 +727,12 @@ class SpatialSemanticNeighborhoodV2Service:
     def _read_corpus_revision(self) -> int:
         try:
             return self._corpus_revision_reader(app_home=self._app_home)
-        except (AgentSessionUnavailable, OSError, ValueError) as exc:
+        except (
+            SpatialSemanticCandidateStoreError,
+            AgentSessionUnavailable,
+            OSError,
+            ValueError,
+        ) as exc:
             raise SpatialSemanticNeighborhoodUnavailable(
                 "conversation corpus revision is unavailable."
             ) from exc
@@ -744,6 +762,7 @@ class SpatialSemanticNeighborhoodV2Service:
                 cursor=cursor,
             )
         except (
+            SpatialSemanticCandidateStoreError,
             SpatialSemanticFocusPageStoreError,
             SpatialSemanticFocusPageValidationError,
             AgentSessionTurnValidationError,

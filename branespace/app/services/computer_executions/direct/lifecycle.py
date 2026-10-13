@@ -148,6 +148,7 @@ class _DirectSupervisedComputerExecutionLifecycle:
         try:
             challenge = read_durable_challenge(
                 app_home=self._app_home,
+                storage_provider=self._storage_provider,
                 challenge_id=parsed.challenge_id,
             )
         except ComputerExecutionPersistenceUnavailableError:
@@ -195,6 +196,7 @@ class _DirectSupervisedComputerExecutionLifecycle:
             )
             duplicate = classify_http_duplicate(
                 app_home=self._app_home,
+                storage_provider=self._storage_provider,
                 challenge=challenge,
                 idempotency=http_idempotency,
             )
@@ -215,6 +217,7 @@ class _DirectSupervisedComputerExecutionLifecycle:
             )
             duplicate = classify_http_duplicate(
                 app_home=self._app_home,
+                storage_provider=self._storage_provider,
                 challenge=challenge,
                 idempotency=http_idempotency,
             )
@@ -230,6 +233,7 @@ class _DirectSupervisedComputerExecutionLifecycle:
 
         accessed = access_durable_challenge(
             app_home=self._app_home,
+            storage_provider=self._storage_provider,
             challenge_id=challenge.challenge_id,
             now=self._timestamp_now(),
         )
@@ -320,6 +324,7 @@ class _DirectSupervisedComputerExecutionLifecycle:
 
         first_quarantine_snapshot = durable_quarantined_computer_resource_lock_ids(
             home=self._app_home,
+            storage_provider=self._storage_provider,
         )
         quarantine_result = self._selected_durable_quarantine_result(
             challenge=challenge,
@@ -386,6 +391,7 @@ class _DirectSupervisedComputerExecutionLifecycle:
 
         second_quarantine_snapshot = durable_quarantined_computer_resource_lock_ids(
             home=self._app_home,
+            storage_provider=self._storage_provider,
         )
         quarantine_result = self._selected_durable_quarantine_result(
             challenge=challenge,
@@ -443,6 +449,7 @@ class _DirectSupervisedComputerExecutionLifecycle:
         try:
             t1_result = persist_t1(
                 app_home=self._app_home,
+                storage_provider=self._storage_provider,
                 approved_challenge=challenge,
                 authority_id=authority_id,
                 operation_id=operation_id,
@@ -477,6 +484,7 @@ class _DirectSupervisedComputerExecutionLifecycle:
 
         t1 = confirm_t1(
             app_home=self._app_home,
+            storage_provider=self._storage_provider,
             receipt=t1_result.receipt,
         )
         custody.t1_confirmed = True
@@ -510,12 +518,14 @@ class _DirectSupervisedComputerExecutionLifecycle:
         custody.t2_attempted = True
         t2_receipt = persist_t2(
             app_home=self._app_home,
+            storage_provider=self._storage_provider,
             t1=t1,
             response=custody.response,
             recorded_at=t2_recorded_at,
         )
         confirm_t2(
             app_home=self._app_home,
+            storage_provider=self._storage_provider,
             receipt=t2_receipt,
         )
         custody.t2_confirmed = True
@@ -585,6 +595,7 @@ class _DirectSupervisedComputerExecutionLifecycle:
             return None
         operation = get_quarantining_computer_execution_for_physical_resource(
             home=self._app_home,
+            storage_provider=self._storage_provider,
             physical_resource_lock_id=challenge.physical_resource_lock_id,
         )
         if operation is None:
@@ -609,6 +620,7 @@ class _DirectSupervisedComputerExecutionLifecycle:
     ) -> ComputerExecutionDirectResult:
         invalidate_approved_challenge(
             app_home=self._app_home,
+            storage_provider=self._storage_provider,
             expected=challenge,
             transitioned_at=self._timestamp_now(),
             invalidation_code=code,

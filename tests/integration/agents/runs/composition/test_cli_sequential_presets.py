@@ -11,14 +11,9 @@ from branespace.app.cli.main import main
 from branespace.app.services.agents.sequential_presets import (
     list_sequential_agent_run_composition_presets,
 )
-from branespace.bootstrap.home.paths import ensure_home
-from branespace.data_layer.sqlite.agents.sequential_presets import (
-    SQLiteSequentialAgentRunCompositionPresetStore,
-)
 from branespace.data_layer.sqlite.database.manager import (
     connect_database,
     database_path,
-    initialize_database,
 )
 from branespace.data_layer.sqlite.substrate.events.store import SQLiteEventStore
 from branespace.kernel.domain.agents.presets.sequential_composition_presets import (
@@ -27,6 +22,8 @@ from branespace.kernel.domain.agents.presets.sequential_composition_presets impo
 from branespace.kernel.domain.computer.resources.resource_selections import (
     ComputerSelectionId,
 )
+from tests.integration.agents.runs.composition.test_http_sequential_presets import _seed_preset
+from tests.support.substrate.home import initialized_home
 
 PRESET_ID = "preset_11111111111111111111111111111111"
 PRESET_REVISION = "rev_11111111111111111111111111111111"
@@ -38,10 +35,10 @@ class CliSequentialAgentRunCompositionPresetTests(unittest.TestCase):
         self,
     ) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
-            app_home = ensure_home(Path(tmpdir) / ".branespace")
-            initialize_database(app_home)
+            app_home = initialized_home(Path(tmpdir) / ".branespace")
             with closing(connect_database(database_path(app_home))) as connection:
-                SQLiteSequentialAgentRunCompositionPresetStore(connection).create(
+                _seed_preset(
+                    connection,
                     preset_id=PRESET_ID,
                     document=_current_document(),
                     revision=PRESET_REVISION,
@@ -108,7 +105,13 @@ class CliSequentialAgentRunCompositionPresetTests(unittest.TestCase):
                 ]
             )
             with closing(connect_database(database_path(app_home))) as connection:
-                events = SQLiteEventStore(connection).list_events()
+                events = tuple(
+                    event
+                    for event in SQLiteEventStore(connection).list_events()
+                    if event.event_type.startswith(
+                        "kernel.agent_run.sequential_composition_preset."
+                    )
+                )
 
         self.assertEqual(list_code, 0, list_stderr)
         self.assertIn(

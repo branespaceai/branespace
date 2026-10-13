@@ -30,8 +30,9 @@ class _Host:
 
 
 class ChannelHostSupervisor:
-    def __init__(self, *, home, roots, mounted, lifecycle_admission=None):
+    def __init__(self, *, home, roots, mounted, storage_provider, lifecycle_admission=None):
         self.home, self.roots, self.mounted = Path(home).resolve(), tuple(roots), mounted
+        self.storage_provider = storage_provider
         self._admission = lifecycle_admission
         self._lock = RLock()
         self._hosts: dict[str, _Host] = {}
@@ -48,7 +49,7 @@ class ChannelHostSupervisor:
             self._started = True
         before = None
         while True:
-            with _channel_records(self.home) as (authority, _):
+            with _channel_records(self.storage_provider) as (authority, _):
                 routes = authority.routes(limit=100, before=before)
                 if not routes:
                     return
@@ -65,7 +66,7 @@ class ChannelHostSupervisor:
         with self._lock:
             if not self._started or self._stopping.is_set():
                 raise RemoteChannelUnavailable("channel_host_stopped")
-            with _channel_records(self.home) as (authority, _):
+            with _channel_records(self.storage_provider) as (authority, _):
                 route = authority.require_active(route_id, expected_revision)
             policy = route.configuration.host_policy
             if policy is None:
@@ -138,7 +139,9 @@ class ChannelHostSupervisor:
 
         config, catalog = route.configuration, self.mounted.computer_resources
         policy = config.host_policy
-        inspect_computer_delegation_policy(home=self.home).policy.require_permits(
+        inspect_computer_delegation_policy(
+            storage_provider=self.storage_provider
+        ).policy.require_permits(
             computer_allowance=policy.computer_allowance,
             delegation_lifetime_seconds=policy.lifetime_seconds,
         )
@@ -153,7 +156,9 @@ class ChannelHostSupervisor:
             prepared.lease.require_configuration(prepared)
             values = prepared.metadata.materialize()
             record, expected_resource = values[0], values[3]
-            quarantine = durable_quarantined_computer_resource_lock_ids(home=self.home)
+            quarantine = durable_quarantined_computer_resource_lock_ids(
+                home=self.home, storage_provider=self.storage_provider
+            )
             resource = catalog.resolve_current_resource_reference_for_selection(
                 selection_id=record.document.computer_selection_id,
                 durable_quarantined_physical_resource_lock_ids=quarantine,
@@ -199,7 +204,7 @@ class ChannelHostSupervisor:
     def _fail(self, route_id, revision, reason):
         self._failures[route_id] = reason
         with (
-            _channel_records(self.home) as (authority, transactions),
+            _channel_records(self.storage_provider, readonly=False) as (authority, transactions),
             transactions.transaction() as scope,
         ):
             authority.pause_failed_route(route_id, expected_revision=revision, scope=scope)
@@ -211,7 +216,7 @@ class ChannelHostSupervisor:
                 return ChannelHostStatus(route_id, "stopping" if entry.stopping else "listening")
             if route_id in self._failures:
                 return ChannelHostStatus(route_id, "needs_attention", self._failures[route_id])
-            with _channel_records(self.home) as (authority, _):
+            with _channel_records(self.storage_provider) as (authority, _):
                 route = authority.route(route_id)
             if route.configuration.host_policy is None and route.state != "revoked":
                 return ChannelHostStatus(route_id, "needs_setup", "channel_host_policy_required")
@@ -219,7 +224,7 @@ class ChannelHostSupervisor:
 
     def stop_route(self, route_id):
         """Local pause/revoke must commit before stopping its process-owned listener."""
-        with _channel_records(self.home) as (authority, _):
+        with _channel_records(self.storage_provider) as (authority, _):
             if authority.route(route_id).state == "enabled":
                 raise RemoteChannelUnavailable("channel_pause_required")
         with self._lock:

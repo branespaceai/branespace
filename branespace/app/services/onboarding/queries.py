@@ -39,6 +39,7 @@ from branespace.app.services.models.embedding_presets import (
     get_model_embedding_target_preset,
     list_model_embedding_target_presets,
 )
+from branespace.kernel.domain.substrate.storage import CoreStorageUnavailable
 
 from .dtos import (
     OnboardingDefaultSelectionResult,
@@ -62,6 +63,7 @@ from .standard_memory_settings import (
     StandardMemorySettingsState,
     inspect_standard_memory_settings_currentness,
 )
+from .storage import select_onboarding_storage
 
 ONBOARDING_CONTRIBUTION_ID = "ai.branespace.shell.onboarding"
 OLLAMA_DOWNLOAD_URL = "https://ollama.com/download"
@@ -78,7 +80,12 @@ def inspect_onboarding(
     runtime_loaded_plugin_ids: Iterable[str] = (),
     mounted_runtime: MountedPluginRuntime | None = None,
     executable_lookup: Callable[[str], str | None] = shutil.which,
+    storage_provider=None,
 ) -> OnboardingResult:
+    try:
+        selected_provider = select_onboarding_storage(home, storage_provider).provider
+    except CoreStorageUnavailable:
+        raise OnboardingQueryError("onboarding storage is unavailable.") from None
     roots = tuple(Path(root) for root in plugin_source_roots)
     if mounted_runtime is not None:
         try:
@@ -91,22 +98,25 @@ def inspect_onboarding(
         home=home,
         plugin_source_roots=roots,
         runtime_loaded_plugin_ids=runtime_loaded_plugin_ids,
+        storage_provider=selected_provider,
     )
     by_plugin_id = {entry.plugin_id: entry for entry in plugin_result.entries}
     try:
-        connections = list_connections(home=home).connections
-        presets = list_agent_run_composition_presets(home=home, limit=1)
-        embedding_presets = list_model_embedding_target_presets(home=home, limit=1)
+        connections = list_connections(home=home, storage_provider=selected_provider).connections
+        presets = list_agent_run_composition_presets(
+            home=home, limit=1, storage_provider=selected_provider
+        )
+        embedding_presets = list_model_embedding_target_presets(
+            home=home, limit=1, storage_provider=selected_provider
+        )
         sequential_presets = list_sequential_agent_run_composition_presets(
-            home=home,
-            limit=1,
+            home=home, limit=1, storage_provider=selected_provider
         )
         memory_plugin = by_plugin_id.get(LOCAL_MEMORY_PLUGIN_ID)
         memory_settings_state: StandardMemorySettingsState = "missing"
         if memory_plugin is not None and memory_plugin.activated:
             memory_settings_state = inspect_standard_memory_settings_currentness(
-                home=home,
-                plugin_source_roots=roots,
+                home=home, plugin_source_roots=roots, storage_provider=selected_provider
             ).state
         default_inference = (
             None
@@ -115,6 +125,7 @@ def inspect_onboarding(
                 get_agent_run_composition_preset(
                     home=home,
                     preset_id=presets.default.preset_id,
+                    storage_provider=selected_provider,
                 )
             )
         )
@@ -125,6 +136,7 @@ def inspect_onboarding(
                 get_model_embedding_target_preset(
                     home=home,
                     preset_id=embedding_presets.default.preset_id,
+                    storage_provider=selected_provider,
                 )
             )
         )
@@ -149,6 +161,7 @@ def inspect_onboarding(
                 home=home,
                 plugin_source_roots=roots,
                 connection_type_id=provider.connection_type_id,
+                storage_provider=selected_provider,
             )
             default_available = default.available
         except ConnectionQueryError as exc:

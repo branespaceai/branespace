@@ -62,8 +62,8 @@ describe("SystemSurface Core projection boundary", () => {
       onRunProfilesChanged,
     );
 
-    await waitFor(() => listCompositionPresets.mock.calls.length === 1);
     clickButton(host, "Profiles");
+    await waitFor(() => listCompositionPresets.mock.calls.length === 1);
     await waitFor(() => !buttonByLabel(document.body, "Create profile").disabled);
     clickButton(host, "Create profile");
     await waitForRunProviderSelection(host);
@@ -147,8 +147,8 @@ describe("SystemSurface Core projection boundary", () => {
       onRunProfilesChanged,
     );
 
-    await waitFor(() => listCompositionPresets.mock.calls.length === 1);
     clickButton(host, "Profiles");
+    await waitFor(() => listCompositionPresets.mock.calls.length === 1);
     await waitFor(() => !buttonByLabel(document.body, "Create profile").disabled);
     clickButton(host, "Create profile");
     await waitForRunProviderSelection(host);
@@ -230,8 +230,8 @@ describe("SystemSurface Core projection boundary", () => {
         onRunProfilesChanged,
       );
 
-      await waitFor(() => listCompositionPresets.mock.calls.length === 1);
       clickButton(host, "Profiles");
+      await waitFor(() => listCompositionPresets.mock.calls.length === 1);
       await waitFor(() => !buttonByLabel(document.body, "Create profile").disabled);
       clickButton(host, "Create profile");
       await waitForRunProviderSelection(host);
@@ -308,8 +308,8 @@ describe("SystemSurface Core projection boundary", () => {
     });
     const { host } = renderSystem(undefined, undefined, operations);
 
-    await waitFor(() => listCompositionPresets.mock.calls.length === 1);
     clickButton(host, "Profiles");
+    await waitFor(() => listCompositionPresets.mock.calls.length === 1);
     const healthyRow = await waitForElement<HTMLElement>(
       host,
       `[data-profile-id="${healthy.presetId}"]`,

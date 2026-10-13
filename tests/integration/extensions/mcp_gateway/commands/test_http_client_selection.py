@@ -20,6 +20,7 @@ from branespace.surfaces.http.application.services import HttpServices
 from tests.integration.extensions.mcp_gateway.clients import test_client_options as fixture
 from tests.support.connections.fixtures import last_event_sequence
 from tests.support.http.fakes import FakeAuthorityVerifier, StaticStatusService
+from tests.support.substrate.home import sqlite_storage_provider
 
 AUTHORIZATION = {"Authorization": "Bearer fixture-local-authority"}
 ROUTES = "branespace.surfaces.http.features.governance.connections.remote_tool_routes"
@@ -46,6 +47,7 @@ class RemoteClientHttpTests(unittest.TestCase):
 
     def profile_endpoint(self):
         profiles = AppFunctionToolPresetEndpoint(
+            storage_provider=sqlite_storage_provider(self.f.home),
             app_home=self.f.home,
             plugin_source_roots=self.f.roots,
             mounted_runtime=self.f.mounted,

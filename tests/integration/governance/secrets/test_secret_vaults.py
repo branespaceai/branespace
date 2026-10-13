@@ -379,6 +379,20 @@ class DotenvSecretVaultTests(unittest.TestCase):
 
 
 class MacOSKeychainSecretVaultTests(unittest.TestCase):
+    def test_reserved_boot_credentials_never_enter_ordinary_native_calls(self):
+        vault, api = self._vault_with_fake_api()
+        ref = SecretRef("os", "core-storage.synthetic-owned-reference")
+        for action in (
+            lambda: vault.has_secret(ref),
+            lambda: vault.read_secret(ref),
+            lambda: vault.store_secret(ref, SecretValue("synthetic-value")),
+            lambda: vault.update_secret(ref, SecretValue("synthetic-value")),
+            lambda: vault.delete_secret(ref),
+        ):
+            with self.assertRaises(SecretBackendUnavailable):
+                action()
+        self.assertEqual(api.calls, [])
+
     def test_store_has_update_delete_with_injected_security_api(self) -> None:
         vault, api = self._vault_with_fake_api()
         secret_ref = SecretRef(

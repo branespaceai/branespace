@@ -1,10 +1,8 @@
-import { captureAndScrubLaunchFragment } from "./launchFragment";
+import { captureAndScrubLaunchFragment, captureAndScrubStorageSetupFragment } from "./launchFragment";
 
-const launch = captureAndScrubLaunchFragment(
-  window.location,
-  window.history,
-  document.title,
-);
+const setup = window.location.pathname === "/storage-setup";
+const launch = setup ? undefined : captureAndScrubLaunchFragment(window.location, window.history, document.title);
+const setupLaunch = setup ? captureAndScrubStorageSetupFragment(window.location, window.history, document.title) : undefined;
 
 const root = document.getElementById("root");
 if (root instanceof HTMLElement) {
@@ -38,4 +36,5 @@ if (root instanceof HTMLElement) {
   root.replaceChildren(shellRoot);
 }
 
-void import("./startShell").then(({ startShell }) => startShell(launch));
+if (setupLaunch) void import("./storageSetupBootstrap").then(({ startStorageSetup }) => startStorageSetup(setupLaunch));
+else if (launch) void import("./startShell").then(({ startShell }) => startShell(launch));

@@ -3,25 +3,12 @@ from __future__ import annotations
 import re
 import unicodedata
 from collections.abc import Iterable
-from contextlib import closing
 from pathlib import Path
 
 from branespace.app.runtime.plugins.sources import discover_source_plugins
+from branespace.app.runtime.storage.selection import select_core_storage
 from branespace.bootstrap.adapters.object_store.local.store import LocalObjectStore
 from branespace.bootstrap.home.paths import resolve_home
-from branespace.data_layer.sqlite.database.manager import (
-    DATABASE_OPERATION_ERRORS,
-    connect_database,
-    database_path,
-    inspect_database,
-)
-from branespace.data_layer.sqlite.substrate.branes.store import SQLiteBraneStore
-from branespace.data_layer.sqlite.substrate.events.store import SQLiteEventStore
-from branespace.data_layer.sqlite.substrate.relations.store import SQLiteRelationStore
-from branespace.data_layer.sqlite.transactions.unit_of_work import (
-    SQLiteUnitOfWork,
-    TransactionError,
-)
 from branespace.kernel.domain.governance.commands import (
     LOCAL_CLI_COMMAND_ORIGIN,
     LOCAL_HTTP_COMMAND_ORIGIN,
@@ -29,10 +16,24 @@ from branespace.kernel.domain.governance.commands import (
     CommandRequest,
     CommandValidationError,
 )
+from branespace.kernel.domain.governance.identity import (
+    LocalIdentityUnavailable,
+    PrincipalScope,
+    ResourceAuthorityError,
+)
 from branespace.kernel.domain.substrate.branes import BraneValidationError
 from branespace.kernel.domain.substrate.events import EventValidationError
 from branespace.kernel.domain.substrate.objects import ObjectStoreIntegrityError
-from branespace.kernel.ports.substrate.transactions import TransactionOutcomeUnknownError
+from branespace.kernel.domain.substrate.storage import CoreStorageUnavailable
+from branespace.kernel.ports.agents.conversation_storage import (
+    ConversationStorageError,
+    ConversationStorageProvider,
+)
+from branespace.kernel.ports.substrate.transactions import (
+    TransactionError,
+    TransactionOutcomeUnknownError,
+)
+from branespace.kernel.services.branes.resource_ownership import record_resource_ownership
 from branespace.kernel.services.branes.service import BraneRegistryService
 from branespace.kernel.services.commands import CommandPolicy, CommandPolicyDenied
 from branespace.kernel.services.extensions.plugins.contract_catalog import (
@@ -71,7 +72,10 @@ _ARTIFACT_OPERATION_ERRORS = (
     BraneValidationError,
     EventValidationError,
     TransactionError,
-    *DATABASE_OPERATION_ERRORS,
+    ConversationStorageError,
+    CoreStorageUnavailable,
+    ResourceAuthorityError,
+    LocalIdentityUnavailable,
 )
 
 
@@ -92,25 +96,31 @@ def import_artifact(
     media_type: str | None,
     command_origin: str | None,
     actor_id: str | None = None,
+    storage_provider: ConversationStorageProvider | None = None,
 ) -> ArtifactImportResult:
     normalized_origin = _require_command_allowed(command_origin, actor_id)
     normalized_content = validate_artifact_content(content)
     normalized_name = validate_artifact_display_name(display_name)
     normalized_media_type = validate_artifact_media_type(media_type)
     app_home = resolve_home(home)
-    _require_initialized_database(app_home)
+    provider = select_artifact_storage(app_home, storage_provider)
     _require_core_artifacts_source_contract(plugin_source_roots)
 
+    committed = False
     try:
-        with closing(connect_database(database_path(app_home))) as connection:
-            transactions = SQLiteUnitOfWork(connection)
+        with provider.session() as session:
             registry = BraneRegistryService(
-                branes=SQLiteBraneStore(connection),
-                relations=SQLiteRelationStore(connection),
-                events=SQLiteEventStore(connection),
-                transactions=transactions,
+                branes=session.branes,
+                relations=session.relations,
+                events=session.events,
+                transactions=session,
             )
-            with transactions.transaction() as scope:
+            with session.transaction() as scope:
+                identity = session.local_identity.read()
+                if identity is None:
+                    raise LocalIdentityUnavailable("Personal artifact identity is unavailable.")
+                principal_scope = PrincipalScope(identity.principal_id, identity.private_space_id)
+                session.ownership.require_private_scope(principal_scope)
                 # Deletion holds this same writer lock while checking references.
                 try:
                     stored_object = LocalObjectStore(root=app_home / "objects").put(
@@ -126,12 +136,31 @@ def import_artifact(
                     stored_object=stored_object,
                     actor_id=actor_id,
                 )
+                record_resource_ownership(
+                    registry=registry,
+                    ownership=session.ownership,
+                    transaction_scope=scope,
+                    principal_scope=principal_scope,
+                    resource_id=graph.artifact.id,
+                    actor_id=actor_id,
+                )
+            committed = True
     except TransactionOutcomeUnknownError as exc:
         raise ArtifactImportOutcomeUnknown(
             "artifact import outcome is unknown; inspect durable state before retrying."
         ) from exc
     except _ARTIFACT_OPERATION_ERRORS:
+        if committed:
+            raise ArtifactImportOutcomeUnknown(
+                "artifact import acknowledgement is unavailable; inspect before retrying."
+            ) from None
         raise ArtifactImportError("artifact graph could not be recorded.") from None
+    except Exception:
+        if committed:
+            raise ArtifactImportOutcomeUnknown(
+                "artifact import acknowledgement is unavailable; inspect before retrying."
+            ) from None
+        raise
 
     return ArtifactImportResult(
         app_home=app_home,
@@ -210,12 +239,15 @@ def _require_command_allowed(command_origin: str | None, actor_id: str | None) -
     return decision.origin
 
 
-def _require_initialized_database(app_home: Path) -> None:
-    inspection = inspect_database(database_path(app_home))
-    if not inspection.exists or not inspection.reachable or inspection.migration_problem:
-        raise ArtifactImportError(
-            "Branespace home is not initialized; run `branespace init` first."
-        )
+def select_artifact_storage(
+    app_home: Path, storage_provider: ConversationStorageProvider | None = None
+) -> ConversationStorageProvider:
+    if storage_provider is not None:
+        return storage_provider
+    try:
+        return select_core_storage(app_home).conversation_storage()
+    except CoreStorageUnavailable:
+        raise ArtifactImportError("Selected artifact storage is unavailable.") from None
 
 
 def _require_core_artifacts_source_contract(plugin_source_roots: Iterable[Path]) -> None:

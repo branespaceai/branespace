@@ -177,6 +177,7 @@ class PublishedCatalogCurrentnessTests(unittest.TestCase):
             home=self.f.home,
             plugin_source_roots=self.f.roots,
             included_plugin_ids=(authority_owner.CATALOG_CALLER,),
+            storage_provider=self.f.authority._provider,
         )
         self.assertEqual(discovered.call_count, 1)
         self.assertEqual(last_event_sequence(self.f.home), before)

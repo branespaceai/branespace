@@ -6,6 +6,8 @@ Date: 2026-06-18
 
 Accepted
 
+Amended by ADR-175 on 2026-10-05 for startup infrastructure storage is a separate privileged Core owner; ordinary plugin migrations remain confined to private stores.
+
 Amended by ADR-121 on 2026-07-17 and 2026-07-18 to admit a bounded
 Memory-private corpus exception, an operation-scoped same-plugin database
 facet, one active-generation read per admitted Observe/Recall operation, one

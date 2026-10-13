@@ -540,6 +540,185 @@ class ImportReferenceTests(unittest.TestCase):
 
 
 class ArchitectureBoundaryTests(unittest.TestCase):
+    def test_node_cli_consumes_selection_without_concrete_database_dependencies(self):
+        path = PACKAGE_ROOT / "app/cli/main/node.py"
+        self.assertEqual(
+            [
+                name
+                for name in imported_module_names(path)
+                if name.startswith("branespace.data_layer")
+            ],
+            [],
+        )
+
+    def test_plugin_lifecycle_uses_selected_core_and_keeps_private_adapter_boundaries(self):
+        import inspect
+
+        from branespace.app.services.extensions.management.lifecycle import commands
+
+        for consumer in (
+            commands._activation_core_session,
+            commands.activation_migration_artifact_precondition_passes,
+            commands.activation_migration_phase_result,
+            commands.activation_migration_plan,
+            commands.append_plugin_migration_event,
+            commands.append_plugin_migration_success_event_if_required,
+        ):
+            with self.subTest(consumer=consumer.__name__):
+                signature = inspect.signature(consumer)
+                self.assertIs(
+                    signature.parameters["storage_provider"].default, inspect.Parameter.empty
+                )
+                self.assertNotIn("db_path", signature.parameters)
+        private_adapters = {
+            "branespace.data_layer.sqlite.extensions.plugins.active_generation_fences",
+            "branespace.data_layer.sqlite.extensions.plugins.migrations",
+        }
+        for name in ("commands.py", "selected_activation.py"):
+            source = PACKAGE_ROOT / "app/services/extensions/management/lifecycle" / name
+            self.assertEqual(
+                {
+                    module
+                    for module in imported_module_names(source)
+                    if imports_forbidden_prefix(module, ("branespace.data_layer",))
+                    and not imports_forbidden_prefix(module, tuple(private_adapters))
+                },
+                set(),
+            )
+
+    def test_notification_owners_require_supplied_storage_without_engine_imports(self):
+        import inspect
+
+        from branespace.app.services.governance.notifications.completions import (
+            publish_agent_turn_completion,
+            publish_index_completion,
+        )
+        from branespace.app.services.governance.notifications.publication import (
+            create_lifecycle_notification_publisher,
+            publish_core_notification,
+        )
+
+        for consumer in (
+            publish_agent_turn_completion,
+            publish_index_completion,
+            publish_core_notification,
+            create_lifecycle_notification_publisher,
+        ):
+            with self.subTest(consumer=consumer.__name__):
+                signature = inspect.signature(consumer)
+                self.assertIs(
+                    signature.parameters["storage_provider"].default, inspect.Parameter.empty
+                )
+                self.assertNotIn("home", signature.parameters)
+                self.assertNotIn("app_home", signature.parameters)
+        for source in (PACKAGE_ROOT / "app/services/governance/notifications").glob("*.py"):
+            self.assertFalse(
+                any(
+                    module.startswith(("branespace.data_layer", "branespace.app.runtime.storage"))
+                    for module in imported_module_names(source)
+                ),
+                source,
+            )
+
+    def test_remembered_consent_requires_supplied_storage_without_engine_imports(self):
+        import inspect
+
+        from branespace.app.server.features.agents.agent_sessions.function_tools import (
+            AppFunctionToolWebEndpoint,
+        )
+        from branespace.app.services.agents.tools.authority.consent_management import (
+            RememberedToolConsentService,
+            list_remembered_tool_consents,
+            revoke_remembered_tool_consent,
+        )
+
+        for consumer in (
+            RememberedToolConsentService,
+            AppFunctionToolWebEndpoint,
+            list_remembered_tool_consents,
+            revoke_remembered_tool_consent,
+        ):
+            with self.subTest(consumer=consumer.__name__):
+                self.assertIs(
+                    inspect.signature(consumer).parameters["storage_provider"].default,
+                    inspect.Parameter.empty,
+                )
+        for name in ("consent_management.py", "remembered_consent.py"):
+            source = PACKAGE_ROOT / "app/services/agents/tools/authority" / name
+            self.assertFalse(
+                any(
+                    module.startswith(("branespace.data_layer", "branespace.app.runtime.storage"))
+                    for module in imported_module_names(source)
+                )
+            )
+
+    def test_run_delegation_publication_requires_supplied_storage_without_engine_imports(self):
+        import inspect
+
+        from branespace.app.services.agents.runs.function_tools.execution.delegation_custody import (
+            publish_function_tool_delegations,
+        )
+
+        signature = inspect.signature(publish_function_tool_delegations)
+        self.assertIs(signature.parameters["storage"].default, inspect.Parameter.empty)
+        self.assertNotIn("connection", signature.parameters)
+        source = (
+            PACKAGE_ROOT / "app/services/agents/runs/function_tools/execution/delegation_custody.py"
+        )
+        self.assertFalse(
+            any(
+                module.startswith(("branespace.data_layer", "branespace.app.runtime.storage"))
+                for module in imported_module_names(source)
+            )
+        )
+
+    def test_spatial_candidates_require_supplied_storage_without_engine_imports(self):
+        import inspect
+
+        from branespace.app.services.relevance.spatial_neighborhoods.queries import (
+            SpatialSemanticNeighborhoodService,
+        )
+
+        self.assertIs(
+            inspect.signature(SpatialSemanticNeighborhoodService)
+            .parameters["storage_provider"]
+            .default,
+            inspect.Parameter.empty,
+        )
+        for name in ("queries.py", "candidates.py", "materialization.py"):
+            source = PACKAGE_ROOT / "app/services/relevance/spatial_neighborhoods" / name
+            self.assertFalse(
+                any(
+                    module.startswith(("branespace.data_layer", "branespace.app.runtime.storage"))
+                    for module in imported_module_names(source)
+                ),
+                name,
+            )
+
+    def test_runtime_observation_requires_storage_and_history_without_engine_imports(self):
+        import inspect
+
+        from branespace.app.services.extensions.runtime.loading.commands import (
+            record_plugin_runtime_observation,
+        )
+
+        signature = inspect.signature(record_plugin_runtime_observation)
+        for name in ("storage_provider", "expected_history"):
+            self.assertIs(signature.parameters[name].default, inspect.Parameter.empty)
+        self.assertNotIn("home", signature.parameters)
+        for relative in (
+            "app/services/extensions/runtime/loading/commands.py",
+            "app/server/features/extensions/plugin_runtime/composition.py",
+            "app/services/governance/capabilities/bindings/queries.py",
+        ):
+            self.assertFalse(
+                any(
+                    module.startswith("branespace.data_layer")
+                    for module in imported_module_names(PACKAGE_ROOT / relative)
+                ),
+                relative,
+            )
+
     def test_kernel_plugin_services_perform_no_filesystem_or_json_loading(self) -> None:
         service_root = PACKAGE_ROOT / "kernel" / "services" / "extensions" / "plugins"
         forbidden_imports = (
@@ -590,6 +769,35 @@ class ArchitectureBoundaryTests(unittest.TestCase):
                 )
             )
 
+        self.assertEqual(offenders, [])
+
+    def test_core_consumers_receive_ports_instead_of_native_storage(self):
+        # These are plugin-owned stores, filesystem health markers, and the
+        # explicitly SQLite file-backup format. None selects or opens Core.
+        separate_storage = {
+            "branespace.data_layer.sqlite.extensions.plugins.provider_database",
+            "branespace.data_layer.sqlite.extensions.plugins.active_generation_fences",
+            "branespace.data_layer.sqlite.extensions.plugins.migrations",
+            "branespace.data_layer.sqlite.relevance.projections.provider_database",
+            "branespace.data_layer.sqlite.operational_failures.reporting_health",
+            "branespace.data_layer.sqlite.database.snapshot_inspection",
+        }
+        offenders = []
+        for path in python_source_files():
+            relative = path.relative_to(PACKAGE_ROOT)
+            if relative.parts[0] not in {"app", "bootstrap", "kernel", "surfaces"}:
+                continue
+            if relative.as_posix() in {
+                "app/runtime/storage/selection.py",
+                "app/runtime/storage/managed.py",
+                "app/runtime/storage_setup/profiles.py",
+            }:
+                continue  # Explicit personal/managed/setup composition roots.
+            for name in imported_module_names(path):
+                if name.startswith("branespace.data_layer") and not any(
+                    name == owner or name.startswith(owner + ".") for owner in separate_storage
+                ):
+                    offenders.append(f"{relative}: {name}")
         self.assertEqual(offenders, [])
 
     def test_sqlite_code_lives_only_in_data_layer(self) -> None:

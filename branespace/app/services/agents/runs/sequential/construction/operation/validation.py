@@ -49,7 +49,10 @@ def _require_exact_operation_facts(
         operation_facts.consumed_challenge
     )
     if (
-        not isinstance(operation_facts.app_home, Path)
+        not callable(
+            getattr(operation_facts.inspection_reader, "read_sequential_inspection_snapshot", None)
+        )
+        or not isinstance(operation_facts.app_home, Path)
         or type(operation_facts.preflight) is not _SequentialResponseConstructionPreflightEvidence
         or type(operation_facts.binding) is not SequentialAgentRunBinding
         or type(operation_facts.authority_scope) is not SequentialAgentRunAuthorityScope

@@ -37,10 +37,6 @@ from branespace.app.services.agents.runs.sequential.preparation.session.diagnost
 from branespace.app.services.computer_executions.custody.gates import (
     ComputerExecutionProcessGates,
 )
-from branespace.data_layer.sqlite.agents.delegations.store import (
-    SQLiteSequentialRunDelegationStore,
-)
-from branespace.data_layer.sqlite.substrate.branes.store import SQLiteBraneStore
 from branespace.kernel.services.branes.service import BraneRegistryService
 
 from .lifecycle import read_function_tool_lifecycle_records
@@ -171,13 +167,19 @@ class FunctionToolNativeRoles:
             lifecycle=self._lifecycle,
             relations=model._relations,
             branes=BraneRegistryService(
-                branes=SQLiteBraneStore(live._connection),
+                branes=(live._selected.storage.branes),
                 relations=model._relations,
                 events=model._events,
                 transactions=model._transactions,
             ),
         )
-        self.observation = _observation(**values, runtime_store=model._store, clock=_now)
+        self.observation = _observation(
+            **values,
+            runtime_store=model._store,
+            clock=_now,
+            storage=live._selected.storage,
+            expected_history=live._selected.history,
+        )
 
     def invoke_memory(self, *, operation_ordinal, payload):
         if self._closed or self.memory_callback is None or payload:
@@ -212,25 +214,25 @@ class FunctionToolNativeRoles:
         ):
             raise RuntimeError("function_tool_computer_composition_unavailable")
         model, live = self._callbacks._model, self._currentness
+        storage = live._selected.storage
         self._computer = _compose_sequential_computer_callback(
-            connection=live._connection,
             prepared=_ComputerCompositionInputs(
                 live._claim, live, live._worker, computer_plan, process_gates
             ),
             metadata={"invocation_id": model._bound.identity.invocation_id},
             transactions=model._transactions,
-            delegations=SQLiteSequentialRunDelegationStore(
-                live._connection, transactions=model._transactions
-            ),
+            delegations=(storage.sequential_delegations),
             lifecycle=self._lifecycle,
             events=model._events,
             relations=model._relations,
             branes=BraneRegistryService(
-                branes=SQLiteBraneStore(live._connection),
+                branes=(storage.branes),
                 relations=model._relations,
                 events=model._events,
                 transactions=model._transactions,
             ),
+            storage=storage,
+            expected_history=live._selected.history,
             approval_presenter_factory=presenter_factory,
         )
 

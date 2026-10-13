@@ -8,18 +8,16 @@ import sys
 
 from branespace.app.cli.commands.common.administration import plugin_source_roots_from_args
 from branespace.app.server.application.main import DEFAULT_SERVER_PORT
-from branespace.app.services.extensions.runtime import load_and_mount_plugin_runtime
+from branespace.app.services.governance.authorizations.lifecycle.composition import (
+    LocalOAuthCommandService,
+)
 from branespace.app.services.governance.authorizations.registration.clients import (
     ClientRegistrationDeclined,
     ClientRegistrationOutcomeUnknown,
-    OAuthClientRegistrationCommands,
-    inspect_oauth_client_registration,
 )
 from branespace.app.services.governance.authorizations.registration.selections import (
     ClientSelectionDeclined,
     ClientSelectionOutcomeUnknown,
-    OAuthClientRegistrationSelectionCommands,
-    inspect_oauth_registration_selection,
 )
 from branespace.bootstrap.home.paths import resolve_home
 from branespace.kernel.domain.substrate.json_values import to_json_compatible
@@ -114,9 +112,9 @@ def _render(registration):
     )
 
 
-def run_show(args):
+def run_show(args, *, oauth: LocalOAuthCommandService):
     try:
-        registration = inspect_oauth_client_registration(
+        registration = oauth.inspect_registration(
             home=args.home, registration_id=args.registration_id
         )
         if registration is None:
@@ -129,13 +127,13 @@ def run_show(args):
         return 1
 
 
-def run_register(args):
+def run_register(args, *, oauth: LocalOAuthCommandService):
     mounted, exit_code = None, 1
     try:
         home, roots = resolve_home(args.home), plugin_source_roots_from_args(args)
-        mounted = load_and_mount_plugin_runtime(home=home, plugin_source_roots=roots)
+        mounted = oauth.mount_runtime(home=home, plugin_source_roots=roots)
         asyncio.run(mounted.start())
-        commands = OAuthClientRegistrationCommands(
+        commands = oauth.registration_commands(
             home=home, plugin_source_roots=roots, mounted_runtime=mounted, core_port=args.core_port
         )
         registration = commands.register_from_controlling_terminal(
@@ -186,11 +184,9 @@ def _render_selection(selection):
     )
 
 
-def run_selection_show(args):
+def run_selection_show(args, *, oauth: LocalOAuthCommandService):
     try:
-        selection = inspect_oauth_registration_selection(
-            home=args.home, selection_id=args.selection_id
-        )
+        selection = oauth.inspect_selection(home=args.home, selection_id=args.selection_id)
         if selection is None:
             print("Client selection not found.", file=sys.stderr)
             return 1
@@ -201,13 +197,13 @@ def run_selection_show(args):
         return 1
 
 
-def run_select(args):
+def run_select(args, *, oauth: LocalOAuthCommandService):
     mounted, exit_code = None, 1
     try:
         home, roots = resolve_home(args.home), plugin_source_roots_from_args(args)
-        mounted = load_and_mount_plugin_runtime(home=home, plugin_source_roots=roots)
+        mounted = oauth.mount_runtime(home=home, plugin_source_roots=roots)
         asyncio.run(mounted.start())
-        selection = OAuthClientRegistrationSelectionCommands(
+        selection = oauth.selection_commands(
             home=home, plugin_source_roots=roots, mounted_runtime=mounted, core_port=args.core_port
         ).select_from_controlling_terminal(
             source_id=args.source,

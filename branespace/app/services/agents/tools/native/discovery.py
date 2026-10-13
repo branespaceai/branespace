@@ -2,9 +2,9 @@
 
 from __future__ import annotations
 
-from contextlib import closing
 from dataclasses import dataclass
 
+from branespace.app.services.agents.tools.preparation.storage import runtime_storage_provider
 from branespace.app.services.extensions.runtime.mounted.mounted_currentness import (
     _require_mounted_runtime_current,
 )
@@ -12,8 +12,6 @@ from branespace.app.services.models.provider_account_catalog.queries import (
     _select_catalog_provider,
     list_model_provider_account_catalog_from_mounted_runtime,
 )
-from branespace.data_layer.sqlite.agents.native_tools.checks import SQLiteNativeToolCheckStore
-from branespace.data_layer.sqlite.database.manager import connect_readonly_database, database_path
 from branespace.kernel.domain.governance.scoped_permissions import scoped_authority_scope_digest
 
 from .check_scope import (
@@ -64,6 +62,7 @@ def account_models(
         raise ValueError("native tool catalog runtime changed")
     catalog_id = catalog_provider_for_route(runtime, route)
     fingerprint = native_tool_check_route(
+        storage_provider=runtime_storage_provider(app_home, runtime),
         app_home=app_home,
         plugin_source_roots=source_roots,
         resolved=route,
@@ -92,6 +91,7 @@ def account_models(
         raise ValueError("native tool catalog runtime changed")
     if (
         native_tool_check_route(
+            storage_provider=runtime_storage_provider(app_home, runtime),
             app_home=app_home,
             plugin_source_roots=source_roots,
             resolved=route,
@@ -102,10 +102,15 @@ def account_models(
     return tuple(item.model_id for item in result.models)
 
 
-def discover_native_tool_options(*, app_home, source_roots, mounted_runtime, vault=None):
+def discover_native_tool_options(
+    *, storage_provider, app_home, source_roots, mounted_runtime, vault=None
+):
     runtime = mounted_runtime.loading_result_for_host(app_home=app_home, source_roots=source_roots)
-    if runtime is None:
+    if runtime is None or runtime._publication_metadata is None:
         raise ValueError("native tool options unavailable")
+    history = runtime._publication_metadata.history
+    with storage_provider.session(readonly=True) as session, session.read_snapshot():
+        session.history.require_current(history)
     catalogs = {}
     result = []
     for capability in ("image.generate", "web.search"):
@@ -126,6 +131,7 @@ def discover_native_tool_options(*, app_home, source_roots, mounted_runtime, vau
                 continue
             if route.resolver.catalog_provider_id is None:
                 options = read_agent_tool_candidates(
+                    storage_provider=storage_provider,
                     app_home=app_home,
                     source_roots=source_roots,
                     route=route,
@@ -155,6 +161,7 @@ def discover_native_tool_options(*, app_home, source_roots, mounted_runtime, vau
             ):
                 raise ValueError("native tool runtime changed")
             before = native_tool_check_route(
+                storage_provider=storage_provider,
                 app_home=app_home,
                 plugin_source_roots=source_roots,
                 resolved=route,
@@ -180,6 +187,7 @@ def discover_native_tool_options(*, app_home, source_roots, mounted_runtime, vau
             if not model_ids:
                 continue
             options = read_agent_tool_candidates(
+                storage_provider=storage_provider,
                 app_home=app_home,
                 source_roots=source_roots,
                 route=route,
@@ -187,6 +195,7 @@ def discover_native_tool_options(*, app_home, source_roots, mounted_runtime, vau
             )
             if (
                 native_tool_check_route(
+                    storage_provider=storage_provider,
                     app_home=app_home,
                     plugin_source_roots=source_roots,
                     resolved=route,
@@ -194,8 +203,9 @@ def discover_native_tool_options(*, app_home, source_roots, mounted_runtime, vau
                 != before
             ):
                 raise ValueError("native tool connection changed")
-            with closing(connect_readonly_database(database_path(app_home))) as database:
-                supported = SQLiteNativeToolCheckStore(database).supported_models(
+            with storage_provider.session(readonly=True) as session, session.read_snapshot():
+                session.history.require_current(history)
+                supported = session.native_tool_checks.supported_models(
                     scoped_authority_scope_digest(before)
                 )
             for item in options:
@@ -232,4 +242,6 @@ def discover_native_tool_options(*, app_home, source_roots, mounted_runtime, vau
         is not runtime
     ):
         raise ValueError("native tool runtime changed")
+    with storage_provider.session(readonly=True) as session, session.read_snapshot():
+        session.history.require_current(history)
     return tuple(result)

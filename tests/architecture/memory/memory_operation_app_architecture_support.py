@@ -275,10 +275,44 @@ def _input_like_class(class_name: str) -> bool:
     return class_name.endswith(("Body", "Command", "Input", "Params", "Query", "Request"))
 
 
+def _memory_input_boundary(relative: Path, tree: ast.Module) -> bool:
+    """Find Memory-owned inputs; generic digest names alone do not identify an owner."""
+
+    def memory_name(name: str) -> bool:
+        return "memory" in name.replace(".", "_").split("_") or name.lstrip("_").startswith(
+            "Memory"
+        )
+
+    if any(memory_name(part) for part in relative.parts):
+        return True
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import | ast.ImportFrom):
+            names = [alias.name for alias in node.names]
+            if isinstance(node, ast.ImportFrom) and node.module is not None:
+                names.append(node.module)
+            if any(memory_name(name) for name in names):
+                return True
+        if isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef | ast.ClassDef) and memory_name(
+            node.name
+        ):
+            return True
+        if isinstance(node, ast.arg) and memory_name(node.arg):
+            return True
+        if (
+            isinstance(node, ast.Constant)
+            and isinstance(node.value, str)
+            and node.value.startswith(("memory.", "--memory-"))
+        ):
+            return True
+    return False
+
+
 def _raw_public_input_references(path: Path) -> tuple[str, ...]:
     source = path.read_text(encoding="utf-8")
     tree = ast.parse(source)
     relative = path.relative_to(PACKAGE_ROOT)
+    if not _memory_input_boundary(relative, tree):
+        return ()
     is_memory_app_file = relative.parts[:3] == ("app", "services", "memory")
     offenders: set[tuple[int, str]] = set()
 

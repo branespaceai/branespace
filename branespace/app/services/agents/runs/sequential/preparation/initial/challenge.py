@@ -278,6 +278,7 @@ def _prepare_sequential_run_initial_challenge_common(
                 computer_policy=computer_policy,
                 computer_limits=computer_limits,
             )
+        storage = {} if live_currentness is None else live_currentness._storage_inputs(app_home)
         if now != exact.plan.payload["issued_at"]:
             raise ValueError("challenge preparation time is not the plan snapshot.")
         challenge = new_prepared_sequential_run_challenge(
@@ -290,12 +291,14 @@ def _prepare_sequential_run_initial_challenge_common(
             physical_resource_lock_id=challenge.payload["physical_resource_lock_id"],
         ):
             persisted = prepare_durable_sequential_run_challenge(
+                **storage,
                 app_home=app_home,
                 challenge=challenge,
                 now=now,
             )
             try:
                 reconcile_live_computer_challenge_owner(
+                    **storage,
                     app_home=app_home,
                     authority_scope=challenge.payload["authority_scope"],
                     physical_resource_lock_id=challenge.payload["physical_resource_lock_id"],
@@ -330,6 +333,7 @@ def _prepare_sequential_run_initial_challenge_common(
                         token_custody=custody,
                     )
                 register_sequential_live_computer_challenge_owner(
+                    **storage,
                     app_home=app_home,
                     authority_scope=challenge.payload["authority_scope"],
                     physical_resource_lock_id=challenge.payload["physical_resource_lock_id"],
@@ -496,6 +500,7 @@ def _present_and_initialize_local_cli_sequential_run_common(
             computer_limits=computer_limits,
             expected_command_origin=expected_command_origin,
         )
+        storage = {} if live_currentness is None else live_currentness._storage_inputs(app_home)
         if live_currentness is not None:
             live_currentness._require_exact_initial_inputs(
                 prepare_result=prepare_result,
@@ -504,6 +509,7 @@ def _present_and_initialize_local_cli_sequential_run_common(
                 computer_limits=computer_limits,
             )
         immutable = read_durable_sequential_run_challenge(
+            **storage,
             app_home=app_home,
             challenge_id=custody.challenge_id,
         )
@@ -516,6 +522,7 @@ def _present_and_initialize_local_cli_sequential_run_common(
             )
         custody.validate_snapshot(immutable)
         accessed = access_durable_sequential_run_challenge(
+            **storage,
             app_home=app_home,
             challenge_id=custody.challenge_id,
             now=_current_utc_timestamp(),
@@ -561,6 +568,7 @@ def _present_and_initialize_local_cli_sequential_run_common(
         try:
             decision_time = _current_utc_timestamp()
             decision = apply_cli_sequential_run_challenge_decision(
+                **storage,
                 app_home=app_home,
                 expected=accessed,
                 prepare_result=prepare_result,
@@ -609,6 +617,7 @@ def _present_and_initialize_local_cli_sequential_run_common(
     try:
         consumed_at = _current_utc_timestamp()
         current = access_durable_sequential_run_challenge(
+            **storage,
             app_home=app_home,
             challenge_id=decision.challenge_id,
             now=consumed_at,
@@ -647,6 +656,7 @@ def _present_and_initialize_local_cli_sequential_run_common(
                 if currentness.invalidation_code is None:
                     return abandon(SequentialRunInitialChallengeState.UNAVAILABLE)
                 invalidated = invalidate_durable_sequential_run_challenge(
+                    **storage,
                     app_home=app_home,
                     expected=current,
                     invalidation_code=currentness.invalidation_code,
@@ -684,6 +694,7 @@ def _present_and_initialize_local_cli_sequential_run_common(
         if live_currentness is not None and binding.payload["memory_mode"] == "bound":
             if memory_owner is None:
                 invalidated = invalidate_durable_sequential_run_challenge(
+                    **storage,
                     app_home=app_home,
                     expected=current,
                     invalidation_code=(
@@ -704,6 +715,7 @@ def _present_and_initialize_local_cli_sequential_run_common(
                 )
             except Exception:
                 invalidated = invalidate_durable_sequential_run_challenge(
+                    **storage,
                     app_home=app_home,
                     expected=current,
                     invalidation_code=(
@@ -795,6 +807,7 @@ def _present_and_initialize_local_cli_sequential_run_common(
         if initialized.custody is None or initialized.consumed_challenge is None:
             raise ValueError("initialized challenge launch proof is incomplete.")
         consumed = read_durable_sequential_run_challenge(
+            **storage,
             app_home=app_home,
             challenge_id=current.challenge_id,
         )

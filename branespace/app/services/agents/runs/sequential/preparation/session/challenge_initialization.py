@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
-from contextlib import closing
 from dataclasses import dataclass, replace
 from datetime import datetime
 from pathlib import Path
@@ -11,28 +10,6 @@ from threading import get_ident
 from typing import Any
 
 from branespace.app.services.extensions.runtime import ActivatedPluginManifestDigest
-from branespace.data_layer.sqlite.agents.challenges import (
-    SQLiteSequentialRunChallengeStore,
-)
-from branespace.data_layer.sqlite.computer_executions.shared_quarantine_evidence import (
-    list_shared_quarantining_physical_resource_lock_ids,
-)
-from branespace.data_layer.sqlite.database.manager import (
-    connect_existing_database,
-    connect_readonly_database,
-    database_path,
-)
-from branespace.data_layer.sqlite.extensions.plugin_settings.store import SQLitePluginSettingsStore
-from branespace.data_layer.sqlite.extensions.plugins.store import SQLitePluginLifecycleStore
-from branespace.data_layer.sqlite.governance.permissions.scoped_store import (
-    SQLiteScopedPermissionGrantStore,
-)
-from branespace.data_layer.sqlite.substrate.events.store import SQLiteEventStore
-from branespace.data_layer.sqlite.transactions.snapshots import (
-    sqlite_read_snapshot,
-    sqlite_transaction_utc_timestamp,
-)
-from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
 from branespace.kernel.domain.agents.runs.agent_run_contracts import AgentRunInitiator
 from branespace.kernel.domain.agents.sequential.admission.sequential_run_challenges import (
     SequentialRunPrepareResult,
@@ -70,7 +47,18 @@ from branespace.kernel.domain.governance.scoped_permissions import (
     ScopedPermissionGrantRecord,
     ScopedPermissionGrantStatus,
 )
-from branespace.kernel.ports.substrate.transactions import TransactionScope
+from branespace.kernel.domain.substrate.storage import CoreHistoryAdmission
+from branespace.kernel.ports.agents.conversation_storage import (
+    ConversationStorageProvider,
+    ConversationStorageSession,
+)
+from branespace.kernel.ports.agents.sequential_run_challenges import SequentialRunChallengeStore
+from branespace.kernel.ports.extensions.plugins import PluginLifecycleStore
+from branespace.kernel.ports.governance.authority_storage import AuthorityScopedPermissions
+from branespace.kernel.ports.substrate.transactions import (
+    ScopedTransactionManager,
+    TransactionScope,
+)
 from branespace.kernel.services.extensions.plugins.activation import (
     PluginActivationStatus,
     activation_statuses_from_events,
@@ -123,6 +111,8 @@ class _SequentialRunConsumptionAuthoritySnapshot:
     physical_resource_lock_id: str
     owner_thread_id: int
     function_tool_consent: object | None
+    storage_provider: ConversationStorageProvider
+    history: CoreHistoryAdmission
 
     def __init__(
         self,
@@ -133,6 +123,8 @@ class _SequentialRunConsumptionAuthoritySnapshot:
         binding_digest: str,
         physical_resource_lock_id: str,
         owner_thread_id: int,
+        storage_provider: ConversationStorageProvider,
+        history: CoreHistoryAdmission,
         function_tool_consent: object | None = None,
     ) -> None:
         if (
@@ -152,6 +144,8 @@ class _SequentialRunConsumptionAuthoritySnapshot:
             or not physical_resource_lock_id
             or type(owner_thread_id) is not int
             or owner_thread_id != get_ident()
+            or not callable(getattr(storage_provider, "session", None))
+            or type(history) is not CoreHistoryAdmission
         ):
             raise TypeError(_CONSUMPTION_AUTHORITY_UNAVAILABLE)
         if function_tool_consent is not None:
@@ -166,6 +160,8 @@ class _SequentialRunConsumptionAuthoritySnapshot:
         object.__setattr__(self, "physical_resource_lock_id", physical_resource_lock_id)
         object.__setattr__(self, "owner_thread_id", owner_thread_id)
         object.__setattr__(self, "function_tool_consent", function_tool_consent)
+        object.__setattr__(self, "storage_provider", storage_provider)
+        object.__setattr__(self, "history", history)
 
 
 class _SequentialConsumptionAuthorityDrift(RuntimeError):
@@ -223,6 +219,7 @@ def _capture_sequential_run_consumption_authority_snapshot(
     binding_digest: str,
     physical_resource_lock_id: str,
     function_tool_consent: object | None = None,
+    storage_provider: ConversationStorageProvider,
 ) -> _SequentialRunConsumptionAuthoritySnapshot:
     """Seal exact Core authority rows before entering the lifecycle transaction."""
 
@@ -244,20 +241,14 @@ def _capture_sequential_run_consumption_authority_snapshot(
             or not physical_resource_lock_id
         ):
             raise ValueError
-        path = database_path(app_home)
-        with (
-            closing(connect_readonly_database(path)) as connection,
-            sqlite_read_snapshot(connection),
-        ):
+        provider = storage_provider
+        with provider.session(readonly=True) as session, session.read_snapshot():
+            history = session.history.current()
             if function_tool_consent is not None:
-                from branespace.app.services.agents.sessions.runtime.function_tool_run_binding import (
-                    require_unbound_function_tool_turn,
-                )
-
-                require_unbound_function_tool_turn(connection, consent=function_tool_consent)
-            lifecycle_store = SQLitePluginLifecycleStore(connection)
+                _require_unbound_turn_in_session(session, function_tool_consent)
+            lifecycle_store = session.lifecycle
             statuses = activation_statuses_from_events(
-                SQLiteEventStore(connection).list_events_by_type(
+                session.events.list_events_by_type(
                     event_types=_ACTIVATION_EVENT_TYPES,
                 )
             )
@@ -269,7 +260,7 @@ def _capture_sequential_run_consumption_authority_snapshot(
                 )
                 for expectation in normalized_activations
             )
-            grant_store = SQLiteScopedPermissionGrantStore(connection)
+            grant_store = session.scoped_permissions
             grant_snapshots = tuple(
                 _capture_grant_snapshot(
                     grant_store=grant_store,
@@ -278,7 +269,7 @@ def _capture_sequential_run_consumption_authority_snapshot(
                 for expectation in normalized_grants
             )
             if physical_resource_lock_id in (
-                list_shared_quarantining_physical_resource_lock_ids(connection)
+                session.computer_quarantine.list_quarantining_physical_resource_lock_ids()
             ):
                 raise _SequentialConsumptionAuthorityDrift(
                     SequentialRunSupervisedChallengeInvalidationCode.COMPUTER_BINDING_CHANGED
@@ -290,6 +281,8 @@ def _capture_sequential_run_consumption_authority_snapshot(
             binding_digest=binding_digest,
             physical_resource_lock_id=physical_resource_lock_id,
             owner_thread_id=get_ident(),
+            storage_provider=provider,
+            history=history,
             function_tool_consent=function_tool_consent,
         )
     except _SequentialConsumptionAuthorityDrift:
@@ -349,7 +342,7 @@ def _normalize_grant_expectations(
 
 def _capture_participant_snapshot(
     *,
-    lifecycle_store: SQLitePluginLifecycleStore,
+    lifecycle_store: PluginLifecycleStore,
     statuses: Mapping[str, PluginActivationStatus],
     expectation: _SequentialConsumptionActivationExpectation,
 ) -> _SequentialConsumptionParticipantSnapshot:
@@ -376,7 +369,7 @@ def _capture_participant_snapshot(
 
 def _capture_grant_snapshot(
     *,
-    grant_store: SQLiteScopedPermissionGrantStore,
+    grant_store: AuthorityScopedPermissions,
     expectation: _SequentialConsumptionGrantExpectation,
 ) -> _SequentialConsumptionGrantSnapshot:
     grant = expectation.grant
@@ -493,18 +486,22 @@ def _current_plugin_settings_match_sealed(
 
 def _invalidate_challenge_if_worker_settings_changed_in_current_transaction(
     *,
-    connection: Any,
-    transactions: SQLiteUnitOfWork,
+    connection: Any = None,
+    transactions: ScopedTransactionManager | None = None,
+    storage: ConversationStorageSession,
     scope: TransactionScope,
-    challenge_store: SQLiteSequentialRunChallengeStore,
+    challenge_store: SequentialRunChallengeStore,
     challenge: SequentialRunSupervisedChallenge,
     sealed: AgentRunSequentialWorkerSettings | None,
     transitioned_at: str,
 ) -> SequentialRunSupervisedChallenge | None:
     if sealed is None:
         return None
-    transactions.require_active_for_connection(scope, connection=connection)
-    current = SQLitePluginSettingsStore(connection).get(plugin_id=sealed.payload["plugin_id"])
+    if connection is not None or transactions is not None:
+        raise TypeError("Selected consumption cannot mix storage participants.")
+    storage.require_participants(scope)
+    settings = storage.settings
+    current = settings.get(plugin_id=sealed.payload["plugin_id"])
     if _current_plugin_settings_match_sealed(sealed=sealed, current=current):
         return None
     invalidated = invalidate_sequential_run_challenge(
@@ -524,10 +521,11 @@ def _invalidate_challenge_if_worker_settings_changed_in_current_transaction(
 
 def _invalidate_if_consumption_seal_changed_in_current_transaction(
     *,
-    connection: Any,
-    transactions: SQLiteUnitOfWork,
+    connection: Any = None,
+    transactions: ScopedTransactionManager | None = None,
+    storage: ConversationStorageSession,
     scope: TransactionScope,
-    challenge_store: SQLiteSequentialRunChallengeStore,
+    challenge_store: SequentialRunChallengeStore,
     challenge: SequentialRunSupervisedChallenge,
     settings: AgentRunSequentialWorkerSettings | None,
     authority: _SequentialRunConsumptionAuthoritySnapshot | None,
@@ -536,6 +534,7 @@ def _invalidate_if_consumption_seal_changed_in_current_transaction(
     invalidated = _invalidate_challenge_if_worker_settings_changed_in_current_transaction(
         connection=connection,
         transactions=transactions,
+        storage=storage,
         scope=scope,
         challenge_store=challenge_store,
         challenge=challenge,
@@ -547,6 +546,7 @@ def _invalidate_if_consumption_seal_changed_in_current_transaction(
     return _invalidate_challenge_if_consumption_authority_changed_in_current_transaction(
         connection=connection,
         transactions=transactions,
+        storage=storage,
         scope=scope,
         challenge_store=challenge_store,
         challenge=challenge,
@@ -557,10 +557,11 @@ def _invalidate_if_consumption_seal_changed_in_current_transaction(
 
 def _invalidate_challenge_if_consumption_authority_changed_in_current_transaction(
     *,
-    connection: Any,
-    transactions: SQLiteUnitOfWork,
+    connection: Any = None,
+    transactions: ScopedTransactionManager | None = None,
+    storage: ConversationStorageSession,
     scope: TransactionScope,
-    challenge_store: SQLiteSequentialRunChallengeStore,
+    challenge_store: SequentialRunChallengeStore,
     challenge: SequentialRunSupervisedChallenge,
     sealed: _SequentialRunConsumptionAuthoritySnapshot | None,
     transitioned_at: str,
@@ -569,11 +570,14 @@ def _invalidate_challenge_if_consumption_authority_changed_in_current_transactio
 
     if sealed is None:
         return None
-    transactions.require_active_for_connection(scope, connection=connection)
+    if connection is not None or transactions is not None:
+        raise TypeError("Selected consumption cannot mix storage participants.")
+    storage.require_participants(scope)
     if sealed.owner_thread_id != get_ident():
         raise ValueError(_CONSUMPTION_AUTHORITY_UNAVAILABLE)
     drift_code = _consumption_authority_drift_in_current_transaction(
         connection=connection,
+        storage=storage,
         sealed=sealed,
     )
     if drift_code is None and sealed.function_tool_consent is not None:
@@ -593,12 +597,11 @@ def _invalidate_challenge_if_consumption_authority_changed_in_current_transactio
         )
         from branespace.app.services.agents.sessions.runtime.function_tool_run_binding import (
             FunctionToolTurnBindingUnavailable,
-            require_unbound_function_tool_turn,
         )
 
         try:
             consent.require_current(now=datetime.fromisoformat(transitioned_at))
-            require_unbound_function_tool_turn(connection, consent=consent)
+            _require_unbound_turn_in_session(storage, consent)
         except FunctionToolInitialConsentUnavailable, FunctionToolTurnBindingUnavailable:
             drift_code = SequentialRunSupervisedChallengeInvalidationCode.AGENT_BINDING_CHANGED
     if drift_code is None:
@@ -618,14 +621,31 @@ def _invalidate_challenge_if_consumption_authority_changed_in_current_transactio
     return persisted
 
 
+def _require_unbound_turn_in_session(storage, consent):
+    from branespace.app.services.agents.sessions.runtime.function_tool_run_binding import (
+        require_unbound_function_tool_turn,
+    )
+
+    storage.history.require_current(consent.computer._storage_history)
+    return require_unbound_function_tool_turn(storage=storage, consent=consent)
+
+
 def _consumption_authority_drift_in_current_transaction(
     *,
-    connection: Any,
+    connection: Any = None,
+    storage: ConversationStorageSession,
     sealed: _SequentialRunConsumptionAuthoritySnapshot,
 ) -> SequentialRunSupervisedChallengeInvalidationCode | None:
-    lifecycle_store = SQLitePluginLifecycleStore(connection)
+    if connection is not None:
+        raise TypeError("Selected consumption cannot mix storage participants.")
+    storage.history.require_current(sealed.history)
+    lifecycle_store, events, grant_store = (
+        storage.lifecycle,
+        storage.events,
+        storage.scoped_permissions,
+    )
     statuses = activation_statuses_from_events(
-        SQLiteEventStore(connection).list_events_by_type(event_types=_ACTIVATION_EVENT_TYPES)
+        events.list_events_by_type(event_types=_ACTIVATION_EVENT_TYPES)
     )
     for participant in sealed.participants:
         lifecycle = lifecycle_store.get(participant.activation.plugin_id)
@@ -639,7 +659,6 @@ def _consumption_authority_drift_in_current_transaction(
         ):
             return participant.invalidation_code
 
-    grant_store = SQLiteScopedPermissionGrantStore(connection)
     for expected in sealed.grants:
         record = expected.record
         current = grant_store.get(
@@ -653,7 +672,7 @@ def _consumption_authority_drift_in_current_transaction(
             return expected.invalidation_code
 
     if sealed.physical_resource_lock_id in (
-        list_shared_quarantining_physical_resource_lock_ids(connection)
+        storage.computer_quarantine.list_quarantining_physical_resource_lock_ids()
     ):
         return SequentialRunSupervisedChallengeInvalidationCode.COMPUTER_BINDING_CHANGED
     return None
@@ -690,7 +709,9 @@ def _consume_initial_challenge_in_transaction(
     delegation,
     consumed_at,
     authority,
+    storage: ConversationStorageSession,
 ):
+    storage.require_participants(scope)
     consumed = consume_sequential_run_challenge(
         challenge,
         prepare_result=prepare_result,
@@ -709,11 +730,12 @@ def _consume_initial_challenge_in_transaction(
             bind_consumed_function_tool_turn,
         )
 
+        consent = authority.function_tool_consent
         bind_consumed_function_tool_turn(
-            connection=connection,
-            transactions=transactions,
+            storage=storage,
+            expected_history=authority.history,
             scope=scope,
-            consent=authority.function_tool_consent,
+            consent=consent,
             challenge=consumed,
         )
     return consumed
@@ -725,32 +747,30 @@ def _require_initialization_turn_readback(*, challenge, authority):
             read_bound_function_tool_turn,
         )
 
-        read_bound_function_tool_turn(consent=authority.function_tool_consent, challenge=challenge)
+        consent = authority.function_tool_consent
+        read_bound_function_tool_turn(
+            consent=consent,
+            challenge=challenge,
+            storage_provider=authority.storage_provider,
+            expected_history=authority.history,
+        )
 
 
 def _strict_sequential_run_challenge_readback(
     *,
     app_home: Path,
     expected: SequentialRunSupervisedChallenge,
+    storage_provider: ConversationStorageProvider,
+    expected_history: CoreHistoryAdmission | None = None,
 ) -> SequentialRunSupervisedChallenge:
-    with closing(connect_existing_database(database_path(app_home))) as connection:
-        current = SQLiteSequentialRunChallengeStore(
-            connection,
-            transactions=SQLiteUnitOfWork(connection),
-        ).get(expected.challenge_id)
+    provider = storage_provider
+    with provider.session(readonly=True) as session, session.read_snapshot():
+        if expected_history is not None:
+            session.history.require_current(expected_history)
+        current = session.sequential_challenges.get(expected.challenge_id)
     if current != expected:
         raise ValueError("sequential Run challenge strict readback is inexact.")
     return current
-
-
-def _transaction_utc_timestamp(connection: object) -> str:
-    """Read authoritative UTC only after the transaction owns the write slot."""
-
-    value = sqlite_transaction_utc_timestamp(connection)
-    parsed = datetime.strptime(value, "%Y-%m-%dT%H:%M:%SZ")
-    if parsed.strftime("%Y-%m-%dT%H:%M:%SZ") != value:
-        raise ValueError("transaction clock is not canonical UTC.")
-    return value
 
 
 def _seed_at_authoritative_consumption(

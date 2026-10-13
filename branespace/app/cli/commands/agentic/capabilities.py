@@ -37,8 +37,6 @@ from branespace.app.services.governance.capabilities.invocation_preflights impor
 )
 from branespace.app.services.governance.capabilities.invocation_traces import (
     TRACE_FAILED_STATE,
-    invoke_capability_provider_with_trace,
-    list_capability_invocation_traces,
 )
 from branespace.app.services.governance.capabilities.routes import inspect_capability_route
 from branespace.app.services.governance.permissions import (
@@ -689,7 +687,7 @@ def run_capability_invocations_preflight(args: argparse.Namespace) -> int:
     return 0
 
 
-def run_capability_invocations_invoke(args: argparse.Namespace) -> int:
+def run_capability_invocations_invoke(args: argparse.Namespace, *, invoker) -> int:
     if generic_capability_invocation_unsupported_reason(args.capability_name) is not None:
         payload: Any = {}
         plugin_source_roots = ()
@@ -706,7 +704,7 @@ def run_capability_invocations_invoke(args: argparse.Namespace) -> int:
         plugin_source_roots = plugin_source_roots_from_args(args)
 
     try:
-        result = invoke_capability_provider_with_trace(
+        result = invoker(
             home=args.home,
             caller_plugin_id=args.caller_plugin_id,
             capability_name=args.capability_name,
@@ -725,9 +723,9 @@ def run_capability_invocations_invoke(args: argparse.Namespace) -> int:
     return 0
 
 
-def run_capability_invocations_traces(args: argparse.Namespace) -> int:
+def run_capability_invocations_traces(args: argparse.Namespace, *, trace_reader) -> int:
     try:
-        result = list_capability_invocation_traces(
+        result = trace_reader(
             home=args.home,
             after_sequence=args.after_sequence,
             limit=args.limit,

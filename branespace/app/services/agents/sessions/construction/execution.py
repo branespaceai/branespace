@@ -134,7 +134,22 @@ class ConstructedConversationOutput(_PrivateCustody):
 
 
 class ConversationTurnConstruction(_PrivateCustody):
-    def __init__(self, *, home, claimed, prepared, review, reviews, prepare_result):
+    def __init__(
+        self,
+        *,
+        home,
+        claimed,
+        prepared,
+        review,
+        reviews,
+        prepare_result,
+        storage_provider,
+        expected_history,
+    ):
+        if storage_provider is None:
+            raise TypeError("conversation construction requires selected storage.")
+        self._storage_provider = storage_provider
+        self._expected_history = expected_history
         plan = review.plan
         request = prepare_result.challenge_packet.prepare_request.payload["request"]
         if (
@@ -145,7 +160,10 @@ class ConversationTurnConstruction(_PrivateCustody):
         ):
             raise ValueError(_UNAVAILABLE)
         challenge = read_durable_sequential_run_challenge(
-            app_home=home, challenge_id=prepare_result.challenge_packet.challenge_id
+            app_home=home,
+            challenge_id=prepare_result.challenge_packet.challenge_id,
+            storage_provider=self._storage_provider,
+            expected_history=self._expected_history,
         )
         if challenge is None:
             raise ValueError(_UNAVAILABLE)
@@ -169,7 +187,10 @@ class ConversationTurnConstruction(_PrivateCustody):
         self.prepared.require_current()
         self.reviews.require_approved(self.approval, claimed=self.turn, execution_owner=self)
         challenge = read_durable_sequential_run_challenge(
-            app_home=self.home, challenge_id=self.prepare_result.challenge_packet.challenge_id
+            app_home=self.home,
+            challenge_id=self.prepare_result.challenge_packet.challenge_id,
+            storage_provider=self._storage_provider,
+            expected_history=self._expected_history,
         )
         if (
             challenge is None
@@ -185,9 +206,16 @@ class ConversationTurnConstruction(_PrivateCustody):
                 invocation_id=self.invocation_id,
                 execution_profile=self.turn.execution_profile,
                 bound_turn_id=self.turn.turn_id,
+                storage_provider=self._storage_provider,
+                expected_history=self._expected_history,
             )
             inspected = inspect_agent_run_by_profile(
-                self.home, self.response.payload["job_id"], after_sequence=0, page_limit=256
+                self.home,
+                self.response.payload["job_id"],
+                after_sequence=0,
+                page_limit=256,
+                storage_provider=self._storage_provider,
+                expected_history=self._expected_history,
             ).sequential_inspection
             if (
                 inspected is None

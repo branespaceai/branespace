@@ -1,14 +1,9 @@
 from __future__ import annotations
 
-from contextlib import closing
+from dataclasses import dataclass
 from pathlib import Path
 
-from branespace.data_layer.sqlite.database.manager import connect_existing_database, database_path
-from branespace.data_layer.sqlite.extensions.runtime.store import SQLiteRuntimeStore
-from branespace.data_layer.sqlite.substrate.branes.store import SQLiteBraneStore
-from branespace.data_layer.sqlite.substrate.events.store import SQLiteEventStore
-from branespace.data_layer.sqlite.substrate.relations.store import SQLiteRelationStore
-from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
+from branespace.app.services.governance.permissions.storage import select_permission_storage
 from branespace.kernel.domain.agents.memory_aware.memory_aware_authority import (
     AgentRunMemoryAwareAuthorityScope,
 )
@@ -30,6 +25,7 @@ from branespace.kernel.domain.agents.runs.agent_run_primitives import (
     AGENT_RUN_MODEL_INFERENCE_RELATION_TYPE,
     AGENT_RUN_PLUGIN_INITIATOR_KIND,
 )
+from branespace.kernel.domain.agents.runs.binding_facts import AgentRunBindingFacts
 from branespace.kernel.domain.agents.runs.capability_invocation_traces import (
     CAPABILITY_INVOCATION_TRACE_EVENT_SOURCE,
     CAPABILITY_INVOCATION_TRACED_EVENT_TYPE,
@@ -41,8 +37,11 @@ from branespace.kernel.domain.capabilities.provider_failures import (
 )
 from branespace.kernel.domain.governance.permissions import RiskClass
 from branespace.kernel.domain.substrate.events import Event
+from branespace.kernel.ports.agents.conversation_storage import ConversationStorageSession
+from branespace.kernel.ports.substrate.events import EventAppender
 from branespace.kernel.ports.substrate.transactions import (
     RollbackVerifyingTransactionManager,
+    ScopedTransactionManager,
     TransactionOutcomeUnknownError,
     TransactionScope,
     TransactionScopeError,
@@ -90,10 +89,11 @@ from .terminal_values import (
 def write_success_terminal(
     *,
     app_home: Path,
-    prepared: PreparedAgentRunBinding,
+    prepared: PreparedAgentRunBinding | AgentRunBindingFacts,
     lifecycle: AgentRunLifecycle,
     agent_run_invocation_id: str,
     attempt: AgentRunBoundModelAttemptResult,
+    storage_provider=None,
 ) -> AgentRunTerminalWriteResult:
     return _write_success_terminal_for_profile(
         app_home=app_home,
@@ -101,6 +101,7 @@ def write_success_terminal(
         lifecycle=lifecycle,
         agent_run_invocation_id=agent_run_invocation_id,
         attempt=attempt,
+        storage_provider=storage_provider,
     )
 
 
@@ -113,6 +114,7 @@ def _write_memory_aware_success_terminal(
     lifecycle: AgentRunLifecycle,
     agent_run_invocation_id: str,
     attempt: AgentRunBoundModelAttemptResult,
+    storage_provider=None,
 ) -> AgentRunTerminalWriteResult:
     return _write_success_terminal_for_profile(
         app_home=app_home,
@@ -124,6 +126,7 @@ def _write_memory_aware_success_terminal(
         lifecycle=lifecycle,
         agent_run_invocation_id=agent_run_invocation_id,
         attempt=attempt,
+        storage_provider=storage_provider,
     )
 
 
@@ -134,11 +137,11 @@ def _write_success_terminal_for_profile(
     lifecycle: AgentRunLifecycle,
     agent_run_invocation_id: str,
     attempt: AgentRunBoundModelAttemptResult,
+    storage_provider=None,
 ) -> AgentRunTerminalWriteResult:
-    relation_participants = None
     if profile.model_only_prepared is not None:
         try:
-            relation_participants = relation_participants_from_attempt(
+            relation_participants_from_attempt(
                 lifecycle=lifecycle,
                 attempt=attempt,
             )
@@ -147,90 +150,24 @@ def _write_success_terminal_for_profile(
                 state="failed",
                 reason=BOUND_MODEL_PROVENANCE_INVALID_REASON,
             )
-    stage = AgentRunTerminalWriteStage.PROVENANCE
+    progress = AgentRunTerminalWriteProgress()
     trace: Event | None = None
-    transactions: SQLiteUnitOfWork | None = None
+    transactions: RollbackVerifyingTransactionManager | None = None
     scope: TransactionScope | None = None
     try:
-        with closing(connect_existing_database(database_path(app_home))) as connection:
-            events = SQLiteEventStore(connection)
-            relations = SQLiteRelationStore(connection)
-            transactions = SQLiteUnitOfWork(connection)
-            runtime = SQLiteRuntimeStore(connection)
-            service = RuntimeService(
-                runtime=runtime,
-                events=events,
-                transactions=transactions,
-            )
-            registry = BraneRegistryService(
-                branes=SQLiteBraneStore(connection),
-                relations=relations,
-                events=events,
-                transactions=transactions,
-            )
+        with select_permission_storage(app_home, storage_provider).session() as session:
+            transactions = session.transactions
             try:
-                with transactions.transaction() as active_scope:
+                with session.transaction() as active_scope:
                     scope = active_scope
-                    facts, eligibility = (
-                        _require_closure_eligible_running_facts_for_terminalization_profile(
-                            profile=profile,
-                            runtime=runtime,
-                            events=events,
-                            relations=relations,
-                            lifecycle=lifecycle,
-                            agent_run_invocation_id=agent_run_invocation_id,
-                        )
-                    )
-                    if not _terminalization_profile_matches_durable_parent(profile, facts):
-                        raise _StructuralAgentFactInvalid
-                    if eligibility.memory_selection_provenance_invalid:
-                        raise _MemorySelectionProvenanceInvalid
-                    if eligibility.child_provenance_invalid:
-                        raise _BoundModelProvenanceInvalid
-                    if relation_participants is None:
-                        try:
-                            relation_participants = relation_participants_from_attempt(
-                                lifecycle=lifecycle,
-                                attempt=attempt,
-                            )
-                        except ValueError:
-                            raise _BoundModelProvenanceInvalid from None
-                    captured = captured_child_facts_from_attempt(attempt)
-                    if captured is None or not canonical_captured_child_facts_match(
-                        facts,
-                        captured,
-                        require_success=True,
-                    ):
-                        raise _BoundModelProvenanceInvalid
-                    require_relation_targets_unused(
-                        relations=relations,
-                        participants=relation_participants,
-                    )
-                    registry.create_relation_in_current_transaction(
-                        scope=active_scope,
-                        relation_type=AGENT_RUN_MODEL_INFERENCE_RELATION_TYPE,
-                        participants=relation_participants,
-                        actor_id=profile.agent_provider_plugin_id,
-                        schema_version=1,
-                    )
-                    trace = _append_outer_trace_for_terminalization_profile(
-                        events=events,
-                        transactions=transactions,
+                    trace = _write_success_terminal_for_profile_in_current_transaction(
+                        session=session,
                         scope=active_scope,
                         profile=profile,
-                        agent_run_invocation_id=agent_run_invocation_id,
-                        invocation_state="succeeded",
-                        invocation_reason="agent_run_completed",
-                    )
-                    stage = AgentRunTerminalWriteStage.TERMINALIZATION
-                    transition_agent_run_lifecycle_in_current_transaction(
-                        service=service,
-                        scope=active_scope,
                         lifecycle=lifecycle,
-                        terminal_state="completed",
-                        caller_plugin_id=profile.caller_plugin_id,
-                        agent_provider_plugin_id=profile.agent_provider_plugin_id,
-                        initiator=profile.initiator,
+                        agent_run_invocation_id=agent_run_invocation_id,
+                        attempt=attempt,
+                        progress=progress,
                     )
             except TransactionOutcomeUnknownError:
                 return AgentRunTerminalWriteResult(
@@ -280,14 +217,11 @@ def _write_success_terminal_for_profile(
                     )
                 return AgentRunTerminalWriteResult(
                     state="failed",
-                    reason=classify_agent_run_success_terminal_write_failure(stage),
+                    reason=classify_agent_run_success_terminal_write_failure(progress.stage),
                 )
             try:
-                readback = validate_agent_run_facts(
-                    runtime=runtime,
-                    events=events,
-                    relations=relations,
-                    job_id=lifecycle.job_id,
+                readback = read_agent_run_facts_in_snapshot(
+                    session=session, job_id=lifecycle.job_id
                 )
             except Exception:
                 return AgentRunTerminalWriteResult(
@@ -324,11 +258,12 @@ def _write_success_terminal_for_profile(
 def write_failure_terminal(
     *,
     app_home: Path,
-    prepared: PreparedAgentRunBinding,
+    prepared: PreparedAgentRunBinding | AgentRunBindingFacts,
     lifecycle: AgentRunLifecycle,
     agent_run_invocation_id: str,
     failure_reason: str,
     attempt: AgentRunBoundModelAttemptResult | None,
+    storage_provider=None,
 ) -> AgentRunTerminalWriteResult:
     return _write_failure_terminal_for_profile(
         app_home=app_home,
@@ -337,6 +272,7 @@ def write_failure_terminal(
         agent_run_invocation_id=agent_run_invocation_id,
         failure_reason=failure_reason,
         attempt=attempt,
+        storage_provider=storage_provider,
     )
 
 
@@ -350,6 +286,7 @@ def _write_memory_aware_failure_terminal(
     agent_run_invocation_id: str,
     failure_reason: str,
     attempt: AgentRunBoundModelAttemptResult | None,
+    storage_provider=None,
 ) -> AgentRunTerminalWriteResult:
     return _write_failure_terminal_for_profile(
         app_home=app_home,
@@ -362,6 +299,7 @@ def _write_memory_aware_failure_terminal(
         agent_run_invocation_id=agent_run_invocation_id,
         failure_reason=failure_reason,
         attempt=attempt,
+        storage_provider=storage_provider,
     )
 
 
@@ -373,7 +311,15 @@ def _write_failure_terminal_for_profile(
     agent_run_invocation_id: str,
     failure_reason: str,
     attempt: AgentRunBoundModelAttemptResult | None,
+    storage_provider=None,
 ) -> AgentRunTerminalWriteResult:
+    try:
+        storage_provider = select_permission_storage(app_home, storage_provider)
+    except Exception:
+        return AgentRunTerminalWriteResult(
+            state="unavailable",
+            reason=TERMINALIZATION_UNAVAILABLE_REASON,
+        )
     variants = agent_run_failure_terminal_shapes(
         relation_eligible=(
             (captured := captured_child_facts_from_attempt(attempt)) is not None
@@ -392,6 +338,7 @@ def _write_failure_terminal_for_profile(
                     attempt=attempt,
                     include_relation=variant.include_relation,
                     include_trace=variant.include_trace,
+                    storage_provider=storage_provider,
                 )
             else:
                 trace, committed_reason = _attempt_failure_terminal_variant_for_profile(
@@ -403,6 +350,7 @@ def _write_failure_terminal_for_profile(
                     attempt=attempt,
                     include_relation=variant.include_relation,
                     include_trace=variant.include_trace,
+                    storage_provider=storage_provider,
                 )
         except TransactionOutcomeUnknownError:
             return AgentRunTerminalWriteResult(
@@ -425,6 +373,7 @@ def _write_failure_terminal_for_profile(
             readback = read_agent_run_facts(
                 app_home=app_home,
                 job_id=lifecycle.job_id,
+                storage_provider=storage_provider,
             )
         except Exception:
             return AgentRunTerminalWriteResult(
@@ -458,13 +407,14 @@ def _write_failure_terminal_for_profile(
 def attempt_failure_terminal_variant(
     *,
     app_home: Path,
-    prepared: PreparedAgentRunBinding,
+    prepared: PreparedAgentRunBinding | AgentRunBindingFacts,
     lifecycle: AgentRunLifecycle,
     agent_run_invocation_id: str,
     failure_reason: str,
     attempt: AgentRunBoundModelAttemptResult | None,
     include_relation: bool,
     include_trace: bool,
+    storage_provider=None,
 ) -> tuple[Event | None, str]:
     return _attempt_failure_terminal_variant_for_profile(
         app_home=app_home,
@@ -475,6 +425,7 @@ def attempt_failure_terminal_variant(
         attempt=attempt,
         include_relation=include_relation,
         include_trace=include_trace,
+        storage_provider=storage_provider,
     )
 
 
@@ -488,129 +439,33 @@ def _attempt_failure_terminal_variant_for_profile(
     attempt: AgentRunBoundModelAttemptResult | None,
     include_relation: bool,
     include_trace: bool,
+    storage_provider=None,
 ) -> tuple[Event | None, str]:
-    stage = (
+    progress = AgentRunTerminalWriteProgress(
         AgentRunTerminalWriteStage.RELATION
         if include_relation
         else AgentRunTerminalWriteStage.TRACE
     )
-    transactions: SQLiteUnitOfWork | None = None
+    transactions: RollbackVerifyingTransactionManager | None = None
     scope: TransactionScope | None = None
     try:
-        with closing(connect_existing_database(database_path(app_home))) as connection:
-            events = SQLiteEventStore(connection)
-            relations = SQLiteRelationStore(connection)
-            transactions = SQLiteUnitOfWork(connection)
-            runtime = SQLiteRuntimeStore(connection)
-            service = RuntimeService(
-                runtime=runtime,
-                events=events,
-                transactions=transactions,
-            )
-            registry = BraneRegistryService(
-                branes=SQLiteBraneStore(connection),
-                relations=relations,
-                events=events,
-                transactions=transactions,
-            )
-            with transactions.transaction() as active_scope:
+        with select_permission_storage(app_home, storage_provider).session() as session:
+            transactions = session.transactions
+            with session.transaction() as active_scope:
                 scope = active_scope
-                facts, eligibility = (
-                    _require_closure_eligible_running_facts_for_terminalization_profile(
+                trace, committed_reason = (
+                    _attempt_failure_terminal_variant_for_profile_in_current_transaction(
+                        session=session,
+                        scope=active_scope,
                         profile=profile,
-                        runtime=runtime,
-                        events=events,
-                        relations=relations,
                         lifecycle=lifecycle,
                         agent_run_invocation_id=agent_run_invocation_id,
-                    )
-                )
-                if not _terminalization_profile_matches_durable_parent(profile, facts):
-                    raise _StructuralAgentFactInvalid
-                captured = captured_child_facts_from_attempt(attempt)
-                child_invalid = (
-                    eligibility.child_provenance_invalid
-                    or captured_child_facts_contradict_durable(
-                        facts,
-                        captured,
-                    )
-                )
-                memory_selection_invalid = eligibility.memory_selection_provenance_invalid
-                active_failures = {failure_reason}
-                if memory_selection_invalid:
-                    active_failures.add(MEMORY_SELECTION_PROVENANCE_INVALID_REASON)
-                if child_invalid:
-                    active_failures.add(BOUND_MODEL_PROVENANCE_INVALID_REASON)
-                committed_reason = _select_failure_reason_for_terminalization_profile(
-                    profile,
-                    active_failures,
-                )
-                if include_relation:
-                    assert attempt is not None
-                    if (
-                        memory_selection_invalid
-                        or child_invalid
-                        or captured is None
-                        or not captured.complete
-                    ):
-                        raise _FailureVariantRetryable
-                    if not canonical_captured_child_facts_match(facts, captured):
-                        raise _BoundModelProvenanceInvalid
-                    participants = relation_participants_from_attempt(
-                        lifecycle=lifecycle,
+                        failure_reason=failure_reason,
                         attempt=attempt,
+                        include_relation=include_relation,
+                        include_trace=include_trace,
+                        progress=progress,
                     )
-                    require_relation_targets_unused(
-                        relations=relations,
-                        participants=participants,
-                    )
-                    registry.create_relation_in_current_transaction(
-                        scope=active_scope,
-                        relation_type=AGENT_RUN_MODEL_INFERENCE_RELATION_TYPE,
-                        participants=participants,
-                        actor_id=profile.agent_provider_plugin_id,
-                        schema_version=1,
-                    )
-                stage = AgentRunTerminalWriteStage.TRACE
-                trace = (
-                    _append_outer_trace_for_terminalization_profile(
-                        events=events,
-                        transactions=transactions,
-                        scope=active_scope,
-                        profile=profile,
-                        agent_run_invocation_id=agent_run_invocation_id,
-                        invocation_state="provider_failed",
-                        invocation_reason=committed_reason,
-                    )
-                    if include_trace
-                    else None
-                )
-                stage = AgentRunTerminalWriteStage.CLOSURE
-                transactions.require_active(active_scope)
-                events.append(
-                    event_type=AGENT_RUN_FAILURE_CLOSURE_EVENT_TYPE,
-                    actor_id=profile.agent_provider_plugin_id,
-                    source=AGENT_RUN_EVENT_SOURCE,
-                    payload=_failure_closure_payload_for_terminalization_profile(
-                        profile=profile,
-                        agent_run_invocation_id=agent_run_invocation_id,
-                        lifecycle=lifecycle,
-                        failure_reason_code=committed_reason,
-                        memory_selection_recorded=(facts.memory_selection_event is not None),
-                        model_intent_recorded=facts.intent_event is not None,
-                        model_relation_recorded=include_relation,
-                        outer_trace_recorded=include_trace,
-                    ),
-                )
-                stage = AgentRunTerminalWriteStage.TERMINALIZATION
-                transition_agent_run_lifecycle_in_current_transaction(
-                    service=service,
-                    scope=active_scope,
-                    lifecycle=lifecycle,
-                    terminal_state="failed",
-                    caller_plugin_id=profile.caller_plugin_id,
-                    agent_provider_plugin_id=profile.agent_provider_plugin_id,
-                    initiator=profile.initiator,
                 )
     except TransactionOutcomeUnknownError:
         raise
@@ -636,9 +491,281 @@ def _attempt_failure_terminal_variant_for_profile(
             scope=scope,
             failure=exc,
         )
-        if agent_run_failure_terminal_stage_allows_degraded_retry(stage):
+        if agent_run_failure_terminal_stage_allows_degraded_retry(progress.stage):
             raise _FailureVariantRetryable from exc
         raise
+    return trace, committed_reason
+
+
+@dataclass(slots=True)
+class AgentRunTerminalWriteProgress:
+    """Phase evidence for classification only after the caller confirms rollback."""
+
+    stage: AgentRunTerminalWriteStage = AgentRunTerminalWriteStage.PROVENANCE
+
+
+def write_success_terminal_in_current_transaction(
+    *,
+    session: ConversationStorageSession,
+    scope: TransactionScope,
+    prepared: AgentRunBindingFacts,
+    lifecycle: AgentRunLifecycle,
+    agent_run_invocation_id: str,
+    attempt: AgentRunBoundModelAttemptResult,
+    progress: AgentRunTerminalWriteProgress | None = None,
+) -> Event:
+    """Stage canonical closure, not a committed result or permission to disclose.
+
+    Caller owns namespace/authority admission, rollback, commit and readback.
+    This phase never opens a connection, commits or retries.
+    """
+    return _write_success_terminal_for_profile_in_current_transaction(
+        session=session,
+        scope=scope,
+        profile=_model_only_terminalization_profile(prepared),
+        lifecycle=lifecycle,
+        agent_run_invocation_id=agent_run_invocation_id,
+        attempt=attempt,
+        progress=progress,
+    )
+
+
+def _write_success_terminal_for_profile_in_current_transaction(
+    *,
+    session: ConversationStorageSession,
+    scope: TransactionScope,
+    profile: _AgentRunTerminalizationProfile,
+    lifecycle: AgentRunLifecycle,
+    agent_run_invocation_id: str,
+    attempt: AgentRunBoundModelAttemptResult,
+    progress: AgentRunTerminalWriteProgress | None = None,
+) -> Event:
+    session.require_participants(scope)
+    events, relations, transactions, runtime = (
+        session.events,
+        session.relations,
+        session.transactions,
+        session.runtime,
+    )
+    service = RuntimeService(runtime=runtime, events=events, transactions=transactions)
+    registry = BraneRegistryService(
+        branes=session.branes, relations=relations, events=events, transactions=transactions
+    )
+    progress = AgentRunTerminalWriteProgress() if progress is None else progress
+    relation_participants = None
+    facts, eligibility = _require_closure_eligible_running_facts_for_terminalization_profile(
+        profile=profile,
+        runtime=runtime,
+        events=events,
+        relations=relations,
+        lifecycle=lifecycle,
+        agent_run_invocation_id=agent_run_invocation_id,
+    )
+    if not _terminalization_profile_matches_durable_parent(profile, facts):
+        raise _StructuralAgentFactInvalid
+    if eligibility.memory_selection_provenance_invalid:
+        raise _MemorySelectionProvenanceInvalid
+    if eligibility.child_provenance_invalid:
+        raise _BoundModelProvenanceInvalid
+    if relation_participants is None:
+        try:
+            relation_participants = relation_participants_from_attempt(
+                lifecycle=lifecycle,
+                attempt=attempt,
+            )
+        except ValueError:
+            raise _BoundModelProvenanceInvalid from None
+    captured = captured_child_facts_from_attempt(attempt)
+    if captured is None or not canonical_captured_child_facts_match(
+        facts,
+        captured,
+        require_success=True,
+    ):
+        raise _BoundModelProvenanceInvalid
+    require_relation_targets_unused(
+        relations=relations,
+        participants=relation_participants,
+    )
+    registry.create_relation_in_current_transaction(
+        scope=scope,
+        relation_type=AGENT_RUN_MODEL_INFERENCE_RELATION_TYPE,
+        participants=relation_participants,
+        actor_id=profile.agent_provider_plugin_id,
+        schema_version=1,
+    )
+    trace = _append_outer_trace_for_terminalization_profile(
+        events=events,
+        transactions=transactions,
+        scope=scope,
+        profile=profile,
+        agent_run_invocation_id=agent_run_invocation_id,
+        invocation_state="succeeded",
+        invocation_reason="agent_run_completed",
+    )
+    progress.stage = AgentRunTerminalWriteStage.TERMINALIZATION
+    transition_agent_run_lifecycle_in_current_transaction(
+        service=service,
+        scope=scope,
+        lifecycle=lifecycle,
+        terminal_state="completed",
+        caller_plugin_id=profile.caller_plugin_id,
+        agent_provider_plugin_id=profile.agent_provider_plugin_id,
+        initiator=profile.initiator,
+    )
+    session.require_participants(scope)
+    return trace
+
+
+def write_failure_terminal_variant_in_current_transaction(
+    *,
+    session: ConversationStorageSession,
+    scope: TransactionScope,
+    prepared: AgentRunBindingFacts,
+    lifecycle: AgentRunLifecycle,
+    agent_run_invocation_id: str,
+    failure_reason: str,
+    attempt: AgentRunBoundModelAttemptResult | None,
+    include_relation: bool,
+    include_trace: bool,
+    progress: AgentRunTerminalWriteProgress | None = None,
+) -> tuple[Event | None, str]:
+    """Stage one existing failure shape; rollback must precede any degraded retry.
+
+    Returned trace/reason are tentative until caller commit and coherent readback.
+    Unknown rollback/commit never permits another variant or external dispatch.
+    """
+    return _attempt_failure_terminal_variant_for_profile_in_current_transaction(
+        session=session,
+        scope=scope,
+        profile=_model_only_terminalization_profile(prepared),
+        lifecycle=lifecycle,
+        agent_run_invocation_id=agent_run_invocation_id,
+        failure_reason=failure_reason,
+        attempt=attempt,
+        include_relation=include_relation,
+        include_trace=include_trace,
+        progress=progress,
+    )
+
+
+def _attempt_failure_terminal_variant_for_profile_in_current_transaction(
+    *,
+    session: ConversationStorageSession,
+    scope: TransactionScope,
+    profile: _AgentRunTerminalizationProfile,
+    lifecycle: AgentRunLifecycle,
+    agent_run_invocation_id: str,
+    failure_reason: str,
+    attempt: AgentRunBoundModelAttemptResult | None,
+    include_relation: bool,
+    include_trace: bool,
+    progress: AgentRunTerminalWriteProgress | None = None,
+) -> tuple[Event | None, str]:
+    session.require_participants(scope)
+    events, relations, transactions, runtime = (
+        session.events,
+        session.relations,
+        session.transactions,
+        session.runtime,
+    )
+    service = RuntimeService(runtime=runtime, events=events, transactions=transactions)
+    registry = BraneRegistryService(
+        branes=session.branes, relations=relations, events=events, transactions=transactions
+    )
+    progress = AgentRunTerminalWriteProgress() if progress is None else progress
+    progress.stage = (
+        AgentRunTerminalWriteStage.RELATION
+        if include_relation
+        else AgentRunTerminalWriteStage.TRACE
+    )
+    facts, eligibility = _require_closure_eligible_running_facts_for_terminalization_profile(
+        profile=profile,
+        runtime=runtime,
+        events=events,
+        relations=relations,
+        lifecycle=lifecycle,
+        agent_run_invocation_id=agent_run_invocation_id,
+    )
+    if not _terminalization_profile_matches_durable_parent(profile, facts):
+        raise _StructuralAgentFactInvalid
+    captured = captured_child_facts_from_attempt(attempt)
+    child_invalid = eligibility.child_provenance_invalid or captured_child_facts_contradict_durable(
+        facts,
+        captured,
+    )
+    memory_selection_invalid = eligibility.memory_selection_provenance_invalid
+    active_failures = {failure_reason}
+    if memory_selection_invalid:
+        active_failures.add(MEMORY_SELECTION_PROVENANCE_INVALID_REASON)
+    if child_invalid:
+        active_failures.add(BOUND_MODEL_PROVENANCE_INVALID_REASON)
+    committed_reason = _select_failure_reason_for_terminalization_profile(
+        profile,
+        active_failures,
+    )
+    if include_relation:
+        assert attempt is not None
+        if memory_selection_invalid or child_invalid or captured is None or not captured.complete:
+            raise _FailureVariantRetryable
+        if not canonical_captured_child_facts_match(facts, captured):
+            raise _BoundModelProvenanceInvalid
+        participants = relation_participants_from_attempt(
+            lifecycle=lifecycle,
+            attempt=attempt,
+        )
+        require_relation_targets_unused(
+            relations=relations,
+            participants=participants,
+        )
+        registry.create_relation_in_current_transaction(
+            scope=scope,
+            relation_type=AGENT_RUN_MODEL_INFERENCE_RELATION_TYPE,
+            participants=participants,
+            actor_id=profile.agent_provider_plugin_id,
+            schema_version=1,
+        )
+    progress.stage = AgentRunTerminalWriteStage.TRACE
+    trace = (
+        _append_outer_trace_for_terminalization_profile(
+            events=events,
+            transactions=transactions,
+            scope=scope,
+            profile=profile,
+            agent_run_invocation_id=agent_run_invocation_id,
+            invocation_state="provider_failed",
+            invocation_reason=committed_reason,
+        )
+        if include_trace
+        else None
+    )
+    progress.stage = AgentRunTerminalWriteStage.CLOSURE
+    transactions.require_active(scope)
+    events.append(
+        event_type=AGENT_RUN_FAILURE_CLOSURE_EVENT_TYPE,
+        actor_id=profile.agent_provider_plugin_id,
+        source=AGENT_RUN_EVENT_SOURCE,
+        payload=_failure_closure_payload_for_terminalization_profile(
+            profile=profile,
+            agent_run_invocation_id=agent_run_invocation_id,
+            lifecycle=lifecycle,
+            failure_reason_code=committed_reason,
+            memory_selection_recorded=(facts.memory_selection_event is not None),
+            model_intent_recorded=facts.intent_event is not None,
+            model_relation_recorded=include_relation,
+            outer_trace_recorded=include_trace,
+        ),
+    )
+    progress.stage = AgentRunTerminalWriteStage.TERMINALIZATION
+    transition_agent_run_lifecycle_in_current_transaction(
+        service=service,
+        scope=scope,
+        lifecycle=lifecycle,
+        terminal_state="failed",
+        caller_plugin_id=profile.caller_plugin_id,
+        agent_provider_plugin_id=profile.agent_provider_plugin_id,
+        initiator=profile.initiator,
+    )
+    session.require_participants(scope)
     return trace, committed_reason
 
 
@@ -671,10 +798,10 @@ def require_confirmed_rollback(
 
 def append_outer_trace(
     *,
-    events: SQLiteEventStore,
-    transactions: SQLiteUnitOfWork,
+    events: EventAppender,
+    transactions: ScopedTransactionManager,
     scope: TransactionScope,
-    prepared: PreparedAgentRunBinding,
+    prepared: PreparedAgentRunBinding | AgentRunBindingFacts,
     agent_run_invocation_id: str,
     invocation_state: str,
     invocation_reason: str,
@@ -692,8 +819,8 @@ def append_outer_trace(
 
 def _append_outer_trace_for_terminalization_profile(
     *,
-    events: SQLiteEventStore,
-    transactions: SQLiteUnitOfWork,
+    events: EventAppender,
+    transactions: ScopedTransactionManager,
     scope: TransactionScope,
     profile: _AgentRunTerminalizationProfile,
     agent_run_invocation_id: str,
@@ -723,8 +850,8 @@ def _append_outer_trace_for_terminalization_profile(
 
 def _append_outer_trace_from_terminalization_profile(
     *,
-    events: SQLiteEventStore,
-    transactions: SQLiteUnitOfWork,
+    events: EventAppender,
+    transactions: ScopedTransactionManager,
     scope: TransactionScope,
     profile: _AgentRunTerminalizationProfile,
     agent_run_invocation_id: str,
@@ -771,15 +898,26 @@ def _append_outer_trace_from_terminalization_profile(
     )
 
 
+def read_agent_run_facts_in_snapshot(
+    *,
+    session: ConversationStorageSession,
+    job_id: str,
+) -> AgentRunFactValidationResult:
+    """Read one coherent committed view; caller owns namespace/disclosure authority."""
+    with session.read_snapshot():
+        return validate_agent_run_facts(
+            runtime=session.runtime,
+            events=session.events,
+            relations=session.relations,
+            job_id=job_id,
+        )
+
+
 def read_agent_run_facts(
     *,
     app_home: Path,
     job_id: str,
+    storage_provider=None,
 ) -> AgentRunFactValidationResult:
-    with closing(connect_existing_database(database_path(app_home))) as connection:
-        return validate_agent_run_facts(
-            runtime=SQLiteRuntimeStore(connection),
-            events=SQLiteEventStore(connection),
-            relations=SQLiteRelationStore(connection),
-            job_id=job_id,
-        )
+    with select_permission_storage(app_home, storage_provider).session(readonly=True) as session:
+        return read_agent_run_facts_in_snapshot(session=session, job_id=job_id)

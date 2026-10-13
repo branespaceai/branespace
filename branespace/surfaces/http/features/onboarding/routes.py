@@ -189,6 +189,11 @@ async def post_onboarding_prepare_provider(
                 for name, value in prepare_request.secret_values.items()
             },
         )
+    except OnboardingCommandOutcomeUnknown:
+        raise HTTPException(
+            status_code=503,
+            detail=("Onboarding outcome is unknown; refetch authoritative state and do not retry."),
+        ) from None
     except OnboardingCommandRejected as exc:
         return _rejected_response(exc)
     response = OnboardingProviderPreparationResponse.from_result(result)

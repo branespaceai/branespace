@@ -23,20 +23,20 @@ from branespace.kernel.domain.capabilities.capability_invocations import (
     CapabilityInvocationResponseEnvelope,
 )
 from branespace.kernel.domain.models.model_inference import MODEL_INFER_CAPABILITY_NAME
+from tests.support.capabilities.admission import event_types as read_event_types
 from tests.support.models.inference_provider import model_request
 from tests.support.models.scoped_authority import (
     SCOPED_MODEL_CALLER_PLUGIN_ID,
     SCOPED_MODEL_PROVIDER_ID,
     scoped_fixture,
 )
+from tests.support.plugins.catalog import CONFORMANCE_PLUGIN_SOURCE_ROOT
 from tests.support.substrate.cli import (
     PERMISSION_GATE_CALLER_PLUGIN_ID,
     PERMISSION_GATE_CAPABILITY_NAME,
     PERMISSION_GATE_PROVIDER_ID,
     LocalCliTestCase,
-    lifecycle_records_and_event_types,
 )
-from tools.repository.repository_paths import REPOSITORY_ROOT as PROJECT_ROOT
 
 
 class BranespaceCliTests(LocalCliTestCase):
@@ -57,7 +57,7 @@ class BranespaceCliTests(LocalCliTestCase):
     def test_capability_invocations_invoke_reports_success_response(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             app_home = Path(tmpdir) / ".branespace"
-            plugin_source_root = PROJECT_ROOT / "plugins"
+            plugin_source_root = CONFORMANCE_PLUGIN_SOURCE_ROOT
             init_code, init_stdout, init_stderr = self.run_cli(["init", "--home", str(app_home)])
             self.assertEqual(init_code, 0, init_stdout + init_stderr)
             self.assertEqual(init_stderr, "")
@@ -105,7 +105,7 @@ class BranespaceCliTests(LocalCliTestCase):
             self.assertIn("trace_reason: trace event recorded.", stdout)
             self.assertRegex(stdout, r"trace_event_id: [0-9a-f-]{36}")
             self.assertRegex(stdout, r"(?m)^trace_event_sequence: [1-9][0-9]*$")
-            _, event_types = lifecycle_records_and_event_types(app_home)
+            event_types = read_event_types(app_home)
             self.assertEqual(event_types[-1], CAPABILITY_INVOCATION_TRACED_EVENT_TYPE)
 
     def test_capability_invocations_invoke_model_infer_declared_authority_denies_generic_grant(
@@ -163,7 +163,7 @@ class BranespaceCliTests(LocalCliTestCase):
     ) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             app_home = Path(tmpdir) / ".branespace"
-            plugin_source_root = PROJECT_ROOT / "plugins"
+            plugin_source_root = CONFORMANCE_PLUGIN_SOURCE_ROOT
             init_code, init_stdout, init_stderr = self.run_cli(["init", "--home", str(app_home)])
             self.assertEqual(init_code, 0, init_stdout + init_stderr)
             self.assertEqual(init_stderr, "")
@@ -195,7 +195,7 @@ class BranespaceCliTests(LocalCliTestCase):
             self.assertIn("selected_risk_class: high", stdout)
             self.assertIn("risk class high requires an explicit grant.", stdout)
             self.assertIn("trace_state: recorded", stdout)
-            _, event_types = lifecycle_records_and_event_types(app_home)
+            event_types = read_event_types(app_home)
             self.assertIn(CAPABILITY_INVOCATION_TRACED_EVENT_TYPE, event_types)
 
     def test_capability_invocations_invoke_permission_gate_succeeds_after_cli_grant(
@@ -203,7 +203,7 @@ class BranespaceCliTests(LocalCliTestCase):
     ) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             app_home = Path(tmpdir) / ".branespace"
-            plugin_source_root = PROJECT_ROOT / "plugins"
+            plugin_source_root = CONFORMANCE_PLUGIN_SOURCE_ROOT
             init_code, init_stdout, init_stderr = self.run_cli(["init", "--home", str(app_home)])
             self.assertEqual(init_code, 0, init_stdout + init_stderr)
             self.assertEqual(init_stderr, "")
@@ -256,7 +256,7 @@ class BranespaceCliTests(LocalCliTestCase):
             self.assertIn('"permission_gate":"granted"', stdout)
             self.assertIn('"probe":"system.permission_gate_probe"', stdout)
             self.assertIn("trace_state: recorded", stdout)
-            _, event_types = lifecycle_records_and_event_types(app_home)
+            event_types = read_event_types(app_home)
             self.assertIn(CAPABILITY_INVOCATION_TRACED_EVENT_TYPE, event_types)
 
     def test_capability_invocations_invoke_permission_gate_denies_after_revoke_with_trace(
@@ -264,7 +264,7 @@ class BranespaceCliTests(LocalCliTestCase):
     ) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             app_home = Path(tmpdir) / ".branespace"
-            plugin_source_root = PROJECT_ROOT / "plugins"
+            plugin_source_root = CONFORMANCE_PLUGIN_SOURCE_ROOT
             init_code, init_stdout, init_stderr = self.run_cli(["init", "--home", str(app_home)])
             self.assertEqual(init_code, 0, init_stdout + init_stderr)
             self.assertEqual(init_stderr, "")
@@ -330,7 +330,7 @@ class BranespaceCliTests(LocalCliTestCase):
             self.assertIn("Capability invocation: admission_denied", stdout)
             self.assertIn("selected_risk_class: high", stdout)
             self.assertIn("trace_state: recorded", stdout)
-            _, event_types = lifecycle_records_and_event_types(app_home)
+            event_types = read_event_types(app_home)
             self.assertEqual(event_types.count("kernel.permission.revoked"), 1)
             self.assertIn(CAPABILITY_INVOCATION_TRACED_EVENT_TYPE, event_types)
 
@@ -555,7 +555,7 @@ class BranespaceCliTests(LocalCliTestCase):
             )
 
             with patch(
-                "branespace.app.cli.commands.agentic.capabilities.invoke_capability_provider_with_trace",
+                "branespace.app.cli.main.invoke_capability_provider_with_trace",
                 return_value=traced_result,
             ):
                 code, stdout, stderr = self.run_cli(

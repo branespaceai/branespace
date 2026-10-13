@@ -405,6 +405,10 @@ class _ChannelProviderCalls:
         )
         if self.participant is None:
             raise RemoteChannelUnavailable("channel_runtime_unavailable")
+        publication = self.runtime._publication_metadata
+        if publication is None or publication.home != self.home:
+            raise RemoteChannelUnavailable("channel_runtime_unavailable")
+        self._storage_provider = publication.storage_provider
         self.connection_type_id = _declared_connection_type(self.runtime, self.plugin_id)
 
     def require_current(self, capability_name, *, runtime_revision=None):
@@ -419,7 +423,11 @@ class _ChannelProviderCalls:
             self.runtime, self.plugin_id, capability_name, runtime_revision=runtime_revision
         )
         _require_channel_grant(
-            home=self.home, roots=self.roots, runtime=self.runtime, provider=provider
+            home=self.home,
+            roots=self.roots,
+            runtime=self.runtime,
+            provider=provider,
+            storage_provider=self._storage_provider,
         )
         return provider
 
@@ -474,13 +482,16 @@ class _ChannelProviderCalls:
             != (type(receiver) is _ChannelReceiver)
             or (capability_name == CHANNEL_SEND_CAPABILITY)
             != (type(dispatch) is _ChannelDispatchCustody)
-            or local_setup and command_origin not in ("local.cli", "local.http")
-            or not local_setup and command_origin != REMOTE_CHANNEL_COMMAND_ORIGIN
+            or local_setup
+            and command_origin not in ("local.cli", "local.http")
+            or not local_setup
+            and command_origin != REMOTE_CHANNEL_COMMAND_ORIGIN
         ):
             raise RemoteChannelUnavailable("channel_invocation_unavailable")
         validate = (
             validate_channel_setup_payload
-            if capability_name in CHANNEL_SETUP_CAPABILITIES else validate_channel_payload
+            if capability_name in CHANNEL_SETUP_CAPABILITIES
+            else validate_channel_payload
         )
         frozen = validate(capability_name, payload)
         provider = self.require_current(capability_name, runtime_revision=runtime_revision)
@@ -531,6 +542,7 @@ class _ChannelProviderCalls:
                     return False
 
             result = _invoke_provider_handler_membrane(
+                storage_provider=self._storage_provider,
                 preparation=preparation,
                 request_envelope=envelope,
                 handler_ref=handler,
@@ -541,29 +553,35 @@ class _ChannelProviderCalls:
                 # connection of the provider's own single declared type; setup
                 # calls receive no credentials.
                 bound_connection_type_id=(
-                    None if capability_name in CHANNEL_SETUP_CAPABILITIES
+                    None
+                    if capability_name in CHANNEL_SETUP_CAPABILITIES
                     else self.connection_type_id
                 ),
                 channel_receive_context=receiver,
                 operation_authority_guard=current,
                 pre_handler_check=lambda: None if current() else "channel_authority_unavailable",
-                provider_exception_is_outcome_unknown=capability_name in (
-                    CHANNEL_SEND_CAPABILITY, CHANNEL_SETUP_ACTION_CAPABILITY,
+                provider_exception_is_outcome_unknown=capability_name
+                in (
+                    CHANNEL_SEND_CAPABILITY,
+                    CHANNEL_SETUP_ACTION_CAPABILITY,
                 ),
-                response_validator=lambda value: validate(
-                    capability_name, value, response=True
-                ),
+                response_validator=lambda value: validate(capability_name, value, response=True),
                 _operational_result_reporter=reporter,
             )
         if (
             capability_name == CHANNEL_SETUP_ACTION_CAPABILITY
             and result.invocation_state != "succeeded"
         ):
-            return validate(capability_name, {
-                "schema_version": 1, "state": "outcome_unknown",
-                "reason_code": "native_setup_outcome_unknown",
-                "message": "The native setup result could not be confirmed. Check the Mac before trying again.",
-            }, response=True)
+            return validate(
+                capability_name,
+                {
+                    "schema_version": 1,
+                    "state": "outcome_unknown",
+                    "reason_code": "native_setup_outcome_unknown",
+                    "message": "The native setup result could not be confirmed. Check the Mac before trying again.",
+                },
+                response=True,
+            )
         if result.invocation_state != "succeeded":
             raise RemoteChannelUnavailable("channel_provider_unavailable")
         return result.response_envelope.data
@@ -591,7 +609,7 @@ class _ChannelRouteTransport:
         if type(calls) is not _ChannelProviderCalls:
             raise RemoteChannelUnavailable("channel_transport_unavailable")
         self.calls = calls
-        with _channel_records(calls.home) as (service, _):
+        with _channel_records(calls._storage_provider) as (service, _):
             route = service.route(route_id)
             service.require_active(route_id, route.revision)
         self.route = route
@@ -624,7 +642,7 @@ class _ChannelRouteTransport:
         if self.calls.mounted.computer_resources.host_generation_id != self.binding.host_generation:
             raise RemoteChannelUnavailable("channel_generation_changed")
         self.calls.require_current(capability_name, runtime_revision=config.runtime_revision)
-        with _channel_records(self.calls.home) as (service, _):
+        with _channel_records(self.calls._storage_provider) as (service, _):
             if service.require_active(config.route_id, self.route.revision) != self.route:
                 raise RemoteChannelUnavailable("channel_route_changed")
         return True
@@ -663,7 +681,10 @@ class _ChannelRouteTransport:
 
                 try:
                     with (
-                        _channel_records(self.calls.home) as (service, transactions),
+                        _channel_records(self.calls._storage_provider, readonly=False) as (
+                            service,
+                            transactions,
+                        ),
                         transactions.transaction() as scope,
                     ):
                         service.pause_failed_route(
@@ -674,13 +695,13 @@ class _ChannelRouteTransport:
                 finally:
                     self.close()
 
-    def receive_admitted(self, connection, authority, message, scope):
+    def receive_admitted(self, session, authority, message, scope):
         observation = self.receiver._observation
         if observation is not None:
-            observation.admitted(connection, authority, message, scope)
+            observation.admitted(session, authority, message, scope)
 
     def turn_admission(self, message):
-        from .dtos import _ChannelTurnAdmission
+        from .control import _ChannelTurnAdmission
 
         return _ChannelTurnAdmission(self, message, guard=_GUARD)
 
@@ -705,7 +726,10 @@ class _ChannelRouteTransport:
             CHANNEL_SEND_CAPABILITY, runtime_revision=self.binding.runtime_revision
         )
         with (
-            _channel_records(self.calls.home) as (service, transactions),
+            _channel_records(self.calls._storage_provider, readonly=False) as (
+                service,
+                transactions,
+            ),
             transactions.transaction() as scope,
         ):
             intent = service.begin_delivery(
@@ -740,7 +764,10 @@ class _ChannelRouteTransport:
             # dispatch authority disappeared after the durable intent commit.
             pass
         with (
-            _channel_records(self.calls.home) as (service, transactions),
+            _channel_records(self.calls._storage_provider, readonly=False) as (
+                service,
+                transactions,
+            ),
             transactions.transaction() as scope,
         ):
             return service.finish_delivery(intent.delivery.delivery_id, state=state, scope=scope)

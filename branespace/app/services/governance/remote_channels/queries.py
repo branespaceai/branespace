@@ -1,6 +1,6 @@
 """Read the exact mounted channel contract and current capability policy."""
 
-from contextlib import closing, contextmanager
+from contextlib import contextmanager, nullcontext
 
 from branespace.app.services.governance.capabilities.admissions import (
     inspect_capability_admission,
@@ -12,6 +12,10 @@ from branespace.kernel.domain.governance.channel_setup_contracts import (
 )
 from branespace.kernel.domain.governance.channel_transport import CHANNEL_CONTRACT_STEWARD
 from branespace.kernel.domain.governance.remote_channels import RemoteChannelUnavailable
+from branespace.kernel.ports.agents.conversation_storage import (
+    ConversationStorageProvider,
+    ConversationStorageSession,
+)
 
 
 def _channel_provider(runtime, plugin_id, capability_name, *, runtime_revision=None):
@@ -22,7 +26,8 @@ def _channel_provider(runtime, plugin_id, capability_name, *, runtime_revision=N
         and item.capability_name == capability_name
         and item.steward_plugin_id == CHANNEL_CONTRACT_STEWARD
         and item.contract_id == capability_name + ".v1"
-        and item.contract_digest == (
+        and item.contract_digest
+        == (
             CHANNEL_CONTRACT_DIGESTS.get(capability_name)
             or CHANNEL_SETUP_CONTRACT_DIGESTS.get(capability_name)
         )
@@ -33,7 +38,7 @@ def _channel_provider(runtime, plugin_id, capability_name, *, runtime_revision=N
     return candidates[0]
 
 
-def _require_channel_grant(*, home, roots, runtime, provider):
+def _require_channel_grant(*, home, roots, runtime, provider, storage_provider):
     admission = inspect_capability_admission(
         home=home,
         caller_plugin_id=provider.provider_plugin_id,
@@ -41,6 +46,7 @@ def _require_channel_grant(*, home, roots, runtime, provider):
         provider_id=provider.provider_id,
         plugin_source_roots=roots,
         runtime_loading_result=runtime,
+        storage_provider=storage_provider,
     )
     if (
         admission.admission_state != "admitted"
@@ -48,7 +54,8 @@ def _require_channel_grant(*, home, roots, runtime, provider):
         or admission.selected_provider_id != provider.provider_id
         or admission.selected_provider_plugin_id != provider.provider_plugin_id
         or admission.selected_capability_name != provider.capability_name
-        or admission.selected_risk_class != CHANNEL_SETUP_RISKS.get(provider.capability_name, "high")
+        or admission.selected_risk_class
+        != CHANNEL_SETUP_RISKS.get(provider.capability_name, "high")
         or admission.selected_provider_handler_accepts_context is not True
     ):
         raise RemoteChannelUnavailable("channel_permission_unavailable")
@@ -57,33 +64,21 @@ def _require_channel_grant(*, home, roots, runtime, provider):
 __all__: tuple[str, ...] = ()
 
 
-@contextmanager
-def _channel_records(home):
-    from branespace.data_layer.sqlite.database.manager import (
-        connect_existing_database,
-        database_path,
-    )
-
-    with closing(connect_existing_database(database_path(home))) as connection:
-        from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
-
-        transactions = SQLiteUnitOfWork(connection)
-        yield _channel_authority(connection, transactions), transactions
-
-
-def _channel_authority(connection, transactions):
-    from branespace.data_layer.sqlite.governance.remote_channels.records import (
-        SQLiteRemoteChannelRecords,
-    )
-    from branespace.data_layer.sqlite.substrate.branes.store import SQLiteBraneStore
-    from branespace.data_layer.sqlite.substrate.events.store import SQLiteEventStore
-    from branespace.data_layer.sqlite.substrate.relations.store import SQLiteRelationStore
+def _authority_from_session(session: ConversationStorageSession):
     from branespace.kernel.services.permissions.remote_channels import RemoteChannelAuthority
 
     return RemoteChannelAuthority(
-        SQLiteRemoteChannelRecords(connection),
-        SQLiteEventStore(connection),
-        SQLiteBraneStore(connection),
-        SQLiteRelationStore(connection),
-        transactions,
+        session.channel_records, session.events, session.branes, session.relations, session
     )
+
+
+@contextmanager
+def _channel_records(storage_provider: ConversationStorageProvider, *, readonly=True):
+    """Compose one supplied session; application calls never select a database here."""
+    with (
+        storage_provider.session(readonly=readonly) as session,
+        session.read_snapshot() if readonly else nullcontext(),
+    ):
+        if readonly:
+            session.require_coherent_read()
+        yield _authority_from_session(session), session

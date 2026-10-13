@@ -3,6 +3,8 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Protocol
 
+from branespace.kernel.domain.extensions.plugin_settings import PluginSettingsSnapshot
+from branespace.kernel.domain.extensions.runtime import Job
 from branespace.kernel.domain.relevance.host_projection_jobs import (
     MAX_RELEVANCE_HOST_PROJECTION_REVISION,
     RelevanceHostProjectionBaseGeneration,
@@ -20,6 +22,7 @@ from branespace.kernel.domain.relevance.host_projection_jobs import (
     validate_relevance_host_projection_lifecycle_state,
     validate_relevance_host_projection_readiness_state,
 )
+from branespace.kernel.domain.substrate.events import Event
 from branespace.kernel.ports.substrate.transactions import TransactionScope
 
 
@@ -283,6 +286,16 @@ class RelevanceHostProjectionCoordinationRecord:
 
 
 class RelevanceHostProjectionCoordinationStore(Protocol):
+    def source_settings_at_job(
+        self, *, job: Job, source_plugin_id: str
+    ) -> tuple[PluginSettingsSnapshot | None, PluginSettingsSnapshot | None]:
+        """Historical/current canonical endpoints in the caller's coherent snapshot.
+
+        Validate the unique Job creation fact and current projection agreement.
+        This bounded evidence read grants no current authority.
+        """
+        ...
+
     def create(
         self,
         *,
@@ -320,6 +333,14 @@ class RelevanceHostProjectionCoordinationStore(Protocol):
         maintenance_route_digest: str,
     ) -> RelevanceHostProjectionCoordinationRecord | None: ...
 
+    def get_latest_for_source(
+        self,
+        *,
+        source_authority_id: str,
+        source_corpus_id: str,
+        source_plugin_id: str,
+    ) -> RelevanceHostProjectionCoordinationRecord | None: ...
+
     def get_latest_for_source_provider(
         self,
         *,
@@ -350,6 +371,30 @@ class RelevanceHostProjectionCoordinationStore(Protocol):
         *,
         limit: int,
     ) -> tuple[RelevanceHostProjectionCoordinationRecord, ...]: ...
+
+    def list_unresolved_operational_records(
+        self, *, after_job_id: str = "", limit: int = 100
+    ) -> tuple[RelevanceHostProjectionCoordinationRecord, ...]:
+        """Page retained uncertainty for observation only, without acquiring work."""
+        ...
+
+    def read_abandonment(self, record: RelevanceHostProjectionCoordinationRecord) -> Event | None:
+        """Read the exact canonical retirement proof in the caller's snapshot."""
+        ...
+
+    def append_abandonment(
+        self,
+        *,
+        scope: TransactionScope,
+        record: RelevanceHostProjectionCoordinationRecord,
+        failure_id: str,
+        failure_revision: int,
+        request_digest: str,
+        provider_receipt_digest: str,
+        provider_runtime_artifact_digest: str,
+    ) -> Event:
+        """Retain an exact confirmed retirement; preserve the original unknown effect."""
+        ...
 
     def acquire(
         self,

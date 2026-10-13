@@ -13,6 +13,7 @@ from branespace.app.cli.presenters.rendering_memory import (
     print_memory_revectorization_start_result,
     print_memory_revectorization_status_result,
 )
+from branespace.app.runtime.storage.selection import select_core_storage
 from branespace.app.services.memory.revectorizations import (
     MemoryRevectorizationCancelResult,
     MemoryRevectorizationStartResult,
@@ -21,6 +22,7 @@ from branespace.app.services.memory.revectorizations import (
     get_memory_revectorization_status,
     start_and_drive_memory_revectorization_from_local_operator,
 )
+from branespace.bootstrap.home.paths import resolve_home
 
 CommandHandler = Callable[[argparse.Namespace], int]
 ParserArgumentAdder = Callable[[argparse.ArgumentParser], None]
@@ -124,6 +126,7 @@ def run_memory_revectorize_start(args: argparse.Namespace) -> int:
     source_roots = plugin_source_roots_from_args(args)
     try:
         result, status = start_and_drive_memory_revectorization_from_local_operator(
+            storage_provider=select_core_storage(resolve_home(args.home)).conversation_storage(),
             home=args.home,
             memory_provider_id=args.memory_provider_id,
             memory_scope_id=args.memory_scope_id,
@@ -162,6 +165,7 @@ def run_memory_revectorize_cancel(args: argparse.Namespace) -> int:
     source_roots = plugin_source_roots_from_args(args)
     try:
         result, status = cancel_and_drive_memory_revectorization_from_local_operator(
+            storage_provider=select_core_storage(resolve_home(args.home)).conversation_storage(),
             home=args.home,
             job_id=args.job_id,
             plugin_source_roots=source_roots,
@@ -186,6 +190,7 @@ def run_memory_revectorize_cancel(args: argparse.Namespace) -> int:
 def run_memory_revectorize_status(args: argparse.Namespace) -> int:
     try:
         result = get_memory_revectorization_status(
+            storage_provider=select_core_storage(resolve_home(args.home)).conversation_storage(),
             app_home=args.home,
             job_id=args.job_id,
         )

@@ -17,6 +17,7 @@ import type {
   OnboardingSnapshot,
 } from "../../contracts/onboarding/onboarding";
 import type { PluginRegistryOperations } from "../../contracts/plugins/pluginRegistry";
+import type { ManagedContextOperations } from "../../contracts/onboarding/managedContexts";
 import type { RelevanceAuthorizationFocus, RelevanceAuthorizationOperations } from "../../contracts/relevance/relevanceAuthorizations";
 import type { RegistryContinueAction } from "../system/plugins/registryManagerController";
 import { OnboardingCommandRejectedError } from "../../bridge/onboarding/onboardingClient";
@@ -34,6 +35,7 @@ import { applyProviderSetup, ProviderPreparationNeedsRestart } from "./applyProv
 import { createOnboardingProfileAuthorization, discoveryRoleForStep, modelDiscoveryActivity, validateApiKey, message, messageWithoutSecrets } from "./onboardingHelpers";
 
 interface OnboardingWizardProps {
+  managedContexts?: ManagedContextOperations;
   operations: OnboardingOperations | undefined;
   agenticHost: AgenticHostOperations | undefined;
   registryOperations: PluginRegistryOperations | undefined;
@@ -608,10 +610,15 @@ export function OnboardingWizard(props: OnboardingWizardProps) {
     controller = current;
     const timeout = window.setTimeout(() => current.abort(), 8_000);
     try {
-      const [profileReady, query, maintenance] = await Promise.all([
-        profileAuthorization.refresh(),
+      // This deadline bounds relevance reads only. The profile check owns
+      // its separate discovery and authority-read deadlines.
+      const relevance = Promise.all([
         operations.inspectRelevanceAuthorizations({ focus, signal: current.signal }),
         operations.inspectRelevanceMaintenanceAuthorizations({ signal: current.signal }),
+      ]).finally(() => window.clearTimeout(timeout));
+      const [profileReady, [query, maintenance]] = await Promise.all([
+        profileAuthorization.refresh(),
+        relevance,
       ]);
       if (current.signal.aborted) throw new Error();
       if (!profileReady || !query.routes.length || !maintenance.routes.length ||
@@ -689,7 +696,7 @@ export function OnboardingWizard(props: OnboardingWizardProps) {
       />
       <OnboardingWizardView
         model={viewModel}
-
+        managedContexts={props.managedContexts}
       />
     </>
   );

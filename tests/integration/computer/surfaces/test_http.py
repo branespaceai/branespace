@@ -19,6 +19,9 @@ from branespace.app.services.governance.local_access.http_command_authority impo
     LocalHttpCommandAuthorityVerifier,
 )
 from branespace.bootstrap.home.paths import ensure_home
+from branespace.data_layer.sqlite.agents.conversation_turns.composition import (
+    SQLiteConversationStorageProvider,
+)
 from branespace.data_layer.sqlite.database.manager import (
     connect_readonly_database,
     database_path,
@@ -432,6 +435,7 @@ class HttpComputerExecutionTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmpdir:
             app_home = Path(tmpdir) / ".branespace"
             endpoint = AppComputerExecutionEndpoint(
+                storage_provider=SQLiteConversationStorageProvider(database_path(app_home)),
                 app_home=app_home,
                 mounted_runtime=_ProductionMountedRuntime(),  # type: ignore[arg-type]
                 process_gates=ComputerExecutionProcessGates(),

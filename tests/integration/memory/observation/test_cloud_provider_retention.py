@@ -65,7 +65,7 @@ from tests.support.memory.providers.plugin import _base_manifest, _memory_contra
 from tests.support.models import embedding_provider as embedding
 from tests.support.plugins.lifecycle import install_enable_activate_plugin
 from tests.support.secrets.recording_vault import RecordingReadWriteVault
-from tests.support.substrate.home import initialized_home
+from tests.support.substrate.home import initialized_home, sqlite_storage_provider
 
 _MEMORY = "ai.branespace.memory.local_vector"
 _CALLER = "ai.branespace.fixture.cloud_memory_caller"
@@ -136,6 +136,7 @@ class CloudProviderMemoryRetentionTests(unittest.TestCase):
             install_enable_activate_plugin(home, plugin, source)
         vault = RecordingReadWriteVault()
         onboard_connection(
+            storage_provider=sqlite_storage_provider(home),
             home=home,
             plugin_source_roots=(source,),
             connection_type_id=provider + ".connection.account",
@@ -150,6 +151,7 @@ class CloudProviderMemoryRetentionTests(unittest.TestCase):
         mounted = load_and_mount_plugin_runtime(home=home, plugin_source_roots=(source,))
         try:
             replace_plugin_settings(
+                storage_provider=sqlite_storage_provider(home),
                 home=home,
                 plugin_source_roots=(source,),
                 plugin_id=_MEMORY,
@@ -173,6 +175,7 @@ class CloudProviderMemoryRetentionTests(unittest.TestCase):
                 ),
             ):
                 grant(
+                    storage_provider=mounted.loading_result._publication_metadata.storage_provider,
                     home=home,
                     caller_plugin_id=_MEMORY,
                     provider_id=target,
@@ -258,6 +261,9 @@ class CloudProviderMemoryRetentionTests(unittest.TestCase):
         admitted = admit(**common, prebinding_plan=plan)
         try:
             grant(
+                storage_provider=common[
+                    "mounted_runtime"
+                ].loading_result._publication_metadata.storage_provider,
                 home=common["home"],
                 plugin_source_roots=common["plugin_source_roots"],
                 caller_plugin_id=_CALLER,

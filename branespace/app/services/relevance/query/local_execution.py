@@ -16,14 +16,9 @@ from branespace.app.services.models.embedding.bound_invocations import (
     _invoke_presealed_model_embedding,
     _PresealedModelEmbeddingChild,
 )
-from branespace.data_layer.sqlite.database.manager import DatabaseSessionFactory
 from branespace.data_layer.sqlite.relevance.projections.provider_database import (
     RelevanceProviderDatabaseMode,
 )
-from branespace.data_layer.sqlite.relevance.projections.store import (
-    SQLiteRelevanceHostProjectionCoordinationStore,
-)
-from branespace.data_layer.sqlite.transactions.snapshots import sqlite_read_snapshot
 from branespace.kernel.domain.extensions.relevance_declarations import (
     RelevanceQueryMode,
     RelevanceRouteKind,
@@ -51,6 +46,7 @@ from branespace.kernel.services.extensions.plugins.activated_contracts import (
     ActivatedPluginManifest,
 )
 
+from ..persistence.projections import projection_storage_snapshot
 from ..runtime.context import (
     RelevanceQueryLocalExecutionBinding,
     RelevanceQueryOperationBindingContext,
@@ -118,11 +114,11 @@ class RelevanceHostLocalMaintenancePendingResolver(Protocol):
 
 def resolve_host_local_query_projection(
     *,
-    database_sessions: DatabaseSessionFactory,
     discovered: _DiscoveredRoute,
     sealed_route: SealedRelevanceRoute,
     resolver: RelevanceHostLocalExecutionBindingResolver | None,
     maintenance_pending: RelevanceHostLocalMaintenancePendingResolver | None = None,
+    storage,
 ) -> RelevanceHostLocalQueryProjection:
     """Resolve one coherent host-local readiness view before binding execution."""
     facts = discovered.scope_facts
@@ -133,8 +129,8 @@ def resolve_host_local_query_projection(
     # Promotion can retire the build between these reads. Observe quarantine,
     # promoted generation and build from one snapshot; later binding checks
     # still fence current authority and generation before releasing results.
-    with database_sessions.readonly() as connection, sqlite_read_snapshot(connection):
-        store = SQLiteRelevanceHostProjectionCoordinationStore(connection)
+    with projection_storage_snapshot(storage=storage) as current:
+        store = current.projections
         if (
             store.get_outcome_unknown_for_source(
                 source_authority_id=coordinate.source_authority_id,

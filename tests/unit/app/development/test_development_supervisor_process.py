@@ -11,9 +11,12 @@ import signal
 import socket
 import subprocess
 import sys
+import sysconfig
+import tempfile
 import threading
 import time
 import unittest
+import venv
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 
@@ -57,6 +60,38 @@ class DevelopmentSupervisorProcessTests(unittest.TestCase):
         operations=("install", "enable", "activate", "disable"),
     ):
         proof = browser_fixture.DevelopmentShellRecoveryTests()
+        frozen = Path(self.enterContext(tempfile.TemporaryDirectory())) / "source"
+        shutil.copytree(
+            ROOT / "branespace",
+            frozen / "branespace",
+            ignore=shutil.ignore_patterns("__pycache__", "*.pyc"),
+        )
+        # The real supervisor starts its child with -I from /. Freeze both
+        # processes through one disposable interpreter, not merely CLI cwd.
+        environment = frozen.parent / "environment"
+        venv.EnvBuilder(with_pip=False).create(environment)
+        site = (
+            environment
+            / "lib"
+            / f"python{sys.version_info.major}.{sys.version_info.minor}"
+            / "site-packages"
+        )
+        (site / "branespace-proof.pth").write_text(
+            str(frozen) + "\n" + sysconfig.get_path("purelib") + "\n"
+        )
+        executable = str(environment / "bin" / "python")
+
+        def initialize(home):
+            result = subprocess.run(
+                [executable, "-B", "-m", "branespace", "init", "--home", str(home)],
+                cwd=frozen,
+                capture_output=True,
+                text=True,
+                timeout=30,
+            )
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
+        proof.initialize_storage = initialize
         proof.setUp()
         self.addCleanup(proof.doCleanups)
         additional_source_arguments = []
@@ -72,7 +107,7 @@ class DevelopmentSupervisorProcessTests(unittest.TestCase):
             reservation.bind(("127.0.0.1", 0))
             port = reservation.getsockname()[1]
         command = [
-            sys.executable,
+            executable,
             "-m",
             "branespace",
             "serve",
@@ -88,7 +123,7 @@ class DevelopmentSupervisorProcessTests(unittest.TestCase):
         ]
         process = subprocess.Popen(
             command,
-            cwd=ROOT,
+            cwd=frozen,
             stdin=subprocess.DEVNULL,
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
@@ -265,7 +300,7 @@ class DevelopmentSupervisorProcessTests(unittest.TestCase):
 
         process = subprocess.Popen(
             command,
-            cwd=ROOT,
+            cwd=frozen,
             stdin=subprocess.DEVNULL,
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,

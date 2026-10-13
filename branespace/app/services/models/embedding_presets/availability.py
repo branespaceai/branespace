@@ -40,6 +40,7 @@ def inspect_model_embedding_target_preset_availability(
     home: Path | None,
     plugin_source_roots: Iterable[Path],
     runtime_snapshot: PluginRuntimeLoadingResult,
+    storage_provider=None,
 ) -> ModelEmbeddingTargetPresetAvailabilityResult:
     if preset.status != "active":
         return _unavailable(PRESET_DELETED_REASON)
@@ -60,6 +61,7 @@ def inspect_model_embedding_target_preset_availability(
 
     inspection = inspect_model_provider_option(
         home=home,
+        storage_provider=storage_provider,
         plugin_source_roots=plugin_source_roots,
         runtime_snapshot=runtime_snapshot,
         provider_id=preset.embedding_provider_id,

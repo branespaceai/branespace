@@ -4,13 +4,19 @@ import tempfile
 import unittest
 from contextlib import closing
 from pathlib import Path
+from unittest.mock import patch
 
+from branespace.app.runtime.storage.selection import select_core_storage
 from branespace.app.services.governance.permissions import (
     inspect_system_permission_gate_promptability,
 )
-from branespace.app.services.governance.permissions.commands import grant_permission
+from branespace.app.services.governance.permissions.commands import (
+    PermissionGrantCommandOutcomeUnknown,
+    grant_permission,
+)
 from branespace.app.services.governance.permissions.recovery_commands import (
     PermissionRecoveryCommandError,
+    PermissionRecoveryCommandOutcomeUnknown,
     recover_system_permission_gate_prompt,
     recover_system_permission_gate_prompt_from_local_http,
 )
@@ -47,6 +53,42 @@ def initialized_permission_gate_home(tmpdir: str) -> Path:
 
 
 class PermissionRecoveryCommandTests(unittest.TestCase):
+    def test_selected_recovery_retains_explicit_provider_for_diagnostics_and_write(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            home = initialized_permission_gate_home(tmpdir)
+            provider = select_core_storage(home).conversation_storage()
+            with patch(
+                "branespace.app.services.governance.permissions.storage.select_core_storage",
+                side_effect=AssertionError("unexpected default reselection"),
+            ):
+                result = recover_system_permission_gate_prompt(
+                    home=home,
+                    plugin_source_roots=(PLUGIN_SOURCE_ROOT,),
+                    storage_provider=provider,
+                    command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+                )
+            self.assertEqual(result.recovery_state, "recovered")
+            self.assertEqual(len(permission_grant_rows(home)), 1)
+
+    def test_recovery_preserves_unknown_grant_outcome_without_retry(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            home = initialized_permission_gate_home(tmpdir)
+            with (
+                patch(
+                    "branespace.app.services.governance.permissions.recovery_commands."
+                    "_grant_permission_through_lifecycle",
+                    side_effect=PermissionGrantCommandOutcomeUnknown("unconfirmed"),
+                ) as grant,
+                self.assertRaises(PermissionRecoveryCommandOutcomeUnknown),
+            ):
+                recover_system_permission_gate_prompt(
+                    home=home,
+                    plugin_source_roots=(PLUGIN_SOURCE_ROOT,),
+                    command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+                )
+            self.assertEqual(grant.call_count, 1)
+            self.assertEqual(permission_grant_rows(home), ())
+
     def test_permission_gate_recovery_before_grant_creates_active_grant(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             app_home = initialized_permission_gate_home(tmpdir)

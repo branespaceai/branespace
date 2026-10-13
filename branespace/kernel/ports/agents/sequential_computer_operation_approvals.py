@@ -26,14 +26,7 @@ class SequentialComputerOperationApprovalActiveError(
     """Raised when a Run already owns one prepared or approved record."""
 
 
-class SequentialComputerOperationApprovalStore(Protocol):
-    def create_prepared(
-        self,
-        *,
-        scope: TransactionScope,
-        approval: SequentialComputerOperationApproval,
-    ) -> SequentialComputerOperationApproval: ...
-
+class SequentialComputerOperationApprovalReader(Protocol):
     def get_by_id(
         self,
         approval_id: str,
@@ -43,6 +36,15 @@ class SequentialComputerOperationApprovalStore(Protocol):
         self,
         run_id: str,
     ) -> SequentialComputerOperationApproval | None: ...
+
+
+class SequentialComputerOperationApprovalStore(SequentialComputerOperationApprovalReader, Protocol):
+    def create_prepared(
+        self,
+        *,
+        scope: TransactionScope,
+        approval: SequentialComputerOperationApproval,
+    ) -> SequentialComputerOperationApproval: ...
 
     def access_by_id(
         self,

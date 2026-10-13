@@ -38,6 +38,7 @@ from tests.integration.agents.function_tools.profiles.test_http_presets import (
     services,
 )
 from tests.support.http.fakes import FakeAuthorityVerifier
+from tests.support.substrate.home import sqlite_storage_provider
 
 
 class FunctionToolPresenterTerminalWaitTests(unittest.TestCase):
@@ -90,6 +91,7 @@ class FunctionToolPresenterTerminalWaitTests(unittest.TestCase):
     def test_http_observation_keeps_proved_closure_across_hosted_owner_teardown(self):
         owner, values = self.closed_web_owner()
         endpoint = AppFunctionToolWebEndpoint(
+            storage_provider=sqlite_storage_provider(self.f.h.home),
             app_home=self.f.h.home,
             plugin_source_roots=(self.f.h.root,),
             mounted_runtime=self.f.h.mounted,
@@ -318,6 +320,7 @@ class FunctionToolPresenterTerminalWaitTests(unittest.TestCase):
 
     def test_http_closed_projection_requires_the_known_hosted_owner(self):
         endpoint = AppFunctionToolWebEndpoint(
+            storage_provider=sqlite_storage_provider(self.f.h.home),
             app_home=self.f.h.home,
             plugin_source_roots=(self.f.h.root,),
             mounted_runtime=self.f.h.mounted,

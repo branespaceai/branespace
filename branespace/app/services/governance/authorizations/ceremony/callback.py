@@ -1,11 +1,12 @@
 """Resume an existing consented attempt from canonical facts and OS-vault state."""
 
 import time
-from contextlib import closing, contextmanager
+from contextlib import contextmanager
 
 from branespace.app.runtime.oauth.writer_owner import OAuthWriterOwner
 from branespace.app.services.extensions.runtime import MountedPluginRuntime
 from branespace.app.services.governance.authorizations.ceremony.discovery import (
+    OAuthDiscoveryOutcomeUnknown,
     OAuthDiscoveryUnavailable,
     _DiscoveryAttempt,
 )
@@ -13,15 +14,7 @@ from branespace.app.services.governance.authorizations.custody.pending import (
     OAuthPrivateVault,
     callback_state_digest,
 )
-from branespace.bootstrap.home.paths import resolve_home
-from branespace.data_layer.sqlite.database.manager import connect_existing_database, database_path
-from branespace.data_layer.sqlite.governance.authorizations.ceremonies import (
-    SQLiteAuthorizationCeremonyStore,
-)
-from branespace.data_layer.sqlite.governance.connections.oauth_registration_selections import (
-    SQLiteAuthorizationRegistrationSelectionStore,
-)
-from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
+from branespace.app.services.governance.connections.lifecycle.storage import connection_storage
 
 
 def _inspection_only(*_):
@@ -30,7 +23,14 @@ def _inspection_only(*_):
 
 @contextmanager
 def open_oauth_callback(
-    *, home, plugin_source_roots, mounted_runtime, core_port, query, callback_uri
+    *,
+    home,
+    plugin_source_roots,
+    mounted_runtime,
+    core_port,
+    query,
+    callback_uri,
+    storage_provider,
 ):
     """Invalid input cannot cancel an attempt; consumed state never initiates a second exchange."""
     if type(mounted_runtime) is not MountedPluginRuntime:
@@ -38,24 +38,28 @@ def open_oauth_callback(
     attempt = validated = None
     with mounted_runtime.open_operation_scope() as runtime_scope:
         try:
+            provider = connection_storage(storage_provider)
+            state_digest = callback_state_digest(query)
 
             def locate():
-                with closing(connect_existing_database(database_path(resolve_home(home)))) as db:
-                    transactions = SQLiteUnitOfWork(db)
-                    store = SQLiteAuthorizationCeremonyStore(
-                        db,
-                        transactions=transactions,
+                with provider.session(readonly=True) as storage, storage.read_snapshot():
+                    store = storage.authorization_ceremony_store(
                         require_parents_current=_inspection_only,
                         require_presenter_decision=_inspection_only,
                         require_coordinator_start=_inspection_only,
                     )
-                    snapshot, pending = store.find_pending_callback(callback_state_digest(query))
+                    snapshot, pending = store.find_pending_callback(state_digest)
                     approval = next(
                         a
                         for a in snapshot.approvals
                         if a.payload["approval_id"] == pending.payload["approval_id"]
                     )
-                    source = saved_source(db, transactions, approval)
+                    source = saved_source(
+                        storage.registration_selection_store(
+                            require_choice_current=_inspection_only
+                        ),
+                        approval,
+                    )
                     return snapshot, pending, approval, source
 
             snapshot, pending, approval, source = runtime_scope._run_while_active(locate)
@@ -70,12 +74,15 @@ def open_oauth_callback(
                 approval=approval,
                 source=source,
                 wait_seconds=5,
+                storage_provider=provider,
             )
             validated = attempt.accept_callback(query=query, callback_uri=callback_uri)
             if validated.admission.payload["response_kind"] == "error":
                 attempt._reason = "authorization_failed"
                 attempt._keep_pending = False
             yield attempt, validated
+        except OAuthDiscoveryOutcomeUnknown:
+            raise
         except Exception:
             raise OAuthDiscoveryUnavailable from None
         finally:
@@ -85,10 +92,8 @@ def open_oauth_callback(
                 attempt.close()
 
 
-def saved_source(db, transactions, approval):
-    selection = SQLiteAuthorizationRegistrationSelectionStore(
-        db, transactions=transactions, require_choice_current=_inspection_only
-    ).get_selection(approval.payload["parents"]["registration_selection_id"])
+def saved_source(selections, approval):
+    selection = selections.get_selection(approval.payload["parents"]["registration_selection_id"])
     if (
         selection is None
         or selection.digest != approval.payload["parents"]["registration_selection_digest"]
@@ -118,6 +123,7 @@ def resume_saved_attempt(
     approval,
     source,
     wait_seconds=0,
+    storage_provider,
 ):
     attempt = _DiscoveryAttempt(
         home,
@@ -126,6 +132,7 @@ def resume_saved_attempt(
         core_port,
         source["source_id"],
         source["source_revision"],
+        storage_provider=storage_provider,
     )
     attempt._runtime_scope = runtime_scope
     attempt._connection_id = approval.payload["parents"]["connection_id"]

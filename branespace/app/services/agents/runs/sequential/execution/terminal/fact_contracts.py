@@ -21,7 +21,16 @@ class SequentialTerminalIntegrityError(RuntimeError):
 class SequentialTerminalIntegrityEvents(Protocol):
     def get_event(self, event_id: str) -> Event | None: ...
 
-    def list_events_by_type(self, *, event_types: tuple[str, ...]) -> tuple[Event, ...]: ...
+    def list_events_by_type(
+        self,
+        *,
+        event_types: tuple[str, ...],
+        limit: int | None = None,
+        invocation_id: str | None = None,
+        parent_operation_id: str | None = None,
+        capability_name: str | None = None,
+        after_sequence: int | None = None,
+    ) -> tuple[Event, ...]: ...
 
 
 class SequentialTerminalIntegrityRelations(Protocol):

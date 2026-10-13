@@ -16,7 +16,10 @@ from branespace.app.services.computer_executions.persistence.operations import (
     read_durable_challenge,
 )
 from branespace.bootstrap.home.paths import ensure_home
-from branespace.data_layer.sqlite.database.manager import initialize_database
+from branespace.data_layer.sqlite.agents.conversation_turns.composition import (
+    SQLiteConversationStorageProvider,
+)
+from branespace.data_layer.sqlite.database.manager import database_path, initialize_database
 from branespace.kernel.domain.capabilities.contract_encoding import canonical_json_bytes
 from branespace.kernel.domain.computer.executions.supervision_plans import (
     ComputerExecutionChallengeToken,
@@ -55,6 +58,7 @@ class ComputerExecutionPresenterPersistenceIntegrationTests(unittest.TestCase):
     ) -> None:
         packet_bytes, packet, _, prepared = _fixture()
         persisted = prepare_durable_challenge(
+            storage_provider=SQLiteConversationStorageProvider(database_path(self.app_home)),
             app_home=self.app_home,
             challenge=prepared,
             now=ISSUED_AT,
@@ -79,17 +83,24 @@ class ComputerExecutionPresenterPersistenceIntegrationTests(unittest.TestCase):
             if prepared_in_memory:
                 result = (
                     approve_prepared_supervised_computer_execution_from_local_controlling_terminal(
+                        storage_provider=SQLiteConversationStorageProvider(
+                            database_path(self.app_home)
+                        ),
                         app_home=self.app_home,
                         packet_payload=packet.to_transport_payload(),
                     )
                 )
             else:
                 result = approve_supervised_computer_execution_from_local_controlling_terminal(
-                    app_home=self.app_home
+                    storage_provider=SQLiteConversationStorageProvider(
+                        database_path(self.app_home)
+                    ),
+                    app_home=self.app_home,
                 )
 
         self.assertIs(result, expected_result)
         durable = read_durable_challenge(
+            storage_provider=SQLiteConversationStorageProvider(database_path(self.app_home)),
             app_home=self.app_home,
             challenge_id=CHALLENGE_ID,
         )
@@ -127,6 +138,7 @@ class ComputerExecutionPresenterPersistenceIntegrationTests(unittest.TestCase):
     def test_challenge_expiring_during_human_review_cannot_be_approved(self) -> None:
         packet_bytes, _, _, prepared = _fixture()
         prepare_durable_challenge(
+            storage_provider=SQLiteConversationStorageProvider(database_path(self.app_home)),
             app_home=self.app_home,
             challenge=prepared,
             now=ISSUED_AT,
@@ -148,7 +160,8 @@ class ComputerExecutionPresenterPersistenceIntegrationTests(unittest.TestCase):
             ),
         ):
             result = approve_supervised_computer_execution_from_local_controlling_terminal(
-                app_home=self.app_home
+                storage_provider=SQLiteConversationStorageProvider(database_path(self.app_home)),
+                app_home=self.app_home,
             )
 
         self.assertIs(
@@ -156,6 +169,7 @@ class ComputerExecutionPresenterPersistenceIntegrationTests(unittest.TestCase):
             LocalComputerExecutionPresenterState.CHALLENGE_EXPIRED,
         )
         durable = read_durable_challenge(
+            storage_provider=SQLiteConversationStorageProvider(database_path(self.app_home)),
             app_home=self.app_home,
             challenge_id=CHALLENGE_ID,
         )
@@ -170,6 +184,7 @@ class ComputerExecutionPresenterPersistenceIntegrationTests(unittest.TestCase):
     def test_mac_bad_packet_leaves_real_prepared_row_unchanged(self) -> None:
         packet_bytes, packet, _, prepared = _fixture()
         prepare_durable_challenge(
+            storage_provider=SQLiteConversationStorageProvider(database_path(self.app_home)),
             app_home=self.app_home,
             challenge=prepared,
             now=ISSUED_AT,
@@ -186,7 +201,8 @@ class ComputerExecutionPresenterPersistenceIntegrationTests(unittest.TestCase):
             side_effect=_open_fake_terminal(terminal),
         ):
             result = approve_supervised_computer_execution_from_local_controlling_terminal(
-                app_home=self.app_home
+                storage_provider=SQLiteConversationStorageProvider(database_path(self.app_home)),
+                app_home=self.app_home,
             )
 
         self.assertIs(
@@ -195,6 +211,7 @@ class ComputerExecutionPresenterPersistenceIntegrationTests(unittest.TestCase):
         )
         self.assertEqual(
             read_durable_challenge(
+                storage_provider=SQLiteConversationStorageProvider(database_path(self.app_home)),
                 app_home=self.app_home,
                 challenge_id=CHALLENGE_ID,
             ),

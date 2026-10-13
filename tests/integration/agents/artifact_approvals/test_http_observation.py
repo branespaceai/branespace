@@ -26,17 +26,21 @@ from tests.integration.agents.function_tools.profiles.test_http_presets import (
     services,
 )
 from tests.support.http.fakes import FakeAuthorityVerifier
+from tests.support.substrate.home import sqlite_storage_provider
 
 
 class ApprovalHttpObservationTests(unittest.TestCase):
     setUpClass = classmethod(fixture.ArtifactApprovalTerminalWaitTests.setUpClass.__func__)
     initialize_disposable = fixture.ArtifactApprovalTerminalWaitTests.initialize_disposable
+    initialize_runtime = fixture.ArtifactApprovalTerminalWaitTests.initialize_runtime
+    storage_arguments = fixture.ArtifactApprovalTerminalWaitTests.storage_arguments
     require_current = fixture.ArtifactApprovalTerminalWaitTests.require_current
     make_owner = fixture.ArtifactApprovalTerminalWaitTests.make_owner
 
     def setUp(self):
         fixture.ArtifactApprovalTerminalWaitTests.setUp(self)
         self.endpoint = AppFunctionToolWebEndpoint(
+            storage_provider=sqlite_storage_provider(self.home),
             app_home=self.home,
             plugin_source_roots=(),
             remote_catalog=None,

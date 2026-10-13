@@ -223,6 +223,7 @@ def _retry_agent_run_sequential_worker_response_construction_cleanup(session: ob
                 ),
             )
         object.__setattr__(session, "_state", "closed")
+        session._shutdown_condition.notify_all()
         evidence = session._termination_evidence
     if evidence is None:
         raise AgentRunSequentialWorkerUnavailableError from None

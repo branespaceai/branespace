@@ -27,7 +27,7 @@ def register_backup_parsers(
 ) -> None:
     backup_parser = subcommands.add_parser(
         "backup",
-        help="Create, verify, or restore a stopped-node local snapshot.",
+        help="Create, verify, or restore a stopped personal SQLite home.",
     )
     backup_subcommands = backup_parser.add_subparsers(dest="backup_command", required=True)
 
@@ -48,7 +48,7 @@ def register_backup_parsers(
         required=True,
         help=(
             "Confirm that every Branespace node process using this home is stopped. "
-            "Idle processes cannot always be detected mechanically."
+            "Unsupported external database clients cannot always be detected mechanically."
         ),
     )
     create_parser.add_argument(

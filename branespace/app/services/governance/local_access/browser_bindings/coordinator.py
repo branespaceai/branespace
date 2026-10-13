@@ -20,17 +20,20 @@ from branespace.app.services.governance.local_access.web_shell_presenter import 
     WebShellPresenterProofRejectedError,
     WebShellPresenterUnavailableError,
 )
-from branespace.data_layer.sqlite.governance.local_shell_browser_bindings import (
+from branespace.kernel.domain.governance.http_command_authority import (
     BINDING_ACTOR_ID,
+    LocalShellBrowserBinding,
+    LocalShellBrowserBindingRegistration,
+    LocalShellBrowserBindingRevocation,
+)
+from branespace.kernel.ports.governance.browser_bindings import (
     BindingConflictError,
     BindingNotFoundError,
     BindingQuotaExceededError,
     BindingStoreError,
-    LocalShellBrowserBinding,
-    LocalShellBrowserBindingRegistration,
-    LocalShellBrowserBindingRevocation,
-    SQLiteLocalShellBrowserBindingStore,
+    LocalShellBrowserBindingStore,
 )
+from branespace.kernel.ports.substrate.transactions import TransactionOutcomeUnknownError
 
 from .authority_gate import BrowserBindingAuthorityGate
 from .challenge_messages import (
@@ -140,7 +143,7 @@ class BrowserBindingAuthorityCoordinator:
         authority_token: str,
         host_generation_id: str,
         supervisor_lifetime_id: str,
-        store: SQLiteLocalShellBrowserBindingStore,
+        store: LocalShellBrowserBindingStore,
         presenter_registry: InMemoryWebShellPresenterRegistry,
         authority_gate: BrowserBindingAuthorityGate,
         trusted_launch_issuer: TrustedShellLaunchIssuer | None = None,
@@ -157,8 +160,6 @@ class BrowserBindingAuthorityCoordinator:
         _text(authority_token)
         _text(host_generation_id)
         _text(supervisor_lifetime_id)
-        if type(store) is not SQLiteLocalShellBrowserBindingStore:
-            raise TypeError("browser-binding store is invalid.")
         if type(presenter_registry) is not InMemoryWebShellPresenterRegistry:
             raise TypeError("presenter registry is invalid.")
         if type(authority_gate) is not BrowserBindingAuthorityGate:
@@ -585,6 +586,11 @@ class BrowserBindingAuthorityCoordinator:
                         reason_code=challenge.reason_code,
                     )
                 )
+            except TransactionOutcomeUnknownError:
+                # A possible durable revocation must immediately fence every
+                # presenter derived from this coordinator until fresh restart.
+                self._gate.disable()
+                raise
             except BindingConflictError:
                 raise BrowserBindingProtocolError("idempotency_conflict") from None
             except BindingStoreError as error:
@@ -593,6 +599,9 @@ class BrowserBindingAuthorityCoordinator:
                 raise BrowserBindingProtocolError("coordinator_unavailable") from None
             try:
                 self._retire_binding_authority(mutation.binding.binding_id)
+            except TransactionOutcomeUnknownError:
+                self._gate.disable()
+                raise
             except Exception:
                 self._gate.disable()
                 raise BrowserBindingProtocolError("coordinator_unavailable") from None
@@ -627,6 +636,9 @@ class BrowserBindingAuthorityCoordinator:
                         )
                     )
                     self._retire_binding_authority(mutation.binding.binding_id)
+            except TransactionOutcomeUnknownError:
+                self._gate.disable()
+                raise
             except Exception:
                 self._gate.disable()
                 raise BrowserBindingProtocolError("coordinator_unavailable") from None

@@ -181,8 +181,6 @@ class RemoteFunctionToolWorkerTests(unittest.TestCase):
             }
         )
         self.journal = FunctionToolInvocationJournal(
-            connection=h.connection,
-            transactions=h.transactions,
             bindings=h.bindings,
             limits=limits,
             run_id=h.run.id,
@@ -193,6 +191,8 @@ class RemoteFunctionToolWorkerTests(unittest.TestCase):
             model_scope=h.scope,
             require_current=h.admission.require_current,
             utc_now=lambda: h.now,
+            storage=h.storage,
+            expected_history=h.history,
         )
         self.addCleanup(self.journal.close)
         self.executor = RemoteFunctionToolExecutor(

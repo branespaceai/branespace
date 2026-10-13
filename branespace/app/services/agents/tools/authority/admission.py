@@ -38,11 +38,6 @@ from branespace.app.services.extensions.runtime.loading.queries import PluginRun
 from branespace.app.services.governance.connections.catalog.bindings import (
     PreparedRemoteFunctionTool,
 )
-from branespace.data_layer.sqlite.extensions.runtime.store import SQLiteRuntimeStore
-from branespace.data_layer.sqlite.governance.permissions.scoped_store import (
-    SQLiteScopedPermissionGrantStore,
-)
-from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
 from branespace.kernel.domain.agents.sequential.contracts.sequential_requirements import (
     AgentRunSequentialRuntimeRequirementDescriptor,
 )
@@ -57,6 +52,7 @@ from branespace.kernel.domain.governance.scoped_permissions import (
     ScopedPermissionGrantStatus,
     scoped_authority_scope_digest,
 )
+from branespace.kernel.domain.substrate.storage import CoreHistoryAdmission
 from branespace.kernel.domain.tools.agent.authority.approvals import ToolOperationApproval
 from branespace.kernel.domain.tools.agent.authority.run_admission import (
     ToolLeafConsumerRequirement,
@@ -78,7 +74,11 @@ from branespace.kernel.domain.tools.agent.values.primitives import (
     require_correlation_id,
     require_identifier,
 )
-from branespace.kernel.ports.substrate.transactions import TransactionScope
+from branespace.kernel.ports.agents.conversation_storage import ConversationStorageSession
+from branespace.kernel.ports.substrate.transactions import (
+    ScopedTransactionManager,
+    TransactionScope,
+)
 from branespace.kernel.services.extensions.plugins.activated_contracts import (
     ActivatedPluginManifest,
 )
@@ -134,8 +134,10 @@ class FunctionToolRunAdmission:
     def __init__(
         self,
         *,
-        connection: Any,
-        transactions: SQLiteUnitOfWork,
+        connection: Any = None,
+        transactions: ScopedTransactionManager | None = None,
+        storage: ConversationStorageSession,
+        expected_history: CoreHistoryAdmission | None = None,
         binding: SequentialAgentRunBinding,
         job_id: str,
         run_id: str,
@@ -156,21 +158,42 @@ class FunctionToolRunAdmission:
         | None = None,
     ) -> None:
         if (
-            type(binding) is not SequentialAgentRunBinding
-            or binding.payload["schema_version"] != 2
-            or type(transactions) is not SQLiteUnitOfWork
-            or not callable(read_current_boundary)
-            or read_settlement_boundary is not None
-            and not callable(read_settlement_boundary)
-            or read_result_release_boundary is not None
-            and not callable(read_result_release_boundary)
+            (type(binding) is not SequentialAgentRunBinding)
+            or (binding.payload["schema_version"] != 2)
+            or (not callable(read_current_boundary))
+            or (read_settlement_boundary is not None and not callable(read_settlement_boundary))
+            or (
+                read_result_release_boundary is not None
+                and not callable(read_result_release_boundary)
+            )
         ):
             raise FunctionToolAdmissionError("tool_run_admission_binding_invalid")
+        self._storage, self._history = storage, expected_history
+        if (
+            connection is not None
+            or transactions is not None
+            or type(expected_history) is not CoreHistoryAdmission
+        ):
+            raise FunctionToolAdmissionError("tool_run_admission_binding_invalid")
+        with storage.read_snapshot():
+            storage.history.require_current(expected_history)
+        transactions = storage.transactions
+        self._participants = (transactions, storage.runtime, storage.scoped_permissions)
         self._binding = binding
         self._execution_facts = require_function_tool_execution_facts(binding, execution_facts)
         self._bindings = SavedToolBindingSet(
             tuple(SavedToolBinding(item) for item in binding.payload["function_tool_bindings"])
         )
+        if any(
+            item.payload["authentication_class"]
+            not in (
+                {"none", "static_bearer", "oauth_bearer"}
+                if item.payload["source_class"] == "remote_mcp"
+                else {"none", "oauth_bearer"}
+            )
+            for item in self._bindings.bindings
+        ):
+            raise FunctionToolAdmissionError("tool_run_admission_lane_unavailable")
         if (
             type(leaf_scopes) is not tuple
             or len(leaf_scopes) != len(self._bindings.bindings)
@@ -258,8 +281,10 @@ class FunctionToolRunAdmission:
     def require_model_session(
         self,
         *,
-        connection: Any,
-        transactions: SQLiteUnitOfWork,
+        connection: Any = None,
+        transactions: ScopedTransactionManager | None = None,
+        storage: ConversationStorageSession,
+        expected_history: CoreHistoryAdmission | None = None,
         binding_digest: str,
         job_id: str,
         run_id: str,
@@ -267,15 +292,34 @@ class FunctionToolRunAdmission:
     ) -> SequentialAgentRunBinding:
         """Join host-private custody to this exact owner; grants still require a fresh check."""
         if (
-            self._closed
-            or get_ident() != self._owner_thread
-            or connection is not self._connection
-            or transactions is not self._transactions
-            or (binding_digest, job_id, run_id, worker_generation)
-            != (self._binding.digest, self._job_id, self._run_id, self._worker_generation)
+            (self._closed)
+            or (get_ident() != self._owner_thread)
+            or (storage is not self._storage)
+            or (
+                connection is not None
+                or transactions is not None
+                or expected_history != self._history
+            )
+            or (
+                (binding_digest, job_id, run_id, worker_generation)
+                != (self._binding.digest, self._job_id, self._run_id, self._worker_generation)
+            )
         ):
             raise FunctionToolAdmissionError("tool_model_session_invalid")
+        with storage.read_snapshot():
+            storage.history.require_current(self._history)
         return self._binding
+
+    def _require_persistence(self, scope):
+        storage = self._storage
+        participants = (storage.transactions, storage.runtime, storage.scoped_permissions)
+        if any(
+            current is not retained
+            for current, retained in zip(participants, self._participants, strict=True)
+        ):
+            raise FunctionToolAdmissionError("tool_run_admission_binding_invalid")
+        storage.require_participants(scope)
+        storage.history.require_current(self._history, scope=scope)
 
     def derive_requirements(
         self, *, scope: TransactionScope
@@ -306,8 +350,7 @@ class FunctionToolRunAdmission:
         if self._remote_presenter is not None and not settlement:
             try:
                 self._remote_presenter.require_in_transaction(
-                    self._connection,
-                    self._transactions,
+                    self._storage,
                     scope,
                     approval=approval,
                 )
@@ -393,12 +436,11 @@ class FunctionToolRunAdmission:
     ) -> tuple[ToolLeafConsumerRequirement, ...]:
         if self._closed or get_ident() != self._owner_thread or self._checking:
             raise FunctionToolAdmissionError("tool_run_admission_unavailable")
-        self._transactions.require_active_for_connection(scope, connection=self._connection)
+        self._require_persistence(scope)
         if self._remote_presenter is not None and not settlement:
             try:
                 self._remote_presenter.require_in_transaction(
-                    self._connection,
-                    self._transactions,
+                    self._storage,
                     scope,
                 )
             except Exception:
@@ -499,6 +541,7 @@ class FunctionToolRunAdmission:
                     for item in requirements
                 ):
                     raise FunctionToolAdmissionError("tool_leaf_requirement_stale")
+            self._require_persistence(scope)
             return tuple(requirements)
         except FunctionToolAdmissionError:
             raise
@@ -511,13 +554,22 @@ class FunctionToolRunAdmission:
         value = binding.payload
         if value["source_class"] == "remote_mcp":
             prepared = self._remote_tools[binding.digest]
+            publication = prepared._route._runtime_snapshot._publication_metadata
+            if publication is None or publication.history != self._history:
+                raise FunctionToolAdmissionError("tool_remote_storage_mismatch")
             if result_release:
-                prepared._require_result_release_with_observations(remote_observations)
+                prepared._require_result_release_with_observations(
+                    remote_observations, _storage_session=self._storage
+                )
             elif self._requirements is not None:
-                prepared._require_admitted_run_current_with_observations(remote_observations)
+                prepared._require_admitted_run_current_with_observations(
+                    remote_observations, _storage_session=self._storage
+                )
             else:
                 # Only successful fresh initial admission establishes the Run path.
-                prepared._require_current_with_observations(remote_observations)
+                prepared._require_current_with_observations(
+                    remote_observations, _storage_session=self._storage
+                )
             expected = prepared.authority_scope
             if prepared._route._runtime_snapshot is not evidence.runtime or (
                 leaf.schema_id,
@@ -542,7 +594,7 @@ class FunctionToolRunAdmission:
         return resolved.provider.risk_class
 
     def _require_live_parents(self) -> None:
-        store = SQLiteRuntimeStore(self._connection)
+        store = self._storage.runtime
         run, job = store.get_run(self._run_id), store.get_job(self._job_id)
         if (
             run is None
@@ -708,11 +760,8 @@ class FunctionToolRunAdmission:
             authority_scope_schema_id=facts.schema_id,
             authority_scope_digest=facts.digest,
         )
-        store = SQLiteScopedPermissionGrantStore(self._connection)
-        if self._remote_tools:
-            record, _ = store.get_current_with_event_revision(**key)
-        else:
-            record = store.get(**key)
+        store = self._storage.scoped_permissions
+        record, _ = store.get_current_with_event_revision(**key)
         if record is None or record.status is not ScopedPermissionGrantStatus.ACTIVE:
             raise FunctionToolAdmissionError("tool_scoped_grant_required")
         if canonical_json_bytes(record.authority_scope) != facts.payload_bytes:

@@ -60,7 +60,7 @@ describe("Agentic workspace interaction boundary", () => {
     expect(host.querySelector<HTMLElement>(".agentic-session-loading")?.hidden).toBe(true);
     expect(host.querySelector(".agentic-session-message--assistant")).toBe(message);
     next.resolve(structuredClone(session));
-    await waitFor(() => queryButton(host, "Refresh")?.disabled === false);
+    await waitFor(() => host.querySelector(".agentic-session-status")?.hasAttribute("aria-busy") === false);
     expect(host.querySelector(".agentic-session-message--assistant")).toBe(message);
 
     await controller.deactivate?.();

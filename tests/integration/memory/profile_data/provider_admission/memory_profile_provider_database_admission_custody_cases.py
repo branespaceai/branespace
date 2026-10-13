@@ -517,22 +517,23 @@ class MemoryProfileProviderDatabaseAdmissionCustodyCases:
                     admission=stale_admission,
                 )
 
+                validation_owner = profile_validation._MemoryProfileValidationMixin
                 original_revalidate = (
-                    profile_validation._require_prepared_memory_profile_participant_current
+                    validation_owner._validate_profile_lane_runtime_currentness_after_static
                 )
                 revalidated_digests: list[str] = []
 
-                def fail_only_stale_participant(*, participant: Any, **kwargs: Any) -> None:
-                    participant_digest = participant.binding.digest
+                def fail_only_stale_participant(owner, *, custody, ordinal) -> None:
+                    participant_digest = custody.participant.binding.digest
                     revalidated_digests.append(participant_digest)
                     if participant_digest == stale_digest:
                         raise RuntimeError("raw lane-specific currentness failure")
-                    original_revalidate(participant=participant, **kwargs)
+                    original_revalidate(owner, custody=custody, ordinal=ordinal)
 
                 with patch.object(
-                    profile_validation,
-                    "_require_prepared_memory_profile_participant_current",
-                    side_effect=fail_only_stale_participant,
+                    validation_owner,
+                    "_validate_profile_lane_runtime_currentness_after_static",
+                    new=fail_only_stale_participant,
                 ):
                     with self.assertRaises(_MemoryActiveGenerationPinUnavailable) as raised:
                         stale_custody._revalidate_active_profile_provider_database_for_claimed_effect(

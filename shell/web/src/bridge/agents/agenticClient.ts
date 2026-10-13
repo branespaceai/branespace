@@ -88,17 +88,23 @@ const MAX_HISTORY_RUNS = 50;
 
 function sharedCatalogRead<T>(load: (signal: AbortSignal) => Promise<T>) {
   let pending: { controller: AbortController; promise: Promise<T>; readers: number } | undefined;
+  const inFlight = new Set<AbortController>();
   let closed = false;
   return {
     read(signal?: AbortSignal): Promise<T> {
       if (closed || signal?.aborted) return Promise.reject(new DOMException("Catalog read cancelled.", "AbortError"));
       if (pending === undefined) {
         const controller = new AbortController();
+        inFlight.add(controller);
         const timeout = setTimeout(() => controller.abort(), 8_000);
-        controller.signal.addEventListener("abort", () => clearTimeout(timeout), { once: true });
+        controller.signal.addEventListener("abort", () => {
+          clearTimeout(timeout);
+          inFlight.delete(controller);
+        }, { once: true });
         const current = { controller, readers: 0, promise: undefined! as Promise<T> };
         current.promise = load(controller.signal).finally(() => {
           clearTimeout(timeout);
+          inFlight.delete(controller);
           if (pending === current) pending = undefined;
         });
         pending = current;
@@ -126,7 +132,13 @@ function sharedCatalogRead<T>(load: (signal: AbortSignal) => Promise<T>) {
         if (signal?.aborted || current.controller.signal.aborted) abort();
       });
     },
-    clear() { closed = true; pending?.controller.abort(); pending = undefined; },
+    // Existing readers retain their observation; later readers start fresh.
+    invalidate() { pending = undefined; },
+    clear() {
+      closed = true;
+      pending = undefined;
+      for (const controller of inFlight) controller.abort();
+    },
   };
 }
 
@@ -158,6 +170,8 @@ export type AgenticViewReceiptBinding = (
 
 export interface RevocableAgenticHostOperations {
   readonly operations: AgenticHostOperations;
+  readonly listSequentialCompositionPresets: NonNullable<AgenticViewOperations["listSequentialCompositionPresets"]>;
+  invalidateCatalogs(): void;
   clear(): void;
 }
 
@@ -180,6 +194,8 @@ export function createAgenticHostOperations(
   let active = true;
   const modelCatalog = sharedCatalogRead(signal => listModelOnlyCompositionPresets(client, signal));
   const sequentialCatalog = sharedCatalogRead(signal => getSequentialCompositionPresets(client, { signal }));
+  const listSequentialCompositionPresets: RevocableAgenticHostOperations["listSequentialCompositionPresets"] =
+    (options = {}) => sequentialCatalog.read(options.signal);
   const retainedComputerApprovals = new Map<
     string,
     RetainedComputerOperationApproval
@@ -228,9 +244,7 @@ export function createAgenticHostOperations(
         listModelOnlyCompositionPresets(options = {}) {
           return modelCatalog.read(options.signal);
         },
-        listSequentialCompositionPresets(options = {}) {
-          return sequentialCatalog.read(options.signal);
-        },
+        listSequentialCompositionPresets,
         inspectModelOnlyRunAuthority(options) {
           return inspectModelOnlyRunAuthority(
             client,
@@ -372,6 +386,11 @@ export function createAgenticHostOperations(
 
   return {
     operations,
+    listSequentialCompositionPresets,
+    invalidateCatalogs() {
+      modelCatalog.invalidate();
+      sequentialCatalog.invalidate();
+    },
     clear() {
       active = false;
       modelCatalog.clear();
@@ -438,23 +457,21 @@ async function getAgentSessionComputerOperationApproval(
     clearRetainedComputerApprovals(retained, sessionId, turnId);
     return { state: "none", operation: null };
   }
-  await presenterAuthority.prepareTurnPresentation?.(sessionId, turnId, options.signal);
-  const metadata = presenterAuthority.currentMetadata(turnId);
-  const projection = parseComputerOperationApprovalQuery(
-    await client.get(
-      `/api/v1/agent-runs/sequential/challenges/${encodeURIComponent(challengeId)}` +
-        "/computer-operation-approval",
-      {
-        signal: options.signal,
-        headers: {
-          "Branespace-Presenter-Session-Id": metadata.presenterSessionId,
-        },
-        acceptedStatuses: [503],
-        maxResponseBytes: 65_536,
+  const readApproval = (metadata: WebShellPresenterSessionMetadata) => client.get(
+    `/api/v1/agent-runs/sequential/challenges/${encodeURIComponent(challengeId)}` +
+      "/computer-operation-approval",
+    {
+      signal: options.signal,
+      headers: {
+        "Branespace-Presenter-Session-Id": metadata.presenterSessionId,
       },
-    ),
-    { sessionId, turnId, challengeId },
+      acceptedStatuses: [503],
+      maxResponseBytes: 65_536,
+    },
   );
+  const metadata = presenterAuthority.currentMetadata(turnId);
+  const owner = { sessionId, turnId, challengeId };
+  let projection = parseComputerOperationApprovalQuery(await readApproval(metadata), owner);
   options.signal?.throwIfAborted();
   // Run custody can close between the session lookup and the approval lookup.
   // Only a fresh, authoritative absence resolves that read race. An uncertain
@@ -466,7 +483,17 @@ async function getAgentSessionComputerOperationApproval(
       clearRetainedComputerApprovals(retained, sessionId, turnId);
       return { state: "none", operation: null };
     }
+    // Ordinary turns already have browser custody. Only an unavailable live
+    // owner may need scheduled custody; absence and uncertainty never do.
+    if (presenterAuthority.prepareTurnPresentation) {
+      await presenterAuthority.prepareTurnPresentation(sessionId, turnId, options.signal);
+      options.signal?.throwIfAborted();
+      const recovered = presenterAuthority.currentMetadata(turnId);
+      if (recovered.presenterSessionId !== metadata.presenterSessionId)
+        projection = parseComputerOperationApprovalQuery(await readApproval(recovered), owner);
+    }
   }
+  options.signal?.throwIfAborted();
   clearRetainedComputerApprovals(retained, sessionId, turnId);
   if (projection.state !== "pending") {
     return { state: projection.state, operation: null };

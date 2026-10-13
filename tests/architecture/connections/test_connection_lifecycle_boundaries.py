@@ -84,6 +84,85 @@ REMOTE_EFFECT_COMPOSITION = {
 
 
 class ConnectionLifecycleArchitectureTests(unittest.TestCase):
+    def test_connection_services_require_explicit_storage_dependencies(self):
+        import ast
+        import importlib
+        import inspect
+
+        base = "branespace.app.services.governance.connections.lifecycle"
+        modules = {
+            name: importlib.import_module(f"{base}.{name}")
+            for name in (
+                "commands",
+                "queries",
+                "contract_resolution",
+                "storage",
+            )
+        }
+        provider_functions = (
+            *(
+                getattr(modules["commands"], name)
+                for name in (
+                    "create_connection",
+                    "update_connection",
+                    "disable_connection",
+                    "delete_connection",
+                    "set_global_default_connection",
+                )
+            ),
+            *(
+                getattr(modules["queries"], name)
+                for name in (
+                    "list_connections",
+                    "get_connection",
+                    "resolve_global_default_connection",
+                )
+            ),
+            modules["contract_resolution"].resolve_activated_connection_type,
+            modules["storage"].connection_storage,
+        )
+        for function in provider_functions:
+            with self.subTest(function=function.__name__):
+                self.assertIs(
+                    inspect.signature(function).parameters["storage_provider"].default,
+                    inspect.Parameter.empty,
+                )
+        for module_name, function_name in (
+            ("queries", "resolve_global_default_connection_in_session"),
+            ("contract_resolution", "resolve_activated_connection_type_in_session"),
+        ):
+            function = getattr(modules[module_name], function_name)
+            self.assertIs(
+                inspect.signature(function).parameters["storage_session"].default,
+                inspect.Parameter.empty,
+            )
+        self.assertEqual(
+            tuple(inspect.signature(modules["storage"].connection_storage).parameters),
+            ("storage_provider",),
+        )
+        for module in modules.values():
+            for node in ast.walk(ast.parse(inspect.getsource(module))):
+                imports = (
+                    (node.module,)
+                    if isinstance(node, ast.ImportFrom)
+                    else tuple(item.name for item in node.names)
+                    if isinstance(node, ast.Import)
+                    else ()
+                )
+                self.assertFalse(
+                    any(
+                        name
+                        and name.startswith(
+                            (
+                                "branespace.data_layer",
+                                "branespace.app.runtime.storage",
+                            )
+                        )
+                        for name in imports
+                    ),
+                    (module.__name__, getattr(node, "lineno", 0)),
+                )
+
     def test_connection_route_mutation_guard_allows_read_only_connection_routes(
         self,
     ) -> None:

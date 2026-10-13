@@ -17,13 +17,6 @@ from branespace.app.services.extensions.domain_records.semantic_authorities impo
     EMPTY_DOMAIN_RECORD_CORPUS_WATERMARK,
 )
 from branespace.bootstrap.adapters.object_store.local.store import LocalObjectStore
-from branespace.data_layer.sqlite.relevance.spatial_neighborhoods import (
-    MAX_SPATIAL_SEMANTIC_FOCUS_PAGE_MESSAGE_ITEMS,
-    MAX_SPATIAL_SEMANTIC_FOCUS_PAGE_TURNS,
-    SpatialSemanticCandidateRecord,
-    SpatialSemanticFocusPage,
-    SpatialSemanticFocusPageCursor,
-)
 from branespace.kernel.domain.agents.sessions.session_turns import (
     AgentSessionTurnValidationError,
     validate_uuid,
@@ -51,6 +44,13 @@ from branespace.kernel.domain.substrate.objects import (
     ObjectIdValidationError,
     ObjectNotFoundError,
     ObjectStoreIntegrityError,
+)
+from branespace.kernel.ports.relevance.spatial_candidates import (
+    MAX_SPATIAL_SEMANTIC_FOCUS_PAGE_MESSAGE_ITEMS,
+    MAX_SPATIAL_SEMANTIC_FOCUS_PAGE_TURNS,
+    SpatialSemanticCandidateRecord,
+    SpatialSemanticFocusPage,
+    SpatialSemanticFocusPageCursor,
 )
 
 from .dtos import (

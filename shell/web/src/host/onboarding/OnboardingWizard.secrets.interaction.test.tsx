@@ -10,7 +10,10 @@ import { OnboardingWizard } from "./OnboardingWizard";
 const SECRET = "qualification-secret-canary";
 
 describe("OnboardingWizard transient secret custody", () => {
-  beforeEach(() => document.body.replaceChildren());
+  beforeEach(() => {
+    vi.stubGlobal("ResizeObserver", class { observe() {} unobserve() {} disconnect() {} });
+    document.body.replaceChildren();
+  });
 
   afterEach(() => {
     vi.unstubAllGlobals();

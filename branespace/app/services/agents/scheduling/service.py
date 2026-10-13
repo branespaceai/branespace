@@ -1,15 +1,12 @@
 """Event-backed schedule management and transactional occurrence reservations."""
 
 import json
-from contextlib import closing, contextmanager
+from contextlib import contextmanager
 from datetime import UTC, datetime
 from uuid import UUID, uuid5
 
+from branespace.app.services.agents.scheduling.storage import schedule_session
 from branespace.bootstrap.adapters.object_store.local.store import LocalObjectStore
-from branespace.data_layer.sqlite.agents.conversation_turns.store import SQLiteAgentSessionTurnStore
-from branespace.data_layer.sqlite.agents.scheduling.store import SQLiteScheduleStore
-from branespace.data_layer.sqlite.database.manager import connect_database, database_path
-from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
 from branespace.kernel.domain.agents.scheduling.contract import recurrence, timestamp
 from branespace.kernel.domain.agents.scheduling.records import (
     MAX_SCHEDULES,
@@ -23,17 +20,15 @@ from branespace.kernel.domain.substrate.objects import ObjectId
 
 
 class ScheduledTasks:
-    def __init__(self, home, planner, *, clock=lambda: datetime.now(UTC)):
+    def __init__(self, home, planner, *, execution, clock=lambda: datetime.now(UTC)):
         self.home, self.planner, self.clock = home, planner, clock
+        self.execution = execution
         self.objects = LocalObjectStore(root=home / "objects")
 
     @contextmanager
-    def transaction(self):
-        with (
-            closing(connect_database(database_path(self.home))) as db,
-            SQLiteUnitOfWork(db).transaction(),
-        ):
-            yield SQLiteScheduleStore(db)
+    def transaction(self, *, readonly=False):
+        with schedule_session(self.execution, readonly=readonly) as store:
+            yield store
 
     def definition(self, definition_id):
         with self.transaction() as store:
@@ -64,6 +59,8 @@ class ScheduledTasks:
         if type(expected_revision) is not int or expected_revision < 0 or type(active) is not bool:
             raise ScheduleConflict("Invalid schedule revision or activation.")
         self._validate_definition(definition)
+        with self.transaction(readonly=True) as store:
+            store.get(schedule_id)
         raw = canonical_json_bytes(definition)
         if len(raw) > 65_536:
             raise ScheduleConflict("Scheduled instructions are too large.")
@@ -211,6 +208,8 @@ class ScheduledTasks:
             )
 
     def claim_due(self, *, maximum=4):
+        if type(maximum) is not int or not 0 <= maximum <= 4:
+            raise ScheduleConflict("Invalid scheduled run capacity.")
         now = timestamp(self.clock())
         with self.transaction() as store:
             tasks = store.list()
@@ -225,7 +224,7 @@ class ScheduledTasks:
                     if store.get(task.schedule_id) != task:
                         continue
                     busy = bool(store.occurrences(task.schedule_id, active=True))
-                    full = len(claims) >= maximum
+                    full = len(claims) >= maximum or len(store.occurrences(active=True)) >= 4
                     reason = (
                         "Previous run is still active."
                         if busy
@@ -271,8 +270,8 @@ class ScheduledTasks:
                 return current
             if current is None or current.state != "claimed" or current.session_id is None:
                 raise ScheduleConflict("Scheduled admission is no longer current.")
-            turn = SQLiteAgentSessionTurnStore(store.db).get(turn_id)
-            if turn is None or turn.session_id != current.session_id:
+            turn = store.turn(turn_id)
+            if turn is None or turn.conversation_id != current.session_id:
                 raise ScheduleConflict("Scheduled turn does not match its conversation.")
             return store.put(current.advance(state="running", turn_id=turn_id), previous=current)
 
@@ -287,7 +286,7 @@ class ScheduledTasks:
             for value in store.occurrences(active=True):
                 if value.turn_id is None:
                     continue
-                turn = SQLiteAgentSessionTurnStore(store.db).get(value.turn_id)
+                turn = store.turn(value.turn_id)
                 if turn and turn.state in {"completed", "failed", "cancelled", "outcome_unknown"}:
                     self._settle(
                         store,

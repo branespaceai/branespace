@@ -52,7 +52,7 @@ for name in ("waitpid", "WNOHANG"):
         delattr(os, name)
 from branespace.app.cli.main import main
 from branespace.app.runtime.computer import process
-from branespace.app.runtime.web_shell import supervisor
+from branespace.app.runtime.web_shell import installed_endpoints, supervisor
 
 for argv in (["--version"], ["--help"]):
     try:
@@ -62,7 +62,7 @@ for argv in (["--version"], ["--help"]):
     else:
         raise AssertionError("CLI metadata did not complete")
 
-with patch.object(supervisor, "ensure_home") as create_home:
+with patch.object(installed_endpoints, "ensure_home") as create_home:
     try:
         supervisor._acquire_installed_runtime_lock(Path("unused-home"))
     except supervisor.WebShellLaunchError as result:
@@ -108,7 +108,7 @@ else:
             stdout = io.StringIO()
             stderr = io.StringIO()
 
-            def launch(_spec, *, trusted_launch_sink):
+            def launch(_spec, *, trusted_launch_sink, setup_launch_sink):
                 trusted_launch_sink(TrustedWebShellLaunch(TRUSTED_URL))
                 return 0
 
@@ -156,6 +156,68 @@ else:
             self.assertEqual(stdout.getvalue(), "")
             self.assertEqual(stderr.getvalue(), "Production Web Shell launch failed.\n")
             self.assertNotIn(TRUSTED_URL, stderr.getvalue())
+
+    def test_explicit_setup_uses_distinct_sink_without_attaching_or_disclosing(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary).resolve()
+            setup_url = "http://127.0.0.1:49152/storage-setup#synthetic-private-setup"
+            stdout, stderr = io.StringIO(), io.StringIO()
+
+            def launch(spec, *, trusted_launch_sink, setup_launch_sink):
+                self.assertTrue(spec.storage_setup)
+                setup_launch_sink(setup_url)
+                return 0
+
+            with (
+                patch(
+                    "branespace.app.cli.commands.common.web_shell.request_installed_runtime_control"
+                ) as control,
+                patch(
+                    "branespace.app.cli.commands.common.web_shell.launch_web_shell",
+                    side_effect=launch,
+                ),
+                patch("branespace.app.cli.commands.common.web_shell._open_browser_url") as open_url,
+                contextlib.redirect_stdout(stdout),
+                contextlib.redirect_stderr(stderr),
+            ):
+                result = main([*_argv(root), "--storage-setup"])
+            self.assertEqual(result, 0)
+            control.assert_not_called()
+            open_url.assert_called_once_with(setup_url, browser="default")
+            self.assertEqual(stdout.getvalue() + stderr.getvalue(), "")
+
+    def test_explicit_setup_cannot_attach_to_a_concurrent_normal_runtime(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary).resolve()
+            with (
+                patch(
+                    "branespace.app.cli.commands.common.web_shell.request_installed_runtime_control"
+                ) as control,
+                patch(
+                    "branespace.app.cli.commands.common.web_shell.launch_web_shell",
+                    side_effect=WebShellRuntimeAlreadyActiveError("busy"),
+                ),
+                contextlib.redirect_stderr(io.StringIO()),
+            ):
+                self.assertEqual(main([*_argv(root), "--storage-setup"]), 1)
+            control.assert_not_called()
+
+    def test_setup_and_origin_rebind_do_not_combine_authorities(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            with (
+                patch("branespace.app.cli.commands.common.web_shell.launch_web_shell") as launch,
+                contextlib.redirect_stderr(io.StringIO()),
+            ):
+                result = main(
+                    [
+                        *_argv(Path(temporary).resolve()),
+                        "--storage-setup",
+                        "--rebind-origin",
+                        "--confirm-origin-rebind",
+                    ]
+                )
+            self.assertEqual(result, 1)
+            launch.assert_not_called()
 
     def test_concurrent_launch_race_attaches_to_the_winning_runtime(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:
@@ -301,7 +363,7 @@ else:
                     revoked_binding_count=1,
                 )
 
-            def start(spec, *, trusted_launch_sink):
+            def start(spec, *, trusted_launch_sink, setup_launch_sink):
                 del trusted_launch_sink
                 observed_specs.append(spec)
                 return 0

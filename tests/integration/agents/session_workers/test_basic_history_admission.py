@@ -77,6 +77,7 @@ class BasicConversationHistoryAdmissionTests(unittest.TestCase):
                 plugin_source_roots=source_roots,
             )
             authority = inspect_agent_run_model_authority(
+                storage_provider=runtime._publication_metadata.storage_provider,
                 home=app_home,
                 runtime_snapshot=runtime,
                 command_origin=LOCAL_HTTP_COMMAND_ORIGIN,
@@ -114,6 +115,7 @@ class BasicConversationHistoryAdmissionTests(unittest.TestCase):
             worker = AgentSessionWorker(
                 service=service,
                 command=AppAgentRunCommand(
+                    storage_provider=runtime._publication_metadata.storage_provider,
                     app_home=app_home,
                     plugin_source_roots=source_roots,
                     runtime_loading_result=runtime,

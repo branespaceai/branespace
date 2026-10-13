@@ -19,9 +19,6 @@ from branespace.app.services.agents.runs.sequential.construction.production impo
 from branespace.app.services.agents.runs.sequential.construction.session.cleanup import (
     SequentialResponseConstructionSessionInitializationHandoff,
 )
-from branespace.app.services.agents.runs.sequential.http.commands.sqlite_metadata import (
-    SQLiteSequentialHttpDurableMetadataAdapter,
-)
 from branespace.app.services.computer_executions.custody.gates import (
     ComputerExecutionProcessGates,
 )
@@ -36,6 +33,9 @@ from tests.integration.agents.runs.response_construction.http.test_local_product
     _start_executor,
     _start_inputs,
     _take_result,
+)
+from tests.support.agents.storage_inspection.commands import (
+    SQLiteSequentialHttpDurableMetadataAdapter,
 )
 
 

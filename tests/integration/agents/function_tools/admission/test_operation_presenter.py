@@ -20,6 +20,9 @@ from branespace.app.services.governance.local_access.web_shell_presenter.tool_op
     TOOL_OPERATION_PRESENTER_PROOF_SCHEMA_ID,
     ToolOperationPresenterProof,
 )
+from branespace.app.services.governance.local_access.web_shell_presenter.tool_operation_sessions import (
+    WebShellPresenterVerificationUnavailableError,
+)
 from branespace.kernel.domain.capabilities.contract_encoding import canonical_json_bytes
 from branespace.kernel.domain.tools.agent.authority.approvals import ToolOperationApproval
 from tests.contract.tools.agent.test_run_approvals import DEADLINE, ISSUED, NOW, OTHER_IDENTITY
@@ -358,6 +361,65 @@ class JobToolOperationPresenterTests(unittest.TestCase):
         ToolOperationPresenterTests.test_authenticated_exact_decision_persists_once_without_creating_move(
             self
         )
+
+    def test_unverified_parent_denies_proof_without_destroying_child_or_consuming_nonce(self):
+        binding, proof, callback = self.resolve(), self.proof(), Mock()
+        with patch.object(
+            InMemoryWebShellPresenterRegistry, "_presenter_authority_is_active", return_value=False
+        ):
+            self.assertIsNone(self.resolve())
+            with self.assertRaises(WebShellPresenterProofRejectedError):
+                self.apply(proof, callback=callback)
+            callback.assert_not_called()
+            self.assertIsNone(
+                self.registry.describe_tool_operation_session(
+                    job_id=self.job_id, presenter_session_id=self.session.presenter_session_id
+                )
+            )
+        self.assertEqual(self.resolve(), binding)
+        self.assertEqual(self.apply(proof).payload["state"], "approved")
+        with self.assertRaises(WebShellPresenterProofRejectedError):
+            self.apply(proof, callback=callback)
+        callback.assert_not_called()
+
+    def test_expiry_during_unverified_parent_cannot_be_reversed_after_recovery(self):
+        with patch.object(
+            InMemoryWebShellPresenterRegistry, "_presenter_authority_is_active", return_value=False
+        ):
+            self.now = datetime.fromisoformat(DEADLINE)
+            self.assertIsNone(self.resolve())
+        self.now = datetime.fromisoformat(NOW)
+        self.assertIsNone(self.resolve())
+        with self.assertRaises(WebShellPresenterProofRejectedError):
+            self.apply()
+
+    def test_review_distinguishes_unverified_authority_from_retired_session(self):
+        selector = dict(job_id=self.job_id, presenter_session_id=self.session.presenter_session_id)
+        with patch.object(
+            InMemoryWebShellPresenterRegistry, "_presenter_authority_is_active", return_value=False
+        ):
+            self.assertIsNone(self.registry.resolve_tool_operation_session(**selector))
+            with self.assertRaises(WebShellPresenterVerificationUnavailableError):
+                self.registry.resolve_tool_operation_session(**selector, for_review=True)
+        self.assertEqual(
+            self.registry.resolve_tool_operation_session(**selector, for_review=True),
+            self.resolve(),
+        )
+        self.registry.retire_tool_operation_session(**selector)
+        self.assertIsNone(self.registry.resolve_tool_operation_session(**selector, for_review=True))
+
+    def test_unverified_read_still_detects_later_monotonic_clock_rollback(self):
+        with patch.object(
+            InMemoryWebShellPresenterRegistry, "_presenter_authority_is_active", return_value=False
+        ):
+            self.monotonic += 30
+            self.assertIsNone(self.resolve())
+        self.monotonic -= 10
+        self.assertIsNone(self.resolve())
+        self.monotonic += 20
+        self.assertIsNone(self.resolve())
+        with self.assertRaises(WebShellPresenterProofRejectedError):
+            self.apply()
 
     def test_child_key_rejects_launch_registration_and_parent_key_mac(self):
         callback = Mock()

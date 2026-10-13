@@ -27,6 +27,7 @@ from branespace.app.services.models.embedding_presets import (
     replace_model_embedding_target_preset,
     set_default_model_embedding_target_preset,
 )
+from branespace.app.services.models.embedding_presets.storage import select_embedding_preset_storage
 from branespace.kernel.domain.governance.commands import LOCAL_HTTP_COMMAND_ORIGIN
 from branespace.surfaces.http.features.model_embedding_target_presets.contracts import (
     ModelEmbeddingTargetPresetDefaultMutationProjection,
@@ -51,7 +52,9 @@ class AppModelEmbeddingTargetPresetEndpoint:
         app_home: Path | None,
         plugin_source_roots: Iterable[str | Path],
         runtime_snapshot: PluginRuntimeLoadingResult | MountedPluginRuntime,
+        storage_provider=None,
     ) -> None:
+        self._storage_provider = select_embedding_preset_storage(app_home, storage_provider)
         self._app_home = app_home
         self._plugin_source_roots = tuple(Path(root) for root in plugin_source_roots)
         self._runtime_snapshot = runtime_snapshot
@@ -65,6 +68,7 @@ class AppModelEmbeddingTargetPresetEndpoint:
         try:
             result = list_model_embedding_target_presets(
                 home=self._app_home,
+                storage_provider=self._storage_provider,
                 limit=limit,
                 after_preset_id=after_preset_id,
             )
@@ -89,6 +93,7 @@ class AppModelEmbeddingTargetPresetEndpoint:
         try:
             result = get_model_embedding_target_preset(
                 home=self._app_home,
+                storage_provider=self._storage_provider,
                 preset_id=preset_id,
             )
         except ModelEmbeddingTargetPresetQueryNotFound:
@@ -112,6 +117,7 @@ class AppModelEmbeddingTargetPresetEndpoint:
         return self._run_mutation(
             lambda: create_model_embedding_target_preset(
                 home=self._app_home,
+                storage_provider=self._storage_provider,
                 display_name=display_name,
                 embedding_provider_id=embedding_provider_id,
                 embedding_provider_plugin_id=embedding_provider_plugin_id,
@@ -134,6 +140,7 @@ class AppModelEmbeddingTargetPresetEndpoint:
         return self._run_mutation(
             lambda: replace_model_embedding_target_preset(
                 home=self._app_home,
+                storage_provider=self._storage_provider,
                 preset_id=preset_id,
                 expected_revision=expected_revision,
                 display_name=display_name,
@@ -154,6 +161,7 @@ class AppModelEmbeddingTargetPresetEndpoint:
         return self._run_mutation(
             lambda: delete_model_embedding_target_preset(
                 home=self._app_home,
+                storage_provider=self._storage_provider,
                 preset_id=preset_id,
                 expected_revision=expected_revision,
                 command_origin=LOCAL_HTTP_COMMAND_ORIGIN,
@@ -170,6 +178,7 @@ class AppModelEmbeddingTargetPresetEndpoint:
         return self._run_default_mutation(
             lambda: set_default_model_embedding_target_preset(
                 home=self._app_home,
+                storage_provider=self._storage_provider,
                 preset_id=preset_id,
                 expected_revision=expected_revision,
                 command_origin=LOCAL_HTTP_COMMAND_ORIGIN,
@@ -186,6 +195,7 @@ class AppModelEmbeddingTargetPresetEndpoint:
         return self._run_default_mutation(
             lambda: clear_default_model_embedding_target_preset(
                 home=self._app_home,
+                storage_provider=self._storage_provider,
                 expected_preset_id=expected_preset_id,
                 expected_preset_revision=expected_preset_revision,
                 command_origin=LOCAL_HTTP_COMMAND_ORIGIN,
@@ -254,6 +264,7 @@ class AppModelEmbeddingTargetPresetEndpoint:
         availability = inspect_model_embedding_target_preset_availability(
             result,
             home=self._app_home,
+            storage_provider=self._storage_provider,
             plugin_source_roots=self._plugin_source_roots,
             runtime_snapshot=current_runtime_loading_result(self._runtime_snapshot),
         )

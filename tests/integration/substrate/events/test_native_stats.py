@@ -289,6 +289,7 @@ class NativeStatisticsTests(unittest.TestCase):
             requested_provider_id=None,
         )
         result = _invoke_provider_handler_membrane(
+            native_stats_repository=self.repo,
             preparation=preparation,
             request_envelope=request,
             handler_ref=ProviderHandlerReference(
@@ -434,6 +435,7 @@ class NativeStatisticsTests(unittest.TestCase):
                                 side_effect=open_stats,
                             ) as opened:
                                 result = _invoke_provider_handler_membrane(
+                                    native_stats_repository=self.repo,
                                     preparation=preparation,
                                     request_envelope=request,
                                     handler_ref=ProviderHandlerReference(
@@ -450,7 +452,7 @@ class NativeStatisticsTests(unittest.TestCase):
                         finally:
                             contender.rollback()
                     self.assertLess(elapsed, 0.5)
-                    opened.assert_called_once_with(self.path.resolve(), busy_timeout_ms=100)
+                    opened.assert_called_once_with(self.path, busy_timeout_ms=100)
                     if transaction == "BEGIN":
                         self.assertIn("COMMIT", statements)
                         self.assertIn("ROLLBACK", statements)
@@ -478,7 +480,8 @@ class NativeStatisticsTests(unittest.TestCase):
                 services=HttpServices(
                     status_service=StaticStatusService(KernelStatus(checks=())),
                     local_http_command_authority_verifier=FakeAuthorityVerifier(),
-                    model_token_usage_reader=reader or AppModelTokenUsageReader(app_home=self.home),
+                    model_token_usage_reader=reader
+                    or AppModelTokenUsageReader(repository=self.repo),
                 )
             )
         )

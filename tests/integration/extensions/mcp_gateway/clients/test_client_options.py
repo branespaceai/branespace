@@ -34,6 +34,7 @@ from branespace.kernel.domain.substrate.connections import (
 )
 from tests.support.connections.fixtures import last_event_sequence
 from tests.support.extensions.mcp_gateway import PLUGIN, load_gateway
+from tests.support.substrate.home import sqlite_storage_provider
 
 OWNER = "ai.branespace.integration.mcp"
 MODULE = "branespace.app.services.governance.connections.catalog.client_options"
@@ -68,6 +69,7 @@ class RemoteClientOptionsTests(unittest.TestCase):
 
     def new_catalog(self):
         return RemoteToolClientOptionsCatalog(
+            storage_provider=sqlite_storage_provider(self.home),
             home=self.home,
             plugin_source_roots=self.roots,
             mounted_runtime=self.mounted,
@@ -76,6 +78,7 @@ class RemoteClientOptionsTests(unittest.TestCase):
 
     def create(self, *, static=False):
         return create_connection(
+            storage_provider=sqlite_storage_provider(self.home),
             home=self.home,
             plugin_source_roots=self.roots,
             connection_type_id=OWNER + (".static_bearer" if static else ".public"),
@@ -151,6 +154,7 @@ class RemoteClientOptionsTests(unittest.TestCase):
         with self.assertRaises(RemoteToolClientOptionsConflict):
             self.select(snapshot, connection_id=other.connection_id)
         update_connection(
+            storage_provider=sqlite_storage_provider(self.home),
             home=self.home,
             plugin_source_roots=self.roots,
             connection_id=self.connection.connection_id,
@@ -163,6 +167,7 @@ class RemoteClientOptionsTests(unittest.TestCase):
             self.select(snapshot)
         current = self.catalog.issue(**self.query)
         disable_connection(
+            storage_provider=sqlite_storage_provider(self.home),
             home=self.home,
             connection_id=self.connection.connection_id,
             command_origin=LOCAL_CLI_COMMAND_ORIGIN,
@@ -246,14 +251,31 @@ class RemoteClientOptionsTests(unittest.TestCase):
                 expected_loading_result=self.runtime, candidate_loading_result=replace(self.runtime)
             )
         )
-        with self.assertRaises(RemoteToolClientOptionsConflict):
-            self.select(snapshot)
-        current = self.catalog.issue(**self.query)
-        asyncio.run(self.mounted.stop())
         with self.assertRaises(RemoteToolClientOptionsUnavailable):
-            self.select(current)
+            self.select(snapshot)
+        # Replacement invalidates the old publication owner. Exercise stopping
+        # independently with a fresh mount of the actual loaded release.
+        mounted = mount_plugin_runtime(
+            home=self.home, loading_result=self.runtime, source_roots=self.roots
+        )
+        catalog = RemoteToolClientOptionsCatalog(
+            storage_provider=sqlite_storage_provider(self.home),
+            home=self.home,
+            plugin_source_roots=self.roots,
+            mounted_runtime=mounted,
+        )
+        self.addCleanup(catalog.close)
+        self.addCleanup(lambda: asyncio.run(mounted.stop()))
+        current = catalog.issue(**self.query)
+        asyncio.run(mounted.stop())
+        with self.assertRaises(RemoteToolClientOptionsUnavailable):
+            catalog.resolve(
+                **self.query,
+                remote_client_options_snapshot_id=current.remote_client_options_snapshot_id,
+                option_id=current.options[0].option_id,
+            )
 
-    def test_source_gateway_artifact_and_steward_package_drift_prevent_selection(self):
+    def test_source_gateway_artifact_and_steward_edits_preserve_published_selection(self):
         gateway = next(
             item for item in self.runtime.function_tool_contributions if item.plugin_id == PLUGIN
         )
@@ -271,6 +293,7 @@ class RemoteClientOptionsTests(unittest.TestCase):
             original = path.read_text()
             mode = path.stat().st_mode & 0o777
             snapshot = self.catalog.issue(**self.query)
+            selected = self.select(snapshot)
             try:
                 if path.suffix == ".json":
                     value = json.loads(original)
@@ -283,11 +306,10 @@ class RemoteClientOptionsTests(unittest.TestCase):
                     path.chmod(mode | 0o200)
                     path.write_text(original + "\n# changed source artifact\n")
                     path.chmod(mode)
-                with (
-                    self.subTest(path=path.name),
-                    self.assertRaises(RemoteToolClientOptionsUnavailable),
-                ):
-                    self.select(snapshot)
+                with self.subTest(path=path.name):
+                    # ADR-016/159 bind this choice to the already published
+                    # release. Disk edits require separately admitted loading.
+                    self.assertEqual(self.select(snapshot), selected)
             finally:
                 path.chmod(mode | 0o200)
                 path.write_text(original)
@@ -324,7 +346,10 @@ class RemoteClientOptionsTests(unittest.TestCase):
                 home=self.home, loading_result=changed, source_roots=self.roots
             )
             catalog = RemoteToolClientOptionsCatalog(
-                home=self.home, plugin_source_roots=self.roots, mounted_runtime=mounted
+                storage_provider=sqlite_storage_provider(self.home),
+                home=self.home,
+                plugin_source_roots=self.roots,
+                mounted_runtime=mounted,
             )
             try:
                 with patch(MODULE + ".load_plugin_runtime_providers", return_value=changed):
@@ -362,7 +387,10 @@ class RemoteClientOptionsTests(unittest.TestCase):
                     home=self.home, loading_result=changed, source_roots=self.roots
                 )
                 catalog = RemoteToolClientOptionsCatalog(
-                    home=self.home, plugin_source_roots=self.roots, mounted_runtime=mounted
+                    storage_provider=sqlite_storage_provider(self.home),
+                    home=self.home,
+                    plugin_source_roots=self.roots,
+                    mounted_runtime=mounted,
                 )
                 try:
                     with (
@@ -398,7 +426,10 @@ class RemoteClientOptionsTests(unittest.TestCase):
                 home=self.home, loading_result=changed, source_roots=self.roots
             )
             catalog = RemoteToolClientOptionsCatalog(
-                home=self.home, plugin_source_roots=self.roots, mounted_runtime=mounted
+                storage_provider=sqlite_storage_provider(self.home),
+                home=self.home,
+                plugin_source_roots=self.roots,
+                mounted_runtime=mounted,
             )
             try:
                 with patch(MODULE + ".load_plugin_runtime_providers", return_value=changed):

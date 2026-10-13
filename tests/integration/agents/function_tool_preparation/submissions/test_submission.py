@@ -5,8 +5,9 @@ from __future__ import annotations
 import base64
 import hmac
 import shutil
+import time
 import unittest
-from contextlib import ExitStack, closing
+from contextlib import ExitStack, closing, contextmanager
 from dataclasses import replace
 from unittest.mock import patch
 from uuid import uuid4
@@ -40,12 +41,12 @@ from branespace.app.services.agents.sessions.contracts.errors import (
     AgentSessionOutcomeUnknown,
     AgentSessionUnavailable,
 )
-from branespace.app.services.agents.sessions.lifecycle import submission
 from branespace.app.services.agents.sessions.lifecycle.commands import AgentSessionService
 from branespace.app.services.agents.sessions.lifecycle.submission import (
     submit_function_tool_cli_turn,
     submit_function_tool_web_turn,
 )
+from branespace.app.services.agents.sessions.personal import function_tools as selected_submission
 from branespace.app.services.agents.sessions.projections.activity import AgentSessionActivityHub
 from branespace.app.services.agents.sessions.runtime.function_tool_execution import (
     execute_function_tool_cli_turn,
@@ -98,6 +99,7 @@ from tests.integration.agents.function_tool_preparation.profiles import (
     test_remote_authority as fixture,
 )
 from tests.integration.agents.runs.sequential.admission import test_http_preparation as web_fixture
+from tests.support.substrate.home import sqlite_storage_provider
 from tests.unit.agents.run_contracts import test_function_tool_initial_challenges as consent_fixture
 from tools.repository.repository_paths import REPOSITORY_ROOT
 
@@ -361,6 +363,7 @@ class FunctionToolHostedWebEndpointTests(unittest.TestCase):
         self.h, self.surface = self.f.h, self.f.surface
         self.activity_hub = AgentSessionActivityHub()
         self.endpoint = AppFunctionToolWebEndpoint(
+            storage_provider=sqlite_storage_provider(self.h.home),
             app_home=self.h.home,
             plugin_source_roots=self.f.roles.profile.source_roots,
             mounted_runtime=self.f.roles.profile.mounted_runtime,
@@ -402,7 +405,13 @@ class FunctionToolHostedWebEndpointTests(unittest.TestCase):
         self.exercise_hosted_tool_worker(retire=False)
 
     def exercise_hosted_tool_worker(
-        self, *, retire, after_tool=None, expected_state="completed", expected_model_calls=2
+        self,
+        *,
+        retire,
+        after_tool=None,
+        expected_state="completed",
+        expected_model_calls=2,
+        terminal_from_history=False,
     ):
         alias = self.f.roles.profile.record.document.function_tool_bindings.bindings[
             0
@@ -555,11 +564,25 @@ class FunctionToolHostedWebEndpointTests(unittest.TestCase):
                 self.assertEqual(approved["state"], "approved")
                 if after_tool is not None:
                     after_tool(turn, challenge_id)
-            while current["state"] == "running":
-                updated = self.initial(turn, current["revision"])
-                self.assertGreater(updated["revision"], current["revision"])
-                current = updated
-            self.assertEqual(current["state"], "finished")
+            if terminal_from_history:
+                # Scheduled custody may retire as soon as the durable turn
+                # settles. Its completion does not depend on a live control poll.
+                deadline = time.monotonic() + 10
+                while time.monotonic() < deadline:
+                    terminal = self.f.f.sessions.get_turn(
+                        session_id=turn.session_id, turn_id=turn.turn_id
+                    )
+                    if terminal.state in {"completed", "failed", "cancelled", "outcome_unknown"}:
+                        break
+                    time.sleep(0.02)
+                else:
+                    self.fail("The admitted turn did not settle in durable history.")
+            else:
+                while current["state"] == "running":
+                    updated = self.initial(turn, current["revision"])
+                    self.assertGreater(updated["revision"], current["revision"])
+                    current = updated
+                self.assertEqual(current["state"], "finished")
         canonical = self.f.f.sessions.get_turn(session_id=turn.session_id, turn_id=turn.turn_id)
         self.assertEqual(canonical.state, expected_state)
         self.assertEqual(canonical.execution_profile, turn.execution_profile)
@@ -697,7 +720,7 @@ class FunctionToolSubmissionTests(unittest.TestCase):
         self.assertFalse(self.f.harness.computer_calls.exists())
 
     def test_web_presenter_loss_before_acceptance_or_after_claim_rolls_back_the_turn(self):
-        original_store = submission.store_text_blocks_content
+        original_store = selected_submission.store_text_blocks_content
         original_claim = SQLiteAgentSessionTurnStore.mark_running
         for stage in ("input", "claim"):
             with self.subTest(stage=stage):
@@ -717,7 +740,7 @@ class FunctionToolSubmissionTests(unittest.TestCase):
 
                 before = self.f.harness.events.list_events()
                 with (
-                    patch.object(submission, "store_text_blocks_content", store),
+                    patch.object(selected_submission, "store_text_blocks_content", store),
                     patch.object(SQLiteAgentSessionTurnStore, "mark_running", claim),
                     self.assertRaises(AgentSessionError),
                 ):
@@ -865,19 +888,22 @@ class FunctionToolSubmissionTests(unittest.TestCase):
         self.assertEqual(self.f.harness.requests(), [])
 
     def test_profile_changed_during_submission_cannot_accept_or_claim_the_turn(self):
-        original = submission.store_text_blocks_content
+        original = selected_submission.personal_turn_session
 
+        @contextmanager
         def changed(*args, **kwargs):
-            stored = original(*args, **kwargs)
+            # A competing Profile commit wins before this owner acquires its
+            # selected writer. Updates cannot interleave inside that writer.
             profile_fixture.FunctionToolProfilePreparationTests.replace_profile(
                 self.f,
                 self.f.harness,
                 display_name="Changed during submission",
             )
-            return stored
+            with original(*args, **kwargs) as session:
+                yield session
 
         with (
-            patch.object(submission, "store_text_blocks_content", changed),
+            patch.object(selected_submission, "personal_turn_session", changed),
             self.assertRaises(AgentSessionConflict),
         ):
             self.submit()

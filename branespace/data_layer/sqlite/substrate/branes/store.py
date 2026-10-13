@@ -9,11 +9,22 @@ from branespace.kernel.domain.substrate.branes import (
     BraneValidationError,
     require_non_empty,
 )
+from branespace.kernel.ports.substrate.branes import BraneReadError
 
 
 class SQLiteBraneStore:
     def __init__(self, connection: sqlite3.Connection) -> None:
         self._connection = connection
+
+    def list_branes(self, *, limit: int) -> tuple[Brane, ...]:
+        if type(limit) is not int or not 1 <= limit <= 100:
+            raise BraneReadError("brane inspection limit must be between 1 and 100.")
+        rows = self._connection.execute(
+            "SELECT id, brane_type, source_event_id, created_at FROM branes "
+            "ORDER BY created_at, id LIMIT ?",
+            (limit,),
+        ).fetchall()
+        return tuple(brane_from_read_row(row) for row in rows)
 
     def create_brane(
         self,
@@ -54,10 +65,6 @@ class SQLiteBraneStore:
         if brane is None:
             raise BraneValidationError(f"brane not found: {brane_id}.")
         return brane
-
-
-class BraneReadError(RuntimeError):
-    """Raised when the brane registry cannot be read from SQLite."""
 
 
 BRANE_READ_FAILED_REASON = "brane registry could not be read."

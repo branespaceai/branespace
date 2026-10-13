@@ -15,7 +15,6 @@ from branespace.bootstrap.home.paths import ensure_home
 from branespace.data_layer.sqlite.database.manager import (
     connect_database,
     database_path,
-    initialize_database,
 )
 from branespace.data_layer.sqlite.governance.permissions.store import SQLitePermissionGrantStore
 from branespace.data_layer.sqlite.substrate.events.store import SQLiteEventStore
@@ -27,6 +26,7 @@ from branespace.kernel.domain.governance.permissions import (
     RiskClass,
 )
 from branespace.kernel.services.permissions.grants import PermissionGrantService
+from tests.support.substrate.home import initialized_home
 
 
 class HttpPermissionGrantSurfaceTests(unittest.TestCase):
@@ -34,8 +34,7 @@ class HttpPermissionGrantSurfaceTests(unittest.TestCase):
         from branespace.app.server.application.main import create_server_app
 
         with tempfile.TemporaryDirectory() as tmpdir:
-            app_home = ensure_home(Path(tmpdir) / ".branespace")
-            initialize_database(app_home)
+            app_home = initialized_home(Path(tmpdir))
             expected = grant_permission(
                 app_home,
                 caller_plugin_id="core.chat",
@@ -80,7 +79,9 @@ class HttpPermissionGrantSurfaceTests(unittest.TestCase):
     def test_permission_grants_endpoint_reports_missing_database_without_creating_it(
         self,
     ) -> None:
-        from branespace.app.server.application.main import create_server_app
+        from tests.support.http.local_server import (
+            create_permission_inspection_app as create_server_app,
+        )
 
         with tempfile.TemporaryDirectory() as tmpdir:
             app_home = ensure_home(Path(tmpdir) / ".branespace")
@@ -95,7 +96,7 @@ class HttpPermissionGrantSurfaceTests(unittest.TestCase):
                 response.json(),
                 {
                     "app_home": str(app_home),
-                    "database_error": "database missing",
+                    "database_error": "Permission persistence is unavailable.",
                     "caller_plugin_id": None,
                     "capability_name": "filesystem.read",
                     "limit": 50,
@@ -106,7 +107,9 @@ class HttpPermissionGrantSurfaceTests(unittest.TestCase):
             self.assertFalse(database_path(app_home).exists())
 
     def test_permission_grants_endpoint_rejects_invalid_limit(self) -> None:
-        from branespace.app.server.application.main import create_server_app
+        from tests.support.http.local_server import (
+            create_permission_inspection_app as create_server_app,
+        )
 
         with tempfile.TemporaryDirectory() as tmpdir:
             app_home = ensure_home(Path(tmpdir) / ".branespace")
@@ -122,8 +125,7 @@ class HttpPermissionGrantSurfaceTests(unittest.TestCase):
         from branespace.app.server.application.main import create_server_app
 
         with tempfile.TemporaryDirectory() as tmpdir:
-            app_home = ensure_home(Path(tmpdir) / ".branespace")
-            initialize_database(app_home)
+            app_home = initialized_home(Path(tmpdir))
             grant_permission(
                 app_home,
                 caller_plugin_id="core.chat",
@@ -150,8 +152,7 @@ class HttpPermissionGrantSurfaceTests(unittest.TestCase):
 
     def test_app_server_permission_grant_audit_reader_projects_query_result(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
-            app_home = ensure_home(Path(tmpdir) / ".branespace")
-            initialize_database(app_home)
+            app_home = initialized_home(Path(tmpdir))
             grant = grant_permission(
                 app_home,
                 caller_plugin_id="core.chat",
@@ -195,8 +196,7 @@ class HttpPermissionGrantSurfaceTests(unittest.TestCase):
         from branespace.app.server.application.main import create_server_app
 
         with tempfile.TemporaryDirectory() as tmpdir:
-            app_home = ensure_home(Path(tmpdir) / ".branespace")
-            initialize_database(app_home)
+            app_home = initialized_home(Path(tmpdir))
             grant_permission(
                 app_home,
                 caller_plugin_id="core.chat",
@@ -245,8 +245,7 @@ class HttpPermissionGrantSurfaceTests(unittest.TestCase):
         from branespace.app.server.application.main import create_server_app
 
         with tempfile.TemporaryDirectory() as tmpdir:
-            app_home = ensure_home(Path(tmpdir) / ".branespace")
-            initialize_database(app_home)
+            app_home = initialized_home(Path(tmpdir))
             grant_permission(
                 app_home,
                 caller_plugin_id="core.chat",
@@ -282,7 +281,9 @@ class HttpPermissionGrantSurfaceTests(unittest.TestCase):
     def test_permission_grant_audit_endpoint_reports_missing_database_without_creating_it(
         self,
     ) -> None:
-        from branespace.app.server.application.main import create_server_app
+        from tests.support.http.local_server import (
+            create_permission_inspection_app as create_server_app,
+        )
 
         with tempfile.TemporaryDirectory() as tmpdir:
             app_home = Path(tmpdir) / ".branespace"
@@ -293,7 +294,7 @@ class HttpPermissionGrantSurfaceTests(unittest.TestCase):
             body = response.json()
 
         self.assertEqual(response.status_code, 200)
-        self.assertEqual(body["database_error"], "database does not exist.")
+        self.assertEqual(body["database_error"], "Permission persistence is unavailable.")
         self.assertEqual(body["returned_count"], 0)
         self.assertEqual(body["invalid_entry_count"], 0)
         self.assertEqual(body["entries"], [])
@@ -307,8 +308,7 @@ class HttpPermissionGrantSurfaceTests(unittest.TestCase):
         from branespace.app.server.application.main import create_server_app
 
         with tempfile.TemporaryDirectory() as tmpdir:
-            app_home = ensure_home(Path(tmpdir) / ".branespace")
-            initialize_database(app_home)
+            app_home = initialized_home(Path(tmpdir))
             client = TestClient(create_server_app(app_home=app_home))
 
             invalid_params = (
@@ -336,8 +336,7 @@ class HttpPermissionGrantSurfaceTests(unittest.TestCase):
         from branespace.app.server.application.main import create_server_app
 
         with tempfile.TemporaryDirectory() as tmpdir:
-            app_home = ensure_home(Path(tmpdir) / ".branespace")
-            initialize_database(app_home)
+            app_home = initialized_home(Path(tmpdir))
             app = create_server_app(app_home=app_home)
             app.state.services = replace(
                 app.state.services,
@@ -357,8 +356,7 @@ class HttpPermissionGrantSurfaceTests(unittest.TestCase):
         from branespace.app.server.application.main import create_server_app
 
         with tempfile.TemporaryDirectory() as tmpdir:
-            app_home = ensure_home(Path(tmpdir) / ".branespace")
-            initialize_database(app_home)
+            app_home = initialized_home(Path(tmpdir))
             event = append_invalid_permission_grant_audit_event(app_home)
 
             response = TestClient(create_server_app(app_home=app_home)).get(
@@ -378,7 +376,7 @@ class HttpPermissionGrantSurfaceTests(unittest.TestCase):
                     "event_id": event.id,
                     "created_at": event.created_at,
                     "event_type": PERMISSION_GRANTED_EVENT_TYPE,
-                    "error": "permission grant audit payload fields do not match schema.",
+                    "error": "Permission audit event is invalid.",
                 }
             ],
         )
@@ -391,8 +389,7 @@ class HttpPermissionGrantSurfaceTests(unittest.TestCase):
         from branespace.app.server.application.main import create_server_app
 
         with tempfile.TemporaryDirectory() as tmpdir:
-            app_home = ensure_home(Path(tmpdir) / ".branespace")
-            initialize_database(app_home)
+            app_home = initialized_home(Path(tmpdir))
             sequence, event_id, created_at = insert_malformed_permission_grant_audit_row(app_home)
 
             response = TestClient(create_server_app(app_home=app_home)).get(
@@ -413,10 +410,7 @@ class HttpPermissionGrantSurfaceTests(unittest.TestCase):
         self.assertEqual(invalid_entry["event_id"], event_id)
         self.assertEqual(invalid_entry["created_at"], created_at)
         self.assertEqual(invalid_entry["event_type"], PERMISSION_GRANTED_EVENT_TYPE)
-        self.assertIn(
-            "payload must not contain raw secret values",
-            invalid_entry["error"],
-        )
+        self.assertEqual(invalid_entry["error"], "Permission audit event is invalid.")
         self.assertNotIn("never-print-this", repr(body))
         self.assertNotIn("token", repr(body))
         self.assertNotIn("Traceback", repr(body))
@@ -425,8 +419,7 @@ class HttpPermissionGrantSurfaceTests(unittest.TestCase):
         from branespace.app.server.application.main import create_server_app
 
         with tempfile.TemporaryDirectory() as tmpdir:
-            app_home = ensure_home(Path(tmpdir) / ".branespace")
-            initialize_database(app_home)
+            app_home = initialized_home(Path(tmpdir))
             grant_permission(
                 app_home,
                 caller_plugin_id="core.chat",
@@ -448,8 +441,7 @@ class HttpPermissionGrantSurfaceTests(unittest.TestCase):
         from branespace.app.server.application.main import create_server_app
 
         with tempfile.TemporaryDirectory() as tmpdir:
-            app_home = ensure_home(Path(tmpdir) / ".branespace")
-            initialize_database(app_home)
+            app_home = initialized_home(Path(tmpdir))
             grant_permission(
                 app_home,
                 caller_plugin_id="core.chat",

@@ -4,19 +4,24 @@ import json
 import tempfile
 import unittest
 from contextlib import closing
+from dataclasses import replace
 from pathlib import Path
+from unittest.mock import patch
+from uuid import uuid4
 
+from branespace.app.runtime.storage.selection import initialize_selected_core, select_core_storage
 from branespace.app.services.extensions.management.lifecycle.commands import (
     activate_plugin,
+    disable_plugin,
     enable_plugin,
     install_plugin,
 )
 from branespace.app.services.governance.capabilities.bindings import inspect_capability_bindings
+from branespace.app.services.governance.capabilities.bindings import queries as binding_queries
 from branespace.bootstrap.home.paths import ensure_home
 from branespace.data_layer.sqlite.database.manager import (
     connect_database,
     database_path,
-    initialize_database,
 )
 from branespace.data_layer.sqlite.extensions.plugins.store import SQLitePluginLifecycleStore
 from branespace.data_layer.sqlite.substrate.events.store import SQLiteEventStore
@@ -24,6 +29,11 @@ from branespace.kernel.domain.capabilities.capability_binding import (
     CapabilityRoleBindingRequirement,
 )
 from branespace.kernel.domain.governance.commands import LOCAL_CLI_COMMAND_ORIGIN
+from branespace.kernel.domain.substrate.storage import CoreStorageUnavailable
+from tests.support.conversations.selected import (
+    PostgreSQLProvenanceFixture,
+    SQLiteProvenanceFixture,
+)
 
 CONTEXT_COMPOSER_CAPABILITY = "context.composer"
 CONTEXT_COMPOSER_PLUGIN_ID = "ai.branespace.fixture.context_composer"
@@ -49,7 +59,7 @@ class CapabilityBindingInspectionTests(unittest.TestCase):
             )
 
             self.assertEqual(result.app_home, app_home.resolve())
-            self.assertEqual(result.database_error, "database missing")
+            self.assertEqual(result.database_error, "Core storage unavailable")
             self.assertIsNone(result.runtime_lifecycle_error)
             self.assertIsNone(result.runtime_activation_error)
             self.assertEqual(result.runtime_failed_import_count, 0)
@@ -249,9 +259,121 @@ class CapabilityBindingInspectionTests(unittest.TestCase):
             self.assertEqual(lifecycle_states(app_home), before_lifecycle)
 
 
+class SelectedCapabilityBindingContract:
+    def prepare_binding(self):
+        self.source_root = self.root / "binding-plugins"
+        write_provider_fixture(
+            self.source_root, CONTEXT_COMPOSER_PLUGIN_ID, CONTEXT_COMPOSER_PROVIDER_ID
+        )
+        install_enable_activate_plugin(self.home, CONTEXT_COMPOSER_PLUGIN_ID, self.source_root)
+        self.provider = select_core_storage(self.home).conversation_storage()
+
+    def inspect_binding(self):
+        return inspect_capability_bindings(
+            home=self.home,
+            plugin_source_roots=(self.source_root,),
+            requirements=(
+                CapabilityRoleBindingRequirement(
+                    capability_name=CONTEXT_COMPOSER_CAPABILITY,
+                    provider_id=CONTEXT_COMPOSER_PROVIDER_ID,
+                ),
+            ),
+        )
+
+    def event_head(self):
+        with self.provider.session(readonly=True) as session, session.read_snapshot():
+            return session.events.head_sequence()
+
+    def test_cli_binding_inspection_uses_initialized_selected_storage(self):
+        self.prepare_binding()
+        before = self.event_head()
+        for _ in range(2):
+            code, output, error = self.run_cli(
+                [
+                    "capability-bindings",
+                    "inspect",
+                    "--home",
+                    str(self.home),
+                    "--plugin-source-root",
+                    str(self.source_root),
+                    "--capability-name",
+                    CONTEXT_COMPOSER_CAPABILITY,
+                    "--provider-id",
+                    CONTEXT_COMPOSER_PROVIDER_ID,
+                ]
+            )
+            self.assertEqual((code, error), (0, ""), output + error)
+            self.assertIn("Capability binding plan: ready", output)
+            self.assertIn("selected_provider_id: " + CONTEXT_COMPOSER_PROVIDER_ID, output)
+        self.assertEqual(self.event_head(), before)
+
+    def test_disabled_provider_is_not_reported_as_a_bound_role(self):
+        self.prepare_binding()
+        self.assertEqual(self.inspect_binding().plan_state, "ready")
+        disable_plugin(
+            home=self.home,
+            plugin_id=CONTEXT_COMPOSER_PLUGIN_ID,
+            plugin_source_roots=(self.source_root,),
+            command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+        )
+        before = self.event_head()
+        result = self.inspect_binding()
+        self.assertEqual(result.plan_state, "blocked")
+        self.assertIsNone(result.bindings[0].selected_provider_id)
+        self.assertEqual(self.event_head(), before)
+
+    def test_binding_load_requires_the_captured_history(self):
+        self.prepare_binding()
+        before = self.event_head()
+        original = binding_queries.load_plugin_runtime_providers
+        observed = []
+
+        def changed_history(**kwargs):
+            history = kwargs["expected_history"]
+            observed.append(history)
+            kwargs["expected_history"] = replace(
+                history, identity=replace(history.identity, store_id=str(uuid4()))
+            )
+            return original(**kwargs)
+
+        with patch.object(binding_queries, "load_plugin_runtime_providers", changed_history):
+            result = self.inspect_binding()
+        self.assertEqual(len(observed), 1)
+        self.assertFalse(result.binding_available)
+        self.assertEqual(result.database_error, "Core storage unavailable")
+        self.assertEqual(result.bindings, ())
+        self.assertEqual(self.event_head(), before)
+
+    def test_storage_failure_reports_no_connection_details(self):
+        self.prepare_binding()
+        before = self.event_head()
+        with patch.object(
+            binding_queries,
+            "select_core_storage",
+            side_effect=CoreStorageUnavailable("private connection detail must not be presented"),
+        ):
+            result = self.inspect_binding()
+        self.assertFalse(result.binding_available)
+        self.assertEqual(result.database_error, "Core storage unavailable")
+        self.assertNotIn("private connection detail", repr(result))
+        self.assertEqual(self.event_head(), before)
+
+
+class SQLiteSelectedCapabilityBindingTests(
+    SelectedCapabilityBindingContract, SQLiteProvenanceFixture
+):
+    pass
+
+
+class PostgreSQLSelectedCapabilityBindingTests(
+    SelectedCapabilityBindingContract, PostgreSQLProvenanceFixture
+):
+    pass
+
+
 def initialized_home(root: Path) -> Path:
     app_home = ensure_home(root / ".branespace")
-    initialize_database(app_home)
+    initialize_selected_core(app_home)
     return app_home
 
 

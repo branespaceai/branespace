@@ -9,6 +9,7 @@ from typing import Any
 from fastapi.testclient import TestClient
 from pydantic import ValidationError
 
+from branespace.app.runtime.storage.selection import initialize_selected_core
 from branespace.app.server.features.agents.agent_run_composition_presets.composition import (
     AppAgentRunCompositionPresetEndpoint,
 )
@@ -17,9 +18,11 @@ from branespace.bootstrap.home.paths import ensure_home
 from branespace.data_layer.sqlite.database.manager import (
     connect_database,
     database_path,
-    initialize_database,
 )
 from branespace.data_layer.sqlite.substrate.events.store import SQLiteEventStore
+from branespace.kernel.domain.agents.presets.composition_presets import (
+    AGENT_RUN_COMPOSITION_PRESET_EVENT_SOURCE,
+)
 from branespace.kernel.domain.governance.http_command_authority import (
     LocalHttpCommandAuthorityDecision,
 )
@@ -54,7 +57,7 @@ class HttpAgentRunCompositionPresetRouteTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmpdir:
             root = Path(tmpdir)
             app_home = ensure_home(root / ".branespace")
-            initialize_database(app_home)
+            initialize_selected_core(app_home)
             endpoint = AppAgentRunCompositionPresetEndpoint(
                 app_home=app_home,
                 plugin_source_roots=(),
@@ -152,7 +155,11 @@ class HttpAgentRunCompositionPresetRouteTests(unittest.TestCase):
             )
             empty = client.get(PATH, headers=AUTHORIZATION)
             with closing(connect_database(database_path(app_home))) as connection:
-                events = SQLiteEventStore(connection).list_events()
+                events = tuple(
+                    event
+                    for event in SQLiteEventStore(connection).list_events()
+                    if event.source == AGENT_RUN_COMPOSITION_PRESET_EVENT_SOURCE
+                )
                 idempotency_count = connection.execute(
                     "SELECT count(*) FROM command_idempotency"
                 ).fetchone()[0]

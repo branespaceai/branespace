@@ -15,7 +15,8 @@ from branespace.kernel.domain.agents.runs.agent_run_primitives import (
     AGENT_RUN_SUPPORTED_SINGLE_MOVE_EXECUTION_PROFILES,
     agent_run_execution_profile_uses_conversation_history,
 )
-from branespace.kernel.ports.governance.permissions import ScopedPermissionGrantStore
+from branespace.kernel.ports.agents.conversation_storage import ConversationStorageSession
+from branespace.kernel.ports.substrate.transactions import TransactionScope
 
 _DIGEST_PATTERN = re.compile(r"^sha256:[0-9a-f]{64}$")
 BOUND_MODEL_UNAVAILABLE_REASON = "bound model inference unavailable."
@@ -90,7 +91,7 @@ class AgentRunConversationHistorySource:
 
 
 AgentRunConversationHistoryAuthorityRevalidator = Callable[
-    [ScopedPermissionGrantStore],
+    [ConversationStorageSession, TransactionScope],
     None,
 ]
 AgentRunConversationHistorySourceReader = Callable[

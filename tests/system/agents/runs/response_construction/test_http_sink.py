@@ -69,6 +69,7 @@ from tests.integration.agents.runs.response_construction.http.test_release_custo
     _NOW,
     _lane,
 )
+from tests.support.substrate.home import sqlite_storage_provider
 from tests.system.agents.runs.response_construction.test_operation import (
     PRIVATE_CANARY,
     _OperationFixture,
@@ -388,7 +389,9 @@ def _http_operation(fixture: _OperationFixture, *, key: str):
         idempotency_key=key,
         verified_authority_scope=command_input.authority_scope,
     )
-    coordinator = SequentialHttpIdempotencyCoordinator(home=fixture.runtime.app_home)
+    coordinator = SequentialHttpIdempotencyCoordinator(
+        storage_provider=sqlite_storage_provider(fixture.runtime.app_home)
+    )
     reservation = coordinator.reserve_construction_start(
         value=command_input,
         idempotency_key=key,

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import unittest
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
 from unittest.mock import patch
 
@@ -27,6 +28,41 @@ class FunctionToolProfileConfigurationTests(unittest.TestCase):
         case = fixture.FunctionToolProfilePreparationTests()
         self.addCleanup(case.doCleanups)
         return case, case.harness(native=native)
+
+    def test_foreign_thread_may_inspect_metadata_but_cannot_use_live_profile(self):
+        case, harness = self.arranged(native=False)
+        profile = prepare_function_tool_profile(**case.arguments(harness))
+        before = harness.events.list_events()
+
+        def inspect():
+            profile._require_configuration_metadata_current()
+            with self.assertRaises(FunctionToolProfileUnavailable):
+                profile.require_current()
+
+        with ThreadPoolExecutor(max_workers=1) as executor:
+            executor.submit(inspect).result(timeout=10)
+        profile.require_current()
+        self.assertEqual(harness.events.list_events(), before)
+        self.assertEqual(harness.requests(), [])
+        self.assertFalse(harness.computer_calls.exists())
+
+    def test_cancellation_metadata_inspection_rejects_forged_and_stale_profile(self):
+        case, harness = self.arranged(native=False)
+        arguments = case.arguments(harness)
+        forged = prepare_function_tool_profile(**arguments)
+        original = prepare_function_tool_profile(**arguments)
+        object.__setattr__(
+            forged.record, "document", replace(forged.record.document, display_name="forged")
+        )
+        with ThreadPoolExecutor(max_workers=1) as executor:
+            with self.assertRaises(FunctionToolProfileUnavailable):
+                executor.submit(forged._require_configuration_metadata_current).result(timeout=10)
+            executor.submit(original._require_configuration_metadata_current).result(timeout=10)
+            case.replace_worker_settings(harness, original.agent.caller_activation)
+            with self.assertRaises(FunctionToolProfileUnavailable):
+                executor.submit(original._require_configuration_metadata_current).result(timeout=10)
+        self.assertEqual(harness.requests(), [])
+        self.assertFalse(harness.computer_calls.exists())
 
     def test_warm_profile_materializes_distinct_consumers_without_repeating_options(self):
         case, harness = self.arranged()

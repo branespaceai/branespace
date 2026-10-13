@@ -1,0 +1,1 @@
+"""Native Oracle authority persistence."""

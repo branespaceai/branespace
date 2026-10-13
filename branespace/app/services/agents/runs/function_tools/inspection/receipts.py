@@ -7,18 +7,10 @@ from dataclasses import dataclass
 from branespace.app.services.agents.runs.sequential.execution.terminal.computer_scope_integrity import (
     job_metadata_matches_immutable_delegation_scope,
 )
-from branespace.app.services.agents.runs.sequential.inspection.sqlite import (
-    SEQUENTIAL_SQLITE_INSPECTION_VOCABULARY,
-    _move_evidence,
-)
+from branespace.app.services.agents.runs.sequential.inspection.move_facts import _move_evidence
 from branespace.app.services.governance.connections.catalog.bindings import (
     remote_tool_invocation_scope,
 )
-from branespace.bootstrap.home.paths import resolve_home
-from branespace.data_layer.sqlite.agents.delegations.tool_receipts import (
-    SQLiteFunctionToolReceiptReader,
-)
-from branespace.data_layer.sqlite.database.manager import database_path
 from branespace.kernel.domain.agents.sequential.contracts.sequential_recorded_job_metadata import (
     validate_recorded_sequential_agent_run_job_metadata,
 )
@@ -59,7 +51,9 @@ class FunctionToolReceiptPage:
     next_after_sequence: int | None
 
 
-def read_function_tool_receipts(*, home, job_id, after_sequence=0, page_limit=256):
+def read_function_tool_receipts(
+    *, home, job_id, storage_provider, after_sequence=0, page_limit=256, expected_history=None
+):
     """A private application projection, not an execution or terminal-state decision.
 
     Unsettled invocations produce no receipt, limitation count or invented
@@ -67,6 +61,8 @@ def read_function_tool_receipts(*, home, job_id, after_sequence=0, page_limit=25
     The cursor is the known settlement/rejection event sequence, so an eventual
     settlement can appear on a later page while its intent remains immutable.
     """
+    if storage_provider is None:
+        raise TypeError("function-tool receipts require selected storage.")
     require_correlation_id(job_id)
     if (
         type(after_sequence) is not int
@@ -76,13 +72,27 @@ def read_function_tool_receipts(*, home, job_id, after_sequence=0, page_limit=25
     ):
         raise ValueError("function_tool_receipt_page_invalid")
     try:
-        rows = SQLiteFunctionToolReceiptReader(
-            database_path=database_path(resolve_home(home)),
-            vocabulary=SEQUENTIAL_SQLITE_INSPECTION_VOCABULARY,
-        ).read(job_id)
-        if rows is None:
-            return None
-        return _receipt_page_from_rows(rows, after_sequence=after_sequence, page_limit=page_limit)
+        with storage_provider.session(readonly=True) as storage, storage.read_snapshot():
+            history = storage.history.require_current(expected_history)
+            # Run inspection also uses this module's receipt validator.
+            # Resolve composition only after module initialization is over.
+            from branespace.app.services.agents.runs.function_tools.inspection.runs import (
+                read_function_tool_run_rows_in_storage,
+            )
+
+            run = read_function_tool_run_rows_in_storage(
+                storage, home=home, job_id=job_id, page_limit=1
+            )
+            rows = None if run is None else run.receipts
+            result = (
+                None
+                if rows is None
+                else _receipt_page_from_rows(
+                    rows, after_sequence=after_sequence, page_limit=page_limit
+                )
+            )
+            storage.history.require_current(history)
+            return result
     except Exception:
         raise FunctionToolReceiptsUnavailable("function_tool_receipts_unavailable") from None
 
@@ -194,7 +204,8 @@ def _require_context(rows):
     if len({item.payload["worker_generation"] for item in rows.approvals}) > 1:
         raise ValueError
     if any(
-        event.actor_id != metadata["initiator"]["actor_id"] or event.sequence <= run_created.sequence
+        event.actor_id != metadata["initiator"]["actor_id"]
+        or event.sequence <= run_created.sequence
         for event in rows.invocation_events
     ):
         raise ValueError

@@ -11,13 +11,6 @@ from branespace.app.runtime.plugins.sources import (
     discover_activation_manifest_candidates,
     discover_source_plugins,
 )
-from branespace.bootstrap.home.paths import resolve_home
-from branespace.data_layer.sqlite.database.manager import database_path
-from branespace.data_layer.sqlite.extensions.plugins.store import (
-    PluginLifecycleReadError,
-    read_plugin_lifecycle_records,
-)
-from branespace.data_layer.sqlite.substrate.events.store import EventReadError, read_events_by_type
 from branespace.kernel.domain.extensions.plugins import (
     PLUGIN_ACTIVATION_FAILED_EVENT_TYPE,
     PLUGIN_ACTIVATION_SUCCEEDED_EVENT_TYPE,
@@ -38,6 +31,13 @@ from branespace.kernel.domain.substrate.secrets import (
     is_secret_key,
     validate_no_raw_secret_values,
 )
+from branespace.kernel.domain.substrate.storage import CoreStorageUnavailable
+from branespace.kernel.ports.agents.conversation_storage import (
+    ConversationStorageError,
+    ConversationStorageProvider,
+    ConversationStorageSession,
+)
+from branespace.kernel.ports.substrate.transactions import TransactionError
 from branespace.kernel.services.extensions.plugins.activated_contracts import (
     ActivatedPluginManifest,
     currently_activated_plugin_manifests,
@@ -91,28 +91,54 @@ def resolve_activated_connection_type(
     plugin_source_roots: Iterable[Path],
     connection_type_id: str,
     *,
-    database=None,
+    storage_provider: ConversationStorageProvider,
     _source_discovery: SourcePluginDiscovery | None = None,
     _activation_candidates: tuple[ActivationManifestCandidate, ...] | None = None,
 ) -> ResolvedConnectionType:
-    """Resolve contracts from current activation and the caller's source observation.
+    """Resolve one activated declaration through the supplied Core provider."""
+    from .storage import connection_storage
 
-    Published Profile compilation supplies both detached source and activation
-    candidates from its loaded release. Other callers inspect activation
-    candidates freshly. Neither input carries activation authority; canonical
-    eligibility is still read here.
+    try:
+        normalized = validate_connection_type_id(connection_type_id)
+    except ConnectionValidationError as exc:
+        raise ConnectionContractResolutionError(str(exc)) from exc
+    try:
+        provider = connection_storage(storage_provider)
+        with provider.session(readonly=True) as session, session.read_snapshot():
+            return resolve_activated_connection_type_in_session(
+                app_home=app_home,
+                plugin_source_roots=plugin_source_roots,
+                connection_type_id=normalized,
+                storage_session=session,
+                _source_discovery=_source_discovery,
+                _activation_candidates=_activation_candidates,
+            )
+    except CoreStorageUnavailable, ConversationStorageError, TransactionError:
+        raise ConnectionContractResolutionUnavailable(
+            "activated connection type contracts are unavailable."
+        ) from None
+
+
+def resolve_activated_connection_type_in_session(
+    app_home: Path | None,
+    plugin_source_roots: Iterable[Path],
+    connection_type_id: str,
+    *,
+    storage_session: ConversationStorageSession,
+    _source_discovery: SourcePluginDiscovery | None = None,
+    _activation_candidates: tuple[ActivationManifestCandidate, ...] | None = None,
+) -> ResolvedConnectionType:
+    """Use the caller's existing snapshot or writer; no session is opened here.
+
+    Detached source observations never carry activation authority. Canonical
+    eligibility is read through the required session in the caller's scope.
     """
+    if storage_session is None:
+        raise TypeError("connection contract reads require a storage session.")
     try:
         normalized_connection_type_id = validate_connection_type_id(connection_type_id)
     except ConnectionValidationError as exc:
         raise ConnectionContractResolutionError(str(exc)) from exc
-    home = resolve_home(app_home)
-    db_path = database_path(home)
-    if not db_path.is_file():
-        raise ConnectionContractResolutionError(
-            "Branespace home is not initialized; run `branespace init` first."
-        )
-
     if _source_discovery is None:
         if _activation_candidates is not None:
             raise ConnectionContractResolutionUnavailable(
@@ -146,22 +172,18 @@ def resolve_activated_connection_type(
             )
         activation_candidates = _activation_candidates
     try:
-        lifecycle_records = read_plugin_lifecycle_records(db_path, connection=database)
-        activation_statuses = activation_statuses_from_events(
-            read_events_by_type(
-                db_path,
-                connection=database,
-                event_types=(
-                    PLUGIN_ACTIVATION_SUCCEEDED_EVENT_TYPE,
-                    PLUGIN_ACTIVATION_FAILED_EVENT_TYPE,
-                ),
-            )
+        event_types = (
+            PLUGIN_ACTIVATION_SUCCEEDED_EVENT_TYPE,
+            PLUGIN_ACTIVATION_FAILED_EVENT_TYPE,
         )
+        lifecycle_records = storage_session.lifecycle.list_records()
+        activation_events = storage_session.events.list_events_by_type(event_types=event_types)
+        activation_statuses = activation_statuses_from_events(activation_events)
     except (
-        EventReadError,
         EventValidationError,
-        PluginLifecycleReadError,
         PluginLifecycleValidationError,
+        ConversationStorageError,
+        TransactionError,
         KeyError,
         TypeError,
     ):

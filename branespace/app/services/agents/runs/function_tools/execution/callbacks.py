@@ -21,9 +21,6 @@ from branespace.app.services.agents.runs.function_tools.execution.rejections imp
 from branespace.app.services.agents.runs.sequential.callbacks.model.contracts import (
     validate_layout_for_identity,
 )
-from branespace.app.services.agents.runs.sequential.execution.currentness.transactions import (
-    runtime_currentness_transaction,
-)
 from branespace.app.services.agents.runs.sequential.execution.lifecycle.lifecycle_types import (
     SequentialMoveOutcomeUnknown,
 )
@@ -53,9 +50,6 @@ from branespace.app.services.governance.local_access.web_shell_presenter.tool_op
 from branespace.app.services.governance.remote_channels.tool_presenter import (
     FunctionToolRemoteOperationPresenter,
 )
-from branespace.data_layer.sqlite.agents.delegations.tool_invocations import (
-    ToolInvocationPersistenceError,
-)
 from branespace.kernel.domain.capabilities.contract_encoding import canonical_json_bytes
 from branespace.kernel.domain.governance.agent_run_policy import HISTORICAL_MAXIMUM_MODEL_ROUNDS
 from branespace.kernel.domain.models.model_inference_tools import (
@@ -80,6 +74,7 @@ from branespace.kernel.domain.tools.agent.values.json_values import (
 )
 from branespace.kernel.domain.tools.agent.values.primitives import MAX_RESULT_BYTES
 from branespace.kernel.ports.substrate.transactions import TransactionOutcomeUnknownError
+from branespace.kernel.ports.tools.invocations import ToolInvocationPersistenceError
 
 _UNCERTAIN = (
     ToolInvocationOutcomeUnknown,
@@ -366,7 +361,8 @@ class FunctionToolWorkerCallbacks:
         self._model._clock()
         journal._check()
         diagnostic = None
-        with runtime_currentness_transaction(self._model._transactions) as scope:
+        with journal._transaction() as scope:
+            self._model._require_storage(scope)
             admission.require_model_release(scope=scope, source_binding_digests=())
             prefix = self._proposal_prefix(source_move)
             try:
@@ -551,7 +547,9 @@ class FunctionToolWorkerCallbacks:
         self._rejections.close()
         self._presenter.close()
         self._executor.close()
-        if self._local_executor is not None:
+        # A cancellation caller closes admission immediately. Executor cleanup
+        # stays with the Run thread after any admitted invocation has returned.
+        if current_thread() is self._thread and self._local_executor is not None:
             self._local_executor.close()
         self._model.close()
         if current_thread() is self._thread:

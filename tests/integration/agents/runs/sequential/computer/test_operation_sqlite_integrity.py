@@ -9,9 +9,6 @@ from unittest.mock import patch
 from branespace.app.services.agents.runs.sequential.callbacks.computer.execution.inspection import (
     SequentialRunComputerOperationInspector,
 )
-from branespace.app.services.agents.runs.sequential.callbacks.computer.execution.sqlite_inspection import (
-    SQLiteSequentialRunComputerOperationInspectionSnapshotReader,
-)
 from branespace.data_layer.sqlite.agents.delegations import (
     SQLiteSequentialRunComputerExecutionStore,
     SQLiteSequentialRunDelegationStore,
@@ -62,6 +59,9 @@ from tests.integration.agents.runs.sequential.computer.test_operation_sqlite_pro
     _FixedOperationSnapshotReader,
     _request,
     _SequentialRunComputerOperationSQLiteFixture,
+)
+from tests.support.agents.storage_inspection.computer import (
+    SQLiteSequentialRunComputerOperationInspectionSnapshotReader,
 )
 from tests.support.computer.persistence.sqlite import (
     ONE_MINUTE_LATER,

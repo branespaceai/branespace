@@ -5,11 +5,13 @@ from __future__ import annotations
 import sqlite3
 import unittest
 from contextlib import closing
+from dataclasses import replace
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
 from branespace.app.runtime.agent_worker.session import AgentRunSequentialWorkerUnavailableError
+from branespace.app.runtime.storage.selection import select_core_storage
 from branespace.app.services.agents.runs.function_tools.inspection.runs import (
     inspect_function_tool_run,
 )
@@ -22,6 +24,7 @@ from branespace.kernel.domain.extensions.runtime import MOVE_STATE_CHANGED_EVENT
 from tests.integration.agents.function_tool_approval.worker import test_terminalization as fixture
 from tests.integration.agents.function_tool_approval.worker.test_remote_worker import FINAL
 from tests.support.extensions.mcp_gateway import reply
+from tests.support.substrate.home import sqlite_storage_provider
 
 
 class FunctionToolRunInspectionTests(unittest.TestCase):
@@ -32,7 +35,9 @@ class FunctionToolRunInspectionTests(unittest.TestCase):
 
     def read(self, **values):
         h = self.f.f.h
-        return inspect_function_tool_run(home=h.home, job_id=h.job.id, **values)
+        return inspect_function_tool_run(
+            storage_provider=sqlite_storage_provider(h.home), home=h.home, job_id=h.job.id, **values
+        )
 
     def complete(self, provider_result):
         terminal = self.f.terminalizer().terminalize_success(
@@ -54,14 +59,14 @@ class FunctionToolRunInspectionTests(unittest.TestCase):
             _validate_move,
             inspect_function_tool_run,
         )
-        from branespace.app.services.agents.runs.sequential.inspection.sqlite import (
-            SEQUENTIAL_SQLITE_INSPECTION_VOCABULARY,
-        )
         from branespace.data_layer.sqlite.agents.delegations.function_tool_inspection import (
             SQLiteFunctionToolRunReader,
         )
         from branespace.data_layer.sqlite.database.manager import database_path
         from branespace.data_layer.sqlite.transactions.snapshots import sqlite_read_snapshot
+        from tests.support.agents.storage_inspection.runs import (
+            SEQUENTIAL_SQLITE_INSPECTION_VOCABULARY,
+        )
 
         h = self.f.f.h
         reader = SQLiteFunctionToolRunReader(
@@ -77,7 +82,11 @@ class FunctionToolRunInspectionTests(unittest.TestCase):
             )
             self.assertEqual(_inspect_rows(rows)["classification"], "completed")
         result = inspect_function_tool_run(
-            home=h.home, job_id=h.job.id, after_sequence=1, page_limit=1
+            storage_provider=sqlite_storage_provider(h.home),
+            home=h.home,
+            job_id=h.job.id,
+            after_sequence=1,
+            page_limit=1,
         )
         self.assertEqual(result["schema_id"], "agent.run.sequential.function_tool_inspection.v1")
         self.assertEqual(result["classification"], "completed")
@@ -139,7 +148,15 @@ class FunctionToolRunInspectionTests(unittest.TestCase):
                         )
                     target.commit()
                 result = inspect_function_tool_run(
-                    home=home, job_id=h.job.id, after_sequence=1, page_limit=1
+                    home=home,
+                    job_id=h.job.id,
+                    after_sequence=1,
+                    page_limit=1,
+                    # This is a disposable copied evidence database, not a
+                    # newly admitted home. Pin the original identity explicitly.
+                    storage_provider=replace(
+                        select_core_storage(h.home).conversation_storage(), path=path
+                    ),
                 )
                 self.assertEqual(result["classification"], "structural_invalid")
                 self.assertIsNone(result["record"])

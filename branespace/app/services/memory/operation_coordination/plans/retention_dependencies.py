@@ -9,9 +9,6 @@ from branespace.app.services.extensions.management.settings import (
     PluginSettingsSnapshotResult,
     get_plugin_settings,
 )
-from branespace.app.services.extensions.management.settings.commands import (
-    resolve_activated_plugin_settings_schema,
-)
 from branespace.app.services.extensions.runtime import (
     ActivatedPluginManifestDigest,
     ModelInferenceProviderAuthorityDescriptor,
@@ -224,32 +221,28 @@ def _memory_model_selector(
         selected_plugin_ids=(memory_activation.plugin_id,),
     )
     if publication is None:
-        artifact = resolve_activated_plugin_settings_schema(
-            home=home,
-            plugin_source_roots=source_roots,
-            plugin_id=memory_activation.plugin_id,
-        )
-    else:
-        records = tuple(
-            record
-            for record in publication._source_discovery().records
-            if record.manifest.id == memory_activation.plugin_id
-        )
-        if (
-            len(records) != 1
-            or manifest_contract_digest(records[0].manifest) != memory_activation.manifest_digest
-        ):
-            raise _unavailable()
-        manifest = records[0].manifest
-        artifact = PluginSettingsSchemaArtifact(
-            plugin_id=manifest.id,
-            plugin_version=manifest.version,
-            manifest_digest=memory_activation.manifest_digest,
-            schema=manifest.settings_schema,
-        )
+        raise _unavailable()
+    records = tuple(
+        record
+        for record in publication._source_discovery().records
+        if record.manifest.id == memory_activation.plugin_id
+    )
+    if (
+        len(records) != 1
+        or manifest_contract_digest(records[0].manifest) != memory_activation.manifest_digest
+    ):
+        raise _unavailable()
+    manifest = records[0].manifest
+    artifact = PluginSettingsSchemaArtifact(
+        plugin_id=manifest.id,
+        plugin_version=manifest.version,
+        manifest_digest=memory_activation.manifest_digest,
+        schema=manifest.settings_schema,
+    )
     inspection = get_plugin_settings(
         home=home,
         plugin_id=memory_activation.plugin_id,
+        storage_provider=runtime_snapshot._publication_metadata.storage_provider,
     )
     if (
         type(artifact) is not PluginSettingsSchemaArtifact

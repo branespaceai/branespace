@@ -11,14 +11,7 @@ from branespace.app.services.agents.debugging.history import (
 )
 from branespace.app.services.agents.debugging.projection import configured_graph, request_graph
 from branespace.app.services.agents.debugging.values import bounded_json_value
-from branespace.app.services.agents.sequential_presets.function_tools import (
-    FunctionToolPresetNotFound,
-    FunctionToolPresetService,
-)
-from branespace.app.services.agents.sequential_presets.queries import (
-    SequentialAgentRunCompositionPresetQueryNotFound,
-    get_sequential_agent_run_composition_preset,
-)
+from branespace.app.services.agents.sequential_presets.queries import preset_result
 from branespace.bootstrap.home.paths import resolve_home
 from branespace.surfaces.http.features.agents.agent_debugger.contracts import (
     AgentDebuggerNotFound,
@@ -39,8 +32,20 @@ _ERRORS = (
 
 class AppAgentDebuggerEndpoint:
     def __init__(
-        self, *, app_home, capture_store, presenter_registry, shell_origin, mounted_runtime
+        self,
+        *,
+        app_home,
+        capture_store,
+        presenter_registry,
+        shell_origin,
+        mounted_runtime,
+        storage_provider,
+        expected_history=None,
     ):
+        if storage_provider is None:
+            raise TypeError("Debugger requires selected storage.")
+        self._storage = storage_provider
+        self._history = expected_history
         self._home = resolve_home(app_home)
         self._captures = capture_store
         self._presenters = presenter_registry
@@ -76,7 +81,13 @@ class AppAgentDebuggerEndpoint:
     def inspect_profile(self, *, preset_id, expected_revision, **surface):
         with _errors():
             surface, profile = self._begin(preset_id, expected_revision, surface)
-            history = recent_profile_runs(self._home, preset_id, limit=_HISTORY_LIMIT)
+            history = recent_profile_runs(
+                self._home,
+                preset_id,
+                limit=_HISTORY_LIMIT,
+                storage_provider=self._storage,
+                expected_history=self._history,
+            )
             snapshots = {item["move_id"]: item for item in self._captures.snapshots(preset_id)}
             runs = []
             for run in history:
@@ -134,7 +145,13 @@ class AppAgentDebuggerEndpoint:
     def inspect_request(self, *, preset_id, expected_revision, move_id, **surface):
         with _errors():
             surface, _ = self._begin(preset_id, expected_revision, surface)
-            record = profile_model_round(self._home, preset_id, move_id)
+            record = profile_model_round(
+                self._home,
+                preset_id,
+                move_id,
+                storage_provider=self._storage,
+                expected_history=self._history,
+            )
             if record is None:
                 raise AgentDebuggerNotFound()
             item = record["round"]
@@ -211,15 +228,13 @@ class AppAgentDebuggerEndpoint:
     def _profile(self, preset_id, expected_revision):
         if type(expected_revision) is not str or not expected_revision:
             raise AgentDebuggerRejected()
-        try:
-            try:
-                profile = FunctionToolPresetService(home=self._home).get(preset_id)
-            except FunctionToolPresetNotFound:
-                profile = get_sequential_agent_run_composition_preset(
-                    home=self._home, preset_id=preset_id
-                )
-        except SequentialAgentRunCompositionPresetQueryNotFound:
-            raise AgentDebuggerNotFound() from None
+        with self._storage.session(readonly=True) as storage, storage.read_snapshot():
+            history = storage.history.require_current(self._history)
+            record = storage.agent_profile_presets.get(preset_id)
+            if record is None:
+                raise AgentDebuggerNotFound()
+            profile = preset_result(record)
+            storage.history.require_current(history)
         if profile.status != "active":
             raise AgentDebuggerNotFound()
         if profile.preset_id != preset_id:

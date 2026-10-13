@@ -33,6 +33,24 @@ from tests.support.architecture.source_references import (
 
 
 class ModelInferenceDownstreamBindingArchitectureTests(unittest.TestCase):
+    def test_composite_delegation_cannot_construct_or_select_storage(self) -> None:
+        path = PACKAGE_ROOT / "app/services/models/inference/delegation_runtime.py"
+        forbidden = (
+            "branespace.data_layer",
+            "branespace.bootstrap",
+            "branespace.app.runtime.storage",
+            "sqlite3",
+            "psycopg",
+        )
+        self.assertEqual(
+            [
+                name
+                for name in imported_module_names(path)
+                if imports_forbidden_prefix(name, forbidden)
+            ],
+            [],
+        )
+
     def _provider_context_symbol_references(
         self,
         *,
@@ -170,7 +188,7 @@ class ModelInferenceDownstreamBindingArchitectureTests(unittest.TestCase):
 
         return tuple(offenders)
 
-    def test_adr_112_provider_binding_context_runtime_wiring_stays_bounded(
+    def test_adr_115_provider_binding_context_runtime_wiring_stays_bounded(
         self,
     ) -> None:
         allowed_paths = {
@@ -178,12 +196,17 @@ class ModelInferenceDownstreamBindingArchitectureTests(unittest.TestCase):
             Path("app") / "services" / "models" / "inference" / "binding_inspection.py",
             Path("app") / "services" / "models" / "inference" / "bindings.py",
             Path("app") / "services" / "models" / "inference" / "bound_invocations.py",
+            Path("app/services/models/inference/_bound_contracts.py"),
             Path("app") / "services" / "models" / "inference" / "commands.py",
             Path("app/services/governance/capabilities/invocations/queries.py"),
             Path("app/services/memory/operation_contracts/bindings.py"),
             Path("app/services/memory/operation_coordination/plans/currentness.py"),
             # Configured Memory retention uses the same narrow provider binding context.
             Path("app/services/memory/operation_coordination/plans/retention_dependencies.py"),
+            # ADR-159 host preparation and detached metadata retain the same binding DTOs.
+            Path("app/services/agents/tools/preparation/model.py"),
+            Path("app/services/agents/tools/preparation/snapshot.py"),
+            Path("app/services/memory/operation_authority/prepared_pair_snapshot.py"),
         }
         forbidden_symbols = (
             "ModelInferenceProviderBindingContext",
@@ -310,12 +333,15 @@ class ModelInferenceDownstreamBindingArchitectureTests(unittest.TestCase):
         self.assertEqual(context_class.bases, [])
         self.assertEqual(context_class.keywords, [])
 
+        # ADR-168/170 add only scoped statistics/receive callbacks. Storage and
+        # captured-record validation inputs remain host construction data.
         expected_slots = (
             "_activity_emitter",
             "_bound_model_inference_invoker",
             "_operation_binding_context",
             "_require_default_connection_by_type",
             "_native_stats_recorder",
+            "_channel_receive_context",
         )
         slots = None
         public_methods = []
@@ -340,6 +366,7 @@ class ModelInferenceDownstreamBindingArchitectureTests(unittest.TestCase):
                 "__init__",
                 "record_native_stats",
                 "operation_binding_context",
+                "channel_receive",
                 "activity_available",
                 "require_default_connection",
                 "invoke_bound_model_inference",
@@ -390,6 +417,7 @@ class ModelInferenceDownstreamBindingArchitectureTests(unittest.TestCase):
             (
                 "app_home",
                 "plugin_source_roots",
+                "storage_provider",
                 "selected_provider_plugin_id",
                 "vault",
                 "secret_value_recorder",
@@ -399,7 +427,9 @@ class ModelInferenceDownstreamBindingArchitectureTests(unittest.TestCase):
                 "bound_connection_type_id",
                 "activity_sink",
                 "operation_authority_guard",
+                "connection_record_validator",
                 "native_stats_sink",
+                "channel_receive_context",
             ),
         )
         self.assertEqual(
@@ -409,12 +439,15 @@ class ModelInferenceDownstreamBindingArchitectureTests(unittest.TestCase):
             (
                 REQUIRED_KEYWORD_ONLY_DEFAULT,
                 REQUIRED_KEYWORD_ONLY_DEFAULT,
+                None,
                 REQUIRED_KEYWORD_ONLY_DEFAULT,
                 REQUIRED_KEYWORD_ONLY_DEFAULT,
                 None,
                 None,
                 None,
                 False,
+                None,
+                None,
                 None,
                 None,
                 None,
@@ -614,9 +647,7 @@ class ModelInferenceDownstreamBindingArchitectureTests(unittest.TestCase):
         service_path = (
             PACKAGE_ROOT / "app" / "services" / "models" / "inference" / "binding_inspection.py"
         )
-        allowed_data_layer_member_imports = (
-            "branespace.data_layer.sqlite.database.manager.database_path",
-        )
+        allowed_data_layer_member_imports = ()
         forbidden_import_prefixes = (
             "branespace.app.cli",
             "branespace.app.server",

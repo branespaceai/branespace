@@ -15,8 +15,11 @@ from branespace.kernel.domain.models.model_inference_authority import (
     ModelInferenceAuthorityScope,
 )
 from branespace.kernel.services.permissions.scoped_grants import ScopedPermissionGrantService
-from tests.support.plugins.lifecycle import install_enable_activate_plugin, write_manifest
-from tests.support.substrate.home import initialized_home
+from tests.support.plugins.lifecycle import (
+    initialized_home,
+    install_enable_activate_plugin,
+    write_manifest,
+)
 
 SCOPED_MODEL_PROVIDER_PLUGIN_ID = "ai.branespace.fixture.scoped_model_provider"
 SCOPED_MODEL_PROVIDER_ID = "ai.branespace.fixture.scoped_model_provider.default"

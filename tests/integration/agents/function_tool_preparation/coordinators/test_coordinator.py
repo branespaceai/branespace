@@ -45,6 +45,7 @@ from tests.integration.agents.function_tool_preparation.initial_consent import (
 )
 from tests.integration.agents.function_tools.execution import test_model_moves as model_fixture
 from tests.support.extensions.mcp_gateway import fault_server, reply
+from tests.support.substrate.home import sqlite_storage_provider
 from tools.repository.repository_paths import REPOSITORY_ROOT
 
 
@@ -178,7 +179,11 @@ class FunctionToolWebCoordinatorTests(unittest.TestCase):
             service._turn_view(terminal).output_text_blocks,
             (worker_fixture.FINAL["assistant_text"],),
         )
-        inspected = inspect_function_tool_run(home=self.h.home, job_id=terminal.job_id)
+        inspected = inspect_function_tool_run(
+            storage_provider=sqlite_storage_provider(self.h.home),
+            home=self.h.home,
+            job_id=terminal.job_id,
+        )
         self.assertEqual(inspected["classification"], "completed")
         self.assertEqual(inspected["record"]["move_count"], 3)
         self.assertEqual(inspected["record"]["known_attempt_count"], 1)
@@ -202,7 +207,11 @@ class FunctionToolWebCoordinatorTests(unittest.TestCase):
         self.assertEqual(seen, [])
         self.assertEqual(len(self.h.requests()), 2)
         self.assertEqual(receipt.state, "denied")
-        inspected = inspect_function_tool_run(home=self.h.home, job_id=terminal.job_id)
+        inspected = inspect_function_tool_run(
+            storage_provider=sqlite_storage_provider(self.h.home),
+            home=self.h.home,
+            job_id=terminal.job_id,
+        )
         self.assertEqual(inspected["classification"], "completed")
         self.assertEqual(inspected["record"]["move_count"], 2)
         self.assertEqual(inspected["record"]["known_unsuccessful_count"], 1)
@@ -217,7 +226,11 @@ class FunctionToolWebCoordinatorTests(unittest.TestCase):
         self.assertIsNone(terminal.output_message_id)
         self.assertEqual(len(seen), 1)
         self.assertEqual(len(self.h.requests()), 1)
-        inspected = inspect_function_tool_run(home=self.h.home, job_id=terminal.job_id)
+        inspected = inspect_function_tool_run(
+            storage_provider=sqlite_storage_provider(self.h.home),
+            home=self.h.home,
+            job_id=terminal.job_id,
+        )
         self.assertEqual(inspected["classification"], "outcome_unknown")
         self.assertEqual(inspected["record"]["move_count"], 2)
         self.assertEqual(inspected["record"]["run_state"], "running")
@@ -256,7 +269,11 @@ class FunctionToolWebCoordinatorTests(unittest.TestCase):
         self.assertEqual(self.h.requests(), [])
         self.assertFalse(self.h.computer_calls.exists())
         self.assertIsNone(self.initialized.custody._prepared)
-        inspected = inspect_function_tool_run(home=self.h.home, job_id=terminal.job_id)
+        inspected = inspect_function_tool_run(
+            storage_provider=sqlite_storage_provider(self.h.home),
+            home=self.h.home,
+            job_id=terminal.job_id,
+        )
         self.assertEqual(inspected["record"]["move_count"], 0)
         self.assertEqual(inspected["record"]["run_state"], "running")
         self.assertIsNone(terminal.output_message_id)
@@ -351,7 +368,9 @@ class FunctionToolCoordinatorTests(unittest.TestCase):
         self.assertEqual(len(self.displays), 1)
         self.assertEqual(result.response["move_count"], 3)
         inspection = inspect_function_tool_run(
-            home=self.f.prepared.profile.home, job_id=result.job_id
+            storage_provider=sqlite_storage_provider(self.f.prepared.profile.home),
+            home=self.f.prepared.profile.home,
+            job_id=result.job_id,
         )
         self.assertEqual(inspection["classification"], "completed")
         self.assertEqual(inspection["record"]["turn_id"], self.f.turn.turn_id)
@@ -373,7 +392,9 @@ class FunctionToolCoordinatorTests(unittest.TestCase):
         self.assertEqual(seen, [])
         self.assertEqual(len(self.displays), 1)
         inspection = inspect_function_tool_run(
-            home=self.f.prepared.profile.home, job_id=result.job_id
+            storage_provider=sqlite_storage_provider(self.f.prepared.profile.home),
+            home=self.f.prepared.profile.home,
+            job_id=result.job_id,
         )
         self.assertEqual(inspection["classification"], "completed")
         self.assertEqual(inspection["record"]["move_count"], 2)
@@ -389,7 +410,9 @@ class FunctionToolCoordinatorTests(unittest.TestCase):
         self.assertEqual(seen, [])
         self.assertEqual(self.displays, [])
         inspection = inspect_function_tool_run(
-            home=self.f.prepared.profile.home, job_id=result.job_id
+            storage_provider=sqlite_storage_provider(self.f.prepared.profile.home),
+            home=self.f.prepared.profile.home,
+            job_id=result.job_id,
         )
         self.assertEqual(inspection["classification"], "failed")
         self.assertEqual(inspection["record"]["move_count"], 1)
@@ -407,7 +430,9 @@ class FunctionToolCoordinatorTests(unittest.TestCase):
         self.assertIsNone(result.output_message_id)
         self.assertEqual(len(seen), 1)
         inspection = inspect_function_tool_run(
-            home=self.f.prepared.profile.home, job_id=result.job_id
+            storage_provider=sqlite_storage_provider(self.f.prepared.profile.home),
+            home=self.f.prepared.profile.home,
+            job_id=result.job_id,
         )
         self.assertEqual(inspection["classification"], "outcome_unknown")
         self.assertEqual(inspection["record"]["move_count"], 2)
@@ -440,7 +465,9 @@ class FunctionToolCoordinatorTests(unittest.TestCase):
         self.assertEqual(seen, [])
         self.assertEqual(self.hosts, [])
         inspection = inspect_function_tool_run(
-            home=self.f.prepared.profile.home, job_id=result.job_id
+            storage_provider=sqlite_storage_provider(self.f.prepared.profile.home),
+            home=self.f.prepared.profile.home,
+            job_id=result.job_id,
         )
         self.assertEqual(inspection["record"]["move_count"], 0)
         self.assertEqual(owner.harness.requests(), [])
@@ -472,7 +499,9 @@ class FunctionToolCoordinatorTests(unittest.TestCase):
             (worker_fixture.FINAL["assistant_text"],),
         )
         inspection = inspect_function_tool_run(
-            home=self.f.prepared.profile.home, job_id=completed.job_id
+            storage_provider=sqlite_storage_provider(self.f.prepared.profile.home),
+            home=self.f.prepared.profile.home,
+            job_id=completed.job_id,
         )
         self.assertEqual(inspection["classification"], "completed")
         self.assertEqual(inspection["record"]["turn_state"], "completed")
@@ -498,7 +527,9 @@ class FunctionToolCoordinatorTests(unittest.TestCase):
         self.assertIsNone(cancelled.output_message_id)
         self.assertEqual(cancelled.revision, 5)
         inspection = inspect_function_tool_run(
-            home=self.f.prepared.profile.home, job_id=result.job_id
+            storage_provider=sqlite_storage_provider(self.f.prepared.profile.home),
+            home=self.f.prepared.profile.home,
+            job_id=result.job_id,
         )
         self.assertEqual(inspection["classification"], "completed")
         self.assertEqual(inspection["record"]["turn_state"], "cancelled")
@@ -526,10 +557,10 @@ class FunctionToolCoordinatorTests(unittest.TestCase):
         inspect = turn_execution._inspect_bound_run
         inspected = 0
 
-        def missing_once(home, claimed):
+        def missing_once(home, claimed, **storage):
             nonlocal inspected
             inspected += 1
-            return None if inspected == 1 else inspect(home, claimed)
+            return None if inspected == 1 else inspect(home, claimed, **storage)
 
         with patch.object(turn_execution, "_inspect_bound_run", side_effect=missing_once):
             terminal, seen = self.execute(
@@ -540,7 +571,9 @@ class FunctionToolCoordinatorTests(unittest.TestCase):
         self.assertIsNone(terminal.move_id)
         self.assertEqual(len(seen), 1)
         inspection = inspect_function_tool_run(
-            home=self.f.prepared.profile.home, job_id=terminal.job_id
+            storage_provider=sqlite_storage_provider(self.f.prepared.profile.home),
+            home=self.f.prepared.profile.home,
+            job_id=terminal.job_id,
         )
         self.assertEqual(inspection["classification"], "outcome_unknown")
         self.assertEqual(inspection["record"]["move_count"], 2)
@@ -556,7 +589,9 @@ class FunctionToolCoordinatorTests(unittest.TestCase):
         ):
             self.execute(runner=execute_function_tool_cli_turn)
         inspection = inspect_function_tool_run(
-            home=self.f.prepared.profile.home, job_id=turn.job_id
+            storage_provider=sqlite_storage_provider(self.f.prepared.profile.home),
+            home=self.f.prepared.profile.home,
+            job_id=turn.job_id,
         )
         self.assertEqual(inspection["classification"], "completed")
         self.assertEqual(inspection["record"]["turn_state"], "completed")
@@ -577,7 +612,9 @@ class FunctionToolCoordinatorTests(unittest.TestCase):
         self.assertIsNone(terminal.output_message_id)
         self.assertEqual(len(seen), 1)
         inspection = inspect_function_tool_run(
-            home=self.f.prepared.profile.home, job_id=terminal.job_id
+            storage_provider=sqlite_storage_provider(self.f.prepared.profile.home),
+            home=self.f.prepared.profile.home,
+            job_id=terminal.job_id,
         )
         self.assertEqual(inspection["classification"], "completed")
         self.assertEqual(inspection["record"]["run_state"], "completed")

@@ -8,7 +8,6 @@ and transfer the prepared custody before creating a worker or dispatching effect
 from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
-from contextlib import closing
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from threading import get_ident
@@ -44,8 +43,7 @@ from branespace.app.services.agents.tools.authority.execution_facts import (
 from branespace.app.services.agents.tools.preparation.profile import (
     PreparedFunctionToolProfile,
 )
-from branespace.data_layer.sqlite.database.manager import connect_readonly_database, database_path
-from branespace.data_layer.sqlite.governance.agent_run_policy import read_agent_run_policy
+from branespace.app.services.agents.tools.preparation.storage import profile_read_session
 from branespace.kernel.domain.agents.runs.agent_run_contracts import (
     AgentRunInitiator,
     AgentRunRequest,
@@ -273,8 +271,8 @@ def _prepare_initial_consent(
             else "local.cli"
         )
         issued = _instant(now)
-        with closing(connect_readonly_database(database_path(profile.home))) as connection:
-            model_policy = read_agent_run_policy(connection)
+        with profile_read_session(profile.home, profile.agent.generation) as session:
+            model_policy = session.agent_run_policy.inspect()
         binding = profile.bind(computer=computer, memory=memory)
         value, policy = binding.payload, computer.policy.payload
         artifact_inputs = _contextual_artifact_inputs(artifact_inputs)

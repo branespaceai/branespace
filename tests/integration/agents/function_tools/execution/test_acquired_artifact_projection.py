@@ -19,12 +19,21 @@ from branespace.app.services.agents.sessions.contracts.errors import (
     AgentSessionNotFound,
     AgentSessionUnavailable,
 )
+from branespace.app.services.agents.sessions.lifecycle.commands import AgentSessionService
+from branespace.app.services.agents.sessions.lifecycle.personal_storage import (
+    require_personal_scope,
+)
+from branespace.app.services.agents.sessions.personal import artifacts as personal_artifacts
+from branespace.app.services.agents.sessions.personal.storage import PersonalTurnAccess
 from branespace.app.services.agents.sessions.projections import queries
 from branespace.app.services.agents.sessions.projections.acquired_artifacts import (
     read_acquired_artifacts,
 )
 from branespace.app.services.agents.tools.execution.artifact_custody import (
     RunArtifactCustodyUnavailable,
+)
+from branespace.data_layer.sqlite.agents.conversation_turns.composition import (
+    SQLiteConversationSession,
 )
 from branespace.data_layer.sqlite.extensions.runtime.store import SQLiteRuntimeStore
 from branespace.kernel.domain.agents.sessions.session_turns import (
@@ -109,6 +118,16 @@ class AcquiredArtifactProjectionTests(unittest.TestCase):
             terminal_at="2026-09-26T00:00:01.000Z",
         )
         self.connection.commit()
+        storage = SQLiteConversationSession(self.connection)
+        principal = require_personal_scope(storage)
+        self.context = SimpleNamespace(
+            session=storage,
+            principal_scope=principal,
+            turns=PersonalTurnAccess(
+                storage.personal_turns, principal, (self.execution_profile,), None
+            ),
+        )
+        self.service = AgentSessionService(app_home=self.home, plugin_source_roots=())
 
     def receipt(self, content):
         metadata = _metadata() | {
@@ -197,7 +216,21 @@ class AcquiredArtifactProjectionTests(unittest.TestCase):
         return artifact, terminal, relation
 
     def project(self):
-        return read_acquired_artifacts(self.connection, app_home=self.home, record=self.record)
+        return read_acquired_artifacts(
+            storage=self.context.session,
+            principal_scope=self.context.principal_scope,
+            app_home=self.home,
+            record=self.record,
+        )
+
+    def test_private_owner_loss_withholds_acquired_metadata(self):
+        artifact, *_ = self.acquire()
+        self.connection.execute(
+            "DELETE FROM resource_ownerships WHERE resource_id=?", (artifact.artifact_id,)
+        )
+        self.connection.commit()
+        with self.assertRaises(AgentSessionUnavailable):
+            self.project()
 
     def test_known_acquisition_is_readable_after_failed_or_unknown_turn_without_disclosure(self):
         content = b"known snapshot before later failure"
@@ -206,7 +239,7 @@ class AcquiredArtifactProjectionTests(unittest.TestCase):
             with self.subTest(state=state):
                 self.record.state = state
                 self.assertEqual(self.project(), (artifact.attachment(),))
-                view = queries._turn_view(self.home, self.record)
+                view = queries._turn_view(self.home, self.record, context=self.context)
                 self.assertIsNone(view.acquired_artifacts_error)
                 self.assertEqual(
                     view.acquired_artifacts[0].artifact_version_id, artifact.artifact_version_id
@@ -215,25 +248,16 @@ class AcquiredArtifactProjectionTests(unittest.TestCase):
                 self.assertEqual(view.output_artifacts, ())
                 self.assertFalse(view.attachment_egress_confirmed)
                 with (
-                    patch.object(
-                        queries.SQLiteAgentSessionTurnStore, "get", return_value=self.record
-                    ),
-                    patch.object(
-                        queries.SQLiteAgentSessionTurnStore,
-                        "get_session",
-                        return_value=SimpleNamespace(archived=False),
-                    ),
+                    patch.object(personal_artifacts, "_private_turn", return_value=self.record),
                 ):
-                    selected = queries.read_artifact_content(
-                        app_home=self.home,
+                    selected = self.service.read_artifact_content(
                         session_id=self.record.conversation_id,
                         turn_id=self.record.turn_id,
                         artifact_version_id=artifact.artifact_version_id,
                     )
                     self.assertEqual(selected.content, content)
                     with self.assertRaises(AgentSessionNotFound):
-                        queries.read_artifact_content(
-                            app_home=self.home,
+                        self.service.read_artifact_content(
                             session_id=self.record.conversation_id,
                             turn_id=self.record.turn_id,
                             artifact_version_id=str(uuid4()),
@@ -252,7 +276,7 @@ class AcquiredArtifactProjectionTests(unittest.TestCase):
         self.assertEqual(self.project(), ())
         self.receipt(b"read but import never committed")
         self.assertEqual(self.project(), ())
-        view = queries._turn_view(self.home, self.record)
+        view = queries._turn_view(self.home, self.record, context=self.context)
         self.assertEqual(view.acquired_artifacts, ())
         self.assertIsNone(view.acquired_artifacts_error)
 
@@ -300,25 +324,19 @@ class AcquiredArtifactProjectionTests(unittest.TestCase):
         self.connection.execute(mutations[-1][1], mutations[-1][2])
         self.connection.commit()
         self.assertEqual(
-            queries._read_acquired_artifacts(self.home, self.record),
+            queries._read_acquired_artifacts(self.home, self.record, context=self.context),
             ((), "Acquired file metadata could not be verified."),
         )
-        view = queries._turn_view(self.home, self.record)
+        view = queries._turn_view(self.home, self.record, context=self.context)
         self.assertEqual(view.acquired_artifacts, ())
         self.assertEqual(
             view.acquired_artifacts_error, "Acquired file metadata could not be verified."
         )
         with (
-            patch.object(queries.SQLiteAgentSessionTurnStore, "get", return_value=self.record),
-            patch.object(
-                queries.SQLiteAgentSessionTurnStore,
-                "get_session",
-                return_value=SimpleNamespace(archived=False),
-            ),
+            patch.object(personal_artifacts, "_private_turn", return_value=self.record),
             self.assertRaises(AgentSessionUnavailable),
         ):
-            queries.read_artifact_content(
-                app_home=self.home,
+            self.service.read_artifact_content(
                 session_id=self.record.conversation_id,
                 turn_id=self.record.turn_id,
                 artifact_version_id=artifact.artifact_version_id,
@@ -332,7 +350,9 @@ class AcquiredArtifactProjectionTests(unittest.TestCase):
         selected = validate_agent_session_turn_attachments(
             self.project(), attachment_egress_confirmed=True
         )
-        _require_current_attachment_graph(self.connection, app_home=self.home, attachments=selected)
+        _require_current_attachment_graph(
+            self.context.session, app_home=self.home, attachments=selected
+        )
         workspace = AgentSessionOperationWorkspace.prepare(
             home=self.home, turn_id=str(uuid4()), attachments=selected
         )

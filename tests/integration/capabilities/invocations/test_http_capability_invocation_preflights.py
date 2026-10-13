@@ -5,7 +5,6 @@ import tempfile
 import unittest
 from contextlib import closing
 from pathlib import Path
-from unittest.mock import patch
 
 from fastapi.testclient import TestClient  # noqa: F401
 
@@ -58,7 +57,7 @@ from tests.support.plugins.lifecycle import (
     install_enable_activate_plugin,
     write_manifest,
 )
-from tests.support.substrate.home import initialized_home
+from tests.support.substrate.home import initialized_home, sqlite_storage_provider
 
 SNAPSHOT_PROVIDER_PLUGIN_ID = "ai.branespace.fixture.snapshot_provider"
 SNAPSHOT_PROVIDER_ID = "ai.branespace.fixture.snapshot_provider.default"
@@ -81,6 +80,7 @@ class HttpCapabilityInvocationPreflightSurfaceTests(unittest.TestCase):
             result = AppCapabilityInvocationPreflightReader(
                 app_home=app_home,
                 plugin_source_roots=(PLUGIN_SOURCE_ROOT,),
+                storage_provider=sqlite_storage_provider(app_home),
             ).inspect_preflight(
                 caller_plugin_id=CALLER_PLUGIN_ID,
                 capability_name=CAPABILITY_NAME,
@@ -189,7 +189,9 @@ class HttpCapabilityInvocationPreflightSurfaceTests(unittest.TestCase):
         )
 
     def test_server_runtime_diagnostic_gets_reuse_mounted_runtime_snapshot(self) -> None:
-        from branespace.app.server.application.main import create_server_app
+        from tests.support.http.local_server import (
+            create_server_app_with_local_secret as create_server_app,
+        )
 
         with tempfile.TemporaryDirectory() as tmpdir:
             root = Path(tmpdir)
@@ -211,14 +213,10 @@ class HttpCapabilityInvocationPreflightSurfaceTests(unittest.TestCase):
                 plugin_source_root,
             )
 
-            with patch(
-                "branespace.app.server.application.main.generate_local_http_command_authority_token",
-                return_value="local-secret",
-            ):
-                app = create_server_app(
-                    app_home=app_home,
-                    plugin_source_roots=(plugin_source_root,),
-                )
+            app = create_server_app(
+                app_home=app_home,
+                plugin_source_roots=(plugin_source_root,),
+            )
 
             self.assertEqual(counter_path.read_text(encoding="utf-8"), "1")
             with TestClient(app) as client:
@@ -240,7 +238,9 @@ class HttpCapabilityInvocationPreflightSurfaceTests(unittest.TestCase):
     def test_preflight_endpoint_reports_missing_database_without_creating_it(
         self,
     ) -> None:
-        from branespace.app.server.application.main import create_server_app
+        from tests.support.http.local_server import (
+            create_permission_inspection_app as create_server_app,
+        )
 
         with tempfile.TemporaryDirectory() as tmpdir:
             app_home = Path(tmpdir) / ".branespace"
@@ -265,7 +265,9 @@ class HttpCapabilityInvocationPreflightSurfaceTests(unittest.TestCase):
             self.assertTrue(body["command_allowed"])
             self.assertEqual(body["preflight_state"], "unavailable")
             self.assertEqual(body["admission_state"], "unavailable")
-            self.assertEqual(body["database_error"], "database missing")
+            self.assertEqual(
+                body["database_error"], "Selected runtime storage facts are unavailable."
+            )
             self.assertEqual(body["providers"], [])
             self.assertFalse(database_path(app_home).exists())
             self.assertFalse(app_home.exists())

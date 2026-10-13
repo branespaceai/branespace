@@ -2,9 +2,6 @@
 
 from datetime import UTC, datetime, timedelta
 
-from branespace.data_layer.sqlite.governance.command_idempotency.store import (
-    SQLiteCommandIdempotencyRegistry,
-)
 from branespace.kernel.domain.governance.command_idempotency import (
     CommandIdempotencyRecordState,
     CommandIdempotencyReservationState,
@@ -39,10 +36,8 @@ class RoutingCommand:
         self.digest = command_idempotency_request_digest(scope=self.scope, payload=payload)
         self.key = key
 
-    def completed(self, connection):
-        record = SQLiteCommandIdempotencyRegistry(connection).get(
-            scope=self.scope, idempotency_key=self.key
-        )
+    def completed(self, registry):
+        record = registry.get(scope=self.scope, idempotency_key=self.key)
         if record is None:
             return None
         if record.request_digest != self.digest:
@@ -51,9 +46,9 @@ class RoutingCommand:
             raise RoutingProfileOutcomeUnknown("routing_profile_command_unconfirmed")
         return record
 
-    def reserve(self, connection):
+    def reserve(self, registry):
         now = datetime.now(UTC)
-        value = SQLiteCommandIdempotencyRegistry(connection).reserve(
+        value = registry.reserve(
             scope=self.scope,
             idempotency_key=self.key,
             request_digest=self.digest,
@@ -69,8 +64,8 @@ class RoutingCommand:
             raise RoutingProfileConflict("routing_profile_idempotency_conflict")
         return value
 
-    def complete(self, connection, reservation, event_id=None, sequence=None):
-        SQLiteCommandIdempotencyRegistry(connection).complete(
+    def complete(self, registry, reservation, event_id=None, sequence=None):
+        registry.complete(
             expected_reservation=reservation.record,
             scope=self.scope,
             idempotency_key=self.key,

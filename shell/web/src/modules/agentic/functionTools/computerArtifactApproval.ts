@@ -103,18 +103,20 @@ export class ComputerArtifactApprovalControls {
     if (this.#disposed || this.#turnId !== turnId) return;
     this.#abort = new AbortController();
     this.#observationStopped = false;
-    this.#task = this.observe(this.#abort.signal);
+    this.#task = this.observe(this.#abort.signal, true);
   }
 
-  private async observe(signal: AbortSignal): Promise<void> {
+  private async observe(signal: AbortSignal, readImmediately = false): Promise<void> {
     let failedSince: number | undefined;
     while (!signal.aborted && this.#turnId) {
       const turnId = this.#turnId;
       try {
         const observed = await this.#observations.read(signal, (requestSignal, waitMilliseconds) => this.operations.observeComputerArtifact!({
           sessionId: this.sessionId, turnId, afterRevision: this.#revision,
-          waitMilliseconds, signal: AbortSignal.any([requestSignal, AbortSignal.timeout(30_000)]),
+          waitMilliseconds: readImmediately ? 0 : waitMilliseconds,
+          signal: AbortSignal.any([requestSignal, AbortSignal.timeout(30_000)]),
         }));
+        readImmediately = false;
         if (signal.aborted) return;
         failedSince = undefined;
         this.#revision = observed.revision;

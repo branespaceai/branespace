@@ -55,6 +55,7 @@ from branespace.kernel.domain.computer.resources.resource_sealing import (
 from branespace.kernel.domain.governance.commands import LOCAL_CLI_COMMAND_ORIGIN
 from tests.support.computer.surfaces.terminals import _Terminal
 
+STORAGE_PROVIDER = object()
 APP_HOME = Path("/tmp/brane-computer-cli-home").resolve()
 SOURCE_ROOT_ONE = Path("/tmp/brane-computer-cli-plugins-one")
 SOURCE_ROOT_TWO = Path("/tmp/brane-computer-cli-plugins-two")
@@ -273,16 +274,19 @@ class ComputerExecutionCliTests(unittest.TestCase):
             ],
         )
         load.assert_called_once_with(
+            storage_provider=STORAGE_PROVIDER,
             home=APP_HOME,
             plugin_source_roots=(SOURCE_ROOT_ONE, SOURCE_ROOT_TWO),
         )
         gates_type.assert_called_once_with()
         service_type.assert_called_once_with(
+            storage_provider=STORAGE_PROVIDER,
             app_home=APP_HOME,
             catalog=runtime.computer_resources,
             process_gates=gates_type.return_value,
         )
         list_resources.assert_called_once_with(
+            storage_provider=STORAGE_PROVIDER,
             home=APP_HOME,
             catalog=runtime.computer_resources,
         )
@@ -316,6 +320,7 @@ class ComputerExecutionCliTests(unittest.TestCase):
             },
         )
         approve.assert_called_once_with(
+            storage_provider=STORAGE_PROVIDER,
             app_home=APP_HOME,
             packet_payload=packet_payload,
         )
@@ -501,11 +506,13 @@ class ComputerExecutionCliTests(unittest.TestCase):
         self.assertEqual(approve_code, 0)
         self.assertEqual(approve_stderr, "")
         self.assertEqual(approve_stdout, '{"state":"approved"}\n')
-        approve.assert_called_once_with(app_home=APP_HOME)
+        approve.assert_called_once_with(app_home=APP_HOME, storage_provider=STORAGE_PROVIDER)
         self.assertEqual(show_code, 0)
         self.assertEqual(show_stderr, "")
         self.assertIn(OPERATION_ID, show_stdout)
-        inspect.assert_called_once_with(home=APP_HOME, operation_id=OPERATION_ID)
+        inspect.assert_called_once_with(
+            home=APP_HOME, operation_id=OPERATION_ID, storage_provider=STORAGE_PROVIDER
+        )
         load.assert_not_called()
 
     def execute_args(
@@ -536,7 +543,15 @@ class ComputerExecutionCliTests(unittest.TestCase):
     def run_cli(self, argv: list[str]) -> tuple[int, str, str]:
         stdout = io.StringIO()
         stderr = io.StringIO()
-        with redirect_stdout(stdout), redirect_stderr(stderr):
+        with (
+            redirect_stdout(stdout),
+            redirect_stderr(stderr),
+            patch.object(
+                computer_cli,
+                "select_core_storage",
+                return_value=SimpleNamespace(conversation_storage=lambda: STORAGE_PROVIDER),
+            ),
+        ):
             try:
                 code = main(argv)
             except SystemExit as exc:

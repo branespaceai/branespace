@@ -101,7 +101,7 @@ describe("Conversation index recovery", () => {
     } finally { dispose(); host.remove(); vi.useRealTimers(); }
   });
 
-  test("keeps the same failure panel through snapshots and pending indexing until recovery is confirmed", async () => {
+  test("keeps failure details through snapshots and pending indexing until recovery is confirmed", async () => {
     const session = spatialAgentSession();
     const target = secondaryAgentSession();
     const operations = agenticViewOperationsForSessions([session, target]);
@@ -129,23 +129,39 @@ describe("Conversation index recovery", () => {
       const panel = host.querySelector<HTMLElement>(".conversation-recovery")!;
       expect(panel.hidden).toBe(true);
       await vi.advanceTimersByTimeAsync(5_000);
-      expect(panel.textContent).toContain("Related conversations could not be checked.");
-      const notice = panel.querySelector('[role="alert"]');
-      const retry = panel.querySelector<HTMLButtonElement>(".spatial-retrieval-retry")!;
-      retry.focus();
+      expect(panel.querySelector('[role="alert"]')).toBeNull();
+      expect(panel.textContent).not.toContain("Related conversations could not be checked.");
+      const trigger = host.querySelector<HTMLButtonElement>('[aria-label="Related conversations unavailable"]')!;
+      expect(trigger.hidden).toBe(false);
+      trigger.focus();
       snapshot?.({ ...session });
       await vi.advanceTimersByTimeAsync(0);
       expect(query).toHaveBeenCalledOnce();
-      expect(panel.querySelector('[role="alert"]')).toBe(notice);
-      expect(document.activeElement).toBe(retry);
+      expect(host.querySelector('[aria-label="Related conversations unavailable"]')).toBe(trigger);
+      expect(document.activeElement).toBe(trigger);
+      trigger.click();
+      await vi.advanceTimersByTimeAsync(0);
+      const dialog = document.querySelector<HTMLElement>('[role="dialog"]')!;
+      expect(dialog.textContent).toContain("Related conversations could not be checked.");
+      expect(query).toHaveBeenCalledOnce();
+      const retry = Array.from(dialog.querySelectorAll<HTMLButtonElement>("button"))
+        .find(button => button.textContent === "Refresh related conversations")!;
+      const row = retry.closest("section")!;
+      retry.focus();
       retry.click();
       await vi.advanceTimersByTimeAsync(0);
       expect(query).toHaveBeenCalledTimes(2);
-      expect(panel.hidden).toBe(false);
-      expect(panel.querySelector('[role="alert"]')).toBe(notice);
-      expect(document.activeElement).toBe(retry);
+      expect(trigger.hidden).toBe(false);
+      expect(row.hidden).toBe(false);
+      expect(row.textContent).toContain("Related conversations could not be checked.");
+      expect(row.querySelector("button")).toBe(retry);
+      expect(retry.disabled).toBe(true);
+      expect(retry.textContent).toBe("Checking…");
       await vi.advanceTimersByTimeAsync(2_000);
       expect(query).toHaveBeenCalledTimes(3);
+      expect(trigger.hidden).toBe(true);
+      expect(row.hidden).toBe(true);
+      expect(dialog.textContent).toContain("The latest related-item check no longer reports this problem.");
       expect(panel.hidden).toBe(true);
     } finally { vi.useRealTimers(); }
   });
@@ -176,7 +192,8 @@ describe("Conversation index recovery", () => {
       expect(host.textContent).toContain("Reindexing needed (4)");
       expect(host.textContent).not.toContain("Related conversations could not be checked.");
       await vi.advanceTimersByTimeAsync(5_000);
-      expect(host.textContent).toContain("Related conversations could not be checked.");
+      expect(host.textContent).not.toContain("Related conversations could not be checked.");
+      expect(host.querySelector<HTMLButtonElement>('[aria-label="Related conversations unavailable"]')?.hidden).toBe(false);
     } finally { vi.useRealTimers(); }
     const panel = host.querySelector<HTMLElement>(".conversation-recovery")!;
     expect(panel.nextElementSibling?.classList.contains("agentic-composer")).toBe(true);
@@ -187,16 +204,26 @@ describe("Conversation index recovery", () => {
     index.update(4);
     expect(document.activeElement).toBe(review);
     review.click();
-    expect(index.source.review).toHaveBeenCalledExactlyOnceWith(true);
+    // An optional lookup failure is inspected separately; it is not an index diagnosis.
+    expect(index.source.review).toHaveBeenCalledExactlyOnceWith(false);
     // The other owner still reports a failure after indexes recover.
     index.update(0);
-    expect(panel.hidden).toBe(false);
     expect(panel.textContent).not.toContain("Reindexing needed");
-    expect(panel.textContent).toContain("Related conversations could not be checked.");
+    expect(panel.querySelector(".agentic-notice")).toBeNull();
+    const trigger = host.querySelector<HTMLButtonElement>('[aria-label="Related conversations unavailable"]')!;
+    expect(trigger.hidden).toBe(false);
+    expect(operations.querySpatialSemanticNeighborhood).toHaveBeenCalledOnce();
     index.update(4);
+    trigger.click();
+    await waitFor(() => document.querySelector('[role="dialog"]') !== null);
+    const dialog = document.querySelector<HTMLElement>('[role="dialog"]')!;
+    expect(dialog.textContent).toContain("Related conversations could not be checked.");
+    expect(operations.querySpatialSemanticNeighborhood).toHaveBeenCalledOnce();
     unavailable = false;
-    panel.querySelector<HTMLButtonElement>(".spatial-retrieval-retry")!.click();
-    await waitFor(() => !panel.textContent?.includes("could not be checked"));
+    Array.from(dialog.querySelectorAll<HTMLButtonElement>("button"))
+      .find(button => button.textContent === "Refresh related conversations")!.click();
+    await waitFor(() => trigger.hidden === true);
+    expect(operations.querySpatialSemanticNeighborhood).toHaveBeenCalledTimes(2);
     expect(panel.hidden).toBe(false);
     expect(panel.textContent).toContain("Reindexing needed (4)");
     expect(panel.querySelector('[role="status"]')).not.toBeNull();

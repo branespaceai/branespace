@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 from collections.abc import Callable, Mapping
-from contextlib import closing
 from dataclasses import replace
 from typing import Any
 
@@ -18,23 +17,23 @@ from branespace.app.services.governance.capabilities.invocations import (
 from branespace.app.services.governance.capabilities.invocations.queries import (
     _invoke_untyped_prepared_capability_provider,
 )
+from branespace.app.services.governance.permissions.storage import select_permission_storage
 from branespace.app.services.models.inference.commands import (
     prepare_model_inference_provider_invocation,
 )
 from branespace.app.services.models.inference.invocation_events import (
     ModelInvocationEventContext,
     model_invocation_context_from_prepared,
+    record_model_invocation_terminal_event_in_current_transaction,
     terminal_metadata_from_result,
 )
-from branespace.data_layer.sqlite.database.manager import (
-    connect_existing_database,
-    database_path,
+from branespace.kernel.domain.agents.runs.agent_run_facts import (
+    parse_agent_run_model_inference_intent_payload,
 )
-from branespace.data_layer.sqlite.substrate.events.store import SQLiteEventStore
-from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
 from branespace.kernel.domain.agents.runs.agent_run_primitives import (
     AGENT_RUN_EVENT_SOURCE,
     AGENT_RUN_MODEL_INFERENCE_INTENT_EVENT_TYPE,
+    AGENT_RUN_RISK_CLASS,
 )
 from branespace.kernel.domain.agents.runs.capability_invocation_traces import (
     CAPABILITY_INVOCATION_PROVIDER_ERROR_TYPE,
@@ -44,26 +43,39 @@ from branespace.kernel.domain.agents.runs.capability_invocation_traces import (
     CAPABILITY_INVOCATION_TRACE_EVENT_SOURCE,
     CAPABILITY_INVOCATION_TRACED_EVENT_TYPE,
 )
+from branespace.kernel.domain.capabilities.capability_invocations import (
+    CapabilityInvocationRequestEnvelope,
+    CapabilityInvocationResponseEnvelope,
+)
 from branespace.kernel.domain.capabilities.provider_failures import (
     provider_failure_code_or_default,
 )
 from branespace.kernel.domain.models.model_inference import (
+    MODEL_INFER_CAPABILITY_NAME,
+    MODEL_INFER_REQUEST_SCHEMA_ID,
     MODEL_INFER_RESPONSE_SCHEMA_ID,
     ModelInferenceContractValidationError,
+    ModelInferenceRequest,
     ModelInferenceResponse,
+    selected_model_id,
+)
+from branespace.kernel.domain.models.model_inference_authority import ModelInferenceAuthorityScope
+from branespace.kernel.domain.models.model_inference_contextual import (
+    MODEL_INFER_CONTEXTUAL_REQUEST_SCHEMA_ID,
+    ContextualModelInferenceRequest,
 )
 from branespace.kernel.domain.models.model_invocations import (
-    MODEL_INVOCATION_COMPLETED_EVENT_TYPE,
     MODEL_INVOCATION_EVENT_SOURCE,
-    MODEL_INVOCATION_FAILED_EVENT_TYPE,
-    MODEL_INVOCATION_RESPONSE_INVALID_EVENT_TYPE,
     MODEL_INVOCATION_STARTED_EVENT_TYPE,
     MODEL_RESPONSE_CONTRACT_INVALID_REASON,
     model_invocation_started_payload,
-    model_invocation_terminal_payload,
 )
 from branespace.kernel.domain.substrate.events import Event
-from branespace.kernel.ports.substrate.transactions import TransactionOutcomeUnknownError
+from branespace.kernel.ports.agents.conversation_storage import ConversationStorageSession
+from branespace.kernel.ports.substrate.transactions import (
+    TransactionOutcomeUnknownError,
+    TransactionScope,
+)
 
 from .context import (
     BOUND_MODEL_UNAVAILABLE_REASON,
@@ -93,6 +105,7 @@ def execute_strict_model_child(
             actor_id=intent_actor_id,
             source=AGENT_RUN_EVENT_SOURCE,
             payload=intent_payload_factory(child_invocation_id),
+            storage_provider=prepared._storage_provider,
         )
     except TransactionOutcomeUnknownError:
         return incomplete_attempt(
@@ -117,6 +130,7 @@ def execute_strict_model_child(
         started = append_model_started_event(
             app_home=prepared.preparation.app_home,
             context=context,
+            storage_provider=prepared._storage_provider,
         )
     except TransactionOutcomeUnknownError:
         return incomplete_attempt(
@@ -184,6 +198,7 @@ def execute_strict_model_child(
             provider_error_type=metadata.provider_error_type,
             provider_error_reason=metadata.provider_error_reason,
             response_error=metadata.response_error,
+            storage_provider=prepared._storage_provider,
         )
     except TransactionOutcomeUnknownError:
         return incomplete_attempt(
@@ -207,6 +222,7 @@ def execute_strict_model_child(
             actor_id=context.caller_plugin_id,
             source=CAPABILITY_INVOCATION_TRACE_EVENT_SOURCE,
             payload=trace_payload_from_result(result),
+            storage_provider=prepared._storage_provider,
         )
     except TransactionOutcomeUnknownError:
         return incomplete_attempt(
@@ -251,6 +267,7 @@ def revalidate_strict_model_prepared(
         return "unavailable"
     try:
         current = prepare_model_inference_provider_invocation(
+            native_stats_repository=prepared._native_stats_repository,
             home=prepared.preparation.app_home,
             caller_plugin_id=request.caller_plugin_id,
             command_origin=request.command_origin,
@@ -259,6 +276,7 @@ def revalidate_strict_model_prepared(
             plugin_source_roots=prepared.plugin_source_roots,
             vault=prepared.vault,
             runtime_loading_result=prepared.runtime_loading_result,
+            storage_provider=prepared._storage_provider,
         )
     except Exception:
         return "unavailable"
@@ -279,6 +297,169 @@ def revalidate_strict_model_prepared(
     return None
 
 
+def append_model_intent_in_current_transaction(
+    *,
+    session: ConversationStorageSession,
+    scope: TransactionScope,
+    context: ModelInvocationEventContext,
+    intent_payload: Mapping[str, Any],
+) -> Event:
+    """Append tentative intent after the caller admits the canonical parent."""
+    session.require_participants(scope)
+    _model_started_payload(context)
+    payload = parse_agent_run_model_inference_intent_payload(intent_payload)
+    expected = {
+        "child_model_invocation_id": context.invocation_id,
+        "agent_provider_plugin_id": context.caller_plugin_id,
+        "model_provider_id": context.selected_provider_id,
+        "model_provider_plugin_id": context.selected_provider_plugin_id,
+        "selected_model_id": context.selected_model_id,
+        "request_schema_id": context.request_schema_id,
+        "model_authority_scope_schema_id": context.authority_scope_schema_id,
+        "model_authority_scope_digest": context.authority_scope_digest,
+    }
+    if any(payload[key] != value for key, value in expected.items()):
+        raise ValueError("Model child intent does not match invocation context.")
+    return _append_event_in_current_transaction(
+        session=session,
+        scope=scope,
+        event_type=AGENT_RUN_MODEL_INFERENCE_INTENT_EVENT_TYPE,
+        actor_id=context.caller_plugin_id,
+        source=AGENT_RUN_EVENT_SOURCE,
+        payload=payload,
+    )
+
+
+def append_model_started_in_current_transaction(
+    *,
+    session: ConversationStorageSession,
+    scope: TransactionScope,
+    context: ModelInvocationEventContext,
+) -> Event:
+    """Append tentative start; caller must commit it before provider effects."""
+    session.require_participants(scope)
+    return _append_event_in_current_transaction(
+        session=session,
+        scope=scope,
+        event_type=MODEL_INVOCATION_STARTED_EVENT_TYPE,
+        actor_id=context.caller_plugin_id,
+        source=MODEL_INVOCATION_EVENT_SOURCE,
+        payload=_model_started_payload(context),
+    )
+
+
+def append_model_terminal_and_trace_in_current_transaction(
+    *,
+    session: ConversationStorageSession,
+    scope: TransactionScope,
+    context: ModelInvocationEventContext,
+    result: CapabilityProviderInvocationResult,
+) -> tuple[CapabilityProviderInvocationResult, Event, Event]:
+    """Append closed child evidence after caller-owned attempt/replay admission.
+
+    No commit, retry, parent authorization, or rewriting of uncertain history is
+    performed here. The returned result and events are tentative until commit.
+    """
+    session.require_participants(scope)
+    _validate_result_identity(context, result)
+    normalized, terminal_reason = validate_model_result(result)
+    metadata = terminal_metadata_from_result(normalized, terminal_reason=terminal_reason)
+    terminal = _append_model_terminal_in_current_transaction(
+        session=session,
+        scope=scope,
+        context=context,
+        terminal_state=metadata.terminal_state,
+        terminal_reason=metadata.terminal_reason,
+        provider_error_type=metadata.provider_error_type,
+        provider_error_reason=metadata.provider_error_reason,
+        response_error=metadata.response_error,
+    )
+    trace = _append_event_in_current_transaction(
+        session=session,
+        scope=scope,
+        event_type=CAPABILITY_INVOCATION_TRACED_EVENT_TYPE,
+        actor_id=context.caller_plugin_id,
+        source=CAPABILITY_INVOCATION_TRACE_EVENT_SOURCE,
+        payload=trace_payload_from_result(normalized),
+    )
+    return normalized, terminal, trace
+
+
+def _validate_result_identity(
+    context: ModelInvocationEventContext,
+    result: CapabilityProviderInvocationResult,
+) -> None:
+    _model_started_payload(context)
+    if not isinstance(
+        result, CapabilityProviderInvocationResult
+    ) or result.invocation_state not in {
+        "succeeded",
+        "provider_failed",
+        "response_invalid",
+    }:
+        raise ValueError("Model child requires a closed typed provider result.")
+    request = result.request_envelope
+    if not isinstance(request, CapabilityInvocationRequestEnvelope):
+        raise ValueError("Model child result has no typed invocation request.")
+    common = {
+        "command_name": context.command_name,
+        "command_origin": context.command_origin,
+        "caller_plugin_id": context.caller_plugin_id,
+        "capability_name": context.capability_name,
+    }
+    expected = common | {
+        "invocation_id": context.invocation_id,
+        "selected_capability_name": context.capability_name,
+        "selected_risk_class": AGENT_RUN_RISK_CLASS,
+        "requested_provider_id": context.selected_provider_id,
+        "selected_provider_id": context.selected_provider_id,
+        "selected_provider_plugin_id": context.selected_provider_plugin_id,
+    }
+    if (
+        not result.command_allowed
+        or any(getattr(result, key) != value for key, value in common.items())
+        or any(getattr(request, key) != value for key, value in expected.items())
+        or result.requested_provider_id != request.requested_provider_id
+        or selected_model_id(request.payload) != context.selected_model_id
+    ):
+        raise ValueError("Model child result does not match invocation context.")
+    request_type = (
+        ModelInferenceRequest
+        if context.request_schema_id == MODEL_INFER_REQUEST_SCHEMA_ID
+        else ContextualModelInferenceRequest
+    )
+    request_type.from_payload(request.payload)
+    response = result.response_envelope
+    if response is not None and (
+        not isinstance(response, CapabilityInvocationResponseEnvelope)
+        or response.invocation_id != context.invocation_id
+        or response.provider_id != context.selected_provider_id
+        or response.provider_plugin_id != context.selected_provider_plugin_id
+        or response.capability_name != context.capability_name
+    ):
+        raise ValueError("Model child response does not match invocation context.")
+
+
+def _append_event_in_current_transaction(
+    *,
+    session: ConversationStorageSession,
+    scope: TransactionScope,
+    event_type: str,
+    actor_id: str | None,
+    source: str,
+    payload: Mapping[str, Any],
+) -> Event:
+    session.require_participants(scope)
+    written = session.events.append(
+        event_type=event_type,
+        actor_id=actor_id,
+        source=source,
+        payload=payload,
+    )
+    session.require_participants(scope)
+    return written
+
+
 def append_strict_event(
     *,
     app_home: Any,
@@ -286,61 +467,116 @@ def append_strict_event(
     actor_id: str | None,
     source: str,
     payload: Mapping[str, Any],
+    storage_provider=None,
 ) -> Event:
-    with closing(connect_existing_database(database_path(app_home))) as connection:
-        events = SQLiteEventStore(connection)
-        transactions = SQLiteUnitOfWork(connection)
-        with transactions.transaction() as scope:
-            transactions.require_active(scope)
-            written = events.append(
-                event_type=event_type,
-                actor_id=actor_id,
-                source=source,
-                payload=payload,
-            )
-        try:
-            readback = events.get_event(written.id)
-        except Exception as exc:
+    committed = False
+    try:
+        with select_permission_storage(app_home, storage_provider).session() as session:
+            with session.transaction() as scope:
+                written = _append_event_in_current_transaction(
+                    session=session,
+                    scope=scope,
+                    event_type=event_type,
+                    actor_id=actor_id,
+                    source=source,
+                    payload=payload,
+                )
+            committed = True
+            return _confirm_event(session, written, "strict event")
+    except TransactionOutcomeUnknownError:
+        raise
+    except Exception as exc:
+        if committed:
             raise TransactionOutcomeUnknownError(
-                "strict event commit readback could not be completed."
+                "Strict event acknowledgement is unavailable."
             ) from exc
-        if readback != written:
-            raise TransactionOutcomeUnknownError(
-                "strict event commit readback did not match the written event."
-            )
-        return readback
+        raise
+
+
+def _model_started_payload(context: ModelInvocationEventContext) -> Mapping[str, Any]:
+    if not isinstance(context, ModelInvocationEventContext) or (
+        context.capability_name != MODEL_INFER_CAPABILITY_NAME
+        or context.request_schema_id
+        not in {
+            MODEL_INFER_REQUEST_SCHEMA_ID,
+            MODEL_INFER_CONTEXTUAL_REQUEST_SCHEMA_ID,
+        }
+    ):
+        raise ValueError("Model child context requires the supported text response profile.")
+    authority = ModelInferenceAuthorityScope.from_parts(
+        provider_id=context.selected_provider_id,
+        provider_plugin_id=context.selected_provider_plugin_id,
+        provider_class=context.provider_class,
+        model_id=context.selected_model_id,
+        data_egress_class=context.data_egress_class,
+        connection_type_id=context.connection_type_id,
+    )
+    if (context.authority_scope_schema_id, context.authority_scope_digest) != (
+        authority.schema_id,
+        authority.digest,
+    ):
+        raise ValueError("Model child context does not match its authority scope.")
+    return model_invocation_started_payload(
+        invocation_id=context.invocation_id,
+        command_name=context.command_name,
+        command_origin=context.command_origin,
+        caller_plugin_id=context.caller_plugin_id,
+        capability_name=context.capability_name,
+        selected_provider_id=context.selected_provider_id,
+        selected_provider_plugin_id=context.selected_provider_plugin_id,
+        selected_model_id=context.selected_model_id,
+        request_schema_id=context.request_schema_id,
+        response_schema_id=MODEL_INFER_RESPONSE_SCHEMA_ID,
+        provider_class=context.provider_class,
+        data_egress_class=context.data_egress_class,
+        connection_type_id=context.connection_type_id,
+        authority_scope_schema_id=context.authority_scope_schema_id,
+        authority_scope_digest=context.authority_scope_digest,
+        payload_persisted=False,
+        response_data_persisted=False,
+    )
 
 
 def append_model_started_event(
     *,
     app_home: Any,
     context: ModelInvocationEventContext,
+    storage_provider=None,
 ) -> Event:
     return append_strict_event(
         app_home=app_home,
         event_type=MODEL_INVOCATION_STARTED_EVENT_TYPE,
         actor_id=context.caller_plugin_id,
         source=MODEL_INVOCATION_EVENT_SOURCE,
-        payload=model_invocation_started_payload(
-            invocation_id=context.invocation_id,
-            command_name=context.command_name,
-            command_origin=context.command_origin,
-            caller_plugin_id=context.caller_plugin_id,
-            capability_name=context.capability_name,
-            selected_provider_id=context.selected_provider_id,
-            selected_provider_plugin_id=context.selected_provider_plugin_id,
-            selected_model_id=context.selected_model_id,
-            request_schema_id=context.request_schema_id,
-            response_schema_id=MODEL_INFER_RESPONSE_SCHEMA_ID,
-            provider_class=context.provider_class,
-            data_egress_class=context.data_egress_class,
-            connection_type_id=context.connection_type_id,
-            authority_scope_schema_id=context.authority_scope_schema_id,
-            authority_scope_digest=context.authority_scope_digest,
-            payload_persisted=False,
-            response_data_persisted=False,
-        ),
+        payload=_model_started_payload(context),
+        storage_provider=storage_provider,
     )
+
+
+def _append_model_terminal_in_current_transaction(
+    *,
+    session: ConversationStorageSession,
+    scope: TransactionScope,
+    context: ModelInvocationEventContext,
+    terminal_state: str,
+    terminal_reason: str,
+    provider_error_type: str | None,
+    provider_error_reason: str | None,
+    response_error: str | None,
+) -> Event:
+    session.require_participants(scope)
+    _model_started_payload(context)
+    written = record_model_invocation_terminal_event_in_current_transaction(
+        events=session.events,
+        context=context,
+        terminal_state=terminal_state,
+        terminal_reason=terminal_reason,
+        provider_error_type=provider_error_type,
+        provider_error_reason=provider_error_reason,
+        response_error=response_error,
+    )
+    session.require_participants(scope)
+    return written
 
 
 def append_model_terminal_event(
@@ -352,57 +588,50 @@ def append_model_terminal_event(
     provider_error_type: str | None,
     provider_error_reason: str | None,
     response_error: str | None,
+    storage_provider=None,
 ) -> Event:
-    with closing(connect_existing_database(database_path(app_home))) as connection:
-        events = SQLiteEventStore(connection)
-        transactions = SQLiteUnitOfWork(connection)
-        with transactions.transaction() as scope:
-            transactions.require_active(scope)
-            event_types = {
-                "completed": MODEL_INVOCATION_COMPLETED_EVENT_TYPE,
-                "failed": MODEL_INVOCATION_FAILED_EVENT_TYPE,
-                "response_invalid": MODEL_INVOCATION_RESPONSE_INVALID_EVENT_TYPE,
-            }
-            written = events.append(
-                event_type=event_types[terminal_state],
-                actor_id=context.caller_plugin_id,
-                source=MODEL_INVOCATION_EVENT_SOURCE,
-                payload=model_invocation_terminal_payload(
-                    invocation_id=context.invocation_id,
-                    caller_plugin_id=context.caller_plugin_id,
-                    capability_name=context.capability_name,
-                    selected_provider_id=context.selected_provider_id,
-                    selected_provider_plugin_id=context.selected_provider_plugin_id,
-                    selected_model_id=context.selected_model_id,
-                    request_schema_id=context.request_schema_id,
-                    response_schema_id=MODEL_INFER_RESPONSE_SCHEMA_ID,
-                    provider_class=context.provider_class,
-                    data_egress_class=context.data_egress_class,
-                    connection_type_id=context.connection_type_id,
-                    authority_scope_schema_id=context.authority_scope_schema_id,
-                    authority_scope_digest=context.authority_scope_digest,
+    committed = False
+    try:
+        with select_permission_storage(app_home, storage_provider).session() as session:
+            with session.transaction() as scope:
+                written = _append_model_terminal_in_current_transaction(
+                    session=session,
+                    scope=scope,
+                    context=context,
                     terminal_state=terminal_state,
                     terminal_reason=terminal_reason,
                     provider_error_type=provider_error_type,
                     provider_error_reason=provider_error_reason,
                     response_error=response_error,
-                    usage_summary={},
-                    provider_trace_summary={},
-                    payload_persisted=False,
-                    response_data_persisted=False,
-                ),
-            )
-        try:
-            readback = events.get_event(written.id)
-        except Exception as exc:
+                )
+            committed = True
+            return _confirm_event(session, written, "strict model terminal")
+    except TransactionOutcomeUnknownError:
+        raise
+    except Exception as exc:
+        if committed:
             raise TransactionOutcomeUnknownError(
-                "strict model terminal commit readback could not be completed."
+                "Strict event acknowledgement is unavailable."
             ) from exc
-        if readback != written:
-            raise TransactionOutcomeUnknownError(
-                "strict model terminal commit readback did not match the written event."
-            )
-        return readback
+        raise
+
+
+def _confirm_event(
+    session: ConversationStorageSession,
+    written: Event,
+    description: str,
+) -> Event:
+    try:
+        readback = session.events.get_event(written.id)
+    except Exception as exc:
+        raise TransactionOutcomeUnknownError(
+            f"{description} commit readback could not be completed."
+        ) from exc
+    if readback != written:
+        raise TransactionOutcomeUnknownError(
+            f"{description} commit readback did not match the written event."
+        )
+    return readback
 
 
 def validate_model_result(

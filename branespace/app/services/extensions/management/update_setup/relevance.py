@@ -1,12 +1,6 @@
 """Optional existing relevance permission owners; never query, embed or reindex."""
 
-from contextlib import closing
-
 from branespace.app.services.relevance.sources.catalog import list_activated_relevance_sources
-from branespace.data_layer.sqlite.database.manager import connect_readonly_database
-from branespace.data_layer.sqlite.relevance.projections.store import (
-    SQLiteRelevanceHostProjectionCoordinationStore,
-)
 from branespace.kernel.domain.extensions.relevance_declarations import RelevanceRouteKind
 
 from .contracts import item
@@ -16,12 +10,12 @@ from .inventory import expand_dependencies
 def inspect_relevance_setup(service, updated, edges, plugins, session_id, turn_id):
     if service.maintenance is None and (service.relevance is None or session_id is None):
         return ()
-    sources = list_activated_relevance_sources(
-        app_home=service.home, plugin_source_roots=service.roots
-    )
     dependencies, retained = {}, set()
-    with closing(connect_readonly_database(service.database)) as db:
-        store = SQLiteRelevanceHostProjectionCoordinationStore(db)
+    with service.storage_provider.session(readonly=True) as session, session.read_snapshot():
+        sources = list_activated_relevance_sources(
+            app_home=service.home, plugin_source_roots=service.roots, storage_session=session
+        )
+        store = session.relevance_projections
         for source in sources:
             deps = {source.source_plugin_id}
             record = store.get_latest_for_source(source_plugin_id=source.source_plugin_id)

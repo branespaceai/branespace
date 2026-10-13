@@ -7,12 +7,14 @@ import sqlite3
 import subprocess
 import sys
 import unittest
+from dataclasses import replace
 from pathlib import Path
 from tempfile import TemporaryDirectory
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 from uuid import uuid4
 
 from branespace.app.runtime.agent_worker.session import AgentRunSequentialWorkerUnavailableError
+from branespace.app.runtime.storage.selection import select_core_storage
 from branespace.app.services.agents.runs.function_tools.inspection.receipts import (
     FunctionToolReceiptsUnavailable,
     read_function_tool_receipts,
@@ -27,6 +29,7 @@ from branespace.kernel.domain.extensions.runtime import JOB_CREATED_EVENT_TYPE, 
 from tests.integration.agents.function_tool_approval.worker import test_terminalization as fixture
 from tests.integration.agents.function_tool_approval.worker.test_remote_worker import FINAL
 from tests.support.extensions.mcp_gateway import reply
+from tests.support.substrate.home import sqlite_storage_provider
 
 
 class FunctionToolReceiptInspectionTests(unittest.TestCase):
@@ -37,7 +40,9 @@ class FunctionToolReceiptInspectionTests(unittest.TestCase):
 
     def read(self, **values):
         h = self.f.f.h
-        return read_function_tool_receipts(home=h.home, job_id=h.job.id, **values)
+        return read_function_tool_receipts(
+            storage_provider=sqlite_storage_provider(h.home), home=h.home, job_id=h.job.id, **values
+        )
 
     def complete(self, provider_result):
         values = self.f.terminal_values()
@@ -58,9 +63,13 @@ class FunctionToolReceiptInspectionTests(unittest.TestCase):
                 "-c",
                 """
 import json, sys
+from dataclasses import replace
 from pathlib import Path
+from tests.support.substrate.home import sqlite_storage_provider
 from branespace.app.services.agents.runs.function_tools.inspection.receipts import read_function_tool_receipts
-page = read_function_tool_receipts(home=Path(sys.argv[1]), job_id=sys.argv[2])
+home = Path(sys.argv[1])
+page = read_function_tool_receipts(
+    storage_provider=sqlite_storage_provider(home), home=home, job_id=sys.argv[2])
 print(json.dumps({'known_attempt_count': page.known_attempt_count,
                   'known_unsuccessful_count': page.known_unsuccessful_count,
                   'items': [dict(item) for item in page.items],
@@ -85,7 +94,11 @@ print(json.dumps({'known_attempt_count': page.known_attempt_count,
         self.assertNotIn("private worker result", completed.stdout)
         self.assertNotIn("arguments", item)
         self.assertNotIn("result", item)
-        self.assertIsNone(read_function_tool_receipts(home=h.home, job_id=str(uuid4())))
+        self.assertIsNone(
+            read_function_tool_receipts(
+                storage_provider=sqlite_storage_provider(h.home), home=h.home, job_id=str(uuid4())
+            )
+        )
         self.require_corrupt_copies_unavailable()
 
     def require_corrupt_copies_unavailable(self):
@@ -164,7 +177,13 @@ print(json.dumps({'known_attempt_count': page.known_attempt_count,
                 with self.assertRaisesRegex(
                     FunctionToolReceiptsUnavailable, "^function_tool_receipts_unavailable$"
                 ):
-                    read_function_tool_receipts(home=home, job_id=h.job.id)
+                    read_function_tool_receipts(
+                        home=home,
+                        job_id=h.job.id,
+                        storage_provider=replace(
+                            select_core_storage(h.home).conversation_storage(), path=path
+                        ),
+                    )
         self.assertEqual(self.read().known_attempt_count, 1)
 
     def test_known_no_effect_failure_is_a_durable_unsuccessful_receipt(self):
@@ -239,14 +258,13 @@ print(json.dumps({'known_attempt_count': page.known_attempt_count,
 
 class FunctionToolReceiptQueryTests(unittest.TestCase):
     def test_invalid_identity_and_bounds_fail_before_database_access(self):
-        with patch(
-            "branespace.app.services.agents.runs.function_tools.inspection.receipts."
-            "SQLiteFunctionToolReceiptReader",
-            side_effect=AssertionError("must not open database"),
-        ):
+        provider = Mock()
+        with patch.object(provider, "session", side_effect=AssertionError("must not open store")):
             for invalid in ("", "not-a-uuid", 1, None):
                 with self.subTest(job_id=invalid), self.assertRaises(ValueError):
-                    read_function_tool_receipts(home=Path("/unused"), job_id=invalid)
+                    read_function_tool_receipts(
+                        storage_provider=provider, home=Path("/unused"), job_id=invalid
+                    )
             for values in (
                 {"after_sequence": True},
                 {"after_sequence": -1},
@@ -256,4 +274,9 @@ class FunctionToolReceiptQueryTests(unittest.TestCase):
                 {"page_limit": 257},
             ):
                 with self.subTest(values=values), self.assertRaises(ValueError):
-                    read_function_tool_receipts(home=Path("/unused"), job_id=str(uuid4()), **values)
+                    read_function_tool_receipts(
+                        storage_provider=provider,
+                        home=Path("/unused"),
+                        job_id=str(uuid4()),
+                        **values,
+                    )

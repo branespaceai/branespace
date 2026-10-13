@@ -22,6 +22,9 @@ from branespace.app.services.agents.routing_profiles.service import RoutingProfi
 from branespace.data_layer.sqlite.agents.composition_presets.store import (
     SQLiteAgentRunCompositionPresetStore,
 )
+from branespace.data_layer.sqlite.agents.conversation_turns.composition import (
+    SQLiteConversationStorageProvider,
+)
 from branespace.data_layer.sqlite.agents.routing_presets.store import SQLiteRoutingProfileStore
 from branespace.data_layer.sqlite.database.manager import (
     connect_existing_database,
@@ -54,6 +57,7 @@ class RoutingProfilesTests(unittest.TestCase):
         self.addCleanup(self.temporary.cleanup)
         self.home = Path(self.temporary.name).resolve()
         self.database = initialize_database(self.home)
+        self.provider = SQLiteConversationStorageProvider(self.database)
         self.current = True
         scope = ModelInferenceAuthorityScope.from_parts(
             provider_id="fixture.model",
@@ -71,6 +75,8 @@ class RoutingProfilesTests(unittest.TestCase):
             runtime_artifact_revision="sha256:" + "2" * 64,
             settings_revision=None,
             require_current=self.require_current,
+            require_session_current=self.require_current,
+            require_runtime_current=lambda *_: self.require_current(None),
             classifier=SimpleNamespace(
                 provider_id="fixture.model",
                 provider_plugin_id="fixture.model.plugin",
@@ -80,11 +86,11 @@ class RoutingProfilesTests(unittest.TestCase):
         )
         self.patch = patch(
             "branespace.app.services.agents.routing_profiles.service.inspect_router_binding",
-            side_effect=lambda *args: self.binding,
+            side_effect=lambda *args, **kwargs: self.binding,
         )
         self.patch.start()
         self.addCleanup(self.patch.stop)
-        self.profiles = RoutingProfiles(home=self.home)
+        self.profiles = RoutingProfiles(home=self.home, storage_provider=self.provider)
         self.target = self.create_target()
         self.candidate = RoutingProfileCandidate(
             "basic",
@@ -105,7 +111,7 @@ class RoutingProfilesTests(unittest.TestCase):
         )
         self.addCleanup(self.reviews.close)
 
-    def require_current(self, connection):
+    def require_current(self, session, *, scope=None):
         if not self.current:
             raise RoutingProfileConflict("fixture_route_changed")
 
@@ -246,11 +252,15 @@ class RoutingProfilesTests(unittest.TestCase):
             closing(connect_existing_database(self.database)) as database,
             self.assertRaises(RoutingProfileUnavailable),
         ):
-            require_routing_profile_authority(database, record=record, binding=self.binding)
+            require_routing_profile_authority(
+                SQLiteScopedPermissionGrantStore(database), record=record, binding=self.binding
+            )
         self.assertFalse(self.authorize(record, review))
         self.assertTrue(self.authorize(record, review))
         with closing(connect_existing_database(self.database)) as database:
-            require_routing_profile_authority(database, record=record, binding=self.binding)
+            require_routing_profile_authority(
+                SQLiteScopedPermissionGrantStore(database), record=record, binding=self.binding
+            )
             callers = {
                 row[0]
                 for row in database.execute("SELECT caller_plugin_id FROM scoped_permission_grants")
@@ -368,6 +378,7 @@ class RoutingProfilesTests(unittest.TestCase):
             ),
             presenter_registry=SimpleNamespace(resolve_active_successor=lambda **kwargs: object()),
             shell_origin="http://localhost:5173",
+            storage_provider=self.provider,
         )
         self.addCleanup(endpoint.close)
         services = SimpleNamespace(

@@ -6,9 +6,6 @@ from pathlib import Path
 from branespace.app.services.agents.runs.sequential.preparation.initial.surface import (
     _local_http_surface,
 )
-from branespace.app.services.agents.sequential_presets.function_tools import (
-    FunctionToolPresetService,
-)
 from branespace.app.services.agents.tools.preparation.profile import (
     FunctionToolProfileToolsChanged,
     FunctionToolProfileToolsExpired,
@@ -114,9 +111,20 @@ def _pairing_profile_failure(error):
 
 
 class ChannelSetupService:
-    def __init__(self, *, home, roots, mounted, supervisor, presenter_registry, shell_origin):
+    def __init__(
+        self,
+        *,
+        home,
+        roots,
+        mounted,
+        supervisor,
+        presenter_registry,
+        shell_origin,
+        storage_provider,
+    ):
         self.home, self.roots = Path(home).resolve(), tuple(Path(root).resolve() for root in roots)
         self.mounted, self.supervisor = mounted, supervisor
+        self.storage_provider = storage_provider
         self.presenters, self.origin = presenter_registry, shell_origin
         self.reviews = Reviews()
 
@@ -191,21 +199,27 @@ class ChannelSetupService:
                     }
                 )
             profiles, after = [], None
-            presets = FunctionToolPresetService(home=self.home)
-            for _ in range(2):
-                page = presets.list(limit=min(100, 128 - len(profiles)), after_preset_id=after)
-                profiles.extend(
-                    {
-                        "profile_id": item.preset_id,
-                        "revision": item.revision,
-                        "title": item.display_name,
-                    }
-                    for item in page.presets
-                )
-                after = page.next_after_preset_id
-                if after is None or len(profiles) >= 128:
-                    break
-            with _channel_records(self.home) as (authority, _):
+            with self.storage_provider.session(readonly=True) as session, session.read_snapshot():
+                session.require_coherent_read()
+                for _ in range(2):
+                    page = session.agent_profile_presets.list_records(
+                        limit=min(100, 128 - len(profiles)),
+                        after_preset_id=after,
+                        include_deleted=False,
+                        function_tools_only=True,
+                    )
+                    profiles.extend(
+                        {
+                            "profile_id": item.preset_id,
+                            "revision": item.revision,
+                            "title": item.document.display_name,
+                        }
+                        for item in page
+                    )
+                    if not page or len(profiles) >= 128:
+                        break
+                    after = page[-1].preset_id
+            with _channel_records(self.storage_provider) as (authority, _):
                 routes, before = [], None
                 while True:
                     page = authority.routes(limit=100, before=before)
@@ -254,7 +268,11 @@ class ChannelSetupService:
                 if operation == "confirm":
                     _exact(payload, ("review_id",))
                     reservation = journal.reserve(
-                        self.home, action_id=action_id, operation=operation, payload=dict(payload)
+                        self.home,
+                        storage_provider=self.storage_provider,
+                        action_id=action_id,
+                        operation=operation,
+                        payload=dict(payload),
                     )
                     if reservation.state is not CommandIdempotencyReservationState.RESERVED:
                         return self._duplicate(reservation)
@@ -271,7 +289,9 @@ class ChannelSetupService:
                         request_origin,
                     )
                     if result["status"] != "outcome_unknown":
-                        journal.finish(self.home, reservation)
+                        journal.finish(
+                            self.home, reservation, storage_provider=self.storage_provider
+                        )
                     return result
                 if operation in ("pause", "revoke", "review_enable", "review_test"):
                     _exact(payload, ("expected_revision",))
@@ -290,6 +310,7 @@ class ChannelSetupService:
                 if operation in ("pause", "revoke"):
                     reservation = journal.reserve(
                         self.home,
+                        storage_provider=self.storage_provider,
                         action_id=action_id,
                         operation=operation,
                         payload={"route_id": route_id, **dict(payload)},
@@ -301,7 +322,7 @@ class ChannelSetupService:
                         route, "paused" if operation == "pause" else "revoked"
                     )
                     self.supervisor.stop_route(route_id)
-                    journal.finish(self.home, reservation)
+                    journal.finish(self.home, reservation, storage_provider=self.storage_provider)
                     return {
                         "status": "ok",
                         "message": "Channel " + changed.state + ".",
@@ -588,7 +609,7 @@ class ChannelSetupService:
             current()
             enabled = self._transition(route, "enabled")
             self.supervisor.start_route(review.route_id, expected_revision=enabled.revision)
-            with _channel_records(self.home) as (records, _):
+            with _channel_records(self.storage_provider) as (records, _):
                 enabled = records.route(review.route_id)
             listener = self.supervisor.status(review.route_id)
             return {
@@ -650,6 +671,7 @@ class ChannelSetupService:
             raise ChannelSetupUnavailable("channel_setup_grant_unavailable")
         _grant_permission_through_lifecycle(
             home=self.home,
+            storage_provider=self.storage_provider,
             caller_plugin_id=calls.plugin_id,
             capability_name=capability,
             risk_class=risk,
@@ -678,14 +700,17 @@ class ChannelSetupService:
         require_identity(route_id)
         if type(revision) is not int or revision < 1:
             raise ValueError("invalid_channel_revision")
-        with _channel_records(self.home) as (authority, _):
+        with _channel_records(self.storage_provider) as (authority, _):
             route = authority.route(route_id)
         if route.revision != revision:
             raise ChannelSetupConflict("channel_setup_route_changed")
         return route
 
     def _transition(self, route, state):
-        with _channel_records(self.home) as (authority, tx), tx.transaction() as scope:
+        with (
+            _channel_records(self.storage_provider, readonly=False) as (authority, tx),
+            tx.transaction() as scope,
+        ):
             return authority.transition_route(
                 route.configuration.route_id,
                 expected_revision=route.revision,

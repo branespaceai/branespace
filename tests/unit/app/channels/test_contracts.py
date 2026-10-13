@@ -33,6 +33,7 @@ from branespace.kernel.domain.governance.channel_transport import (
     CHANNEL_SEND_CAPABILITY,
 )
 from branespace.kernel.domain.governance.remote_channels import RemoteRouteBinding
+from tests.support.substrate.home import sqlite_storage_provider
 
 
 class ChannelContractTests(unittest.TestCase):
@@ -56,6 +57,9 @@ class ChannelContractTests(unittest.TestCase):
             for origin in ("local.cli", "local.http", "remote.channel"):
                 with self.subTest(name=name, origin=origin):
                     result = invoke_capability_provider(
+                        storage_provider=sqlite_storage_provider(
+                            Path("/does-not-exist/channel-test")
+                        ),
                         home=Path("/does-not-exist/channel-test"),
                         caller_plugin_id=CHANNEL_CONTRACT_STEWARD,
                         capability_name=name,
@@ -68,38 +72,56 @@ class ChannelContractTests(unittest.TestCase):
     def test_native_setup_contracts_reject_open_commands_and_noncanonical_settings(self):
         request = {"schema_version": 1, "action_id": "open_messages", "settings_json": ""}
         self.assertEqual(
-            validate_channel_setup_payload(CHANNEL_SETUP_ACTION_CAPABILITY, request), request,
+            validate_channel_setup_payload(CHANNEL_SETUP_ACTION_CAPABILITY, request),
+            request,
         )
         for extra in ({"command": "secret"}, {"url": "https://untrusted.invalid"}):
             with self.assertRaisesRegex(ValueError, "^invalid_channel_setup_payload$"):
-                validate_channel_setup_payload(CHANNEL_SETUP_ACTION_CAPABILITY, {**request, **extra})
+                validate_channel_setup_payload(
+                    CHANNEL_SETUP_ACTION_CAPABILITY, {**request, **extra}
+                )
         with self.assertRaises(ValueError):
             validate_channel_setup_payload(
-                CHANNEL_SETUP_ACTION_CAPABILITY, {**request, "settings_json": '{ "path":"x"}'},
+                CHANNEL_SETUP_ACTION_CAPABILITY,
+                {**request, "settings_json": '{ "path":"x"}'},
             )
         with self.assertRaises(ValueError):
             validate_channel_setup_payload(
-                CHANNEL_SETUP_INSPECT_CAPABILITY, {"schema_version": 1, "read_inbox": True},
+                CHANNEL_SETUP_INSPECT_CAPABILITY,
+                {"schema_version": 1, "read_inbox": True},
             )
 
     def test_native_setup_evidence_is_bounded_unique_and_does_not_claim_readiness(self):
         result = {
-            "schema_version": 1, "supported": True, "helper_state": "missing",
-            "settings_json": "", "checks": [], "actions": [], "message": "Install the helper.",
+            "schema_version": 1,
+            "supported": True,
+            "helper_state": "missing",
+            "settings_json": "",
+            "checks": [],
+            "actions": [],
+            "message": "Install the helper.",
         }
         self.assertEqual(
             validate_channel_setup_payload(CHANNEL_SETUP_INSPECT_CAPABILITY, result, response=True),
             result,
         )
-        action = {"id": "install_helper", "title": "Install helper", "description": "Fixed package.",
-                  "available": True}
+        action = {
+            "id": "install_helper",
+            "title": "Install helper",
+            "description": "Fixed package.",
+            "available": True,
+        }
         for overrides in (
-            {"helper_state": "identified"}, {"ready": True},
-            {"actions": [action, action]}, {"message": "x" * 2049},
+            {"helper_state": "identified"},
+            {"ready": True},
+            {"actions": [action, action]},
+            {"message": "x" * 2049},
         ):
             with self.assertRaisesRegex(ValueError, "^invalid_channel_setup_payload$"):
                 validate_channel_setup_payload(
-                    CHANNEL_SETUP_INSPECT_CAPABILITY, {**result, **overrides}, response=True,
+                    CHANNEL_SETUP_INSPECT_CAPABILITY,
+                    {**result, **overrides},
+                    response=True,
                 )
 
     def test_closed_settings_reject_duplicate_noncanonical_nested_and_nonfinite_data(self):

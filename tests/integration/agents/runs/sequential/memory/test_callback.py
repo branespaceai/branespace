@@ -789,8 +789,19 @@ class _Ledger:
             self.calls.append("get_event:outcome")
         return self.events.get(event_id)
 
-    def list_events_by_type(self, *, event_types: tuple[str, ...]) -> tuple[Event, ...]:
-        return tuple(event for event in self.events.values() if event.event_type in event_types)
+    def list_events_by_type(
+        self,
+        *,
+        event_types: tuple[str, ...],
+        operation_id: str | None = None,
+        limit: int | None = None,
+    ) -> tuple[Event, ...]:
+        return tuple(
+            event
+            for event in self.events.values()
+            if event.event_type in event_types
+            and (operation_id is None or event.payload.get("operation_id") == operation_id)
+        )[:limit]
 
     def get_relation(self, relation_id: str) -> Relation | None:
         self.calls.append("get_relation")

@@ -2,14 +2,15 @@
 
 from __future__ import annotations
 
-from pathlib import Path
 from uuid import uuid4
 
-from branespace.data_layer.sqlite.database.manager import database_path
-from branespace.data_layer.sqlite.governance.local_shell_browser_bindings import (
-    BindingStoreError,
+from branespace.kernel.domain.governance.http_command_authority import (
     LocalShellBrowserBindingRevocation,
-    SQLiteLocalShellBrowserBindingStore,
+)
+from branespace.kernel.domain.substrate.storage import CoreStorageUnavailable
+from branespace.kernel.ports.governance.browser_bindings import (
+    BindingStoreError,
+    LocalShellBrowserBindingStore,
 )
 
 
@@ -19,31 +20,42 @@ class BrowserBindingOriginRebindError(RuntimeError):
 
 def revoke_browser_bindings_for_origin_rebind(
     *,
-    app_home: Path,
     installation_id: str,
+    storage_provider: LocalShellBrowserBindingStore,
 ) -> int:
     """Revoke every active v2 binding while the native runtime lock is held."""
 
-    store = SQLiteLocalShellBrowserBindingStore(database_path(app_home))
     try:
-        active = tuple(
-            binding
-            for binding in store.list_for_installation(installation_id, limit=16)
-            if binding.active
-        )
-        for binding in active:
-            store.revoke(
-                LocalShellBrowserBindingRevocation(
-                    binding_id=binding.binding_id,
-                    revocation_request_id=str(uuid4()),
-                    reason_code="origin_rebound",
-                )
+        revoked: set[str] = set()
+        while True:
+            active = tuple(
+                binding
+                for binding in storage_provider.list_for_installation(installation_id, limit=16)
+                if binding.active
             )
-    except (BindingStoreError, ValueError) as exc:
+            if not active:
+                return len(revoked)
+            # Registration admits at most 1,024 active bindings. Bound a broken
+            # provider or concurrent replenishment instead of looping forever.
+            if len(revoked) + len(active) > 1024:
+                raise BindingStoreError("browser-binding revocation exceeded its bound.")
+            for binding in active:
+                if binding.binding_id in revoked or binding.installation_id != installation_id:
+                    raise BindingStoreError("browser-binding revocation did not advance.")
+                mutation = storage_provider.revoke(
+                    LocalShellBrowserBindingRevocation(
+                        binding_id=binding.binding_id,
+                        revocation_request_id=str(uuid4()),
+                        reason_code="origin_rebound",
+                    )
+                )
+                if mutation.binding.binding_id != binding.binding_id or mutation.binding.active:
+                    raise BindingStoreError("browser-binding revocation is incomplete.")
+                revoked.add(binding.binding_id)
+    except BindingStoreError, CoreStorageUnavailable, ValueError:
         raise BrowserBindingOriginRebindError(
             "browser bindings could not be revoked for origin rebind."
-        ) from exc
-    return len(active)
+        ) from None
 
 
 __all__ = (

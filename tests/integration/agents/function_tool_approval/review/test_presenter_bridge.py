@@ -164,11 +164,11 @@ class FunctionToolOperationPresenterTests(unittest.TestCase):
             if state == "pending":
                 published.set()
 
-        def resolve():
+        def resolve(**options):
             if published.is_set():
                 checking.set()
                 self.assertTrue(closed.wait(timeout=5))
-            return original_resolve()
+            return original_resolve(**options)
 
         def browser():
             snapshot = self.pending()

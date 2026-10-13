@@ -30,9 +30,6 @@ from branespace.app.services.agents.runs.sequential.execution.terminal.terminali
 from branespace.app.services.agents.runs.sequential.inspection.inspection import (
     SequentialAgentRunInspector,
 )
-from branespace.app.services.agents.runs.sequential.inspection.sqlite import (
-    SQLiteSequentialInspectionSnapshotReader,
-)
 from branespace.data_layer.sqlite.agents.delegations.store import (
     SQLiteSequentialRunDelegationStore,
 )
@@ -49,6 +46,9 @@ from branespace.kernel.domain.agents.sequential.admission.sequential_run_delegat
 from branespace.kernel.domain.extensions.runtime import JobState, RunState
 from tests.integration.agents.runs.sequential.execution.test_currentness import (
     _currentness_harness,
+)
+from tests.support.agents.storage_inspection.runs import (
+    SQLiteSequentialInspectionSnapshotReader,
 )
 
 

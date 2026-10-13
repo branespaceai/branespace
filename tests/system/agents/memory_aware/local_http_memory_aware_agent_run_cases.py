@@ -36,6 +36,7 @@ from branespace.kernel.services.agent_runs import (
     AGENT_RUN_COMPLETED_REASON,
     AgentRunFactValidationResult,
 )
+from tests.support.substrate.home import sqlite_storage_provider
 
 from .local_http_memory_aware_agent_run_support import (
     AGENT_PROVIDER_ID,
@@ -273,7 +274,7 @@ class _LocalHttpMemoryAwareAgentRunCases:
                 requested_provider_id=None,
             )
             legacy_reservation = reserve_command_idempotency(
-                home=app_home,
+                storage_provider=sqlite_storage_provider(app_home),
                 scope=legacy_scope,
                 idempotency_key=IDEMPOTENCY_KEY,
                 request_digest=command_idempotency_request_digest(

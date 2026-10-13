@@ -43,14 +43,12 @@ from branespace.kernel.domain.tools.remote.recipient_acceptance import (
     replay_recipient_acceptance,
 )
 from branespace.kernel.ports.substrate.transactions import TransactionRollbackOutcomeUnknownError
-
-
-class RecipientAcceptancePersistenceError(RuntimeError):
-    """Fixed metadata failure, without rejected payload or database diagnostics."""
-
-
-class RecipientAcceptanceConflict(RecipientAcceptancePersistenceError):
-    """An exact predecessor, connection or grant changed; no implicit repair."""
+from branespace.kernel.ports.tools.recipient_acceptance import (
+    RecipientAcceptanceConflict as RecipientAcceptanceConflict,
+)
+from branespace.kernel.ports.tools.recipient_acceptance import (
+    RecipientAcceptancePersistenceError as RecipientAcceptancePersistenceError,
+)
 
 
 class SQLiteRecipientAcceptanceStore:

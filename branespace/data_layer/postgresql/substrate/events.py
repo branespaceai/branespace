@@ -1,0 +1,239 @@
+"""Append-only PostgreSQL event ledger for the conversation storage proof."""
+
+from __future__ import annotations
+
+import json
+import uuid
+from collections.abc import Mapping
+from typing import Any
+
+from psycopg import Connection, Error
+
+from branespace.data_layer.postgresql.transactions.unit_of_work import PostgreSQLUnitOfWork
+from branespace.kernel.domain.substrate.events import (
+    Event,
+    EventValidationError,
+    require_non_empty,
+    validate_decoded_payload,
+    validate_event_payload,
+    validate_optional_actor_id,
+)
+from branespace.kernel.domain.substrate.json_values import (
+    json_object_without_duplicate_keys,
+    to_json_compatible,
+)
+from branespace.kernel.ports.substrate.events import (
+    EVENT_READ_FAILED_REASON,
+    EventReadError,
+    EventReadResult,
+)
+
+
+class PostgreSQLEventStore:
+    def __init__(self, connection: Connection, transactions: PostgreSQLUnitOfWork) -> None:
+        self._connection = connection
+        self._transactions = transactions
+
+    def head_sequence(self) -> int:
+        row = self._connection.execute(
+            "SELECT COALESCE(MAX(sequence), 0) AS sequence FROM events"
+        ).fetchone()
+        return int(row["sequence"])
+
+    def append(
+        self, *, event_type: str, actor_id: str | None, source: str, payload: Mapping[str, Any]
+    ) -> Event:
+        self._transactions.require_writable(self._connection)
+        event_type = require_non_empty("event_type", event_type)
+        source = require_non_empty("source", source)
+        actor_id = validate_optional_actor_id(actor_id)
+        validate_event_payload(event_type, source, payload)
+        payload_json = json.dumps(
+            to_json_compatible(payload),
+            sort_keys=True,
+            separators=(",", ":"),
+            ensure_ascii=False,
+            allow_nan=False,
+        )
+        row = self._connection.execute(
+            "INSERT INTO events (id, event_type, actor_id, source, payload_json) "
+            "VALUES (%s, %s, %s, %s, %s) RETURNING *",
+            (str(uuid.uuid4()), event_type, actor_id, source, payload_json),
+        ).fetchone()
+        return _event(row)
+
+    def get_event(self, event_id: str) -> Event | None:
+        row = self._connection.execute(
+            "SELECT * FROM events WHERE id = %s", (require_non_empty("event_id", event_id),)
+        ).fetchone()
+        return None if row is None else _event(row)
+
+    def get_event_at_sequence(self, sequence: int) -> Event | None:
+        if type(sequence) is not int or not 0 < sequence < 2**63:
+            raise EventValidationError("event sequence is invalid.")
+        row = self._connection.execute(
+            "SELECT * FROM events WHERE sequence = %s", (sequence,)
+        ).fetchone()
+        return None if row is None else _event(row)
+
+    def read_results_after(
+        self, *, after_sequence: int, limit: int, event_type: str | None = None
+    ) -> tuple[EventReadResult, ...]:
+        if type(after_sequence) is not int or not 0 <= after_sequence < 2**63:
+            raise ValueError("event sequence boundary is invalid.")
+        if type(limit) is not int or not 1 <= limit <= 100:
+            raise ValueError("event read limit is invalid.")
+        if event_type is not None and (type(event_type) is not str or not event_type):
+            raise ValueError("event type filter is invalid.")
+        predicate = " AND event_type = %s" if event_type is not None else ""
+        parameters = (
+            (after_sequence, event_type, limit)
+            if event_type is not None
+            else (after_sequence, limit)
+        )
+        try:
+            rows = self._connection.execute(
+                "SELECT sequence, id, event_type, actor_id, source, payload_json, created_at "
+                "FROM events WHERE sequence > %s" + predicate + " ORDER BY sequence LIMIT %s",
+                parameters,
+            ).fetchall()
+        except Error:
+            raise EventReadError(EVENT_READ_FAILED_REASON) from None
+        return tuple(_event_read_result(row) for row in rows)
+
+    def list_events(self) -> tuple[Event, ...]:
+        rows = self._connection.execute("SELECT * FROM events ORDER BY sequence").fetchall()
+        return tuple(_event(row) for row in rows)
+
+    def list_events_by_type(
+        self,
+        *,
+        event_types: tuple[str, ...],
+        limit: int | None = None,
+        move_id: str | None = None,
+        invocation_id: str | None = None,
+        job_id: str | None = None,
+        run_id: str | None = None,
+        operation_id: str | None = None,
+        parent_operation_id: str | None = None,
+        capability_name: str | None = None,
+        after_sequence: int | None = None,
+    ) -> tuple[Event, ...]:
+        if limit is not None and (type(limit) is not int or not 1 <= limit <= 10001):
+            raise ValueError("event inventory limit is invalid.")
+        predicates, arguments = [], [list(event_types)]
+        for event_type in event_types:
+            require_non_empty("event_type", event_type)
+        for field, value in (
+            ("move_id", move_id),
+            ("invocation_id", invocation_id),
+            ("job_id", job_id),
+            ("run_id", run_id),
+            ("operation_id", operation_id),
+            ("parent_operation_id", parent_operation_id),
+            ("capability_name", capability_name),
+        ):
+            if value is not None:
+                require_non_empty(field, value)
+                predicates.append(
+                    f" AND jsonb_typeof(payload_json::jsonb->'{field}') = 'string'"
+                    f" AND (payload_json::jsonb->>'{field}') COLLATE \"C\" = %s"
+                )
+                arguments.append(value)
+        if after_sequence is not None:
+            if type(after_sequence) is not int or not 0 <= after_sequence < 2**63:
+                raise ValueError("event sequence boundary is invalid.")
+            predicates.append(" AND sequence > %s")
+            arguments.append(after_sequence)
+        rows = self._connection.execute(
+            "SELECT * FROM events WHERE event_type = ANY(%s)"
+            + "".join(predicates)
+            + " ORDER BY sequence"
+            + (" LIMIT %s" if limit is not None else ""),
+            arguments if limit is None else (*arguments, limit),
+        ).fetchall()
+        return tuple(_event(row) for row in rows)
+
+    def list_events_for_job_or_run(self, *, job_id: str, run_id: str) -> tuple[Event, ...]:
+        """Complete correlated history; JSON numbers are not string identities."""
+        job_id = require_non_empty("job_id", job_id)
+        run_id = require_non_empty("run_id", run_id)
+        rows = self._connection.execute(
+            "SELECT * FROM events WHERE "
+            "(jsonb_typeof(payload_json::jsonb->'job_id') = 'string' "
+            "AND (payload_json::jsonb->>'job_id') COLLATE \"C\" = %s) OR "
+            "(jsonb_typeof(payload_json::jsonb->'run_id') = 'string' "
+            "AND (payload_json::jsonb->>'run_id') COLLATE \"C\" = %s) ORDER BY sequence",
+            (job_id, run_id),
+        ).fetchall()
+        return tuple(_event(row) for row in rows)
+
+    def list_events_for_run_by_type(
+        self, *, run_id: str, event_type: str, limit: int, operation_id: str | None = None
+    ) -> tuple[Event, ...]:
+        run_id = require_non_empty("run_id", run_id)
+        event_type = require_non_empty("event_type", event_type)
+        if type(limit) is not int or not 1 <= limit <= 1024:
+            raise ValueError("event limit is invalid.")
+        arguments = [event_type, run_id]
+        operation = ""
+        if operation_id is not None:
+            arguments.append(require_non_empty("operation_id", operation_id))
+            operation = (
+                " AND jsonb_typeof(payload_json::jsonb->'operation_id') = 'string'"
+                " AND (payload_json::jsonb->>'operation_id') COLLATE \"C\" = %s"
+            )
+        arguments.append(limit)
+        rows = self._connection.execute(
+            "SELECT * FROM events WHERE event_type = %s"
+            " AND jsonb_typeof(payload_json::jsonb->'run_id') = 'string'"
+            " AND (payload_json::jsonb->>'run_id') COLLATE \"C\" = %s"
+            + operation
+            + " ORDER BY sequence LIMIT %s",
+            arguments,
+        ).fetchall()
+        return tuple(_event(row) for row in rows)
+
+
+def _event(row) -> Event:
+    return Event(
+        sequence=row["sequence"],
+        id=row["id"],
+        event_type=row["event_type"],
+        actor_id=row["actor_id"],
+        source=row["source"],
+        payload=_decoded_event_payload(row["payload_json"]),
+        created_at=row["created_at"],
+    )
+
+
+def _decoded_event_payload(value_json):
+    try:
+        payload = json.loads(value_json, object_pairs_hook=json_object_without_duplicate_keys)
+        payload = to_json_compatible(payload)
+    except TypeError, ValueError, RecursionError:
+        pass
+    else:
+        return validate_decoded_payload(payload)
+    # Raise outside the parser's handler: its exception may retain private bytes.
+    raise EventValidationError("payload must decode from valid JSON.")
+
+
+def _event_read_result(row) -> EventReadResult:
+    error = None
+    event = None
+    try:
+        event = _event(row)
+    except EventValidationError as exc:
+        # Domain diagnostics name invalid fields; they never include payload values.
+        error = str(exc).strip() or "event row could not be materialized."
+        if len(error) > 200:
+            error = error[:197].rstrip() + "..."
+    return EventReadResult(
+        sequence=row["sequence"],
+        event_id=row["id"],
+        event_type=row["event_type"],
+        created_at=row["created_at"],
+        event=event,
+        error=error,
+    )

@@ -1,3 +1,6 @@
+import type { CoreStorageOperations } from "../../../contracts/onboarding/coreStorage";
+import type { ManagedContextOperations } from "../../../contracts/onboarding/managedContexts";
+import { SystemManagedHostsPanel } from "../managed/SystemManagedHostsPanel";
 import type { RoutingProfileOperations } from "../../../contracts/routing/routingProfiles";
 import type { RoutingProfileDetailsRequest } from "../../../contracts/routing/profileNavigation";
 import { SYSTEM_SECTIONS, SystemPanel, SystemPluginTabs, type SystemSection } from "./SystemTabs";
@@ -106,6 +109,9 @@ const QUERY_DEADLINE_MS = 8_000;
 const MANAGED_RUNTIME_VERIFICATION_DEADLINE_MS = 5_000;
 
 interface SystemSurfaceProps {
+  managedContexts?: ManagedContextOperations;
+  onWorkspaceSelectorMount?: (element: HTMLElement | undefined) => void;
+  coreStorage?: CoreStorageOperations;
   nativeStats?: NativeStatsOperations;
   agentDebugger?: AgentDebuggerOperations;
   visible?: boolean;
@@ -671,7 +677,7 @@ export function SystemSurface(props: SystemSurfaceProps) {
         <Tabs.Indicator class="br-tab-indicator" />
       </Tabs.List>
 
-      <SystemPanel id="overview" active={section() === "overview"}>
+      <SystemPanel id="overview" active={props.visible !== false && section() === "overview"}>
         <SystemOverviewPanel
           nativeStats={props.nativeStats}
           refreshKey={systemRefreshKey()}
@@ -684,7 +690,7 @@ export function SystemSurface(props: SystemSurfaceProps) {
         />
       </SystemPanel>
 
-      <SystemPanel id="health" active={section() === "health"}>
+      <SystemPanel id="health" active={props.visible !== false && section() === "health"}>
         <SystemHealthPanel active={props.visible !== false && section() === "health"}
           refreshKey={systemRefreshKey()} onOpenOperationalStatus={props.onOpenOperationalStatus}
           operationalIssueCount={props.operationalIssueCount}
@@ -698,7 +704,7 @@ export function SystemSurface(props: SystemSurfaceProps) {
           }} />
       </SystemPanel>
 
-      <SystemPanel id="plugins" active={section() === "plugins"}>
+      <SystemPanel id="plugins" active={props.visible !== false && section() === "plugins"}>
         <SystemPluginTabs detailsRequestId={pluginDetailsRequest()?.id} skillsAvailable={props.pluginLifecycle?.skills !== undefined}
           skills={<Show when={props.pluginLifecycle?.skills}>{(operations) =>
             <SystemSkillsPanel operations={operations()} inventory={inventory()} onChanged={() => { void refreshSystem(); }} />
@@ -739,11 +745,11 @@ export function SystemSurface(props: SystemSurfaceProps) {
         </SystemPluginTabs>
       </SystemPanel>
 
-      <SystemPanel id="registries" active={section() === "registries"}>
+      <SystemPanel id="registries" active={props.visible !== false && section() === "registries"}>
         <RegistryManager operations={props.pluginRegistries} context="system" />
       </SystemPanel>
 
-      <SystemPanel id="connections" active={section() === "connections"}>
+      <SystemPanel id="connections" active={props.visible !== false && section() === "connections"}>
         <SystemConnectionsPanel
           authorityAvailable={props.connections !== undefined}
           operations={props.connections}
@@ -760,13 +766,19 @@ export function SystemSurface(props: SystemSurfaceProps) {
         />
       </SystemPanel>
 
-      <SystemPanel id="browsers" active={section() === "browsers"}>
+      <SystemPanel id="managed-hosts" active={props.visible !== false && section() === "managed-hosts"}>
+        <SystemManagedHostsPanel operations={props.managedContexts} storage={props.coreStorage} onOpenRegistries={() => setSection("registries")}
+          onWorkspaceSelectorMount={props.onWorkspaceSelectorMount}
+          active={props.visible !== false && section() === "managed-hosts"} refreshKey={systemRefreshKey()} />
+      </SystemPanel>
+
+      <SystemPanel id="browsers" active={props.visible !== false && section() === "browsers"}>
         <SystemBrowsersPanel operations={props.browserBindings} />
       </SystemPanel>
 
       <SystemPanel
         id="data-authority"
-        active={section() === "data-authority"}
+        active={props.visible !== false && section() === "data-authority"}
       >
         <SystemDomainRecordAuthoritiesPanel
           authorityAvailable={props.domainRecordAuthorities !== undefined}
@@ -778,7 +790,7 @@ export function SystemSurface(props: SystemSurfaceProps) {
         />
       </SystemPanel>
 
-      <SystemPanel id="permissions" active={section() === "permissions"}>
+      <SystemPanel id="permissions" active={props.visible !== false && section() === "permissions"}>
         <SystemRelevancePermissionsPanel
           active={section() === "permissions"}
           authorityAvailable={props.relevanceAuthorizations !== undefined}
@@ -796,7 +808,7 @@ export function SystemSurface(props: SystemSurfaceProps) {
         />
       </SystemPanel>
 
-      <SystemPanel id="profiles" active={section() === "profiles"}>
+      <SystemPanel id="profiles" active={props.visible !== false && section() === "profiles"}>
         <SystemProfilesPanel
           setupProfileRequest={props.visible !== false && section() === "profiles" ? props.sectionRequest?.setupProfileRequest : undefined}
           onSetupProfileClose={props.onClose}

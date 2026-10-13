@@ -14,6 +14,9 @@ from branespace.app.services.substrate_inspection.work.dtos import (
     BackgroundWorkUnavailable,
 )
 from branespace.app.services.substrate_inspection.work.queries import read_background_work
+from branespace.data_layer.sqlite.agents.conversation_turns.composition import (
+    SQLiteConversationStorageProvider,
+)
 from branespace.data_layer.sqlite.database.manager import connect_database, database_path
 from branespace.data_layer.sqlite.extensions.runtime.store import SQLiteRuntimeStore
 from branespace.data_layer.sqlite.memory.revectorizations import (
@@ -52,6 +55,7 @@ class BackgroundWorkTests(unittest.TestCase):
         )
         self.home = self.service.app_home
         self.path = database_path(self.home)
+        self.provider = SQLiteConversationStorageProvider(self.path)
 
     def _job(self, *, job_type="fixture.work", payload=None, state=JobState.QUEUED):
         with closing(connect_database(self.path)) as connection:
@@ -84,8 +88,10 @@ class BackgroundWorkTests(unittest.TestCase):
             connection.execute("UPDATE jobs SET created_at = ?", (NOW,))
             connection.commit()
         before = hashlib.sha256(self.path.read_bytes()).hexdigest()
-        first = read_background_work(self.home, limit=2)
-        second = read_background_work(self.home, limit=2, cursor=first.next_cursor)
+        first = read_background_work(self.home, storage_provider=self.provider, limit=2)
+        second = read_background_work(
+            self.home, storage_provider=self.provider, limit=2, cursor=first.next_cursor
+        )
         self.assertEqual(first.total_count, 3)
         self.assertTrue(first.has_more)
         self.assertFalse(second.has_more)
@@ -94,12 +100,15 @@ class BackgroundWorkTests(unittest.TestCase):
             [i.job_id for i in (*first.items, *second.items)], [j.id for j in active]
         )
         self.assertEqual(hashlib.sha256(self.path.read_bytes()).hexdigest(), before)
-        self.assertEqual(read_background_work(self.home).items, (*first.items, *second.items))
+        self.assertEqual(
+            read_background_work(self.home, storage_provider=self.provider).items,
+            (*first.items, *second.items),
+        )
         self.assertTrue(first.observed_at.endswith("Z"))
 
     def test_accepted_turn_exists_before_job_and_discloses_no_request_contents(self):
         turn = self._turn("private request")
-        (item,) = read_background_work(self.home).items
+        (item,) = read_background_work(self.home, storage_provider=self.provider).items
         self.assertEqual(
             (item.key, item.kind, item.owner_state),
             (f"turn:{turn.turn_id}", "agent_turn", "queued"),
@@ -109,9 +118,13 @@ class BackgroundWorkTests(unittest.TestCase):
         self.assertIsNone(item.progress)
         self.assertNotIn("private request", repr(asdict(item)))
 
-    def _linked_turn(self, *, suffix="linked", state="running", job_state=JobState.RUNNING):
-        turn = self._turn(suffix)
-        self.service.claim_next_turn(generation_id=new_worker_generation_id())
+    def _linked_turn(
+        self, *, suffix="linked", state="running", job_state=JobState.RUNNING, claimed=None
+    ):
+        turn = claimed
+        if turn is None:
+            turn = self._turn(suffix)
+            self.service.claim_next_turn(generation_id=new_worker_generation_id())
         job = self._job(job_type="agent.run.v1", state=job_state)
         with closing(connect_database(self.path)) as connection:
             runtime = SQLiteRuntimeStore(connection)
@@ -136,23 +149,25 @@ class BackgroundWorkTests(unittest.TestCase):
 
     def test_exact_link_deduplicates_and_owner_uncertainty_dominates_job_running(self):
         turn, job, _ = self._linked_turn(state="outcome_unknown")
-        page = read_background_work(self.home)
+        page = read_background_work(self.home, storage_provider=self.provider)
         self.assertEqual(page.total_count, 1)
         (item,) = page.items
         self.assertEqual((item.turn_id, item.job_id), (turn.turn_id, job.id))
         self.assertEqual((item.owner_state, item.job_state), ("outcome_unknown", "running"))
-        self.assertEqual(item, read_background_work(self.home).items[0])
+        self.assertEqual(
+            item, read_background_work(self.home, storage_provider=self.provider).items[0]
+        )
 
     def test_running_turn_remains_when_its_job_already_completed(self):
         _, job, _ = self._linked_turn(job_state=JobState.COMPLETED)
-        (item,) = read_background_work(self.home).items
+        (item,) = read_background_work(self.home, storage_provider=self.provider).items
         self.assertEqual(
             (item.owner_state, item.job_state, item.job_id), ("running", "completed", job.id)
         )
 
     def test_live_page_completion_and_new_admission_do_not_repeat_old_items(self):
         jobs = [self._job() for _ in range(3)]
-        first = read_background_work(self.home, limit=1)
+        first = read_background_work(self.home, storage_provider=self.provider, limit=1)
         pending = {job.id for job in jobs} - {first.items[0].job_id}
         with closing(connect_database(self.path)) as connection:
             connection.execute(
@@ -160,13 +175,19 @@ class BackgroundWorkTests(unittest.TestCase):
             )
             connection.commit()
         added = self._job()
-        following = read_background_work(self.home, cursor=first.next_cursor)
+        following = read_background_work(
+            self.home, storage_provider=self.provider, cursor=first.next_cursor
+        )
         self.assertCountEqual([item.job_id for item in following.items], [*pending, added.id])
         self.assertEqual(following.total_count, 3)
 
     def test_ambiguous_and_mismatched_owner_links_fail_closed(self):
-        first, job, run = self._linked_turn(suffix="first")
-        second, _, _ = self._linked_turn(suffix="second")
+        # Claim both valid owners before deliberately corrupting either projection.
+        first, second = self._turn("first"), self._turn("second")
+        for _ in (first, second):
+            self.service.claim_next_turn(generation_id=new_worker_generation_id())
+        first, job, run = self._linked_turn(claimed=first)
+        second, _, _ = self._linked_turn(claimed=second)
         with closing(connect_database(self.path)) as connection:
             connection.execute(
                 "UPDATE conversation_agent_turns SET job_id=? WHERE turn_id=?",
@@ -174,7 +195,7 @@ class BackgroundWorkTests(unittest.TestCase):
             )
             connection.commit()
         with self.assertRaises(BackgroundWorkUnavailable):
-            read_background_work(self.home, limit=1)
+            read_background_work(self.home, storage_provider=self.provider, limit=1)
         with closing(connect_database(self.path)) as connection:
             connection.execute(
                 "UPDATE conversation_agent_turns SET job_id=NULL, run_id=NULL, move_id=NULL WHERE turn_id=?",
@@ -184,7 +205,7 @@ class BackgroundWorkTests(unittest.TestCase):
             connection.execute("UPDATE runs SET job_id=? WHERE id=?", (other.id, run.id))
             connection.commit()
         with self.assertRaises(BackgroundWorkUnavailable):
-            read_background_work(self.home)
+            read_background_work(self.home, storage_provider=self.provider)
 
         with closing(connect_database(self.path)) as connection:
             # A terminal historical Turn must still conflict with an active Turn
@@ -198,7 +219,7 @@ class BackgroundWorkTests(unittest.TestCase):
             )
             connection.commit()
         with self.assertRaises(BackgroundWorkUnavailable):
-            read_background_work(self.home)
+            read_background_work(self.home, storage_provider=self.provider)
 
     def test_deleted_agent_owner_does_not_claim_execution_or_known_outcome(self):
         turn, job, _ = self._linked_turn(state="outcome_unknown")
@@ -207,7 +228,7 @@ class BackgroundWorkTests(unittest.TestCase):
                 "DELETE FROM conversation_agent_turns WHERE turn_id=?", (turn.turn_id,)
             )
             connection.commit()
-        (item,) = read_background_work(self.home).items
+        (item,) = read_background_work(self.home, storage_provider=self.provider).items
         self.assertEqual(
             (item.job_id, item.owner_state, item.job_state),
             (job.id, "owner_unavailable", "running"),
@@ -230,7 +251,7 @@ class BackgroundWorkTests(unittest.TestCase):
                     target_corpus_revision=0,
                     now=NOW,
                 )
-        (item,) = read_background_work(self.home).items
+        (item,) = read_background_work(self.home, storage_provider=self.provider).items
         self.assertEqual((item.kind, item.owner_state), ("relevance_index", "finalizing"))
         self.assertEqual(
             asdict(item.progress), {"unit": "source_revisions", "completed": 0, "total": 0}
@@ -270,7 +291,7 @@ class BackgroundWorkTests(unittest.TestCase):
                 terminal_provider_outcome_digest="sha256:" + "6" * 64,
                 now=NOW,
             )
-        (item,) = read_background_work(self.home).items
+        (item,) = read_background_work(self.home, storage_provider=self.provider).items
         self.assertEqual(item.owner_state, "outcome_unknown")
 
     def test_memory_owner_cancellation_is_indeterminate_without_plugin_calls(self):
@@ -297,7 +318,7 @@ class BackgroundWorkTests(unittest.TestCase):
             "branespace.app.services.memory.revectorizations.operator.queries.resolve_activated_connection_type",
             side_effect=AssertionError("No plugin resolution"),
         ):
-            (item,) = read_background_work(self.home).items
+            (item,) = read_background_work(self.home, storage_provider=self.provider).items
         self.assertEqual(
             (item.kind, item.owner_state), ("memory_revectorization", "cancel_requested")
         )
@@ -306,13 +327,13 @@ class BackgroundWorkTests(unittest.TestCase):
     def test_missing_known_owner_and_bad_input_are_not_empty_success(self):
         for limit in (0, 101, True, "2"):
             with self.subTest(limit=limit), self.assertRaises(BackgroundWorkInvalidRequest):
-                read_background_work(self.home, limit=limit)
+                read_background_work(self.home, storage_provider=self.provider, limit=limit)
         for cursor in ("", "!", "a" * 4097, 3):
             with (
                 self.subTest(cursor=repr(cursor)[:20]),
                 self.assertRaises(BackgroundWorkInvalidRequest),
             ):
-                read_background_work(self.home, cursor=cursor)
+                read_background_work(self.home, storage_provider=self.provider, cursor=cursor)
         self._job(job_type=RELEVANCE_HOST_PROJECTION_JOB_TYPE, payload=metadata(1).payload)
         with self.assertRaises(BackgroundWorkUnavailable):
-            read_background_work(self.home)
+            read_background_work(self.home, storage_provider=self.provider)

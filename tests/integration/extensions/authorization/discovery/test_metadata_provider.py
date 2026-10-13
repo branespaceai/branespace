@@ -34,7 +34,7 @@ from branespace.app.services.governance.authorizations.custody.metadata import (
     OAuthMetadataCustodyUnavailable,
 )
 from branespace.bootstrap.home.paths import ensure_home
-from branespace.data_layer.sqlite.database.manager import initialize_database
+from branespace.data_layer.sqlite.database.manager import database_path
 from branespace.kernel.domain.extensions.plugins import PluginManifest
 from branespace.plugin_api.contracts.connection_authorization_oauth_v1 import (
     OAUTH_AUTHORIZATION_PROFILE_ID,
@@ -68,7 +68,9 @@ class OAuthMetadataProviderTests(unittest.TestCase):
         cls.addClassCleanup(temporary.cleanup)
         root = Path(temporary.name).resolve()
         home = ensure_home(root / "home")
-        initialize_database(home)
+        from branespace.app.runtime.storage.selection import initialize_selected_core
+
+        initialize_selected_core(home)
         plugins = root / "plugins"
         for name in ("core.connections", "integration.mcp"):
             source = plugins / name
@@ -88,7 +90,15 @@ class OAuthMetadataProviderTests(unittest.TestCase):
                 manifest=manifest,
                 runtime_artifact_revision=revision,
             )
-        cls.runtime = load_plugin_runtime_providers(home=home, plugin_source_roots=(plugins,))
+        from branespace.data_layer.sqlite.agents.conversation_turns.composition import (
+            SQLiteConversationStorageProvider,
+        )
+
+        cls.runtime = load_plugin_runtime_providers(
+            home=home,
+            plugin_source_roots=(plugins,),
+            storage_provider=SQLiteConversationStorageProvider(database_path(home)),
+        )
         handlers = tuple(
             handler
             for handler in cls.runtime.provider_handlers

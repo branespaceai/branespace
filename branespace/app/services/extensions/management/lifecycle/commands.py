@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 from contextlib import closing
 from dataclasses import dataclass
 from pathlib import Path
@@ -12,21 +12,19 @@ from branespace.app.runtime.plugins.artifacts import (
     verify_plugin_runtime_artifact_stage,
 )
 from branespace.app.runtime.plugins.sources import (
-    discover_activation_manifest_candidates,
     discover_source_plugins,
+)
+from branespace.app.runtime.storage.selection import select_core_storage
+from branespace.app.services.extensions.management.persistence.storage import (
+    ValidatedConfigurationTransactions,
+    plugin_configuration_storage,
 )
 from branespace.app.services.extensions.management.skills.packages import validate_skill_artifacts
 from branespace.app.services.extensions.views.assets import (
     PluginViewAssetValidationError,
     validate_plugin_view_artifact_snapshot,
 )
-from branespace.app.services.governance.authorizations.registration.plugins import (
-    PluginRegistrationUnavailable,
-    publish_activated_registrations,
-    validate_plugin_registration_declarations,
-)
 from branespace.bootstrap.home.paths import resolve_home
-from branespace.data_layer.sqlite.database.manager import connect_database, database_path
 from branespace.data_layer.sqlite.extensions.plugins.active_generation_fences import (
     MemoryActiveGenerationFenceUnavailable,
     acquire_memory_active_generation_exclusive_provider_fence,
@@ -38,9 +36,6 @@ from branespace.data_layer.sqlite.extensions.plugins.migrations import (
     plugin_database_path,
     run_plugin_migrations,
 )
-from branespace.data_layer.sqlite.extensions.plugins.store import SQLitePluginLifecycleStore
-from branespace.data_layer.sqlite.substrate.events.store import SQLiteEventStore
-from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
 from branespace.kernel.domain.extensions.plugins import (
     PLUGIN_ACTIVATION_FAILED_EVENT_TYPE,
     PLUGIN_ACTIVATION_SUCCEEDED_EVENT_TYPE,
@@ -58,10 +53,15 @@ from branespace.kernel.domain.governance.commands import (
     CommandRequest,
     CommandValidationError,
 )
+from branespace.kernel.domain.substrate.storage import CoreStorageUnavailable
+from branespace.kernel.ports.extensions.configuration import (
+    PluginConfigurationProvider,
+    PluginConfigurationStorageError,
+)
+from branespace.kernel.ports.extensions.runtime_storage import PluginRuntimeStorageProvider
 from branespace.kernel.services.commands import CommandPolicy, CommandPolicyDenied
 from branespace.kernel.services.extensions.plugins.activation import (
     PluginActivationError,
-    PluginActivationService,
     PluginMigrationPhaseResult,
     PluginRuntimeArtifactPhaseResult,
     activation_candidate_for,
@@ -167,6 +167,7 @@ def install_plugin(
     command_origin: str | None,
     actor_id: str | None = None,
     expected_identity: PluginLifecycleExpectedIdentity | None = None,
+    storage_provider: PluginConfigurationProvider | None = None,
 ) -> PluginInstallResult:
     require_plugin_command_allowed(
         PLUGIN_INSTALL_COMMAND,
@@ -175,30 +176,31 @@ def install_plugin(
         PluginInstallError,
     )
     app_home = resolve_home(home)
-    db_path = database_path(app_home)
-    if not db_path.is_file():
-        raise PluginInstallError("Branespace home is not initialized; run `branespace init` first.")
-
     discovery = discover_source_plugins(plugin_source_roots)
     try:
-        with closing(connect_database(db_path)) as connection:
-            lifecycle = SQLitePluginLifecycleStore(connection)
-            require_current_plugin_identity(
-                plugin_id=plugin_id,
-                discovery=discovery,
-                lifecycle_record=lifecycle.get(plugin_id),
-                expected_identity=expected_identity,
-            )
+        with plugin_configuration_storage(app_home, storage_provider).session() as session:
+            lifecycle = session.lifecycle
+
+            def validate_current():
+                require_current_plugin_identity(
+                    plugin_id=plugin_id,
+                    discovery=discovery,
+                    lifecycle_record=lifecycle.get(plugin_id),
+                    expected_identity=expected_identity,
+                )
+
             service = PluginLifecycleService(
                 lifecycle=lifecycle,
-                events=SQLiteEventStore(connection),
-                transactions=SQLiteUnitOfWork(connection),
+                events=session.events,
+                transactions=ValidatedConfigurationTransactions(session, validate_current),
             )
             outcome = service.install_from_source_catalog_with_outcome(
                 plugin_id=plugin_id,
                 source_catalog=discovery,
                 actor_id=actor_id,
             )
+    except PluginConfigurationStorageError as exc:
+        raise PluginInstallError("plugin configuration storage is unavailable.") from exc
     except PluginLifecycleValidationError as exc:
         raise PluginInstallError(str(exc)) from exc
 
@@ -222,6 +224,7 @@ def enable_plugin(
     actor_id: str | None = None,
     plugin_source_roots: Iterable[Path] = (),
     expected_identity: PluginLifecycleExpectedIdentity | None = None,
+    storage_provider: PluginConfigurationProvider | None = None,
 ) -> PluginLifecycleChangeResult:
     require_plugin_command_allowed(
         PLUGIN_ENABLE_COMMAND,
@@ -236,6 +239,7 @@ def enable_plugin(
         target_state=PluginLifecycleState.ENABLED,
         plugin_source_roots=plugin_source_roots,
         expected_identity=expected_identity,
+        storage_provider=storage_provider,
     )
 
 
@@ -247,6 +251,7 @@ def disable_plugin(
     actor_id: str | None = None,
     plugin_source_roots: Iterable[Path] = (),
     expected_identity: PluginLifecycleExpectedIdentity | None = None,
+    storage_provider: PluginConfigurationProvider | None = None,
 ) -> PluginLifecycleChangeResult:
     require_plugin_command_allowed(
         PLUGIN_DISABLE_COMMAND,
@@ -261,6 +266,7 @@ def disable_plugin(
         target_state=PluginLifecycleState.DISABLED,
         plugin_source_roots=plugin_source_roots,
         expected_identity=expected_identity,
+        storage_provider=storage_provider,
     )
 
 
@@ -272,33 +278,33 @@ def _change_plugin_lifecycle_state(
     target_state: PluginLifecycleState,
     plugin_source_roots: Iterable[Path],
     expected_identity: PluginLifecycleExpectedIdentity | None,
+    storage_provider: PluginConfigurationProvider | None,
 ) -> PluginLifecycleChangeResult:
     app_home = resolve_home(home)
-    db_path = database_path(app_home)
-    if not db_path.is_file():
-        raise PluginLifecycleChangeError(
-            "Branespace home is not initialized; run `branespace init` first."
-        )
-
     discovery = (
         discover_source_plugins(plugin_source_roots)
         if expected_identity is not None
         else SourcePluginDiscovery()
     )
     try:
-        with closing(connect_database(db_path)) as connection:
-            lifecycle = SQLitePluginLifecycleStore(connection)
-            before = lifecycle.get(plugin_id)
-            require_current_plugin_identity(
-                plugin_id=plugin_id,
-                discovery=discovery,
-                lifecycle_record=before,
-                expected_identity=expected_identity,
-            )
+        with plugin_configuration_storage(app_home, storage_provider).session() as session:
+            lifecycle = session.lifecycle
+            before = None
+
+            def validate_current():
+                nonlocal before
+                before = lifecycle.get(plugin_id)
+                require_current_plugin_identity(
+                    plugin_id=plugin_id,
+                    discovery=discovery,
+                    lifecycle_record=before,
+                    expected_identity=expected_identity,
+                )
+
             service = PluginLifecycleService(
                 lifecycle=lifecycle,
-                events=SQLiteEventStore(connection),
-                transactions=SQLiteUnitOfWork(connection),
+                events=session.events,
+                transactions=ValidatedConfigurationTransactions(session, validate_current),
             )
             if target_state is PluginLifecycleState.ENABLED:
                 record = service.enable_plugin(plugin_id=plugin_id, actor_id=actor_id)
@@ -308,6 +314,8 @@ def _change_plugin_lifecycle_state(
                 raise PluginLifecycleChangeError(
                     f"unsupported durable lifecycle target: {target_state.value}."
                 )
+    except PluginConfigurationStorageError as exc:
+        raise PluginLifecycleChangeError("plugin configuration storage is unavailable.") from exc
     except PluginLifecycleValidationError as exc:
         raise PluginLifecycleChangeError(str(exc)) from exc
 
@@ -329,6 +337,7 @@ def activate_plugin(
     command_origin: str | None,
     actor_id: str | None = None,
     expected_identity: PluginLifecycleExpectedIdentity | None = None,
+    storage_provider: PluginRuntimeStorageProvider | None = None,
 ) -> PluginActivationCommandResult:
     require_plugin_command_allowed(
         PLUGIN_ACTIVATE_COMMAND,
@@ -336,104 +345,30 @@ def activate_plugin(
         actor_id,
         PluginActivationCommandError,
     )
-    app_home = resolve_home(home)
-    db_path = database_path(app_home)
-    if not db_path.is_file():
-        raise PluginActivationCommandError(
-            "Branespace home is not initialized; run `branespace init` first."
-        )
-
-    plugin_source_roots = tuple(plugin_source_roots)
-    discovery = discover_source_plugins(plugin_source_roots)
-    with closing(connect_database(db_path)) as connection:
-        require_current_plugin_identity(
-            plugin_id=plugin_id,
-            discovery=discovery,
-            lifecycle_record=SQLitePluginLifecycleStore(connection).get(plugin_id),
-            expected_identity=expected_identity,
-        )
-    activation_candidates = discover_activation_manifest_candidates(discovery)
-    candidate = activation_candidate_for(plugin_id, activation_candidates)
-    if candidate is not None and candidate.manifest is not None:
-        try:
-            validate_plugin_registration_declarations(candidate.manifest)
-        except PluginRegistrationUnavailable:
-            raise PluginActivationCommandError("plugin_registration_unavailable") from None
-    runtime_artifact_phase_result = activation_runtime_artifact_phase_result(
-        app_home=app_home,
-        plugin_id=plugin_id,
-        activation_candidates=activation_candidates,
-    )
-    migration_phase_result = None
-    if activation_migration_artifact_precondition_passes(
-        app_home=app_home,
-        db_path=db_path,
-        plugin_id=plugin_id,
-        activation_candidates=activation_candidates,
-        runtime_artifact_phase_result=runtime_artifact_phase_result,
-    ):
-        migration_phase_result = activation_migration_phase_result(
-            app_home=app_home,
-            db_path=db_path,
-            plugin_id=plugin_id,
-            activation_candidates=activation_candidates,
-            source_conflicts=discovery.conflicts,
-            actor_id=actor_id,
-        )
+    from .selected_activation import activate_selected_plugin
 
     try:
-        with closing(connect_database(db_path)) as connection:
-            lifecycle = SQLitePluginLifecycleStore(connection)
-            events = SQLiteEventStore(connection)
-            service = PluginActivationService(
-                events=events,
-                transactions=SQLiteUnitOfWork(connection),
+        provider = (
+            select_core_storage(resolve_home(home)).conversation_storage()
+            if storage_provider is None
+            else storage_provider
+        )
+        if not callable(getattr(provider, "runtime_session", None)):
+            raise PluginActivationCommandError(
+                "Plugin activation is unavailable through the configuration-only storage profile."
             )
-            result = service.activate(
-                plugin_id=plugin_id,
-                read_lifecycle_records=lambda: lifecycle.list_records(),
-                activation_candidates=activation_candidates,
-                source_conflicts=discovery.conflicts,
-                read_existing_activation_events=lambda: events.list_events_by_type(
-                    event_types=(
-                        PLUGIN_ACTIVATION_SUCCEEDED_EVENT_TYPE,
-                        PLUGIN_ACTIVATION_FAILED_EVENT_TYPE,
-                    ),
-                ),
-                actor_id=actor_id,
-                migration_phase_result=migration_phase_result,
-                runtime_artifact_phase_result=runtime_artifact_phase_result,
-                runtime_artifact_phase_validator=lambda phase: (
-                    activation_runtime_artifact_phase_is_current(
-                        app_home=app_home,
-                        phase=phase,
-                    )
-                ),
-            )
-            if result.activated and candidate is not None and candidate.manifest is not None:
-                publish_activated_registrations(
-                    database=connection,
-                    plugin_source_roots=plugin_source_roots,
-                    manifest=candidate.manifest,
-                )
-    except PluginRegistrationUnavailable:
-        raise PluginActivationCommandError("plugin_registration_unavailable") from None
+        return activate_selected_plugin(
+            home=home,
+            plugin_id=plugin_id,
+            plugin_source_roots=plugin_source_roots,
+            actor_id=actor_id,
+            expected_identity=expected_identity,
+            storage_provider=provider,
+        )
+    except (CoreStorageUnavailable, PluginConfigurationStorageError) as exc:
+        raise PluginActivationCommandError("plugin configuration storage is unavailable.") from exc
     except (PluginLifecycleValidationError, PluginActivationError) as exc:
         raise PluginActivationCommandError(str(exc)) from exc
-
-    return PluginActivationCommandResult(
-        plugin_id=result.plugin_id,
-        name=result.name,
-        version=result.version,
-        activated=result.activated,
-        already_activated=result.already_activated,
-        event_appended=result.event_appended,
-        manifest_path=result.manifest_path,
-        manifest_digest=result.manifest_digest,
-        runtime_artifact_revision=result.runtime_artifact_revision,
-        failure_code=result.failure_code,
-        failure_detail=result.failure_detail,
-    )
 
 
 def require_current_plugin_identity(
@@ -544,13 +479,17 @@ def activation_runtime_artifact_phase_is_current(
     return tuple(artifact.path for artifact in staged.artifacts) == phase.artifact_paths
 
 
+def _activation_core_session(*, storage_provider, readonly=False):
+    return storage_provider.runtime_session(readonly=readonly)
+
+
 def activation_migration_artifact_precondition_passes(
     *,
     app_home: Path,
-    db_path: Path,
     plugin_id: str,
     activation_candidates: tuple[ActivationManifestCandidate, ...],
     runtime_artifact_phase_result: PluginRuntimeArtifactPhaseResult | None,
+    storage_provider: PluginRuntimeStorageProvider,
 ) -> bool:
     candidate = activation_candidate_for(plugin_id, activation_candidates)
     if candidate is None or candidate.manifest is None or candidate.manifest_path is None:
@@ -571,12 +510,14 @@ def activation_migration_artifact_precondition_passes(
     ):
         return False
 
-    with closing(connect_database(db_path)) as connection:
-        lifecycle = SQLitePluginLifecycleStore(connection)
-        lifecycle_record = lifecycle.get(plugin_id)
+    with (
+        _activation_core_session(storage_provider=storage_provider, readonly=True) as session,
+        session.read_snapshot(),
+    ):
+        lifecycle_record = session.lifecycle.get(plugin_id)
         if lifecycle_record is None or lifecycle_record.state is not PluginLifecycleState.ENABLED:
             return False
-        events = SQLiteEventStore(connection).list_events_by_type(
+        events = session.events.list_events_by_type(
             event_types=(
                 PLUGIN_ACTIVATION_SUCCEEDED_EVENT_TYPE,
                 PLUGIN_ACTIVATION_FAILED_EVENT_TYPE,
@@ -597,17 +538,20 @@ def activation_migration_artifact_precondition_passes(
 def activation_migration_phase_result(
     *,
     app_home: Path,
-    db_path: Path,
     plugin_id: str,
     activation_candidates: tuple[ActivationManifestCandidate, ...],
     source_conflicts: tuple[SourceManifestConflict, ...],
     actor_id: str | None,
+    storage_provider: PluginRuntimeStorageProvider,
+    validate_current: Callable | None = None,
+    runtime_artifact_phase_result: PluginRuntimeArtifactPhaseResult | None = None,
 ) -> PluginMigrationPhaseResult | None:
     plan = activation_migration_plan(
-        db_path=db_path,
         plugin_id=plugin_id,
         activation_candidates=activation_candidates,
         source_conflicts=source_conflicts,
+        storage_provider=storage_provider,
+        validate_current=validate_current,
     )
     if plan is None:
         return None
@@ -622,14 +566,25 @@ def activation_migration_phase_result(
             # Re-resolve the lifecycle/source plan only after that wait, before
             # migration SQL is read or the provider-private database is opened.
             current_plan = activation_migration_plan(
-                db_path=db_path,
                 plugin_id=plugin_id,
                 activation_candidates=activation_candidates,
                 source_conflicts=source_conflicts,
+                storage_provider=storage_provider,
+                validate_current=validate_current,
             )
             if current_plan != plan:
                 raise PluginMigrationError(
                     "plugin activation migration plan changed before execution"
+                )
+            if not activation_migration_artifact_precondition_passes(
+                app_home=app_home,
+                plugin_id=plugin_id,
+                activation_candidates=activation_candidates,
+                runtime_artifact_phase_result=runtime_artifact_phase_result,
+                storage_provider=storage_provider,
+            ):
+                raise PluginMigrationError(
+                    "plugin activation runtime artifact changed before migration"
                 )
             migrations = load_plugin_migrations(
                 plugin_root=Path(plan.manifest_path).parent,
@@ -649,11 +604,11 @@ def activation_migration_phase_result(
     except (MemoryActiveGenerationFenceUnavailable, PluginMigrationError) as exc:
         failure_detail = str(exc)
         append_plugin_migration_event(
-            db_path=db_path,
             plan=plan,
             event_type=PLUGIN_MIGRATION_FAILED_EVENT_TYPE,
             actor_id=actor_id,
             payload_extra={"failure_detail": failure_detail},
+            storage_provider=storage_provider,
         )
         return PluginMigrationPhaseResult.failed(
             plugin_id=plan.plugin_id,
@@ -662,10 +617,10 @@ def activation_migration_phase_result(
         )
 
     append_plugin_migration_success_event_if_required(
-        db_path=db_path,
         plan=plan,
         actor_id=actor_id,
         applied_count=applied_count,
+        storage_provider=storage_provider,
     )
     return PluginMigrationPhaseResult.succeeded(
         plugin_id=plan.plugin_id,
@@ -675,13 +630,19 @@ def activation_migration_phase_result(
 
 def activation_migration_plan(
     *,
-    db_path: Path,
     plugin_id: str,
     activation_candidates: tuple[ActivationManifestCandidate, ...],
     source_conflicts: tuple[SourceManifestConflict, ...],
+    storage_provider: PluginRuntimeStorageProvider,
+    validate_current: Callable | None = None,
 ) -> PluginActivationMigrationPlan | None:
-    with closing(connect_database(db_path)) as connection:
-        lifecycle = SQLitePluginLifecycleStore(connection)
+    with (
+        _activation_core_session(storage_provider=storage_provider, readonly=True) as session,
+        session.read_snapshot(),
+    ):
+        if validate_current is not None:
+            validate_current(session)
+        lifecycle = session.lifecycle
         lifecycle_records = lifecycle.list_records()
         lifecycle_record = lifecycle.get(plugin_id)
         if lifecycle_record is None or lifecycle_record.state is not PluginLifecycleState.ENABLED:
@@ -714,66 +675,67 @@ def activation_migration_plan(
 
 def append_plugin_migration_event(
     *,
-    db_path: Path,
     plan: PluginActivationMigrationPlan,
     event_type: str,
     actor_id: str | None,
     payload_extra: dict[str, object],
+    storage_provider: PluginRuntimeStorageProvider,
 ) -> None:
-    with closing(connect_database(db_path)) as connection:
-        events = SQLiteEventStore(connection)
-        transactions = SQLiteUnitOfWork(connection)
-        with transactions.transaction():
-            events.append(
-                event_type=event_type,
-                actor_id=actor_id,
-                source=PLUGIN_EVENT_SOURCE,
-                payload={
-                    "plugin_id": plan.plugin_id,
-                    "name": plan.name,
-                    "version": plan.version,
-                    "manifest_path": plan.manifest_path,
-                    "manifest_digest": plan.manifest_digest,
-                    **payload_extra,
-                },
-            )
+    with (
+        _activation_core_session(storage_provider=storage_provider) as session,
+        session.transaction(),
+    ):
+        session.events.append(
+            event_type=event_type,
+            actor_id=actor_id,
+            source=PLUGIN_EVENT_SOURCE,
+            payload={
+                "plugin_id": plan.plugin_id,
+                "name": plan.name,
+                "version": plan.version,
+                "manifest_path": plan.manifest_path,
+                "manifest_digest": plan.manifest_digest,
+                **payload_extra,
+            },
+        )
 
 
 def append_plugin_migration_success_event_if_required(
     *,
-    db_path: Path,
     plan: PluginActivationMigrationPlan,
     actor_id: str | None,
     applied_count: int,
+    storage_provider: PluginRuntimeStorageProvider,
 ) -> None:
-    with closing(connect_database(db_path)) as connection:
-        events = SQLiteEventStore(connection)
-        transactions = SQLiteUnitOfWork(connection)
-        with transactions.transaction():
-            if (
-                applied_count == 0
-                and latest_exact_plugin_migration_phase_type(events=events, plan=plan)
-                == PLUGIN_MIGRATION_SUCCEEDED_EVENT_TYPE
-            ):
-                return
-            events.append(
-                event_type=PLUGIN_MIGRATION_SUCCEEDED_EVENT_TYPE,
-                actor_id=actor_id,
-                source=PLUGIN_EVENT_SOURCE,
-                payload={
-                    "plugin_id": plan.plugin_id,
-                    "name": plan.name,
-                    "version": plan.version,
-                    "manifest_path": plan.manifest_path,
-                    "manifest_digest": plan.manifest_digest,
-                    "applied_count": applied_count,
-                },
-            )
+    with (
+        _activation_core_session(storage_provider=storage_provider) as session,
+        session.transaction(),
+    ):
+        events = session.events
+        if (
+            applied_count == 0
+            and latest_exact_plugin_migration_phase_type(events=events, plan=plan)
+            == PLUGIN_MIGRATION_SUCCEEDED_EVENT_TYPE
+        ):
+            return
+        events.append(
+            event_type=PLUGIN_MIGRATION_SUCCEEDED_EVENT_TYPE,
+            actor_id=actor_id,
+            source=PLUGIN_EVENT_SOURCE,
+            payload={
+                "plugin_id": plan.plugin_id,
+                "name": plan.name,
+                "version": plan.version,
+                "manifest_path": plan.manifest_path,
+                "manifest_digest": plan.manifest_digest,
+                "applied_count": applied_count,
+            },
+        )
 
 
 def latest_exact_plugin_migration_phase_type(
     *,
-    events: SQLiteEventStore,
+    events,
     plan: PluginActivationMigrationPlan,
 ) -> str | None:
     phase_events = events.list_events_by_type(

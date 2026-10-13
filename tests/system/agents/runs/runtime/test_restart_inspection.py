@@ -31,9 +31,6 @@ from branespace.app.services.agents.runs.sequential.inspection.inspection import
     SequentialMoveInspectionEvidence,
     SequentialMovePrefixSummary,
 )
-from branespace.app.services.agents.runs.sequential.inspection.sqlite import (
-    SQLiteSequentialInspectionSnapshotReader,
-)
 from branespace.data_layer.sqlite.agents.delegations.store import (
     SQLiteSequentialRunDelegationStore,
 )
@@ -78,6 +75,9 @@ from tests.integration.agents.runs.sequential.execution.test_session_initializat
     _binding,
     _initialize,
     _initialized_home,
+)
+from tests.support.agents.storage_inspection.runs import (
+    SQLiteSequentialInspectionSnapshotReader,
 )
 from tests.support.computer.persistence.sqlite import (
     ONE_MINUTE_LATER,

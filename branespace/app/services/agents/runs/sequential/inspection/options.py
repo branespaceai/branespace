@@ -81,6 +81,7 @@ from branespace.app.services.models.provider_options import (
     list_model_provider_options_from_mounted_runtime,
     resolve_model_provider_option,
 )
+from branespace.app.services.models.provider_options.storage import model_options_storage
 from branespace.bootstrap.home.paths import resolve_home
 from branespace.kernel.domain.agents.sequential.computer.sequential_computer_executions import (
     sequential_run_computer_limits_from_direct,
@@ -148,6 +149,7 @@ def query_sequential_run_composition_options(
     exact_model_provider_id: str | None = None,
     exact_model_id: str | None = None,
     exact_model_only: bool = False,
+    storage_context=None,
 ) -> SequentialRunCompositionOptionsResult:
     """Return one bounded, momentary safe projection for an explicit agent.
 
@@ -155,7 +157,13 @@ def query_sequential_run_composition_options(
     bound model instead of enumerating unrelated provider catalogs.
     """
 
+    from branespace.app.services.agents.sequential_presets.storage import (
+        SequentialProfileStorage,
+    )
+
     try:
+        if storage_context is not None and type(storage_context) is not SequentialProfileStorage:
+            raise ValueError(SEQUENTIAL_RUN_COMPOSITION_OPTIONS_UNAVAILABLE_REASON)
         exact_agent_provider_id = _identifier(agent_provider_id)
         exact_model = _exact_model_candidate(
             provider_id=exact_model_provider_id,
@@ -169,6 +177,10 @@ def query_sequential_run_composition_options(
             source_roots=source_roots,
             mounted_runtime=mounted_runtime,
         )
+        storage_provider, require_current = model_options_storage(
+            app_home, runtime, None if storage_context is None else storage_context.provider
+        )
+        require_current()
         agent = _agent_witness(
             app_home=app_home,
             source_roots=source_roots,
@@ -178,6 +190,7 @@ def query_sequential_run_composition_options(
         )
         model_witnesses = _model_witnesses(
             app_home=app_home,
+            storage_provider=storage_provider,
             source_roots=source_roots,
             mounted_runtime=mounted_runtime,
             runtime=runtime,
@@ -197,6 +210,7 @@ def query_sequential_run_composition_options(
         )
         host_generation_id, computer_options = _computer_options(
             app_home=app_home,
+            storage_provider=storage_provider,
             mounted_runtime=mounted_runtime,
         )
         options = SequentialRunCompositionOptions(
@@ -210,6 +224,7 @@ def query_sequential_run_composition_options(
             memory_bound_options=memory_options,
             computer_options=computer_options,
         )
+        require_current()
         return SequentialRunCompositionOptionsResult(
             state=SequentialRunCompositionOptionsState.READY,
             reason=None,
@@ -293,6 +308,7 @@ def _model_witnesses(
     agent_plugin_id: str,
     exact_model: tuple[str, str] | None,
     exact_model_only: bool,
+    storage_provider=None,
 ) -> tuple[_ModelWitness, ...]:
     if type(exact_model_only) is not bool or (exact_model_only and exact_model is None):
         raise ValueError(SEQUENTIAL_RUN_COMPOSITION_OPTIONS_UNAVAILABLE_REASON)
@@ -320,6 +336,7 @@ def _model_witnesses(
         if exact_model_only:
             exact_option = resolve_model_provider_option(
                 home=app_home,
+                storage_provider=storage_provider,
                 plugin_source_roots=source_roots,
                 runtime_snapshot=runtime,
                 provider_id=provider_id,
@@ -330,6 +347,7 @@ def _model_witnesses(
         else:
             result = list_model_provider_options_from_mounted_runtime(
                 home=app_home,
+                storage_provider=storage_provider,
                 plugin_source_roots=source_roots,
                 mounted_runtime=mounted_runtime,
                 provider_id=provider_id,
@@ -349,6 +367,7 @@ def _model_witnesses(
             if exact_model is not None and provider_id == exact_model[0]:
                 exact_option = resolve_model_provider_option(
                     home=app_home,
+                    storage_provider=storage_provider,
                     plugin_source_roots=source_roots,
                     runtime_snapshot=runtime,
                     provider_id=provider_id,
@@ -623,10 +642,15 @@ def _computer_options(
     *,
     app_home: Path,
     mounted_runtime: MountedPluginRuntime,
+    storage_provider=None,
 ) -> tuple[str, tuple[SequentialRunComputerCompositionOption, ...]]:
     catalog = mounted_runtime.computer_resources
-    records = list_mounted_computer_resources(home=app_home, catalog=catalog)
-    durable_quarantine_ids = durable_quarantined_computer_resource_lock_ids(home=app_home)
+    records = list_mounted_computer_resources(
+        home=app_home, catalog=catalog, storage_provider=storage_provider
+    )
+    durable_quarantine_ids = durable_quarantined_computer_resource_lock_ids(
+        home=app_home, storage_provider=storage_provider
+    )
     host_generation_id = _canonical_uuid(catalog.host_generation_id)
     if type(records) is not tuple or len(records) > COMPUTER_RESOURCE_MAX_MOUNTED_DESCRIPTORS:
         raise ValueError(SEQUENTIAL_RUN_COMPOSITION_OPTIONS_UNAVAILABLE_REASON)

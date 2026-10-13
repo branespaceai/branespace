@@ -4,19 +4,19 @@ import tempfile
 import unittest
 from contextlib import closing
 from pathlib import Path
+from unittest.mock import patch
 
 from branespace.app.services.governance.permissions import list_permission_grant_audit_entries
 from branespace.app.services.governance.permissions.commands import (
     grant_permission,
     revoke_permission,
 )
-from branespace.bootstrap.home.paths import ensure_home
 from branespace.data_layer.sqlite.database.manager import (
     connect_database,
     database_path,
-    initialize_database,
 )
 from branespace.data_layer.sqlite.substrate.events.store import SQLiteEventStore
+from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
 from branespace.kernel.domain.governance.commands import LOCAL_CLI_COMMAND_ORIGIN
 from branespace.kernel.domain.governance.permissions import (
     PERMISSION_EVENT_SOURCE,
@@ -27,6 +27,7 @@ from branespace.kernel.domain.governance.permissions import (
     parse_permission_grant_audit_payload,
     permission_grant_audit_action_for_event_type,
 )
+from tests.support.substrate.home import initialized_home
 
 
 class PermissionGrantAuditPayloadTests(unittest.TestCase):
@@ -306,12 +307,87 @@ class PermissionGrantAuditQueryTests(unittest.TestCase):
 
             result = list_permission_grant_audit_entries(home=app_home)
 
-            self.assertEqual(result.database_error, "database does not exist.")
+            self.assertEqual(result.database_error, "Permission persistence is unavailable.")
             self.assertEqual(result.returned_count, 0)
             self.assertEqual(result.entries, ())
             self.assertEqual(result.invalid_entries, ())
             self.assertFalse(app_home.exists())
             self.assertFalse(database_path(app_home).exists())
+
+    def test_absent_filter_fails_closed_after_native_scan_row_budget(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            app_home = initialized_home(Path(tmpdir))
+            with closing(connect_database(database_path(app_home))) as connection:
+                events = SQLiteEventStore(connection)
+                with SQLiteUnitOfWork(connection).transaction():
+                    for _ in range(10_001):
+                        events.append(
+                            event_type=PERMISSION_GRANTED_EVENT_TYPE,
+                            actor_id="grant-user",
+                            source=PERMISSION_EVENT_SOURCE,
+                            payload={
+                                "caller_plugin_id": "core.chat",
+                                "capability_name": "filesystem.write",
+                                "risk_class": "high",
+                            },
+                        )
+            with patch(
+                "branespace.app.services.governance.permissions.audit_queries.monotonic",
+                return_value=0.0,
+            ):
+                result = list_permission_grant_audit_entries(
+                    home=app_home, caller_plugin_id="absent.caller", limit=100
+                )
+        self.assertEqual(result.database_error, "Permission audit inspection budget exhausted.")
+        self.assertEqual(result.returned_count, 0)
+        self.assertEqual(result.invalid_entry_count, 0)
+        self.assertEqual(result.entries, ())
+        self.assertEqual(result.invalid_entries, ())
+        self.assertEqual(result.after_sequence, 0)
+
+    def test_elapsed_page_budget_discards_partial_invalid_diagnostics(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            app_home = initialized_home(Path(tmpdir))
+            with closing(connect_database(database_path(app_home))) as connection:
+                events = SQLiteEventStore(connection)
+                first = events.append(
+                    event_type=PERMISSION_GRANTED_EVENT_TYPE,
+                    actor_id="grant-user",
+                    source=PERMISSION_EVENT_SOURCE,
+                    payload={
+                        "caller_plugin_id": "core.chat",
+                        "capability_name": "filesystem.write",
+                        "risk_class": "high",
+                    },
+                )
+                for extra in ({"unexpected": "diagnostic"}, {}):
+                    events.append(
+                        event_type=PERMISSION_GRANTED_EVENT_TYPE,
+                        actor_id="grant-user",
+                        source=PERMISSION_EVENT_SOURCE,
+                        payload={
+                            "caller_plugin_id": "core.chat",
+                            "capability_name": "filesystem.write",
+                            "risk_class": "high",
+                            **extra,
+                        },
+                    )
+            with patch(
+                "branespace.app.services.governance.permissions.audit_queries.monotonic",
+                side_effect=(0.0, 0.0, 5.0),
+            ):
+                result = list_permission_grant_audit_entries(
+                    home=app_home,
+                    caller_plugin_id="absent.caller",
+                    after_sequence=first.sequence,
+                    limit=2,
+                )
+        self.assertEqual(result.database_error, "Permission audit inspection budget exhausted.")
+        self.assertEqual(result.returned_count, 0)
+        self.assertEqual(result.invalid_entry_count, 0)
+        self.assertEqual(result.entries, ())
+        self.assertEqual(result.invalid_entries, ())
+        self.assertEqual(result.after_sequence, first.sequence)
 
     def test_audit_query_reports_invalid_payload_without_raw_payload(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
@@ -347,10 +423,7 @@ class PermissionGrantAuditQueryTests(unittest.TestCase):
         self.assertEqual(result.invalid_entry_count, 1)
         self.assertEqual(result.invalid_entries[0].sequence, invalid.sequence)
         self.assertEqual(result.invalid_entries[0].event_type, PERMISSION_REVOKED_EVENT_TYPE)
-        self.assertIn(
-            "permission grant audit payload fields do not match schema",
-            result.invalid_entries[0].error,
-        )
+        self.assertEqual(result.invalid_entries[0].error, "Permission audit event is invalid.")
         self.assertNotIn("never-print-this", repr(result))
         self.assertNotIn("note", repr(result))
 
@@ -389,10 +462,7 @@ class PermissionGrantAuditQueryTests(unittest.TestCase):
         self.assertEqual(result.invalid_entries[0].sequence, row["sequence"])
         self.assertEqual(result.invalid_entries[0].event_id, event_id)
         self.assertEqual(result.invalid_entries[0].created_at, row["created_at"])
-        self.assertIn(
-            "payload must not contain raw secret values",
-            result.invalid_entries[0].error,
-        )
+        self.assertEqual(result.invalid_entries[0].error, "Permission audit event is invalid.")
         self.assertNotIn("never-print-this", repr(result))
         self.assertNotIn("token", repr(result))
         self.assertNotIn(raw_payload_json, repr(result))
@@ -413,12 +483,6 @@ class PermissionGrantAuditQueryTests(unittest.TestCase):
             for kwargs in invalid_calls:
                 with self.subTest(kwargs=kwargs), self.assertRaises(ValueError):
                     list_permission_grant_audit_entries(home=app_home, **kwargs)
-
-
-def initialized_home(root: Path) -> Path:
-    app_home = ensure_home(root / ".branespace")
-    initialize_database(app_home)
-    return app_home
 
 
 if __name__ == "__main__":

@@ -81,6 +81,7 @@ from tests.integration.agents.runs.sequential.http.test_routes import (
     _UnboundedResponseModel,
     _Verifier,
 )
+from tests.support.substrate.home import sqlite_storage_provider
 
 
 class SequentialHttpRouteResponseTests(unittest.TestCase):
@@ -107,6 +108,7 @@ class SequentialHttpRouteResponseTests(unittest.TestCase):
         self.addCleanup(lanes.close_after_custody_settlement)
         endpoint = AppSequentialAgentRunsHttpEndpoint(
             app_home=fixture.app_home,
+            storage_provider=sqlite_storage_provider(fixture.app_home),
             plugin_source_roots=(),
             mounted_runtime=cast(Any, object()),
             authority_scope=route_tests.AUTHORITY_SCOPE,

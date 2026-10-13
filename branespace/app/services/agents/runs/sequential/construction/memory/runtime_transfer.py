@@ -169,6 +169,30 @@ class _SequentialResponseConstructionBoundMemoryRuntimeTransfer:
     def recall_revalidate(self) -> Callable[[], str | None]:
         return self._require_ready("_recall_revalidate")
 
+    def _retire_recall_before_known_terminal_observation(self) -> None:
+        """Retire prelaunch Recall and its read fence before terminal Observe writes."""
+
+        with self._lock:
+            self._require_thread()
+            if self._state != "ready":
+                raise RuntimeError(_MEMORY_RUNTIME_UNAVAILABLE) from None
+            recall = self._recall_owner
+            prepared = self._recall_prepared_owner
+            currentness = self._currentness
+            generation_fence = self._generation_fence
+        recall._revoke_for_sequential_response_construction_cleanup(
+            prepared_owner=prepared,
+            pair_currentness=currentness,
+        )
+        with self._lock:
+            self._require_thread()
+            if self._state != "ready" or self._recall_owner is not recall:
+                raise RuntimeError(_MEMORY_RUNTIME_UNAVAILABLE) from None
+            self._recall_owner = None
+            self._recall_prepared_owner = None
+        # Keep the exact alias for retryable cleanup; release itself is idempotent.
+        generation_fence._release_for_sequential_response_construction_cleanup()
+
     def _release_to_execution_custody(
         self,
         *,

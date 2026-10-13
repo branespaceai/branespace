@@ -9,9 +9,9 @@ from contextlib import closing
 from pathlib import Path
 from typing import Any
 
+from branespace.app.runtime.storage.selection import initialize_selected_core
 from branespace.app.services.extensions.runtime import (
-    PluginRuntimeLoadingResult,
-    mount_plugin_runtime,
+    load_and_mount_plugin_runtime,
 )
 from branespace.app.services.memory.revectorizations.execution.acquisition import (
     _MemoryRevectorizationJobAcquisitionLane,
@@ -35,10 +35,12 @@ from branespace.app.services.memory.revectorizations.execution.runner import (
     _result as _runner_result,
 )
 from branespace.bootstrap.home.paths import ensure_home
+from branespace.data_layer.sqlite.agents.conversation_turns.composition import (
+    SQLiteConversationStorageProvider,
+)
 from branespace.data_layer.sqlite.database.manager import (
     connect_existing_database,
     database_path,
-    initialize_database,
 )
 from branespace.data_layer.sqlite.extensions.plugin_settings.store import SQLitePluginSettingsStore
 from branespace.data_layer.sqlite.extensions.runtime.store import SQLiteRuntimeStore
@@ -86,11 +88,11 @@ class MemoryRevectorizationDriverTests(unittest.TestCase):
         self.source_root = root / "plugins"
         self.source_root.mkdir()
         ensure_home(self.home)
-        initialize_database(self.home)
-        self.mounted_runtime = mount_plugin_runtime(
+        initialize_selected_core(self.home)
+        self.mounted_runtime = load_and_mount_plugin_runtime(
+            storage_provider=SQLiteConversationStorageProvider(database_path(self.home)),
             home=self.home,
-            loading_result=PluginRuntimeLoadingResult.empty(),
-            source_roots=(self.source_root,),
+            plugin_source_roots=(self.source_root,),
         )
         self.addCleanup(lambda: asyncio.run(self.mounted_runtime.stop()))
 

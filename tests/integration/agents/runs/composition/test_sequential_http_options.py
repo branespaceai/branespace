@@ -60,6 +60,7 @@ from tests.support.agents.sequential.runtime import (
 from tests.support.computer.resources.descriptors import _descriptor
 from tests.support.http.fakes import StaticStatusService
 from tests.support.memory.operations.operation_plan_dependencies import MODEL_INFER_PROVIDER_ID
+from tests.support.substrate.home import sqlite_storage_provider
 
 PATH = "/api/v1/agent-runs/sequential/composition-options"
 AGENT_PROVIDER_ID = "ai.branespace.core.agentic_engine.sequential"
@@ -96,6 +97,7 @@ class SequentialHttpCompositionOptionsTests(unittest.TestCase):
             agent_provider_id = FIXTURE_AGENT_PROVIDER_ID
             endpoint = AppSequentialAgentRunsHttpEndpoint(
                 app_home=fixture.app_home,
+                storage_provider=sqlite_storage_provider(fixture.app_home),
                 plugin_source_roots=(fixture.source_root,),
                 mounted_runtime=fixture.mounted_runtime,
                 authority_scope="app_home:/test",

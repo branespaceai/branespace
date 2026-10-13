@@ -13,6 +13,10 @@ from branespace.app.services.agents.runs.sequential.callbacks.native.preparation
     PreparedSequentialNativeTool,
     prepare_sequential_native_tool,
 )
+from branespace.app.services.agents.tools.preparation.storage import (
+    profile_read_session,
+    runtime_storage_provider,
+)
 from branespace.app.services.extensions.runtime import (
     PluginRuntimeLoadingResult,
     runtime_admission_unavailable_reason,
@@ -42,10 +46,6 @@ from branespace.app.services.governance.capabilities.invocations.queries import 
     _invoke_provider_handler_membrane,
 )
 from branespace.bootstrap.home.paths import resolve_home
-from branespace.data_layer.sqlite.database.manager import database_path
-from branespace.data_layer.sqlite.governance.permissions.scoped_store import (
-    read_scoped_permission_grant_snapshot,
-)
 from branespace.kernel.domain.agents.sequential.contracts.sequential_native_tool_bindings import (
     SequentialNativeToolBinding,
 )
@@ -433,6 +433,7 @@ def _invoke_bound_native_tool(
             handler_ref=current_prepared.resolved.handler,
             plugin_source_roots=source_roots,
             vault=vault,
+            storage_provider=invocation._storage_provider,
             operation_binding_context=None,
             enforce_bound_connection_type=True,
             bound_connection_type_id=prepared.binding.payload["connection_type_id"],
@@ -498,6 +499,7 @@ def _inspect_current_native_tool(
         app_home=app_home,
         caller_plugin_id=caller_plugin_id,
         prepared=prepared,
+        runtime=runtime,
     )
     if grant_state is not _CurrentNativeToolState.READY:
         return _CurrentNativeTool(grant_state)
@@ -513,6 +515,7 @@ def _exact_grant_state(
     app_home: Path,
     caller_plugin_id: str,
     prepared: PreparedSequentialNativeTool,
+    runtime: PluginRuntimeLoadingResult | None = None,
 ) -> _CurrentNativeToolState:
     try:
         expected = ScopedPermissionGrant(
@@ -522,10 +525,15 @@ def _exact_grant_state(
             authority_scope_schema_id=prepared.authority_scope.schema_id,
             authority_scope_digest=prepared.authority_scope.digest,
         )
-        records = read_scoped_permission_grant_snapshot(
-            database_path(app_home),
-            grants=(expected,),
-        )
+        with profile_read_session(app_home, runtime) as session:
+            record, _ = session.scoped_permissions.get_current_with_event_revision(
+                caller_plugin_id=expected.caller_plugin_id,
+                capability_name=expected.capability_name,
+                risk_class=expected.risk_class,
+                authority_scope_schema_id=expected.authority_scope_schema_id,
+                authority_scope_digest=expected.authority_scope_digest,
+            )
+            records = (record,)
     except Exception:
         return _CurrentNativeToolState.UNAVAILABLE
     if type(records) is not tuple or len(records) != 1:
@@ -632,6 +640,11 @@ def _prepared_invocation(
         vault=vault,
         operation_binding_context=None,
         runtime_loading_result=runtime,
+        _storage_provider=(
+            runtime_storage_provider(app_home, runtime)
+            if runtime is not None and runtime._publication_metadata is not None
+            else None
+        ),
     )
 
 

@@ -283,6 +283,10 @@ class CliFunctionToolSessionTests(LocalCliTestCase):
                 presentations.append(values["display_bytes"])
                 return approve
 
+            def present_and_select_exact(self, **values):
+                presentations.append(values["display_bytes"])
+                return 0 if approve else len(values["accepted_phrases"]) - 1
+
         @contextmanager
         def terminal():
             if not terminal_available:
@@ -339,7 +343,7 @@ class CliFunctionToolSessionTests(LocalCliTestCase):
             )
             for module in (
                 "branespace.app.cli.sequential.function_tool_run",
-                "branespace.app.services.agents.runs.sequential.preparation.initial.preparation.initial.initial_challenge_presenter",
+                "branespace.app.services.agents.runs.sequential.preparation.initial.presenter",
                 "branespace.app.services.agents.runs.function_tools.execution.cli_presenter",
             ):
                 effects.enter_context(

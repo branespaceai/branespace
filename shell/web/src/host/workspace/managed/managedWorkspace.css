@@ -1,0 +1,22 @@
+.managed-workspace { display: flex; flex-direction: column; gap: .75rem; height: 100%; min-height: 0; overflow: auto; padding: 1rem; }
+.managed-workspace__bar, .managed-workspace__actions { display: flex; align-items: center; gap: .5rem; flex-wrap: wrap; }
+.managed-workspace__bar { justify-content: space-between; }
+.managed-workspace__title { font-size: 1rem; margin: 0; }
+.managed-workspace__history { flex: 1; min-height: 5rem; overflow: auto; }
+.managed-workspace__history article { margin: 0 auto 1.5rem; max-width: 64rem; }
+.managed-workspace__speaker { font-weight: 600; margin-bottom: .25rem; }
+.managed-workspace__text { white-space: pre-wrap; overflow-wrap: anywhere; margin-top: 0; }
+.managed-workspace__composer { display: grid; gap: .5rem; width: 100%; max-width: 64rem; margin: 0 auto; }
+.managed-workspace__composer textarea { width: 100%; resize: vertical; }
+.managed-workspace__operations code { overflow-wrap: anywhere; }
+.managed-workspace__operations { border-top: 1px solid var(--br-border-color, currentColor); padding-top: .5rem; }
+.managed-workspace__ceremony { display: flex; flex-wrap: wrap; gap: .5rem; align-items: center; }
+.managed-workspace__ceremony p { flex-basis: 100%; }
+.managed-context-menu { max-width: min(36rem, 90vw); }
+.managed-workspace__queue { border-top: 1px solid var(--br-border-color, currentColor); padding-top: .75rem; }
+.managed-workspace__queue h3, .managed-workspace__queue h4 { font-size: .95rem; margin: .25rem 0; }
+.managed-workspace__queue-item, .managed-workspace__queue-detail { border: 1px solid var(--br-border-color, currentColor); border-radius: .5rem; padding: .75rem; margin: .5rem 0; }
+.managed-workspace__queue code { overflow-wrap: anywhere; }
+.managed-workspace__attachments { display: grid; gap: .5rem; min-width: 0; border: 1px solid var(--br-border-color, currentColor); border-radius: .5rem; padding: .75rem; }
+.managed-workspace__attachments p { margin: 0; overflow-wrap: anywhere; }
+.managed-workspace__attachments ul { margin: 0; padding-left: 1rem; }

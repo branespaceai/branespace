@@ -1,0 +1,257 @@
+"""Policy startup and ordinary use consume explicit persistence interfaces."""
+
+import unittest
+from inspect import Parameter, signature
+from pathlib import Path
+
+from branespace.app.server.features.governance.computer_delegation_policy import endpoint
+from branespace.app.services.governance.computer_delegation_policy import service
+from tests.support.architecture.import_references import imported_module_names
+
+
+class PolicyStorageCompositionTests(unittest.TestCase):
+    def test_all_computer_policy_entrypoints_require_selected_storage(self):
+        for operation in (
+            endpoint.AppComputerDelegationPolicyEndpoint,
+            service.initialize_computer_delegation_policy,
+            service.inspect_computer_delegation_policy,
+            service.replace_computer_delegation_policy,
+        ):
+            parameters = signature(operation).parameters
+            self.assertIs(parameters["storage_provider"].default, Parameter.empty)
+            self.assertNotIn("home", parameters)
+            self.assertNotIn("app_home", parameters)
+            required = {
+                name: None
+                for name, parameter in parameters.items()
+                if parameter.default is Parameter.empty
+            }
+            with self.assertRaises(TypeError):
+                operation(**required)
+
+    def test_policy_owners_cannot_import_or_select_concrete_storage(self):
+        for module in (endpoint, service):
+            for imported in imported_module_names(Path(module.__file__)):
+                self.assertFalse(imported.startswith("branespace.data_layer"), imported)
+                self.assertFalse(imported.startswith("branespace.app.runtime.storage"), imported)
+
+
+class StartupStorageFactoryTests(unittest.TestCase):
+    def test_factory_contract_and_implementations_exclude_private_host_dependencies(self):
+        from importlib import import_module
+
+        for name in (
+            "branespace.plugin_api.infrastructure.core_storage_v1",
+            "branespace.plugin_api.infrastructure.managed_storage_v1",
+            "branespace.plugin_api.infrastructure.setup_fields_v1",
+            "branespace.data_layer.sqlite.runtime.provider",
+            "branespace.data_layer.postgresql.runtime.provider",
+            "branespace.data_layer.postgresql.runtime.maintenance",
+            "branespace.data_layer.postgresql.runtime.restoration",
+            "branespace.data_layer.postgresql.runtime.setup",
+            "branespace.data_layer.postgresql.database.destination",
+        ):
+            module = import_module(name)
+            for imported in imported_module_names(Path(module.__file__)):
+                self.assertFalse(
+                    imported.startswith(
+                        ("branespace.app", "branespace.bootstrap", "branespace.surfaces")
+                    ),
+                    (name, imported),
+                )
+                if name.startswith("branespace.plugin_api"):
+                    self.assertFalse(imported.startswith("branespace.data_layer"), imported)
+
+    def test_managed_maintenance_consumes_a_captured_port_without_native_mechanics(self):
+        from branespace.app.runtime.storage import managed_maintenance
+        from branespace.app.runtime.storage.managed import SelectedManagedCoreStorage
+        from branespace.kernel.ports.substrate.namespace import ManagedStorageMaintenance
+
+        for imported in imported_module_names(Path(managed_maintenance.__file__)):
+            self.assertFalse(imported.startswith("branespace.data_layer"), imported)
+        self.assertIs(
+            signature(SelectedManagedCoreStorage.maintenance_storage).return_annotation,
+            ManagedStorageMaintenance,
+        )
+        for name in ("require_recorded_revision", "migration_digest", "maintain"):
+            self.assertTrue(callable(getattr(ManagedStorageMaintenance, name)))
+        parameters = signature(ManagedStorageMaintenance.maintain).parameters
+        self.assertNotIn("session", parameters)
+        self.assertNotIn("after", parameters)
+
+    def test_managed_restoration_consumes_ports_without_native_storage_or_utility_imports(self):
+        from branespace.app.cli.commands.managed_service import restore
+        from branespace.app.runtime.storage import backup_archive, managed_restore
+        from branespace.app.runtime.storage.managed import SelectedManagedCoreStorage
+        from branespace.kernel.ports.substrate.namespace import ManagedStorageRestoration
+        from branespace.plugin_api.infrastructure.managed_storage_v1 import (
+            ManagedCoreStorageServices,
+        )
+
+        for module in (restore, backup_archive, managed_restore):
+            for imported in imported_module_names(Path(module.__file__)):
+                self.assertFalse(imported.startswith("branespace.data_layer"), imported)
+        self.assertIs(
+            signature(SelectedManagedCoreStorage.restoration_storage).return_annotation,
+            ManagedStorageRestoration,
+        )
+        self.assertIs(
+            signature(ManagedCoreStorageServices).parameters["restoration"].default,
+            Parameter.empty,
+        )
+        for name in ("capture", "restoration", "verify_publication", "finish_restoration"):
+            self.assertTrue(callable(getattr(ManagedStorageRestoration, name)))
+
+    def test_managed_factory_is_inert_and_rejects_cross_deployment_history(self):
+        import json
+        from dataclasses import replace
+        from unittest.mock import patch
+        from uuid import uuid4
+
+        from branespace.app.runtime.storage.managed import SelectedManagedCoreStorage
+        from branespace.data_layer.postgresql.runtime.provider import compose_managed_core_storage
+        from branespace.kernel.domain.substrate.storage import (
+            CoreHistoryAdmission,
+            CoreStorageRevision,
+            CoreStorageUnavailable,
+            CoreStoreIdentity,
+        )
+        from branespace.plugin_api.infrastructure.managed_storage_v1 import (
+            ManagedCoreStorageContext,
+            ManagedCoreStorageServices,
+        )
+
+        self.assertIs(
+            signature(SelectedManagedCoreStorage).parameters["_factory"].default, Parameter.empty
+        )
+        identity = CoreStoreIdentity(str(uuid4()), str(uuid4()), str(uuid4()), "a" * 64)
+        revision = CoreStorageRevision(identity, 1, "b" * 64, identity.bootstrap_digest)
+        history = CoreHistoryAdmission(identity, identity.history_id)
+        destination = (
+            json.dumps(
+                {
+                    "host": "unopened.invalid",
+                    "port": 5432,
+                    "database": "unopened",
+                    "namespace": "unopened",
+                    "runtime_user": "runtime",
+                    "operator_user": "operator",
+                    "runtime_secret_ref": "os:unopened.runtime",
+                    "operator_secret_ref": "os:unopened.operator",
+                    "tls_root_certificate": "/unopened/ca.pem",
+                    "tls_root_sha256": "d" * 64,
+                },
+                sort_keys=True,
+                separators=(",", ":"),
+            )
+            + "\n"
+        ).encode()
+
+        class Credentials:
+            def read_secret(self, reference):
+                raise AssertionError("Factory construction read a credential.")
+
+        context = ManagedCoreStorageContext(revision, destination, Credentials(), history)
+        with patch(
+            "psycopg.connect", side_effect=AssertionError("Factory construction opened storage.")
+        ):
+            services = compose_managed_core_storage(context)
+        self.assertIs(type(services), ManagedCoreStorageServices)
+        self.assertIs(context.destination, destination)
+        with self.assertRaises(CoreStorageUnavailable):
+            replace(
+                context, history=replace(history, identity=replace(identity, store_id=str(uuid4())))
+            )
+
+    def test_factory_clarification_keeps_host_custody_and_package_admission_distinct(self):
+        from tests.support.architecture.adr_corpus import ADR_DIRECTORY, adr_records
+
+        storage = next(text for number, _, text in adr_records() if number == "175")
+        self.assertIn("Status\n\nAccepted", storage)
+        self.assertIn("2026-10-10", storage)
+        self.assertIn("It does not consume private host", storage)
+        self.assertIn("Exposing its types grants no", storage)
+        self.assertIn("Setup selects an exact provider artifact", storage)
+        self.assertIn("Credential references and custody remain host-owned", storage)
+        self.assertIn(
+            "does not itself admit an external package", (ADR_DIRECTORY / "README.md").read_text()
+        )
+
+    def test_setup_uses_public_inert_fields_and_requires_the_adapter_credential_probe(self):
+        from branespace.plugin_api.infrastructure.core_storage_v1 import CoreStorageServices
+        from branespace.plugin_api.infrastructure.setup_fields_v1 import StorageSetupField
+        from branespace.surfaces.http.features.governance.storage_setup import schemas
+
+        storage = Path(
+            "docs/adr/decisions/substrate/ADR-175-startup-selected-core-storage-adapters.md"
+        ).read_text()
+        self.assertIn("transient exact-reference credentials", storage)
+        self.assertIn("a pass never authorizes creation", storage)
+
+        self.assertIs(
+            signature(CoreStorageServices).parameters["probe_initialization"].default,
+            Parameter.empty,
+        )
+        for imported in imported_module_names(Path(schemas.__file__)):
+            self.assertFalse(
+                imported.startswith(
+                    ("branespace.app", "branespace.bootstrap", "branespace.data_layer")
+                ),
+                imported,
+            )
+        for field in (
+            StorageSetupField("server", "Server", "text", "", limit=100),
+            StorageSetupField("partition", "Partition", "integer", 0, minimum=0, maximum=9),
+        ):
+            dto = schemas.TextSetupField if field.kind == "text" else schemas.IntegerSetupField
+            self.assertEqual(
+                dto.model_validate(field.to_payload()).model_dump(exclude_unset=True),
+                field.to_payload(),
+            )
+
+
+class NativeToolCheckStorageCompositionTests(unittest.TestCase):
+    def test_native_check_consumers_cannot_import_or_select_concrete_storage(self):
+        from branespace.app.services.agents.tools.native import (
+            compatibility_checks,
+            discovery,
+            provider_options,
+        )
+
+        for module in (compatibility_checks, discovery, provider_options):
+            for imported in imported_module_names(Path(module.__file__)):
+                self.assertFalse(imported.startswith("branespace.data_layer"), imported)
+                self.assertFalse(imported.startswith("branespace.app.runtime.storage"), imported)
+        for operation in (
+            compatibility_checks.check_native_tool_compatibility,
+            discovery.discover_native_tool_options,
+        ):
+            self.assertIs(
+                signature(operation).parameters["storage_provider"].default, Parameter.empty
+            )
+
+
+class ClientSetupStorageCompositionTests(unittest.TestCase):
+    def test_client_setup_uses_only_supplied_storage_contracts(self):
+        from branespace.app.services.governance.authorizations.registration import setup
+
+        for imported in imported_module_names(Path(setup.__file__)):
+            self.assertFalse(imported.startswith("branespace.data_layer"), imported)
+            self.assertFalse(imported.startswith("branespace.app.runtime.storage"), imported)
+        parameters = signature(setup.OAuthClientSetupCommands).parameters
+        self.assertIs(parameters["storage_provider"].default, Parameter.empty)
+        with self.assertRaises(TypeError):
+            setup.OAuthClientSetupCommands(**dict.fromkeys(parameters))
+
+
+class ProviderFailureStorageCompositionTests(unittest.TestCase):
+    def test_diagnostics_require_supplied_storage_without_native_imports(self):
+        from branespace.app.services.agents.sessions.projections import provider_failures
+
+        for imported in imported_module_names(Path(provider_failures.__file__)):
+            self.assertFalse(imported.startswith("branespace.data_layer"), imported)
+            self.assertFalse(imported.startswith("branespace.app.runtime.storage"), imported)
+        reader = provider_failures.AgentSessionProviderFailureCodeReader
+        self.assertIs(signature(reader).parameters["storage_provider"].default, Parameter.empty)
+        with self.assertRaises(TypeError):
+            reader(storage_provider=None)

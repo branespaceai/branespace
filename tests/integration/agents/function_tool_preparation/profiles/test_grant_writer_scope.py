@@ -42,6 +42,7 @@ from tests.support.memory.operations import operation_plan_dependencies as memor
 from tests.support.memory.operations.operation_plans import _provider_id
 from tests.support.models import provider_options
 from tests.support.plugins.lifecycle import install_enable_activate_plugin
+from tests.support.substrate.home import sqlite_storage_provider
 
 
 class FunctionToolGrantWriterScopeTests(unittest.TestCase):
@@ -99,13 +100,18 @@ class FunctionToolGrantWriterScopeTests(unittest.TestCase):
 
     def change_memory_settings_back(self):
         plugin_id = self.harness.preset.document.memory_plugin_id
-        original = get_plugin_settings(home=self.harness.home, plugin_id=plugin_id).snapshot
+        original = get_plugin_settings(
+            storage_provider=sqlite_storage_provider(self.harness.home),
+            home=self.harness.home,
+            plugin_id=plugin_id,
+        ).snapshot
         settings = to_json_compatible(original.settings)
         changed = to_json_compatible(original.settings)
         changed["retention_target"]["model_id"] += "-changed"
         revision = original.revision
         for value in (changed, settings):
             replace_plugin_settings(
+                storage_provider=sqlite_storage_provider(self.harness.home),
                 home=self.harness.home,
                 plugin_source_roots=(self.harness.root,),
                 plugin_id=plugin_id,
@@ -117,7 +123,9 @@ class FunctionToolGrantWriterScopeTests(unittest.TestCase):
                 ),
             )
             revision = get_plugin_settings(
-                home=self.harness.home, plugin_id=plugin_id
+                storage_provider=sqlite_storage_provider(self.harness.home),
+                home=self.harness.home,
+                plugin_id=plugin_id,
             ).snapshot.revision
 
     def test_metadata_callback_releases_writer_and_duplicate_revoke_need_no_callback(self):
@@ -342,6 +350,7 @@ def resolve_options(query, context):
             fixture.app_home, provider_options.PROVIDER_PLUGIN_ID, fixture.source_root
         )
         arguments = {
+            "storage_provider": sqlite_storage_provider(fixture.app_home),
             "home": fixture.app_home,
             "plugin_source_roots": (fixture.source_root,),
             "command_origin": "local.cli",
@@ -354,6 +363,7 @@ def resolve_options(query, context):
             secret_refs={"api_key": "env:FIXTURE_API_KEY"},
         )
         set_global_default_connection(
+            storage_provider=sqlite_storage_provider(fixture.app_home),
             home=fixture.app_home,
             connection_type_id=provider_options.CONNECTION_TYPE_ID,
             connection_id=connection.connection_id,
@@ -363,7 +373,9 @@ def resolve_options(query, context):
             home=fixture.app_home, plugin_source_roots=(fixture.source_root,)
         )
         current = get_plugin_settings(
-            home=fixture.app_home, plugin_id=memory_fixture.PROVIDER_ONE_PLUGIN_ID
+            storage_provider=sqlite_storage_provider(fixture.app_home),
+            home=fixture.app_home,
+            plugin_id=memory_fixture.PROVIDER_ONE_PLUGIN_ID,
         )
         settings = to_json_compatible(current.snapshot.settings)
         settings["retention_target"] = {
@@ -372,6 +384,7 @@ def resolve_options(query, context):
         }
         replace_plugin_settings(
             **arguments,
+            storage_provider=sqlite_storage_provider(fixture.app_home),
             plugin_id=memory_fixture.PROVIDER_ONE_PLUGIN_ID,
             settings=settings,
             expected_revision=current.snapshot.revision,

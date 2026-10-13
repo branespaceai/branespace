@@ -63,6 +63,7 @@ from tests.integration.agents.function_tool_preparation.profiles import (
 from tests.integration.agents.function_tool_preparation.profiles import (
     test_remote_preparation as remote_fixture,
 )
+from tests.support.substrate.home import sqlite_storage_provider
 
 
 class RemoteFunctionToolAuthorityTests(unittest.TestCase):
@@ -223,6 +224,7 @@ class RemoteFunctionToolAuthorityTests(unittest.TestCase):
                 ),
             )
             self.authority = RemoteCatalogAuthority(
+                storage_provider=sqlite_storage_provider(self.harness.home),
                 home=self.harness.home,
                 plugin_source_roots=(self.harness.root,),
                 mounted_runtime=self.harness.mounted,
@@ -565,6 +567,7 @@ class RemoteFunctionToolAuthorityTests(unittest.TestCase):
             # A canonical endpoint change after capture likewise invalidates the
             # saved recipient; reusing metadata never authorizes its replacement.
             update_connection(
+                storage_provider=sqlite_storage_provider(self.profile.home),
                 home=self.profile.home,
                 plugin_source_roots=self.profile.source_roots,
                 connection_id=self.connection.connection_id,

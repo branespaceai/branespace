@@ -1,20 +1,138 @@
 from __future__ import annotations
 
+import os
+import tempfile
 import threading
 import unittest
 from collections import deque
-from unittest.mock import Mock, patch
+from dataclasses import replace
+from pathlib import Path
+from unittest.mock import MagicMock, Mock, patch
 
-from branespace.app.runtime.web_shell.protocol import WebShellCoreReadyV2
+from branespace.app.runtime.web_shell.protocol import TrustedWebShellLaunch, WebShellCoreReadyV2
+from branespace.app.runtime.web_shell.release_custody import MaterializedWebShell
 from branespace.app.runtime.web_shell.supervisor import (
     WEB_SHELL_CHILD_RESTART_LIMIT,
     WEB_SHELL_CHILD_RESTART_WINDOW_SECONDS,
     WebShellLaunchError,
+    WebShellRuntimeAlreadyActiveError,
     WebShellSession,
+    _acquire_installed_runtime_lock,
+    start_web_shell,
+)
+from branespace.bootstrap.storage.runtime import (
+    personal_storage_maintenance,
+    personal_storage_runtime,
+)
+from branespace.kernel.domain.substrate.storage import CoreStorageUnavailable
+from tests.unit.app.runtime.web_shell_supervisor_fixtures import (
+    _FakeControlListener,
+    _FakeListener,
+    _sleeping_child,
+    _spec,
 )
 
 
 class WebShellSupervisorRestartSafetyTests(unittest.TestCase):
+    def test_bounded_restart_reuses_both_retained_listeners_without_pairing(self) -> None:
+        shell_origin = "http://127.0.0.1:49152"
+        core_origin = "http://127.0.0.1:49153"
+        lifetime_id = "10000000-0000-4000-8000-000000000009"
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary).resolve()
+            materialized_root = root / "materialized"
+            materialized_root.mkdir()
+            runtime_parent = root / "runtime"
+            runtime_parent.mkdir()
+            initial_core = _sleeping_child("Core")
+            initial_shell = _sleeping_child("Shell")
+            restarted_core = _sleeping_child("Core")
+            restarted_shell = _sleeping_child("Shell")
+            shell_listener = _FakeListener(49152)
+            core_listener = _FakeListener(49153)
+            lock_read, lock_write = os.pipe()
+            os.close(lock_read)
+            spec = _spec(root)
+            storage_runtime_gate = personal_storage_runtime(spec.app_home)
+            storage_runtime_gate.__enter__()
+            session = WebShellSession(
+                children=[initial_core, initial_shell],
+                materialized=MaterializedWebShell(root=materialized_root),
+                runtime_parent=runtime_parent,
+                core_listener=core_listener,
+                shell_listener=shell_listener,
+                runtime_lock_descriptor=lock_write,
+                control_listener=_FakeControlListener(),
+                shell_origin=shell_origin,
+                spec=spec,
+                release=Mock(),
+                installation_id="10000000-0000-4000-8000-000000000001",
+                supervisor_lifetime_id=lifetime_id,
+                storage_runtime_gate=storage_runtime_gate,
+            )
+
+            def spawn_replacement(**_kwargs):
+                with (
+                    self.assertRaises(CoreStorageUnavailable),
+                    personal_storage_maintenance(spec.app_home),
+                ):
+                    self.fail("maintenance entered between installed Core generations")
+                return restarted_core, 1001
+
+            try:
+                with (
+                    patch(
+                        "branespace.app.runtime.web_shell.supervisor._spawn_core",
+                        side_effect=spawn_replacement,
+                    ) as spawn_core,
+                    patch(
+                        "branespace.app.runtime.web_shell.supervisor.receive_core_ready_v2_frame",
+                        return_value=WebShellCoreReadyV2(
+                            core_origin=core_origin,
+                            initial_trusted_launch=None,
+                        ),
+                    ),
+                    patch(
+                        "branespace.app.runtime.web_shell.supervisor._spawn_shell",
+                        return_value=(restarted_shell, 1002),
+                    ) as spawn_shell,
+                    patch("branespace.app.runtime.web_shell.supervisor.receive_shell_ready_frame"),
+                    patch("branespace.app.runtime.web_shell.supervisor._probe_shell"),
+                    patch(
+                        "branespace.app.runtime.web_shell.supervisor.CORE_SHUTDOWN_SECONDS",
+                        0.1,
+                    ),
+                    patch(
+                        "branespace.app.runtime.web_shell.supervisor.WEB_SHELL_SHUTDOWN_SECONDS",
+                        0.1,
+                    ),
+                ):
+                    self.assertTrue(session._restart_children())
+
+                self.assertIs(spawn_core.call_args.kwargs["listener"], core_listener)
+                self.assertTrue(spawn_core.call_args.kwargs["listener_already_active"])
+                self.assertFalse(spawn_core.call_args.kwargs["issue_initial_pairing"])
+                self.assertEqual(
+                    spawn_core.call_args.kwargs["supervisor_lifetime_id"],
+                    lifetime_id,
+                )
+                self.assertIs(spawn_shell.call_args.kwargs["listener"], shell_listener)
+                self.assertTrue(spawn_shell.call_args.kwargs["listener_already_active"])
+            finally:
+                with (
+                    patch(
+                        "branespace.app.runtime.web_shell.supervisor.CORE_SHUTDOWN_SECONDS",
+                        0.1,
+                    ),
+                    patch(
+                        "branespace.app.runtime.web_shell.supervisor.WEB_SHELL_SHUTDOWN_SECONDS",
+                        0.1,
+                    ),
+                ):
+                    session.stop()
+            with personal_storage_maintenance(spec.app_home):
+                pass
+
     def test_keyboard_interrupt_during_restart_cleans_custody_and_propagates(self) -> None:
         old_core = Mock(role="Core")
         new_core = Mock(role="Core")
@@ -272,6 +390,143 @@ class WebShellSupervisorRestartSafetyTests(unittest.TestCase):
         self.assertEqual(session._children, [new_core])
 
 
+class WebShellStorageSetupTransitionTests(unittest.TestCase):
+    def setUp(self):
+        root = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
+        self.spec = _spec(root)
+        (self.spec.app_home / "config" / "supervisor-fixture").unlink()
+        materialized_root = root / "materialized"
+        materialized_root.mkdir()
+        self.materialized = MaterializedWebShell(root=materialized_root)
+        self.core_listener, self.shell_listener = _FakeListener(49153), _FakeListener(49152)
+        self.core, self.shell = Mock(role="Core"), Mock(role="Shell")
+        self.shell.process.poll.return_value = None
+        self.trusted, self.setup = [], []
+        self.order = []
+        prefix = "branespace.app.runtime.web_shell.supervisor."
+        for name, value in (
+            ("verify_web_shell_release", Mock()),
+            ("materialize_verified_web_shell", self.materialized),
+            ("bind_installed_runtime_control", _FakeControlListener()),
+        ):
+            self.enterContext(patch(prefix + name, return_value=value))
+        self.enterContext(
+            patch(
+                prefix + "_reserve_loopback_listener",
+                side_effect=[
+                    self.shell_listener,
+                    self.core_listener,
+                ],
+            )
+        )
+        self.spawn_shell = self.enterContext(
+            patch(prefix + "_spawn_shell", side_effect=self._shell)
+        )
+        self.spawn_core = self.enterContext(patch(prefix + "_spawn_core", side_effect=self._core))
+        self.enterContext(patch(prefix + "receive_shell_ready_frame"))
+        self.enterContext(
+            patch(
+                prefix + "receive_core_ready_v2_frame",
+                return_value=WebShellCoreReadyV2(
+                    core_origin="http://127.0.0.1:49153",
+                    initial_trusted_launch=TrustedWebShellLaunch(
+                        "http://127.0.0.1:49152/#branespace_handoff="
+                        + "a" * 43
+                        + "&branespace_presenter_handoff="
+                        + "b" * 43
+                    ),
+                ),
+            )
+        )
+        self.enterContext(patch(prefix + "_probe_shell"))
+        self.shutdown = self.enterContext(patch(prefix + "_shutdown_children"))
+
+    def _shell(self, **kwargs):
+        self.order.append("shell")
+        self.assertEqual(kwargs["core_origin"], "http://127.0.0.1:49153")
+        return self.shell, 101
+
+    def _core(self, **kwargs):
+        self.order.append("core")
+        self.assertTrue(kwargs["listener_already_active"])
+        self.assertIs(kwargs["listener"], self.core_listener)
+        with (
+            self.assertRaises(CoreStorageUnavailable),
+            personal_storage_maintenance(self.spec.app_home),
+        ):
+            pass
+        return self.core, 102
+
+    def _setup(self, result, **kwargs):
+        self.order.append("setup")
+        self.assertIs(kwargs["listener"], self.core_listener)
+        self.assertTrue(kwargs["is_alive"]())
+        self.assertFalse(self.core_listener.closed or self.shell_listener.closed)
+        with personal_storage_maintenance(self.spec.app_home):
+            pass
+        with self.assertRaises(WebShellRuntimeAlreadyActiveError):
+            _acquire_installed_runtime_lock(self.spec.app_home)
+        kwargs["launch_sink"]("http://127.0.0.1:49152/storage-setup#synthetic-private-setup")
+        return result
+
+    def _start(self, result):
+        with patch(
+            "branespace.app.server.application.storage_setup.run_storage_setup_server",
+            side_effect=lambda **kwargs: self._setup(result, **kwargs),
+        ):
+            return start_web_shell(
+                self.spec,
+                trusted_launch_sink=self.trusted.append,
+                setup_launch_sink=self.setup.append,
+            )
+
+    def test_blank_setup_continues_with_same_listeners_and_new_core_pairing(self):
+        session = self._start(True)
+        self.assertIsNotNone(session)
+        try:
+            self.assertEqual(self.order, ["shell", "setup", "core"])
+            self.assertEqual(len(self.setup), 1)
+            self.assertEqual(len(self.trusted), 1)
+            self.spawn_shell.assert_called_once()
+            self.assertIs(session._core_listener, self.core_listener)
+            self.assertIs(session._shell_listener, self.shell_listener)
+        finally:
+            session.stop()
+
+    def test_stopped_setup_does_not_start_core_or_disclose_pairing(self):
+        self.assertIsNone(self._start(False))
+        self.assertEqual(self.order, ["shell", "setup"])
+        self.spawn_core.assert_not_called()
+        self.assertEqual(self.trusted, [])
+        self.assertTrue(self.core_listener.closed and self.shell_listener.closed)
+        self.assertFalse(self.materialized.root.exists())
+        with personal_storage_maintenance(self.spec.app_home):
+            pass
+
+    def test_recovery_requires_explicit_setup_and_never_uses_trusted_sink(self):
+        (self.spec.app_home / "config" / "interrupted-setup").write_text("retained")
+        self.spec = replace(self.spec, storage_setup=True)
+        self.assertIsNone(self._start(False))
+        self.assertEqual(len(self.setup), 1)
+        self.assertEqual(self.trusted, [])
+
+    def test_setup_disclosure_failure_stops_without_core_or_private_error(self):
+        def fail(_url):
+            raise RuntimeError("synthetic-private-setup")
+
+        with (
+            patch(
+                "branespace.app.server.application.storage_setup.run_storage_setup_server",
+                side_effect=RuntimeError("synthetic-private-setup"),
+            ),
+            self.assertRaisesRegex(WebShellLaunchError, "storage setup failed") as raised,
+        ):
+            start_web_shell(self.spec, trusted_launch_sink=fail, setup_launch_sink=fail)
+        self.assertNotIn("synthetic-private-setup", str(raised.exception))
+        self.spawn_core.assert_not_called()
+        self.assertTrue(self.core_listener.closed and self.shell_listener.closed)
+
+
 def _restart_session(children: list[object]) -> WebShellSession:
     session = object.__new__(WebShellSession)
     session._shutdown_requested = threading.Event()
@@ -294,6 +549,7 @@ def _restart_session(children: list[object]) -> WebShellSession:
     session._runtime_lock_descriptor = 101
     session._control_listener = Mock()
     session._control_thread = Mock()
+    session._storage_runtime_gate = MagicMock()
     return session
 
 

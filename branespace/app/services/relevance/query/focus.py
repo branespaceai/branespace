@@ -7,27 +7,20 @@ import re
 import uuid
 from collections.abc import Mapping
 from dataclasses import dataclass, field
-from pathlib import Path
 from typing import Any
 
-from branespace.bootstrap.home.paths import resolve_home
-from branespace.data_layer.sqlite.database.manager import (
-    DatabaseSessionError,
-    SQLiteDatabaseSessionFactory,
-    database_path,
-)
-from branespace.data_layer.sqlite.feedback.store import SQLiteFeedbackStore
-from branespace.data_layer.sqlite.relevance.projections.message_source import (
-    MESSAGE_SOURCE_AUTHORITY_ID,
-    SQLiteMessageRelevanceSource,
-)
+from branespace.app.services.relevance.sources.storage import relevance_source_storage
 from branespace.kernel.domain.capabilities.contract_encoding import canonical_json_bytes
+from branespace.kernel.domain.relevance.message_source import MESSAGE_SOURCE_AUTHORITY_ID
 from branespace.kernel.domain.substrate.feedback import CONTEXT_USEFULNESS
 from branespace.kernel.domain.substrate.json_values import (
     JsonValueValidationError,
     freeze_json_like,
     to_json_compatible,
 )
+from branespace.kernel.domain.substrate.storage import CoreStorageUnavailable
+from branespace.kernel.ports.agents.conversation_storage import ConversationStorageError
+from branespace.kernel.ports.substrate.transactions import TransactionError
 
 RELEVANCE_COMPLETED_FOCUS_DIGEST_PROTOCOL = "branespace.relevance_query.completed_focus_digest.v1"
 RELEVANCE_FOCUS_OPERATION_DIGEST_PROTOCOL = "branespace.relevance_query.focus_operation.v1"
@@ -67,20 +60,27 @@ class RelevanceCompletedFocus:
 
 def read_completed_relevance_focus(
     *,
-    app_home: Path,
     focus_session_id: str,
     focus_turn_id: str | None,
+    storage_provider,
+    expected_history=None,
 ) -> RelevanceCompletedFocus:
     """Seal all retained message membership without loading its text into a request."""
 
     try:
-        home = resolve_home(app_home)
-        with SQLiteDatabaseSessionFactory(database_path(home)).readonly() as connection:
-            source = SQLiteMessageRelevanceSource(connection)
-            count, revision = source.focus_revision(focus_session_id)
+        with (
+            relevance_source_storage(
+                provider=storage_provider,
+                readonly=True,
+                expected_history=expected_history,
+            ) as owner,
+            owner.snapshot(),
+        ):
+            owner.require_owned_conversation(focus_session_id)
+            count, revision = owner.messages.focus_revision(focus_session_id)
             if count == 0:
                 raise ValueError("conversation has no eligible messages")
-            feedback_revision = SQLiteFeedbackStore(connection).context_revision(
+            feedback_revision = owner.feedback.context_revision(
                 actor_id="local.node.operator",
                 authority_id=MESSAGE_SOURCE_AUTHORITY_ID,
                 brane_id=focus_session_id,
@@ -114,7 +114,14 @@ def read_completed_relevance_focus(
             focus_session_id=focus_session_id,
             focus_turn_id=focus_turn_id,
         )
-    except (DatabaseSessionError, OSError, TypeError, ValueError) as exc:
+    except (
+        CoreStorageUnavailable,
+        ConversationStorageError,
+        TransactionError,
+        OSError,
+        TypeError,
+        ValueError,
+    ) as exc:
         raise RelevanceCompletedFocusUnavailable("conversation focus is unavailable") from exc
 
 

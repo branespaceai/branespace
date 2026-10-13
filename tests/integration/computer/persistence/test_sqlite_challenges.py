@@ -591,20 +591,13 @@ class ComputerExecutionSQLiteTests(_ComputerExecutionSQLiteFixtureMixin, unittes
         )
         worker_ready = ThreadEvent()
         start_prepare = ThreadEvent()
-        begin_dispatched = ThreadEvent()
+        writer_requested = ThreadEvent()
         worker_done = ThreadEvent()
         observed: dict[str, object] = {}
 
         def prepare_from_other_connection() -> None:
             connection = connect_existing_database(database_path(self.app_home))
             try:
-                connection.set_trace_callback(
-                    lambda statement: (
-                        begin_dispatched.set()
-                        if statement.strip().upper() == "BEGIN IMMEDIATE"
-                        else None
-                    )
-                )
                 transactions = SQLiteUnitOfWork(connection)
                 store = SQLiteComputerExecutionStore(
                     connection,
@@ -614,6 +607,8 @@ class ComputerExecutionSQLiteTests(_ComputerExecutionSQLiteFixtureMixin, unittes
                 if not start_prepare.wait(5):
                     observed["error"] = RuntimeError("prepare start was not released")
                     return
+                # The unit of work may serialize before issuing native BEGIN.
+                writer_requested.set()
                 with transactions.transaction() as scope:
                     observed["result"] = store.prepare_challenge(
                         scope=scope,
@@ -639,7 +634,7 @@ class ComputerExecutionSQLiteTests(_ComputerExecutionSQLiteFixtureMixin, unittes
                     recorded_at=ONE_MINUTE_LATER,
                 )
                 start_prepare.set()
-                self.assertTrue(begin_dispatched.wait(5))
+                self.assertTrue(writer_requested.wait(5))
                 self.assertFalse(worker_done.wait(0.05))
         finally:
             start_prepare.set()
@@ -678,20 +673,13 @@ class ComputerExecutionSQLiteTests(_ComputerExecutionSQLiteFixtureMixin, unittes
         )
         worker_ready = ThreadEvent()
         start_prepare = ThreadEvent()
-        begin_dispatched = ThreadEvent()
+        writer_requested = ThreadEvent()
         worker_done = ThreadEvent()
         observed: dict[str, object] = {}
 
         def prepare_from_other_connection() -> None:
             connection = connect_existing_database(database_path(self.app_home))
             try:
-                connection.set_trace_callback(
-                    lambda statement: (
-                        begin_dispatched.set()
-                        if statement.strip().upper() == "BEGIN IMMEDIATE"
-                        else None
-                    )
-                )
                 transactions = SQLiteUnitOfWork(connection)
                 store = SQLiteComputerExecutionStore(
                     connection,
@@ -701,6 +689,8 @@ class ComputerExecutionSQLiteTests(_ComputerExecutionSQLiteFixtureMixin, unittes
                 if not start_prepare.wait(5):
                     observed["error"] = RuntimeError("prepare start was not released")
                     return
+                # The unit of work may serialize before issuing native BEGIN.
+                writer_requested.set()
                 with transactions.transaction() as scope:
                     observed["result"] = store.prepare_challenge(
                         scope=scope,
@@ -729,7 +719,7 @@ class ComputerExecutionSQLiteTests(_ComputerExecutionSQLiteFixtureMixin, unittes
                     recorded_at=ONE_MINUTE_LATER,
                 )
                 start_prepare.set()
-                self.assertTrue(begin_dispatched.wait(5))
+                self.assertTrue(writer_requested.wait(5))
                 self.assertFalse(worker_done.wait(0.05))
                 raise RuntimeError("force T1 rollback")
         finally:

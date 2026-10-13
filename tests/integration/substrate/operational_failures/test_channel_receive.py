@@ -20,9 +20,10 @@ from branespace.app.services.governance.remote_channels.operational import (
 )
 from branespace.app.services.governance.remote_channels.presenter import _ChannelRouteControls
 from branespace.app.services.governance.remote_channels.queries import _channel_records
-from branespace.app.services.operational_failures.commands import (
-    operational_connection,
-    record_observation,
+from branespace.app.services.operational_failures.commands import record_observation
+from branespace.data_layer.sqlite.database.manager import (
+    SQLiteDatabaseSessionFactory,
+    database_path,
 )
 from branespace.data_layer.sqlite.operational_failures.store import SQLiteOperationalFailureStore
 from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
@@ -43,6 +44,7 @@ from branespace.kernel.domain.substrate.operational_failures import (
     FailureEvidence,
 )
 from tests.integration.governance.channels import test_runtime as runtime_fixture
+from tests.support.substrate.home import sqlite_storage_provider
 
 
 class ChannelReceiveRecoveryTests(unittest.TestCase):
@@ -53,15 +55,15 @@ class ChannelReceiveRecoveryTests(unittest.TestCase):
     invocations = runtime_fixture.ChannelRuntimeTests.invocations
 
     def failure(self, failure_id):
-        with operational_connection(self.home, readonly=True) as connection:
+        with SQLiteDatabaseSessionFactory(database_path(self.home)).readonly() as connection:
             return SQLiteOperationalFailureStore(connection).get(failure_id)
 
     def active(self):
-        with operational_connection(self.home, readonly=True) as connection:
+        with SQLiteDatabaseSessionFactory(database_path(self.home)).readonly() as connection:
             return SQLiteOperationalFailureStore(connection).list_active(limit=256)
 
     def history(self, failure_id):
-        with operational_connection(self.home, readonly=True) as connection:
+        with SQLiteDatabaseSessionFactory(database_path(self.home)).readonly() as connection:
             return SQLiteOperationalFailureStore(connection).history(failure_id)
 
     def fail_listener(self):
@@ -157,7 +159,7 @@ class ChannelReceiveRecoveryTests(unittest.TestCase):
         serialized = canonical_json_bytes([item.payload for item in history]).decode()
         for private in (message.text, message.external_id, message.account_id):
             self.assertNotIn(private, serialized)
-        with operational_connection(self.home) as connection:
+        with SQLiteDatabaseSessionFactory(database_path(self.home)).existing() as connection:
             tx = SQLiteUnitOfWork(connection)
             with tx.transaction():
                 SQLiteOperationalFailureStore(connection).rebuild()
@@ -354,6 +356,7 @@ class ChannelReceiveRecoveryTests(unittest.TestCase):
                 scope_id="capability-scope-v2:" + str(uuid4()),
                 evidence=(FailureEvidence("object", "capability-invocation:" + str(uuid4())),),
             ),
+            storage_provider=sqlite_storage_provider(self.home),
         )
         self.assertIsNotNone(legacy)
         self.admit_turn(reopened, self.message(reopened))

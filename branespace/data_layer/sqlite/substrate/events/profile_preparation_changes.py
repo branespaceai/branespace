@@ -7,158 +7,99 @@ without invalidating prepared configuration. No projection or cursor is written.
 
 from __future__ import annotations
 
-from collections.abc import Iterable
 from contextlib import closing, suppress
-from dataclasses import dataclass
+from dataclasses import replace
 from pathlib import Path
 from stat import S_ISREG
 from threading import RLock
 
 from branespace.data_layer.sqlite.database.manager import connect_readonly_database
+from branespace.data_layer.sqlite.runtime.history import SQLiteHistoryReader
+from branespace.data_layer.sqlite.runtime.initialization import require_core_store_identity
+from branespace.data_layer.sqlite.runtime.provider_selection import require_selected_revision
 from branespace.data_layer.sqlite.serialization.json_codec import decode_json
 from branespace.data_layer.sqlite.substrate.events.store import (
     read_distinct_plugin_runtime_fallback_events,
 )
 from branespace.data_layer.sqlite.transactions.snapshots import sqlite_read_snapshot
-from branespace.kernel.domain.agents.presets.sequential_composition_presets import (
-    SEQUENTIAL_AGENT_RUN_COMPOSITION_PRESET_CREATED_EVENT_TYPE,
-    SEQUENTIAL_AGENT_RUN_COMPOSITION_PRESET_DEFAULT_CLEARED_EVENT_TYPE,
-    SEQUENTIAL_AGENT_RUN_COMPOSITION_PRESET_DEFAULT_SET_EVENT_TYPE,
-    SEQUENTIAL_AGENT_RUN_COMPOSITION_PRESET_DELETED_EVENT_TYPE,
-    SEQUENTIAL_AGENT_RUN_COMPOSITION_PRESET_EVENT_SOURCE,
-    SEQUENTIAL_AGENT_RUN_COMPOSITION_PRESET_REPLACED_EVENT_TYPE,
+from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
+from branespace.kernel.domain.extensions.preparation_changes import (
+    MAX_PREPARATION_PAYLOAD_BYTES,
+    ProfilePreparationChangeCursor,
+    ProfilePreparationChanges,
+    ProfilePreparationChangesUnavailable,
+    preparation_change_keys,
+    preparation_event_filter,
 )
-from branespace.kernel.domain.extensions.plugin_settings import (
-    PLUGIN_SETTINGS_EVENT_SOURCE,
-    PLUGIN_SETTINGS_REPLACED_EVENT_TYPE,
-)
-from branespace.kernel.domain.extensions.plugins import (
-    PLUGIN_ACTIVATION_FAILED_EVENT_TYPE,
-    PLUGIN_ACTIVATION_SUCCEEDED_EVENT_TYPE,
-    PLUGIN_DISABLED_EVENT_TYPE,
-    PLUGIN_ENABLED_EVENT_TYPE,
-    PLUGIN_EVENT_SOURCE,
-    PLUGIN_INSTALLED_EVENT_TYPE,
-    PLUGIN_MIGRATION_FAILED_EVENT_TYPE,
-    PLUGIN_MIGRATION_SUCCEEDED_EVENT_TYPE,
-    PLUGIN_RELEASE_REPLACED_EVENT_TYPE,
-)
-from branespace.kernel.domain.substrate.connections import (
-    CONNECTION_CREATED_EVENT_TYPE,
-    CONNECTION_DEFAULT_SET_EVENT_TYPE,
-    CONNECTION_DELETED_EVENT_TYPE,
-    CONNECTION_DISABLED_EVENT_TYPE,
-    CONNECTION_EVENT_SOURCE,
-    CONNECTION_UPDATED_EVENT_TYPE,
-)
-from branespace.kernel.domain.substrate.settings import SETTING_EVENT_SOURCE, SETTING_EVENT_TYPE
 
-type ProfilePreparationDependencyKey = tuple[str, str]
-
-_PROFILE_EVENTS = frozenset(
-    (
-        SEQUENTIAL_AGENT_RUN_COMPOSITION_PRESET_CREATED_EVENT_TYPE,
-        SEQUENTIAL_AGENT_RUN_COMPOSITION_PRESET_REPLACED_EVENT_TYPE,
-        SEQUENTIAL_AGENT_RUN_COMPOSITION_PRESET_DELETED_EVENT_TYPE,
-    )
-)
-_PROFILE_DEFAULT_EVENTS = frozenset(
-    (
-        SEQUENTIAL_AGENT_RUN_COMPOSITION_PRESET_DEFAULT_SET_EVENT_TYPE,
-        SEQUENTIAL_AGENT_RUN_COMPOSITION_PRESET_DEFAULT_CLEARED_EVENT_TYPE,
-    )
-)
-_PLUGIN_EVENTS = frozenset(
-    (
-        PLUGIN_INSTALLED_EVENT_TYPE,
-        PLUGIN_RELEASE_REPLACED_EVENT_TYPE,
-        PLUGIN_ENABLED_EVENT_TYPE,
-        PLUGIN_DISABLED_EVENT_TYPE,
-        PLUGIN_ACTIVATION_SUCCEEDED_EVENT_TYPE,
-        PLUGIN_ACTIVATION_FAILED_EVENT_TYPE,
-        PLUGIN_MIGRATION_SUCCEEDED_EVENT_TYPE,
-        PLUGIN_MIGRATION_FAILED_EVENT_TYPE,
-    )
-)
-_RUNTIME_EVENT_TYPES = tuple(sorted(_PLUGIN_EVENTS))
-_CONNECTION_EVENTS = frozenset(
-    (
-        CONNECTION_CREATED_EVENT_TYPE,
-        CONNECTION_UPDATED_EVENT_TYPE,
-        CONNECTION_DISABLED_EVENT_TYPE,
-        CONNECTION_DELETED_EVENT_TYPE,
-    )
-)
-_EVENT_TYPES = tuple(
-    sorted(
-        _PROFILE_EVENTS
-        | _PROFILE_DEFAULT_EVENTS
-        | _PLUGIN_EVENTS
-        | _CONNECTION_EVENTS
-        | {
-            PLUGIN_SETTINGS_REPLACED_EVENT_TYPE,
-            CONNECTION_DEFAULT_SET_EVENT_TYPE,
-            SETTING_EVENT_TYPE,
-        }
-    )
-)
-_SOURCES = (
-    SEQUENTIAL_AGENT_RUN_COMPOSITION_PRESET_EVENT_SOURCE,
-    PLUGIN_EVENT_SOURCE,
-    PLUGIN_SETTINGS_EVENT_SOURCE,
-    CONNECTION_EVENT_SOURCE,
-    SETTING_EVENT_SOURCE,
-)
-_KINDS = frozenset(
-    (
-        "profile",
-        "profile_default",
-        "plugin",
-        "plugin_runtime",
-        "connection",
-        "connection_type",
-        "run_defaults",
-    )
-)
-_MAX_PAYLOAD_BYTES = 4 * 1024 * 1024
 _HEAD_COLUMNS = "sequence, id, event_type, source"
 
 
-class ProfilePreparationChangesUnavailable(RuntimeError):
-    """No invalidation observation is available; callers must not reuse a plan."""
+class SQLiteProfilePreparationSessionReader:
+    """Read only within the caller's coherent selected-storage transaction."""
 
+    def __init__(
+        self,
+        connection,
+        *,
+        is_snapshot_active,
+        transactions=None,
+        expected_identity=None,
+        expected_revision=None,
+        expected_history=None,
+    ):
+        self._connection = connection
+        self._is_snapshot_active = is_snapshot_active
+        self._transactions = transactions
+        self._expected_identity = expected_identity
+        self._expected_revision = expected_revision
+        self._expected_history = expected_history
 
-@dataclass(frozen=True, slots=True, repr=False)
-class ProfilePreparationChangeCursor:
-    database_path: str
-    database_device: int
-    database_inode: int
-    sequence: int
-    event_id: str | None
-    event_type: str | None
-    event_source: str | None
+    def require_runtime_current(self, cursor, *, scope):
+        try:
+            _validate_parameters(cursor, 512, True)
+            if cursor is None or self._transactions is None:
+                raise ValueError
+            self._transactions.require_active_for_connection(scope, connection=self._connection)
+            observation = _read(
+                self._connection,
+                cursor,
+                512,
+                True,
+                self._expected_identity,
+                self._expected_revision,
+                self._expected_history,
+            )
+            if observation.invalidate_all or observation.changed_keys:
+                raise ValueError
+        except Exception:
+            raise ProfilePreparationChangesUnavailable("runtime_publication_changed") from None
 
-
-@dataclass(frozen=True, slots=True)
-class ProfilePreparationChanges:
-    cursor: ProfilePreparationChangeCursor
-    changed_keys: frozenset[ProfilePreparationDependencyKey]
-    invalidate_all: bool
-    reason: str | None
-
-    def affects(self, dependencies: Iterable[ProfilePreparationDependencyKey]) -> bool:
-        keys = tuple(dependencies)
-        if any(
-            type(key) is not tuple
-            or len(key) != 2
-            or type(key[0]) is not str
-            or key[0] not in _KINDS
-            or type(key[1]) is not str
-            or not key[1]
-            for key in keys
-        ):
-            raise ValueError("profile_preparation_dependency_invalid")
-        return self.invalidate_all or not self.changed_keys.isdisjoint(keys)
+    def read(self, *, cursor=None, max_events=512, runtime_only=False, scope=None):
+        try:
+            _validate_parameters(cursor, max_events, runtime_only)
+            if scope is None:
+                if not self._is_snapshot_active():
+                    raise ValueError
+            else:
+                if self._is_snapshot_active() or self._transactions is None:
+                    raise ValueError
+                self._transactions.require_active_for_connection(scope, connection=self._connection)
+            if not self._connection.in_transaction:
+                raise ValueError
+            return _read(
+                self._connection,
+                cursor,
+                max_events,
+                runtime_only,
+                self._expected_identity,
+                self._expected_revision,
+                self._expected_history,
+            )
+        except Exception:
+            raise ProfilePreparationChangesUnavailable(
+                "profile_preparation_changes_unavailable"
+            ) from None
 
 
 def read_profile_preparation_changes(
@@ -189,17 +130,22 @@ def read_profile_preparation_changes(
         ) from None
 
 
-class ProfilePreparationChangeReader:
+class SQLiteProfilePreparationChangeReader:
     """One explicitly closed owner's serialized read-only transport.
 
     Only the connection is retained. Each call observes a new SQLite snapshot;
     cursors and invalidation decisions continue to belong to the caller.
     """
 
-    def __init__(self, path: Path):
+    def __init__(
+        self, path: Path, *, expected_identity=None, expected_revision=None, expected_history=None
+    ):
         if not isinstance(path, Path):
             raise ValueError("profile_preparation_reader_invalid")
         self._path = path
+        self._expected_identity = expected_identity
+        self._expected_revision = expected_revision
+        self._expected_history = expected_history
         self._lock = RLock()
         self._connection = None
         self._identity = None
@@ -211,13 +157,32 @@ class ProfilePreparationChangeReader:
                 if self._closed:
                     raise ValueError
                 path, identity = _read_parameters(self._path, cursor, max_events, runtime_only)
-                if self._connection is not None and self._identity != (path, identity):
+                replaced = self._identity is not None and self._identity != (path, identity)
+                if self._connection is not None and replaced:
                     self._discard()
                 if self._connection is None:
                     self._connection = connect_readonly_database(path, check_same_thread=False)
                     self._connection.execute("PRAGMA query_only = ON")
                     self._identity = (path, identity)
-                return _snapshot(self._connection, path, identity, cursor, max_events, runtime_only)
+                result = _snapshot(
+                    self._connection,
+                    path,
+                    identity,
+                    cursor,
+                    max_events,
+                    runtime_only,
+                    self._expected_identity,
+                    self._expected_revision,
+                    self._expected_history,
+                )
+                if replaced and cursor is not None:
+                    result = replace(
+                        result,
+                        changed_keys=frozenset(),
+                        invalidate_all=True,
+                        reason="database_changed",
+                    )
+                return result
             except BaseException as error:
                 # A failed query or unconfirmed rollback cannot leave a reusable
                 # snapshot/handle. Transient failures may reopen on the next call.
@@ -235,20 +200,14 @@ class ProfilePreparationChangeReader:
         if connection is not None:
             connection.close()
 
-    def read_runtime_history(self, path: Path, *, cursor, **selectors):
+    def read_runtime_history(self, *, cursor, **selectors):
         """Reread complete bounded provenance; retain only the SQL transport."""
         with self._lock:
             try:
                 if self._closed or type(cursor) is not ProfilePreparationChangeCursor:
                     raise ValueError
-                path, identity = _read_parameters(path, cursor, 512, False)
-                if (
-                    path != self._path.expanduser().resolve()
-                    or str(path) != cursor.database_path
-                    or identity != (cursor.database_device, cursor.database_inode)
-                    or type(selectors.get("limit")) is not int
-                    or not 1 <= selectors["limit"] <= 4097
-                ):
+                path, identity = _read_parameters(self._path, cursor, 512, False)
+                if type(selectors.get("limit")) is not int or not 1 <= selectors["limit"] <= 4097:
                     raise ValueError
                 if self._connection is not None and self._identity != (path, identity):
                     self._discard()
@@ -257,6 +216,17 @@ class ProfilePreparationChangeReader:
                     self._connection.execute("PRAGMA query_only = ON")
                     self._identity = (path, identity)
                 with sqlite_read_snapshot(self._connection):
+                    observation = _read(
+                        self._connection,
+                        cursor,
+                        512,
+                        True,
+                        self._expected_identity,
+                        self._expected_revision,
+                        self._expected_history,
+                    )
+                    if observation.invalidate_all:
+                        raise ValueError
                     result = read_distinct_plugin_runtime_fallback_events(
                         path, connection=self._connection, **selectors
                     )
@@ -278,23 +248,46 @@ class ProfilePreparationChangeReader:
             self._discard()
 
 
-def _read_parameters(path, cursor, max_events, runtime_only):
+def _validate_parameters(cursor, max_events, runtime_only):
     if (
-        not isinstance(path, Path)
-        or type(max_events) is not int
+        type(max_events) is not int
         or not 1 <= max_events <= 4096
         or type(runtime_only) is not bool
         or cursor is not None
         and type(cursor) is not ProfilePreparationChangeCursor
     ):
         raise ValueError
+
+
+def _read_parameters(path, cursor, max_events, runtime_only):
+    if not isinstance(path, Path):
+        raise ValueError
+    _validate_parameters(cursor, max_events, runtime_only)
     path = path.expanduser().resolve()
     return path, _database_identity(path)
 
 
-def _snapshot(connection, path, identity, cursor, max_events, runtime_only):
+def _snapshot(
+    connection,
+    path,
+    identity,
+    cursor,
+    max_events,
+    runtime_only,
+    expected_identity=None,
+    expected_revision=None,
+    expected_history=None,
+):
     with sqlite_read_snapshot(connection):
-        result = _read(connection, path, identity, cursor, max_events, runtime_only)
+        result = _read(
+            connection,
+            cursor,
+            max_events,
+            runtime_only,
+            expected_identity,
+            expected_revision,
+            expected_history,
+        )
         if _database_identity(path) != identity:
             raise ValueError
     return result
@@ -320,23 +313,36 @@ def _head(row):
     return values
 
 
-def _read(connection, path, identity, cursor, max_events, runtime_only):
+def _read(
+    connection,
+    cursor,
+    max_events,
+    runtime_only,
+    expected_identity=None,
+    expected_revision=None,
+    expected_history=None,
+):
+    history = SQLiteHistoryReader(connection, SQLiteUnitOfWork(connection)).require_current(
+        expected_history
+    )
+    identity = history.identity
+    if expected_identity is not None:
+        require_core_store_identity(connection, expected_identity)
+    if expected_revision is not None:
+        require_selected_revision(connection, expected_revision, expected_history=expected_history)
     head = _head(
         connection.execute(
             f"SELECT {_HEAD_COLUMNS} FROM events ORDER BY sequence DESC LIMIT 1"
         ).fetchone()
     )
-    current = ProfilePreparationChangeCursor(str(path), *identity, *head)
+    current = ProfilePreparationChangeCursor(identity.store_id, history.history_id, *head)
 
     def reset(reason):
         return ProfilePreparationChanges(current, frozenset(), True, reason)
 
     if cursor is None:
         return reset("initial_snapshot")
-    if (cursor.database_path, cursor.database_device, cursor.database_inode) != (
-        str(path),
-        *identity,
-    ):
+    if (cursor.store_id, cursor.history_id) != (identity.store_id, history.history_id):
         return reset("database_changed")
     if type(cursor.sequence) is not int or not 0 <= cursor.sequence < 2**63:
         raise ValueError
@@ -360,8 +366,7 @@ def _read(connection, path, identity, cursor, max_events, runtime_only):
     ):
         return reset("history_changed")
 
-    event_types = _RUNTIME_EVENT_TYPES if runtime_only else _EVENT_TYPES
-    sources = (PLUGIN_EVENT_SOURCE,) if runtime_only else _SOURCES
+    event_types, sources = preparation_event_filter(runtime_only)
     types_sql = ",".join("?" for _ in event_types)
     sources_sql = ",".join("?" for _ in sources)
     rows = connection.execute(
@@ -375,7 +380,7 @@ def _read(connection, path, identity, cursor, max_events, runtime_only):
         return reset("configuration_batch_overflow")
     if any(type(row["payload_bytes"]) is not int or row["payload_bytes"] < 0 for row in rows):
         return reset("configuration_invalid")
-    if sum(row["payload_bytes"] for row in rows) > _MAX_PAYLOAD_BYTES:
+    if sum(row["payload_bytes"] for row in rows) > MAX_PREPARATION_PAYLOAD_BYTES:
         return reset("configuration_batch_overflow")
     changed = set()
     for row in rows:
@@ -387,47 +392,7 @@ def _read(connection, path, identity, cursor, max_events, runtime_only):
             if payload_row is None or type(payload_row["payload_json"]) is not str:
                 raise ValueError
             payload = decode_json(payload_row["payload_json"])
-            changed.update(_changed_keys(row["event_type"], row["source"], payload))
+            changed.update(preparation_change_keys(row["event_type"], row["source"], payload))
         except ValueError, TypeError, KeyError:
             return reset("configuration_invalid")
     return ProfilePreparationChanges(current, frozenset(changed), False, None)
-
-
-def _changed_keys(event_type, source, payload):
-    if type(payload) is not dict:
-        raise ValueError
-
-    def key(kind, field):
-        value = payload[field]
-        if type(value) is not str or not value or len(value.encode("utf-8")) > 1024:
-            raise ValueError
-        return ((kind, value),)
-
-    if (
-        event_type in _PROFILE_EVENTS
-        and source == SEQUENTIAL_AGENT_RUN_COMPOSITION_PRESET_EVENT_SOURCE
-    ):
-        return key("profile", "preset_id")
-    if (
-        event_type in _PROFILE_DEFAULT_EVENTS
-        and source == SEQUENTIAL_AGENT_RUN_COMPOSITION_PRESET_EVENT_SOURCE
-    ):
-        return (("profile_default", "sequential"),)
-    if event_type in _PLUGIN_EVENTS and source == PLUGIN_EVENT_SOURCE:
-        return key("plugin", "plugin_id") + key("plugin_runtime", "plugin_id")
-    if event_type == PLUGIN_SETTINGS_REPLACED_EVENT_TYPE and source == PLUGIN_SETTINGS_EVENT_SOURCE:
-        return key("plugin", "plugin_id")
-    if event_type in _CONNECTION_EVENTS and source == CONNECTION_EVENT_SOURCE:
-        return key("connection", "connection_id")
-    if event_type == CONNECTION_DEFAULT_SET_EVENT_TYPE and source == CONNECTION_EVENT_SOURCE:
-        return key("connection_type", "connection_type_id")
-    if event_type == SETTING_EVENT_TYPE and source == SETTING_EVENT_SOURCE:
-        coordinate = tuple(payload[name] for name in ("scope_type", "scope_id", "key"))
-        if any(type(value) is not str or not value for value in coordinate):
-            raise ValueError
-        if coordinate == ("app", "agentic_engine", "run_defaults.v1"):
-            return (("run_defaults", "agentic_engine"),)
-        return ()
-    # A new event in a configuration namespace or a known event with the wrong
-    # canonical source cannot silently leave positive preparation entries valid.
-    raise ValueError

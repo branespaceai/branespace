@@ -6,7 +6,7 @@ import unittest
 from contextlib import ExitStack
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import Mock, patch
+from unittest.mock import ANY, Mock, patch
 
 import branespace.app.cli.main as cli_main_module
 from branespace.app.cli.main import main
@@ -172,8 +172,7 @@ class MemoryAwareCliSurfaceTests(unittest.TestCase):
         with (
             patch("sys.stdin", io.StringIO(PRIVATE_PROMPT)),
             patch(
-                "branespace.app.cli.commands.agentic.agents."
-                "invoke_memory_aware_agent_run_in_foreground_from_local_operator",
+                "branespace.app.cli.main.invoke_memory_aware_agent_run_in_foreground_from_local_operator",
                 return_value=result,
             ) as invoke_service,
         ):
@@ -184,6 +183,8 @@ class MemoryAwareCliSurfaceTests(unittest.TestCase):
         self.assertIn("safe model output", stdout)
         self.assertNotIn(PRIVATE_PROMPT, stdout)
         invoke_service.assert_called_once_with(
+            storage_provider=ANY,
+            native_stats_repository=None,
             home=APP_HOME,
             request_payload={
                 "schema_version": 1,
@@ -201,8 +202,7 @@ class MemoryAwareCliSurfaceTests(unittest.TestCase):
         with (
             patch("sys.stdin", io.StringIO(PRIVATE_PROMPT)),
             patch(
-                "branespace.app.cli.commands.agentic.agents."
-                "invoke_memory_aware_agent_run_in_foreground_from_local_operator",
+                "branespace.app.cli.main.invoke_memory_aware_agent_run_in_foreground_from_local_operator",
                 side_effect=RuntimeError(f"{PRIVATE_FAILURE}: {PRIVATE_PROMPT}"),
             ),
         ):
@@ -215,8 +215,7 @@ class MemoryAwareCliSurfaceTests(unittest.TestCase):
         self.assertNotIn(PRIVATE_FAILURE, stderr)
 
         with patch(
-            "branespace.app.cli.commands.agentic.agents."
-            "invoke_memory_aware_agent_run_in_foreground_from_local_operator"
+            "branespace.app.cli.main.invoke_memory_aware_agent_run_in_foreground_from_local_operator"
         ) as invoke_service:
             code, stdout, stderr = self.run_cli(
                 [*memory_aware_invoke_args(), "--prompt", PRIVATE_PROMPT]
@@ -271,9 +270,7 @@ class MemoryAwareCliSurfaceTests(unittest.TestCase):
                 with ExitStack() as stack:
                     for name, command_mock in command_mocks.items():
                         stack.enter_context(
-                            patch(
-                                f"branespace.app.cli.commands.agentic.agents.{name}", command_mock
-                            )
+                            patch(f"branespace.app.cli.main.memory_authority.{name}", command_mock)
                         )
                     code, stdout, stderr = self.run_cli(
                         memory_authority_args(
@@ -292,6 +289,7 @@ class MemoryAwareCliSurfaceTests(unittest.TestCase):
                 for name, command_mock in command_mocks.items():
                     if name == expected_name:
                         command_mock.assert_called_once_with(
+                            storage_provider=unittest.mock.ANY,
                             home=APP_HOME,
                             profile_plan=EXPECTED_PROFILE,
                             memory_provider_id=target_provider,
@@ -312,7 +310,7 @@ class MemoryAwareCliSurfaceTests(unittest.TestCase):
             with self.subTest(operation=operation):
                 result = embedding_authority_result(operation=operation)
                 with patch(
-                    f"branespace.app.cli.commands.agentic.agents.{target}",
+                    f"branespace.app.cli.main.{target}",
                     return_value=result,
                 ) as command:
                     code, stdout, stderr = self.run_cli(embedding_authority_args(operation))
@@ -322,6 +320,7 @@ class MemoryAwareCliSurfaceTests(unittest.TestCase):
                 self.assertIn(f"Model embedding authority {operation}", stdout)
                 command.assert_called_once_with(
                     home=APP_HOME,
+                    storage_provider=ANY,
                     caller_plugin_id="ai.example.memory",
                     provider_id=MODEL_PROVIDER_ID,
                     model_id="embed-example",
@@ -331,7 +330,7 @@ class MemoryAwareCliSurfaceTests(unittest.TestCase):
                 )
 
         with patch(
-            "branespace.app.cli.commands.agentic.agents.grant_model_embedding_authority",
+            "branespace.app.cli.main.grant_model_embedding_authority",
             side_effect=RuntimeError(PRIVATE_FAILURE),
         ):
             code, stdout, stderr = self.run_cli(embedding_authority_args("grant"))
@@ -351,8 +350,7 @@ class MemoryAwareCliSurfaceTests(unittest.TestCase):
                 return_value=result,
             ) as model_only_invoke,
             patch(
-                "branespace.app.cli.commands.agentic.agents."
-                "invoke_memory_aware_agent_run_in_foreground_from_local_operator"
+                "branespace.app.cli.main.invoke_memory_aware_agent_run_in_foreground_from_local_operator"
             ) as memory_aware_invoke,
         ):
             code, stdout, stderr = self.run_cli(

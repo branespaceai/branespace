@@ -1,0 +1,169 @@
+"""Dedicated MySQL accounts with closed per-table runtime authority."""
+
+import re
+
+from branespace.data_layer.mysql.database.connection import (
+    _SUBSTRATE_TABLES,
+    MySQLDestination,
+    open_connection,
+)
+from branespace.data_layer.mysql.database.statements import execute, row, rows
+from branespace.data_layer.mysql.transactions.unit_of_work import in_transaction
+from branespace.kernel.domain.substrate.storage import CoreStorageUnavailable
+
+CORE_PROTECTED_TABLES = (
+    "core_write_serialization",
+    "managed_namespace_history",
+    "managed_migration_steps",
+    "core_initialization_intent",
+    "core_schema_migrations",
+    "core_storage_identity",
+    "core_storage_history_receipts",
+    "core_history_deletion_exclusions",
+    "mysql_storage_changes",
+)
+MANAGED_PROTECTED_TABLES = CORE_PROTECTED_TABLES
+RUNTIME_ROUTINES = frozenset({"core_acquire_writer", "core_trigger_inventory"})
+
+
+def _account(destination):
+    return "'" + destination.user + "'@'" + destination.account_host + "'"
+
+
+def _grants(connection):
+    for record in rows(connection, "SHOW GRANTS FOR CURRENT_USER"):
+        value = next(iter(record.values()))
+        match = re.fullmatch(r'GRANT (.+) ON (.+) TO ([`"][^`"]+[`"]@[`"][^`"]+[`"])(.*)', value)
+        if match is None or match[4]:
+            raise CoreStorageUnavailable(
+                "MySQL role, proxy or delegated authority is not admitted."
+            )
+        yield set(match[1].split(", ")), match[2]
+
+
+def require_runtime_privileges(
+    connection, runtime, *, protected_tables=CORE_PROTECTED_TABLES, credential_probe=False
+):
+    identity = row(connection, "SELECT CURRENT_USER() AS principal,DATABASE() AS db")
+    if identity != {
+        "principal": runtime.user + "@" + runtime.account_host,
+        "db": None if credential_probe else runtime.database,
+    }:
+        raise CoreStorageUnavailable("MySQL runtime principal differs from its binding.")
+    for privileges, target in _grants(connection):
+        if target == "*.*" and privileges == {"USAGE"}:
+            continue
+        if runtime_routine_grant(privileges, target, runtime.database):
+            continue
+        match = re.fullmatch(r'[`"]([^`"]+)[`"]\.[`"]([^`"]+)[`"]', target)
+        if match is None or match[1] != runtime.database or match[2] not in _SUBSTRATE_TABLES:
+            raise CoreStorageUnavailable("MySQL runtime has authority outside its selected tables.")
+        table = match[2]
+        allowed = (
+            {"SELECT"} if table in protected_tables else {"SELECT", "INSERT", "UPDATE", "DELETE"}
+        )
+        if table == "events":
+            allowed = {"SELECT", "INSERT"}
+        if not privileges <= allowed:
+            raise CoreStorageUnavailable(
+                "MySQL runtime has maintenance or protected mutation authority."
+            )
+
+
+def runtime_routine_grant(privileges, target, database):
+    match = re.fullmatch(r'PROCEDURE [`"]([^`"]+)[`"]\.[`"]([^`"]+)[`"]', target)
+    return (
+        match is not None
+        and match[1] == database
+        and match[2] in RUNTIME_ROUTINES
+        and privileges == {"EXECUTE"}
+    )
+
+
+def _require_operator(connection, database):
+    # The dedicated operator may grant the one database's object rights. Its
+    # credentials are never delivered to a teammate or the ordinary runtime.
+    found = False
+    partial = row(connection, "SELECT @@GLOBAL.partial_revokes AS enabled")["enabled"]
+    # Database grants use SQL wildcard semantics unless partial revocation is
+    # enabled. A literal underscore in the selected name must not authorize peers.
+    expected = database if partial else database.replace("_", r"\_")
+    for record in rows(connection, "SHOW GRANTS FOR CURRENT_USER"):
+        value = next(iter(record.values()))
+        if value.startswith("GRANT USAGE ON *.* TO "):
+            continue
+        match = re.fullmatch(
+            r'GRANT ALL PRIVILEGES ON [`"]([^`"]+)[`"]\.\* TO [`"][^`"]+[`"]@[`"][^`"]+[`"] WITH GRANT OPTION',
+            value,
+        )
+        if match is None or match[1] != expected:
+            raise CoreStorageUnavailable(
+                "MySQL operator requires authority confined to its dedicated database."
+            )
+        found = True
+    if not found:
+        raise CoreStorageUnavailable("MySQL operator lacks its dedicated database grant.")
+
+
+def probe_initialization_credentials(operator, runtime):
+    if type(operator) is not MySQLDestination or type(runtime) is not MySQLDestination:
+        raise CoreStorageUnavailable("MySQL setup target is invalid.")
+    coordinates = (
+        "host",
+        "port",
+        "database",
+        "tls_ca_certificate",
+        "local_tcp",
+        "tls_root_certificate",
+        "tls_root_sha256",
+    )
+    if operator.user == runtime.user or any(
+        getattr(operator, n) != getattr(runtime, n) for n in coordinates
+    ):
+        raise CoreStorageUnavailable("MySQL setup requires separate exact-target accounts.")
+    with open_connection(operator, namespace_required=False) as connection:
+        _require_operator(connection, operator.database)
+        if rows(
+            connection,
+            "SELECT TABLE_NAME FROM information_schema.TABLES WHERE TABLE_SCHEMA=DATABASE() LIMIT 1",
+        ):
+            raise CoreStorageUnavailable("MySQL setup requires an empty dedicated database.")
+    with open_connection(runtime, namespace_required=False, select_database=False) as connection:
+        require_runtime_privileges(connection, runtime, credential_probe=True)
+
+
+def grant_runtime_access(connection, runtime, *, protected_tables=CORE_PROTECTED_TABLES):
+    if in_transaction(connection):
+        raise CoreStorageUnavailable("MySQL grants cannot commit an application transaction.")
+    identity = row(connection, "SELECT CURRENT_USER() AS principal,DATABASE() AS db")
+    if (
+        identity["db"] != runtime.database
+        or identity["principal"] == runtime.user + "@" + runtime.account_host
+    ):
+        raise CoreStorageUnavailable("MySQL runtime grants require separate operator custody.")
+    _require_operator(connection, runtime.database)
+    present = {
+        r["name"]
+        for r in rows(
+            connection,
+            "SELECT TABLE_NAME AS name FROM information_schema.TABLES WHERE TABLE_SCHEMA=DATABASE()",
+        )
+    }
+    if present != _SUBSTRATE_TABLES:
+        raise CoreStorageUnavailable("MySQL runtime schema inventory differs.")
+    for table in sorted(present):
+        privileges = "SELECT" if table in protected_tables else "SELECT, INSERT, UPDATE, DELETE"
+        if table == "events":
+            privileges = "SELECT, INSERT"
+        # Never revoke unrelated grants speculatively. The independent runtime
+        # probe rejects any excess authority, including inherited roles.
+        execute(
+            connection,
+            f"GRANT {privileges} ON `{runtime.database}`.`{table}` TO {_account(runtime)}",
+        )
+
+    for routine in sorted(RUNTIME_ROUTINES):
+        execute(
+            connection,
+            f"GRANT EXECUTE ON PROCEDURE `{runtime.database}`.`{routine}` TO {_account(runtime)}",
+        )

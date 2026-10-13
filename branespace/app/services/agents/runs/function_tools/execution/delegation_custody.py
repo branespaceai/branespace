@@ -5,9 +5,6 @@ from uuid import uuid4
 from branespace.app.services.agents.runs.function_tools.preparation.launch_custody import (
     FunctionToolInitialLaunchCustody,
 )
-from branespace.data_layer.sqlite.agents.delegations.tool_delegations import (
-    SQLiteToolDelegationStore,
-)
 from branespace.kernel.domain.tools.agent.authority.approvals import (
     TOOL_DELEGATION_ALLOWANCE_SCHEMA_ID,
     ToolDelegationAllowance,
@@ -21,7 +18,7 @@ from branespace.kernel.domain.tools.agent.authority.delegation_requests import (
 )
 
 
-def publish_function_tool_delegations(custody, *, prepared, claim, connection, transactions):
+def publish_function_tool_delegations(custody, *, prepared, claim, storage):
     if (
         type(custody) is not FunctionToolInitialLaunchCustody
         or not custody._claimed
@@ -39,8 +36,10 @@ def publish_function_tool_delegations(custody, *, prepared, claim, connection, t
         raise RuntimeError("tool_delegation_initial_custody_unavailable")
     bindings = prepared.profile.record.document.function_tool_bindings
     by_id = {binding.payload["binding_id"]: binding for binding in bindings.bindings}
-    store, published = SQLiteToolDelegationStore(connection, transactions=transactions), {}
-    with transactions.transaction() as scope:
+    store, published = storage.tool_approvals.delegations, {}
+    with storage.transaction() as scope:
+        storage.require_participants(scope)
+        storage.history.require_current(claim._history, scope=scope)
         for entry in entries:
             binding = by_id[entry["binding_id"]]
             allowance = ToolDelegationAllowance(
@@ -85,7 +84,10 @@ def publish_function_tool_delegations(custody, *, prepared, claim, connection, t
                 }
             )
             published[binding.digest] = store.publish(scope=scope, publication=publication)
-    for publication in published.values():
-        if store.get(publication.payload["allowance_id"]) != publication:
-            raise RuntimeError("tool_delegation_publication_unconfirmed")
+        storage.history.require_current(claim._history, scope=scope)
+    with storage.read_snapshot():
+        storage.history.require_current(claim._history)
+        for publication in published.values():
+            if store.get(publication.payload["allowance_id"]) != publication:
+                raise RuntimeError("tool_delegation_publication_unconfirmed")
     return published

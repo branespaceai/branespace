@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import re
-from contextlib import closing
 from pathlib import Path
 from typing import Any
 from uuid import RFC_4122, UUID
@@ -9,15 +8,6 @@ from uuid import RFC_4122, UUID
 from branespace.app.services.extensions.runtime.computer.computer_mounts import (
     MountedComputerResourceCatalog,
 )
-from branespace.bootstrap.home.paths import resolve_home
-from branespace.data_layer.sqlite.computer_executions import (
-    SQLiteComputerExecutionStore,
-)
-from branespace.data_layer.sqlite.database.manager import (
-    connect_existing_database,
-    database_path,
-)
-from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
 from branespace.kernel.domain.computer.executions.execution_operations import (
     ComputerExecutionOperationRecord,
     revalidate_computer_execution_operation_record,
@@ -32,6 +22,9 @@ from branespace.kernel.domain.computer.resources.resource_descriptors import (
 )
 from branespace.kernel.domain.computer.resources.resource_primitives import (
     COMPUTER_RESOURCE_MAX_MOUNTED_DESCRIPTORS,
+)
+from branespace.kernel.ports.agents.conversation_storage import (
+    ConversationStorageProvider,
 )
 
 __all__ = (
@@ -62,10 +55,13 @@ def list_mounted_computer_resources(
     *,
     home: Path | None,
     catalog: MountedComputerResourceCatalog,
+    storage_provider: ConversationStorageProvider,
 ) -> tuple[ComputerResourceInspectionRecord, ...]:
     """List only safe mounted descriptors with authoritative quarantine applied."""
 
-    durable_quarantine_ids = durable_quarantined_computer_resource_lock_ids(home=home)
+    durable_quarantine_ids = durable_quarantined_computer_resource_lock_ids(
+        home=home, storage_provider=storage_provider
+    )
     try:
         records = catalog.inspection_records(
             durable_quarantined_physical_resource_lock_ids=durable_quarantine_ids,
@@ -78,18 +74,13 @@ def list_mounted_computer_resources(
 def durable_quarantined_computer_resource_lock_ids(
     *,
     home: Path | None,
+    storage_provider: ConversationStorageProvider,
 ) -> tuple[str, ...]:
-    """Read the exact authoritative durable quarantine-lock snapshot."""
-
+    """Read canonical quarantine in the supplied storage snapshot."""
     try:
-        app_home = resolve_home(home)
-        with closing(connect_existing_database(database_path(app_home))) as connection:
-            store = SQLiteComputerExecutionStore(
-                connection,
-                transactions=SQLiteUnitOfWork(connection),
-            )
+        with storage_provider.session(readonly=True) as session, session.read_snapshot():
             snapshot = _durable_quarantine_snapshot(
-                store.list_quarantining_physical_resource_lock_ids()
+                session.computer_quarantine.list_quarantining_physical_resource_lock_ids()
             )
     except Exception:
         raise ComputerExecutionQueryUnavailableError() from None
@@ -100,17 +91,14 @@ def inspect_computer_execution_operation(
     *,
     home: Path | None,
     operation_id: str,
+    storage_provider: ConversationStorageProvider,
 ) -> ComputerExecutionOperationInspection | None:
     """Inspect one event-backed operation through a fresh database connection."""
 
     try:
         exact_operation_id = _canonical_uuid(operation_id)
-        app_home = resolve_home(home)
-        with closing(connect_existing_database(database_path(app_home))) as connection:
-            store = SQLiteComputerExecutionStore(
-                connection,
-                transactions=SQLiteUnitOfWork(connection),
-            )
+        with storage_provider.session(readonly=True) as session, session.read_snapshot():
+            store = session.computer_executions
             inspection = store.inspect_operation(exact_operation_id)
     except Exception:
         raise ComputerExecutionQueryUnavailableError() from None
@@ -127,17 +115,14 @@ def get_quarantining_computer_execution_for_physical_resource(
     *,
     home: Path | None,
     physical_resource_lock_id: str,
+    storage_provider: ConversationStorageProvider,
 ) -> ComputerExecutionOperationRecord | None:
     """Read the unresolved operation that conservatively quarantines one lock."""
 
     try:
         exact_lock_id = _sha256_digest(physical_resource_lock_id)
-        app_home = resolve_home(home)
-        with closing(connect_existing_database(database_path(app_home))) as connection:
-            store = SQLiteComputerExecutionStore(
-                connection,
-                transactions=SQLiteUnitOfWork(connection),
-            )
+        with storage_provider.session(readonly=True) as session, session.read_snapshot():
+            store = session.computer_executions
             operation = store.get_unresolved_operation_by_physical_resource_lock(exact_lock_id)
     except Exception:
         raise ComputerExecutionQueryUnavailableError() from None

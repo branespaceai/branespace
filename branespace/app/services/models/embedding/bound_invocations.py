@@ -23,9 +23,6 @@ from branespace.app.services.extensions.runtime.mounted.mounted_currentness impo
 from branespace.app.services.governance.capabilities.invocation_envelopes.dtos import (
     CapabilityInvocationEnvelopePreparationResult,
 )
-from branespace.app.services.governance.capabilities.invocation_traces import (
-    trace_capability_provider_invocation_result,
-)
 from branespace.app.services.governance.capabilities.invocations.dtos import (
     CapabilityProviderInvocationResult,
     PreparedCapabilityProviderInvocation,
@@ -34,10 +31,6 @@ from branespace.app.services.governance.capabilities.invocations.queries import 
     _invoke_typed_model_embedding_provider,
 )
 from branespace.bootstrap.home.paths import resolve_home
-from branespace.data_layer.sqlite.database.manager import database_path
-from branespace.data_layer.sqlite.governance.permissions.scoped_store import (
-    read_scoped_permission_grant_snapshot,
-)
 from branespace.kernel.domain.agents.runs.capability_invocation_traces import (
     CAPABILITY_INVOCATION_PROVIDER_ERROR_TYPE,
     CAPABILITY_INVOCATION_PROVIDER_FAILED_REASON,
@@ -49,11 +42,6 @@ from branespace.kernel.domain.capabilities.capability_invocations import (
 from branespace.kernel.domain.capabilities.provider_failures import (
     CapabilityProviderFailureCode,
     provider_failure_code_or_default,
-)
-from branespace.kernel.domain.governance.scoped_permissions import (
-    ScopedPermissionGrant,
-    ScopedPermissionGrantRecord,
-    ScopedPermissionGrantStatus,
 )
 from branespace.kernel.domain.models.model_embedding import (
     MODEL_EMBED_CAPABILITY_NAME,
@@ -89,6 +77,11 @@ from .invocation_events import ModelEmbeddingInvocationEventContext
 
 __all__: tuple[str, ...] = ()
 
+from .bound_storage import (
+    _exact_grant_state,
+    embedding_storage_binding,
+    record_bound_embedding_trace,
+)
 from .bound_types import (
     _BOUND_EMBEDDING_AUTHORITY_DENIED_REASON as _BOUND_EMBEDDING_AUTHORITY_DENIED_REASON,
 )
@@ -217,6 +210,7 @@ def _invoke_presealed_model_embedding(
         embedding_invocation_events.record_model_embedding_started_event(
             app_home=resolved_home,
             context=event_context,
+            runtime_snapshot=prepared.runtime_loading_result,
         )
     except TransactionOutcomeUnknownError:
         _report_preflight_failure("start_event_outcome_unknown")
@@ -315,6 +309,7 @@ def _invoke_presealed_model_embedding(
         embedding_invocation_events.record_model_embedding_terminal_event(
             app_home=resolved_home,
             context=event_context,
+            runtime_snapshot=prepared.runtime_loading_result,
             **terminal,
         )
     except TransactionOutcomeUnknownError:
@@ -363,7 +358,8 @@ def _bound_operation_is_current(
     )
     return (
         current.state is _CurrentEmbeddingChildState.READY
-        and _exact_grant_state(app_home=app_home, child=child) is _CurrentEmbeddingChildState.READY
+        and _exact_grant_state(app_home=app_home, child=child, runtime_snapshot=current.runtime)
+        is _CurrentEmbeddingChildState.READY
         and _outer_operation_is_current(outer_revalidation)
     )
 
@@ -427,6 +423,7 @@ def _inspect_current_embedding_child(
             else resolve_model_embedding_operation_binding
         )
         stage = "binding_resolution"
+        storage_provider, _history = embedding_storage_binding(app_home, runtime)
         current_binding = resolve_binding(
             home=app_home,
             plugin_source_roots=plugin_source_roots,
@@ -434,7 +431,25 @@ def _inspect_current_embedding_child(
             caller_plugin_id=child.binding.caller_plugin_id,
             provider_id=child.binding.provider_id,
             model_id=child.binding.model_id,
+            storage_provider=storage_provider,
         )
+        history_reader = None
+        if (
+            current_binding.vector_space.digest != child.binding.vector_space_digest
+            and _mounted_runtime is not None
+        ):
+            if publication is None:
+                publication = _capture_published_runtime_participant(
+                    home=app_home,
+                    plugin_source_roots=plugin_source_roots,
+                    runtime_snapshot=runtime,
+                    selected_plugin_ids=(
+                        child.binding.caller_plugin_id,
+                        child.binding.provider_plugin_id,
+                    ),
+                    mounted_runtime=_mounted_runtime,
+                )
+            history_reader = publication._read_runtime_history
         if type(child.binding) is MultimodalEmbeddingTargetBinding:
             if current_binding.vector_space.digest != child.binding.vector_space_digest:
                 current_binding = _resolve_compatible_projection_embedding_binding(
@@ -442,6 +457,7 @@ def _inspect_current_embedding_child(
                     runtime_snapshot=runtime,
                     resolution=current_binding,
                     expected_vector_space_digest=child.binding.vector_space_digest,
+                    _history_reader=history_reader,
                 )
             current_binding = current_binding.binding
         if (
@@ -453,6 +469,7 @@ def _inspect_current_embedding_child(
                 runtime_snapshot=runtime,
                 binding=current_binding,
                 expected_vector_space_digest=child.binding.vector_space_digest,
+                _history_reader=history_reader,
             )
         current_scope = _scope_from_binding(current_binding)
         stage = "handler_admission"
@@ -501,10 +518,7 @@ def _inspect_current_embedding_child(
     if current_binding != child.binding or current_scope != child.authority_scope:
         _report_preflight_failure("binding_changed")
         return _CurrentEmbeddingChild(_CurrentEmbeddingChildState.DENIED)
-    grant_state = _exact_grant_state(
-        app_home=app_home,
-        child=child,
-    )
+    grant_state = _exact_grant_state(app_home=app_home, child=child, runtime_snapshot=runtime)
     if grant_state is not _CurrentEmbeddingChildState.READY:
         _report_preflight_failure("embedding_authority")
         return _CurrentEmbeddingChild(grant_state)
@@ -563,47 +577,6 @@ def _report_preflight_failure(stage: str, *, error: Exception | None = None) -> 
             stage,
             ",".join(sites[-16:]) or "unavailable",
         )
-
-
-def _exact_grant_state(
-    *,
-    app_home: Path,
-    child: _PresealedModelEmbeddingChild,
-) -> _CurrentEmbeddingChildState:
-    try:
-        expected = ScopedPermissionGrant(
-            caller_plugin_id=child.binding.caller_plugin_id,
-            capability_name=MODEL_EMBED_CAPABILITY_NAME,
-            risk_class=MODEL_EMBED_REQUIRED_RISK_CLASS,
-            authority_scope_schema_id=child.authority_scope.schema_id,
-            authority_scope_digest=child.authority_scope.digest,
-        )
-        records = read_scoped_permission_grant_snapshot(
-            database_path(app_home),
-            grants=(expected,),
-        )
-    except Exception:
-        return _CurrentEmbeddingChildState.UNAVAILABLE
-    if type(records) is not tuple or len(records) != 1:
-        return _CurrentEmbeddingChildState.UNAVAILABLE
-    record = records[0]
-    if record is None or (
-        type(record) is ScopedPermissionGrantRecord
-        and record.status is ScopedPermissionGrantStatus.REVOKED
-    ):
-        return _CurrentEmbeddingChildState.DENIED
-    if (
-        type(record) is not ScopedPermissionGrantRecord
-        or record.caller_plugin_id != expected.caller_plugin_id
-        or record.capability_name != expected.capability_name
-        or record.risk_class is not MODEL_EMBED_REQUIRED_RISK_CLASS
-        or record.authority_scope_schema_id != expected.authority_scope_schema_id
-        or record.authority_scope_digest != expected.authority_scope_digest
-        or record.authority_scope != child.authority_scope.payload
-        or record.status is not ScopedPermissionGrantStatus.ACTIVE
-    ):
-        return _CurrentEmbeddingChildState.UNAVAILABLE
-    return _CurrentEmbeddingChildState.READY
 
 
 def _host_authored_request(*, child, text_inputs, material_inputs=None):
@@ -672,6 +645,8 @@ def _prepared_child_invocation(
         vault=vault,
         operation_binding_context=child.binding,
         runtime_loading_result=runtime,
+        _storage_provider=embedding_storage_binding(app_home, runtime)[0],
+        _native_stats_repository=runtime._publication_metadata.native_stats_repository,
     )
 
 
@@ -688,6 +663,8 @@ def _replace_runtime(
         vault=prepared.vault,
         operation_binding_context=prepared.operation_binding_context,
         runtime_loading_result=runtime,
+        _storage_provider=prepared._storage_provider,
+        _native_stats_repository=prepared._native_stats_repository,
     )
 
 
@@ -773,6 +750,7 @@ def _terminal_revalidation_failure(
         embedding_invocation_events.record_model_embedding_terminal_event(
             app_home=app_home,
             context=event_context,
+            runtime_snapshot=prepared.runtime_loading_result,
             terminal_state="failed",
             terminal_reason=(
                 MODEL_EMBEDDING_AUTHORITY_DENIED_REASON
@@ -907,8 +885,8 @@ def _attempt_generic_trace(
         )
         # Started/terminal embedding facts already own child custody. This
         # optional generic trace must not consume the parent's deadline waiting
-        # for SQLite after the child has completed.
-        trace_capability_provider_invocation_result(result, busy_timeout_ms=0)
+        # for persistence after the child has completed.
+        record_bound_embedding_trace(prepared, result)
     except Exception:
         return
 

@@ -36,6 +36,7 @@ from branespace.app.services.governance.local_access.http_setup import (
 )
 from branespace.app.services.governance.secrets import (
     SecretCommandError,
+    SecretCommandOutcomeUnknown,
     SecretCommandResult,
     delete_secret,
     store_secret,
@@ -45,6 +46,7 @@ from branespace.app.services.governance.secrets.commands import (
     SECRET_DELETE_COMMAND,
     SECRET_STORE_COMMAND,
     SECRET_UPDATE_COMMAND,
+    capture_secret_history,
 )
 from branespace.kernel.domain.governance.command_idempotency import (
     CommandIdempotencyRecord,
@@ -62,6 +64,8 @@ from branespace.kernel.domain.substrate.secrets import (
     SecretRef,
     SecretRefValidationError,
 )
+from branespace.kernel.domain.substrate.storage import CoreHistoryAdmission
+from branespace.kernel.ports.agents.conversation_storage import ConversationStorageProvider
 from branespace.kernel.ports.substrate.secrets import SecretVault
 
 from .dtos import LocalHttpSecretCommandResult
@@ -75,23 +79,26 @@ COMMAND_FAILURE_REASON = "command_failed"
 def store_secret_from_local_http(
     *,
     home: Path | None,
+    storage_provider: ConversationStorageProvider,
     authority_scope: str,
     idempotency_key: str,
     secret_ref: str,
     secret_value: str,
-    vault: SecretVault | None = None,
+    vault: SecretVault,
     actor_id: str | None = None,
     clock: Callable[[], datetime] = utc_now,
 ) -> LocalHttpSecretCommandResult:
     normalized_ref = _secret_ref_payload(secret_ref)
     payload = {"secret_ref": normalized_ref, "secret_value": secret_value}
     return _run_secret_command(
-        home=home,
+        storage_provider=storage_provider,
         authority_scope=authority_scope,
         idempotency_key=idempotency_key,
         command_name=SECRET_STORE_COMMAND,
         payload=payload,
-        operation=lambda: store_secret(
+        operation=lambda history: store_secret(
+            expected_history=history,
+            storage_provider=storage_provider,
             home=home,
             secret_ref=normalized_ref,
             secret_value=secret_value,
@@ -106,23 +113,26 @@ def store_secret_from_local_http(
 def update_secret_from_local_http(
     *,
     home: Path | None,
+    storage_provider: ConversationStorageProvider,
     authority_scope: str,
     idempotency_key: str,
     secret_ref: str,
     secret_value: str,
-    vault: SecretVault | None = None,
+    vault: SecretVault,
     actor_id: str | None = None,
     clock: Callable[[], datetime] = utc_now,
 ) -> LocalHttpSecretCommandResult:
     normalized_ref = _secret_ref_payload(secret_ref)
     payload = {"secret_ref": normalized_ref, "secret_value": secret_value}
     return _run_secret_command(
-        home=home,
+        storage_provider=storage_provider,
         authority_scope=authority_scope,
         idempotency_key=idempotency_key,
         command_name=SECRET_UPDATE_COMMAND,
         payload=payload,
-        operation=lambda: update_secret(
+        operation=lambda history: update_secret(
+            expected_history=history,
+            storage_provider=storage_provider,
             home=home,
             secret_ref=normalized_ref,
             secret_value=secret_value,
@@ -137,22 +147,25 @@ def update_secret_from_local_http(
 def delete_secret_from_local_http(
     *,
     home: Path | None,
+    storage_provider: ConversationStorageProvider,
     authority_scope: str,
     idempotency_key: str,
     secret_ref: str,
-    vault: SecretVault | None = None,
+    vault: SecretVault,
     actor_id: str | None = None,
     clock: Callable[[], datetime] = utc_now,
 ) -> LocalHttpSecretCommandResult:
     normalized_ref = _secret_ref_payload(secret_ref)
     payload = {"secret_ref": normalized_ref}
     return _run_secret_command(
-        home=home,
+        storage_provider=storage_provider,
         authority_scope=authority_scope,
         idempotency_key=idempotency_key,
         command_name=SECRET_DELETE_COMMAND,
         payload=payload,
-        operation=lambda: delete_secret(
+        operation=lambda history: delete_secret(
+            expected_history=history,
+            storage_provider=storage_provider,
             home=home,
             secret_ref=normalized_ref,
             command_origin=LOCAL_HTTP_COMMAND_ORIGIN,
@@ -166,6 +179,7 @@ def delete_secret_from_local_http(
 def onboard_connection_from_local_http(
     *,
     home: Path | None,
+    storage_provider: ConversationStorageProvider,
     authority_scope: str,
     idempotency_key: str,
     plugin_source_roots: Iterable[Path],
@@ -175,7 +189,7 @@ def onboard_connection_from_local_http(
     secret_values: Mapping[str, str],
     explicit_secret_refs: Mapping[str, str],
     set_default: bool,
-    vault: SecretVault | None = None,
+    vault: SecretVault,
     actor_id: str | None = None,
     clock: Callable[[], datetime] = utc_now,
 ) -> LocalHttpSecretCommandResult:
@@ -191,11 +205,13 @@ def onboard_connection_from_local_http(
         "set_default": set_default,
     }
     return _run_onboarding_command(
-        home=home,
+        storage_provider=storage_provider,
         authority_scope=authority_scope,
         idempotency_key=idempotency_key,
         payload=payload,
-        operation=lambda: onboard_connection(
+        operation=lambda history: onboard_connection(
+            expected_history=history,
+            storage_provider=storage_provider,
             home=home,
             plugin_source_roots=plugin_source_roots,
             connection_type_id=connection_type_id,
@@ -215,6 +231,7 @@ def onboard_connection_from_local_http(
 def configure_default_connection_credential_from_local_http(
     *,
     home: Path | None,
+    storage_provider: ConversationStorageProvider,
     authority_scope: str,
     idempotency_key: str,
     plugin_source_roots: Iterable[Path],
@@ -227,6 +244,7 @@ def configure_default_connection_credential_from_local_http(
 ) -> LocalHttpSecretCommandResult:
     source_roots = tuple(Path(root) for root in plugin_source_roots)
     resolved, normalized_requirement = resolve_default_connection_credential_contract(
+        storage_provider=storage_provider,
         home=home,
         plugin_source_roots=source_roots,
         connection_type_id=connection_type_id,
@@ -238,11 +256,13 @@ def configure_default_connection_credential_from_local_http(
         "requirement_name": normalized_requirement,
     }
     return _run_default_connection_credential_command(
-        home=home,
+        storage_provider=storage_provider,
         authority_scope=authority_scope,
         idempotency_key=idempotency_key,
         payload=payload,
-        operation=lambda: configure_default_connection_credential(
+        operation=lambda history: configure_default_connection_credential(
+            expected_history=history,
+            storage_provider=storage_provider,
             home=home,
             plugin_source_roots=source_roots,
             connection_type_id=canonical_connection_type_id,
@@ -300,7 +320,8 @@ def _explicit_secret_refs_payload(secret_refs: Mapping[str, str]) -> Mapping[str
 
 def _reserve(
     *,
-    home: Path | None,
+    storage_provider: ConversationStorageProvider,
+    expected_history: CoreHistoryAdmission,
     scope: CommandIdempotencyScope,
     idempotency_key: str,
     payload: Mapping[str, Any],
@@ -309,7 +330,8 @@ def _reserve(
     request_digest = setup_request_digest(scope=scope, payload=payload)
     now = clock()
     return reserve_command_idempotency(
-        home=home,
+        expected_history=expected_history,
+        storage_provider=storage_provider,
         scope=scope,
         idempotency_key=idempotency_key,
         request_digest=request_digest,
@@ -322,17 +344,19 @@ def _reserve(
 
 def _run_secret_command(
     *,
-    home: Path | None,
+    storage_provider: ConversationStorageProvider,
     authority_scope: str,
     idempotency_key: str,
     command_name: str,
     payload: Mapping[str, Any],
-    operation: Callable[[], SecretCommandResult],
+    operation: Callable[[CoreHistoryAdmission], SecretCommandResult],
     clock: Callable[[], datetime],
 ) -> LocalHttpSecretCommandResult:
     scope = _scope(command_name, authority_scope)
+    history = capture_secret_history(storage_provider)
     reservation = _reserve(
-        home=home,
+        expected_history=history,
+        storage_provider=storage_provider,
         scope=scope,
         idempotency_key=idempotency_key,
         payload=payload,
@@ -346,25 +370,32 @@ def _run_secret_command(
         )
 
     try:
-        operation_result = operation()
+        operation_result = operation(history)
+    except SecretCommandOutcomeUnknown:
+        return _secret_outcome_unknown_result(command_name, reservation)
     except SecretCommandError as exc:
         _fail_idempotency(
-            home=home,
+            expected_history=history,
+            storage_provider=storage_provider,
             expected_reservation=reservation.record,
             scope=scope,
             idempotency_key=idempotency_key,
             failure_category=SECRET_COMMAND_FAILURE_CATEGORY,
             clock=clock,
         )
-        raise SecretCommandError(str(exc)) from None
+        raise exc from None
 
-    completed = _complete_idempotency(
-        home=home,
-        expected_reservation=reservation.record,
-        scope=scope,
-        idempotency_key=idempotency_key,
-        clock=clock,
-    )
+    try:
+        completed = _complete_idempotency(
+            expected_history=history,
+            storage_provider=storage_provider,
+            expected_reservation=reservation.record,
+            scope=scope,
+            idempotency_key=idempotency_key,
+            clock=clock,
+        )
+    except CommandIdempotencyCommandError:
+        return _secret_outcome_unknown_result(command_name, reservation)
     return _completed_result(
         command_name=command_name,
         reservation=reservation,
@@ -377,17 +408,19 @@ def _run_secret_command(
 
 def _run_onboarding_command(
     *,
-    home: Path | None,
+    storage_provider: ConversationStorageProvider,
     authority_scope: str,
     idempotency_key: str,
     payload: Mapping[str, Any],
-    operation: Callable[[], ConnectionOnboardingResult],
+    operation: Callable[[CoreHistoryAdmission], ConnectionOnboardingResult],
     clock: Callable[[], datetime],
 ) -> LocalHttpSecretCommandResult:
     command_name = CONNECTION_ONBOARD_COMMAND
     scope = _scope(command_name, authority_scope)
+    history = capture_secret_history(storage_provider)
     reservation = _reserve(
-        home=home,
+        expected_history=history,
+        storage_provider=storage_provider,
         scope=scope,
         idempotency_key=idempotency_key,
         payload=payload,
@@ -401,10 +434,11 @@ def _run_onboarding_command(
         )
 
     try:
-        operation_result = operation()
+        operation_result = operation(history)
     except ConnectionCommandError as exc:
         _fail_idempotency(
-            home=home,
+            expected_history=history,
+            storage_provider=storage_provider,
             expected_reservation=reservation.record,
             scope=scope,
             idempotency_key=idempotency_key,
@@ -412,24 +446,31 @@ def _run_onboarding_command(
             clock=clock,
         )
         raise ConnectionCommandError(str(exc)) from None
+    except SecretCommandOutcomeUnknown:
+        return _secret_outcome_unknown_result(command_name, reservation)
     except SecretCommandError as exc:
         _fail_idempotency(
-            home=home,
+            expected_history=history,
+            storage_provider=storage_provider,
             expected_reservation=reservation.record,
             scope=scope,
             idempotency_key=idempotency_key,
             failure_category=CONNECTION_ONBOARDING_FAILURE_CATEGORY,
             clock=clock,
         )
-        raise SecretCommandError(str(exc)) from None
+        raise exc from None
 
-    completed = _complete_idempotency(
-        home=home,
-        expected_reservation=reservation.record,
-        scope=scope,
-        idempotency_key=idempotency_key,
-        clock=clock,
-    )
+    try:
+        completed = _complete_idempotency(
+            expected_history=history,
+            storage_provider=storage_provider,
+            expected_reservation=reservation.record,
+            scope=scope,
+            idempotency_key=idempotency_key,
+            clock=clock,
+        )
+    except CommandIdempotencyCommandError:
+        return _secret_outcome_unknown_result(command_name, reservation)
     return _completed_result(
         command_name=command_name,
         reservation=reservation,
@@ -442,17 +483,19 @@ def _run_onboarding_command(
 
 def _run_default_connection_credential_command(
     *,
-    home: Path | None,
+    storage_provider: ConversationStorageProvider,
     authority_scope: str,
     idempotency_key: str,
     payload: Mapping[str, Any],
-    operation: Callable[[], DefaultConnectionCredentialConfigureResult],
+    operation: Callable[[CoreHistoryAdmission], DefaultConnectionCredentialConfigureResult],
     clock: Callable[[], datetime],
 ) -> LocalHttpSecretCommandResult:
     command_name = DEFAULT_CONNECTION_CREDENTIAL_CONFIGURE_COMMAND
     scope = _scope(command_name, authority_scope)
+    history = capture_secret_history(storage_provider)
     reservation = _reserve(
-        home=home,
+        expected_history=history,
+        storage_provider=storage_provider,
         scope=scope,
         idempotency_key=idempotency_key,
         payload=payload,
@@ -471,12 +514,13 @@ def _run_default_connection_credential_command(
         )
 
     try:
-        operation_result = operation()
+        operation_result = operation(history)
     except DefaultConnectionCredentialOutcomeUnknown:
         return _default_connection_credential_outcome_unknown_result(reservation)
     except DefaultConnectionCredentialUnavailable as exc:
         _fail_idempotency(
-            home=home,
+            expected_history=history,
+            storage_provider=storage_provider,
             expected_reservation=reservation.record,
             scope=scope,
             idempotency_key=idempotency_key,
@@ -486,7 +530,8 @@ def _run_default_connection_credential_command(
         raise DefaultConnectionCredentialUnavailable(str(exc)) from None
     except DefaultConnectionCredentialError as exc:
         _fail_idempotency(
-            home=home,
+            expected_history=history,
+            storage_provider=storage_provider,
             expected_reservation=reservation.record,
             scope=scope,
             idempotency_key=idempotency_key,
@@ -497,7 +542,8 @@ def _run_default_connection_credential_command(
 
     try:
         completed = _complete_idempotency(
-            home=home,
+            expected_history=history,
+            storage_provider=storage_provider,
             expected_reservation=reservation.record,
             scope=scope,
             idempotency_key=idempotency_key,
@@ -513,6 +559,22 @@ def _run_default_connection_credential_command(
         onboarding=None,
         default_credential=operation_result,
         result_reason="default connection credential command completed.",
+    )
+
+
+def _secret_outcome_unknown_result(command_name, reservation):
+    record = reservation.record
+    return LocalHttpSecretCommandResult(
+        command_name=command_name,
+        command_origin=LOCAL_HTTP_COMMAND_ORIGIN,
+        result_state="outcome_unknown",
+        result_reason="secret command outcome is unknown; inspect before another command.",
+        idempotency_state=reservation.state.value,
+        idempotency_reason=reservation.reason,
+        idempotency_record_state=record.state.value if record is not None else None,
+        idempotency_failure_category=None,
+        idempotency_failure_reason=None,
+        secret=None,
     )
 
 
@@ -538,7 +600,8 @@ def _default_connection_credential_outcome_unknown_result(
 
 def _fail_idempotency(
     *,
-    home: Path | None,
+    storage_provider: ConversationStorageProvider,
+    expected_history: CoreHistoryAdmission,
     expected_reservation: CommandIdempotencyRecord,
     scope: CommandIdempotencyScope,
     idempotency_key: str,
@@ -547,7 +610,8 @@ def _fail_idempotency(
 ) -> CommandIdempotencyRecord | None:
     try:
         return fail_command_idempotency(
-            home=home,
+            expected_history=expected_history,
+            storage_provider=storage_provider,
             expected_reservation=expected_reservation,
             scope=scope,
             idempotency_key=idempotency_key,
@@ -565,14 +629,16 @@ def _fail_idempotency(
 
 def _complete_idempotency(
     *,
-    home: Path | None,
+    storage_provider: ConversationStorageProvider,
+    expected_history: CoreHistoryAdmission,
     expected_reservation: CommandIdempotencyRecord,
     scope: CommandIdempotencyScope,
     idempotency_key: str,
     clock: Callable[[], datetime],
 ) -> CommandIdempotencyRecord:
     return complete_command_idempotency(
-        home=home,
+        expected_history=expected_history,
+        storage_provider=storage_provider,
         expected_reservation=expected_reservation,
         scope=scope,
         idempotency_key=idempotency_key,

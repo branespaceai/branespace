@@ -22,6 +22,8 @@ from branespace.kernel.domain.agents.runs.agent_run_primitives import (
     AgentRunContractValidationError,
     agent_run_execution_profile_is_contextual,
 )
+from branespace.kernel.domain.agents.runs.binding_facts import AgentRunBindingFacts
+from branespace.kernel.domain.agents.runs.managed_execution import ManagedAgentRunOrigin
 from branespace.kernel.domain.governance.permissions import RiskClass
 from branespace.kernel.domain.models.model_inference import MODEL_INFER_CAPABILITY_NAME
 from branespace.kernel.domain.models.model_inference_authority import (
@@ -99,6 +101,15 @@ class PreparedAgentRunBinding:
     authority_scope: AgentRunAuthorityScope
 
     @property
+    def facts(self) -> AgentRunBindingFacts:
+        return AgentRunBindingFacts(
+            initiator=self.initiator,
+            binding=self.binding,
+            authority_scope=self.authority_scope,
+            model_authority_scope=self.model_authority_scope,
+        )
+
+    @property
     def caller_plugin_id(self) -> str | None:
         return self.initiator.caller_plugin_id
 
@@ -160,6 +171,27 @@ def prepare_agent_run_surface_binding(
     return _prepare_agent_run_binding(
         runtime_snapshot=runtime_snapshot,
         initiator=AgentRunInitiator.for_local_operator(command_origin=command_origin),
+        agent_provider_id=agent_provider_id,
+        model_provider_id=model_provider_id,
+        model_id=model_id,
+        execution_profile=execution_profile,
+    )
+
+
+def prepare_managed_agent_run_binding(
+    *,
+    runtime_snapshot: PluginRuntimeLoadingResult,
+    origin: ManagedAgentRunOrigin,
+    agent_provider_id: str,
+    model_provider_id: str,
+    model_id: str,
+    execution_profile: str = AGENT_RUN_EXECUTION_PROFILE,
+) -> PreparedAgentRunBinding:
+    """Derive exact registered contracts; enrollment and policy remain separate gates."""
+    origin.require_operation(operation_id=origin.operation_id, execution_profile=execution_profile)
+    return _prepare_agent_run_binding(
+        runtime_snapshot=runtime_snapshot,
+        initiator=AgentRunInitiator.for_managed_origin(origin),
         agent_provider_id=agent_provider_id,
         model_provider_id=model_provider_id,
         model_id=model_id,

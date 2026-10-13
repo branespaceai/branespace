@@ -12,6 +12,7 @@ from unittest.mock import patch
 
 from fastapi.testclient import TestClient
 
+from branespace.app.runtime.storage.selection import initialize_selected_core as initialize_database
 from branespace.app.server.application.main import create_server_app
 from branespace.app.services.agents.runs.sequential.execution.foreground.artifact_handoff import (
     SequentialGeneratedArtifactHandoff,
@@ -41,7 +42,6 @@ from branespace.data_layer.sqlite.agents.sequential_presets.store import (
 from branespace.data_layer.sqlite.database.manager import (
     connect_database,
     database_path,
-    initialize_database,
 )
 from branespace.data_layer.sqlite.governance.permissions.scoped_store import (
     SQLiteScopedPermissionGrantStore,
@@ -70,7 +70,7 @@ class ConversationRuntimeExpansionTests(unittest.TestCase):
         source_roots = stage_first_run_bundle_catalogs(root / "plugins")
         ollama_url = self.stack.enter_context(ollama_fixture())
         with patch(
-            "branespace.app.server.application.main.generate_local_http_command_authority_token",
+            "branespace.app.server.application.main._generate_http_command_authority_secret",
             return_value="local-secret",
         ):
             app = create_server_app(app_home=self.home, plugin_source_roots=source_roots)

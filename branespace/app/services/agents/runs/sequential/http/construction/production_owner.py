@@ -40,8 +40,8 @@ from branespace.app.services.agents.runs.sequential.http.challenge.contracts imp
 from branespace.app.services.agents.runs.sequential.http.challenge.live_control import (
     SequentialHttpLiveControlPublication,
 )
-from branespace.app.services.agents.runs.sequential.http.commands.sqlite_metadata import (
-    SQLiteSequentialHttpDurableMetadataAdapter,
+from branespace.app.services.agents.runs.sequential.http.commands.metadata import (
+    SequentialHttpDurableMetadataClassifier,
 )
 from branespace.app.services.agents.runs.sequential.http.owner.authority_scope import (
     authority_scope_resolves_to_home,
@@ -120,7 +120,7 @@ class ProductionSequentialHttpResponseConstructionChallengeOwnerFactory:
         mounted_runtime: MountedPluginRuntime,
         verified_authority_scope: str,
         computer_process_gates: ComputerExecutionProcessGates,
-        metadata_classifier: SQLiteSequentialHttpDurableMetadataAdapter,
+        metadata_classifier: SequentialHttpDurableMetadataClassifier,
         presenter_registry: InMemoryWebShellPresenterRegistry | None,
         shell_origin: str | None,
         model_input_capture=None,
@@ -134,7 +134,10 @@ class ProductionSequentialHttpResponseConstructionChallengeOwnerFactory:
                 app_home=app_home,
             )
             or type(computer_process_gates) is not ComputerExecutionProcessGates
-            or type(metadata_classifier) is not SQLiteSequentialHttpDurableMetadataAdapter
+            or not all(
+                callable(getattr(metadata_classifier, name, None))
+                for name in ("classify_start", "classify_cancellation")
+            )
             or (presenter_registry is None) != (shell_origin is None)
             or (
                 presenter_registry is not None

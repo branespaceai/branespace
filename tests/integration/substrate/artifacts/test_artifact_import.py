@@ -44,15 +44,22 @@ class ArtifactImportTests(unittest.TestCase):
             class LostGraphAcknowledgement(SQLiteUnitOfWork):
                 @contextmanager
                 def transaction(self):
+                    before = self._connection.execute(
+                        "SELECT count(*) FROM branes WHERE brane_type='core.artifact'"
+                    ).fetchone()[0]
                     with super().transaction() as scope:
                         yield scope
-                    raise TransactionCommitOutcomeUnknownError(
-                        "injected lost commit acknowledgement"
-                    )
+                    after = self._connection.execute(
+                        "SELECT count(*) FROM branes WHERE brane_type='core.artifact'"
+                    ).fetchone()[0]
+                    if after > before:
+                        raise TransactionCommitOutcomeUnknownError(
+                            "injected lost commit acknowledgement"
+                        )
 
             with (
                 patch(
-                    "branespace.app.services.artifacts.commands.SQLiteUnitOfWork",
+                    "branespace.data_layer.sqlite.agents.conversation_turns.composition.SQLiteUnitOfWork",
                     LostGraphAcknowledgement,
                 ),
                 self.assertRaises(ArtifactImportOutcomeUnknown),
@@ -90,6 +97,37 @@ class ArtifactImportTests(unittest.TestCase):
                 import_artifact_from_local_http(**arguments)
             duplicate = import_artifact_from_local_http(**arguments)
             self.assertEqual(duplicate.result_state, "duplicate_failed")
+
+    def test_ownership_projection_failure_rolls_back_all_artifact_facts(self):
+        from branespace.kernel.domain.governance.identity import ResourceAuthorityError
+
+        with tempfile.TemporaryDirectory() as directory:
+            app_home = initialized_home(Path(directory))
+            with closing(connect_database(database_path(app_home))) as connection:
+                before = SQLiteEventStore(connection).list_events()
+            with (
+                patch(
+                    "branespace.app.services.artifacts.commands.record_resource_ownership",
+                    side_effect=ResourceAuthorityError("injected ownership failure"),
+                ),
+                self.assertRaises(ArtifactImportError),
+            ):
+                import_artifact(
+                    home=app_home,
+                    plugin_source_roots=(PLUGIN_SOURCE_ROOT,),
+                    content=b"unpublished artifact",
+                    display_name="file.txt",
+                    media_type="text/plain",
+                    command_origin="local.cli",
+                )
+            with closing(connect_database(database_path(app_home))) as connection:
+                self.assertEqual(SQLiteEventStore(connection).list_events(), before)
+                self.assertEqual(
+                    connection.execute(
+                        "SELECT count(*) FROM branes WHERE brane_type IN ('core.artifact','core.artifact.version')"
+                    ).fetchone()[0],
+                    0,
+                )
 
     def test_import_creates_exact_artifact_version_and_content_graph(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
@@ -134,7 +172,15 @@ class ArtifactImportTests(unittest.TestCase):
                 version_content.relation_type if version_content else None,
                 "core.artifact.has_content_object",
             )
-            self.assertEqual(len(events), 4)
+            self.assertEqual(
+                sum(
+                    event.event_type == "kernel.brane.created"
+                    and event.payload.get("brane_type")
+                    in {"core.artifact", "core.artifact.version"}
+                    for event in events
+                ),
+                2,
+            )
             self.assertNotIn("example.png", repr(events))
 
     def test_http_import_is_idempotent_and_conflicts_before_another_graph(self) -> None:
@@ -163,7 +209,69 @@ class ArtifactImportTests(unittest.TestCase):
             self.assertEqual(conflict.result_state, "idempotency_conflict")
             with closing(connect_database(database_path(app_home))) as connection:
                 events = SQLiteEventStore(connection).list_events()
-            self.assertEqual(len(events), 4)
+            self.assertEqual(
+                sum(
+                    event.event_type == "kernel.brane.created"
+                    and event.payload.get("brane_type")
+                    in {"core.artifact", "core.artifact.version"}
+                    for event in events
+                ),
+                2,
+            )
+
+    def test_missing_home_and_explicit_falsey_provider_never_initialize_or_fallback(self):
+        from branespace.kernel.ports.agents.conversation_storage import ConversationStorageError
+
+        class Unavailable:
+            calls = 0
+
+            def __bool__(self):
+                return False
+
+            def session(self, *, readonly=False):
+                self.calls += 1
+                raise ConversationStorageError("PRIVATE_DESTINATION")
+
+        with tempfile.TemporaryDirectory() as directory:
+            missing = Path(directory) / "missing"
+            arguments = dict(
+                home=missing,
+                plugin_source_roots=(PLUGIN_SOURCE_ROOT,),
+                content=b"private",
+                display_name="file.txt",
+                media_type="text/plain",
+                command_origin="local.cli",
+            )
+            with self.assertRaises(ArtifactImportError):
+                import_artifact(**arguments)
+            self.assertFalse(missing.exists())
+            provider = Unavailable()
+            with self.assertRaises(ArtifactImportError) as failed:
+                import_artifact(**arguments, storage_provider=provider)
+            self.assertEqual(provider.calls, 1)
+            self.assertNotIn("PRIVATE", str(failed.exception))
+            self.assertFalse(missing.exists())
+
+    def test_replaced_store_after_selection_cannot_receive_artifact(self):
+        from branespace.app.runtime.storage.selection import select_core_storage
+
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            original, foreign = initialized_home(root / "first"), initialized_home(root / "foreign")
+            selected = select_core_storage(original).conversation_storage()
+            # Two independently initialized stores; replace only the disposable target file.
+            database_path(original).write_bytes(database_path(foreign).read_bytes())
+            with self.assertRaises(ArtifactImportError):
+                import_artifact(
+                    home=original,
+                    storage_provider=selected,
+                    plugin_source_roots=(PLUGIN_SOURCE_ROOT,),
+                    content=b"private",
+                    display_name="file.txt",
+                    media_type="text/plain",
+                    command_origin="local.cli",
+                )
+            self.assertFalse((original / "objects" / "sha256").exists())
 
     def test_local_file_reader_rejects_symbolic_links(self) -> None:
         with tempfile.TemporaryDirectory() as directory:

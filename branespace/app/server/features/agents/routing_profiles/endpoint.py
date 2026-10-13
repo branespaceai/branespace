@@ -17,10 +17,20 @@ from branespace.surfaces.http.features.agents.routing_profiles import contracts
 
 class AppRoutingProfilesEndpoint:
     def __init__(
-        self, *, home, plugin_source_roots=(), mounted_runtime, presenter_registry, shell_origin
+        self,
+        *,
+        home,
+        storage_provider,
+        plugin_source_roots=(),
+        mounted_runtime,
+        presenter_registry,
+        shell_origin,
     ):
         self._profiles = RoutingProfiles(
-            home=home, plugin_source_roots=plugin_source_roots, mounted_runtime=mounted_runtime
+            home=home,
+            plugin_source_roots=plugin_source_roots,
+            mounted_runtime=mounted_runtime,
+            storage_provider=storage_provider,
         )
         self._registry, self._origin, self._mounted = (
             presenter_registry,

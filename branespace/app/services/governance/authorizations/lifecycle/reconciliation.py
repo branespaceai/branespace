@@ -10,47 +10,51 @@ from branespace.app.services.governance.authorizations.ceremony.callback import 
     saved_source,
 )
 from branespace.app.services.governance.authorizations.ceremony.discovery import (
+    OAuthDiscoveryOutcomeUnknown,
     OAuthDiscoveryUnavailable,
 )
 from branespace.app.services.governance.authorizations.custody.credentials import (
     OAuthCredentialCustodyUnavailable,
     OAuthCredentialVault,
 )
+from branespace.app.services.governance.authorizations.lifecycle.disconnect import (
+    OAuthDisconnectOutcomeUnknown,
+)
 from branespace.app.services.governance.authorizations.lifecycle.refresh import (
+    OAuthRefreshOutcomeUnknown,
     resume_refresh_attempt,
 )
+from branespace.app.services.governance.connections.lifecycle.storage import connection_storage
 from branespace.bootstrap.home.paths import resolve_home
-from branespace.data_layer.sqlite.database.manager import connect_existing_database, database_path
-from branespace.data_layer.sqlite.governance.authorizations.ceremonies import (
-    SQLiteAuthorizationCeremonyStore,
-)
-from branespace.data_layer.sqlite.governance.authorizations.custody import (
-    custody_intent_digest,
-    observe_custody,
-)
-from branespace.data_layer.sqlite.governance.authorizations.refresh import cancel_refresh
-from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
+from branespace.kernel.ports.substrate.transactions import TransactionOutcomeUnknownError
 from branespace.plugin_api.contracts.connection_authorization_oauth_v1._authorization.credentials import (
     OAuthCredentialBundleMetadata,
 )
+from branespace.plugin_api.contracts.connection_authorization_oauth_v1._journals.custody_events import (
+    custody_intent_digest,
+)
+
+
+class OAuthReconciliationOutcomeUnknown(OAuthDiscoveryOutcomeUnknown):
+    def __init__(self, operation_id):
+        RuntimeError.__init__(self, "oauth_reconciliation_outcome_unknown")
+        self.operation_id = operation_id
 
 
 def reconcile_oauth_operation(
-    *, home, plugin_source_roots, mounted_runtime, core_port, operation_id
+    *, home, plugin_source_roots, mounted_runtime, core_port, operation_id, storage_provider
 ):
     """A settled observation is read-only. An interrupted eligible writer may finish locally."""
     if type(mounted_runtime) is not MountedPluginRuntime:
         raise OAuthDiscoveryUnavailable
+    provider = connection_storage(storage_provider)
     attempt = material = None
     with mounted_runtime.open_operation_scope() as runtime_scope:
         try:
 
             def locate():
-                with closing(connect_existing_database(database_path(resolve_home(home)))) as db:
-                    transactions = SQLiteUnitOfWork(db)
-                    store = SQLiteAuthorizationCeremonyStore(
-                        db,
-                        transactions=transactions,
+                with provider.session(readonly=True) as storage, storage.read_snapshot():
+                    store = storage.authorization_ceremony_store(
                         require_parents_current=_inspection_only,
                         require_presenter_decision=_inspection_only,
                         require_coordinator_start=_inspection_only,
@@ -94,12 +98,17 @@ def reconcile_oauth_operation(
                         validation,
                         effect.pending,
                         approval,
-                        saved_source(db, transactions, approval),
+                        saved_source(
+                            storage.registration_selection_store(
+                                require_choice_current=_inspection_only
+                            ),
+                            approval,
+                        ),
                     )
 
             snapshot, eligible = runtime_scope._run_while_active(locate)
             if eligible is None:
-                return _close_local_operation(home, snapshot, operation_id)
+                return _close_local_operation(home, snapshot, operation_id, provider)
             validation, pending, approval, source = eligible
             context = dict(
                 home=home,
@@ -107,6 +116,7 @@ def reconcile_oauth_operation(
                 mounted_runtime=mounted_runtime,
                 runtime_scope=runtime_scope,
                 snapshot=snapshot,
+                storage_provider=provider,
             )
             if pending is None:
                 attempt = resume_refresh_attempt(**context, validation=validation)
@@ -124,7 +134,9 @@ def reconcile_oauth_operation(
                     actual, operation, observed_approval = attempt._current(store)
                     if validation not in actual.validations or actual.pointer != snapshot.pointer:
                         raise OAuthDiscoveryUnavailable
-                    store._require_current_parents(scope, operation.record, observed_approval)
+                    store.require_current_parents(
+                        scope=scope, expected_operation=operation, approval=observed_approval
+                    )
 
                 attempt._writer(check)
 
@@ -172,7 +184,16 @@ def reconcile_oauth_operation(
                     )
                 )
             return complete()
+        except (
+            TransactionOutcomeUnknownError,
+            OAuthDisconnectOutcomeUnknown,
+            OAuthRefreshOutcomeUnknown,
+            OAuthDiscoveryOutcomeUnknown,
+        ):
+            raise OAuthReconciliationOutcomeUnknown(operation_id) from None
         except Exception:
+            if attempt is not None and attempt._uncertain:
+                raise OAuthReconciliationOutcomeUnknown(operation_id) from None
             raise OAuthDiscoveryUnavailable from None
         finally:
             if material is not None:
@@ -181,7 +202,7 @@ def reconcile_oauth_operation(
                 attempt.close()
 
 
-def _close_local_operation(home, snapshot, operation_id):
+def _close_local_operation(home, snapshot, operation_id, provider):
     """Close an abandoned local owner from dispatch evidence, never from elapsed time."""
     operation = next(
         o for o in snapshot.operations if o.record.payload["operation_id"] == operation_id
@@ -194,7 +215,9 @@ def _close_local_operation(home, snapshot, operation_id):
         )
 
         return disconnect_oauth_authorization(
-            home=home, connection_id=operation.record.payload["connection_id"]
+            home=home,
+            connection_id=operation.record.payload["connection_id"],
+            storage_provider=provider,
         )
     try:
         owner = OAuthWriterOwner(
@@ -203,18 +226,15 @@ def _close_local_operation(home, snapshot, operation_id):
     except OAuthWriterBusy:
         return snapshot
 
-    def writer(work):
+    def write(work):
         owner.require_current()
-        with closing(connect_existing_database(database_path(resolve_home(home)))) as db:
-            transactions = SQLiteUnitOfWork(db)
-            store = SQLiteAuthorizationCeremonyStore(
-                db,
-                transactions=transactions,
+        with provider.session() as storage:
+            store = storage.authorization_ceremony_store(
                 require_parents_current=_inspection_only,
                 require_presenter_decision=_inspection_only,
                 require_coordinator_start=_inspection_only,
             )
-            with transactions.transaction() as scope, store.coherent_reads(scope):
+            with storage.transaction() as scope, store.coherent_reads(scope):
                 current = store.get_authorization(snapshot.authorization_id)
                 if (
                     current.lease.operation_id != operation_id
@@ -243,6 +263,20 @@ def _close_local_operation(home, snapshot, operation_id):
                     raise OAuthDiscoveryUnavailable
                 owner.require_current()
                 return work(store, scope, current)
+
+    uncertain = False
+
+    def writer(work):
+        nonlocal uncertain
+        if uncertain:
+            raise OAuthReconciliationOutcomeUnknown(operation_id)
+        try:
+            return write(work)
+        except TransactionOutcomeUnknownError:
+            # A vault callback may redact this exception. Retain the stop fence
+            # so its caller cannot continue through an ordinary custody failure.
+            uncertain = True
+            raise OAuthReconciliationOutcomeUnknown(operation_id) from None
 
     try:
         token = next(
@@ -321,8 +355,7 @@ def _close_local_operation(home, snapshot, operation_id):
                         ):
                             raise OAuthDiscoveryUnavailable
 
-                    return observe_custody(
-                        store,
+                    return store.observe_custody(
                         scope=scope,
                         expected=expected,
                         successor=successor,
@@ -358,8 +391,8 @@ def _close_local_operation(home, snapshot, operation_id):
             )
         if operation.state.kind == "refresh":
             return writer(
-                lambda store, scope, current: cancel_refresh(
-                    store, scope=scope, expected_operation=operation
+                lambda store, scope, current: store.cancel_refresh(
+                    scope=scope, expected_operation=operation
                 )
             )
         return writer(
@@ -375,6 +408,14 @@ def _close_local_operation(home, snapshot, operation_id):
         owner.close()
 
 
+class OAuthToolCustodyRecoveryOutcomeUnknown(RuntimeError):
+    """A closure publication/readback is unconfirmed; inspect without repeating work."""
+
+    def __init__(self, invocation_id):
+        super().__init__("oauth_tool_custody_recovery_outcome_unknown")
+        self.invocation_id = invocation_id
+
+
 def reconcile_stopped_tool_credential_use(
     *,
     home,
@@ -384,19 +425,21 @@ def reconcile_stopped_tool_credential_use(
     node_will_remain_stopped,
     wait_seconds=180,
     owner_captured=None,
+    storage_provider,
 ):
-    """Recover only local use custody after witnessing this exact old Core stop.
+    """Close only proved local use, through one captured provider and history.
 
-    The operator must stop every process using this home and keep it stopped
-    for the command. No remote outcome, retry, credential refresh or permission
-    is inferred. This bounded legacy entry supports macOS process witnesses.
+    The supported macOS witness captures a live recorded owner which holds the
+    existing home runtime guard. The guard must predate the dispatch. Termination
+    evidence and exclusive home custody then intersect the selected closure write;
+    they never settle or retry the remote effect.
     """
     from branespace.app.runtime.oauth.writer_owner import _StoppedToolOwnerWitness
-    from branespace.data_layer.sqlite.governance.authorizations.resource_use import (
-        close_tool_credential_custody,
-        inspect_tool_custody_closure,
+    from branespace.bootstrap.storage.runtime import (
+        personal_storage_maintenance,
+        personal_storage_runtime,
+        require_storage_maintenance,
     )
-    from branespace.data_layer.sqlite.transactions.snapshots import sqlite_read_snapshot
     from branespace.kernel.domain.tools.agent.values.primitives import (
         require_correlation_id,
         tool_timestamp,
@@ -406,84 +449,97 @@ def reconcile_stopped_tool_credential_use(
     if node_will_remain_stopped is not True:
         raise OAuthDiscoveryUnavailable
     home = resolve_home(home)
-    with closing(connect_existing_database(database_path(home))) as database:
-        transactions = SQLiteUnitOfWork(database)
-        with sqlite_read_snapshot(database):
-            before = _legacy_tool_recovery_inputs(database, transactions, invocation_id)
-            existing = inspect_tool_custody_closure(
-                database, transactions, invocation_id, required=False
+    provider = connection_storage(storage_provider)
+    # The read/capture path participates in normal runtime custody. Release it
+    # before waiting so recovery cannot itself prevent exclusive maintenance.
+    with personal_storage_runtime(home, require_existing=True):
+        with provider.session(readonly=True) as storage, storage.read_snapshot():
+            history = storage.history.current()
+            existing = storage.tool_invocations.inspect_credential_custody_closure(
+                invocation_id, required=False
             )
-        if existing is not None:
-            return {
-                "invocation_id": invocation_id,
-                "credential_use_closed": True,
-                "already_closed": True,
-                "remote_outcome": "outcome_unknown",
-            }
-    record, authorization, binding = before
-    witness = _StoppedToolOwnerWitness(
-        home=home,
-        owner_pid=owner_pid,
-        core_port=core_port,
-        runtime_generation=binding["host_generation_id"],
-    )
-    birth_micros = witness.birth[2] * 1_000_000 + witness.birth[3]
-    if birth_micros > int(tool_timestamp(record.dispatch["dispatched_at"]).timestamp() * 1_000_000):
-        raise OAuthDiscoveryUnavailable
-    if owner_captured is not None:
-        owner_captured()
+            if existing is not None:
+                return _closed_tool_use(invocation_id, already_closed=True)
+            before = _tool_recovery_inputs(storage, invocation_id)
+        record, authorization, binding = before
+        witness = _StoppedToolOwnerWitness(
+            home=home,
+            owner_pid=owner_pid,
+            core_port=core_port,
+            runtime_generation=binding["host_generation_id"],
+            dispatched_at=record.dispatch["dispatched_at"],
+        )
+        birth_micros = witness.birth[2] * 1_000_000 + witness.birth[3]
+        if birth_micros > int(
+            tool_timestamp(record.dispatch["dispatched_at"]).timestamp() * 1_000_000
+        ):
+            raise OAuthDiscoveryUnavailable
+        if owner_captured is not None:
+            owner_captured()
     witness.wait_until_stopped(wait_seconds)
     with (
+        personal_storage_maintenance(home, require_existing=True) as custody,
         closing(
             OAuthWriterOwner(home=home, authorization_id=authorization.authorization_id)
         ) as owner,
-        closing(connect_existing_database(database_path(home))) as database,
+        provider.session() as storage,
     ):
-        transactions = SQLiteUnitOfWork(database)
-        with transactions.transaction() as scope:
-            current = _legacy_tool_recovery_inputs(database, transactions, invocation_id)
-            if current != before:
+
+        def proof(actual):
+            if actual != record:
                 raise OAuthDiscoveryUnavailable
+            require_storage_maintenance(custody, home)
+            owner.require_current()
+            witness.require_stopped()
 
-            def proof(actual):
-                if actual != record:
+        try:
+            with storage.transaction() as scope:
+                storage.require_participants(scope)
+                storage.history.require_current(history, scope=scope)
+                if _tool_recovery_inputs(storage, invocation_id) != before:
                     raise OAuthDiscoveryUnavailable
-                owner.require_current()
-                witness.require_stopped()
+                proof(record)
+                receipt = storage.tool_invocations.close_credential_custody(
+                    scope=scope,
+                    expected=record,
+                    closure_method="owner_reconciled",
+                    require_evidence=proof,
+                )
+                proof(record)
+                storage.require_participants(scope)
+                storage.history.require_current(history, scope=scope)
+        except TransactionOutcomeUnknownError:
+            raise OAuthToolCustodyRecoveryOutcomeUnknown(invocation_id) from None
+        try:
+            with storage.read_snapshot():
+                storage.history.require_current(history)
+                if (
+                    storage.tool_invocations.inspect_credential_custody_closure(invocation_id)
+                    != receipt
+                ):
+                    raise OAuthDiscoveryUnavailable
+        except Exception:
+            raise OAuthToolCustodyRecoveryOutcomeUnknown(invocation_id) from None
+    return _closed_tool_use(invocation_id, already_closed=False)
 
-            proof(record)
-            close_tool_credential_custody(
-                database,
-                transactions,
-                scope=scope,
-                expected=record,
-                closure_method="owner_reconciled",
-                require_evidence=proof,
-            )
-            proof(record)
+
+def _closed_tool_use(invocation_id, *, already_closed):
     return {
         "invocation_id": invocation_id,
         "credential_use_closed": True,
-        "already_closed": False,
+        "already_closed": already_closed,
         "remote_outcome": "outcome_unknown",
     }
 
 
-def _legacy_tool_recovery_inputs(database, transactions, invocation_id):
-    from branespace.data_layer.sqlite.agents.delegations.tool_invocations import (
-        SQLiteToolInvocationStore,
-    )
-
-    record = SQLiteToolInvocationStore(database, transactions=transactions).get(invocation_id)
+def _tool_recovery_inputs(storage, invocation_id):
+    storage.require_coherent_read()
+    record = storage.tool_invocations.get(invocation_id)
     if record is None or record.dispatch is None or record.settlement is not None:
         raise OAuthDiscoveryUnavailable
-    from branespace.data_layer.sqlite.agents.delegations.function_tool_turns import (
-        function_tool_turn_for_run,
-    )
-
     approval = record.reservation.payload["approved_record"]
-    turn_rows = function_tool_turn_for_run(
-        database, job_id=approval["job_id"], run_id=approval["run_id"]
+    turn_rows = storage.function_tool_turns.for_run(
+        job_id=approval["job_id"], run_id=approval["run_id"]
     )
     if turn_rows is not None and (
         turn_rows.turn.reason_code == "credential_reflection_blocked"
@@ -500,10 +556,8 @@ def _legacy_tool_recovery_inputs(database, transactions, invocation_id):
         or approval["authentication_class"] != "oauth_bearer"
     ):
         raise OAuthDiscoveryUnavailable
-    binding = _legacy_tool_job_binding(database, approval)
-    store = SQLiteAuthorizationCeremonyStore(
-        database,
-        transactions=transactions,
+    binding = _tool_job_binding(storage, approval)
+    store = storage.authorization_ceremony_store(
         require_parents_current=_inspection_only,
         require_presenter_decision=_inspection_only,
         require_coordinator_start=_inspection_only,
@@ -522,9 +576,7 @@ def _legacy_tool_recovery_inputs(database, transactions, invocation_id):
     return record, authorization, binding
 
 
-def _legacy_tool_job_binding(database, approval):
-    from branespace.data_layer.sqlite.extensions.runtime.store import SQLiteRuntimeStore
-    from branespace.data_layer.sqlite.substrate.events.store import SQLiteEventStore
+def _tool_job_binding(storage, approval):
     from branespace.kernel.domain.agents.sequential.contracts.sequential_recorded_job_metadata import (
         validate_recorded_sequential_agent_run_job_metadata,
     )
@@ -538,7 +590,7 @@ def _legacy_tool_job_binding(database, approval):
         RUNTIME_EVENT_SOURCE,
     )
 
-    runtime = SQLiteRuntimeStore(database)
+    runtime = storage.runtime
     job, run = runtime.get_job(approval["job_id"]), runtime.get_run(approval["run_id"])
     if (
         job is None
@@ -550,7 +602,7 @@ def _legacy_tool_job_binding(database, approval):
     metadata = validate_recorded_sequential_agent_run_job_metadata(job.payload)
     if metadata["execution_profile"] != approval["execution_profile"]:
         raise OAuthDiscoveryUnavailable
-    history = SQLiteEventStore(database).list_events_for_job_or_run(job_id=job.id, run_id=run.id)
+    history = storage.events.list_events_for_job_or_run(job_id=job.id, run_id=run.id)
     expected = {
         JOB_CREATED_EVENT_TYPE: {
             "job_id": job.id,

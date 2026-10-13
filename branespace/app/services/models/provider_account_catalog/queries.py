@@ -107,7 +107,13 @@ def list_model_provider_account_catalog_from_mounted_runtime(
             runtime_snapshot,
             provider_id=normalized_provider_id,
         )
+        publication = runtime_snapshot._publication_metadata
+        if publication is None or publication.home != app_home:
+            raise ModelProviderAccountCatalogError(
+                MODEL_PROVIDER_ACCOUNT_CATALOG_UNAVAILABLE_REASON
+            )
         return _query_catalog_provider(
+            storage_provider=publication.storage_provider,
             app_home=app_home,
             plugin_source_roots=source_roots,
             selected=selected,
@@ -229,6 +235,7 @@ def _select_catalog_provider(
 
 def _query_catalog_provider(
     *,
+    storage_provider,
     app_home: Path,
     plugin_source_roots: tuple[Path, ...],
     selected: _SelectedCatalogProvider,
@@ -248,6 +255,7 @@ def _query_catalog_provider(
         revealed_secret_values.add(raw_value)
 
     context = ProviderAccountCatalogContext(
+        storage_provider=storage_provider,
         app_home=app_home,
         plugin_source_roots=plugin_source_roots,
         selected_provider_id=provider.provider_id,

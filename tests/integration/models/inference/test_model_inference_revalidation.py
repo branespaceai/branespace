@@ -37,7 +37,7 @@ from tests.support.models.inference_provider import (
     write_model_provider_fixture,
 )
 from tests.support.plugins.lifecycle import install_enable_activate_plugin
-from tests.support.substrate.home import initialized_home
+from tests.support.substrate.home import initialized_home, sqlite_storage_provider
 
 DELEGATED_MODEL_INFERENCE_RELATION_TYPE = "core.model_invocation.delegated_model_inference"
 
@@ -597,7 +597,9 @@ class ModelInferenceInvocationTests(unittest.TestCase):
             self.assertIsNotNone(invocation.response_error)
             self.assertNotIn("secret-token-123", invocation.invocation_reason)
             self.assertNotIn("secret-token-123", invocation.response_error or "")
-            traces = list_capability_invocation_traces(home=app_home)
+            traces = list_capability_invocation_traces(
+                storage_provider=sqlite_storage_provider(app_home), home=app_home
+            )
             trace = traces.traces[-1]
             self.assertEqual(trace.invocation_state, "response_invalid")
             self.assertNotIn("secret-token-123", trace.response_error or "")

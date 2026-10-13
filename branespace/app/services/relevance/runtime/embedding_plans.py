@@ -77,6 +77,7 @@ class ProjectionEmbeddingPlanBindings:
             provider_id=target.provider_id,
             model_id=target.model_id,
             _mounted_runtime=resolver._mounted_runtime,
+            storage_provider=resolver._storage._provider,
         )
         if attempt is not None:
             state = _embedding_provider_state(resolver, resolution.binding)

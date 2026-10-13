@@ -40,6 +40,7 @@ import {
 
 describe("OnboardingWizard mixed-provider composition", () => {
   beforeEach(() => {
+    vi.stubGlobal("ResizeObserver", class { observe() {} unobserve() {} disconnect() {} });
     document.body.replaceChildren();
     vi.stubGlobal(
       "fetch",

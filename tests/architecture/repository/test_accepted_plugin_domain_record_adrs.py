@@ -2,7 +2,11 @@ from __future__ import annotations
 
 import re
 import unittest
+from inspect import Parameter, signature
+from pathlib import Path
 
+from branespace.app.services.agents.tools.preparation import services as tool_services
+from branespace.app.services.extensions.domain_records import tool_service
 from tests.support.architecture.adr_corpus import (
     ADR_DIRECTORY,
     adr_declared_amendment_targets,
@@ -10,6 +14,7 @@ from tests.support.architecture.adr_corpus import (
     adr_status,
     markdown_section,
 )
+from tests.support.architecture.import_references import imported_module_names
 from tools.repository.repository_paths import REPOSITORY_ROOT
 
 ADR_FILES = {
@@ -30,6 +35,19 @@ def _normalized_decision(number: str) -> str:
 
 
 class AcceptedPluginDomainRecordAdrTests(unittest.TestCase):
+    def test_tool_host_services_require_composed_storage_without_adapter_imports(self):
+        for operation in (
+            tool_services.prepare_tool_services,
+            tool_service.prepare_domain_record_service,
+        ):
+            self.assertIs(
+                signature(operation).parameters["storage_provider"].default, Parameter.empty
+            )
+        for module in (tool_services, tool_service):
+            for imported in imported_module_names(Path(module.__file__)):
+                self.assertFalse(imported.startswith("branespace.data_layer"), imported)
+                self.assertFalse(imported.startswith("branespace.app.runtime.storage"), imported)
+
     def test_local_identity_is_distinct_from_settings_history(self) -> None:
         local = _normalized_decision("150")
         self.assertIn("core-local v1 coordinate retains its revision slot as null", local)

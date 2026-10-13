@@ -24,8 +24,8 @@ from branespace.app.services.governance.local_access.web_shell_presenter import 
 from branespace.app.services.governance.local_access.web_shell_presenter.artifact_proof import (
     ComputerArtifactPresenterProof,
 )
-from branespace.data_layer.sqlite.agents.artifact_approvals.store import (
-    SQLiteComputerArtifactApprovalStore,
+from branespace.app.services.governance.local_access.web_shell_presenter.tool_operation_sessions import (
+    WebShellPresenterVerificationUnavailableError,
 )
 from branespace.kernel.domain.computer.resources.artifact_approvals import (
     ARTIFACT_APPROVAL_LIFETIME_SECONDS,
@@ -33,6 +33,7 @@ from branespace.kernel.domain.computer.resources.artifact_approvals import (
     ComputerArtifactApproval,
     computer_artifact_read_digest,
 )
+from branespace.kernel.domain.substrate.storage import CoreStorageUnavailable
 from branespace.kernel.domain.tools.agent.values.json_values import (
     bounded_json_value,
     bounded_text,
@@ -44,7 +45,10 @@ from branespace.kernel.domain.tools.agent.values.primitives import (
     require_identifier,
     tool_timestamp,
 )
-from branespace.kernel.ports.substrate.transactions import TransactionOutcomeUnknownError
+from branespace.kernel.ports.substrate.transactions import (
+    TransactionOutcomeUnknownError,
+    TransactionScopeError,
+)
 
 
 class ComputerArtifactApprovalUnavailable(RuntimeError):
@@ -53,6 +57,10 @@ class ComputerArtifactApprovalUnavailable(RuntimeError):
 
 class ComputerArtifactApprovalOutcomeUnknown(RuntimeError):
     """Approval persistence was not acknowledged and must not be repeated."""
+
+
+class ComputerArtifactApprovalObservationUnavailable(RuntimeError):
+    """No current observation is available; the original review deadline remains."""
 
 
 @dataclass(frozen=True, slots=True, repr=False)
@@ -67,8 +75,10 @@ class ComputerArtifactApprovalOwner:
     def __init__(
         self,
         *,
-        connection,
-        transactions,
+        connection=None,
+        transactions=None,
+        storage,
+        expected_history=None,
         job_id,
         run_id,
         worker_generation,
@@ -112,7 +122,11 @@ class ComputerArtifactApprovalOwner:
         require_digest(model["authority_scope_digest"])
         self._model = model
         self._computer_label = bounded_text(computer_label, 4096, minimum=1)
-        self._connection, self._transactions = connection, transactions
+        if connection is not None or transactions is not None or expected_history is None:
+            self._unavailable()
+        self._connection = connection
+        self._transactions = storage.transactions
+        self._storage, self._history = storage, expected_history
         self._job_id, self._run_id, self._worker_generation = job_id, run_id, worker_generation
         self._challenge_id, self._host_generation_id = challenge_id, host_generation_id
         self._source_binding_digest = source_binding_digest
@@ -124,7 +138,7 @@ class ComputerArtifactApprovalOwner:
         if self._presenter is None or self._presenter.host_generation_id != host_generation_id:
             self._unavailable()
         self._require_current = require_current
-        self._store = SQLiteComputerArtifactApprovalStore(connection, transactions=transactions)
+        self._store = storage.artifact_approvals
         self._thread, self._closed = current_thread(), Event()
         self._utc_now = utc_now or (lambda: datetime.now(UTC))
         self._monotonic_now = monotonic_now
@@ -203,7 +217,7 @@ class ComputerArtifactApprovalOwner:
 
     def _consume(self, scope, approval_id, stage, operation_id, digest, *, repeat):
         self._check()
-        self._transactions.require_active_for_connection(scope, connection=self._connection)
+        self._require_storage(scope)
         self._require_current(scope)
         self._active(lambda: None)
         known = self._acknowledged.get(approval_id)
@@ -284,6 +298,7 @@ class ComputerArtifactApprovalOwner:
         )
         try:
             with runtime_currentness_transaction(self._transactions) as scope:
+                self._require_storage(scope)
                 self._require_current(scope)
                 self._active(lambda: None)
                 self._store.create_prepared(
@@ -312,6 +327,7 @@ class ComputerArtifactApprovalOwner:
             return record
         try:
             with runtime_currentness_transaction(self._transactions) as scope:
+                self._require_storage(scope)
                 self._require_current(scope)
                 result = self._presenters.apply_verified_computer_artifact_proof(
                     proof=proof,
@@ -341,21 +357,55 @@ class ComputerArtifactApprovalOwner:
         record = self._pending
         if record is None:
             self._unavailable()
-        now = self._now()
-        expired = tool_timestamp(now) >= tool_timestamp(record.payload["deadline"])
-        elapsed = self._monotonic_now() >= self._deadline_monotonic
         try:
             with runtime_currentness_transaction(self._transactions) as scope:
+                self._require_storage(scope)
                 self._require_current(scope)
-                self._active(lambda: None)
-        except Exception as error:
+                self._active(lambda: None, for_review=True)
+                current = self._store.get_by_id(record.payload["approval_id"])
+        except TransactionOutcomeUnknownError:
+            self._uncertain = True
+            self._closed.set()
+            raise ComputerArtifactApprovalOutcomeUnknown(
+                "computer_artifact_approval_outcome_unknown"
+            ) from None
+        except (
+            ComputerArtifactApprovalUnavailable,
+            CoreStorageUnavailable,
+            TransactionScopeError,
+            ValueError,
+            TypeError,
+        ) as error:
             report_run_failure(
                 challenge_id=self._challenge_id, stage="artifact_approval", error=error
             )
             return self.invalidate_pending()
-        if expired or elapsed:
-            return self.invalidate_pending("expired" if expired else "invalidated")
+        except WebShellPresenterVerificationUnavailableError:
+            self._observation_unavailable(record)
+        except Exception:
+            self._observation_unavailable(record)
+        if current != record:
+            self._pending = None
+            self._closed.set()
+            self._unavailable()
+        if expiry := self._expiry(record):
+            return self.invalidate_pending(expiry)
         return record
+
+    def _expiry(self, record):
+        if tool_timestamp(self._now()) >= tool_timestamp(record.payload["deadline"]):
+            return "expired"
+        if self._monotonic_now() >= self._deadline_monotonic:
+            return "invalidated"
+        return None
+
+    def _observation_unavailable(self, record):
+        if self._expiry(record):
+            self._closed.set()
+            self._unavailable()
+        raise ComputerArtifactApprovalObservationUnavailable(
+            "computer_artifact_observation_unavailable"
+        ) from None
 
     def invalidate_pending(self, state="invalidated"):
         if current_thread() is not self._thread or self._pending is None:
@@ -363,6 +413,7 @@ class ComputerArtifactApprovalOwner:
         record, now = self._pending, self._now()
         try:
             with runtime_currentness_transaction(self._transactions) as scope:
+                self._require_storage(scope)
                 result = self._store.compare_and_set(
                     scope=scope,
                     expected=record,
@@ -379,14 +430,21 @@ class ComputerArtifactApprovalOwner:
         self._pending = None
         return result
 
-    def _active(self, operation):
+    def _active(self, operation, *, for_review=False):
         try:
             return self._presenters.run_while_tool_operation_session_active(
                 job_id=self._job_id,
                 binding=self._presenter,
                 operation=operation,
+                for_review=for_review,
             )
         except WebShellPresenterUnavailableError:
+            self._unavailable()
+
+    def _require_storage(self, scope):
+        self._storage.require_participants(scope)
+        self._storage.history.require_current(self._history, scope=scope)
+        if self._store is not self._storage.artifact_approvals:
             self._unavailable()
 
     def _now(self):

@@ -306,6 +306,7 @@ class MemoryOperationAuthorityCommandTests(unittest.TestCase):
                 ),
             ):
                 command(
+                    storage_provider=object(),
                     home=None,
                     caller_plugin_id="",
                     selection=object(),  # type: ignore[arg-type]
@@ -336,6 +337,7 @@ class MemoryOperationAuthorityCommandTests(unittest.TestCase):
 
     def test_public_wrappers_accept_no_raw_authority_or_database_overrides(self) -> None:
         expected = (
+            "storage_provider",
             "home",
             "caller_plugin_id",
             "selection",
@@ -378,12 +380,12 @@ class MemoryOperationAuthorityCommandTests(unittest.TestCase):
             for command, method_name, expected_reason in (
                 (
                     grant_memory_observe_authority,
-                    "grant",
+                    "grant_in_current_transaction",
                     AUTHORITY_GRANT_OUTCOME_UNKNOWN_REASON,
                 ),
                 (
                     revoke_memory_observe_authority,
-                    "revoke",
+                    "revoke_in_current_transaction",
                     AUTHORITY_REVOKE_OUTCOME_UNKNOWN_REASON,
                 ),
             ):
@@ -419,8 +421,8 @@ class MemoryOperationAuthorityCommandTests(unittest.TestCase):
                         return_value=fixture.runtime,
                     ),
                     patch.object(
-                        authority_commands,
-                        "connect_database",
+                        type(fixture.runtime._publication_metadata.storage_provider),
+                        "session",
                         side_effect=sqlite3.OperationalError("PRIVATE_DATABASE_DETAIL"),
                     ),
                     self.assertRaises(MemoryOperationAuthorityCommandError) as raised,
@@ -470,6 +472,7 @@ class MemoryOperationAuthorityCommandTests(unittest.TestCase):
 
             with self.assertRaises(MemoryOperationAuthorityCommandError) as grant_raised:
                 grant_memory_observe_authority(
+                    storage_provider=fixture.runtime._publication_metadata.storage_provider,
                     home=fixture.app_home,
                     caller_plugin_id=CALLER_PLUGIN_ID,
                     selection=selection,
@@ -524,6 +527,7 @@ class MemoryOperationAuthorityCommandTests(unittest.TestCase):
 def _observe_arguments(fixture, selection) -> dict[str, object]:
     return {
         "home": fixture.app_home,
+        "storage_provider": fixture.runtime._publication_metadata.storage_provider,
         "caller_plugin_id": CALLER_PLUGIN_ID,
         "selection": selection,
         "command_origin": LOCAL_CLI_COMMAND_ORIGIN,
@@ -535,6 +539,7 @@ def _observe_arguments(fixture, selection) -> dict[str, object]:
 def _recall_arguments(fixture, selection) -> dict[str, object]:
     return {
         "home": fixture.app_home,
+        "storage_provider": fixture.runtime._publication_metadata.storage_provider,
         "caller_plugin_id": CALLER_PLUGIN_ID,
         "selection": selection,
         "command_origin": LOCAL_CLI_COMMAND_ORIGIN,

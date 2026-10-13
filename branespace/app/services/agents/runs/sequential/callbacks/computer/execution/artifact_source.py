@@ -15,9 +15,6 @@ from branespace.app.services.computer_executions.custody.primitives import (
     PhysicalResourceGateAcquireState,
     PhysicalResourceGateOperationHandoff,
 )
-from branespace.app.services.computer_executions.direct.queries import (
-    durable_quarantined_computer_resource_lock_ids,
-)
 from branespace.app.services.extensions.runtime.computer.computer_mounts import (
     ComputerResourceOperationHandoff,
 )
@@ -99,7 +96,14 @@ class PreparedComputerArtifactSource:
             )
             if acquired.state is not PhysicalResourceGateAcquireState.ACQUIRED:
                 raise ComputerArtifactSourceUnavailable("computer_artifact_source_busy")
-            quarantine = durable_quarantined_computer_resource_lock_ids(home=resource._app_home)
+            with (
+                resource._storage_provider.session(readonly=True) as storage,
+                storage.read_snapshot(),
+            ):
+                storage.history.require_current(resource._storage_history)
+                quarantine = (
+                    storage.computer_quarantine.list_quarantining_physical_resource_lock_ids()
+                )
             prepared = resource._catalog.prepare_resource(
                 resource_reference=resource.binding["resource_reference"],
                 identity=self._identity,

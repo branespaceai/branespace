@@ -288,7 +288,11 @@ class BranespaceCliTests(LocalCliTestCase):
             self.assertEqual(reconcile_stderr, "")
             self.assertIn("Activated plugin: ai.branespace.fixture.provider", reconcile_stdout)
             with closing(connect_database(database_path(app_home))) as connection:
-                events = SQLiteEventStore(connection).list_events()
+                events = tuple(
+                    event
+                    for event in SQLiteEventStore(connection).list_events()
+                    if event.source == "kernel.plugins"
+                )
             self.assertEqual(
                 tuple(event.event_type for event in events),
                 (

@@ -95,6 +95,7 @@ class FunctionToolProfilePreparationTests(unittest.TestCase):
         profile=FUNCTION_TOOLS_PROFILE,
         construction=False,
         construction_fails=False,
+        model_policy=None,
     ):
         harness = fixture.FunctionToolModelMoveTests()
         self.addCleanup(harness.doCleanups)
@@ -115,7 +116,7 @@ class FunctionToolProfilePreparationTests(unittest.TestCase):
                 },
             )
         )
-        harness.setUp(profile=profile, artifacts=artifacts)
+        harness.setUp(profile=profile, artifacts=artifacts, model_policy=model_policy)
         shutil.copytree(
             REPOSITORY_ROOT / "plugins" / "core.computer_resources",
             harness.root / "core.computer_resources",

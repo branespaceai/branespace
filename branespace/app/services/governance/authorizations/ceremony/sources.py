@@ -16,9 +16,6 @@ from branespace.app.services.governance.authorizations.registration.sources impo
     oauth_selection_parents,
     resolve_oauth_source_registration,
 )
-from branespace.data_layer.sqlite.governance.connections.oauth_registration_selections import (
-    SQLiteAuthorizationRegistrationSelectionStore,
-)
 from branespace.plugin_api.contracts.connection_authorization_oauth_v1 import (
     OAuthClientRegistration,
     OAuthClientRegistrationSelection,
@@ -47,8 +44,9 @@ def _inspection_only(*_args):
 
 def resolve_oauth_discovery_source(
     *,
-    database,
-    transactions,
+    database=None,
+    transactions=None,
+    storage_session,
     scope,
     home,
     plugin_source_roots,
@@ -66,10 +64,12 @@ def resolve_oauth_discovery_source(
     Every later review/dispatch must repeat the join and compare its own exact
     selection and parents. These values contain no credential or effect context.
     """
-    transactions.require_active_for_connection(scope, connection=database)
+    _require_participant(database, transactions, storage_session)
+    storage_session.require_active(scope)
     return inspect_oauth_discovery_source(
         database=database,
         transactions=transactions,
+        storage_session=storage_session,
         home=home,
         plugin_source_roots=plugin_source_roots,
         runtime=runtime,
@@ -84,8 +84,9 @@ def resolve_oauth_discovery_source(
 
 def inspect_oauth_discovery_source(
     *,
-    database,
-    transactions,
+    database=None,
+    transactions=None,
+    storage_session,
     home,
     plugin_source_roots,
     runtime,
@@ -98,14 +99,18 @@ def inspect_oauth_discovery_source(
 ):
     """Pure input join under the caller's database snapshot and mounted-generation fence."""
     try:
+        _require_participant(database, transactions, storage_session)
+        plugin_source_roots = tuple(plugin_source_roots)
         observation = _observe_oauth_sources(
             home=home,
             plugin_source_roots=plugin_source_roots,
             database=database,
+            storage_session=storage_session,
             _source_inputs=_source_inputs,
         )
         origin, registration = resolve_oauth_source_registration(
             database=database,
+            storage_session=storage_session,
             home=home,
             plugin_source_roots=plugin_source_roots,
             runtime=runtime,
@@ -118,11 +123,10 @@ def inspect_oauth_discovery_source(
         )
         expected = oauth_selection_parents(origin, registration)
         slot_digest = registration_selection_slot(expected)
-        selection = SQLiteAuthorizationRegistrationSelectionStore(
-            database,
-            transactions=transactions,
-            require_choice_current=_inspection_only,
-        ).get_current(slot_digest)
+        selections = storage_session.registration_selection_store(
+            require_choice_current=_inspection_only
+        )
+        selection = selections.get_current(slot_digest)
         if selection is None:
             raise OAuthDiscoverySourceUnavailable
         value = selection.payload
@@ -132,6 +136,11 @@ def inspect_oauth_discovery_source(
         return OAuthDiscoverySourceInputs(origin, registration, selection, adapters)
     except Exception:
         raise OAuthDiscoverySourceUnavailable from None
+
+
+def _require_participant(database, transactions, storage_session):
+    if database is not None or transactions is not None:
+        raise OAuthDiscoverySourceUnavailable
 
 
 def _adapter_options(origin, runtime, observation):

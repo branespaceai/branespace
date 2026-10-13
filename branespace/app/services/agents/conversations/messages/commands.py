@@ -1,39 +1,22 @@
 from __future__ import annotations
 
 from collections.abc import Iterable
-from contextlib import closing
 from pathlib import Path
 
 from branespace.app.runtime.plugins.sources import discover_source_plugins
-from branespace.bootstrap.adapters.object_store.local.store import LocalObjectStore
 from branespace.bootstrap.home.paths import resolve_home
-from branespace.data_layer.sqlite.database.manager import (
-    DATABASE_OPERATION_ERRORS,
-    connect_database,
-    database_path,
-    inspect_database,
-)
-from branespace.data_layer.sqlite.substrate.branes.store import (
-    BraneReadError,
-    SQLiteBraneStore,
-    read_brane,
-)
-from branespace.data_layer.sqlite.substrate.events.store import SQLiteEventStore
-from branespace.data_layer.sqlite.substrate.relations.store import SQLiteRelationStore
-from branespace.data_layer.sqlite.transactions.unit_of_work import (
-    SQLiteUnitOfWork,
-    TransactionError,
-)
 from branespace.kernel.domain.governance.commands import (
     LOCAL_CLI_COMMAND_ORIGIN,
     CommandDescriptor,
     CommandRequest,
     CommandValidationError,
 )
+from branespace.kernel.domain.governance.identity import (
+    LocalIdentityUnavailable,
+    ResourceAuthorityError,
+)
 from branespace.kernel.domain.substrate.branes import (
     BraneValidationError,
-    RelationParticipant,
-    RelationTargetType,
 )
 from branespace.kernel.domain.substrate.events import EventValidationError
 from branespace.kernel.domain.substrate.message_content import (
@@ -41,8 +24,16 @@ from branespace.kernel.domain.substrate.message_content import (
     MessageContentValidationError,
     message_content_bytes_from_text,
 )
-from branespace.kernel.domain.substrate.objects import ObjectStoreIntegrityError
-from branespace.kernel.services.branes.service import BraneRegistryService
+from branespace.kernel.domain.substrate.storage import CoreStorageUnavailable
+from branespace.kernel.ports.agents.conversation_storage import (
+    ConversationStorageError,
+    ConversationStorageProvider,
+)
+from branespace.kernel.ports.substrate.transactions import (
+    TransactionCommitOutcomeUnknownError,
+    TransactionError,
+    TransactionRollbackOutcomeUnknownError,
+)
 from branespace.kernel.services.commands import CommandPolicy, CommandPolicyDenied
 from branespace.kernel.services.extensions.plugins.contract_catalog import (
     DeclaredPluginContractCatalog,
@@ -57,7 +48,12 @@ from ..contracts.identities import (
     CORE_MESSAGE_BRANE_TYPE,
     CORE_MESSAGE_HAS_CONTENT_OBJECT_RELATION_TYPE,
 )
-from .message_graph import MessageGraphWriteError, record_text_blocks_message_for_conversation
+from .message_graph import (
+    MessageGraphWriteError,
+    _record_message_graph_in_current_transaction,
+    store_text_blocks_content,
+)
+from .storage import create_owned_conversation, registry_for, require_owned_conversation
 
 CONVERSATION_CREATE_TEXT_MESSAGE_COMMAND = "kernel.conversations.create_text_message"
 CONVERSATION_APPEND_TEXT_MESSAGE_COMMAND = "kernel.conversations.append_text_message"
@@ -113,7 +109,8 @@ CONVERSATION_COMMAND_OPERATION_ERRORS = (
     BraneValidationError,
     EventValidationError,
     TransactionError,
-    *DATABASE_OPERATION_ERRORS,
+    OSError,
+    CoreStorageUnavailable,
 )
 
 
@@ -124,6 +121,7 @@ class ConversationCommandError(RuntimeError):
 def create_text_message(
     *,
     home: Path | None,
+    storage_provider: ConversationStorageProvider,
     plugin_source_roots: Iterable[Path],
     text: str,
     command_origin: str | None,
@@ -135,81 +133,39 @@ def create_text_message(
         actor_id,
     )
     try:
-        content_bytes = message_content_bytes_from_text(text)
+        message_content_bytes_from_text(text)
     except MessageContentValidationError:
         raise ConversationCommandError("message content is invalid.") from None
 
     app_home = resolve_home(home)
-    _require_initialized_database(app_home)
     _require_core_conversations_source_contract(plugin_source_roots)
 
-    object_store = LocalObjectStore(root=app_home / "objects")
     try:
-        with closing(connect_database(database_path(app_home))) as connection:
-            transactions = SQLiteUnitOfWork(connection)
-            registry = BraneRegistryService(
-                branes=SQLiteBraneStore(connection),
-                relations=SQLiteRelationStore(connection),
-                events=SQLiteEventStore(connection),
-                transactions=transactions,
+        with storage_provider.session() as session, session.transaction() as scope:
+            conversation = create_owned_conversation(session, scope, actor_id=actor_id)
+            stored_object = store_text_blocks_content(app_home, (text,))
+            record = _record_message_graph_in_current_transaction(
+                registry=registry_for(session),
+                scope=scope,
+                conversation_id=conversation.id,
+                content_object_id=stored_object.object_id.value,
+                content_size_bytes=stored_object.size_bytes,
+                actor_id=actor_id,
             )
-            with transactions.transaction() as scope:
-                try:
-                    stored_object = object_store.put(content_bytes)
-                except OSError, ObjectStoreIntegrityError:
-                    raise ConversationCommandError(
-                        "message content object could not be stored."
-                    ) from None
-                conversation = registry.create_brane_in_current_transaction(
-                    scope=scope,
-                    brane_type=CORE_CONVERSATION_BRANE_TYPE,
-                    actor_id=actor_id,
-                )
-                message = registry.create_brane_in_current_transaction(
-                    scope=scope,
-                    brane_type=CORE_MESSAGE_BRANE_TYPE,
-                    actor_id=actor_id,
-                )
-                conversation_message_relation = registry.create_relation_in_current_transaction(
-                    scope=scope,
-                    relation_type=CORE_CONVERSATION_HAS_MESSAGE_RELATION_TYPE,
-                    participants=(
-                        RelationParticipant(
-                            role="conversation",
-                            target_type=RelationTargetType.BRANE,
-                            target_id=conversation.id,
-                            position=1,
-                        ),
-                        RelationParticipant(
-                            role="message",
-                            target_type=RelationTargetType.BRANE,
-                            target_id=message.id,
-                            position=2,
-                        ),
-                    ),
-                    actor_id=actor_id,
-                )
-                message_content_relation = registry.create_relation_in_current_transaction(
-                    scope=scope,
-                    relation_type=CORE_MESSAGE_HAS_CONTENT_OBJECT_RELATION_TYPE,
-                    participants=(
-                        RelationParticipant(
-                            role="message",
-                            target_type=RelationTargetType.BRANE,
-                            target_id=message.id,
-                            position=1,
-                        ),
-                        RelationParticipant(
-                            role="content",
-                            target_type=RelationTargetType.OBJECT,
-                            target_id=stored_object.object_id.value,
-                            position=2,
-                        ),
-                    ),
-                    actor_id=actor_id,
-                )
-    except CONVERSATION_COMMAND_OPERATION_ERRORS:
-        raise ConversationCommandError("conversation graph could not be recorded.") from None
+    except TransactionCommitOutcomeUnknownError, TransactionRollbackOutcomeUnknownError:
+        raise ConversationCommandError(
+            "Conversation change is unconfirmed; inspect before retrying."
+        ) from None
+    except (
+        ConversationStorageError,
+        LocalIdentityUnavailable,
+        ResourceAuthorityError,
+        MessageGraphWriteError,
+        BraneValidationError,
+        EventValidationError,
+        TransactionError,
+    ):
+        raise ConversationCommandError("Conversation graph could not be recorded.") from None
 
     return TextMessageCreationResult(
         app_home=app_home,
@@ -217,17 +173,18 @@ def create_text_message(
         command_origin=command_origin if command_origin is not None else "<missing>",
         content_schema_id=MESSAGE_CONTENT_SCHEMA_ID,
         conversation_id=conversation.id,
-        message_id=message.id,
+        message_id=record.message_id,
         content_object_id=stored_object.object_id.value,
         content_size_bytes=stored_object.size_bytes,
-        conversation_message_relation_id=conversation_message_relation.id,
-        message_content_relation_id=message_content_relation.id,
+        conversation_message_relation_id=record.conversation_message_relation_id,
+        message_content_relation_id=record.message_content_relation_id,
     )
 
 
 def append_text_message(
     *,
     home: Path | None,
+    storage_provider: ConversationStorageProvider,
     plugin_source_roots: Iterable[Path],
     conversation_id: str,
     text: str,
@@ -241,9 +198,7 @@ def append_text_message(
     )
 
     app_home = resolve_home(home)
-    _require_initialized_database(app_home)
     _require_core_conversations_source_contract(plugin_source_roots)
-    _require_existing_conversation(app_home, conversation_id)
 
     (
         message_id,
@@ -253,6 +208,7 @@ def append_text_message(
         message_content_relation_id,
     ) = _record_text_message_for_conversation(
         app_home=app_home,
+        storage_provider=storage_provider,
         conversation_id=conversation_id,
         text=text,
         actor_id=actor_id,
@@ -298,26 +254,6 @@ def require_conversation_command_allowed(
     return command_origin
 
 
-def _require_initialized_database(app_home: Path) -> None:
-    inspection = inspect_database(database_path(app_home))
-    if not inspection.exists or not inspection.reachable or inspection.migration_problem:
-        raise ConversationCommandError(
-            "Branespace home is not initialized; run `branespace init` first."
-        )
-
-
-def _require_existing_conversation(app_home: Path, conversation_id: str) -> None:
-    try:
-        conversation = read_brane(database_path(app_home), conversation_id)
-    except (BraneReadError, BraneValidationError, *DATABASE_OPERATION_ERRORS):
-        raise ConversationCommandError("conversation could not be read.") from None
-
-    if conversation is None:
-        raise ConversationCommandError("conversation was not found.")
-    if conversation.brane_type != CORE_CONVERSATION_BRANE_TYPE:
-        raise ConversationCommandError("expected core.conversation.")
-
-
 def _require_core_conversations_source_contract(
     plugin_source_roots: Iterable[Path],
     *,
@@ -360,20 +296,38 @@ def _require_core_conversations_source_contract(
 def _record_text_message_for_conversation(
     *,
     app_home: Path,
+    storage_provider: ConversationStorageProvider,
     conversation_id: str,
     text: str,
     actor_id: str | None,
 ) -> tuple[str, str, int, str, str]:
     try:
-        record = record_text_blocks_message_for_conversation(
-            app_home=app_home,
-            conversation_id=conversation_id,
-            text_blocks=(text,),
-            actor_id=actor_id,
-        )
-    except MessageGraphWriteError as exc:
-        raise ConversationCommandError(str(exc)) from None
-
+        with storage_provider.session() as session, session.transaction() as scope:
+            session.require_participants(scope)
+            require_owned_conversation(session, conversation_id)
+            stored_object = store_text_blocks_content(app_home, (text,))
+            record = _record_message_graph_in_current_transaction(
+                registry=registry_for(session),
+                scope=scope,
+                conversation_id=conversation_id,
+                content_object_id=stored_object.object_id.value,
+                content_size_bytes=stored_object.size_bytes,
+                actor_id=actor_id,
+            )
+    except TransactionCommitOutcomeUnknownError, TransactionRollbackOutcomeUnknownError:
+        raise ConversationCommandError(
+            "Conversation change is unconfirmed; inspect before retrying."
+        ) from None
+    except (
+        ConversationStorageError,
+        LocalIdentityUnavailable,
+        ResourceAuthorityError,
+        MessageGraphWriteError,
+        BraneValidationError,
+        EventValidationError,
+        TransactionError,
+    ):
+        raise ConversationCommandError("Conversation graph could not be recorded.") from None
     return (
         record.message_id,
         record.content_object_id,

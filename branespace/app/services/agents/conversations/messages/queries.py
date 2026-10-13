@@ -1,28 +1,14 @@
 from __future__ import annotations
 
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
 from branespace.bootstrap.adapters.object_store.local.store import LocalObjectStore
 from branespace.bootstrap.home.paths import resolve_home
-from branespace.data_layer.sqlite.database.manager import (
-    DATABASE_OPERATION_ERRORS,
-    connect_readonly_database,
-    database_path,
-)
-from branespace.data_layer.sqlite.substrate.branes.store import (
-    BraneReadError,
-    read_brane,
-    read_branes_by_type,
-)
-from branespace.data_layer.sqlite.substrate.relations.store import (
-    RelationAdjacencyEntry,
-    RelationReadError,
-    RelationReadResult,
-    SQLiteRelationStore,
-    read_relation_adjacency_window,
-    read_relation_results_for_target,
-    read_relations_for_target,
+from branespace.kernel.domain.governance.identity import (
+    LocalIdentityUnavailable,
+    ResourceAuthorityError,
 )
 from branespace.kernel.domain.substrate.branes import (
     Brane,
@@ -43,6 +29,18 @@ from branespace.kernel.domain.substrate.objects import (
     ObjectStoreIntegrityError,
     ObjectValidationError,
 )
+from branespace.kernel.ports.agents.conversation_storage import (
+    ConversationStorageError,
+    ConversationStorageProvider,
+    ConversationStorageSession,
+)
+from branespace.kernel.ports.substrate.branes import BraneReadError
+from branespace.kernel.ports.substrate.relations import (
+    RelationAdjacencyEntry,
+    RelationReadError,
+    RelationReadResult,
+)
+from branespace.kernel.services.branes.identity_facts import require_relation_fact
 
 from ..contracts.dtos import (
     ConversationInspectResult,
@@ -55,329 +53,232 @@ from ..contracts.dtos import (
     MessageInspectResult,
 )
 from ..contracts.identities import (
-    CORE_CONVERSATION_BRANE_TYPE,
     CORE_CONVERSATION_HAS_MESSAGE_RELATION_TYPE,
     CORE_MESSAGE_BRANE_TYPE,
     CORE_MESSAGE_HAS_CONTENT_OBJECT_RELATION_TYPE,
 )
+from .storage import owned_conversation, owned_message_parent, personal_scope
 
 DEFAULT_CONVERSATION_LIMIT = 50
 MAX_CONVERSATION_LIMIT = 100
 
 
+QUERY_ERRORS = (
+    ConversationStorageError,
+    LocalIdentityUnavailable,
+    ResourceAuthorityError,
+    BraneReadError,
+    RelationReadError,
+    BraneValidationError,
+)
+
+
 def list_conversations(
     *,
     home: Path | None,
+    storage_provider: ConversationStorageProvider,
     limit: int = DEFAULT_CONVERSATION_LIMIT,
 ) -> ConversationListResult:
     app_home = resolve_home(home)
-    normalized_limit = validate_limit(limit)
-    db_path = database_path(app_home)
-    if not db_path.is_file():
-        return ConversationListResult(
-            app_home=app_home,
-            database_error="database missing",
-            limit=normalized_limit,
-            returned_count=0,
-            conversations=(),
-        )
-
+    limit = validate_limit(limit)
     try:
-        branes = read_branes_by_type(
-            db_path,
-            brane_type=CORE_CONVERSATION_BRANE_TYPE,
-            limit=normalized_limit,
-        )
-    except BraneReadError as exc:
+        with storage_provider.session(readonly=True) as session, session.read_snapshot():
+            principal = personal_scope(session)
+            records = session.conversations.list_private_sessions(
+                principal, limit=limit, include_archived=True, order_by="created_asc"
+            )
+            entries = tuple(
+                conversation_list_entry(session.branes.get_brane(record.conversation_id))
+                for record in records
+            )
         return ConversationListResult(
             app_home=app_home,
-            database_error=str(exc),
-            limit=normalized_limit,
+            database_error=None,
+            limit=limit,
+            returned_count=len(entries),
+            conversations=entries,
+        )
+    except QUERY_ERRORS:
+        return ConversationListResult(
+            app_home=app_home,
+            database_error="Conversation storage is unavailable.",
+            limit=limit,
             returned_count=0,
             conversations=(),
         )
-
-    entries = tuple(conversation_list_entry(brane) for brane in branes)
-    return ConversationListResult(
-        app_home=app_home,
-        database_error=None,
-        limit=normalized_limit,
-        returned_count=len(entries),
-        conversations=entries,
-    )
 
 
 def inspect_conversation(
-    *,
-    home: Path | None,
-    conversation_id: str,
+    *, home: Path | None, storage_provider: ConversationStorageProvider, conversation_id: str
 ) -> ConversationInspectResult:
     app_home = resolve_home(home)
-    normalized_conversation_id = require_non_empty("conversation_id", conversation_id)
-    db_path = database_path(app_home)
-    if not db_path.is_file():
-        return empty_conversation_inspect(
-            app_home=app_home,
-            conversation_id=normalized_conversation_id,
-            database_error="database missing",
-        )
-
+    conversation_id = require_non_empty("conversation_id", conversation_id)
     try:
-        brane = read_brane(db_path, normalized_conversation_id)
-    except BraneReadError as exc:
+        with storage_provider.session(readonly=True) as session, session.read_snapshot():
+            brane = owned_conversation(session, conversation_id)
+            if brane is None:
+                return empty_conversation_inspect(
+                    app_home=app_home, conversation_id=conversation_id, database_error=None
+                )
+            results = session.relations.read_results_for_target(
+                target_type="brane", target_id=conversation_id, limit=MAX_CONVERSATION_LIMIT
+            )
+            messages = tuple(
+                _owned_message_link(session, result, conversation_id=conversation_id)
+                for result in results
+                if result.relation_type == CORE_CONVERSATION_HAS_MESSAGE_RELATION_TYPE
+            )
+            return ConversationInspectResult(
+                app_home=app_home,
+                database_error=None,
+                conversation_id=conversation_id,
+                found=True,
+                brane_type=brane.brane_type,
+                source_event_id=brane.source_event_id,
+                created_at=brane.created_at,
+                type_error=None,
+                message_count=len(messages),
+                messages=messages,
+            )
+    except QUERY_ERRORS:
         return empty_conversation_inspect(
             app_home=app_home,
-            conversation_id=normalized_conversation_id,
-            database_error=str(exc),
+            conversation_id=conversation_id,
+            database_error="Conversation storage is unavailable.",
         )
-    if brane is None:
-        return empty_conversation_inspect(
-            app_home=app_home,
-            conversation_id=normalized_conversation_id,
-            database_error=None,
-        )
-    if brane.brane_type != CORE_CONVERSATION_BRANE_TYPE:
-        return conversation_type_mismatch(app_home, brane, CORE_CONVERSATION_BRANE_TYPE)
-
-    try:
-        relation_results = read_relation_results_for_target(
-            db_path,
-            target_type=RelationTargetType.BRANE.value,
-            target_id=normalized_conversation_id,
-            limit=MAX_CONVERSATION_LIMIT,
-        )
-    except RelationReadError as exc:
-        return ConversationInspectResult(
-            app_home=app_home,
-            database_error=str(exc),
-            conversation_id=normalized_conversation_id,
-            found=True,
-            brane_type=brane.brane_type,
-            source_event_id=brane.source_event_id,
-            created_at=brane.created_at,
-            type_error=None,
-            message_count=0,
-            messages=(),
-        )
-
-    messages = tuple(
-        conversation_message_link_from_read_result(
-            result,
-            conversation_id=normalized_conversation_id,
-        )
-        for result in relation_results
-        if result.relation_type == CORE_CONVERSATION_HAS_MESSAGE_RELATION_TYPE
-    )
-    return ConversationInspectResult(
-        app_home=app_home,
-        database_error=None,
-        conversation_id=normalized_conversation_id,
-        found=True,
-        brane_type=brane.brane_type,
-        source_event_id=brane.source_event_id,
-        created_at=brane.created_at,
-        type_error=None,
-        message_count=len(messages),
-        messages=messages,
-    )
 
 
 def inspect_message(
     *,
     home: Path | None,
+    storage_provider: ConversationStorageProvider,
     message_id: str,
     include_content: bool = False,
 ) -> MessageInspectResult:
     app_home = resolve_home(home)
-    normalized_message_id = require_non_empty("message_id", message_id)
-    db_path = database_path(app_home)
-    if not db_path.is_file():
-        return empty_message_inspect(
-            app_home=app_home,
-            message_id=normalized_message_id,
-            include_content=include_content,
-            database_error="database missing",
-        )
-
+    message_id = require_non_empty("message_id", message_id)
     try:
-        brane = read_brane(db_path, normalized_message_id)
-    except BraneReadError as exc:
+        with storage_provider.session(readonly=True) as session, session.read_snapshot():
+            parent = owned_message_parent(session, message_id)
+            brane = session.branes.get_brane(message_id) if parent is not None else None
+            if brane is None:
+                return empty_message_inspect(
+                    app_home=app_home,
+                    message_id=message_id,
+                    include_content=include_content,
+                    database_error=None,
+                )
+            if brane.brane_type != CORE_MESSAGE_BRANE_TYPE:
+                return message_type_mismatch(
+                    app_home, brane, include_content, CORE_MESSAGE_BRANE_TYPE
+                )
+            results = session.relations.read_results_for_target(
+                target_type="brane", target_id=message_id, limit=MAX_CONVERSATION_LIMIT
+            )
+            objects = LocalObjectStore(root=app_home / "objects")
+            contents = tuple(
+                _checked_content_object(
+                    result,
+                    objects,
+                    session=session,
+                    message_id=message_id,
+                    include_content=include_content,
+                )
+                for result in results
+                if result.relation_type == CORE_MESSAGE_HAS_CONTENT_OBJECT_RELATION_TYPE
+            )
+            return MessageInspectResult(
+                app_home=app_home,
+                database_error=None,
+                message_id=message_id,
+                include_content=include_content,
+                found=True,
+                brane_type=brane.brane_type,
+                source_event_id=brane.source_event_id,
+                created_at=brane.created_at,
+                type_error=None,
+                content_object_count=len(contents),
+                content_objects=contents,
+            )
+    except QUERY_ERRORS:
         return empty_message_inspect(
             app_home=app_home,
-            message_id=normalized_message_id,
+            message_id=message_id,
             include_content=include_content,
-            database_error=str(exc),
+            database_error="Conversation storage is unavailable.",
         )
-    if brane is None:
-        return empty_message_inspect(
-            app_home=app_home,
-            message_id=normalized_message_id,
-            include_content=include_content,
-            database_error=None,
-        )
-    if brane.brane_type != CORE_MESSAGE_BRANE_TYPE:
-        return message_type_mismatch(app_home, brane, include_content, CORE_MESSAGE_BRANE_TYPE)
-
-    try:
-        relation_results = read_relation_results_for_target(
-            db_path,
-            target_type=RelationTargetType.BRANE.value,
-            target_id=normalized_message_id,
-            limit=MAX_CONVERSATION_LIMIT,
-        )
-    except RelationReadError as exc:
-        return MessageInspectResult(
-            app_home=app_home,
-            database_error=str(exc),
-            message_id=normalized_message_id,
-            include_content=include_content,
-            found=True,
-            brane_type=brane.brane_type,
-            source_event_id=brane.source_event_id,
-            created_at=brane.created_at,
-            type_error=None,
-            content_object_count=0,
-            content_objects=(),
-        )
-
-    object_store = LocalObjectStore(root=app_home / "objects")
-    content_objects = tuple(
-        message_content_object_from_read_result(
-            result,
-            object_store,
-            message_id=normalized_message_id,
-            include_content=include_content,
-        )
-        for result in relation_results
-        if result.relation_type == CORE_MESSAGE_HAS_CONTENT_OBJECT_RELATION_TYPE
-    )
-    return MessageInspectResult(
-        app_home=app_home,
-        database_error=None,
-        message_id=normalized_message_id,
-        include_content=include_content,
-        found=True,
-        brane_type=brane.brane_type,
-        source_event_id=brane.source_event_id,
-        created_at=brane.created_at,
-        type_error=None,
-        content_object_count=len(content_objects),
-        content_objects=content_objects,
-    )
 
 
 def window_conversation_messages(
     *,
     home: Path | None,
+    storage_provider: ConversationStorageProvider,
     conversation_id: str,
     limit: int = DEFAULT_CONVERSATION_LIMIT,
     after_cursor: int | None = None,
     include_content: bool = False,
 ) -> ConversationMessageWindowResult:
     app_home = resolve_home(home)
-    normalized_conversation_id = require_non_empty("conversation_id", conversation_id)
-    normalized_limit = validate_limit(limit)
-    normalized_cursor = validate_cursor(after_cursor)
-    db_path = database_path(app_home)
-    if not db_path.is_file():
-        return empty_conversation_message_window(
-            app_home=app_home,
-            conversation_id=normalized_conversation_id,
-            limit=normalized_limit,
-            after_cursor=normalized_cursor,
-            include_content=include_content,
-            database_error="database missing",
-        )
-
+    conversation_id = require_non_empty("conversation_id", conversation_id)
+    limit = validate_limit(limit)
+    cursor = validate_cursor(after_cursor)
     try:
-        brane = read_brane(db_path, normalized_conversation_id)
-    except BraneReadError as exc:
+        with storage_provider.session(readonly=True) as session, session.read_snapshot():
+            brane = owned_conversation(session, conversation_id)
+            if brane is None:
+                return empty_conversation_message_window(
+                    app_home=app_home,
+                    conversation_id=conversation_id,
+                    limit=limit,
+                    after_cursor=cursor,
+                    include_content=include_content,
+                    database_error=None,
+                )
+            entries = session.relations.read_adjacency_window(
+                anchor_target_type="brane",
+                anchor_target_id=conversation_id,
+                relation_type=CORE_CONVERSATION_HAS_MESSAGE_RELATION_TYPE,
+                after_sequence=cursor or 0,
+                limit=limit + 1,
+            )
+            visible = entries[:limit]
+            objects = LocalObjectStore(root=app_home / "objects")
+            messages = tuple(
+                conversation_window_message(
+                    entry,
+                    session=session,
+                    conversation_id=conversation_id,
+                    object_store=objects,
+                    include_content=include_content,
+                )
+                for entry in visible
+            )
+            return ConversationMessageWindowResult(
+                app_home=app_home,
+                database_error=None,
+                conversation_id=conversation_id,
+                found=True,
+                brane_type=brane.brane_type,
+                source_event_id=brane.source_event_id,
+                created_at=brane.created_at,
+                type_error=None,
+                limit=limit,
+                after_cursor=cursor,
+                returned_count=len(messages),
+                next_cursor=visible[-1].source_event_sequence if visible else cursor,
+                has_more=len(entries) > limit,
+                include_content=include_content,
+                messages=messages,
+            )
+    except QUERY_ERRORS:
         return empty_conversation_message_window(
             app_home=app_home,
-            conversation_id=normalized_conversation_id,
-            limit=normalized_limit,
-            after_cursor=normalized_cursor,
+            conversation_id=conversation_id,
+            limit=limit,
+            after_cursor=cursor,
             include_content=include_content,
-            database_error=str(exc),
+            database_error="Conversation storage is unavailable.",
         )
-    if brane is None:
-        return empty_conversation_message_window(
-            app_home=app_home,
-            conversation_id=normalized_conversation_id,
-            limit=normalized_limit,
-            after_cursor=normalized_cursor,
-            include_content=include_content,
-            database_error=None,
-        )
-    if brane.brane_type != CORE_CONVERSATION_BRANE_TYPE:
-        return conversation_message_window_type_mismatch(
-            app_home=app_home,
-            brane=brane,
-            expected_type=CORE_CONVERSATION_BRANE_TYPE,
-            limit=normalized_limit,
-            after_cursor=normalized_cursor,
-            include_content=include_content,
-        )
-
-    try:
-        entries = read_relation_adjacency_window(
-            db_path,
-            anchor_target_type=RelationTargetType.BRANE.value,
-            anchor_target_id=normalized_conversation_id,
-            relation_type=CORE_CONVERSATION_HAS_MESSAGE_RELATION_TYPE,
-            after_sequence=normalized_cursor or 0,
-            limit=normalized_limit + 1,
-        )
-    except RelationReadError as exc:
-        return ConversationMessageWindowResult(
-            app_home=app_home,
-            database_error=str(exc),
-            conversation_id=normalized_conversation_id,
-            found=True,
-            brane_type=brane.brane_type,
-            source_event_id=brane.source_event_id,
-            created_at=brane.created_at,
-            type_error=None,
-            limit=normalized_limit,
-            after_cursor=normalized_cursor,
-            returned_count=0,
-            next_cursor=normalized_cursor,
-            has_more=False,
-            include_content=include_content,
-            messages=(),
-        )
-
-    visible_entries = entries[:normalized_limit]
-    object_store = LocalObjectStore(root=app_home / "objects")
-    messages = tuple(
-        conversation_window_message(
-            entry,
-            db_path=db_path,
-            conversation_id=normalized_conversation_id,
-            object_store=object_store,
-            include_content=include_content,
-        )
-        for entry in visible_entries
-    )
-    return ConversationMessageWindowResult(
-        app_home=app_home,
-        database_error=None,
-        conversation_id=normalized_conversation_id,
-        found=True,
-        brane_type=brane.brane_type,
-        source_event_id=brane.source_event_id,
-        created_at=brane.created_at,
-        type_error=None,
-        limit=normalized_limit,
-        after_cursor=normalized_cursor,
-        returned_count=len(messages),
-        next_cursor=(
-            visible_entries[-1].source_event_sequence if visible_entries else normalized_cursor
-        ),
-        has_more=len(entries) > normalized_limit,
-        include_content=include_content,
-        messages=messages,
-    )
 
 
 def validate_limit(value: int) -> int:
@@ -465,7 +366,7 @@ def conversation_message_link_from_read_result(
 def conversation_window_message(
     entry: RelationAdjacencyEntry,
     *,
-    db_path: Path,
+    session: ConversationStorageSession,
     conversation_id: str,
     object_store: LocalObjectStore,
     include_content: bool,
@@ -479,7 +380,7 @@ def conversation_window_message(
 
     message_id = entry.peer_target_id
     try:
-        membership_relation = read_relation(db_path, entry.relation_id)
+        membership_relation = session.relations.get_relation(entry.relation_id)
     except RelationReadError:
         return conversation_window_relation_error(
             entry,
@@ -498,7 +399,12 @@ def conversation_window_message(
         )
 
     try:
-        message_brane = read_brane(db_path, message_id)
+        parent = owned_message_parent(session, message_id)
+        if parent is None or parent.id != conversation_id:
+            return conversation_window_relation_error(
+                entry, message_id=None, relation_error="Private message is unavailable."
+            )
+        message_brane = session.branes.get_brane(message_id)
     except BraneReadError, BraneValidationError:
         return conversation_window_relation_error(
             entry,
@@ -513,8 +419,8 @@ def conversation_window_message(
         )
 
     try:
-        relations = read_relations_for_target(
-            db_path,
+        relations = session.relations.list_relations_for_target_by_types(
+            relation_types=(CORE_MESSAGE_HAS_CONTENT_OBJECT_RELATION_TYPE,),
             target_type=RelationTargetType.BRANE.value,
             target_id=message_id,
             limit=MAX_CONVERSATION_LIMIT,
@@ -532,9 +438,10 @@ def conversation_window_message(
         )
 
     content_objects = tuple(
-        message_content_object(
+        _checked_content_relation(
             relation,
             object_store,
+            session=session,
             message_id=message_id,
             include_content=include_content,
         )
@@ -553,15 +460,39 @@ def conversation_window_message(
     )
 
 
-def read_relation(db_path: Path, relation_id: str) -> Relation | None:
-    try:
-        connection = connect_readonly_database(db_path)
-        try:
-            return SQLiteRelationStore(connection).get_relation(relation_id)
-        finally:
-            connection.close()
-    except (BraneValidationError, *DATABASE_OPERATION_ERRORS) as exc:
-        raise RelationReadError(str(exc)) from exc
+def _owned_message_link(session, result, *, conversation_id):
+    link = conversation_message_link_from_read_result(result, conversation_id=conversation_id)
+    if link.message_id is not None:
+        parent = owned_message_parent(session, link.message_id)
+        if parent is None or parent.id != conversation_id:
+            return replace(link, message_id=None, relation_error="Private message is unavailable.")
+    return link
+
+
+def _checked_content_object(result, object_store, *, session, message_id, include_content):
+    if result.relation is not None:
+        return _checked_content_relation(
+            result.relation,
+            object_store,
+            session=session,
+            message_id=message_id,
+            include_content=include_content,
+        )
+    return message_content_object_from_read_result(
+        result, object_store, message_id=message_id, include_content=include_content
+    )
+
+
+def _checked_content_relation(relation, object_store, *, session, message_id, include_content):
+    require_relation_fact(
+        relation,
+        session.events.get_event(relation.source_event_id),
+        relation_type=CORE_MESSAGE_HAS_CONTENT_OBJECT_RELATION_TYPE,
+        participants=relation.participants,
+    )
+    return message_content_object(
+        relation, object_store, message_id=message_id, include_content=include_content
+    )
 
 
 def valid_conversation_membership_relation(

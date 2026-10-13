@@ -16,6 +16,7 @@ from branespace.data_layer.sqlite.agents.challenges.records import (
 )
 from branespace.data_layer.sqlite.computer_executions.challenge_coordination import (
     SQLiteSupervisedChallengeCoordinationError,
+    active_supervised_challenge_identity_for_tuple,
     mixed_active_challenge_count,
 )
 from branespace.data_layer.sqlite.computer_executions.store import (
@@ -80,6 +81,18 @@ class SQLiteSequentialRunChallengeStore:
     ) -> None:
         self._connection = connection
         self._transactions = transactions
+
+    def active_identity_for_tuple(self, *, authority_scope, physical_resource_lock_id):
+        try:
+            return active_supervised_challenge_identity_for_tuple(
+                self._connection,
+                authority_scope=authority_scope,
+                physical_resource_lock_id=physical_resource_lock_id,
+            )
+        except (sqlite3.Error, SQLiteSupervisedChallengeCoordinationError) as exc:
+            raise SequentialRunChallengePersistenceError(
+                "Shared active challenge identity is unavailable."
+            ) from exc
 
     def prepare(
         self,

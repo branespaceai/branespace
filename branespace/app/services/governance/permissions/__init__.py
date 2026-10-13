@@ -32,6 +32,7 @@ from branespace.app.services.governance.permissions.queries import (
 )
 from branespace.app.services.governance.permissions.recovery_commands import (
     PermissionRecoveryCommandError,
+    PermissionRecoveryCommandOutcomeUnknown,
     recover_system_permission_gate_prompt,
     recover_system_permission_gate_prompt_from_local_http,
 )
@@ -53,6 +54,7 @@ __all__ = [
     "PermissionGrantResult",
     "PermissionPromptabilityInspectionResult",
     "PermissionRecoveryCommandError",
+    "PermissionRecoveryCommandOutcomeUnknown",
     "PermissionRecoveryCommandResult",
     "SYSTEM_PERMISSION_GATE_PROMPT_CAPABILITY_NAME",
     "SYSTEM_PERMISSION_GATE_PROMPT_CALLER_PLUGIN_ID",

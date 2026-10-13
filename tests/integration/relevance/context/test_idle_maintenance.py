@@ -20,6 +20,7 @@ from tests.integration.relevance.context.test_embedding_release_reuse import (
 )
 from tests.integration.relevance.maintenance.test_service import _unknown_effect_outcome
 from tests.support.models import embedding_provider as embedding
+from tests.support.substrate.home import sqlite_storage_provider
 
 
 class IdleMaintenanceTests(unittest.TestCase):
@@ -71,6 +72,7 @@ class IdleMaintenanceTests(unittest.TestCase):
         changed_model = "deterministic.embed.changed"
         host.upgrade(lambda source: source.replace(embedding.FIXTURE_MODEL_ID, changed_model))
         host.settings = replace_plugin_settings(
+            storage_provider=sqlite_storage_provider(host.home),
             home=host.home,
             plugin_source_roots=(host.catalog,),
             plugin_id=VECTOR,

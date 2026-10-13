@@ -6,6 +6,7 @@ from dataclasses import dataclass, replace
 from pathlib import Path
 from uuid import uuid4
 
+from branespace.app.runtime.storage.selection import select_core_storage
 from branespace.app.services.extensions.runtime import (
     ActivatedPluginManifestDigest,
     MountedPluginRuntime,
@@ -242,6 +243,7 @@ def _build_fixture(
 
 def _grant_authorities(fixture: _Fixture) -> None:
     grant_memory_observe_authority(
+        storage_provider=fixture.mounted_runtime.loading_result._publication_metadata.storage_provider,
         home=fixture.app_home,
         caller_plugin_id=CALLER_PLUGIN_ID,
         selection=fixture.participant.selection,
@@ -259,6 +261,7 @@ def _grant_authorities(fixture: _Fixture) -> None:
         connection_type_id=None,
     )
     grant_model_embedding_authority(
+        storage_provider=select_core_storage(fixture.app_home).conversation_storage(),
         home=fixture.app_home,
         caller_plugin_id=PROVIDER_ONE_PLUGIN_ID,
         provider_id=EMBEDDING_PROVIDER_ID,

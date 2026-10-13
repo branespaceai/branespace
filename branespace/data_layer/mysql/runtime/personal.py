@@ -1,0 +1,102 @@
+"""Personal MySQL bootstrap and maintenance under the host's independent custody."""
+
+from branespace.data_layer.mysql.database.connection import open_connection
+from branespace.data_layer.mysql.database.migrations import require_migration_history
+from branespace.data_layer.mysql.database.schema import _initialization_lock
+from branespace.data_layer.mysql.database.statements import row
+from branespace.data_layer.mysql.runtime.identity import inspect_core_identity
+from branespace.data_layer.mysql.runtime.privileges import (
+    grant_runtime_access,
+    require_runtime_privileges,
+)
+from branespace.data_layer.mysql.runtime.provider import MySQLCoreStorageBootstrap
+from branespace.data_layer.mysql.runtime.provider_selection import (
+    _maintain_selection,
+    require_selected_revision,
+)
+from branespace.data_layer.mysql.transactions.unit_of_work import MySQLUnitOfWork
+from branespace.kernel.domain.substrate.storage import CoreStorageUnavailable
+
+
+def _require_personal_namespace(connection):
+    present = row(
+        connection,
+        "SELECT 1 FROM information_schema.TABLES WHERE TABLE_SCHEMA=DATABASE() "
+        "AND TABLE_NAME='managed_namespace_history'",
+    )
+    if (
+        present is not None
+        and row(connection, "SELECT 1 FROM managed_namespace_history LIMIT 1") is not None
+    ):
+        raise CoreStorageUnavailable(
+            "Managed Core requires its explicit namespace drain and barrier."
+        )
+
+
+class MySQLPersonalCoreStorageBootstrap:
+    def __init__(self, operator, runtime):
+        self._operator, self._runtime = operator, runtime
+
+    def initialize(self, identity):
+        with open_connection(self._operator, namespace_required=False) as connection:
+            _require_personal_namespace(connection)
+        applied = MySQLCoreStorageBootstrap(self._operator).initialize(identity)
+        with (
+            open_connection(self._operator) as connection,
+            _initialization_lock(connection, self._operator.database),
+        ):
+            _require_personal_namespace(connection)
+            if (
+                inspect_core_identity(
+                    connection, MySQLUnitOfWork(connection), expected_store_id=identity.store_id
+                )
+                != identity
+            ):
+                raise CoreStorageUnavailable("MySQL initialization identity differs.")
+            grant_runtime_access(connection, self._runtime)
+        return applied
+
+    def require_ready(self, identity):
+        MySQLCoreStorageBootstrap(self._runtime).require_ready(identity)
+        with open_connection(self._runtime) as connection:
+            transactions = MySQLUnitOfWork(connection, readonly=True)
+            with transactions.read_snapshot():
+                _require_personal_namespace(connection)
+                require_runtime_privileges(connection, self._runtime)
+
+    def require_revision(self, revision):
+        with open_connection(self._runtime) as connection:
+            transactions = MySQLUnitOfWork(connection, readonly=True)
+            with transactions.read_snapshot():
+                _require_personal_namespace(connection)
+                require_selected_revision(connection, revision, transactions=transactions)
+
+    def require_maintenance_target(self, identity):
+        with open_connection(self._operator) as connection:
+            transactions = MySQLUnitOfWork(connection, readonly=True)
+            with transactions.read_snapshot():
+                _require_personal_namespace(connection)
+                if (
+                    inspect_core_identity(
+                        connection, transactions, expected_store_id=identity.store_id
+                    )
+                    != identity
+                ):
+                    raise CoreStorageUnavailable("MySQL maintenance identity differs.")
+                require_migration_history(connection, complete=False)
+
+    def maintain(self, before, after, migration_digest):
+        with (
+            open_connection(self._operator) as connection,
+            _initialization_lock(connection, self._operator.database) as lease,
+        ):
+            _require_personal_namespace(connection)
+            applied = _maintain_selection(
+                connection,
+                before=before,
+                after=after,
+                migration_digest=migration_digest,
+                require_custody=lease.require_held,
+            )
+            grant_runtime_access(connection, self._runtime)
+            return applied

@@ -4,6 +4,9 @@ from dataclasses import dataclass
 from enum import StrEnum
 from typing import Protocol
 
+from branespace.kernel.domain.agents.sequential.computer.sequential_computer_executions import (
+    SequentialRunComputerOperationRecord,
+)
 from branespace.kernel.domain.computer.executions.execution_operations import (
     ComputerExecutionOperationRecord,
 )
@@ -17,6 +20,18 @@ from branespace.kernel.domain.computer.executions.supervised_challenges import (
 from branespace.kernel.ports.substrate.transactions import TransactionScope
 
 COMPUTER_EXECUTION_MAX_ACTIVE_CHALLENGES = 256
+
+
+class ComputerQuarantineReader(Protocol):
+    """Read exact canonical direct/delegated quarantine for resource availability."""
+
+    def list_quarantining_physical_resource_lock_ids(self) -> tuple[str, ...]: ...
+
+    def list_quarantining_physical_resource_lock_ids_excluding_exact_run_operation(
+        self, *, operation: SequentialRunComputerOperationRecord
+    ) -> tuple[str, ...]:
+        """Prove one active T1 owner; preserve every other quarantine source."""
+        ...
 
 
 class ComputerExecutionPersistenceError(RuntimeError):
@@ -120,6 +135,17 @@ class ComputerExecutionStore(Protocol):
         self,
         operation_id: str,
     ) -> ComputerExecutionOperationRecord | None: ...
+
+    def get_physical_resource_reservation(
+        self,
+        physical_resource_lock_id: str,
+    ) -> tuple[str, str, str, str] | None:
+        """Read the exact lock, operation schema/id and reservation timestamp.
+
+        The application confirms this existing T1/T2 custody independently of
+        canonical intent/terminal evidence before dispatch or output disclosure.
+        """
+        ...
 
     def inspect_operation(
         self,

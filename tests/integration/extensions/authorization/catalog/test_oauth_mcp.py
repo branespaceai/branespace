@@ -59,6 +59,7 @@ from tests.support.extensions.mcp_gateway import (
     tool,
 )
 from tests.support.plugins.catalog import conformance_plugin_directory
+from tests.support.substrate.home import sqlite_storage_provider
 from tools.repository.repository_paths import REPOSITORY_ROOT
 
 
@@ -134,7 +135,10 @@ class OAuthMcpCatalogTests(unittest.TestCase):
         )
         self.authorization, self.vault = authorization, vault
         authority = RemoteCatalogAuthority(
-            home=self.home, plugin_source_roots=self.roots, mounted_runtime=self.commands._mounted
+            storage_provider=sqlite_storage_provider(self.home),
+            home=self.home,
+            plugin_source_roots=self.roots,
+            mounted_runtime=self.commands._mounted,
         )
         self.addCleanup(authority.close)
         self.catalog = RemoteCatalogDiscovery(authority=authority, vault=vault)
@@ -205,7 +209,9 @@ class OAuthMcpCatalogTests(unittest.TestCase):
 
         def behavior(body, headers):
             pending = disconnect_oauth_authorization(
-                home=self.home, connection_id=self.connection.connection_id
+                storage_provider=sqlite_storage_provider(self.home),
+                home=self.home,
+                connection_id=self.connection.connection_id,
             )
             fenced.append(pending)
             self.assertTrue(pending.disconnect_requested)
@@ -229,15 +235,14 @@ class OAuthMcpCatalogTests(unittest.TestCase):
             self.assertIsNone(self.catalog._read(blocked.operation_id))
             self.assertEqual(len(requests), 1)
             completed = disconnect_oauth_authorization(
-                home=self.home, connection_id=self.connection.connection_id
+                storage_provider=sqlite_storage_provider(self.home),
+                home=self.home,
+                connection_id=self.connection.connection_id,
             )
         self.assertEqual(completed.lifecycle.state, "disconnected")
         self.assertEqual(self.vault.values, {})
 
     def test_catalog_refreshes_before_reserving_and_uses_the_new_access_token_once(self):
-        from branespace.app.services.governance.authorizations.custody.credentials import (
-            OAuthCredentialVault,
-        )
         from branespace.app.services.governance.authorizations.lifecycle import (
             readiness as resource_authorization,
         )
@@ -294,11 +299,6 @@ class OAuthMcpCatalogTests(unittest.TestCase):
                     },
                 )
             ),
-            patch.object(
-                refresh_attempt,
-                "OAuthCredentialVault",
-                side_effect=lambda: OAuthCredentialVault(self.vault),
-            ),
             patch.object(refresh_attempt, "refresh_oauth_authorization", side_effect=timed_refresh),
             fault_server(self.http, behavior) as requests,
         ):
@@ -320,12 +320,6 @@ class OAuthMcpCatalogTests(unittest.TestCase):
         self.assertEqual(self.inspect().binding, self.authorization.binding)
 
     def test_rejected_catalog_allows_refresh_after_expiry_and_owner_restart(self):
-        from branespace.app.services.governance.authorizations.custody.credentials import (
-            OAuthCredentialVault,
-        )
-        from branespace.app.services.governance.authorizations.lifecycle import (
-            refresh as refresh_attempt,
-        )
 
         authority = self.setup_catalog(expires_in=180, allow_refresh=True)
 
@@ -362,7 +356,10 @@ class OAuthMcpCatalogTests(unittest.TestCase):
         # Reopen owners and replay the saved rejection after the credential has
         # expired. No in-memory "finished" set can make this pass.
         authority = RemoteCatalogAuthority(
-            home=self.home, plugin_source_roots=self.roots, mounted_runtime=self.commands._mounted
+            storage_provider=sqlite_storage_provider(self.home),
+            home=self.home,
+            plugin_source_roots=self.roots,
+            mounted_runtime=self.commands._mounted,
         )
         self.addCleanup(authority.close)
         self.catalog = RemoteCatalogDiscovery(authority=authority, vault=self.vault)
@@ -384,11 +381,6 @@ class OAuthMcpCatalogTests(unittest.TestCase):
                         "expires_in": 3600,
                     },
                 )
-            ),
-            patch.object(
-                refresh_attempt,
-                "OAuthCredentialVault",
-                side_effect=lambda: OAuthCredentialVault(self.vault),
             ),
             fault_server(self.http, refreshed) as requests,
         ):
@@ -478,7 +470,10 @@ class OAuthMcpCatalogTests(unittest.TestCase):
             )
             self.addCleanup(lambda: asyncio.run(mounted.stop()))
             reopened = RemoteCatalogAuthority(
-                home=self.home, plugin_source_roots=self.roots, mounted_runtime=mounted
+                storage_provider=sqlite_storage_provider(self.home),
+                home=self.home,
+                plugin_source_roots=self.roots,
+                mounted_runtime=mounted,
             )
             self.addCleanup(reopened.close)
             return reopened
@@ -515,6 +510,7 @@ class OAuthMcpCatalogTests(unittest.TestCase):
             "connection_id": self.connection.connection_id,
         }
         command = {
+            "storage_provider": sqlite_storage_provider(self.home),
             "home": self.home,
             "plugin_source_roots": self.roots,
             "connection_id": self.connection.connection_id,

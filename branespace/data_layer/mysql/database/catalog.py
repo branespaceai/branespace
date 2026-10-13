@@ -1,0 +1,237 @@
+"""Closed MySQL 8.4 catalog; mutable AUTO_INCREMENT counters are separate facts."""
+
+import json
+import re
+from importlib import resources
+
+from branespace.data_layer.mysql.database.connection import _SUBSTRATE_TABLES
+from branespace.data_layer.mysql.database.migrations import (
+    manifest_digest,
+    require_migration_history,
+)
+from branespace.data_layer.mysql.database.statements import row, rows
+from branespace.kernel.domain.substrate.storage import (
+    CoreStorageUnavailable,
+    storage_payload_digest,
+)
+
+
+def identifier(value):
+    if type(value) is not str or re.fullmatch(r"[a-z][a-z0-9_]{0,63}", value) is None:
+        raise CoreStorageUnavailable("MySQL recovery identifier is invalid.")
+    return "`" + value + "`"
+
+
+def sequence_states(connection):
+    return rows(
+        connection,
+        "SELECT c.TABLE_NAME AS table_name,c.COLUMN_NAME AS column_name,"
+        "t.AUTO_INCREMENT AS last_number FROM information_schema.COLUMNS c "
+        "JOIN information_schema.TABLES t ON t.TABLE_SCHEMA=c.TABLE_SCHEMA AND t.TABLE_NAME=c.TABLE_NAME "
+        "WHERE c.TABLE_SCHEMA=DATABASE() AND c.EXTRA='auto_increment' ORDER BY c.TABLE_NAME,c.COLUMN_NAME",
+    )
+
+
+def _definition(connection, kind, name):
+    facts = row(connection, "SHOW CREATE " + kind + " " + identifier(name))
+    key = {
+        "TABLE": "Create Table",
+        "VIEW": "Create View",
+        "TRIGGER": "SQL Original Statement",
+        "PROCEDURE": "Create Procedure",
+    }[kind]
+    value = facts[key]
+    if type(value) is not str:
+        raise CoreStorageUnavailable("MySQL native object definition is unavailable.")
+    # Definer identity is supplied by the deployment's dedicated operator. All
+    # executable text and object security mode remain part of the fingerprint.
+    if kind in {"VIEW", "TRIGGER", "PROCEDURE"}:
+        value = re.sub(r"\ADEFINER=", "DEFINER=", value)
+        value = re.sub(
+            r'(?<=CREATE )DEFINER=[`"](?:[^`"]+)[`"]@[`"](?:[^`"]+)[`"] ', "", value, count=1
+        )
+        value = re.sub(
+            r'(ALGORITHM=\w+ )DEFINER=[`"](?:[^`"]+)[`"]@[`"](?:[^`"]+)[`"] ', r"\1", value, count=1
+        )
+    if kind == "TABLE":
+        # SHOW CREATE emits this option after the final closing parenthesis.
+        # Never replace a matching phrase inside a column default or CHECK.
+        head, separator, tail = value.rpartition(") ENGINE=")
+        value = head + separator + re.sub(r" AUTO_INCREMENT=[0-9]+(?= |$)", "", tail)
+    return value
+
+
+def read_catalog(connection):
+    version = row(connection, "SELECT VERSION() AS version")["version"]
+    if not version.startswith("8.4.") or "mariadb" in version.lower():
+        raise CoreStorageUnavailable("MySQL recovery requires its admitted 8.4 profile.")
+    tables = rows(
+        connection,
+        "SELECT TABLE_NAME AS table_name,ENGINE AS engine,TABLE_COLLATION AS collation,"
+        "CREATE_OPTIONS AS options FROM information_schema.TABLES "
+        "WHERE TABLE_SCHEMA=DATABASE() AND TABLE_TYPE='BASE TABLE' ORDER BY TABLE_NAME",
+    )
+    if {item["table_name"] for item in tables} != set(_SUBSTRATE_TABLES) or any(
+        item["engine"] != "InnoDB" or item["collation"] != "utf8mb4_0900_bin" or item["options"]
+        for item in tables
+    ):
+        raise CoreStorageUnavailable("MySQL recovery table profile is unsupported.")
+    columns = rows(
+        connection,
+        "SELECT TABLE_NAME AS table_name,ORDINAL_POSITION AS column_id,"
+        "COLUMN_NAME AS column_name,DATA_TYPE AS data_type,COLUMN_TYPE AS column_type,"
+        "IS_NULLABLE AS nullable,COLUMN_DEFAULT AS default_value,COLLATION_NAME AS collation,"
+        "EXTRA AS extra,GENERATION_EXPRESSION AS expression FROM information_schema.COLUMNS "
+        "WHERE TABLE_SCHEMA=DATABASE() ORDER BY TABLE_NAME,ORDINAL_POSITION",
+    )
+    columns = [item for item in columns if item["table_name"] in _SUBSTRATE_TABLES]
+    if any(
+        item["data_type"]
+        not in {
+            "varchar",
+            "char",
+            "longtext",
+            "text",
+            "bigint",
+            "tinyint",
+            "int",
+            "decimal",
+            "double",
+            "binary",
+            "varbinary",
+        }
+        or item["expression"]
+        for item in columns
+    ):
+        raise CoreStorageUnavailable("MySQL recovery contains an unsupported native value type.")
+    foreign = rows(
+        connection,
+        "SELECT TABLE_NAME AS table_name,CONSTRAINT_NAME AS constraint_name,"
+        "COLUMN_NAME AS column_name,ORDINAL_POSITION AS position,REFERENCED_TABLE_NAME AS parent_table,"
+        "REFERENCED_COLUMN_NAME AS parent_column FROM information_schema.KEY_COLUMN_USAGE "
+        "WHERE TABLE_SCHEMA=DATABASE() AND REFERENCED_TABLE_NAME IS NOT NULL "
+        "AND REFERENCED_TABLE_SCHEMA=DATABASE() ORDER BY TABLE_NAME,CONSTRAINT_NAME,ORDINAL_POSITION",
+    )
+    external = row(
+        connection,
+        "SELECT COUNT(*) AS n FROM information_schema.KEY_COLUMN_USAGE "
+        "WHERE TABLE_SCHEMA=DATABASE() AND REFERENCED_TABLE_SCHEMA<>DATABASE()",
+    )
+    if external["n"]:
+        raise CoreStorageUnavailable("MySQL recovery cannot contain foreign database references.")
+    views = rows(
+        connection,
+        "SELECT TABLE_NAME AS view_name FROM information_schema.VIEWS "
+        "WHERE TABLE_SCHEMA=DATABASE() ORDER BY TABLE_NAME",
+    )
+    if views:
+        raise CoreStorageUnavailable("MySQL recovery view inventory differs.")
+    routines = rows(
+        connection,
+        (
+            "SELECT ROUTINE_NAME AS name,ROUTINE_TYPE AS kind FROM information_schema.ROUTINES "
+            "WHERE ROUTINE_SCHEMA=DATABASE() ORDER BY ROUTINE_NAME"
+        ),
+    )
+    if (
+        routines
+        != (
+            {"name": "core_acquire_writer", "kind": "PROCEDURE"},
+            {"name": "core_trigger_inventory", "kind": "PROCEDURE"},
+        )
+        or row(
+            connection,
+            "SELECT COUNT(*) AS n FROM information_schema.EVENTS WHERE EVENT_SCHEMA=DATABASE()",
+        )["n"]
+    ):
+        raise CoreStorageUnavailable("MySQL recovery contains an unexpected executable object.")
+    routines = [
+        item | {"definition": _definition(connection, item["kind"], item["name"])}
+        for item in routines
+    ]
+    triggers = rows(
+        connection,
+        "SELECT TRIGGER_NAME AS trigger_name,EVENT_OBJECT_TABLE AS table_name,"
+        "EVENT_MANIPULATION AS operation,ACTION_TIMING AS timing,ACTION_ORDER AS ordering,"
+        "SQL_MODE AS sql_mode,CHARACTER_SET_CLIENT AS charset,COLLATION_CONNECTION AS collation,"
+        "DATABASE_COLLATION AS database_collation FROM information_schema.TRIGGERS "
+        "WHERE TRIGGER_SCHEMA=DATABASE() ORDER BY EVENT_OBJECT_TABLE,ACTION_TIMING,EVENT_MANIPULATION,ACTION_ORDER",
+    )
+    if not triggers or any(item["table_name"] not in _SUBSTRATE_TABLES for item in triggers):
+        raise CoreStorageUnavailable("MySQL recovery trigger inventory differs.")
+    for item in tables:
+        item["definition"] = _definition(connection, "TABLE", item["table_name"])
+    for item in views:
+        item["definition"] = _definition(connection, "VIEW", item["view_name"])
+    for item in triggers:
+        item["definition"] = _definition(connection, "TRIGGER", item["trigger_name"])
+    identities = [
+        {"table_name": c["table_name"], "column_name": c["column_name"]}
+        for c in columns
+        if c["extra"] == "auto_increment"
+    ]
+    return {
+        "mysql_series": "8.4",
+        "tables": tables,
+        "columns": columns,
+        "foreign": foreign,
+        "triggers": triggers,
+        "views": views,
+        "identities": identities,
+        "routines": routines,
+    }
+
+
+def validate_foreign_references(connection, catalog):
+    """Re-enabling FOREIGN_KEY_CHECKS does not validate already inserted rows."""
+    groups = {}
+    for item in catalog["foreign"]:
+        groups.setdefault((item["table_name"], item["constraint_name"]), []).append(item)
+    for (table, _name), columns in groups.items():
+        present = " AND ".join(
+            "c." + identifier(c["column_name"]) + " IS NOT NULL" for c in columns
+        )
+        equal = " AND ".join(
+            "p." + identifier(c["parent_column"]) + "=c." + identifier(c["column_name"])
+            for c in columns
+        )
+        if row(
+            connection,
+            "SELECT 1 AS missing FROM "
+            + identifier(table)
+            + " c WHERE "
+            + present
+            + " AND NOT EXISTS (SELECT 1 FROM "
+            + identifier(columns[0]["parent_table"])
+            + " p WHERE "
+            + equal
+            + ") LIMIT 1",
+        ):
+            raise CoreStorageUnavailable("MySQL replacement has an unresolved foreign reference.")
+    from branespace.data_layer.mysql.transactions.unit_of_work import MySQLUnitOfWork
+
+    MySQLUnitOfWork(connection)._validate_deferred_references()
+
+
+def catalog_profile(catalog):
+    return {
+        "schema_version": 1,
+        "mysql_series": "8.4",
+        "migration_digest": manifest_digest(),
+        "catalog_digest": storage_payload_digest(catalog),
+        "tables": sorted(item["table_name"] for item in catalog["tables"]),
+    }
+
+
+def require_catalog(connection):
+    require_migration_history(connection, complete=True)
+    catalog = read_catalog(connection)
+    try:
+        expected = json.loads(
+            resources.files(__package__).joinpath("fingerprint_profile.json").read_text()
+        )
+    except OSError, ValueError:
+        raise CoreStorageUnavailable("MySQL recovery catalog profile is unavailable.") from None
+    if catalog_profile(catalog) != expected:
+        raise CoreStorageUnavailable("MySQL schema differs from its admitted recovery profile.")
+    return catalog

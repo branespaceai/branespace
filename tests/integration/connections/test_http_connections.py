@@ -48,6 +48,7 @@ from tests.support.connections.fixtures import (
 )
 from tests.support.http.fakes import FakeAuthorityVerifier, StaticStatusService
 from tests.support.http.local_server import create_server_app_with_local_secret
+from tests.support.substrate.home import sqlite_storage_provider
 
 AUTHORIZATION = {"Authorization": "Bearer local-secret"}
 IDEMPOTENCY = {"Idempotency-Key": "request-1"}
@@ -180,6 +181,7 @@ class HttpConnectionContractSchemaTests(unittest.TestCase):
             activate_openai_plugin(app_home)
 
             projection = AppConnectionCommand(
+                storage_provider=sqlite_storage_provider(app_home),
                 app_home=app_home,
                 plugin_source_roots=PLUGIN_SOURCE_ROOTS,
             ).create(
@@ -300,6 +302,7 @@ class HttpConnectionRouteTests(unittest.TestCase):
             app_home = initialized_home(Path(tmpdir))
             activate_openai_plugin(app_home)
             AppConnectionCommand(
+                storage_provider=sqlite_storage_provider(app_home),
                 app_home=app_home,
                 plugin_source_roots=PLUGIN_SOURCE_ROOTS,
             ).create(
@@ -311,6 +314,7 @@ class HttpConnectionRouteTests(unittest.TestCase):
                 secret_refs={"api_key": "env:OPENAI_API_KEY"},
             )
             reader = AppConnectionReader(
+                storage_provider=sqlite_storage_provider(app_home),
                 app_home=app_home,
                 plugin_source_roots=PLUGIN_SOURCE_ROOTS,
             )
@@ -617,6 +621,7 @@ class HttpConnectionRouteTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmpdir:
             app_home = initialized_home(Path(tmpdir))
             command = AppConnectionCommand(
+                storage_provider=sqlite_storage_provider(app_home),
                 app_home=app_home,
                 plugin_source_roots=PLUGIN_SOURCE_ROOTS,
             )

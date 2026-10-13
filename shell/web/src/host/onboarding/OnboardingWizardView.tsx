@@ -1,5 +1,7 @@
-import { Button, Collapsible, DialogWindow, Icon } from "@brane-uikit";
-import { For, Show, type Accessor } from "solid-js";
+import { Button, Collapsible, DialogWindow, Icon, SegmentedControl } from "@brane-uikit";
+import { For, Show, createEffect, createSignal, type Accessor } from "solid-js";
+import type { ManagedContextOperations } from "../../contracts/onboarding/managedContexts";
+import { SystemManagedWorkspacesPanel } from "../system/managed/SystemManagedWorkspacesPanel";
 
 import type {
   OnboardingProviderStatus,
@@ -82,12 +84,15 @@ export interface OnboardingWizardViewModel {
 
 interface OnboardingWizardViewProps {
   readonly model: OnboardingWizardViewModel;
+  readonly managedContexts?: ManagedContextOperations;
 }
 
 const ONBOARDING_STEPS = ["Registry", "Inference", "Embeddings", "Review", "Permissions"] as const;
 
 export function OnboardingWizardView(props: OnboardingWizardViewProps) {
   const model = props.model;
+  const [managed, setManaged] = createSignal(false);
+  createEffect(() => { if (!model.expanded()) setManaged(false); });
   return (
     <DialogWindow class="onboarding" open={model.expanded()} size="wide" fill
       title="branespace.ai setup - onboarding Wizard" titleId="onboarding-title"
@@ -125,7 +130,10 @@ export function OnboardingWizardView(props: OnboardingWizardViewProps) {
               {onboardingReadinessMessage(model.snapshot()!)}
             </UiAlert>
           </Show>
-          <WizardFooter model={model} />
+          <Show when={!managed()} fallback={<div class="onboarding__footer">
+            <span>Managed workspace<small>Optional connection</small></span>
+            <div><Button variant="secondary" onClick={() => setManaged(false)}>Continue personal Core setup</Button></div>
+          </div>}><WizardFooter model={model} /></Show>
         </div>
       }>
       <Show when={model.expanded()}>
@@ -148,6 +156,26 @@ export function OnboardingWizardView(props: OnboardingWizardViewProps) {
                 Trusted command authority is required to run onboarding.
               </UiAlert>
             </Show>
+            <Show when={model.activeStep() === 0}>
+              <section class="onboarding__workspace-choice" aria-label="Workspace setup choice">
+                <h3>Choose your workspace</h3>
+                <SegmentedControl class="br-segmented" aria-label="Workspace setup" value={managed() ? "managed" : "personal"}
+                  onChange={value => setManaged(value === "managed")}>
+                  <SegmentedControl.Item class="br-segmented__item" value="personal">
+                    <SegmentedControl.ItemInput aria-label="Personal" /><SegmentedControl.ItemLabel class="br-segmented__label">Personal</SegmentedControl.ItemLabel>
+                  </SegmentedControl.Item>
+                  <SegmentedControl.Item class="br-segmented__item" value="managed" disabled={!props.managedContexts}>
+                    <SegmentedControl.ItemInput aria-label="Join managed workspace" /><SegmentedControl.ItemLabel class="br-segmented__label">Join managed workspace</SegmentedControl.ItemLabel>
+                  </SegmentedControl.Item>
+                  <SegmentedControl.Indicator class="br-segmented__indicator" />
+                </SegmentedControl>
+                <Show when={!managed()}><p class="br-caption">Personal uses this Core’s selected database. No braneID account is needed.</p></Show>
+              </section>
+              <Show when={managed()}>
+                <SystemManagedWorkspacesPanel operations={props.managedContexts} active={model.expanded() && managed()} cancelOnDispose />
+              </Show>
+            </Show>
+            <Show when={!managed()}>
             <RegistryStep model={model} />
             <Show when={model.registryStepReady() && model.snapshot()}>
               {(snapshot) => (
@@ -160,6 +188,7 @@ export function OnboardingWizardView(props: OnboardingWizardViewProps) {
             </Show>
             <Show when={model.activeStep() === 4}><PermissionsStep model={model} /></Show>
             <MissingPluginSources model={model} />
+            </Show>
           </div>
         </div>
       <Show when={model.closeRequested()}>

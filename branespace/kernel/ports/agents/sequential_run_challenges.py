@@ -68,6 +68,16 @@ class SequentialRunChallengeStore(Protocol):
     Every write participates in an outer transaction.
     """
 
+    def active_identity_for_tuple(
+        self, *, authority_scope: str, physical_resource_lock_id: str
+    ) -> tuple[str, str] | None:
+        """Read the sole active direct/sequential identity, rejecting ambiguity.
+
+        The caller owns a coherent snapshot. This reflects the shared tuple
+        exclusion used by prepare; it grants no live custody or effect authority.
+        """
+        ...
+
     def prepare(
         self,
         *,

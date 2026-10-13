@@ -29,6 +29,10 @@ from branespace.app.services.agents.sequential_presets.legacy_computer_selection
     LegacyV4ComputerSelectionLineageUnavailable,
     resolve_legacy_v4_computer_selection_from_managed_lineage,
 )
+from branespace.app.services.agents.sequential_presets.storage import (
+    SEQUENTIAL_PRESET_STORAGE_ERRORS,
+    select_sequential_profile_storage,
+)
 from branespace.app.services.computer_executions.direct.queries import (
     ComputerExecutionQueryUnavailableError,
     durable_quarantined_computer_resource_lock_ids,
@@ -53,12 +57,6 @@ from branespace.app.services.models.embedding_presets import (
     get_model_embedding_target_preset,
     list_model_embedding_target_presets,
 )
-from branespace.bootstrap.home.paths import resolve_home
-from branespace.data_layer.sqlite.agents.conversation_turns.store import (
-    AgentSessionTurnReadError,
-    has_nonterminal_agent_turn_for_sequential_preset_revision,
-)
-from branespace.data_layer.sqlite.database.manager import database_path
 from branespace.kernel.domain.agents.presets.sequential_composition_presets import (
     SEQUENTIAL_AGENT_RUN_COMPOSITION_PRESET_FAMILY_V4,
     SEQUENTIAL_AGENT_RUN_COMPOSITION_PRESET_FAMILY_V5,
@@ -107,13 +105,23 @@ def reconcile_sequential_preset_computer_selections(
     home: Path | None,
     mounted_runtime: MountedPluginRuntime,
     command_origin: str = LOCAL_CLI_COMMAND_ORIGIN,
+    storage_context=None,
 ) -> bool:
     """Migrate each independently provable unfenced v4 profile to durable v5 intent."""
 
     try:
-        turn_database_path = database_path(resolve_home(home))
-        quarantine_ids = durable_quarantined_computer_resource_lock_ids(home=home)
-    except ComputerExecutionQueryUnavailableError, OSError, ValueError:
+        storage = (
+            select_sequential_profile_storage(home) if storage_context is None else storage_context
+        )
+        quarantine_ids = durable_quarantined_computer_resource_lock_ids(
+            home=home, storage_provider=storage.provider
+        )
+    except (
+        ComputerExecutionQueryUnavailableError,
+        OSError,
+        ValueError,
+        *SEQUENTIAL_PRESET_STORAGE_ERRORS,
+    ):
         return False
 
     changed = False
@@ -122,6 +130,7 @@ def reconcile_sequential_preset_computer_selections(
         try:
             listing = list_sequential_agent_run_composition_presets(
                 home=home,
+                storage_provider=storage.provider,
                 limit=100,
                 after_preset_id=after_preset_id,
             )
@@ -134,25 +143,27 @@ def reconcile_sequential_preset_computer_selections(
             ):
                 continue
             try:
-                if has_nonterminal_agent_turn_for_sequential_preset_revision(
-                    path=turn_database_path,
+                if _revision_in_use(
+                    storage.provider,
                     preset_id=preset.preset_id,
                     preset_revision=preset.revision,
                 ):
                     continue
-            except AgentSessionTurnReadError:
+            except (ValueError, *SEQUENTIAL_PRESET_STORAGE_ERRORS):
                 continue
             selection_id = _resolve_legacy_v4_computer_selection(
-                home=home,
+                storage_provider=storage.provider,
                 mounted_runtime=mounted_runtime,
                 preset=preset,
                 quarantine_ids=quarantine_ids,
+                allow_legacy=storage._legacy_local_reads_allowed,
             )
             if selection_id is None:
                 continue
             try:
                 result = replace_sequential_agent_run_composition_preset_family_v5(
                     home=home,
+                    storage_provider=storage.provider,
                     preset_id=preset.preset_id,
                     expected_revision=preset.revision,
                     display_name=preset.display_name,
@@ -188,10 +199,11 @@ def reconcile_sequential_preset_computer_selections(
 
 def _resolve_legacy_v4_computer_selection(
     *,
-    home: Path | None,
+    storage_provider,
     mounted_runtime: MountedPluginRuntime,
     preset: object,
     quarantine_ids: tuple[str, ...],
+    allow_legacy: bool,
 ) -> ComputerSelectionId | None:
     resource_reference = getattr(preset, "computer_resource_reference", None)
     if type(resource_reference) is not str:
@@ -209,9 +221,11 @@ def _resolve_legacy_v4_computer_selection(
         PluginRuntimeOperationScopeUnavailable,
     ):
         pass
+    if not allow_legacy:
+        return None
     try:
         selection_id = resolve_legacy_v4_computer_selection_from_managed_lineage(
-            home=home,
+            storage_provider=storage_provider,
             preset_id=preset.preset_id,
             preset_revision=preset.revision,
             computer_resource_reference=resource_reference,
@@ -239,6 +253,7 @@ def reconcile_standard_sequential_preset_resource(
     plugin_source_roots: Iterable[Path] = (),
     vault: SecretVault | None = None,
     command_origin: str = LOCAL_CLI_COMMAND_ORIGIN,
+    storage_context=None,
 ) -> bool:
     """Reconcile only the host-owned standard default with ready providers."""
 
@@ -249,6 +264,7 @@ def reconcile_standard_sequential_preset_resource(
             plugin_source_roots=plugin_source_roots,
             vault=vault,
             command_origin=command_origin,
+            storage_context=storage_context,
         )
         == "changed"
     )
@@ -261,18 +277,28 @@ def reconcile_standard_sequential_preset_resource_state(
     plugin_source_roots: Iterable[Path] = (),
     vault: SecretVault | None = None,
     command_origin: str = LOCAL_CLI_COMMAND_ORIGIN,
+    storage_context=None,
 ) -> StandardSequentialPresetReconciliationState:
     """Return a sanitized host outcome for managed-standard reconciliation."""
 
-    inference_listing = list_agent_run_composition_presets(home=home, limit=1)
+    storage = (
+        select_sequential_profile_storage(home) if storage_context is None else storage_context
+    )
+    if not storage._legacy_local_reads_allowed:
+        return "blocked"
+    inference_listing = list_agent_run_composition_presets(
+        home=home, storage_provider=storage.provider, limit=1
+    )
     sequential_listing = list_sequential_agent_run_composition_presets(
         home=home,
+        storage_provider=storage.provider,
         limit=1,
     )
     if inference_listing.default is None or sequential_listing.default is None:
         return "not_managed"
     inference = get_agent_run_composition_preset(
         home=home,
+        storage_provider=storage.provider,
         preset_id=inference_listing.default.preset_id,
     )
     managed_preset_id = standard_sequential_preset_id(inference.preset_id)
@@ -283,12 +309,15 @@ def reconcile_standard_sequential_preset_resource_state(
     try:
         sequential = get_sequential_agent_run_composition_preset(
             home=home,
+            storage_provider=storage.provider,
             preset_id=managed_preset_id,
         )
     except SequentialAgentRunCompositionPresetQueryNotFound:
         # Adding tools is an explicit customization, including for an onboarding-created ID.
         try:
-            FunctionToolPresetService(home=home).get(managed_preset_id)
+            FunctionToolPresetService(home=home, storage_provider=storage.provider).get(
+                managed_preset_id
+            )
         except FunctionToolPresetNotFound:
             return "blocked"
         return "not_managed"
@@ -330,7 +359,9 @@ def reconcile_standard_sequential_preset_resource_state(
         return "blocked"
     try:
         computer_selection_id = parse_computer_selection_id(sequential.computer_selection_id)
-        quarantine_ids = durable_quarantined_computer_resource_lock_ids(home=home)
+        quarantine_ids = durable_quarantined_computer_resource_lock_ids(
+            home=home, storage_provider=storage.provider
+        )
         mounted_runtime.computer_resources.resolve_current_resource_reference_for_selection(
             selection_id=computer_selection_id,
             durable_quarantined_physical_resource_lock_ids=quarantine_ids,
@@ -353,19 +384,19 @@ def reconcile_standard_sequential_preset_resource_state(
     )
     if needs_preset_replace:
         try:
-            turn_database_path = database_path(resolve_home(home))
-            revision_in_use = has_nonterminal_agent_turn_for_sequential_preset_revision(
-                path=turn_database_path,
+            revision_in_use = _revision_in_use(
+                storage.provider,
                 preset_id=sequential.preset_id,
                 preset_revision=sequential.revision,
             )
-        except AgentSessionTurnReadError, OSError, ValueError:
+        except (OSError, ValueError, *SEQUENTIAL_PRESET_STORAGE_ERRORS):
             return "blocked"
         if revision_in_use:
             return "blocked"
 
     memory_state = _reconcile_standard_memory_settings(
         home=home,
+        storage_provider=storage.provider,
         roots=roots,
         inference=inference,
         mounted_runtime=mounted_runtime,
@@ -380,6 +411,7 @@ def reconcile_standard_sequential_preset_resource_state(
         try:
             replace_sequential_agent_run_composition_preset_v5(
                 home=home,
+                storage_provider=storage.provider,
                 preset_id=current.preset_id,
                 expected_revision=current.revision,
                 display_name=desired_display_name,
@@ -410,15 +442,19 @@ def _reconcile_standard_memory_settings(
     inference: object,
     mounted_runtime: MountedPluginRuntime,
     command_origin: str,
+    storage_provider,
 ) -> Literal["changed", "current", "blocked"]:
     """Rebind only unchanged host-managed Memory settings to the active release."""
 
     try:
-        embedding_listing = list_model_embedding_target_presets(home=home, limit=1)
+        embedding_listing = list_model_embedding_target_presets(
+            home=home, limit=1, storage_provider=storage_provider
+        )
         if embedding_listing.default is None:
             return "blocked"
         embedding = get_model_embedding_target_preset(
             home=home,
+            storage_provider=storage_provider,
             preset_id=embedding_listing.default.preset_id,
         )
     except ModelEmbeddingTargetPresetQueryError:
@@ -438,6 +474,7 @@ def _reconcile_standard_memory_settings(
     try:
         currentness = inspect_standard_memory_settings_currentness(
             home=home,
+            storage_provider=storage_provider,
             plugin_source_roots=roots,
         )
     except PluginSettingsQueryError, PluginSettingsContractResolutionError:
@@ -452,6 +489,7 @@ def _reconcile_standard_memory_settings(
     try:
         replace_plugin_settings(
             home=home,
+            storage_provider=storage_provider,
             plugin_source_roots=roots,
             plugin_id=LOCAL_MEMORY_PLUGIN_ID,
             settings=desired,
@@ -550,12 +588,24 @@ def _role_is_standard(
     return values == selected
 
 
-def reconcile_ready_profiles(*, home, mounted_runtime, plugin_source_roots, reconcile_standard):
+def reconcile_ready_profiles(
+    *, home, mounted_runtime, plugin_source_roots, reconcile_standard, storage_context
+):
     """Reconcile startup-owned profiles against the now-ready runtime."""
-    reconcile_sequential_preset_computer_selections(home=home, mounted_runtime=mounted_runtime)
+    reconcile_sequential_preset_computer_selections(
+        home=home, mounted_runtime=mounted_runtime, storage_context=storage_context
+    )
     if reconcile_standard:
         reconcile_standard_sequential_preset_resource(
             home=home,
             mounted_runtime=mounted_runtime,
             plugin_source_roots=plugin_source_roots,
+            storage_context=storage_context,
+        )
+
+
+def _revision_in_use(provider, *, preset_id, preset_revision):
+    with provider.session(readonly=True) as session, session.read_snapshot():
+        return session.sequential_revision_use.has_nonterminal_for_preset_revision(
+            preset_id=preset_id, preset_revision=preset_revision
         )

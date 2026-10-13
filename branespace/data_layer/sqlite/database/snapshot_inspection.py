@@ -11,6 +11,9 @@ from contextlib import contextmanager, suppress
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 
+from branespace.data_layer.sqlite.runtime.provider_selection import require_selected_revision
+from branespace.kernel.domain.substrate.storage import CoreStorageRevision, CoreStorageUnavailable
+
 CORE_DATABASE_RELATIVE_PATH = "data/branespace.sqlite3"
 PLUGIN_DATABASE_RELATIVE_PATH_PATTERN = re.compile(
     r"data/plugins/([A-Za-z0-9][A-Za-z0-9._-]{0,254})/plugin\.sqlite3"
@@ -62,6 +65,7 @@ class HeldNodeSnapshotDatabases:
 def hold_stopped_node_databases(
     *,
     app_home: Path,
+    core_revision: CoreStorageRevision,
     durable_relative_paths: Sequence[str],
     coordination_database_paths: Sequence[Path],
 ) -> Iterator[HeldNodeSnapshotDatabases]:
@@ -98,6 +102,7 @@ def hold_stopped_node_databases(
             _require_integrity(connection)
             evidence.append(_database_evidence(connection, relative_path))
             if relative_path == CORE_DATABASE_RELATIVE_PATH:
+                require_selected_revision(connection, core_revision)
                 expected_plugin_paths = _expected_plugin_database_paths(connection)
                 missing = frozenset(expected_plugin_paths) - frozenset(normalized_durable_paths)
                 if missing:
@@ -115,7 +120,7 @@ def hold_stopped_node_databases(
         )
     except NodeSnapshotDatabaseError:
         raise
-    except (OSError, sqlite3.Error) as exc:
+    except (OSError, sqlite3.Error, CoreStorageUnavailable, ValueError) as exc:
         raise NodeSnapshotDatabaseError(
             "database custody could not prove stopped-node exclusivity."
         ) from exc
@@ -131,6 +136,7 @@ def hold_stopped_node_databases(
 def inspect_snapshot_databases(
     *,
     payload_root: Path,
+    core_revision: CoreStorageRevision,
     durable_relative_paths: Sequence[str],
 ) -> tuple[DatabaseSnapshotEvidence, ...]:
     """Read integrity and migration evidence from inert snapshot database copies."""
@@ -158,10 +164,11 @@ def inspect_snapshot_databases(
             _require_integrity(connection)
             evidence.append(_database_evidence(connection, relative_path))
             if relative_path == CORE_DATABASE_RELATIVE_PATH:
+                require_selected_revision(connection, core_revision)
                 expected_plugin_paths = _expected_plugin_database_paths(connection)
         except NodeSnapshotDatabaseError:
             raise
-        except (OSError, sqlite3.Error) as exc:
+        except (OSError, sqlite3.Error, CoreStorageUnavailable, ValueError) as exc:
             raise NodeSnapshotDatabaseError("snapshot SQLite database is invalid.") from exc
         finally:
             if connection is not None:

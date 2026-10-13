@@ -30,7 +30,10 @@ from branespace.data_layer.sqlite.database.manager import (
 from branespace.data_layer.sqlite.extensions.runtime.store import SQLiteRuntimeStore
 from branespace.data_layer.sqlite.substrate.events.store import SQLiteEventStore
 from branespace.kernel.domain.agents.presets.sequential_composition_presets import (
+    SEQUENTIAL_AGENT_RUN_COMPOSITION_PRESET_CREATED_EVENT_TYPE,
+    SEQUENTIAL_AGENT_RUN_COMPOSITION_PRESET_EVENT_SOURCE,
     SequentialAgentRunCompositionPresetDocumentV4,
+    sequential_preset_snapshot_payload,
 )
 from branespace.kernel.domain.agents.runs.agent_run_artifacts import (
     AgentRunArtifactDraft,
@@ -254,14 +257,16 @@ class DurableAgentSessionServiceTests(unittest.TestCase):
                 self.assertIsNotNone(claimed)
                 assert claimed is not None
 
+                with service._execution.provider.session(readonly=True) as session:
+                    session_type = type(session)
                 with (
                     patch(
                         "branespace.app.services.agents.sessions.lifecycle.completion."
                         "_require_proven_sequential_completion"
                     ),
-                    patch(
-                        "branespace.app.services.agents.sessions.lifecycle.completion."
-                        "SQLiteUnitOfWork.transaction",
+                    patch.object(
+                        session_type,
+                        "transaction",
                         side_effect=error_type("injected transaction uncertainty"),
                     ),
                     self.assertRaises(AgentSessionOutcomeUnknown),
@@ -316,6 +321,14 @@ class DurableAgentSessionServiceTests(unittest.TestCase):
                     document=document,
                     revision="rev_33333333333333333333333333333333",
                     timestamp="2026-09-05T10:00:00.000Z",
+                )
+                SQLiteEventStore(connection).append(
+                    event_type=SEQUENTIAL_AGENT_RUN_COMPOSITION_PRESET_CREATED_EVENT_TYPE,
+                    source=SEQUENTIAL_AGENT_RUN_COMPOSITION_PRESET_EVENT_SOURCE,
+                    actor_id=None,
+                    payload=sequential_preset_snapshot_payload(
+                        sequential, command_origin="local.cli"
+                    ),
                 )
                 connection.commit()
             created = service.create_session(

@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import copy
 import json
-import shutil
 import tempfile
 import unittest
 from contextlib import closing
@@ -13,6 +12,7 @@ from unittest.mock import patch
 from uuid import uuid4
 
 from branespace.app.runtime.plugins.sources import discover_source_plugins
+from branespace.app.runtime.storage.selection import initialize_selected_core
 from branespace.app.services.extensions.management.lifecycle.commands import (
     PluginActivationCommandError,
     activate_plugin,
@@ -29,7 +29,6 @@ from branespace.app.services.governance.authorizations.registration.plugins impo
 from branespace.data_layer.sqlite.database.manager import (
     connect_existing_database,
     database_path,
-    initialize_database,
 )
 from branespace.data_layer.sqlite.governance.connections.oauth_registrations import (
     SQLiteAuthorizationRegistrationStore,
@@ -59,6 +58,7 @@ from tests.contract.extensions.catalogs.manifests.test_plugin_connection_types_m
     manifest_data,
     valid_connection_type,
 )
+from tests.support.substrate.home import sqlite_session
 
 
 def fixture_manifest():
@@ -92,14 +92,10 @@ class PluginRegistrationActivationTests(unittest.TestCase):
         temporary = tempfile.TemporaryDirectory(prefix="branespace-inert-oauth-registration-")
         cls.addClassCleanup(temporary.cleanup)
         cls.root = Path(temporary.name)
-        cls.base = cls.root / "base"
-        initialize_database(cls.base)
 
     def setUp(self):
         self.home = self.root / str(uuid4())
-        path = database_path(self.home)
-        path.parent.mkdir(parents=True)
-        shutil.copyfile(database_path(self.base), path)
+        initialize_selected_core(self.home)
         self.source = self.home / "sources" / "fixture"
         self.source.mkdir(parents=True)
         self.path = self.source / "plugin.json"
@@ -173,9 +169,9 @@ class PluginRegistrationActivationTests(unittest.TestCase):
         with closing(connect_existing_database(database_path(self.home))) as database:
             with self.assertRaises(PluginRegistrationUnavailable):
                 current_registration_manifest(
-                    database=database,
                     plugin_source_roots=(self.source.parent,),
                     plugin_id=self.data["id"],
+                    storage=sqlite_session(database, None),
                 )
             self.assertEqual(
                 self.store(database).get_current(expected.payload["slot_digest"]), before
@@ -215,8 +211,9 @@ class PluginRegistrationActivationTests(unittest.TestCase):
     def test_retirement_is_not_revived_and_failed_publication_can_be_completed_explicitly(self):
         self.install()
         with (
-            patch(
-                "branespace.app.services.governance.authorizations.registration.plugins.SQLiteAuthorizationRegistrationStore.publish",
+            patch.object(
+                SQLiteAuthorizationRegistrationStore,
+                "publish",
                 side_effect=PluginRegistrationUnavailable,
             ),
             self.assertRaises(PluginActivationCommandError),

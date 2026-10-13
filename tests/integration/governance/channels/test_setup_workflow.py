@@ -32,6 +32,7 @@ from tests.integration.agents.function_tool_preparation.profiles import test_pre
 from tests.integration.governance.channels import test_http_setup as http
 from tests.integration.governance.channels import test_imessage_plugin as transport
 from tests.support.plugins.lifecycle import install_enable_activate_plugin
+from tests.support.substrate.home import sqlite_storage_provider
 
 _HELPER = """
 import json, sys
@@ -121,11 +122,15 @@ class ChannelSetupWorkflowTests(unittest.TestCase):
             host_generation_id=generation,
         )
         supervisor = ChannelHostSupervisor(
-            home=harness.home, roots=(harness.root,), mounted=harness.mounted
+            storage_provider=sqlite_storage_provider(harness.home),
+            home=harness.home,
+            roots=(harness.root,),
+            mounted=harness.mounted,
         )
         supervisor.start()
         self.addCleanup(supervisor.stop)
         endpoint = AppChannelSetupEndpoint(
+            storage_provider=sqlite_storage_provider(harness.home),
             app_home=harness.home,
             plugin_source_roots=(harness.root,),
             mounted_runtime=harness.mounted,
@@ -213,7 +218,10 @@ class ChannelSetupWorkflowTests(unittest.TestCase):
                 mounted=harness.mounted,
                 plugin_id=transport._PLUGIN,
             )
-            with _channel_records(harness.home) as (records, _):
+            with _channel_records(sqlite_storage_provider(harness.home), readonly=False) as (
+                records,
+                _,
+            ):
                 inactive = records.route(route["route_id"])
             with prepared_grants(
                 calls, inactive, endpoint._service._surface(session.presenter_session_id)
@@ -246,7 +254,10 @@ class ChannelSetupWorkflowTests(unittest.TestCase):
             route = enabled["route"]
             self.assertEqual(route["state"], "enabled")
             self.assertEqual(route["listener"]["state"], "listening")
-            with _channel_records(harness.home) as (authority, _):
+            with _channel_records(sqlite_storage_provider(harness.home), readonly=False) as (
+                authority,
+                _,
+            ):
                 saved = authority.route(route["route_id"])
             self.assertEqual(
                 saved.configuration.host_policy.computer_predicates[0]["predicate_kind"],
@@ -291,7 +302,10 @@ class ChannelSetupWorkflowTests(unittest.TestCase):
         route = command("pause", {"expected_revision": route["revision"]}, route["route_id"])[
             "route"
         ]
-        with _channel_records(harness.home) as (authority, _):
+        with _channel_records(sqlite_storage_provider(harness.home), readonly=False) as (
+            authority,
+            _,
+        ):
             old = authority.route(route["route_id"])
         sessions = AgentSessionService(app_home=harness.home, plugin_source_roots=(harness.root,))
         original_session = sessions.get_session(session_id=old.configuration.session_id)
@@ -332,7 +346,10 @@ class ChannelSetupWorkflowTests(unittest.TestCase):
         self.assertEqual(fresh["state"], "inactive")
         self.assertEqual(fresh["listener"]["state"], "stopped")
         reviewed = review_enable(fresh)
-        with _channel_records(harness.home) as (authority, _):
+        with _channel_records(sqlite_storage_provider(harness.home), readonly=False) as (
+            authority,
+            _,
+        ):
             replacement = authority.route(fresh["route_id"])
             self.assertEqual(replacement.state, "inactive")
             self.assertEqual(authority.route(old.configuration.route_id).state, "revoked")

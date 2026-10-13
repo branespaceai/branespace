@@ -22,16 +22,13 @@ from branespace.app.runtime.plugins.sources import (
     discover_source_plugins,
 )
 from branespace.app.services.extensions.management.lifecycle.queries import (
-    activation_statuses_for_home,
-    lifecycle_records_for_home,
+    configuration_facts_for_home,
 )
-from branespace.data_layer.sqlite.database.manager import database_path
-from branespace.data_layer.sqlite.substrate.events.profile_preparation_changes import (
-    ProfilePreparationChangeReader,
+from branespace.kernel.domain.extensions.preparation_changes import (
     ProfilePreparationChangesUnavailable,
-    read_profile_preparation_changes,
 )
 from branespace.kernel.domain.extensions.runtime_artifacts import RuntimeArtifactValidationError
+from branespace.kernel.ports.extensions.preparation_changes import ProfilePreparationChangeReader
 from branespace.kernel.services.capabilities.provider_contracts import ProviderContractClaim
 from branespace.kernel.services.extensions.plugins.activated_contracts import (
     ActivatedPluginManifest,
@@ -60,6 +57,15 @@ class _MountedRuntimeNamespaceChanged(ValueError):
 
 class _MountedRuntimeParticipantChanged(ValueError):
     """The selected mounted contribution no longer joins current inert evidence."""
+
+
+def read_profile_preparation_changes(provider, **selectors):
+    """One scoped observation through the selected provider; no retained result."""
+    reader = provider.preparation_reader()
+    try:
+        return reader.read(**selectors)
+    finally:
+        reader.close()
 
 
 @dataclass(frozen=True, slots=True, repr=False, eq=False)
@@ -120,7 +126,7 @@ class _PublishedRuntimeParticipant:
                 and owner.runtime is self._state.runtime
                 and owner.publication is self._state.publication
                 and not owner.closed
-                and type(owner.reader) is ProfilePreparationChangeReader
+                and isinstance(owner.reader, ProfilePreparationChangeReader)
                 and self._state.reader is owner.reader
                 and not self._state.owns_reader
             )
@@ -161,7 +167,7 @@ class _PublishedRuntimeParticipant:
             self._state.publication.materialize_activation_candidates(),
         )
 
-    def _read_runtime_history(self, path, **selectors):
+    def _read_runtime_history(self, **selectors):
         """Borrow the exact mount's transport, never a historical result."""
         if type(self._mounted) is not MountedPluginRuntime:
             raise ValueError("mounted_runtime_currentness_unavailable")
@@ -180,9 +186,7 @@ class _PublishedRuntimeParticipant:
 
         def read():
             require_owner()
-            result = self._state.reader.read_runtime_history(
-                path, cursor=self._state.cursor, **selectors
-            )
+            result = self._state.reader.read_runtime_history(cursor=self._state.cursor, **selectors)
             require_owner()
             return result
 
@@ -204,7 +208,7 @@ def _capture_published_runtime_participant(
         or type(selected_plugin_ids) is not tuple
         or not selected_plugin_ids
         or any(type(value) is not str or not value for value in selected_plugin_ids)
-        or publication.cursor.database_path != str(database_path(home))
+        or publication.home != Path(home).expanduser().resolve()
     ):
         raise ValueError("mounted_runtime_currentness_unavailable")
     reader_owner = None
@@ -331,8 +335,7 @@ def _inspect(
     # Keep global discovery and canonical read failures visible even when the
     # selected contribution itself is unchanged. No registration runs here.
     discovery = discover_source_plugins(roots) if source_discovery is None else source_discovery
-    lifecycle, lifecycle_error = lifecycle_records_for_home(home)
-    statuses, activation_error = activation_statuses_for_home(home)
+    (lifecycle, lifecycle_error), (statuses, activation_error) = configuration_facts_for_home(home)
     candidates = discover_activation_manifest_candidates(discovery)
     if (
         discovery.errors
@@ -452,7 +455,7 @@ class _PublishedCurrentness:
     def __init__(self, runtime, home, *, selected=None, reader=None, owns_reader=True):
         self.runtime = runtime
         self.publication = runtime._publication_metadata
-        self.path = database_path(home)
+        self.home = home
         self.cursor = self.publication.cursor
         self.lock = RLock()
         self.reader = reader
@@ -496,7 +499,7 @@ class _PublishedCurrentness:
             try:
                 changes = (
                     read_profile_preparation_changes(
-                        self.path, cursor=self.cursor, runtime_only=True
+                        self.publication.storage_provider, cursor=self.cursor, runtime_only=True
                     )
                     if self.reader is None
                     else self.reader.read(cursor=self.cursor, runtime_only=True)
@@ -540,7 +543,9 @@ def _mounted_publication_state(home, mounted, runtime):
         if type(state) is not _PublishedCurrentness or state.runtime is not runtime:
             previous = state if type(state) is _PublishedCurrentness else None
             state = _PublishedCurrentness(
-                runtime, home, reader=ProfilePreparationChangeReader(database_path(home))
+                runtime,
+                home,
+                reader=runtime._publication_metadata.storage_provider.preparation_reader(),
             )
             mounted._published_currentness = state
     # Close outside the generation lock; an old caller may own its state lock.

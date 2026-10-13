@@ -43,7 +43,6 @@ from branespace.kernel.domain.extensions.runtime import (
 )
 from branespace.kernel.ports.substrate.transactions import TransactionScopeError
 from branespace.kernel.services.branes.service import BraneRegistryService
-from tests.support.agents.runs.bindings import prepared_binding
 from tests.support.plugins import lifecycle as support_plugin_lifecycle
 from tests.support.plugins.lifecycle import (
     activate_fixture_plugins,
@@ -65,27 +64,6 @@ _RUNTIME_EVENT_TYPES = {
 
 
 class AgentRunTerminalizationTests(unittest.TestCase):
-    def test_outer_trace_helper_rejects_an_inactive_transaction_scope(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            app_home = initialized_home(Path(tmpdir))
-            with closing(connect_database(database_path(app_home))) as connection:
-                events = SQLiteEventStore(connection)
-                transactions = SQLiteUnitOfWork(connection)
-                with transactions.transaction() as scope:
-                    pass
-                with self.assertRaises(TransactionScopeError):
-                    terminalization.append_outer_trace(
-                        events=events,
-                        transactions=transactions,
-                        scope=scope,
-                        prepared=prepared_binding(),
-                        agent_run_invocation_id="agent-run-invocation",
-                        invocation_state="succeeded",
-                        invocation_reason="agent_run_completed",
-                    )
-
-                self.assertEqual(events.list_events(), ())
-
     def test_structural_preterminal_facts_stop_success_without_any_later_write(self) -> None:
         for corruption in ("outer_trace", "failure_closure", "relation"):
             with self.subTest(corruption=corruption), tempfile.TemporaryDirectory() as tmpdir:
@@ -379,16 +357,20 @@ class AgentRunTerminalizationTests(unittest.TestCase):
                 grant_fixture_authority(app_home, source_root)
                 open_count = 0
 
-                def fail_first_terminal_open(path):
+                original_select = terminalization.select_permission_storage
+
+                def fail_first_terminal_open(
+                    home, storage_provider=None, original_select=original_select
+                ):
                     nonlocal open_count
                     open_count += 1
                     if open_count == 2:
                         raise RuntimeError("fault-injected pretransaction connection failure")
-                    return connect_existing_database(path)
+                    return original_select(home, storage_provider)
 
                 with patch.object(
                     terminalization,
-                    "connect_existing_database",
+                    "select_permission_storage",
                     side_effect=fail_first_terminal_open,
                 ):
                     result = invoke_fixture(app_home, source_root)
@@ -765,6 +747,7 @@ def inject_preterminal_fact(
     lifecycle,
     agent_run_invocation_id: str,
     attempt,
+    storage_provider=None,
 ) -> None:
     if corruption == "relation":
         with closing(connect_existing_database(database_path(app_home))) as connection:

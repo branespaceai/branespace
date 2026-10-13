@@ -5,10 +5,15 @@ import unittest
 import uuid
 from contextlib import closing
 from dataclasses import replace
+from datetime import UTC, datetime
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
+from branespace.app.runtime.storage.selection import initialize_selected_core
+from branespace.app.services.agents.sessions.lifecycle.private_storage import (
+    create_private_conversation_in_transaction,
+)
 from branespace.app.services.relevance.query.coordinator import (
     RelevanceCoordinationContext,
     RelevanceCoordinationLaneState,
@@ -34,20 +39,21 @@ from branespace.data_layer.sqlite.database.manager import (
     SQLiteDatabaseSessionFactory,
     connect_existing_database,
     database_path,
-    initialize_database,
 )
 from branespace.data_layer.sqlite.extensions.domain_records.store import (
     DomainRecordCurrentRow,
     DomainRecordLifecycleState,
     SQLiteDomainRecordProjectionStore,
 )
-from branespace.data_layer.sqlite.governance.permissions.scoped_store import (
-    SQLiteScopedPermissionGrantStore,
+from branespace.data_layer.sqlite.feedback.store import SQLiteFeedbackStore
+from branespace.data_layer.sqlite.relevance.projections.message_source import (
+    SQLiteMessageRelevanceSource,
 )
 from branespace.kernel.domain.extensions.domain_record_authorities import (
     DomainRecordAuthorityKind,
 )
 from branespace.kernel.domain.extensions.relevance_declarations import RelevanceRouteKind
+from branespace.kernel.domain.governance.identity import PrincipalScope
 from branespace.kernel.domain.governance.permissions import RiskClass
 from branespace.kernel.domain.relevance.query_operations import (
     RelevanceQueryOperationKind,
@@ -58,6 +64,10 @@ from branespace.kernel.domain.relevance.query_v1 import (
     RelevanceQueryRequest,
     RelevanceQueryResponse,
 )
+from branespace.kernel.services.branes.resource_ownership import record_resource_ownership
+from branespace.kernel.services.branes.service import BraneRegistryService
+from branespace.kernel.services.permissions.scoped_grants import ScopedPermissionGrantService
+from tests.support.substrate.home import sqlite_storage_provider
 from tests.unit.app.services.relevance._route_fixtures import (
     activated_record,
     authority_declaration,
@@ -185,8 +195,9 @@ class ProductionRelevanceQueryServiceTests(unittest.TestCase):
         self._temporary = tempfile.TemporaryDirectory()
         self.addCleanup(self._temporary.cleanup)
         self._home = Path(self._temporary.name) / ".branespace"
-        initialize_database(self._home)
+        initialize_selected_core(self._home)
         self._mounted = mounted_runtime(
+            storage_provider=sqlite_storage_provider(self._home),
             app_home=self._home,
             readiness_handler=lambda _request, _context: {},
         )
@@ -195,10 +206,36 @@ class ProductionRelevanceQueryServiceTests(unittest.TestCase):
             app_home=self._home,
             plugin_source_roots=(),
             mounted_runtime=self._mounted,
-            database_sessions=self._database_sessions,
             runtime_generation=_id(900),
             now_unix_ms=lambda: 1_800_000_000_000,
         )
+
+        with self._service._storage_provider.session() as session, session.transaction() as scope:
+            identity = session.local_identity.read()
+            self._focus = create_private_conversation_in_transaction(
+                session=session,
+                transaction_scope=scope,
+                principal_scope=PrincipalScope(identity.principal_id, identity.private_space_id),
+                clock=lambda: datetime(2026, 9, 4, 12, tzinfo=UTC),
+                authority_scope="query-preparation",
+                idempotency_key="focus",
+            )[0].conversation_id
+
+    def grant(self, authority_scope):
+        with self._service._storage_provider.session() as session:
+            ScopedPermissionGrantService(
+                grants=session.scoped_permissions,
+                events=session.events,
+                transactions=session.transactions,
+            ).grant(
+                caller_plugin_id="ai.branespace.shell.spatial",
+                capability_name="relevance.query",
+                risk_class=RiskClass.HIGH,
+                authority_scope_schema_id="relevance.query.authority_scope.v1",
+                authority_scope=authority_scope.payload,
+                authority_scope_digest=authority_scope.digest,
+                actor_id="local.node.operator",
+            )
 
     def test_authorization_inspection_is_pure_and_reads_only_the_exact_grant(self) -> None:
         authority = authority_declaration()
@@ -244,24 +281,36 @@ class ProductionRelevanceQueryServiceTests(unittest.TestCase):
             self.assertEqual(route.disclosure_class, "query_content")
 
             discovered = self._service._discover_routes(resolve_grants=True)[0]
-            excluded = replace(discovered, source=replace(
-                discovered.source, source_plugin_id="ai.branespace.core.conversations"
-            ))
-            focus = SimpleNamespace(context_focus={
-                "authority_id": "ai.branespace.core.conversations/local",
-                "conversation_brane_id": _id(30),
-                "conversation_version_brane_id": _id(31),
-                "completed_content_revision": 1,
-                "completed_content_digest": _sha("a"),
-            })
+            excluded = replace(
+                discovered,
+                source=replace(
+                    discovered.source, source_plugin_id="ai.branespace.core.conversations"
+                ),
+            )
+            focus = SimpleNamespace(
+                context_focus={
+                    "authority_id": "ai.branespace.core.conversations/local",
+                    "conversation_brane_id": _id(30),
+                    "conversation_version_brane_id": _id(31),
+                    "completed_content_revision": 1,
+                    "completed_content_digest": _sha("a"),
+                }
+            )
             with (
                 patch.object(self._service, "_read_completed_focus", return_value=focus),
-                patch.object(self._service, "_discover_routes", return_value=(excluded, discovered)),
-                patch.object(self._service, "_prepare_query_lane", wraps=self._service._prepare_query_lane) as prepare,
+                patch.object(
+                    self._service, "_discover_routes", return_value=(excluded, discovered)
+                ),
+                patch.object(
+                    self._service, "_prepare_query_lane", wraps=self._service._prepare_query_lane
+                ) as prepare,
             ):
                 narrowed = self._service.query(
-                    focus_session_id=_id(30), focus_turn_id=None, max_results=24,
-                    caller_coordinate="trusted-http-session", source_plugin_ids=("example.records",),
+                    focus_session_id=_id(30),
+                    focus_turn_id=None,
+                    max_results=24,
+                    caller_coordinate="trusted-http-session",
+                    source_plugin_ids=("example.records",),
                 )
             self.assertEqual(prepare.call_count, 1)
             self.assertIs(prepare.call_args.args[0], discovered)
@@ -271,16 +320,7 @@ class ProductionRelevanceQueryServiceTests(unittest.TestCase):
             self.assertEqual(self._durable_counts(), counts_before)
 
             assert route.authority_scope is not None
-            with closing(connect_existing_database(database_path(self._home))) as connection:
-                SQLiteScopedPermissionGrantStore(connection).grant(
-                    caller_plugin_id="ai.branespace.shell.spatial",
-                    capability_name="relevance.query",
-                    risk_class=RiskClass.HIGH,
-                    authority_scope_schema_id="relevance.query.authority_scope.v1",
-                    authority_scope=route.authority_scope.payload,
-                    authority_scope_digest=route.authority_scope.digest,
-                    granted_by="local.node.operator",
-                )
+            self.grant(route.authority_scope)
             counts_after_grant = self._durable_counts()
 
             second = self._service.inspect_authorization(
@@ -298,15 +338,11 @@ class ProductionRelevanceQueryServiceTests(unittest.TestCase):
 
     def test_retained_focus_seals_membership_without_copying_transcript(self) -> None:
         with (
-            patch(
-                "branespace.app.services.relevance.query.focus.SQLiteMessageRelevanceSource"
-            ) as source,
-            patch("branespace.app.services.relevance.query.focus.SQLiteFeedbackStore") as feedback,
+            patch.object(SQLiteMessageRelevanceSource, "focus_revision", return_value=(300, 501)),
+            patch.object(SQLiteFeedbackStore, "context_revision", return_value=502),
         ):
-            source.return_value.focus_revision.return_value = (300, 501)
-            feedback.return_value.context_revision.return_value = 502
             focus = self._service._read_completed_focus(
-                focus_session_id=_id(10), focus_turn_id=None
+                focus_session_id=self._focus, focus_turn_id=None
             )
         self.assertEqual(
             dict(focus.authority_query["snapshot"]),
@@ -382,7 +418,7 @@ class ProductionRelevanceQueryServiceTests(unittest.TestCase):
         focus = RelevanceCompletedFocus(
             context_focus={
                 "authority_id": "ai.branespace.core.conversations/local",
-                "conversation_brane_id": _id(40),
+                "conversation_brane_id": self._focus,
                 "conversation_version_brane_id": _id(41),
                 "completed_content_revision": 2,
                 "completed_content_digest": _sha("a"),
@@ -394,7 +430,7 @@ class ProductionRelevanceQueryServiceTests(unittest.TestCase):
                 "snapshot": {"message_count": 1, "feedback_revision": 0},
             },
             focus_digest=_sha("b"),
-            focus_session_id=_id(40),
+            focus_session_id=self._focus,
             focus_turn_id=None,
         )
 
@@ -414,16 +450,7 @@ class ProductionRelevanceQueryServiceTests(unittest.TestCase):
                 resolve_grants=False,
             )
         assert ungranted.authority_scope is not None
-        with closing(connect_existing_database(database_path(self._home))) as connection:
-            SQLiteScopedPermissionGrantStore(connection).grant(
-                caller_plugin_id="ai.branespace.shell.spatial",
-                capability_name="relevance.query",
-                risk_class=RiskClass.HIGH,
-                authority_scope_schema_id="relevance.query.authority_scope.v1",
-                authority_scope=ungranted.authority_scope.payload,
-                authority_scope_digest=ungranted.authority_scope.digest,
-                granted_by="local.node.operator",
-            )
+        self.grant(ungranted.authority_scope)
         with (
             patch(
                 "branespace.app.services.relevance.sources.catalog.resolve_canonical_source_authority",
@@ -756,6 +783,7 @@ class ProductionRelevanceQueryServiceTests(unittest.TestCase):
     def test_core_local_claims_reject_tombstoned_target_parent_and_lineage(self) -> None:
         activated = activated_record(authority=authority_declaration())
         activated.declaration.stable_brane_type = "example.record"
+        request = SimpleNamespace(payload={"focus": {"conversation_brane_id": self._focus}})
         discovered = _DiscoveredRoute(source=source())
 
         for case_index, tombstoned_role in enumerate(
@@ -765,7 +793,7 @@ class ProductionRelevanceQueryServiceTests(unittest.TestCase):
             with self.subTest(tombstoned_role=tombstoned_role):
                 references = tuple(
                     {
-                        "authority_id": "example.records/core_local",
+                        "authority_id": "example.records/local",
                         "brane_id": _id(1_000 + case_index * 10 + offset),
                         "brane_type_id": "example.record",
                         "version_brane_id": _id(2_000 + case_index * 10 + offset),
@@ -786,6 +814,8 @@ class ProductionRelevanceQueryServiceTests(unittest.TestCase):
                     store = SQLiteDomainRecordProjectionStore(connection)
                     for row in rows:
                         store.create(row)
+                for row in rows:
+                    self.own_record(row.record_id)
 
                 claim = {
                     "target": references[0],
@@ -800,7 +830,7 @@ class ProductionRelevanceQueryServiceTests(unittest.TestCase):
                     self.assertTrue(
                         self._service._core_local_claims_are_current(
                             discovered,
-                            request=SimpleNamespace(),
+                            request=request,
                             response=SimpleNamespace(claims=(claim,)),
                         )
                     )
@@ -832,10 +862,33 @@ class ProductionRelevanceQueryServiceTests(unittest.TestCase):
                     self.assertFalse(
                         self._service._core_local_claims_are_current(
                             discovered,
-                            request=SimpleNamespace(),
+                            request=request,
                             response=SimpleNamespace(claims=(claim,)),
                         )
                     )
+
+    def own_record(self, record_id):
+        with self._service._storage_provider.session() as session, session.transaction() as scope:
+            identity = session.local_identity.read()
+            principal = PrincipalScope(identity.principal_id, identity.private_space_id)
+            registry = BraneRegistryService(
+                branes=session.branes,
+                relations=session.relations,
+                events=session.events,
+                transactions=session.transactions,
+            )
+            with patch("branespace.kernel.services.branes.service.new_id", return_value=record_id):
+                registry.create_brane_in_current_transaction(
+                    scope=scope, brane_type="example.record", actor_id=principal.principal_id
+                )
+            record_resource_ownership(
+                registry=registry,
+                ownership=session.ownership,
+                transaction_scope=scope,
+                principal_scope=principal,
+                resource_id=record_id,
+                actor_id=principal.principal_id,
+            )
 
     def _durable_counts(self) -> tuple[int, int, int]:
         with closing(connect_existing_database(database_path(self._home))) as connection:

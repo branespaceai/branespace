@@ -17,10 +17,9 @@ from branespace.kernel.domain.computer.resources.artifact_approvals import (
 )
 from branespace.kernel.domain.tools.agent.values.json_values import parse_bounded_json
 from branespace.kernel.domain.tools.agent.values.primitives import require_correlation_id
-
-
-class ComputerArtifactApprovalPersistenceError(RuntimeError):
-    """Canonical approval could not be proved; this does not assert effect failure."""
+from branespace.kernel.ports.computer.artifact_approvals import (
+    ComputerArtifactApprovalPersistenceError,
+)
 
 
 class SQLiteComputerArtifactApprovalStore:

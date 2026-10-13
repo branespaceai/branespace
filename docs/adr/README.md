@@ -145,6 +145,110 @@ otherwise it merely builds on the prior decision.
 
 ## Current Decision Spine
 
+[ADR-173](decisions/governance/ADR-173-stable-principals-and-private-resource-authority.md)
+owns stable offline principals, optional context-scoped external identity and
+private resource authority. Login, resource access, capabilities and administrator
+roles remain distinct; the local HTTP bearer is not person identity. Its coordinated
+2026-10-05 ADR-143 clarification retains only content-free, canonically proven
+private deletion receipt and cleanup authority after graph removal, never content
+read, restoration or new-key success.
+Its coordinated restoration amendment preserves principals and ownership while
+requiring exact new-history membership/grant reconfirmation and newly issued API
+proof beyond cutover; it does not equate token issuance with interactive sign-in.
+Its 2026-10-12 ID restoration amendment requires closed maintenance and independent
+current-state reconciliation before preserving passwords. Restored sessions,
+one-time credentials, consent and signing keys are retired; client reopening
+requires separate current registration/resource reconciliation and operator
+approval. Same-deployment identity remains stable. This is ID's independent
+authority, not Core restoration or a promise of immediate cached-token revocation.
+Its same-day lifecycle clarification separates reconciliation, explicit client
+repair and final completion. Completion verifies the approved registrations and
+consumes the repair window; fresh confidential credentials are retained before
+activation. No current revocation, owner binding or shared resource policy is
+implicitly replaced by repair.
+[ADR-174](decisions/surfaces/ADR-174-managed-core-service-and-maintenance-authority.md)
+owns the designated managed Core service, independently enrolled opaque node
+credentials, origin-node execution, current disclosure authority, independent
+maintenance proof and transaction/DDL handoff. Separate old-attempt evidence
+authority grants no new work or unknown-outcome rewrite. Its 2026-10-05
+owner-confirmed queue clarification requires an exact human-session Resume arm,
+fresh human/enrolled-origin proof and atomic head acceptance. Sign-out, expiry or
+restart closes new promotion; accepted attempts retain their separate custody.
+Recognized restoration retains newer/uncertain work metadata for independent
+operator review and disposition, never old-credential intake or effect replay.
+Its coordinated ADR-132 clarification admits bounded private artifact import
+and exact-version retrieval under the same current service/resource authority,
+without admitting Agent attachments or sharing local material on context join.
+[ADR-175](decisions/substrate/ADR-175-startup-selected-core-storage-adapters.md)
+owns independently admitted startup storage, SQLite as bundled default and
+engine-independent persistence invariants. Feature activation and plugin-private
+stores remain separate. Its coordinated ADR-010 clarification persists explicit
+grants through the selected Core adapter without changing local grant authority,
+tuple, lifecycle, registered risk or fixed recovery. Its native pre-Core setup
+profile has distinct temporary authority and recoverable owned OS-vault credential
+custody; it neither depends on database-backed browser bindings nor becomes
+ordinary Core authority. Managed maintenance retains ADR-174's exact independent
+operator and drain boundaries.
+Its 2026-10-12 inspection clarification permits an explicit selected-adapter
+connection probe with transient credentials, without vault or database writes;
+passing the probe grants no initialization authority.
+The same-deployment restoration amendment preserves immutable initialization,
+advances current history under an external admission anchor, and requires a
+captured complete current tail. ADR-143 known deletion exclusions survive; missing
+tail disaster recovery and deployment transfer remain outside the initial profile.
+Acceptance authorizes implementation, not engine or
+enterprise production eligibility. No normative companion is introduced.
+Its 2026-10-10 factory clarification keeps private bootstrap files and credential
+ownership with the host. Bundled and separately packaged storage implementations
+consume the same captured revision, destination and read-only credential contract;
+the contract's availability does not itself admit an external package.
+Its setup clarification selects an exact admitted provider artifact and renders
+bounded inert non-secret field declarations. Adapter ports own credential probes;
+the host still creates references and owns vault custody and recovery.
+Its 2026-10-12 transport amendment admits explicit personal loopback TCP,
+verified TLS otherwise, driver/system trust and bounded public CA import;
+managed/network downgrades remain forbidden.
+
+The 2026-10-05 admission review found three independent decisions: person/resource
+authority, managed deployment ownership and startup persistence trust. Folding
+these into local transport or SQLite mechanics would hide new authority. Their
+reciprocal amendments preserve existing local profiles and effect semantics.
+No prior identity is retired; ADR-172 remains reserved and current.
+
+The bounded setup and managed-queue amendments retain those owners: startup trust
+and boot credential custody belong to ADR-175; enrolled-origin promotion and
+maintenance belong to ADR-174; pending-input lifecycle remains ADR-134. Review
+found no independent new decision requiring another number or consolidation:
+merging them would combine startup trust, resource lifecycle and runtime authority.
+Existing personal queue and ordinary browser/secret profiles remain unchanged.
+No identity retires and no normative companion is added.
+
+The coordinated restore amendment passed the same admission questions: recognized
+same-deployment rollback forces lineage, authority and retained-evidence rules,
+but none requires a new owner or ADR identity. ADR-175 owns the external anchor
+and lineage, ADR-174 closed maintenance and old-attempt custody, ADR-173 renewed
+membership/grants/proof, ADR-134 current-history intake cohorts and historical
+inspection, and ADR-143 preserved deletion exclusions. It does not
+authorize continuous rollback detection, ID recovery or a production-ready backup
+implementation. No retired identity or companion changes.
+
+The subsequent bounded ADR-173 ID recovery amendment applies the owner's explicit
+password-preservation decision to a native rollback that revived a revoked session,
+used code and replaced password. Its current-state proof and credential authority
+are durable, but their owner already exists in ADR-173: the novelty gate rejects
+a new number. Resetting all passwords and deferring ID recovery were alternatives;
+reconciliation preserves only independently proven current credentials. Core's
+restore decision remains unchanged; no identity retires or companion is added.
+
+The bounded ADR-010/175 grant-persistence clarification passed all admission
+questions: existing permission commands, inspection and preflight force selection
+now (**concrete pressure**); canonical policy persistence is **durable** and
+engine-independent (**stability**). A separate local policy database splits Core
+authority, while deferral leaves those consumers SQLite-bound (**alternatives**).
+Existing ADR-010 policy and ADR-175 persistence cover the choice (**novelty** and
+**ownership**). Consolidation would mix permission semantics with startup trust;
+this amendment adds no distinct owner, decision, companion or retired identity.
+
 [ADR-172](decisions/agents/ADR-172-plugin-owned-schedules-and-core-owned-occurrences.md)
 owns replaceable calendar calculation, canonical scheduled occurrence admission,
 skipped missed runs, and finite deferred local presentation custody. It adds the
@@ -896,6 +1000,8 @@ one distinct Memory-aware agent profile, a typed provider-owned content-free
 model target/options query over exact non-secret connection settings, and one
 Memory-specific read-only active-generation pin facet before final binding and
 during exact revectorization start, Job acquisition, and restart reacquisition.
+ADR-175 applies selected Core persistence to that Job authorization and its
+acquisition/cutover custody; provider-private corpus custody remains under ADR-121.
 Its 2026-09-11 amendment separates provider-declared embedding semantics from
 executable provenance. Exact historical descriptors survive artifact-only
 updates when successful activation evidence, verified stages and all semantic
@@ -1100,8 +1206,9 @@ engines. Its sole normative companion fixes only the first direct-supervised
 profile: safe runtime resource resolution, private binding, token-keyed plan
 commitment, `local.cli` controlling-terminal approval, exact one-attempt
 ordering, alias-collapsed durable quarantine, CLI/HTTP parity, and the dedicated
-provider-supervisor registration gate. It does not admit Run delegation or an
-agent computer role. ADR-163 adds a separate opaque restart-stable selection id
+provider-supervisor registration gate. ADR-175 applies selected Core persistence
+with the same consent, atomic reservation, fresh readback and uncertain-effect
+rules. The direct profile grants no Run delegation or agent computer role. ADR-163 adds a separate opaque restart-stable selection id
 for durable profile intent while preserving the generation-local resource
 reference as the mandatory direct-operation and anti-replay handle.
 
@@ -1216,6 +1323,11 @@ existing ADR-065 graph and object identities. It does not widen either accepted
 Agent Run request: imported material is not available to a model or computer
 resource until a later exact attachment-aware profile defines contextual role,
 materialization or multimodal encoding, egress, and lifecycle semantics.
+ADR-174's managed counterpart retains those material/attachment boundaries and
+adds exact private service custody and current-authority reads. Its admission
+review found concrete pressure from managed object consumers and no independent
+durable choice beyond ADR-173 ownership, ADR-174 custody and ADR-132 materiality.
+No new ADR identity, normative companion or retired decision is introduced.
 
 ADR-133 admits one host-owned, monotonic runtime-generation expansion for the
 closed first-party onboarding set. It lets the shared CLI and HTTP/Web
@@ -1241,6 +1353,9 @@ The 2026-10-04 ADR-134/159 amendment adds event-backed pending operator inputs,
 Core-owned serial handoff, pause-on-failure review (including pre-turn routing), and optional explicitly labelled
 user context at supported function-tool model boundaries. It preserves the single
 active turn, exact selection, instruction separation and approval boundaries.
+ADR-174's 2026-10-05 managed clarification adds exact enrolled-origin and human
+session Resume custody without persisting a human token or replaying an uncertain
+handoff. Fresh sign-in alone cannot restart pending managed work.
 
 ADR-134 admits a Core-owned durable Agentic session over the existing
 conversation identity and the first explicit conversation-turn brane and state
@@ -1606,7 +1721,7 @@ is preserved at annotated tag `adr-baseline-2026-07-12`, commit
 its current anchor where one exists. Current files must not cite removed ADRs;
 historical records available through named baselines may retain old references
 that resolve through the map and baseline. Removed and allocated numbers are
-permanently reserved. The next eligible number is `172`.
+permanently reserved. The next eligible number is `176`.
 
 Do not create redirect stubs, symlink forests, duplicate archive ADRs, or a
 second authoritative register.

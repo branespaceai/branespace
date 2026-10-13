@@ -107,6 +107,7 @@ def _recall_participant(fixture: plan_fixtures._Fixture):
 def _grant_exact_authority(fixture, participant) -> None:
     arguments = {
         "home": fixture.app_home,
+        "storage_provider": fixture.runtime._publication_metadata.storage_provider,
         "caller_plugin_id": participant.binding.caller_plugin_id,
         "selection": participant.selection,
         "command_origin": LOCAL_CLI_COMMAND_ORIGIN,

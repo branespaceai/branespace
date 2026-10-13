@@ -43,6 +43,8 @@ class ScheduledExecution:
         configuration["presenter_registry"] = registry
         self.tools = AppFunctionToolWebEndpoint(
             **configuration,
+            storage_provider=public._consents.provider,
+            expected_history=public._consents._history,
             shell_origin=public._origin,
             lifecycle_admission=public._lifecycle_admission,
         )
@@ -58,6 +60,7 @@ class ScheduledExecution:
                 vault=parent._vault,
                 remote_catalog=parent._catalog,
                 _recover_on_start=False,
+                execution=parent._execution,
             )
 
     def dispatch(self):
@@ -124,11 +127,28 @@ class ScheduledExecution:
             )
 
     def claim_presentation(self, session_id, turn_id):
-        if (
-            self._closed
-            or self._submitted is None
-            or (session_id != self.occurrence.session_id or turn_id != self._submitted.turn.turn_id)
-        ):
+        if self._closed or session_id != self.occurrence.session_id:
+            raise ScheduleConflict("This scheduled presentation is unavailable.")
+        if self._submitted is None:
+            # Turn acceptance links the occurrence atomically, before the
+            # dispatch/routing acknowledgement reaches this live owner. Report
+            # that exact handoff without publishing a key or acknowledging it.
+            with self.scheduler.service.transaction(readonly=True) as store:
+                current = store.occurrence(self.occurrence.occurrence_id)
+            if (
+                not self._closed
+                and current is not None
+                and current.state == "running"
+                and (current.session_id, current.turn_id) == (session_id, turn_id)
+            ):
+                return dict(
+                    state="pending",
+                    occurrence_id=current.occurrence_id,
+                    session_id=session_id,
+                    turn_id=turn_id,
+                )
+            raise ScheduleConflict("This scheduled presentation is unavailable.")
+        if turn_id != self._submitted.turn.turn_id:
             raise ScheduleConflict("This scheduled presentation is unavailable.")
         # This is a per-occurrence rendezvous credential, not a browser binding.
         # Its registry is reachable by precisely one admitted execution owner.

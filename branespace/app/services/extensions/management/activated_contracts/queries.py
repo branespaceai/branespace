@@ -8,11 +8,14 @@ from branespace.app.runtime.plugins.sources import (
     discover_activation_manifest_candidates,
     discover_source_plugins,
 )
-from branespace.app.services.extensions.management.lifecycle.queries import (
-    activation_statuses_for_home,
-    lifecycle_records_for_home,
+from branespace.app.services.extensions.management.persistence.storage import (
+    plugin_configuration_storage,
 )
 from branespace.bootstrap.home.paths import resolve_home
+from branespace.kernel.domain.extensions.plugins import (
+    PLUGIN_ACTIVATION_FAILED_EVENT_TYPE,
+    PLUGIN_ACTIVATION_SUCCEEDED_EVENT_TYPE,
+)
 from branespace.kernel.domain.substrate.json_values import to_json_compatible
 from branespace.kernel.services.capabilities.catalog import (
     CapabilityCatalog,
@@ -23,6 +26,7 @@ from branespace.kernel.services.extensions.plugins.activated_contracts import (
     ActivatedPluginManifest,
     currently_activated_plugin_manifests,
 )
+from branespace.kernel.services.extensions.plugins.activation import activation_statuses_from_events
 from branespace.kernel.services.extensions.plugins.connection_type_catalog import (
     DeclaredPluginConnectionType,
     DeclaredPluginConnectionTypeCatalog,
@@ -58,13 +62,20 @@ def list_activated_plugin_contracts(
     home: Path | None,
     plugin_source_roots: Iterable[Path],
     database=None,
+    storage_provider=None,
+    storage_session=None,
 ) -> ActivatedPluginContractCatalogResult:
+    """Read detached contracts; an explicit session belongs to the caller's snapshot/writer."""
+    if sum(value is not None for value in (database, storage_provider, storage_session)) > 1:
+        raise ValueError("activated contract storage is ambiguous")
     app_home = resolve_home(home)
     source_roots = tuple(plugin_source_roots)
     discovery = discover_source_plugins(source_roots)
-    lifecycle_records, lifecycle_error = lifecycle_records_for_home(app_home, database=database)
-    activation_statuses, activation_error = activation_statuses_for_home(
-        app_home, database=database
+    lifecycle_records, lifecycle_error, activation_statuses, activation_error = _activation_facts(
+        app_home,
+        database=database,
+        storage_provider=storage_provider,
+        storage_session=storage_session,
     )
     activation_candidates = discover_activation_manifest_candidates(discovery)
 
@@ -134,6 +145,29 @@ def list_activated_plugin_contracts(
             for connection_type in connection_type_catalog.connection_types()
         ),
     )
+
+
+def _activation_facts(home, *, database, storage_provider, storage_session):
+    if database is not None:
+        raise TypeError("Plugin catalogs require a storage session, not a native connection.")
+    try:
+        if storage_session is not None:
+            return _session_activation_facts(storage_session)
+        provider = plugin_configuration_storage(home, storage_provider)
+        with provider.session(readonly=True) as session, session.read_snapshot():
+            facts = _session_activation_facts(session)
+        return facts
+    except Exception:
+        # Neither a partial list nor adapter diagnostics are a usable catalog.
+        return (), "selected storage unavailable", {}, "selected storage unavailable"
+
+
+def _session_activation_facts(session):
+    records = session.lifecycle.list_records()
+    events = session.events.list_events_by_type(
+        event_types=(PLUGIN_ACTIVATION_SUCCEEDED_EVENT_TYPE, PLUGIN_ACTIVATION_FAILED_EVENT_TYPE)
+    )
+    return records, None, activation_statuses_from_events(events), None
 
 
 def activated_plugin_result(record: ActivatedPluginManifest) -> ActivatedPluginResult:

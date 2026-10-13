@@ -28,6 +28,7 @@ class ChannelHostCliTests(unittest.TestCase):
             "plugin",
         )
         calls.runtime = object()
+        calls._storage_provider = object()
         destination = {
             "account_id": "account",
             "chat_id": "chat",
@@ -50,7 +51,9 @@ class ChannelHostCliTests(unittest.TestCase):
             patch.object(setup, "prepare_function_tool_profile", return_value=profile),
             patch.object(setup, "AgentSessionService", return_value=sessions),
             patch.object(
-                setup, "_channel_records", side_effect=lambda _: nullcontext((authority, tx))
+                setup,
+                "_channel_records",
+                side_effect=lambda _, **options: nullcontext((authority, tx)),
             ),
         ):
             for reply, review in ((True, False), (False, True)):
@@ -89,6 +92,7 @@ class ChannelHostCliTests(unittest.TestCase):
         out = io.StringIO()
         with (
             patch.object(channels, "plugin_source_roots_from_args", return_value=()),
+            patch.object(channels, "select_core_storage"),
             patch.object(
                 channels,
                 "_channel_records",

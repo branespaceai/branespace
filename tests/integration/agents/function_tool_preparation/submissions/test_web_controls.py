@@ -40,6 +40,7 @@ from tests.integration.agents.function_tools.profiles.test_http_presets import (
     services,
 )
 from tests.support.http.fakes import FakeAuthorityVerifier
+from tests.support.substrate.home import sqlite_storage_provider
 from tests.system.computer.executions import lifespan_fixtures as lifespan_fixture
 
 
@@ -61,7 +62,7 @@ class FunctionToolWebHttpWorkerTests(endpoint_fixture.FunctionToolHostedWebEndpo
                     ),
                     function_tool_web_endpoint=self.endpoint,
                     function_tool_inspection_endpoint=AppFunctionToolInspectionEndpoint(
-                        app_home=self.h.home
+                        storage_provider=sqlite_storage_provider(self.h.home), app_home=self.h.home
                     ),
                     agent_session_endpoint=AppAgentSessionEndpoint(
                         service=self.f.f.sessions, worker=None

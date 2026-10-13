@@ -2,8 +2,6 @@
 
 from __future__ import annotations
 
-from contextlib import closing
-
 from branespace.app.services.agents.runs.sequential.construction.operation.operation import (
     SequentialResponseConstructionOperationUnavailable,
     SequentialResponseConstructionOperationWithheld,
@@ -32,16 +30,12 @@ from branespace.app.services.agents.runs.sequential.http.construction.sink impor
     _execute_local_http_sequential_response_construction_operation,
     _withhold_retained_local_http_sequential_response_construction_operation,
 )
-from branespace.data_layer.sqlite.database.manager import (
-    connect_existing_database,
-    database_path,
-)
-from branespace.data_layer.sqlite.substrate.events.store import SQLiteEventStore
 from branespace.kernel.domain.agents.construction.sequential_response_construction_command_results import (
     AgentRunSequentialResponseConstructionCommandResult,
     AgentRunSequentialResponseConstructionCommandResultState,
 )
 
+from ...inspection.events import SelectedSequentialEventReader
 from .foreground import (
     _claim_and_ack_local_http_foreground_outcome,
     _reconcile_local_http_response_construction_foreground,
@@ -113,12 +107,15 @@ def _execute_initialized_local_http_response_construction(owner: object) -> None
     projection_custody = launch._claim_projection_custody()
     with owner._lock:
         owner._projection_custody = projection_custody
-    with closing(connect_existing_database(database_path(owner._app_home))) as connection:
-        _launch_and_prepare_sequential_response_construction_execution(
-            destination=launch,
-            computer_process_gates=owner._gates,
-            event_reader=SQLiteEventStore(connection),
-        )
+    _composition, session, _memory = launch._preparation_inputs()
+    session._require_thread()
+    _launch_and_prepare_sequential_response_construction_execution(
+        destination=launch,
+        computer_process_gates=owner._gates,
+        event_reader=SelectedSequentialEventReader(
+            storage_provider=session._storage_provider, expected_history=session._history
+        ),
+    )
     launched = launch._claim_preparation_result()
     if type(launched) is not _SequentialResponseConstructionProductionLaunchResult:
         raise RuntimeError(_UNAVAILABLE) from None

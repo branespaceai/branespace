@@ -23,11 +23,65 @@ from branespace.kernel.domain.extensions.runtime import (
     require_non_empty,
     validate_payload,
 )
+from branespace.kernel.ports.extensions.runtime import (
+    RUNTIME_READ_FAILED_REASON,
+    RuntimeReadError,
+)
 
 
 class SQLiteRuntimeStore:
     def __init__(self, connection: sqlite3.Connection) -> None:
         self._connection = connection
+
+    def read_jobs(self, *, limit: int) -> tuple[Job, ...]:
+        _require_inspection_limit(limit)
+        rows = self._connection.execute(
+            "SELECT * FROM jobs ORDER BY created_at, id COLLATE BINARY LIMIT ?", (limit,)
+        ).fetchall()
+        return _materialize_runtime_rows(label="jobs", rows=rows, mapper=job_from_row)
+
+    def read_runs_for_job(self, *, job_id: str, limit: int) -> tuple[Run, ...]:
+        job_id = require_non_empty("job_id", job_id)
+        _require_inspection_limit(limit)
+        rows = self._connection.execute(
+            "SELECT * FROM runs WHERE job_id = ? ORDER BY created_at, id COLLATE BINARY LIMIT ?",
+            (job_id, limit),
+        ).fetchall()
+        return _materialize_runtime_rows(label="runs", rows=rows, mapper=run_from_row)
+
+    def read_jobs_for_invocation(
+        self, *, job_type: str, invocation_id: str, limit: int
+    ) -> tuple[Job, ...]:
+        job_type = require_non_empty("job_type", job_type)
+        invocation_id = require_non_empty("invocation_id", invocation_id)
+        _require_inspection_limit(limit)
+        rows = self._connection.execute(
+            "SELECT * FROM jobs WHERE job_type = ? "
+            "AND json_type(payload_json, '$.invocation_id') = 'text' "
+            "AND json_extract(payload_json, '$.invocation_id') = ? "
+            "ORDER BY created_at, id COLLATE BINARY LIMIT ?",
+            (job_type, invocation_id, limit),
+        ).fetchall()
+        return _materialize_runtime_rows(label="jobs", rows=rows, mapper=job_from_row)
+
+    def read_moves_for_run(
+        self, *, run_id: str, limit: int, after_sequence: int = 0
+    ) -> tuple[Move, ...]:
+        run_id = require_non_empty("run_id", run_id)
+        _require_inspection_limit(limit)
+        if type(after_sequence) is not int or not 0 <= after_sequence < 2**63:
+            raise RuntimeValidationError("move sequence boundary is invalid.")
+        rows = self._connection.execute(
+            "SELECT * FROM moves WHERE run_id = ? AND sequence > ? ORDER BY sequence LIMIT ?",
+            (run_id, after_sequence, limit),
+        ).fetchall()
+        return _materialize_runtime_rows(label="moves", rows=rows, mapper=move_from_row)
+
+    def count_moves_for_run(self, *, run_id: str) -> int:
+        run_id = require_non_empty("run_id", run_id)
+        return self._connection.execute(
+            "SELECT COUNT(*) FROM moves WHERE run_id = ?", (run_id,)
+        ).fetchone()[0]
 
     def create_job(self, *, job_type: str, payload: Mapping[str, Any]) -> Job:
         normalized_job_type = require_non_empty("job_type", job_type)
@@ -219,11 +273,9 @@ class SQLiteRuntimeStore:
         return int(row[0])
 
 
-class RuntimeReadError(RuntimeError):
-    """Raised when runtime state cannot be read from SQLite."""
-
-
-RUNTIME_READ_FAILED_REASON = "runtime state could not be read."
+def _require_inspection_limit(limit):
+    if type(limit) is not int or not 1 <= limit <= 100:
+        raise RuntimeValidationError("limit must be between 1 and 100.")
 
 
 def _materialize_runtime_rows[RowT](

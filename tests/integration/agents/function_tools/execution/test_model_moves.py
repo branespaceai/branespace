@@ -12,6 +12,7 @@ import json
 import shutil
 import tempfile
 import unittest
+from contextlib import contextmanager
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -100,6 +101,7 @@ from tests.contract.tools.agent.test_worker_session_v2 import function_session_b
 from tests.integration.agents.function_tools.profiles import test_tool_options as fixture
 from tests.integration.agents.function_tools.profiles.test_saved_presets import document
 from tests.support.extensions.contract_sidecars import base_manifest_data
+from tests.support.substrate.home import sqlite_session
 from tools.repository.repository_paths import REPOSITORY_ROOT
 
 AGENT_PLUGIN = "ai.branespace.fixture.function_agent"
@@ -300,6 +302,8 @@ def register(context):
         self.connection = connect_database(database_path(self.home))
         self.addCleanup(self.connection.close)
         self.transactions = SQLiteUnitOfWork(self.connection)
+        self.storage = sqlite_session(self.connection, self.transactions)
+        self.history = self.storage.history.current()
         self.store, self.events = (
             SQLiteRuntimeStore(self.connection),
             SQLiteEventStore(self.connection),
@@ -307,6 +311,8 @@ def register(context):
         self.runtime = RuntimeService(
             runtime=self.store, events=self.events, transactions=self.transactions
         )
+        with self.storage.read_snapshot():
+            model_policy = model_policy or self.storage.agent_run_policy.inspect()
         self.claim = None
         if session_initializer is not None:
             self.claim = session_initializer(home=self.home, binding=self.binding)
@@ -357,8 +363,8 @@ def register(context):
         scope = scope_type(tool_binding)
         self.leaf = FunctionToolLeafScope(scope.schema_id, scope.payload)
         self.admission = FunctionToolRunAdmission(
-            connection=self.connection,
-            transactions=self.transactions,
+            storage=self.storage,
+            expected_history=self.history,
             binding=self.binding,
             job_id=job.id,
             run_id=run.id,
@@ -442,7 +448,6 @@ def register(context):
         )
         self.bound = _BoundFunctionToolModel(**self.bound_arguments())
         self.moves = FunctionToolModelMoves(
-            connection=self.connection,
             bound=self.bound,
             deadline=self.deadline,
             utc_now=lambda: self.now,
@@ -468,8 +473,8 @@ def register(context):
             custody=self.custody,
             identity=self.identity,
             session=self.outer,
-            connection=self.connection,
-            transactions=self.transactions,
+            storage=self.storage,
+            expected_history=self.history,
         )
 
     def set_response(self, response):
@@ -532,14 +537,21 @@ def register(context):
         self.assertEqual(self.requests(), [])
         self.assertIs(self.store.list_moves_for_run(self.run.id)[0].state, MoveState.FAILED)
 
+    @contextmanager
+    def missing_readback(self, owner, method):
+        snapshot = self.moves._snapshot
+
+        @contextmanager
+        def unreadable():
+            with snapshot(), patch.object(owner, method, return_value=None):
+                yield
+
+        with patch.object(self.moves, "_snapshot", unreadable):
+            yield
+
     def test_lost_intent_ack_preserves_running_prefix_without_provider_call(self):
-        read = self.moves._events.get_event
         with (
-            patch.object(
-                self.moves._events,
-                "get_event",
-                side_effect=lambda key: read(key) if self.connection.in_transaction else None,
-            ),
+            self.missing_readback(self.moves._events, "get_event"),
             self.assertRaises(SequentialMoveOutcomeUnknown),
         ):
             self.invoke()
@@ -547,13 +559,8 @@ def register(context):
         self.assertIs(self.store.list_moves_for_run(self.run.id)[0].state, MoveState.RUNNING)
 
     def test_lost_terminal_ack_never_releases_or_replays_known_response(self):
-        read = self.moves._relations.get_relation
         with (
-            patch.object(
-                self.moves._relations,
-                "get_relation",
-                side_effect=lambda key: read(key) if self.connection.in_transaction else None,
-            ),
+            self.missing_readback(self.moves._relations, "get_relation"),
             self.assertRaises(SequentialMoveOutcomeUnknown),
         ):
             self.invoke()
@@ -744,8 +751,8 @@ def register(context):
                 transitioned_at=raw["issued_at"],
             )
         journal = FunctionToolInvocationJournal(
-            connection=self.connection,
-            transactions=self.transactions,
+            storage=self.storage,
+            expected_history=self.history,
             bindings=self.bindings,
             limits=RunToolLimits.from_bindings(
                 self.bindings, issued_at=raw["issued_at"], deadline=self.deadline

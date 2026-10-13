@@ -285,6 +285,7 @@ class SequentialModelMoveFacts:
             started = record_model_invocation_started_event(
                 app_home=self._custody.app_home,
                 context=self._event_context,
+                runtime_snapshot=self._prepared.runtime_loading_result,
             )
         except TransactionOutcomeUnknownError as exc:
             raise SequentialMoveOutcomeUnknown(
@@ -353,6 +354,7 @@ class SequentialModelMoveFacts:
         grant_state = _exact_grant_state(
             app_home=self._custody.app_home,
             child=self._custody.child,
+            runtime_snapshot=current.runtime,
         )
         if grant_state is not _CurrentInferenceChildState.READY:
             return self._failed_effect(
@@ -691,13 +693,12 @@ def matching_events(
     move_id: str | None = None,
     child_invocation_id: str | None = None,
 ) -> tuple[Event, ...]:
-    return tuple(
-        event
-        for event in ledger.list_events_by_type(event_types=event_types)
-        if (move_id is None or event.payload.get("move_id") == move_id)
-        and (
-            child_invocation_id is None or event.payload.get("invocation_id") == child_invocation_id
-        )
+    if move_id is None and child_invocation_id is None:
+        raise ValueError("model fact correlation is required")
+    # Acknowledgement requires exactly zero or one fact. Two witnesses prove
+    # ambiguity; additional rows cannot restore uniqueness.
+    return ledger.list_events_by_type(
+        event_types=event_types, limit=2, move_id=move_id, invocation_id=child_invocation_id
     )
 
 

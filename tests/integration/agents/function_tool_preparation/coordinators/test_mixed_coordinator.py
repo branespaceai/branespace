@@ -27,6 +27,7 @@ from tests.integration.agents.function_tools.profiles import test_tool_options a
 from tests.integration.extensions.runtime_core import (
     test_function_tool_contributions as declarations,
 )
+from tests.support.substrate.home import sqlite_storage_provider
 
 
 class MixedFunctionToolConversationTests(unittest.TestCase):
@@ -91,7 +92,9 @@ class MixedFunctionToolConversationTests(unittest.TestCase):
         self.assertEqual(len(scenario.displays), 1)
         self.assertEqual(len(scenario.f.owner.harness.requests()), 4)
         inspected = inspect_function_tool_run(
-            home=scenario.f.owner.harness.home, job_id=terminal.job_id
+            storage_provider=sqlite_storage_provider(scenario.f.owner.harness.home),
+            home=scenario.f.owner.harness.home,
+            job_id=terminal.job_id,
         )
         self.assertEqual(inspected["classification"], "completed")
         self.assertEqual(inspected["record"]["move_count"], 7)

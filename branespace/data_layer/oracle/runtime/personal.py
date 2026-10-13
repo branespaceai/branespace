@@ -1,0 +1,103 @@
+"""Personal Oracle bootstrap and maintenance under the host's independent custody."""
+
+from branespace.data_layer.oracle.database.connection import open_connection
+from branespace.data_layer.oracle.database.migrations import require_migration_history
+from branespace.data_layer.oracle.database.schema import _initialization_lock
+from branespace.data_layer.oracle.database.statements import row
+from branespace.data_layer.oracle.runtime.identity import inspect_core_identity
+from branespace.data_layer.oracle.runtime.privileges import (
+    grant_runtime_access,
+    require_runtime_privileges,
+)
+from branespace.data_layer.oracle.runtime.provider import OracleCoreStorageBootstrap
+from branespace.data_layer.oracle.runtime.provider_selection import (
+    _maintain_selection,
+    require_selected_revision,
+)
+from branespace.data_layer.oracle.transactions.unit_of_work import OracleUnitOfWork
+from branespace.kernel.domain.substrate.storage import CoreStorageUnavailable
+
+
+def _require_personal_namespace(connection):
+    present = row(
+        connection,
+        "SELECT 1 FROM all_tables WHERE owner=SYS_CONTEXT('USERENV','CURRENT_SCHEMA') "
+        "AND table_name='MANAGED_NAMESPACE_HISTORY'",
+    )
+    if (
+        present is not None
+        and row(connection, "SELECT 1 FROM managed_namespace_history FETCH FIRST 1 ROW ONLY")
+        is not None
+    ):
+        raise CoreStorageUnavailable(
+            "Managed Core requires its explicit namespace drain and barrier."
+        )
+
+
+class OraclePersonalCoreStorageBootstrap:
+    def __init__(self, operator, runtime):
+        self._operator, self._runtime = operator, runtime
+
+    def initialize(self, identity):
+        with open_connection(self._operator, namespace_required=False) as connection:
+            _require_personal_namespace(connection)
+        applied = OracleCoreStorageBootstrap(self._operator).initialize(identity)
+        with (
+            open_connection(self._operator) as connection,
+            _initialization_lock(connection, self._operator.namespace),
+        ):
+            _require_personal_namespace(connection)
+            if (
+                inspect_core_identity(
+                    connection, OracleUnitOfWork(connection), expected_store_id=identity.store_id
+                )
+                != identity
+            ):
+                raise CoreStorageUnavailable("Oracle initialization identity differs.")
+            grant_runtime_access(connection, self._runtime)
+        return applied
+
+    def require_ready(self, identity):
+        OracleCoreStorageBootstrap(self._runtime).require_ready(identity)
+        with open_connection(self._runtime) as connection:
+            transactions = OracleUnitOfWork(connection, readonly=True)
+            with transactions.read_snapshot():
+                _require_personal_namespace(connection)
+                require_runtime_privileges(connection, self._runtime)
+
+    def require_revision(self, revision):
+        with open_connection(self._runtime) as connection:
+            transactions = OracleUnitOfWork(connection, readonly=True)
+            with transactions.read_snapshot():
+                _require_personal_namespace(connection)
+                require_selected_revision(connection, revision, transactions=transactions)
+
+    def require_maintenance_target(self, identity):
+        with open_connection(self._operator) as connection:
+            transactions = OracleUnitOfWork(connection, readonly=True)
+            with transactions.read_snapshot():
+                _require_personal_namespace(connection)
+                if (
+                    inspect_core_identity(
+                        connection, transactions, expected_store_id=identity.store_id
+                    )
+                    != identity
+                ):
+                    raise CoreStorageUnavailable("Oracle maintenance identity differs.")
+                require_migration_history(connection, complete=False)
+
+    def maintain(self, before, after, migration_digest):
+        with (
+            open_connection(self._operator) as connection,
+            _initialization_lock(connection, self._operator.namespace) as lease,
+        ):
+            _require_personal_namespace(connection)
+            applied = _maintain_selection(
+                connection,
+                before=before,
+                after=after,
+                migration_digest=migration_digest,
+                require_custody=lease.require_held,
+            )
+            grant_runtime_access(connection, self._runtime)
+            return applied

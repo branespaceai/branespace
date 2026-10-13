@@ -8,11 +8,11 @@ from typing import Any
 
 from fastapi.testclient import TestClient
 
+from branespace.app.runtime.storage.selection import initialize_selected_core, select_core_storage
 from branespace.bootstrap.home.paths import ensure_home
 from branespace.data_layer.sqlite.database.manager import (
     connect_database,
     database_path,
-    initialize_database,
 )
 from branespace.data_layer.sqlite.substrate.events.store import SQLiteEventStore
 from branespace.data_layer.sqlite.substrate.settings.store import SQLiteSettingsStore
@@ -20,6 +20,7 @@ from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfW
 from branespace.kernel.domain.substrate.json_values import to_json_compatible
 from branespace.kernel.domain.substrate.settings import Setting
 from branespace.kernel.services.settings.service import SettingsService
+from tests.integration.substrate.settings.test_selected_settings_inspection import settings_client
 
 
 class HttpSettingSurfaceTests(unittest.TestCase):
@@ -28,7 +29,7 @@ class HttpSettingSurfaceTests(unittest.TestCase):
 
         with tempfile.TemporaryDirectory() as tmpdir:
             app_home = ensure_home(Path(tmpdir) / ".branespace")
-            initialize_database(app_home)
+            initialize_selected_core(app_home)
             api_key = set_setting(
                 app_home,
                 scope_type="plugin",
@@ -75,13 +76,14 @@ class HttpSettingSurfaceTests(unittest.TestCase):
                 },
             )
 
-    def test_settings_endpoint_reports_missing_database_without_creating_it(self) -> None:
-        from branespace.app.server.application.main import create_server_app
-
+    def test_settings_endpoint_reports_lost_database_without_recreating_it(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             app_home = ensure_home(Path(tmpdir) / ".branespace")
 
-            response = TestClient(create_server_app(app_home=app_home)).get(
+            initialize_selected_core(app_home)
+            provider = select_core_storage(app_home).plugin_configuration_storage()
+            database_path(app_home).unlink()
+            response = settings_client(app_home, provider).get(
                 "/api/v1/settings",
                 params={
                     "scope_type": "global",
@@ -94,7 +96,7 @@ class HttpSettingSurfaceTests(unittest.TestCase):
                 response.json(),
                 {
                     "app_home": str(app_home),
-                    "database_error": "database missing",
+                    "database_error": "settings registry could not be read.",
                     "scope_type": "global",
                     "scope_id": "default",
                     "limit": 50,
@@ -109,7 +111,7 @@ class HttpSettingSurfaceTests(unittest.TestCase):
 
         with tempfile.TemporaryDirectory() as tmpdir:
             app_home = ensure_home(Path(tmpdir) / ".branespace")
-            initialize_database(app_home)
+            initialize_selected_core(app_home)
 
             response = TestClient(create_server_app(app_home=app_home)).get("/api/v1/settings")
 
@@ -120,7 +122,7 @@ class HttpSettingSurfaceTests(unittest.TestCase):
 
         with tempfile.TemporaryDirectory() as tmpdir:
             app_home = ensure_home(Path(tmpdir) / ".branespace")
-            initialize_database(app_home)
+            initialize_selected_core(app_home)
             client = TestClient(create_server_app(app_home=app_home))
 
             for field_name, params in (

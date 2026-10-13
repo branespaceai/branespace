@@ -38,6 +38,7 @@ from tests.integration.agents.function_tools.profiles import test_tool_options a
 from tests.integration.extensions.runtime_core import (
     test_function_tool_contributions as declarations,
 )
+from tests.support.substrate.home import sqlite_storage_provider
 
 
 def local_authority_setup(owner):
@@ -119,7 +120,9 @@ class TypedFunctionToolCoordinatorTests(unittest.TestCase):
         self.assertIn(model_fixture.PRIVATE_TOOL_RESULT, canonical_json_bytes(requests[1]).decode())
         self.assertNotIn("discarded private tool trace", canonical_json_bytes(requests).decode())
         inspected = inspect_function_tool_run(
-            home=self.f.prepared.profile.home, job_id=result.job_id
+            storage_provider=sqlite_storage_provider(self.f.prepared.profile.home),
+            home=self.f.prepared.profile.home,
+            job_id=result.job_id,
         )
         self.assertEqual(inspected["classification"], "completed")
         self.assertEqual(inspected["record"]["known_attempt_count"], 1)
@@ -197,7 +200,11 @@ class ExecutionContextCoordinatorTests(unittest.TestCase):
         calls = self.f.owner.harness.requests()
         self.assertIn("plugin-defined result", canonical_json_bytes(calls[1]).decode())
         self.assertNotIn('"private_trace"', canonical_json_bytes(calls).decode())
-        inspected = inspect_function_tool_run(home=profile.home, job_id=result.job_id)
+        inspected = inspect_function_tool_run(
+            storage_provider=sqlite_storage_provider(profile.home),
+            home=profile.home,
+            job_id=result.job_id,
+        )
         self.assertEqual(inspected["classification"], "completed")
         self.assertEqual(inspected["record"]["known_attempt_count"], 1)
 

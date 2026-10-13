@@ -1,0 +1,542 @@
+"""Authenticated personal queue to registered history worker on selected storage.
+
+The native database is an explicitly composed disposable proof, not startup
+provider admission. Queue polling is advanced deterministically; accepted turns
+execute through the ordinary registered Engine and model worker.
+"""
+
+import json
+import os
+import time
+import unittest
+from contextlib import contextmanager
+from dataclasses import replace
+from datetime import UTC, datetime, timedelta
+from types import SimpleNamespace
+from unittest.mock import patch
+from uuid import uuid4
+
+from fastapi.testclient import TestClient
+
+from branespace.app.server.features.agents.agent_runs.composition import AppAgentRunCommand
+from branespace.app.server.features.agents.agent_sessions import (
+    AgentSessionWorker,
+    AppAgentSessionEndpoint,
+)
+from branespace.app.server.features.agents.agent_sessions.function_tools import (
+    AppFunctionToolWebEndpoint,
+)
+from branespace.app.server.features.agents.agent_sessions.pending_inputs import (
+    AppPendingInputEndpoint,
+)
+from branespace.app.services.agents.composition_presets import create_agent_run_composition_preset
+from branespace.app.services.agents.runs.core import revoke_agent_run_model_authority
+from branespace.app.services.agents.sessions import AgentSessionService
+from branespace.app.services.governance.local_access.http_command_authority import (
+    LocalHttpCommandAuthorityVerifier,
+)
+from branespace.app.services.governance.local_access.web_shell_presenter import (
+    InMemoryWebShellPresenterRegistry,
+    WebShellPresenterBootstrap,
+)
+from branespace.bootstrap.adapters.object_store.local.store import LocalObjectStore
+from branespace.kernel.domain.agents.sessions.session_turns import new_worker_generation_id
+from branespace.surfaces.http.application.asgi import create_asgi_app
+from tests.integration.agents.session_workers import test_selected_storage as worker_fixture
+from tests.integration.agents.sessions import http_session_fixtures as http
+
+TOKEN = "synthetic-personal-queue-token"
+ORIGIN = "http://127.0.0.1:18873"
+
+
+class SelectedQueueContract:
+    prepare = worker_fixture.PersonalWorkerContract.prepare
+    activate = worker_fixture.PersonalWorkerContract.activate
+    load_runtime = worker_fixture.PersonalWorkerContract.load_runtime
+
+    @contextmanager
+    def client(self, provider):
+        authority = f"app_home:{self.home.resolve()}"
+        generation = new_worker_generation_id()
+        registry = InMemoryWebShellPresenterRegistry(
+            host_generation_id=generation,
+            shell_origin=ORIGIN,
+            actor_id="local.node.operator",
+            authority_scope=authority,
+        )
+        presenter = registry.redeem(
+            bootstrap=WebShellPresenterBootstrap(handoff_code=registry.handoff_code),
+            shell_origin=ORIGIN,
+            actor_id="local.node.operator",
+            authority_scope=authority,
+            host_generation_id=generation,
+        )
+        service = AgentSessionService(
+            app_home=self.home, plugin_source_roots=self.roots, storage_provider=provider
+        )
+        command = AppAgentRunCommand(
+            app_home=self.home,
+            plugin_source_roots=self.roots,
+            runtime_loading_result=self.load_runtime(provider),
+            storage_provider=provider,
+        )
+        worker = AgentSessionWorker(
+            service=service,
+            command=command,
+            authority_scope=authority,
+            generation_id=generation,
+            poll_seconds=0.01,
+        )
+        sessions = AppAgentSessionEndpoint(service=service, worker=worker)
+        tools = AppFunctionToolWebEndpoint(
+            storage_provider=provider,
+            app_home=self.home,
+            plugin_source_roots=self.roots,
+            mounted_runtime=SimpleNamespace(
+                computer_resources=SimpleNamespace(host_generation_id=generation)
+            ),
+            remote_catalog=None,
+            presenter_registry=registry,
+            shell_origin=ORIGIN,
+            computer_process_gates=None,
+        )
+        queue = AppPendingInputEndpoint(
+            home=self.home,
+            session=sessions,
+            function_tools=tools,
+            routing=None,
+            execution=service._execution,
+        )
+        services = replace(
+            http.route_services(
+                sessions,
+                verifier=LocalHttpCommandAuthorityVerifier(
+                    expected_token=TOKEN, authority_scope=authority
+                ),
+            ),
+            pending_input_endpoint=queue,
+            lifespan_startup_service=worker,
+        )
+        try:
+            with TestClient(create_asgi_app(services=services)) as client:
+                yield SimpleNamespace(
+                    client=client,
+                    queue=queue,
+                    sessions=sessions,
+                    service=service,
+                    headers={
+                        "Authorization": f"Bearer {TOKEN}",
+                        "Origin": ORIGIN,
+                        "Branespace-Presenter-Session-Id": presenter.presenter_session_id,
+                    },
+                )
+        finally:
+            queue.close()
+            tools.close()
+            registry.close()
+
+    def create(self, harness):
+        response = harness.client.post(
+            http.PATH, headers=harness.headers | {"Idempotency-Key": "create"}, json={}
+        )
+        self.assertEqual(response.status_code, 201, response.text)
+        return response.json()["session"]["session_id"]
+
+    def command(self, text):
+        return dict(
+            input_id=str(uuid4()),
+            mode="queue",
+            family="ordinary",
+            submission=dict(
+                preset_id=self.preset.preset_id,
+                preset_revision=self.preset.revision,
+                goal=[dict(type="text", text=text)],
+            ),
+        )
+
+    def request(self, harness, session_id, method="GET", suffix="", *, body=None, status=200):
+        response = harness.client.request(
+            method,
+            f"{http.PATH}/{session_id}/inputs{suffix}",
+            headers=harness.headers,
+            json=body,
+        )
+        self.assertEqual(response.status_code, status, response.text)
+        self.assertEqual(response.headers["cache-control"], "no-store")
+        return response.json()
+
+    def edit(self, harness, session_id, input_id, action, **changes):
+        snapshot = self.request(harness, session_id)
+        item = next(item for item in snapshot["items"] if item["input_id"] == input_id)
+        return self.request(
+            harness,
+            session_id,
+            "POST",
+            "/" + input_id,
+            body=dict(revision=item["revision"], action=action, **changes),
+        )
+
+    def receipt(self, harness, session_id, input_id):
+        response = harness.client.get(
+            f"{http.PATH}/{session_id}/turn-submission",
+            params={"agent_provider_id": worker_fixture.plugins.EXTERNAL_AGENT_PROVIDER_ID},
+            headers=harness.headers | {"Idempotency-Key": "pending-input-" + input_id},
+        )
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(response.headers["cache-control"], "no-store")
+        return response.json()["turn_id"]
+
+    def dispatch(self, harness, session_id, input_id):
+        claimed = harness.queue.service.claim(session_id)
+        self.assertIsNotNone(claimed)
+        self.assertEqual(claimed.input_id, input_id)
+        harness.queue._dispatch(claimed)
+        turn_id = self.receipt(harness, session_id, input_id)
+        self.assertIsNotNone(turn_id)
+        return turn_id
+
+    def wait_for_turn(self, harness, session_id, turn_id, *, state="completed"):
+        deadline = time.monotonic() + 20
+        while time.monotonic() < deadline:
+            response = harness.client.get(f"{http.PATH}/{session_id}", headers=harness.headers)
+            self.assertEqual(response.status_code, 200, response.text)
+            turn = next(item for item in response.json()["turns"] if item["turn_id"] == turn_id)
+            if turn["state"] == state:
+                if state == "completed":
+                    self.assertEqual(turn["output_text_blocks"], ["captured history"])
+                return turn
+            self.assertIn(turn["state"], {"queued", "running"}, turn)
+            time.sleep(0.02)
+        self.fail(f"ordinary worker did not reach {state}: {turn}")
+
+    def calls(self):
+        if not self.call_log.exists():
+            return []
+        return [json.loads(line) for line in self.call_log.read_text().splitlines()]
+
+    def durable_state(self):
+        with self.reopen().session(readonly=True) as session, session.read_snapshot():
+            events = session.events.list_events()
+        objects = tuple(
+            sorted(
+                (str(path.relative_to(self.home)), path.read_bytes())
+                for path in (self.home / "objects").rglob("*")
+                if path.is_file()
+            )
+        )
+        return events, objects
+
+    def test_scheduled_dispatch_executes_once_and_is_inspected_over_http(self):
+        from branespace.app.services.agents.scheduling.service import ScheduledTasks
+        from tests.integration.agents.pending_inputs.test_scheduled_tasks import Calendar
+
+        self.prepare()
+        now = datetime(2026, 10, 4, 9, tzinfo=UTC)
+        with self.client(self.provider) as harness:
+            session_id = self.create(harness)
+            schedules = ScheduledTasks(
+                self.home, Calendar(), execution=harness.service._execution, clock=lambda: now
+            )
+            body = self.command("Scheduled question")["submission"]
+            schedules.save(
+                schedule_id=str(uuid4()),
+                expected_revision=0,
+                active=True,
+                definition=dict(
+                    title="Scheduled HTTP proof",
+                    provider_id="calendar.fixture",
+                    rule=dict(
+                        frequency="hourly",
+                        timezone="UTC",
+                        hour=9,
+                        minute=0,
+                        weekday=0,
+                        monthday=1,
+                        once_at="",
+                    ),
+                    conversation_mode="new",
+                    family="ordinary",
+                    submission=body,
+                ),
+            )
+            now += timedelta(hours=1)
+            (occurrence,) = schedules.claim_due()
+            occurrence = schedules.bind_session(occurrence, session_id)
+            headers = harness.headers | {"Idempotency-Key": "scheduled-" + occurrence.occurrence_id}
+            path = f"{http.PATH}/{session_id}/turns"
+            response = harness.client.post(path, headers=headers, json=body)
+            self.assertEqual(response.status_code, 422, response.text)
+            command = dict(
+                session_id=session_id,
+                idempotency_key=headers["Idempotency-Key"],
+                authority_scope=f"app_home:{self.home}",
+                preset_id=body["preset_id"],
+                preset_revision=body["preset_revision"],
+                model_id=None,
+                text_blocks=tuple(block["text"] for block in body["goal"]),
+            )
+            accepted = harness.sessions.submit_turn(**command)
+            turn_id = accepted.turn.turn_id
+            self.wait_for_turn(harness, session_id, turn_id)
+            schedules.reconcile()
+            with schedules.transaction() as store:
+                recorded = store.occurrence(occurrence.occurrence_id)
+                self.assertEqual((recorded.state, recorded.turn_id), ("completed", turn_id))
+            before = self.durable_state()
+            duplicate = harness.sessions.submit_turn(**command)
+            self.assertTrue(duplicate.duplicate)
+            self.assertEqual(duplicate.turn.turn_id, turn_id)
+            self.assertEqual(self.durable_state(), before)
+            self.assertEqual(len(self.calls()), 1)
+
+    def test_http_edits_order_actual_worker_and_reloaded_receipts(self):
+        self.prepare()
+        removed, edited, first = (
+            self.command("Remove this prompt"),
+            self.command("Original prompt"),
+            self.command("First question"),
+        )
+        with self.client(self.provider) as harness:
+            session_id = self.create(harness)
+            for command in (removed, edited, first):
+                self.request(harness, session_id, "POST", body=command, status=202)
+            self.edit(harness, session_id, removed["input_id"], "remove")
+            self.edit(harness, session_id, edited["input_id"], "edit", text="Second question")
+            self.request(
+                harness,
+                session_id,
+                "POST",
+                "/" + edited["input_id"],
+                body=dict(revision=1, action="edit", text="Stale replacement"),
+                status=409,
+            )
+            snapshot = self.edit(harness, session_id, first["input_id"], "earlier")
+            self.assertEqual(
+                [item["input_id"] for item in snapshot["items"]],
+                [first["input_id"], edited["input_id"]],
+            )
+            first_turn = self.dispatch(harness, session_id, first["input_id"])
+            self.wait_for_turn(harness, session_id, first_turn)
+            second_turn = self.dispatch(harness, session_id, edited["input_id"])
+            self.wait_for_turn(harness, session_id, second_turn)
+            self.assertEqual(self.request(harness, session_id)["items"], [])
+            duplicate = self.request(harness, session_id, "POST", body=first, status=202)
+            self.assertEqual(duplicate["items"], [])
+            forbidden = harness.client.post(
+                f"{http.PATH}/{session_id}/turns",
+                headers=harness.headers | {"Idempotency-Key": "pending-input-" + first["input_id"]},
+                json=first["submission"],
+            )
+            self.assertEqual(forbidden.status_code, 422, forbidden.text)
+        with self.client(self.reopen()) as harness:
+            self.assertEqual(self.receipt(harness, session_id, first["input_id"]), first_turn)
+            self.assertEqual(self.receipt(harness, session_id, edited["input_id"]), second_turn)
+            self.assertEqual(self.request(harness, session_id)["items"], [])
+            self.assertEqual(
+                harness.service.get_session(session_id=session_id).summary.turn_count, 2
+            )
+        calls = self.calls()
+        self.assertEqual(len(calls), 2)
+        worker_fixture.plugins._assert_blocks_appear_once_in_order(
+            self,
+            input_blocks=calls[1]["input"],
+            required_blocks=(
+                {"type": "text", "text": "First question"},
+                {"type": "text", "text": "captured history"},
+                {"type": "text", "text": "Second question"},
+            ),
+        )
+        self.assertNotIn("Original prompt", repr(calls))
+        self.assertNotIn("Remove this prompt", repr(calls))
+        self.assertNotIn("Stale replacement", repr(calls))
+
+    def test_restart_pauses_until_authenticated_resume_retaining_captured_profile(self):
+        self.prepare()
+        captured = self.preset
+        command = self.command("Resume the captured prompt")
+        with self.client(self.provider) as harness:
+            session_id = self.create(harness)
+            self.request(harness, session_id, "POST", body=command, status=202)
+            old_headers = dict(harness.headers)
+        self.preset = create_agent_run_composition_preset(
+            home=self.home,
+            storage_provider=self.provider,
+            display_name="A different current selection",
+            agent_provider_id=worker_fixture.plugins.EXTERNAL_AGENT_PROVIDER_ID,
+            agent_provider_plugin_id=worker_fixture.plugins.EXTERNAL_AGENT_PLUGIN_ID,
+            model_provider_id=worker_fixture.plugins.MODEL_PROVIDER_ID,
+            model_provider_plugin_id=worker_fixture.plugins.MODEL_PLUGIN_ID,
+            model_id=worker_fixture.plugins.MODEL_ID,
+            command_origin="local.cli",
+            actor_id="local.node.operator",
+        ).preset
+        self.assertNotEqual(self.preset.preset_id, captured.preset_id)
+        with self.client(self.reopen()) as harness:
+            harness.queue.service.recover()
+            snapshot = self.request(harness, session_id)
+            self.assertTrue(snapshot["control"]["paused"])
+            self.assertIsNone(harness.queue.service.claim(session_id))
+            self.assertEqual(self.calls(), [])
+            body = dict(revision=snapshot["control"]["revision"], paused=False)
+            stale = harness.client.post(
+                f"{http.PATH}/{session_id}/inputs/control", headers=old_headers, json=body
+            )
+            self.assertEqual(stale.status_code, 503, stale.text)
+            resumed = self.request(harness, session_id, "POST", "/control", body=body)
+            self.assertFalse(resumed["control"]["paused"])
+            self.assertEqual(resumed["items"][0]["command"]["preset_id"], captured.preset_id)
+            self.assertEqual(resumed["items"][0]["command"]["preset_revision"], captured.revision)
+            turn_id = self.dispatch(harness, session_id, command["input_id"])
+            turn = self.wait_for_turn(harness, session_id, turn_id)
+            self.assertEqual(turn["selection"]["preset_id"], captured.preset_id)
+            self.assertEqual(turn["selection"]["preset_revision"], captured.revision)
+        self.assertEqual(len(self.calls()), 1)
+
+    def test_lost_handoff_acknowledgement_keeps_one_accepted_turn_without_replay(self):
+        self.prepare()
+        command = self.command("Accepted exactly once")
+        with self.client(self.provider) as harness:
+            session_id = self.create(harness)
+            self.request(harness, session_id, "POST", body=command, status=202)
+            accepted = harness.sessions.submit_turn
+
+            def lose_acknowledgement(**arguments):
+                accepted(**arguments)
+                raise RuntimeError("synthetic lost handoff acknowledgement")
+
+            with patch.object(
+                harness.sessions, "submit_turn", side_effect=lose_acknowledgement
+            ) as call:
+                turn_id = self.dispatch(harness, session_id, command["input_id"])
+                self.assertEqual(call.call_count, 1)
+            self.wait_for_turn(harness, session_id, turn_id)
+        with self.client(self.reopen()) as harness:
+            harness.queue.service.recover()
+            self.assertEqual(self.receipt(harness, session_id, command["input_id"]), turn_id)
+            self.assertIsNone(harness.queue.service.claim(session_id))
+            self.request(harness, session_id, "POST", body=command, status=202)
+            self.assertIsNone(harness.queue.service.claim(session_id))
+            self.assertEqual(
+                harness.service.get_session(session_id=session_id).summary.turn_count, 1
+            )
+        self.assertEqual(len(self.calls()), 1)
+
+    def test_revoked_model_grant_prevents_queued_prompt_egress(self):
+        self.prepare()
+        command = self.command("Do not transmit after revocation")
+        with self.client(self.provider) as harness:
+            session_id = self.create(harness)
+            self.request(harness, session_id, "POST", body=command, status=202)
+            revoked = revoke_agent_run_model_authority(
+                home=self.home,
+                storage_provider=self.provider,
+                runtime_snapshot=self.load_runtime(self.provider),
+                plugin_source_roots=self.roots,
+                command_origin="local.http",
+                actor_id="local.node.operator",
+                agent_provider_id=worker_fixture.plugins.EXTERNAL_AGENT_PROVIDER_ID,
+                expected_agent_provider_plugin_id=worker_fixture.plugins.EXTERNAL_AGENT_PLUGIN_ID,
+                model_provider_id=worker_fixture.plugins.MODEL_PROVIDER_ID,
+                expected_model_provider_plugin_id=worker_fixture.plugins.MODEL_PLUGIN_ID,
+                model_id=worker_fixture.plugins.MODEL_ID,
+                execution_profile=worker_fixture.PROFILE,
+            )
+            self.assertFalse(revoked.conjunction_active)
+            claimed = harness.queue.service.claim(session_id)
+            self.assertIsNotNone(claimed)
+            harness.queue._dispatch(claimed)
+            turn_id = self.receipt(harness, session_id, command["input_id"])
+            if turn_id is not None:
+                self.wait_for_turn(harness, session_id, turn_id, state="failed")
+            snapshot = self.request(harness, session_id)
+            self.assertTrue(snapshot["control"]["paused"])
+            self.assertEqual(snapshot["items"][0]["state"], "held")
+            self.assertIsNone(harness.queue.service.claim(session_id))
+        self.assertEqual(self.calls(), [])
+
+    def test_invalid_authority_and_unsupported_partial_families_deny_before_cas(self):
+        self.prepare()
+        ordinary = self.command("Never capture unsupported intent")
+        tool_body = dict(
+            preset_id=self.preset.preset_id,
+            expected_revision=self.preset.revision,
+            goal=ordinary["submission"]["goal"],
+            computer_allowance=1,
+            delegation_lifetime_seconds=600,
+        )
+        router_body = dict(tool_body)
+        router_body["router_profile_id"] = router_body.pop("preset_id")
+        cases = (
+            dict(family="function_tools", submission=tool_body),
+            dict(family="routing", submission=router_body),
+            dict(
+                mode="steer",
+                family="steer",
+                submission=dict(text="Steer"),
+                target_turn_id=str(uuid4()),
+            ),
+            dict(
+                submission=ordinary["submission"]
+                | dict(sequential_preset_id=str(uuid4()), sequential_preset_revision=str(uuid4()))
+            ),
+            dict(
+                submission=ordinary["submission"]
+                | dict(
+                    attachments=[
+                        dict(
+                            position=1,
+                            artifact_id=str(uuid4()),
+                            artifact_version_id=str(uuid4()),
+                            content_object_id="a" * 64,
+                            display_name="unavailable.txt",
+                            media_type="text/plain",
+                            size_bytes=1,
+                        )
+                    ]
+                )
+            ),
+        )
+        with self.client(self.provider) as harness:
+            session_id = self.create(harness)
+            before = self.durable_state()
+            path = f"{http.PATH}/{session_id}/inputs"
+            with patch.object(
+                LocalObjectStore, "put", side_effect=AssertionError("CAS write")
+            ) as put:
+                for changes in (
+                    {"Authorization": "Bearer invalid"},
+                    {"Origin": "http://127.0.0.1:18874"},
+                    {"Branespace-Presenter-Session-Id": str(uuid4())},
+                ):
+                    with self.subTest(authority=tuple(changes)):
+                        reply = harness.client.post(
+                            path, headers=harness.headers | changes, json=ordinary
+                        )
+                        self.assertIn(reply.status_code, {401, 403, 503}, reply.text)
+                for changes in cases:
+                    with self.subTest(family=changes.get("family", "ordinary")):
+                        reply = harness.client.post(
+                            path,
+                            headers=harness.headers,
+                            json=ordinary | changes | {"input_id": str(uuid4())},
+                        )
+                        self.assertIn(reply.status_code, {409, 503}, reply.text)
+                put.assert_not_called()
+            self.assertEqual(self.durable_state(), before)
+            self.assertEqual(self.request(harness, session_id)["items"], [])
+        self.assertEqual(self.calls(), [])
+
+
+class SQLiteSelectedQueueTests(SelectedQueueContract, unittest.TestCase):
+    setUp = worker_fixture.runtime_fixture.SQLiteRuntimeStorageTests.setUp
+    reopen = worker_fixture.native.SQLiteConversationStorageTests.reopen
+
+
+@unittest.skipUnless(
+    os.environ.get("BRANESPACE_TEST_POSTGRES_ENV")
+    and os.environ.get("BRANESPACE_TEST_POSTGRES_PORT"),
+    "disposable PostgreSQL was not explicitly supplied",
+)
+class PostgreSQLSelectedQueueTests(SelectedQueueContract, unittest.TestCase):
+    setUp = worker_fixture.native.PostgreSQLConversationStorageTests.setUp
+    reopen = worker_fixture.native.PostgreSQLConversationStorageTests.reopen

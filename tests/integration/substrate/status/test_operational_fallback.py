@@ -22,8 +22,11 @@ from branespace.app.services.extensions.runtime.mounted.lifecycle import (
 from branespace.app.services.governance.capabilities.invocations.queries import (
     _invoke_provider_handler_membrane,
 )
-from branespace.app.services.operational_failures.commands import operational_connection
-from branespace.data_layer.sqlite.database.manager import connect_database, database_path
+from branespace.data_layer.sqlite.database.manager import (
+    SQLiteDatabaseSessionFactory,
+    connect_database,
+    database_path,
+)
 from branespace.data_layer.sqlite.extensions.plugins.store import SQLitePluginLifecycleStore
 from branespace.data_layer.sqlite.operational_failures.reporting_health import (
     require_reporting_complete,
@@ -45,7 +48,8 @@ from tests.support.extensions.runtime_loading import (
     write_manifest,
     write_runtime_module,
 )
-from tests.support.substrate.home import initialized_home
+from tests.support.plugins.lifecycle import initialized_home
+from tests.support.substrate.home import sqlite_storage_provider
 
 PLUGIN = "ai.branespace.fixture.provider"
 CAPABILITY = "fixture.operation"
@@ -64,9 +68,10 @@ class OperationalFallbackTests(unittest.TestCase):
         self.root = Path(self.temporary.name)
         self.home = self.root / ".branespace"
         shutil.copytree(self.baseline, self.home)
+        self.provider = sqlite_storage_provider(self.home)
 
     def active(self):
-        with operational_connection(self.home, readonly=True) as connection:
+        with SQLiteDatabaseSessionFactory(database_path(self.home)).readonly() as connection:
             return SQLiteOperationalFailureStore(connection).list_active()
 
     def invoke(self, handler, *, unknown=False, invocation_id=None, reporter=None):
@@ -94,6 +99,7 @@ class OperationalFallbackTests(unittest.TestCase):
             requested_provider_id=PLUGIN,
         )
         return _invoke_provider_handler_membrane(
+            storage_provider=self.provider,
             preparation=preparation,
             request_envelope=request,
             handler_ref=ProviderHandlerReference(PLUGIN, PLUGIN, CAPABILITY, handler),
@@ -146,7 +152,7 @@ class OperationalFallbackTests(unittest.TestCase):
                 self.assertEqual(len(failures), count)
                 self.assertIn(code, {failure.diagnostic_code for failure in failures})
         self.assertTrue(all(failure.revision == 1 for failure in self.active()))
-        with operational_connection(self.home, readonly=True) as connection:
+        with SQLiteDatabaseSessionFactory(database_path(self.home)).readonly() as connection:
             events = SQLiteEventStore(connection).list_events()
         recorded = repr(events)
         self.assertNotIn("secret-must-never-be-recorded", recorded)
@@ -206,6 +212,7 @@ class OperationalFallbackTests(unittest.TestCase):
             "sha256:" + "b" * 64,
         )
         prepared = SimpleNamespace(
+            _storage_provider=self.provider,
             preparation=SimpleNamespace(app_home=self.home),
             request_envelope=request,
             operation_binding_context=SimpleNamespace(
@@ -282,12 +289,13 @@ class OperationalFallbackTests(unittest.TestCase):
                 "response_invalid",
                 (FailureEvidence("object", "capability-invocation:v1"),),
             ),
+            storage_provider=self.provider,
         )
         self.model_report()("succeeded")
         self.model_report()("response_invalid")
         self.model_report()("succeeded")
         self.assertEqual(self.active(), (old_failure,))
-        with operational_connection(self.home) as connection:
+        with SQLiteDatabaseSessionFactory(database_path(self.home)).existing() as connection:
             store = SQLiteOperationalFailureStore(connection)
             history = store.history(old_failure.failure_id)
             connection.execute("BEGIN IMMEDIATE")
@@ -351,7 +359,7 @@ class OperationalFallbackTests(unittest.TestCase):
                 self.assertIsNone(failure.previous_failure_id)
         self.assertEqual(invoke().invocation_state, "succeeded")
         self.assertEqual(self.active(), ())
-        with operational_connection(self.home, readonly=True) as connection:
+        with SQLiteDatabaseSessionFactory(database_path(self.home)).readonly() as connection:
             events = SQLiteEventStore(connection).list_events()
         self.assertNotIn("private-model-input", repr(events))
         self.assertNotIn("private-output", repr(events))
@@ -429,18 +437,21 @@ class OperationalFallbackTests(unittest.TestCase):
         self.assertEqual(self.active(), ())
 
     def test_reporting_failure_preserves_original_normalized_result(self) -> None:
-        with (
-            patch(
-                "branespace.app.services.operational_failures.commands.record_observation",
-                side_effect=RuntimeError("storage unavailable"),
-            ),
-            patch(
-                "branespace.app.services.operational_failures.commands.mark_reporting_unavailable"
-            ) as mark,
-        ):
-            result = self.invoke(lambda request: object())
-        self.assertEqual(result.invocation_state, "response_invalid")
-        mark.assert_called_once_with(self.home)
+        for marker_error in (None, OSError("synthetic unwritable local marker")):
+            with (
+                self.subTest(marker_available=marker_error is None),
+                patch(
+                    "branespace.app.services.operational_failures.commands.record_observation",
+                    side_effect=RuntimeError("storage unavailable"),
+                ),
+                patch(
+                    "branespace.app.services.operational_failures.commands.mark_reporting_unavailable",
+                    side_effect=marker_error,
+                ) as mark,
+            ):
+                result = self.invoke(lambda request: object())
+            self.assertEqual(result.invocation_state, "response_invalid")
+            mark.assert_called_once_with(self.home)
 
     def test_failed_lifecycle_hook_is_visible_and_next_hook_still_runs(self) -> None:
         reached = []
@@ -463,6 +474,7 @@ class OperationalFallbackTests(unittest.TestCase):
         )
         result = asyncio.run(
             deliver_app_lifecycle_signal(
+                storage_provider=self.provider,
                 home=self.home,
                 signal_name="app.lifecycle.ready",
                 descriptors=descriptors,
@@ -480,6 +492,7 @@ class OperationalFallbackTests(unittest.TestCase):
         def skip():
             result = asyncio.run(
                 deliver_app_lifecycle_signal(
+                    storage_provider=self.provider,
                     home=self.home,
                     signal_name=descriptor.signal_name,
                     descriptors=(descriptor,),
@@ -502,6 +515,7 @@ class OperationalFallbackTests(unittest.TestCase):
     async def deliver_lifecycle_hook(self, handler):
         descriptor = AppLifecycleHookDescriptor("same-hook", PLUGIN, "app.lifecycle.ready")
         return await deliver_app_lifecycle_signal(
+            storage_provider=self.provider,
             home=self.home,
             signal_name=descriptor.signal_name,
             descriptors=(descriptor,),

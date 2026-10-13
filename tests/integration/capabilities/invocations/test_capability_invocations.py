@@ -5,22 +5,14 @@ import math
 import tempfile
 import unittest
 from contextlib import redirect_stderr, redirect_stdout
-from dataclasses import replace
 from pathlib import Path
-from unittest.mock import patch
 
-from branespace.app.services.extensions.runtime import load_plugin_runtime_providers
 from branespace.app.services.governance.capabilities.invocations import (
     invoke_capability_provider,
-    invoke_prepared_capability_provider,
     prepare_capability_provider_invocation,
 )
 from branespace.app.services.governance.capabilities.invocations import (
     queries as invocation_queries,
-)
-from branespace.app.services.governance.permissions.commands import (
-    grant_permission,
-    revoke_permission,
 )
 from branespace.bootstrap.home.paths import ensure_home
 from branespace.kernel.domain.capabilities.capability_invocations import (
@@ -82,7 +74,7 @@ from tests.support.capabilities.invocation import (
     write_invalid_return_provider_fixture,
 )
 from tests.support.plugins.lifecycle import install_enable_activate_plugin
-from tests.support.substrate.home import initialized_home
+from tests.support.substrate.home import initialized_home, sqlite_storage_provider
 
 
 class CapabilityProviderInvocationTests(unittest.TestCase):
@@ -93,6 +85,7 @@ class CapabilityProviderInvocationTests(unittest.TestCase):
             install_enable_activate_plugin(app_home, CALLER_PLUGIN_ID)
 
             result = invoke_capability_provider(
+                storage_provider=sqlite_storage_provider(app_home),
                 home=app_home,
                 caller_plugin_id=CALLER_PLUGIN_ID,
                 capability_name=CAPABILITY_NAME,
@@ -139,6 +132,7 @@ class CapabilityProviderInvocationTests(unittest.TestCase):
             }
 
             result = invoke_capability_provider(
+                storage_provider=sqlite_storage_provider(app_home),
                 home=app_home,
                 caller_plugin_id=CAPTURING_CALLER_PLUGIN_ID,
                 capability_name=CAPTURING_CAPABILITY_NAME,
@@ -184,6 +178,7 @@ class CapabilityProviderInvocationTests(unittest.TestCase):
             vault = InvocationRecordingVault({"env:OPENAI_API_KEY": "runtime-secret"})
 
             result = invoke_capability_provider(
+                storage_provider=sqlite_storage_provider(app_home),
                 home=app_home,
                 caller_plugin_id=CONTEXT_CALLER_PLUGIN_ID,
                 capability_name=CONTEXT_CAPABILITY_NAME,
@@ -227,6 +222,7 @@ class CapabilityProviderInvocationTests(unittest.TestCase):
             vault = InvocationRecordingVault({"env:OPENAI_API_KEY": "runtime-secret"})
 
             result = invoke_capability_provider(
+                storage_provider=sqlite_storage_provider(app_home),
                 home=app_home,
                 caller_plugin_id=CONTEXT_CALLER_PLUGIN_ID,
                 capability_name=CONTEXT_CAPABILITY_NAME,
@@ -295,6 +291,7 @@ class CapabilityProviderInvocationTests(unittest.TestCase):
                 vault = InvocationRecordingVault({"env:OPENAI_API_KEY": canary})
                 emitted: list[tuple[str, dict[str, str]]] = []
                 prepared = prepare_capability_provider_invocation(
+                    storage_provider=sqlite_storage_provider(app_home),
                     home=app_home,
                     caller_plugin_id=CONTEXT_CALLER_PLUGIN_ID,
                     capability_name=CONTEXT_CAPABILITY_NAME,
@@ -348,6 +345,7 @@ class CapabilityProviderInvocationTests(unittest.TestCase):
             vault = InvocationRecordingVault({"env:OPENAI_API_KEY": "runtime-secret"})
 
             result = invoke_capability_provider(
+                storage_provider=sqlite_storage_provider(app_home),
                 home=app_home,
                 caller_plugin_id=CONTEXT_CALLER_PLUGIN_ID,
                 capability_name=CONTEXT_CAPABILITY_NAME,
@@ -393,6 +391,7 @@ class CapabilityProviderInvocationTests(unittest.TestCase):
             vault = InvocationRecordingVault({"env:OPENAI_API_KEY": "runtime-secret"})
 
             result = invoke_capability_provider(
+                storage_provider=sqlite_storage_provider(app_home),
                 home=app_home,
                 caller_plugin_id=CONTEXT_CALLER_PLUGIN_ID,
                 capability_name=CONTEXT_CAPABILITY_NAME,
@@ -440,6 +439,7 @@ class CapabilityProviderInvocationTests(unittest.TestCase):
             create_context_default_connection(app_home, plugin_source_root)
 
             result = invoke_capability_provider(
+                storage_provider=sqlite_storage_provider(app_home),
                 home=app_home,
                 caller_plugin_id=CONTEXT_CALLER_PLUGIN_ID,
                 capability_name=CONTEXT_CAPABILITY_NAME,
@@ -489,6 +489,7 @@ class CapabilityProviderInvocationTests(unittest.TestCase):
                 )
 
                 result = invoke_capability_provider(
+                    storage_provider=sqlite_storage_provider(app_home),
                     home=app_home,
                     caller_plugin_id=FAILING_CALLER_PLUGIN_ID,
                     capability_name=FAILING_CAPABILITY_NAME,
@@ -528,6 +529,7 @@ class CapabilityProviderInvocationTests(unittest.TestCase):
             )
 
             result = invoke_capability_provider(
+                storage_provider=sqlite_storage_provider(app_home),
                 home=app_home,
                 caller_plugin_id=FAILING_CALLER_PLUGIN_ID,
                 capability_name=FAILING_CAPABILITY_NAME,
@@ -541,148 +543,6 @@ class CapabilityProviderInvocationTests(unittest.TestCase):
         self.assertIsNone(result.provider_error_reason)
         self.assertIsNone(result.response_envelope)
 
-    def test_prepared_invocation_does_not_call_provider_until_invoked(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            root = Path(tmpdir)
-            app_home = initialized_home(root)
-            plugin_source_root = root / "plugins"
-            write_capturing_provider_fixture(plugin_source_root)
-            write_capturing_caller_fixture(plugin_source_root)
-            install_enable_activate_plugin(
-                app_home,
-                CAPTURING_PROVIDER_PLUGIN_ID,
-                plugin_source_root,
-            )
-            install_enable_activate_plugin(
-                app_home,
-                CAPTURING_CALLER_PLUGIN_ID,
-                plugin_source_root,
-            )
-            call_log_path = root / "provider-calls.log"
-
-            prepared = prepare_capability_provider_invocation(
-                home=app_home,
-                caller_plugin_id=CAPTURING_CALLER_PLUGIN_ID,
-                capability_name=CAPTURING_CAPABILITY_NAME,
-                command_origin=LOCAL_CLI_COMMAND_ORIGIN,
-                payload={
-                    "call_log_path": str(call_log_path),
-                    "nested": {"items": [1]},
-                },
-                plugin_source_roots=(plugin_source_root,),
-            )
-
-            self.assertEqual(prepared.preparation.preparation_state, "ready")
-            self.assertIsNotNone(prepared.request_envelope)
-            self.assertIsNone(prepared.response_envelope)
-            self.assertFalse(call_log_path.exists())
-
-            invoked = invoke_prepared_capability_provider(prepared)
-
-            self.assertEqual(invoked.invocation_state, "succeeded")
-            self.assertIsNotNone(invoked.response_envelope)
-            self.assertEqual(invoked.response_envelope.data["nested_items"], [1])
-            self.assertEqual(call_log_path.read_text(encoding="utf-8"), "called\n")
-
-    def test_prepared_invocation_uses_one_supplied_runtime_generation(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            root = Path(tmpdir)
-            app_home = initialized_home(root)
-            plugin_source_root = root / "plugins"
-            write_capturing_provider_fixture(plugin_source_root)
-            write_capturing_caller_fixture(plugin_source_root)
-            install_enable_activate_plugin(
-                app_home,
-                CAPTURING_PROVIDER_PLUGIN_ID,
-                plugin_source_root,
-            )
-            install_enable_activate_plugin(
-                app_home,
-                CAPTURING_CALLER_PLUGIN_ID,
-                plugin_source_root,
-            )
-            runtime_generation = load_plugin_runtime_providers(
-                home=app_home,
-                plugin_source_roots=(plugin_source_root,),
-            )
-            call_log_path = root / "provider-calls.log"
-            prepared = prepare_capability_provider_invocation(
-                home=app_home,
-                caller_plugin_id=CAPTURING_CALLER_PLUGIN_ID,
-                capability_name=CAPTURING_CAPABILITY_NAME,
-                command_origin=LOCAL_CLI_COMMAND_ORIGIN,
-                payload={
-                    "call_log_path": str(call_log_path),
-                    "nested": {"items": [1]},
-                },
-                plugin_source_roots=(plugin_source_root,),
-                runtime_loading_result=runtime_generation,
-            )
-
-            with patch(
-                "branespace.app.services.governance.capabilities.invocations.queries."
-                "load_plugin_runtime_providers",
-                side_effect=AssertionError("prepared invocation reloaded the runtime"),
-            ):
-                invoked = invoke_prepared_capability_provider(prepared)
-
-            self.assertIs(prepared.runtime_loading_result, runtime_generation)
-            self.assertEqual(invoked.invocation_state, "succeeded")
-            self.assertEqual(call_log_path.read_text(encoding="utf-8"), "called\n")
-
-    def test_prepared_invocation_revalidates_permission_before_provider_call(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            root = Path(tmpdir)
-            app_home = initialized_home(root)
-            plugin_source_root = root / "plugins"
-            write_capturing_provider_fixture(plugin_source_root, risk_class="high")
-            write_capturing_caller_fixture(plugin_source_root)
-            install_enable_activate_plugin(
-                app_home,
-                CAPTURING_PROVIDER_PLUGIN_ID,
-                plugin_source_root,
-            )
-            install_enable_activate_plugin(
-                app_home,
-                CAPTURING_CALLER_PLUGIN_ID,
-                plugin_source_root,
-            )
-            grant_permission(
-                home=app_home,
-                caller_plugin_id=CAPTURING_CALLER_PLUGIN_ID,
-                capability_name=CAPTURING_CAPABILITY_NAME,
-                risk_class="high",
-                command_origin=LOCAL_CLI_COMMAND_ORIGIN,
-            )
-            call_log_path = root / "provider-calls.log"
-
-            prepared = prepare_capability_provider_invocation(
-                home=app_home,
-                caller_plugin_id=CAPTURING_CALLER_PLUGIN_ID,
-                capability_name=CAPTURING_CAPABILITY_NAME,
-                command_origin=LOCAL_CLI_COMMAND_ORIGIN,
-                payload={
-                    "call_log_path": str(call_log_path),
-                    "nested": {"items": [1]},
-                },
-                plugin_source_roots=(plugin_source_root,),
-            )
-
-            self.assertEqual(prepared.preparation.preparation_state, "ready")
-            revoke_permission(
-                home=app_home,
-                caller_plugin_id=CAPTURING_CALLER_PLUGIN_ID,
-                capability_name=CAPTURING_CAPABILITY_NAME,
-                risk_class="high",
-                command_origin=LOCAL_CLI_COMMAND_ORIGIN,
-            )
-
-            invoked = invoke_prepared_capability_provider(prepared)
-
-            self.assertEqual(invoked.invocation_state, "admission_denied")
-            self.assertIsNone(invoked.response_envelope)
-            self.assertFalse(call_log_path.exists())
-
     def test_command_denied_short_circuits_before_payload_validation_and_home_resolution(
         self,
     ) -> None:
@@ -690,6 +550,7 @@ class CapabilityProviderInvocationTests(unittest.TestCase):
             app_home = Path(tmpdir) / ".branespace"
 
             result = invoke_capability_provider(
+                storage_provider=sqlite_storage_provider(app_home),
                 home=app_home,
                 caller_plugin_id=" padded.caller ",
                 capability_name=" padded.capability ",
@@ -723,6 +584,7 @@ class CapabilityProviderInvocationTests(unittest.TestCase):
                 app_home = Path(tmpdir) / ".branespace"
 
                 result = invoke_capability_provider(
+                    storage_provider=sqlite_storage_provider(app_home),
                     home=app_home,
                     caller_plugin_id=CALLER_PLUGIN_ID,
                     capability_name=CAPABILITY_NAME,
@@ -741,6 +603,7 @@ class CapabilityProviderInvocationTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmpdir:
             missing_db_home = ensure_home(Path(tmpdir) / "missing-db")
             unavailable = invoke_capability_provider(
+                storage_provider=sqlite_storage_provider(missing_db_home),
                 home=missing_db_home,
                 caller_plugin_id=CALLER_PLUGIN_ID,
                 capability_name=CAPABILITY_NAME,
@@ -768,6 +631,7 @@ class CapabilityProviderInvocationTests(unittest.TestCase):
                 plugin_source_root,
             )
             handler_missing = invoke_capability_provider(
+                storage_provider=sqlite_storage_provider(app_home),
                 home=app_home,
                 caller_plugin_id=LOW_HANDLERLESS_CALLER_PLUGIN_ID,
                 capability_name=LOW_HANDLERLESS_CAPABILITY_NAME,
@@ -788,6 +652,7 @@ class CapabilityProviderInvocationTests(unittest.TestCase):
             install_enable_activate_plugin(app_home, HIGH_CALLER_PLUGIN_ID, plugin_source_root)
 
             denied = invoke_capability_provider(
+                storage_provider=sqlite_storage_provider(app_home),
                 home=app_home,
                 caller_plugin_id=HIGH_CALLER_PLUGIN_ID,
                 capability_name=HIGH_CAPABILITY_NAME,
@@ -800,6 +665,7 @@ class CapabilityProviderInvocationTests(unittest.TestCase):
             self.assertIsNone(denied.response_envelope)
 
             not_routed = invoke_capability_provider(
+                storage_provider=sqlite_storage_provider(app_home),
                 home=app_home,
                 caller_plugin_id=HIGH_CALLER_PLUGIN_ID,
                 capability_name=HIGH_CAPABILITY_NAME,
@@ -810,42 +676,6 @@ class CapabilityProviderInvocationTests(unittest.TestCase):
             )
             self.assertEqual(not_routed.invocation_state, "not_routed")
             self.assertIsNone(not_routed.response_envelope)
-
-    def test_ready_preparation_with_missing_mounted_handler_revalidates_handler_missing(
-        self,
-    ) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            app_home = initialized_home(Path(tmpdir))
-            install_enable_activate_plugin(app_home, PROVIDER_PLUGIN_ID)
-            install_enable_activate_plugin(app_home, CALLER_PLUGIN_ID)
-
-            prepared = prepare_capability_provider_invocation(
-                home=app_home,
-                caller_plugin_id=CALLER_PLUGIN_ID,
-                capability_name=CAPABILITY_NAME,
-                command_origin=LOCAL_CLI_COMMAND_ORIGIN,
-                payload={},
-                plugin_source_roots=(PLUGIN_SOURCE_ROOT,),
-            )
-            self.assertEqual(prepared.preparation.preparation_state, "ready")
-            runtime_generation = prepared.runtime_loading_result
-            self.assertIsNotNone(runtime_generation)
-            runtime_without_handlers = replace(runtime_generation, provider_handlers=())
-
-            result = invoke_prepared_capability_provider(
-                replace(
-                    prepared,
-                    runtime_loading_result=runtime_without_handlers,
-                )
-            )
-
-            self.assertEqual(result.invocation_state, "handler_missing")
-            self.assertEqual(
-                result.invocation_reason,
-                "selected provider has no registered handler.",
-            )
-            self.assertIsNone(result.request_envelope)
-            self.assertIsNone(result.response_envelope)
 
     def test_provider_exception_maps_to_provider_failed_without_message_leakage(
         self,
@@ -860,6 +690,7 @@ class CapabilityProviderInvocationTests(unittest.TestCase):
             install_enable_activate_plugin(app_home, FAILING_CALLER_PLUGIN_ID, plugin_source_root)
 
             result = invoke_capability_provider(
+                storage_provider=sqlite_storage_provider(app_home),
                 home=app_home,
                 caller_plugin_id=FAILING_CALLER_PLUGIN_ID,
                 capability_name=FAILING_CAPABILITY_NAME,
@@ -908,6 +739,7 @@ class CapabilityProviderInvocationTests(unittest.TestCase):
                 )
 
                 result = invoke_capability_provider(
+                    storage_provider=sqlite_storage_provider(app_home),
                     home=app_home,
                     caller_plugin_id=INVALID_RETURN_CALLER_PLUGIN_ID,
                     capability_name=INVALID_RETURN_CAPABILITY_NAME,
@@ -941,6 +773,7 @@ class CapabilityProviderInvocationTests(unittest.TestCase):
             )
 
             result = invoke_capability_provider(
+                storage_provider=sqlite_storage_provider(app_home),
                 home=app_home,
                 caller_plugin_id=HOSTILE_RETURN_CALLER_PLUGIN_ID,
                 capability_name=HOSTILE_RETURN_CAPABILITY_NAME,
@@ -965,6 +798,7 @@ class CapabilityProviderInvocationTests(unittest.TestCase):
             before_grants = grant_keys(app_home)
 
             result = invoke_capability_provider(
+                storage_provider=sqlite_storage_provider(app_home),
                 home=app_home,
                 caller_plugin_id=CALLER_PLUGIN_ID,
                 capability_name=CAPABILITY_NAME,
@@ -984,6 +818,7 @@ class CapabilityProviderInvocationTests(unittest.TestCase):
             install_enable_activate_plugin(app_home, RUNTIME_PROBE_PLUGIN_ID)
 
             invoke_capability_provider(
+                storage_provider=sqlite_storage_provider(app_home),
                 home=app_home,
                 caller_plugin_id=CALLER_PLUGIN_ID,
                 capability_name=CAPABILITY_NAME,

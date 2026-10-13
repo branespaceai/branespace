@@ -2,14 +2,6 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from branespace.bootstrap.home.paths import resolve_home
-from branespace.data_layer.sqlite.agents.composition_presets import (
-    AgentRunCompositionPresetReadError,
-    read_agent_run_composition_preset,
-    read_agent_run_composition_preset_default,
-    read_agent_run_composition_presets,
-)
-from branespace.data_layer.sqlite.database.manager import database_path
 from branespace.kernel.domain.agents.presets.composition_presets import (
     AGENT_RUN_COMPOSITION_PRESET_EXECUTION_PROFILE,
     AGENT_RUN_COMPOSITION_PRESET_FAMILY,
@@ -22,6 +14,7 @@ from .dtos import (
     AgentRunCompositionPresetListResult,
     AgentRunCompositionPresetResult,
 )
+from .storage import PRESET_STORAGE_ERRORS, preset_storage
 
 
 class AgentRunCompositionPresetQueryError(RuntimeError):
@@ -36,15 +29,13 @@ def get_agent_run_composition_preset(
     *,
     home: Path | None,
     preset_id: str,
+    storage_provider=None,
 ) -> AgentRunCompositionPresetResult:
-    path = database_path(resolve_home(home))
-    if not path.is_file():
-        raise AgentRunCompositionPresetQueryError(
-            "Branespace home is not initialized; run `branespace init` first."
-        )
     try:
-        record = read_agent_run_composition_preset(path, preset_id=preset_id)
-    except (AgentRunCompositionPresetReadError, ValueError) as exc:
+        provider = preset_storage(home, storage_provider)
+        with provider.session(readonly=True) as session, session.read_snapshot():
+            record = session.presets.get(preset_id)
+    except (*PRESET_STORAGE_ERRORS, ValueError) as exc:
         raise AgentRunCompositionPresetQueryError(
             "composition preset registry is unavailable."
         ) from exc
@@ -58,22 +49,20 @@ def list_agent_run_composition_presets(
     home: Path | None,
     limit: int = 50,
     after_preset_id: str | None = None,
+    storage_provider=None,
 ) -> AgentRunCompositionPresetListResult:
     if type(limit) is not int or not 1 <= limit <= 100:
         raise AgentRunCompositionPresetQueryError("limit must be between 1 and 100.")
-    path = database_path(resolve_home(home))
-    if not path.is_file():
-        raise AgentRunCompositionPresetQueryError(
-            "Branespace home is not initialized; run `branespace init` first."
-        )
     try:
-        records = read_agent_run_composition_presets(
-            path,
-            limit=limit + 1,
-            after_preset_id=after_preset_id,
-        )
-        default = read_agent_run_composition_preset_default(path)
-    except (AgentRunCompositionPresetReadError, ValueError) as exc:
+        provider = preset_storage(home, storage_provider)
+        with provider.session(readonly=True) as session, session.read_snapshot():
+            records = session.presets.list_records(
+                limit=limit + 1,
+                after_preset_id=after_preset_id,
+                include_deleted=False,
+            )
+            default = session.presets.get_default()
+    except (*PRESET_STORAGE_ERRORS, ValueError) as exc:
         raise AgentRunCompositionPresetQueryError(
             "composition preset registry is unavailable."
         ) from exc

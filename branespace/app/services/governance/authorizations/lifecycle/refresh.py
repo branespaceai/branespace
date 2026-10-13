@@ -2,7 +2,7 @@
 
 import secrets
 import time
-from contextlib import closing, nullcontext
+from contextlib import ExitStack, nullcontext
 from uuid import uuid4
 
 from branespace.app.runtime.oauth.metadata_http import (
@@ -17,7 +17,10 @@ from branespace.app.services.extensions.runtime.loading.queries import (
 from branespace.app.services.extensions.runtime.mounted.mounted_currentness import (
     _borrow_published_runtime_sources,
 )
-from branespace.app.services.governance.authorizations.ceremony.callback import saved_source
+from branespace.app.services.governance.authorizations.ceremony.callback import (
+    _inspection_only,
+    saved_source,
+)
 from branespace.app.services.governance.authorizations.ceremony.exchange import (
     _candidate_entry,
     _client_secret,
@@ -37,32 +40,8 @@ from branespace.app.services.governance.authorizations.custody.token import OAut
 from branespace.app.services.governance.authorizations.lifecycle.refresh_diagnostics import (
     report_refresh_failure,
 )
+from branespace.app.services.governance.connections.lifecycle.storage import connection_storage
 from branespace.bootstrap.home.paths import resolve_home
-from branespace.data_layer.sqlite.database.manager import (
-    connect_existing_database,
-    connect_readonly_database,
-    database_path,
-)
-from branespace.data_layer.sqlite.governance.authorizations.ceremonies import (
-    SQLiteAuthorizationCeremonyStore,
-)
-from branespace.data_layer.sqlite.governance.authorizations.ceremony_records import (
-    operation_authority,
-)
-from branespace.data_layer.sqlite.governance.authorizations.custody import observe_custody
-from branespace.data_layer.sqlite.governance.authorizations.metadata_effects import (
-    SQLiteAuthorizationMetadataEffectStore,
-)
-from branespace.data_layer.sqlite.governance.authorizations.refresh import (
-    cancel_refresh,
-    require_refresh_grant,
-    reserve_refresh,
-)
-from branespace.data_layer.sqlite.governance.authorizations.resource_use import (
-    require_recipient_current,
-)
-from branespace.data_layer.sqlite.governance.authorizations.writer import SQLiteAuthorizationWriter
-from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
 from branespace.kernel.domain.governance.permissions import (
     PermissionGrant,
     PermissionRequest,
@@ -93,6 +72,9 @@ from branespace.plugin_api.contracts.connection_authorization_oauth_v1._authoriz
 from branespace.plugin_api.contracts.connection_authorization_oauth_v1._discovery.metadata_effects import (
     INVOCATION_SCHEMA_ID,
 )
+from branespace.plugin_api.contracts.connection_authorization_oauth_v1._journals.approval_events import (
+    operation_authority,
+)
 from branespace.plugin_api.contracts.connection_authorization_oauth_v1._journals.effect_events import (
     trace_record,
 )
@@ -110,6 +92,11 @@ class OAuthRefreshUnavailable(RuntimeError):
         super().__init__("oauth_refresh_unavailable")
 
 
+class OAuthRefreshOutcomeUnknown(OAuthRefreshUnavailable):
+    def __init__(self):
+        RuntimeError.__init__(self, "oauth_refresh_outcome_unknown")
+
+
 def refresh_oauth_authorization(
     *,
     home,
@@ -119,6 +106,7 @@ def refresh_oauth_authorization(
     expected_pointer_digest,
     operation_deadline_epoch_ms,
     vault=None,
+    storage_provider,
 ):
     """An admitted host operation supplies its deadline. Readiness itself never calls this."""
     attempt = _RefreshAttempt(
@@ -129,6 +117,7 @@ def refresh_oauth_authorization(
         expected_pointer_digest,
         operation_deadline_epoch_ms,
         vault=vault,
+        storage_provider=storage_provider,
     )
     with mounted_runtime.open_operation_scope() as scope:
         attempt._runtime_scope = scope
@@ -142,7 +131,14 @@ def refresh_oauth_authorization(
 
 
 def resume_refresh_attempt(
-    *, home, plugin_source_roots, mounted_runtime, runtime_scope, snapshot, validation
+    *,
+    home,
+    plugin_source_roots,
+    mounted_runtime,
+    runtime_scope,
+    snapshot,
+    validation,
+    storage_provider,
 ):
     """Restore only local completion state; this entry never builds or invokes a token transport."""
     operation = next(
@@ -157,6 +153,7 @@ def resume_refresh_attempt(
         operation.record.payload["connection_id"],
         None,
         None,
+        storage_provider=storage_provider,
     )
     attempt._before, attempt._operation = snapshot, operation.record
     attempt._runtime_scope = runtime_scope
@@ -211,7 +208,16 @@ def resume_refresh_attempt(
 
 class _RefreshAttempt:
     def __init__(
-        self, home, roots, mounted, connection_id, pointer_digest, dependent_deadline, *, vault=None
+        self,
+        home,
+        roots,
+        mounted,
+        connection_id,
+        pointer_digest,
+        dependent_deadline,
+        *,
+        vault=None,
+        storage_provider,
     ):
         self._home, self._roots, self._mounted = resolve_home(home), roots, mounted
         self._connection_id, self._expected_pointer = connection_id, pointer_digest
@@ -222,7 +228,8 @@ class _RefreshAttempt:
         self._closed = self._uncertain = False
         self._end = None
         self._owner = None
-        self._database = self._journal_writer = None
+        self._provider = connection_storage(storage_provider)
+        self._resources, self._storage = ExitStack(), None
 
     @property
     def operation_id(self):
@@ -230,24 +237,18 @@ class _RefreshAttempt:
 
     def close(self):
         self._closed = True
-        self._close_database()
+        self._resources.close()
+        self._storage = None
         if self._owner is not None:
             self._owner.close()
             self._owner = None
-
-    def _close_database(self):
-        if self._database is not None:
-            self._database.close()
-            self._database = self._journal_writer = None
 
     def inspect_finished(self):
         def denied(*args):
             raise OAuthRefreshUnavailable
 
-        with closing(connect_readonly_database(database_path(self._home))) as db:
-            store = SQLiteAuthorizationCeremonyStore(
-                db,
-                transactions=SQLiteUnitOfWork(db),
+        with self._provider.session(readonly=True) as storage:
+            store = storage.authorization_ceremony_store(
                 require_parents_current=denied,
                 require_presenter_decision=denied,
                 require_coordinator_start=denied,
@@ -281,18 +282,18 @@ class _RefreshAttempt:
                 self._owner.require_current()
             if live:
                 self._runtime_current()
-            if self._database is None:
-                self._database = connect_existing_database(database_path(self._home))
-                self._journal_writer = SQLiteAuthorizationWriter(self._database)
-            db = self._database
-            transactions = SQLiteUnitOfWork(db)
+            if self._storage is None:
+                self._storage = self._resources.enter_context(self._provider.session())
+            storage = self._storage
 
             def resolve():
                 approval = self._approval
-                source = saved_source(db, transactions, approval)
+                source = saved_source(
+                    storage.registration_selection_store(require_choice_current=_inspection_only),
+                    approval,
+                )
                 return resolve_oauth_discovery_source(
-                    database=db,
-                    transactions=transactions,
+                    storage_session=storage,
                     scope=scope,
                     home=self._home,
                     plugin_source_roots=self._roots,
@@ -308,8 +309,12 @@ class _RefreshAttempt:
                 )
 
             def parents(operation, approval, participant_scope):
-                transactions.require_active_for_connection(participant_scope, connection=db)
-                if operation != self._operation or approval != self._approval:
+                storage.require_active(participant_scope)
+                if (
+                    participant_scope is not scope
+                    or operation != self._operation
+                    or approval != self._approval
+                ):
                     raise OAuthRefreshUnavailable
                 self._runtime_current()
                 inputs = resolve()
@@ -319,10 +324,9 @@ class _RefreshAttempt:
                     approval=approval,
                     pending=self._ceremony_effect.pending,
                 )
-                require_recipient_current(db, transactions, self._before.pointer["binding_digest"])
+                store.require_recipient_current(self._before.pointer["binding_digest"])
                 if self._invocation is not None:
-                    require_refresh_grant(
-                        db,
+                    store.require_refresh_grant(
                         authority=self._invocation.payload["authority_scope"],
                         revision=self._invocation.payload["grant_event_revision"],
                     )
@@ -330,9 +334,7 @@ class _RefreshAttempt:
             def prohibited(*args):
                 raise OAuthRefreshUnavailable
 
-            store = SQLiteAuthorizationCeremonyStore(
-                db,
-                transactions=transactions,
+            store = storage.authorization_ceremony_store(
                 require_parents_current=parents,
                 require_presenter_decision=prohibited,
                 require_coordinator_start=prohibited,
@@ -346,16 +348,14 @@ class _RefreshAttempt:
                 self._require_policy()
 
             def result(invocation, trace, participant_scope):
-                transactions.require_active_for_connection(participant_scope, connection=db)
+                storage.require_active(participant_scope)
                 if self._validated_result != (
                     invocation.digest,
                     trace["private_result_commitment_digest"],
                 ):
                     raise OAuthRefreshUnavailable
 
-            effects = SQLiteAuthorizationMetadataEffectStore(
-                store, require_effect_current=current, require_result=result
-            )
+            effects = store.metadata_effects(require_effect_current=current, require_result=result)
             # Borrow inert release declarations only. Current source, connection,
             # registration, grant and recipient checks still run in this writer.
             # Both publication checks complete before this transaction commits;
@@ -372,14 +372,18 @@ class _RefreshAttempt:
                 if live
                 else nullcontext(None)
             )
-            with self._journal_writer.transaction(store) as scope, source_fence as source_inputs:
+            with (
+                storage.transaction() as scope,
+                store.coherent_reads(scope),
+                source_fence as source_inputs,
+            ):
                 return work(store, effects, None, scope, resolve)
 
         try:
             return self._runtime_scope._run_while_active(execute) if live else execute()
         except TransactionOutcomeUnknownError:
             self._uncertain = True
-            raise OAuthRefreshUnavailable from None
+            raise OAuthRefreshOutcomeUnknown from None
 
     def _runtime_current(self):
         if (
@@ -427,10 +431,10 @@ class _RefreshAttempt:
 
     def _check_current(self):
         def check(store, effects, admission, scope, resolve):
-            snapshot, operation, approval = self._current(store)
+            snapshot, _, _ = self._current(store)
             if snapshot.pointer != self._before.pointer or snapshot.binding != self._before.binding:
                 raise OAuthRefreshUnavailable
-            effects._admit(scope, snapshot, operation, approval, self._invocation)
+            effects.require_current(scope=scope, expected=self._effect)
 
         self._writer(check)
 
@@ -484,7 +488,7 @@ class _RefreshAttempt:
                 and e.record.kind == "code_exchange"
             )
             authority = maintenance_scope(binding=snapshot.binding, approval=self._approval)
-            revision = require_refresh_grant(store._db, authority=authority)
+            revision = store.require_refresh_grant(authority=authority)
             package = OAUTH_TOKEN_REFRESH
             self._runtime = self._mounted.loading_result_for_host(
                 app_home=self._home, source_roots=self._roots
@@ -526,8 +530,7 @@ class _RefreshAttempt:
             )
             self._invocation = self._prepare_effect(authority, revision)
             self._require_policy()
-            result = reserve_refresh(
-                store,
+            result = store.reserve_refresh(
                 scope=scope,
                 expected=snapshot,
                 operation=self._operation,
@@ -583,8 +586,7 @@ class _RefreshAttempt:
                 raise OAuthRefreshUnavailable
 
         return self._writer(
-            lambda store, effects, admission, scope, resolve: observe_custody(
-                store,
+            lambda store, effects, admission, scope, resolve: store.observe_custody(
                 scope=scope,
                 expected=item,
                 successor=successor,
@@ -758,7 +760,7 @@ class _RefreshAttempt:
                 error=error,
             )
             if self._uncertain:
-                raise OAuthRefreshUnavailable from None
+                raise OAuthRefreshOutcomeUnknown from None
             if self._effect is not None:
                 if self._effect.state.dispatched:
                     if material is None and custody is not None and refresh is not None:
@@ -800,8 +802,8 @@ class _RefreshAttempt:
                 self._record_vault(entry, "deletion_pending", evidence)
                 self._record_vault(_candidate_entry(self), "proven_deleted", evidence)
                 return self._writer(
-                    lambda store, effects, admission, scope, resolve: cancel_refresh(
-                        store, scope=scope, expected_operation=self._current(store)[1]
+                    lambda store, effects, admission, scope, resolve: store.cancel_refresh(
+                        scope=scope, expected_operation=self._current(store)[1]
                     ),
                     live=False,
                 )

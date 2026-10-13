@@ -26,9 +26,11 @@ from branespace.data_layer.sqlite.database.manager import (
     initialize_database,
 )
 from branespace.data_layer.sqlite.governance.permissions.scoped_store import (
+    SQLiteScopedPermissionGrantStore,
     read_scoped_permission_grants,
 )
 from branespace.data_layer.sqlite.substrate.events.store import SQLiteEventStore
+from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
 from branespace.kernel.domain.extensions.relevance_declarations import RelevanceRouteKind
 from branespace.kernel.domain.governance.scoped_permissions import (
     SCOPED_PERMISSION_GRANTED_EVENT_TYPE,
@@ -41,6 +43,7 @@ from branespace.kernel.domain.relevance.query_v1 import (
     RELEVANCE_QUERY_REQUIRED_RISK_CLASS,
     RelevanceQueryAuthorityScope,
 )
+from branespace.kernel.services.permissions.scoped_grants import ScopedPermissionGrantService
 from tests.contract.relevance._query_v1_test_support import _authority_query_request
 
 _CALLER_COORDINATE = "local-node:test"
@@ -55,9 +58,8 @@ class RelevanceAuthorizationCeremonyTests(unittest.TestCase):
         self.source_plugin_id = self.scope.payload["source"]["plugin_id"]
         self.inspector = _GrantAwareInspector(app_home=self.home, scope=self.scope)
         self.ceremony = RelevanceAuthorizationCeremony(
-            app_home=self.home,
             inspector=self.inspector,
-            database_sessions=SQLiteDatabaseSessionFactory(database_path(self.home)),
+            change_authority=self._change_authority,
         )
 
     def tearDown(self) -> None:
@@ -122,9 +124,8 @@ class RelevanceAuthorizationCeremonyTests(unittest.TestCase):
 
     def test_missing_source_is_not_conflated_with_a_scope_conflict(self) -> None:
         ceremony = RelevanceAuthorizationCeremony(
-            app_home=self.home,
             inspector=_EmptyInspector(),
-            database_sessions=SQLiteDatabaseSessionFactory(database_path(self.home)),
+            change_authority=self._change_authority,
         )
 
         with self.assertRaisesRegex(
@@ -141,6 +142,24 @@ class RelevanceAuthorizationCeremonyTests(unittest.TestCase):
             )
 
         self.assertEqual(self._records(), ())
+
+    def _change_authority(self, scope, active):
+        with SQLiteDatabaseSessionFactory(database_path(self.home)).existing() as connection:
+            service = ScopedPermissionGrantService(
+                grants=SQLiteScopedPermissionGrantStore(connection),
+                events=SQLiteEventStore(connection),
+                transactions=SQLiteUnitOfWork(connection),
+            )
+            operation = service.grant if active else service.revoke
+            operation(
+                caller_plugin_id=SPATIAL_RELEVANCE_CALLER_PLUGIN_ID,
+                capability_name=RELEVANCE_QUERY_CAPABILITY_NAME,
+                risk_class=RELEVANCE_QUERY_REQUIRED_RISK_CLASS,
+                authority_scope_schema_id=RELEVANCE_QUERY_AUTHORITY_SCOPE_SCHEMA_ID,
+                authority_scope_digest=scope.digest,
+                actor_id=RELEVANCE_AUTHORIZATION_ACTOR_ID,
+                **({"authority_scope": scope.payload} if active else {}),
+            )
 
     def _grant(self) -> RelevanceAuthorizationInspection:
         return self.ceremony.grant(

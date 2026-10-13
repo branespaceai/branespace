@@ -2,14 +2,6 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from branespace.bootstrap.home.paths import resolve_home
-from branespace.data_layer.sqlite.agents.sequential_presets import (
-    SequentialAgentRunCompositionPresetReadError,
-    read_sequential_agent_run_composition_preset,
-    read_sequential_agent_run_composition_preset_default,
-    read_sequential_agent_run_composition_presets,
-)
-from branespace.data_layer.sqlite.database.manager import database_path
 from branespace.kernel.domain.agents.presets.composition_presets import (
     AgentRunCompositionPresetDefault,
 )
@@ -35,6 +27,7 @@ from .dtos import (
     SequentialAgentRunCompositionPresetResultV5,
     SequentialAgentRunFunctionToolPresetResult,
 )
+from .storage import SEQUENTIAL_PRESET_STORAGE_ERRORS, sequential_preset_storage
 
 
 class SequentialAgentRunCompositionPresetQueryError(RuntimeError):
@@ -51,21 +44,16 @@ def get_sequential_agent_run_composition_preset(
     *,
     home: Path | None,
     preset_id: str,
+    storage_provider=None,
 ) -> SequentialAgentRunCompositionPresetAnyResult:
-    path = database_path(resolve_home(home))
-    if not path.is_file():
-        raise SequentialAgentRunCompositionPresetQueryError(
-            "Branespace home is not initialized; run `branespace init` first."
-        )
     try:
-        record = read_sequential_agent_run_composition_preset(
-            path,
-            preset_id=preset_id,
-        )
-    except (SequentialAgentRunCompositionPresetReadError, ValueError) as exc:
+        provider = sequential_preset_storage(home, storage_provider)
+        with provider.session(readonly=True) as session, session.read_snapshot():
+            record = session.sequential_presets.get(preset_id)
+    except (*SEQUENTIAL_PRESET_STORAGE_ERRORS, ValueError):
         raise SequentialAgentRunCompositionPresetQueryError(
             "sequential composition preset registry is unavailable."
-        ) from exc
+        ) from None
     if record is None:
         raise SequentialAgentRunCompositionPresetQueryNotFound(
             "sequential composition preset was not found."
@@ -78,25 +66,21 @@ def list_sequential_agent_run_composition_presets(
     home: Path | None,
     limit: int = 50,
     after_preset_id: str | None = None,
+    storage_provider=None,
 ) -> SequentialAgentRunCompositionPresetListResult:
     if type(limit) is not int or not 1 <= limit <= 100:
         raise SequentialAgentRunCompositionPresetQueryError("limit must be between 1 and 100.")
-    path = database_path(resolve_home(home))
-    if not path.is_file():
-        raise SequentialAgentRunCompositionPresetQueryError(
-            "Branespace home is not initialized; run `branespace init` first."
-        )
     try:
-        records = read_sequential_agent_run_composition_presets(
-            path,
-            limit=limit + 1,
-            after_preset_id=after_preset_id,
-        )
-        default = read_sequential_agent_run_composition_preset_default(path)
-    except (SequentialAgentRunCompositionPresetReadError, ValueError) as exc:
+        provider = sequential_preset_storage(home, storage_provider)
+        with provider.session(readonly=True) as session, session.read_snapshot():
+            records = session.sequential_presets.list_records(
+                limit=limit + 1, after_preset_id=after_preset_id, include_deleted=False
+            )
+            default = session.sequential_presets.get_default()
+    except (*SEQUENTIAL_PRESET_STORAGE_ERRORS, ValueError):
         raise SequentialAgentRunCompositionPresetQueryError(
             "sequential composition preset registry is unavailable."
-        ) from exc
+        ) from None
     has_more = len(records) > limit
     page = records[:limit]
     return SequentialAgentRunCompositionPresetListResult(

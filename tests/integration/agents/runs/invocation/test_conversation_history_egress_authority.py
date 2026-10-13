@@ -5,10 +5,11 @@ import tempfile
 import unittest
 import uuid
 from collections.abc import Callable
-from contextlib import closing
+from contextlib import closing, contextmanager
 from pathlib import Path
 from unittest.mock import Mock, patch
 
+from branespace.app.runtime.storage.selection import select_core_storage
 from branespace.app.services.agents.runs.core import (
     grant_agent_run_model_authority,
     revoke_agent_run_model_authority,
@@ -20,16 +21,19 @@ from branespace.app.services.agents.runs.core.context import (
     AgentRunConversationHistorySource,
     AgentRunConversationHistorySourceMessage,
 )
+from branespace.app.services.agents.runs.core.model_authority import (
+    AgentRunModelAuthorityOutcomeUnknown,
+)
 from branespace.app.services.extensions.runtime import load_plugin_runtime_providers
 from branespace.app.services.governance.capabilities.invocations import (
     queries as invocation_queries,
 )
+from branespace.data_layer.sqlite.agents.conversation_turns.composition import (
+    SQLiteConversationSession,
+)
 from branespace.data_layer.sqlite.database.manager import (
     connect_database,
     database_path,
-)
-from branespace.data_layer.sqlite.governance.permissions.scoped_store import (
-    SQLiteScopedPermissionGrantStore,
 )
 from branespace.data_layer.sqlite.substrate.events.store import SQLiteEventStore
 from branespace.kernel.domain.agents.runs.agent_run_primitives import (
@@ -52,6 +56,7 @@ from branespace.kernel.domain.models.model_inference_contextual import (
 from branespace.kernel.domain.models.model_invocations import (
     MODEL_INVOCATION_STARTED_EVENT_TYPE,
 )
+from branespace.kernel.ports.agents.conversation_storage import ConversationStorageError
 from tests.support.plugins.lifecycle import (
     AGENT_PLUGIN_ID,
     AGENT_PROVIDER_ID,
@@ -173,6 +178,44 @@ class ConversationHistoryEgressAuthorityIntegrationTests(unittest.TestCase):
             self.assertEqual(recovered.model_input_message_ids, (HISTORY_MESSAGE_ID,))
             self.assertEqual(call_log.read_text(), "called\n")
 
+    def test_authority_grant_cleanup_failure_is_unknown_after_canonical_pair_commit(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            sources = root / "plugins"
+            _write_history_fixture_plugins(sources, call_log=root / "calls.log")
+            home = initialized_home(root)
+            _activate_history_fixture(home, sources)
+            delegate = select_core_storage(home).conversation_storage()
+
+            class CleanupFailure:
+                def preparation_reader(self):
+                    return delegate.preparation_reader()
+
+                def runtime_session(self, *, readonly=False):
+                    return self.session(readonly=readonly)
+
+                @contextmanager
+                def session(self, *, readonly=False, wait_for_locks=True):
+                    with delegate.session(
+                        readonly=readonly, wait_for_locks=wait_for_locks
+                    ) as session:
+                        yield session
+                    if not readonly:
+                        raise ConversationStorageError("controlled cleanup failure")
+
+            provider = CleanupFailure()
+            runtime = load_plugin_runtime_providers(
+                home=home, plugin_source_roots=(sources,), storage_provider=provider
+            )
+            with self.assertRaises(AgentRunModelAuthorityOutcomeUnknown):
+                _grant_history_pair(home, runtime, storage_provider=provider)
+            current = load_plugin_runtime_providers(
+                home=home, plugin_source_roots=(sources,), storage_provider=delegate
+            )
+            inspected = _grant_history_pair(home, current, storage_provider=delegate)
+            self.assertTrue(inspected.conjunction_active)
+            self.assertTrue(inspected.already_granted)
+
     def test_atomic_leaf_and_history_grant_pair_permits_history_run(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             root = Path(tmpdir)
@@ -281,6 +324,7 @@ class ConversationHistoryEgressAuthorityIntegrationTests(unittest.TestCase):
                         current_runtime=runtime,
                     ) -> None:
                         revoked = revoke_agent_run_model_authority(
+                            storage_provider=current_runtime._publication_metadata.storage_provider,
                             home=current_home,
                             runtime_snapshot=current_runtime,
                             command_origin=LOCAL_HTTP_COMMAND_ORIGIN,
@@ -358,6 +402,7 @@ class ConversationHistoryEgressAuthorityIntegrationTests(unittest.TestCase):
                 nonlocal fence_entered
                 fence_entered = True
                 revoke_agent_run_model_authority(
+                    storage_provider=runtime._publication_metadata.storage_provider,
                     home=app_home,
                     runtime_snapshot=runtime,
                     command_origin=LOCAL_HTTP_COMMAND_ORIGIN,
@@ -403,7 +448,14 @@ def _invoke_history_run(
     conversation_history_source,
     runtime=None,
 ):
+    if runtime is None:
+        runtime = load_plugin_runtime_providers(
+            home=app_home,
+            plugin_source_roots=(source_root,),
+            storage_provider=select_core_storage(app_home).conversation_storage(),
+        )
     return _invoke_agent_run_from_local_http_with_id(
+        storage_provider=runtime._publication_metadata.storage_provider,
         home=app_home,
         request_payload={
             "schema_version": 1,
@@ -428,9 +480,9 @@ def _history_source(
 ):
     def read(authority_revalidator) -> AgentRunConversationHistorySource:
         with closing(connect_database(database_path(app_home))) as connection:
-            connection.execute("BEGIN")
-            try:
-                authority_revalidator(SQLiteScopedPermissionGrantStore(connection))
+            session = SQLiteConversationSession(connection)
+            with session.transaction() as scope:
+                authority_revalidator(session, scope)
                 materialized = AgentRunConversationHistorySource(
                     messages=(
                         AgentRunConversationHistorySourceMessage(
@@ -441,10 +493,6 @@ def _history_source(
                     ),
                     truncated=False,
                 )
-                connection.execute("COMMIT")
-            except Exception:
-                connection.execute("ROLLBACK")
-                raise
         if after_materialization is not None:
             after_materialization()
         return materialized
@@ -452,9 +500,14 @@ def _history_source(
     return read
 
 
-def _grant_history_pair(app_home: Path, runtime, *, execution_profile: str = HISTORY_PROFILE):
+def _grant_history_pair(
+    app_home: Path, runtime, *, execution_profile: str = HISTORY_PROFILE, storage_provider=None
+):
+    if storage_provider is None:
+        storage_provider = runtime._publication_metadata.storage_provider
     return grant_agent_run_model_authority(
         home=app_home,
+        storage_provider=storage_provider,
         runtime_snapshot=runtime,
         command_origin=LOCAL_HTTP_COMMAND_ORIGIN,
         actor_id="local.node.operator",

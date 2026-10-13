@@ -1,63 +1,78 @@
 from __future__ import annotations
 
 from collections.abc import Callable
-from contextlib import closing
-from pathlib import Path
 
-from branespace.bootstrap.home.paths import resolve_home
-from branespace.data_layer.sqlite.database.manager import (
-    DATABASE_OPERATION_ERRORS,
-    connect_existing_database,
-    database_path,
-)
-from branespace.data_layer.sqlite.governance.command_idempotency import (
-    SQLiteCommandIdempotencyRegistry,
-)
-from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
 from branespace.kernel.domain.governance.command_idempotency import (
     CommandIdempotencyRecord,
     CommandIdempotencyReservationResult,
     CommandIdempotencyScope,
     CommandIdempotencyValidationError,
 )
-from branespace.kernel.ports.substrate.transactions import TransactionError
+from branespace.kernel.domain.substrate.storage import CoreHistoryAdmission, CoreStorageUnavailable
+from branespace.kernel.ports.agents.conversation_storage import (
+    ConversationStorageError,
+    ConversationStorageProvider,
+)
+from branespace.kernel.ports.governance.command_idempotency import CommandIdempotencyRegistry
+from branespace.kernel.ports.substrate.transactions import (
+    TransactionError,
+    TransactionOutcomeUnknownError,
+)
 
 
 class CommandIdempotencyCommandError(RuntimeError):
     """Raised when a command idempotency reservation cannot be attempted."""
 
 
+class CommandIdempotencyOutcomeUnknown(CommandIdempotencyCommandError):
+    """A receipt mutation may have committed; the command must not be retried."""
+
+
 def _with_registry[T](
     *,
-    home: Path | None,
     operation: str,
-    callback: Callable[[SQLiteCommandIdempotencyRegistry], T],
+    callback: Callable[[CommandIdempotencyRegistry], T],
+    storage_provider: ConversationStorageProvider,
+    expected_history: CoreHistoryAdmission | None = None,
 ) -> T:
-    app_home = resolve_home(home)
-    db_path = database_path(app_home)
-    if not db_path.is_file():
-        raise CommandIdempotencyCommandError(
-            "Branespace home is not initialized; run `branespace init` first."
-        )
-
+    if storage_provider is None:
+        raise TypeError("command receipts require a storage provider.")
+    committed = False
     try:
-        with closing(connect_existing_database(db_path)) as connection:
-            registry = SQLiteCommandIdempotencyRegistry(connection)
+        with storage_provider.session(readonly=operation == "read") as session:
             if operation == "read":
-                return callback(registry)
-            # Receipt mutations share FIFO admission with the commands whose
-            # outcomes they record. A returned receipt also requires COMMIT.
-            with SQLiteUnitOfWork(connection).transaction():
-                return callback(registry)
-    except (*DATABASE_OPERATION_ERRORS, CommandIdempotencyValidationError, TransactionError) as exc:
+                with session.read_snapshot():
+                    if expected_history is not None:
+                        session.history.require_current(expected_history)
+                    return callback(session.idempotency)
+            # The receipt becomes usable only after its own confirmed commit.
+            with session.transaction() as scope:
+                if expected_history is not None:
+                    session.history.require_current(expected_history, scope=scope)
+                result = callback(session.idempotency)
+            committed = True
+        return result
+    except TransactionOutcomeUnknownError as exc:
+        raise CommandIdempotencyOutcomeUnknown(
+            "Command idempotency outcome is unknown; inspect before another command."
+        ) from exc
+    except (
+        ConversationStorageError,
+        CoreStorageUnavailable,
+        CommandIdempotencyValidationError,
+        TransactionError,
+    ) as exc:
+        if committed:
+            raise CommandIdempotencyOutcomeUnknown(
+                "Command idempotency acknowledgement is unavailable; inspect before another command."
+            ) from exc
         raise CommandIdempotencyCommandError(
-            f"Command idempotency {operation} failed: {exc}"
+            "Command idempotency persistence is unavailable."
         ) from exc
 
 
 def reserve_command_idempotency(
     *,
-    home: Path | None,
     scope: CommandIdempotencyScope,
     idempotency_key: str,
     request_digest: str,
@@ -65,9 +80,12 @@ def reserve_command_idempotency(
     invocation_id: str | None,
     now: str,
     expires_at: str,
+    storage_provider: ConversationStorageProvider,
+    expected_history: CoreHistoryAdmission | None = None,
 ) -> CommandIdempotencyReservationResult:
     return _with_registry(
-        home=home,
+        storage_provider=storage_provider,
+        expected_history=expected_history,
         operation="reservation",
         callback=lambda registry: registry.reserve(
             scope=scope,
@@ -83,12 +101,14 @@ def reserve_command_idempotency(
 
 def read_command_idempotency(
     *,
-    home: Path | None,
     scope: CommandIdempotencyScope,
     idempotency_key: str,
+    storage_provider: ConversationStorageProvider,
+    expected_history: CoreHistoryAdmission | None = None,
 ) -> CommandIdempotencyRecord | None:
     return _with_registry(
-        home=home,
+        storage_provider=storage_provider,
+        expected_history=expected_history,
         operation="read",
         callback=lambda registry: registry.get(
             scope=scope,
@@ -99,7 +119,6 @@ def read_command_idempotency(
 
 def complete_command_idempotency(
     *,
-    home: Path | None,
     expected_reservation: CommandIdempotencyRecord,
     scope: CommandIdempotencyScope,
     idempotency_key: str,
@@ -108,9 +127,12 @@ def complete_command_idempotency(
     trace_event_id: str | None,
     trace_event_sequence: int | None,
     now: str,
+    storage_provider: ConversationStorageProvider,
+    expected_history: CoreHistoryAdmission | None = None,
 ) -> CommandIdempotencyRecord:
     return _with_registry(
-        home=home,
+        storage_provider=storage_provider,
+        expected_history=expected_history,
         operation="completion",
         callback=lambda registry: registry.complete(
             expected_reservation=expected_reservation,
@@ -127,7 +149,6 @@ def complete_command_idempotency(
 
 def fail_command_idempotency(
     *,
-    home: Path | None,
     expected_reservation: CommandIdempotencyRecord,
     scope: CommandIdempotencyScope,
     idempotency_key: str,
@@ -138,9 +159,12 @@ def fail_command_idempotency(
     failure_category: str,
     failure_reason: str,
     now: str,
+    storage_provider: ConversationStorageProvider,
+    expected_history: CoreHistoryAdmission | None = None,
 ) -> CommandIdempotencyRecord:
     return _with_registry(
-        home=home,
+        storage_provider=storage_provider,
+        expected_history=expected_history,
         operation="failure",
         callback=lambda registry: registry.fail(
             expected_reservation=expected_reservation,

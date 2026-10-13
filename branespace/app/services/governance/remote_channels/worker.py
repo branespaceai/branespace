@@ -23,6 +23,7 @@ from branespace.app.services.agents.sessions.runtime.function_tool_preparation i
     prepare_function_tool_remote_roles,
 )
 from branespace.app.services.agents.tools.preparation.profile import prepare_function_tool_profile
+from branespace.app.services.agents.tools.preparation.storage import runtime_storage_provider
 from branespace.app.services.computer_executions.custody.gates import (
     ComputerExecutionProcessGates,
     ComputerExecutionProcessGateShutdownResult,
@@ -74,7 +75,9 @@ class ChannelConversationHost:
         self.allowance, self.lifetime = computer_allowance, lifetime_seconds
         self.controls = _ChannelRouteControls(transport)
         self.sessions = AgentSessionService(
-            app_home=transport.calls.home, plugin_source_roots=transport.calls.roots
+            app_home=transport.calls.home,
+            plugin_source_roots=transport.calls.roots,
+            storage_provider=transport.calls._storage_provider,
         )
         self._lock, self._stop = RLock(), Event()
         self._close_lock, self._closed = Lock(), False
@@ -240,7 +243,10 @@ class ChannelConversationHost:
                 calls, config = self.transport.calls, self.transport.route.configuration
                 admission = self.transport.turn_admission(message)
                 authority = RemoteCatalogAuthority(
-                    home=calls.home, plugin_source_roots=calls.roots, mounted_runtime=calls.mounted
+                    storage_provider=runtime_storage_provider(calls.home, calls.runtime),
+                    home=calls.home,
+                    plugin_source_roots=calls.roots,
+                    mounted_runtime=calls.mounted,
                 )
                 resources.callback(authority.close)
                 catalog = RemoteCatalogDiscovery(
@@ -342,8 +348,14 @@ class ChannelConversationHost:
     def _publish(self, terminal):
         # Read only the original conversation owner's canonical output.
         self.last_terminal = terminal
-        view = self.sessions._turn_view(terminal)
         if terminal.conversation_id != self.transport.binding.session_id:
+            raise RemoteChannelUnavailable("channel_reply_unavailable")
+        view = self.sessions.get_turn(session_id=terminal.conversation_id, turn_id=terminal.turn_id)
+        if (view.revision, view.latest_event_sequence, view.state) != (
+            terminal.revision,
+            terminal.latest_event_sequence,
+            terminal.state,
+        ):
             raise RemoteChannelUnavailable("channel_reply_unavailable")
         if terminal.state.value != "completed":
             text = {

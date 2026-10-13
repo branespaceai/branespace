@@ -22,8 +22,7 @@ from branespace.app.services.extensions.domain_records.semantic_snapshots import
     read_domain_record_semantic_authority_snapshot,
 )
 from branespace.app.services.extensions.management.lifecycle.queries import (
-    activation_statuses_for_home,
-    lifecycle_records_for_home,
+    configuration_facts_for_home,
 )
 from branespace.app.services.extensions.runtime import (
     MountedPluginRuntime,
@@ -73,14 +72,11 @@ from branespace.app.services.relevance.spatial_neighborhoods import (
     DEFAULT_SPATIAL_PROVIDER_DEADLINE_SECONDS,
     SpatialProviderInvocationLane,
 )
+from branespace.app.services.relevance.spatial_neighborhoods.candidates import (
+    SpatialCandidateAccess,
+)
 from branespace.bootstrap.adapters.object_store.local.store import LocalObjectStore
 from branespace.bootstrap.home.paths import resolve_home
-from branespace.data_layer.sqlite.relevance.spatial_neighborhoods import (
-    SpatialSemanticCandidateRecord,
-    SpatialSemanticCandidateSnapshot,
-    SpatialSemanticCandidateStoreError,
-    read_spatial_semantic_candidate_snapshot,
-)
 from branespace.kernel.domain.agents.sessions.session_turns import (
     AgentSessionTurnValidationError,
     validate_uuid,
@@ -123,6 +119,11 @@ from branespace.kernel.domain.substrate.objects import (
     ObjectNotFoundError,
     ObjectStoreIntegrityError,
 )
+from branespace.kernel.ports.relevance.spatial_candidates import (
+    SpatialSemanticCandidateRecord,
+    SpatialSemanticCandidateSnapshot,
+    SpatialSemanticCandidateStoreError,
+)
 from branespace.kernel.ports.substrate.secrets import SecretVault
 
 from .dtos import (
@@ -143,8 +144,9 @@ def _inspect_durable_plugin_runtime_identity(
     app_home: Path,
     plugin_id: str,
 ) -> ActivatedPluginManifestDigest | None:
-    lifecycle_records, lifecycle_error = lifecycle_records_for_home(app_home)
-    activation_statuses, activation_error = activation_statuses_for_home(app_home)
+    (lifecycle_records, lifecycle_error), (activation_statuses, activation_error) = (
+        configuration_facts_for_home(app_home)
+    )
     if lifecycle_error is not None or activation_error is not None:
         return None
     records = tuple(record for record in lifecycle_records if record.plugin_id == plugin_id)
@@ -185,6 +187,7 @@ class SpatialSemanticRecordNeighborhoodService:
         self,
         *,
         app_home: Path,
+        storage_provider,
         plugin_source_roots: Iterable[str | Path],
         runtime_loading_result: PluginRuntimeLoadingResult | MountedPluginRuntime | None = None,
         provider_invoker: _ProviderInvoker = invoke_capability_provider,
@@ -197,12 +200,10 @@ class SpatialSemanticRecordNeighborhoodService:
         provider_runtime_route_revalidator: _ProviderRuntimeRouteRevalidator = (
             _revalidate_exact_provider_runtime_route
         ),
-        provider_durable_lifecycle_inspector: _ProviderDurableLifecycleInspector = (
-            _inspect_durable_plugin_runtime_identity
-        ),
+        provider_durable_lifecycle_inspector: _ProviderDurableLifecycleInspector | None = None,
         provider_invocation_lane: SpatialProviderInvocationLane | None = None,
         provider_deadline_seconds: float = DEFAULT_SPATIAL_PROVIDER_DEADLINE_SECONDS,
-        focus_snapshot_reader: _FocusSnapshotReader = (read_spatial_semantic_candidate_snapshot),
+        focus_snapshot_reader: _FocusSnapshotReader | None = None,
         record_snapshot_reader: _RecordSnapshotReader | None = None,
         activated_record_catalog_reader: _ActivatedRecordCatalogReader = (
             list_activated_domain_record_types
@@ -211,16 +212,21 @@ class SpatialSemanticRecordNeighborhoodService:
     ) -> None:
         _validate_deadline(provider_deadline_seconds)
         self._app_home = resolve_home(app_home)
+        self._storage = SpatialCandidateAccess.for_runtime(
+            self._app_home, storage_provider, runtime_loading_result
+        )
         self._plugin_source_roots = tuple(Path(root) for root in plugin_source_roots)
         self._runtime_source = runtime_loading_result
         self._provider_invoker = provider_invoker
         self._provider_preflight_inspector = provider_preflight_inspector
         self._provider_runtime_route_sealer = provider_runtime_route_sealer
         self._provider_runtime_route_revalidator = provider_runtime_route_revalidator
-        self._provider_durable_lifecycle_inspector = provider_durable_lifecycle_inspector
+        self._provider_durable_lifecycle_inspector = (
+            provider_durable_lifecycle_inspector or self._storage.lifecycle_identity
+        )
         self._provider_invocation_lane = provider_invocation_lane or SpatialProviderInvocationLane()
         self._provider_deadline_seconds = provider_deadline_seconds
-        self._focus_snapshot_reader = focus_snapshot_reader
+        self._focus_snapshot_reader = focus_snapshot_reader or self._storage.read_for_home
         self._record_snapshot_reader = record_snapshot_reader or (
             lambda **kwargs: read_domain_record_semantic_authority_snapshot(
                 **kwargs,

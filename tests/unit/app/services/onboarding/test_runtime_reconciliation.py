@@ -39,8 +39,13 @@ from tests.unit.app.services.onboarding.runtime_reconciliation_fixtures import (
 
 
 class StandardSequentialPresetRuntimeReconciliationTests(TestCase):
+    def setUp(self):
+        self.storage = SimpleNamespace(provider=object(), _legacy_local_reads_allowed=True)
+        self.enterContext(patch(f"{MODULE}._revision_in_use", return_value=False))
+
     def test_adding_tools_to_the_standard_agent_makes_it_user_managed(self):
         inference, current = _inference(), _sequential(computer_resource_reference=_uuid("2"))
+        storage = SimpleNamespace(provider=object(), _legacy_local_reads_allowed=True)
         with (
             patch(
                 f"{MODULE}.list_agent_run_composition_presets",
@@ -63,9 +68,11 @@ class StandardSequentialPresetRuntimeReconciliationTests(TestCase):
                 reconcile_standard_sequential_preset_resource_state(
                     home=None,
                     mounted_runtime=_runtime(resource_reference=_uuid("2")),
+                    storage_context=storage,
                 ),
                 "not_managed",
             )
+        tool_profiles.assert_called_once_with(home=None, storage_provider=storage.provider)
         tool_profiles.return_value.get.assert_called_once_with(current.preset_id)
         resolve.assert_not_called()
         replace.assert_not_called()
@@ -96,6 +103,7 @@ class StandardSequentialPresetRuntimeReconciliationTests(TestCase):
             patch(f"{MODULE}.replace_sequential_agent_run_composition_preset_v5") as replace,
         ):
             state = reconcile_standard_sequential_preset_resource_state(
+                storage_context=self.storage,
                 home=None,
                 mounted_runtime=runtime,
             )
@@ -156,6 +164,7 @@ class StandardSequentialPresetRuntimeReconciliationTests(TestCase):
             patch(f"{MODULE}.resolve_standard_agent_tool_selections") as resolve,
         ):
             state = reconcile_standard_sequential_preset_resource_state(
+                storage_context=self.storage,
                 home=None,
                 mounted_runtime=runtime,
             )
@@ -196,6 +205,7 @@ class StandardSequentialPresetRuntimeReconciliationTests(TestCase):
             ) as replace_family,
         ):
             state = reconcile_standard_sequential_preset_resource_state(
+                storage_context=self.storage,
                 home=None,
                 mounted_runtime=runtime,
             )
@@ -238,6 +248,7 @@ class StandardSequentialPresetRuntimeReconciliationTests(TestCase):
             patch(f"{MODULE}.replace_sequential_agent_run_composition_preset_v5") as replace,
         ):
             state = reconcile_standard_sequential_preset_resource_state(
+                storage_context=self.storage,
                 home=None,
                 mounted_runtime=runtime,
             )
@@ -258,6 +269,7 @@ class StandardSequentialPresetRuntimeReconciliationTests(TestCase):
             currentness=currentness,
         ) as dependencies:
             state = reconcile_standard_sequential_preset_resource_state(
+                storage_context=self.storage,
                 home=None,
                 mounted_runtime=dependencies.runtime,
                 plugin_source_roots=roots,
@@ -266,6 +278,7 @@ class StandardSequentialPresetRuntimeReconciliationTests(TestCase):
         self.assertEqual(state, "changed")
         dependencies.replace_settings.assert_called_once_with(
             home=None,
+            storage_provider=self.storage.provider,
             plugin_source_roots=roots,
             plugin_id="ai.branespace.memory.local_vector",
             settings=_memory_settings(),
@@ -286,6 +299,7 @@ class StandardSequentialPresetRuntimeReconciliationTests(TestCase):
             currentness=currentness,
         ) as dependencies:
             state = reconcile_standard_sequential_preset_resource_state(
+                storage_context=self.storage,
                 home=None,
                 mounted_runtime=dependencies.runtime,
             )
@@ -313,6 +327,7 @@ class StandardSequentialPresetRuntimeReconciliationTests(TestCase):
             currentness=currentness,
         ) as dependencies:
             state = reconcile_standard_sequential_preset_resource_state(
+                storage_context=self.storage,
                 home=None,
                 mounted_runtime=dependencies.runtime,
             )
@@ -332,6 +347,7 @@ class StandardSequentialPresetRuntimeReconciliationTests(TestCase):
             inspect_side_effect=PluginSettingsContractResolutionError("unavailable"),
         ) as dependencies:
             state = reconcile_standard_sequential_preset_resource_state(
+                storage_context=self.storage,
                 home=None,
                 mounted_runtime=dependencies.runtime,
             )
@@ -351,6 +367,7 @@ class StandardSequentialPresetRuntimeReconciliationTests(TestCase):
             inspect_side_effect=PluginSettingsQueryError("unavailable"),
         ) as dependencies:
             state = reconcile_standard_sequential_preset_resource_state(
+                storage_context=self.storage,
                 home=None,
                 mounted_runtime=dependencies.runtime,
             )
@@ -374,6 +391,7 @@ class StandardSequentialPresetRuntimeReconciliationTests(TestCase):
             replace_settings_side_effect=PluginSettingsCommandError("conflict"),
         ) as dependencies:
             state = reconcile_standard_sequential_preset_resource_state(
+                storage_context=self.storage,
                 home=None,
                 mounted_runtime=dependencies.runtime,
             )
@@ -402,6 +420,7 @@ class StandardSequentialPresetRuntimeReconciliationTests(TestCase):
             embedding_default=stale_default,
         ) as dependencies:
             state = reconcile_standard_sequential_preset_resource_state(
+                storage_context=self.storage,
                 home=None,
                 mounted_runtime=dependencies.runtime,
             )
@@ -446,6 +465,7 @@ class StandardSequentialPresetRuntimeReconciliationTests(TestCase):
                     ) as replace,
                 ):
                     state = reconcile_standard_sequential_preset_resource_state(
+                        storage_context=self.storage,
                         home=None,
                         mounted_runtime=runtime,
                     )
@@ -486,6 +506,7 @@ class StandardSequentialPresetRuntimeReconciliationTests(TestCase):
             patch(f"{MODULE}.replace_sequential_agent_run_composition_preset_v5") as replace,
         ):
             state = reconcile_standard_sequential_preset_resource_state(
+                storage_context=self.storage,
                 home=None,
                 mounted_runtime=runtime,
             )
@@ -539,7 +560,7 @@ class StandardSequentialPresetRuntimeReconciliationTests(TestCase):
                 return_value=selections,
             ) as resolve,
             patch(
-                f"{MODULE}.has_nonterminal_agent_turn_for_sequential_preset_revision",
+                f"{MODULE}._revision_in_use",
                 return_value=False,
             ),
             _managed_memory_current(),
@@ -549,6 +570,7 @@ class StandardSequentialPresetRuntimeReconciliationTests(TestCase):
             ) as replace,
         ):
             state = reconcile_standard_sequential_preset_resource_state(
+                storage_context=self.storage,
                 home=None,
                 mounted_runtime=runtime,
                 vault=vault,
@@ -595,6 +617,7 @@ class StandardSequentialPresetRuntimeReconciliationTests(TestCase):
             patch(f"{MODULE}.replace_sequential_agent_run_composition_preset_v5") as replace,
         ):
             state = reconcile_standard_sequential_preset_resource_state(
+                storage_context=self.storage,
                 home=None,
                 mounted_runtime=runtime,
             )
@@ -631,6 +654,7 @@ class StandardSequentialPresetRuntimeReconciliationTests(TestCase):
             patch(f"{MODULE}.replace_sequential_agent_run_composition_preset_v5") as replace,
         ):
             state = reconcile_standard_sequential_preset_resource_state(
+                storage_context=self.storage,
                 home=None,
                 mounted_runtime=runtime,
             )
@@ -674,6 +698,7 @@ class StandardSequentialPresetRuntimeReconciliationTests(TestCase):
             ) as replace,
         ):
             state = reconcile_standard_sequential_preset_resource_state(
+                storage_context=self.storage,
                 home=None,
                 mounted_runtime=runtime,
             )
@@ -715,7 +740,7 @@ class StandardSequentialPresetRuntimeReconciliationTests(TestCase):
                 return_value=(),
             ),
             patch(
-                f"{MODULE}.has_nonterminal_agent_turn_for_sequential_preset_revision",
+                f"{MODULE}._revision_in_use",
                 return_value=False,
             ),
             _managed_memory_current(),
@@ -725,6 +750,7 @@ class StandardSequentialPresetRuntimeReconciliationTests(TestCase):
             ) as replace,
         ):
             first_state = reconcile_standard_sequential_preset_resource_state(
+                storage_context=self.storage,
                 home=None,
                 mounted_runtime=runtime,
             )
@@ -741,6 +767,7 @@ class StandardSequentialPresetRuntimeReconciliationTests(TestCase):
             ),
         ) as dependencies:
             second_state = reconcile_standard_sequential_preset_resource_state(
+                storage_context=self.storage,
                 home=None,
                 mounted_runtime=dependencies.runtime,
             )
@@ -766,18 +793,19 @@ class StandardSequentialPresetRuntimeReconciliationTests(TestCase):
                 ),
             ) as dependencies,
             patch(
-                f"{MODULE}.has_nonterminal_agent_turn_for_sequential_preset_revision",
+                f"{MODULE}._revision_in_use",
                 return_value=True,
             ) as has_nonterminal,
         ):
             state = reconcile_standard_sequential_preset_resource_state(
+                storage_context=self.storage,
                 home=None,
                 mounted_runtime=dependencies.runtime,
             )
 
         self.assertEqual(state, "blocked")
         has_nonterminal.assert_called_once()
-        self.assertIsInstance(has_nonterminal.call_args.kwargs["path"], Path)
+        self.assertIs(has_nonterminal.call_args.args[0], self.storage.provider)
         self.assertEqual(
             has_nonterminal.call_args.kwargs["preset_id"],
             legacy_name.preset_id,

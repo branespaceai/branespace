@@ -42,6 +42,7 @@ class WebShellLaunchSpec:
     app_home: Path
     plugin_source_roots: tuple[Path, ...] = ()
     rebind_origin: bool = False
+    storage_setup: bool = False
 
 
 @dataclass(slots=True, repr=False)

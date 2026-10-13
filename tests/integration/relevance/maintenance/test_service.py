@@ -9,6 +9,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from types import SimpleNamespace
 
+from branespace.app.runtime.storage.selection import initialize_selected_core
 from branespace.app.services.relevance.maintenance.custody import (
     RelevanceHostProjectionJobCustody,
 )
@@ -30,7 +31,6 @@ from branespace.data_layer.sqlite.database.manager import (
     SQLiteDatabaseSessionFactory,
     connect_existing_database,
     database_path,
-    initialize_database,
 )
 from branespace.data_layer.sqlite.extensions.runtime.store import SQLiteRuntimeStore
 from branespace.data_layer.sqlite.relevance.projections.store import (
@@ -59,6 +59,7 @@ from tests.integration.relevance.maintenance._fixtures import (
 from tests.integration.relevance.maintenance._fixtures import (
     metadata as _metadata,
 )
+from tests.support.substrate.home import sqlite_storage_provider
 
 
 class _MaintenanceHarness(
@@ -75,8 +76,7 @@ class _MaintenanceHarness(
         self._app_home = home
         self._database_sessions = SQLiteDatabaseSessionFactory(database_path(home))
         self._job_custody = RelevanceHostProjectionJobCustody(
-            home,
-            database_sessions=self._database_sessions,
+            home, storage_provider=sqlite_storage_provider(home)
         )
         self._clock = lambda: datetime(2026, 9, 4, 12, tzinfo=UTC)
         self._operation_counter = 0
@@ -271,7 +271,7 @@ class HostProjectionMaintenanceServiceTests(unittest.TestCase):
     def setUp(self) -> None:
         self.temporary_directory = tempfile.TemporaryDirectory()
         self.home = Path(self.temporary_directory.name)
-        initialize_database(self.home)
+        initialize_selected_core(self.home)
 
     def tearDown(self) -> None:
         self.temporary_directory.cleanup()
@@ -702,6 +702,7 @@ class HostProjectionMaintenanceServiceTests(unittest.TestCase):
         operation = opened.inflight_operation
         assert operation is not None
         request = build_relevance_host_projection_worker_request(
+            storage=first_process._storage,
             record=opened,
             prepared=first_process.prepare_for_record(
                 opened, require_maintenance_authorization=lambda _scope: None
@@ -740,13 +741,11 @@ class HostProjectionMaintenanceServiceTests(unittest.TestCase):
             ("maintenance route", "maintenance_route_digest", _digest("3")),
             ("generation", "target_generation_digest", _digest("4")),
             ("ranking", "ranking_descriptor_digest", _digest("5")),
+            ("operation digest", "operation_digest", _digest("6")),
         ):
             payload = deepcopy(valid)
             payload[field_name] = changed
             drifted_payloads.append((label, payload))
-        payload = deepcopy(valid)
-        payload["operation_digest"] = _digest("6")
-        drifted_payloads.append(("operation digest", payload))
         for label, field_name, changed in (
             ("operation id", "operation_id", "00000000-0000-4000-8000-999999999999"),
             ("operation kind", "operation_kind", "finalize"),

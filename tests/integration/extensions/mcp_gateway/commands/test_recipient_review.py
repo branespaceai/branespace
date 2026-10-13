@@ -38,6 +38,7 @@ from branespace.kernel.domain.tools.remote.recipient_acceptance import (
 )
 from tests.support.connections.fixtures import last_event_sequence
 from tests.support.extensions.mcp_gateway import load_gateway, save_client_selection
+from tests.support.substrate.home import sqlite_storage_provider
 
 OWNER = "ai.branespace.integration.mcp"
 ORIGIN = "http://127.0.0.1:8766"
@@ -78,6 +79,7 @@ class StaticRecipientReviewTests(unittest.TestCase):
             host_generation_id=self.generation,
         )
         self.authority = RemoteCatalogAuthority(
+            storage_provider=sqlite_storage_provider(self.home),
             home=self.home,
             plugin_source_roots=self.roots,
             mounted_runtime=self.mounted,
@@ -86,6 +88,7 @@ class StaticRecipientReviewTests(unittest.TestCase):
         )
         self.addCleanup(self.authority.close)
         self.connection = create_connection(
+            storage_provider=sqlite_storage_provider(self.home),
             home=self.home,
             plugin_source_roots=self.roots,
             connection_type_id=OWNER + ".static_bearer",
@@ -208,6 +211,7 @@ class StaticRecipientReviewTests(unittest.TestCase):
     def test_connection_update_after_review_cannot_accept(self):
         reviewed = self.review()
         update_connection(
+            storage_provider=sqlite_storage_provider(self.home),
             home=self.home,
             plugin_source_roots=self.roots,
             connection_id=self.connection.connection_id,
@@ -282,6 +286,7 @@ class StaticRecipientReviewTests(unittest.TestCase):
         )
 
         profiles = AppFunctionToolPresetEndpoint(
+            storage_provider=sqlite_storage_provider(self.home),
             app_home=self.home,
             plugin_source_roots=self.roots,
             mounted_runtime=self.mounted,

@@ -1,6 +1,5 @@
 """Policy custody and atomic conversion preserve authority and historical facts."""
 
-import shutil
 import unittest
 from contextlib import closing, contextmanager
 from datetime import UTC, datetime, timedelta
@@ -8,6 +7,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
+from branespace.app.runtime.storage.selection import initialize_selected_core, select_core_storage
 from branespace.app.services.governance.computer_delegation_policy import (
     ComputerDelegationPolicyOutcomeUnknown,
     ComputerDelegationPolicyUnavailable,
@@ -18,7 +18,6 @@ from branespace.app.services.governance.computer_delegation_policy import (
 from branespace.data_layer.sqlite.database.manager import (
     connect_existing_database,
     database_path,
-    initialize_database,
 )
 from branespace.data_layer.sqlite.governance.computer_delegation_policy import (
     SQLiteComputerDelegationPolicyStore,
@@ -43,27 +42,18 @@ from branespace.kernel.domain.governance.computer_delegation_policy import (
 
 
 class ComputerDelegationPolicyStoreTests(unittest.TestCase):
-    @classmethod
-    def setUpClass(cls):
-        cls.template = TemporaryDirectory()
-        cls.template_home = Path(cls.template.name)
-        initialize_database(cls.template_home)
-
-    @classmethod
-    def tearDownClass(cls):
-        cls.template.cleanup()
-
     def setUp(self):
         self.directory = TemporaryDirectory()
         self.addCleanup(self.directory.cleanup)
         self.home = Path(self.directory.name)
-        database_path(self.home).parent.mkdir()
-        shutil.copyfile(database_path(self.template_home), database_path(self.home))
+        initialize_selected_core(self.home)
         self.connection = connect_existing_database(database_path(self.home))
         self.addCleanup(self.connection.close)
 
     def events(self):
-        return SQLiteEventStore(self.connection).list_events()
+        return SQLiteEventStore(self.connection).list_events_by_type(
+            event_types=("kernel.setting.set",)
+        )
 
     def legacy(self, *, operators=None, allowance=5, lifetime=420):
         return EventBackedSettingStore(
@@ -79,8 +69,12 @@ class ComputerDelegationPolicyStoreTests(unittest.TestCase):
         )
 
     def test_initial_policy_is_conservative_and_reads_or_blank_startup_write_nothing(self):
-        initialize_computer_delegation_policy(home=self.home)
-        snapshot = inspect_computer_delegation_policy(home=self.home)
+        initialize_computer_delegation_policy(
+            storage_provider=select_core_storage(self.home).conversation_storage()
+        )
+        snapshot = inspect_computer_delegation_policy(
+            storage_provider=select_core_storage(self.home).conversation_storage()
+        )
         self.assertIsNone(snapshot.revision)
         self.assertEqual(snapshot.policy, ComputerDelegationPolicy(16, 1800))
         self.assertEqual(self.events(), ())
@@ -97,9 +91,7 @@ class ComputerDelegationPolicyStoreTests(unittest.TestCase):
     def test_deadline_limits_are_representational_not_operational(self):
         started = datetime(2026, 9, 22, tzinfo=UTC)
         self.assertEqual(computer_delegation_deadline(started, 7200), started + timedelta(hours=2))
-        self.assertEqual(
-            computer_delegation_deadline(started, 86_400), started + timedelta(days=1)
-        )
+        self.assertEqual(computer_delegation_deadline(started, 86_400), started + timedelta(days=1))
         for value in (True, 0, -1, 1.0, MAX_EXACT_INTEGER, MAX_EXACT_INTEGER + 1):
             with self.subTest(value=value), self.assertRaises(ValueError):
                 computer_delegation_deadline(started, value)
@@ -112,9 +104,15 @@ class ComputerDelegationPolicyStoreTests(unittest.TestCase):
         old, old_revision = self.legacy(operators=operators)
         before = self.events()
         with self.assertRaises(ComputerDelegationPolicyUnavailable):
-            inspect_computer_delegation_policy(home=self.home)
-        initialize_computer_delegation_policy(home=self.home)
-        snapshot = inspect_computer_delegation_policy(home=self.home)
+            inspect_computer_delegation_policy(
+                storage_provider=select_core_storage(self.home).conversation_storage()
+            )
+        initialize_computer_delegation_policy(
+            storage_provider=select_core_storage(self.home).conversation_storage()
+        )
+        snapshot = inspect_computer_delegation_policy(
+            storage_provider=select_core_storage(self.home).conversation_storage()
+        )
         self.assertGreater(snapshot.revision, old_revision)
         self.assertEqual(snapshot.policy, ComputerDelegationPolicy(5, 420))
         selection, revision = SQLiteResponseConstructionSelectionStore(
@@ -127,7 +125,9 @@ class ComputerDelegationPolicyStoreTests(unittest.TestCase):
             self.connection, coordinate=LEGACY_AGENT_RUN_DEFAULTS_COORDINATE
         ).get_current()
         self.assertEqual(legacy, old)
-        initialize_computer_delegation_policy(home=self.home)
+        initialize_computer_delegation_policy(
+            storage_provider=select_core_storage(self.home).conversation_storage()
+        )
         self.assertEqual(len(self.events()), 3)
 
     def test_conversion_failure_rolls_back_both_destinations(self):
@@ -141,7 +141,9 @@ class ComputerDelegationPolicyStoreTests(unittest.TestCase):
             ),
             self.assertRaises(ComputerDelegationPolicyUnavailable),
         ):
-            initialize_computer_delegation_policy(home=self.home)
+            initialize_computer_delegation_policy(
+                storage_provider=select_core_storage(self.home).conversation_storage()
+            )
         self.assertEqual(self.events(), before)
         self.assertEqual(
             SQLiteComputerDelegationPolicyStore(self.connection).get_current(), (None, None)
@@ -150,27 +152,40 @@ class ComputerDelegationPolicyStoreTests(unittest.TestCase):
             SQLiteResponseConstructionSelectionStore(self.connection).get_current(), (None, None)
         )
         with self.assertRaises(ComputerDelegationPolicyUnavailable):
-            inspect_computer_delegation_policy(home=self.home)
+            inspect_computer_delegation_policy(
+                storage_provider=select_core_storage(self.home).conversation_storage()
+            )
 
     def test_invalid_legacy_does_not_become_permissive_baseline(self):
         self.legacy(allowance=99)
         before = self.events()
         with self.assertRaises(ComputerDelegationPolicyUnavailable):
-            initialize_computer_delegation_policy(home=self.home)
+            initialize_computer_delegation_policy(
+                storage_provider=select_core_storage(self.home).conversation_storage()
+            )
         with self.assertRaises(ComputerDelegationPolicyUnavailable):
-            inspect_computer_delegation_policy(home=self.home)
+            inspect_computer_delegation_policy(
+                storage_provider=select_core_storage(self.home).conversation_storage()
+            )
         self.assertEqual(self.events(), before)
 
     def test_existing_policy_wins_over_legacy_and_conversion_preserves_empty_selection(self):
         saved = replace_computer_delegation_policy(
-            home=self.home,
+            storage_provider=select_core_storage(self.home).conversation_storage(),
             expected_revision=None,
             policy=ComputerDelegationPolicy(2, 60).value(),
             command_origin="local.http",
         )
         self.legacy(operators=[])
-        initialize_computer_delegation_policy(home=self.home)
-        self.assertEqual(inspect_computer_delegation_policy(home=self.home), saved)
+        initialize_computer_delegation_policy(
+            storage_provider=select_core_storage(self.home).conversation_storage()
+        )
+        self.assertEqual(
+            inspect_computer_delegation_policy(
+                storage_provider=select_core_storage(self.home).conversation_storage()
+            ),
+            saved,
+        )
         selection, _ = SQLiteResponseConstructionSelectionStore(self.connection).get_current()
         self.assertEqual(list(selection.value["operator_provider_ids"]), [])
         self.assertEqual(len(self.events()), 3)
@@ -190,27 +205,26 @@ class ComputerDelegationPolicyStoreTests(unittest.TestCase):
         self.assertEqual(self.events(), ())
 
     def test_post_commit_connection_failure_stays_unknown_and_is_inspectable(self):
-        @contextmanager
-        def failed_acknowledgement(connection):
-            with closing(connection):
-                yield connection
-            raise OSError("synthetic acknowledgement failure")
+        provider = select_core_storage(self.home).conversation_storage()
 
-        with (
-            patch(
-                "branespace.app.services.governance.computer_delegation_policy.service.closing",
-                failed_acknowledgement,
-            ),
-            self.assertRaises(ComputerDelegationPolicyOutcomeUnknown),
-        ):
+        class FailedAcknowledgement:
+            @contextmanager
+            def session(self, *, readonly=False):
+                with provider.session(readonly=readonly) as session:
+                    yield session
+                raise OSError("synthetic acknowledgement failure")
+
+        with self.assertRaises(ComputerDelegationPolicyOutcomeUnknown):
             replace_computer_delegation_policy(
-                home=self.home,
+                storage_provider=FailedAcknowledgement(),
                 expected_revision=None,
                 policy=ComputerDelegationPolicy(3, 120).value(),
                 command_origin="local.http",
             )
         self.assertEqual(
-            inspect_computer_delegation_policy(home=self.home).policy,
+            inspect_computer_delegation_policy(
+                storage_provider=select_core_storage(self.home).conversation_storage()
+            ).policy,
             ComputerDelegationPolicy(3, 120),
         )
         self.assertEqual(len(self.events()), 1)

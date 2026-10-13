@@ -211,6 +211,7 @@ class BoundModelInferenceArchitectureTests(unittest.TestCase):
                 ("binding_context", "ModelInferenceProviderBindingContext"),
                 ("_runtime_snapshot", "PluginRuntimeLoadingResult | None"),
                 ("_publication", "_PublishedRuntimeParticipant | None"),
+                ("_storage_provider", "PluginRuntimeStorageProvider | None"),
             ),
             "_BoundModelInferenceInvocationResult": (
                 ("invocation_state", "str"),
@@ -228,13 +229,14 @@ class BoundModelInferenceArchitectureTests(unittest.TestCase):
                 )
                 self.assertEqual(fields, expected)
 
-        # Publication evidence is private process custody, never a new effect
+        # Publication and storage are private process custody, never a new effect
         # input or a serialized part of the child's exact authority identity.
         child = classes["_PresealedModelInferenceChild"]
         for statement in child.body:
             if isinstance(statement, ast.AnnAssign) and statement.target.id in {
                 "_runtime_snapshot",
                 "_publication",
+                "_storage_provider",
             }:
                 self.assertIsInstance(statement.value, ast.Call)
                 self.assertEqual(ast.unparse(statement.value.func), "field")
@@ -297,9 +299,13 @@ class BoundModelInferenceArchitectureTests(unittest.TestCase):
         )
         self.assertEqual(
             tuple(argument.arg for argument in sink.args.kwonlyargs),
-            ("expected_command_origin", "expected_authority_scope"),
+            ("expected_command_origin", "expected_authority_scope", "before_provider_dispatch"),
         )
-        self.assertEqual(sink.args.kw_defaults, [None, None])
+        self.assertEqual(sink.args.kw_defaults[:2], [None, None])
+        self.assertIsNone(ast.literal_eval(sink.args.kw_defaults[2]))
+        self.assertEqual(
+            ast.unparse(sink.args.kwonlyargs[2].annotation), "Callable[[], None] | None"
+        )
 
     def test_public_generic_command_remains_cli_only(self) -> None:
         cli = decide_capability_invocation_command(command_origin=LOCAL_CLI_COMMAND_ORIGIN)
@@ -312,6 +318,7 @@ class BoundModelInferenceArchitectureTests(unittest.TestCase):
             caller_plugin_id="ai.branespace.architecture.caller",
             capability_name="model.infer",
             payload={},
+            storage_provider=None,
         )
 
         self.assertTrue(cli.allowed)

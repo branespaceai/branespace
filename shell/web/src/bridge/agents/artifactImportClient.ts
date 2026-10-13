@@ -44,7 +44,7 @@ export async function importLocalArtifact(
   );
 }
 
-function encodeArtifactImport(input: LocalArtifactImportInput): Blob {
+export function encodeArtifactImport(input: LocalArtifactImportInput): Blob {
   if (!(input.content instanceof Blob) || input.content.size > MAX_ARTIFACT_BYTES) {
     throw new TypeError("Artifact content exceeds the Shell import bound.");
   }

@@ -13,6 +13,7 @@ from types import SimpleNamespace
 
 from fastapi.testclient import TestClient
 
+from branespace.app.runtime.storage.selection import initialize_selected_core
 from branespace.app.server.features.spatial_semantic_neighborhoods import (
     AppSpatialSemanticNeighborhoodEndpoint,
 )
@@ -36,7 +37,6 @@ from branespace.app.services.relevance.spatial_neighborhoods import (
     SpatialSemanticNeighborhoodService,
 )
 from branespace.bootstrap.adapters.object_store.local.store import LocalObjectStore
-from branespace.data_layer.sqlite.database.manager import initialize_database
 from branespace.data_layer.sqlite.relevance.spatial_neighborhoods import (
     SpatialSemanticCandidateRecord,
 )
@@ -304,7 +304,7 @@ def _activated_local_lexical_runtime(
     app_home: Path,
 ) -> tuple[tuple[Path, ...], PluginRuntimeLoadingResult]:
     source_roots = (CORE_PLUGIN_SOURCE_ROOT, CONFORMANCE_PLUGIN_SOURCE_ROOT)
-    initialize_database(app_home)
+    initialize_selected_core(app_home)
     install_plugin(
         home=app_home,
         plugin_id=SPATIAL_SEMANTIC_NEIGHBORHOOD_RANK_CALLER_PLUGIN_ID,
@@ -422,6 +422,7 @@ def _service_with_admitted_test_provider(
     if provider_deadline_seconds is not None:
         service_kwargs["provider_deadline_seconds"] = provider_deadline_seconds
     return SpatialSemanticNeighborhoodService(
+        storage_provider=_spatial_storage(app_home, None),
         app_home=app_home,
         plugin_source_roots=plugin_source_roots,
         provider_invoker=provider_invoker,
@@ -579,3 +580,13 @@ def _insert_candidate_turn(
 
 def _id(value: int) -> str:
     return str(uuid.UUID(int=value))
+
+
+def _spatial_storage(home, runtime=None):
+    """The explicit native test profile, retaining any published runtime provider."""
+    from branespace.app.services.extensions.runtime import current_runtime_loading_result
+    from tests.support.substrate.home import sqlite_storage_provider
+
+    snapshot = None if runtime is None else current_runtime_loading_result(runtime)
+    publication = None if snapshot is None else snapshot._publication_metadata
+    return sqlite_storage_provider(home) if publication is None else publication.storage_provider

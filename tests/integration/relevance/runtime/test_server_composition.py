@@ -10,6 +10,8 @@ from unittest.mock import patch
 
 from fastapi.testclient import TestClient
 
+from branespace.app.runtime.inspection.storage import read_selected_core_status
+from branespace.app.runtime.storage.selection import initialize_selected_core
 from branespace.app.server.application.main import create_server_app
 from branespace.app.services.extensions.runtime.mounted.mount import MountedPluginRuntime
 from branespace.app.services.relevance.maintenance.runtime import (
@@ -25,15 +27,15 @@ from branespace.bootstrap.home.paths import ensure_home
 from branespace.data_layer.sqlite.database.manager import (
     connect_existing_database,
     database_path,
-    initialize_database_with_result,
 )
+from branespace.kernel.domain.substrate.storage import CoreStorageUnavailable
 
 
 class ProductionRelevanceServerCompositionTests(unittest.TestCase):
     def test_healthy_boot_shares_one_production_composition_and_secret_vault(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             app_home = ensure_home(Path(tmpdir) / ".branespace")
-            initialize_database_with_result(app_home)
+            initialize_selected_core(app_home)
             vault = object()
             events: list[str] = []
             recover_prior_runtime = ProductionRelevanceQueryService._recover_prior_runtime_once
@@ -95,6 +97,12 @@ class ProductionRelevanceServerCompositionTests(unittest.TestCase):
                 mounted_runtime=app.state.plugin_runtime,
                 vault=vault,
             )
+            memory_command = app.state.services.memory_aware_agent_run_command
+            self.assertIsNotNone(memory_command._native_stats_repository)
+            self.assertIs(
+                app.state.plugin_runtime.loading_result._publication_metadata.storage_provider,
+                memory_command._storage_provider,
+            )
             endpoint = app.state.services.relevance_federation_endpoint
             lifespan = app.state.services.lifespan_startup_service
             composition = lifespan._relevance_maintenance_worker
@@ -134,7 +142,7 @@ class ProductionRelevanceServerCompositionTests(unittest.TestCase):
     def test_injected_query_service_remains_query_only(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             app_home = ensure_home(Path(tmpdir) / ".branespace")
-            initialize_database_with_result(app_home)
+            initialize_selected_core(app_home)
             injected = object()
             with patch(
                 "branespace.app.server.application.main.create_production_relevance_composition"
@@ -152,7 +160,7 @@ class ProductionRelevanceServerCompositionTests(unittest.TestCase):
             self.assertIsNone(endpoint._maintenance_authorization_ceremony)
             self.assertIsNone(lifespan._relevance_maintenance_worker)
 
-    def test_stale_and_unreachable_databases_keep_diagnostics_available(self) -> None:
+    def test_stale_and_unreachable_selection_deny_runtime_and_report_unavailable(self) -> None:
         cases = (
             ("stale", _stale_database),
             ("unreachable", _unreachable_database),
@@ -161,23 +169,20 @@ class ProductionRelevanceServerCompositionTests(unittest.TestCase):
             with self.subTest(name=name), tempfile.TemporaryDirectory() as tmpdir:
                 app_home = ensure_home(Path(tmpdir) / ".branespace")
                 arrange(app_home)
-                with patch(
-                    "branespace.app.server.application.main.create_production_relevance_composition"
-                ) as relevance_factory:
-                    app = create_server_app(app_home=app_home)
-                    with TestClient(app) as client:
-                        response = client.get("/api/v1/status")
+                with (
+                    patch(
+                        "branespace.app.server.application.main.create_production_relevance_composition"
+                    ) as relevance_factory,
+                    self.assertRaises(CoreStorageUnavailable),
+                ):
+                    create_server_app(app_home=app_home)
 
                 relevance_factory.assert_not_called()
-                self.assertEqual(response.status_code, 200)
-                self.assertFalse(response.json()["healthy"])
-                endpoint = app.state.services.relevance_federation_endpoint
-                lifespan = app.state.services.lifespan_startup_service
-                self.assertIsNone(endpoint._query_service)
-                self.assertIsNone(endpoint._authorization_ceremony)
-                self.assertIsNone(endpoint._maintenance_authorization_ceremony)
-                self.assertIsNone(lifespan._relevance_maintenance_worker)
-                self.assertNotIn(tmpdir, str(response.json()))
+                # Selected-storage recovery runs before the full server starts.
+                # Its read-only diagnostic remains content-free and unavailable.
+                status = read_selected_core_status(app_home)
+                self.assertFalse(status.available)
+                self.assertNotIn(tmpdir, repr(status))
 
 
 class ProductionRelevanceShutdownSettlementTests(unittest.IsolatedAsyncioTestCase):
@@ -196,7 +201,7 @@ class ProductionRelevanceShutdownSettlementTests(unittest.IsolatedAsyncioTestCas
     ) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             app_home = ensure_home(Path(tmpdir) / ".branespace")
-            initialize_database_with_result(app_home)
+            initialize_selected_core(app_home)
             app = create_server_app(app_home=app_home)
             lifespan = app.state.services.lifespan_startup_service
             composition = lifespan._relevance_maintenance_worker
@@ -261,7 +266,7 @@ class ProductionRelevanceShutdownSettlementTests(unittest.IsolatedAsyncioTestCas
 
 
 def _stale_database(app_home: Path) -> None:
-    initialize_database_with_result(app_home)
+    initialize_selected_core(app_home)
     with closing(connect_existing_database(database_path(app_home))) as connection:
         latest = connection.execute(
             "SELECT version FROM kernel_migrations "
@@ -275,6 +280,7 @@ def _stale_database(app_home: Path) -> None:
 
 
 def _unreachable_database(app_home: Path) -> None:
+    initialize_selected_core(app_home)
     database_path(app_home).write_bytes(b"not a SQLite database")
 
 

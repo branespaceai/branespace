@@ -6,6 +6,11 @@ Date: 2026-07-22
 
 Accepted
 
+Amended by ADR-175 on 2026-10-09 for selected Core persistence. Atomic consent,
+intent/reservation and terminal writes, exact fresh readback, one-attempt effect
+ordering and conservative uncertainty remain mandatory for every adapter.
+Storage selection grants no additional execution authority.
+
 Amended by ADR-159's owner-approved 2026-09-26 exact-material acquisition
 amendment for optional contextual-tools v2 Runs. A distinct registered acquisition
 capability and separate exact read/disclosure reviews admit canonical acquired

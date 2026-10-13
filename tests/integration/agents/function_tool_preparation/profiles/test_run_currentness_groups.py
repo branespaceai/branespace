@@ -45,10 +45,6 @@ from branespace.app.services.governance.connections.catalog.bindings import (
     RemoteFunctionToolUnavailable,
 )
 from branespace.data_layer.sqlite.database.manager import connect_existing_database, database_path
-from branespace.data_layer.sqlite.governance.permissions.scoped_store import (
-    SQLiteScopedPermissionGrantStore,
-)
-from branespace.data_layer.sqlite.substrate.events.store import SQLiteEventStore
 from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
 from branespace.kernel.domain.agents.sequential.contracts.sequential_session_metadata import (
     SequentialAgentRunBinding,
@@ -64,6 +60,7 @@ from tests.integration.agents.function_tool_preparation.profiles import (
     test_remote_preparation as remote_fixture,
 )
 from tests.support.extensions.mcp_gateway import fault_server, reply, tool
+from tests.support.substrate.home import sqlite_session_arguments
 
 
 class FunctionToolRunCurrentnessGroupingTests(unittest.TestCase):
@@ -104,24 +101,24 @@ class FunctionToolRunCurrentnessGroupingTests(unittest.TestCase):
             computer_proof=proof,
             worker=worker,
             session_id=str(uuid4()),
-            connection=connection,
-            transactions=transactions,
+            **sqlite_session_arguments(connection, transactions),
         )
         self.addCleanup(live.close)
         gate = FunctionToolRunAdmission(
-            connection=connection,
-            transactions=transactions,
             binding=claim.binding,
             job_id=claim.job.id,
             run_id=claim.run.id,
             worker_generation=worker.worker_generation_id,
             leaf_scopes=tuple(
-                FunctionToolLeafScope(authority.schema_id, authority.payload)
-                for _, authority, _, _ in prepared_function_tool_leaves(profile)
+                (
+                    FunctionToolLeafScope(authority.schema_id, authority.payload)
+                    for _, authority, _, _ in prepared_function_tool_leaves(profile)
+                )
             ),
             remote_tools=profile.remote_tools,
             read_current_boundary=live.read_current_boundary,
             read_settlement_boundary=live.read_settlement_boundary,
+            **sqlite_session_arguments(connection, transactions),
         )
         self.addCleanup(gate.close)
         return f, live, gate
@@ -138,10 +135,15 @@ class FunctionToolRunCurrentnessGroupingTests(unittest.TestCase):
                 "_saved_binding_observation_at",
                 wraps=catalog._saved_binding_observation_at,
             ) as read,
+            patch.object(
+                catalog,
+                "_saved_run_source_observation_at",
+                wraps=catalog._saved_run_source_observation_at,
+            ) as run_read,
         ):
             with live._transactions.transaction() as scope:
                 requirements = gate.derive_requirements(scope=scope)
-            self.assertEqual(read.call_count, 2)
+            self.assertEqual((read.call_count, run_read.call_count), (1, 1))
             self.assertEqual(
                 [item.payload["saved_profile_tool_binding_digest"] for item in requirements],
                 [item.binding.digest for item in live._profile.remote_tools],
@@ -153,6 +155,7 @@ class FunctionToolRunCurrentnessGroupingTests(unittest.TestCase):
                 (live._profile.remote_tools[1].binding.digest, False, True, 2),
             ):
                 read.reset_mock()
+                run_read.reset_mock()
                 with self.subTest(selected=selected, settlement=settlement):
                     with live._transactions.transaction() as scope:
                         current = gate._check(
@@ -161,7 +164,8 @@ class FunctionToolRunCurrentnessGroupingTests(unittest.TestCase):
                             model_only=model_only,
                             settlement=settlement,
                         )
-                    self.assertEqual(read.call_count, expected_reads)
+                    self.assertEqual(read.call_count, 0)
+                    self.assertEqual(run_read.call_count, expected_reads)
                     self.assertEqual(
                         current,
                         tuple(
@@ -267,8 +271,8 @@ class FunctionToolRunCurrentnessGroupingTests(unittest.TestCase):
         before = f.events()
         first = live._profile.remote_tools[0]
         grants = ScopedPermissionGrantService(
-            grants=SQLiteScopedPermissionGrantStore(live._connection),
-            events=SQLiteEventStore(live._connection),
+            grants=live._selected.storage.scoped_permissions,
+            events=live._selected.storage.events,
             transactions=live._transactions,
         )
         boundary = gate._read_current_boundary
@@ -294,11 +298,16 @@ class FunctionToolRunCurrentnessGroupingTests(unittest.TestCase):
                 "_saved_binding_observation_at",
                 wraps=catalog._saved_binding_observation_at,
             ) as read,
+            patch.object(
+                catalog,
+                "_saved_run_source_observation_at",
+                wraps=catalog._saved_run_source_observation_at,
+            ) as run_read,
             self.assertRaisesRegex(FunctionToolAdmissionError, "tool_scoped_grant_required"),
             live._transactions.transaction() as scope,
         ):
             gate.derive_requirements(scope=scope)
-        self.assertEqual(read.call_count, 2)
+        self.assertEqual((read.call_count, run_read.call_count), (1, 1))
         self.assertIsNone(gate._requirements)
         # The injected revocation and rejected derivation share the transaction;
         # nothing is published, and no subsequent effect can use a partial result.
@@ -312,6 +321,7 @@ class FunctionToolCurrentBindingFactsTests(unittest.TestCase):
         self.binding = SequentialAgentRunBinding(function_session_binding())
         self.facts = require_function_tool_execution_facts(self.binding)
         live = object.__new__(FunctionToolRunCurrentness)
+        live._selected = None
         live._binding, live._execution_facts = self.binding, self.facts
         live._thread, live._closed = current_thread(), Event()
         live._scope = Mock()
@@ -506,7 +516,7 @@ class FunctionToolCurrentBindingFactsTests(unittest.TestCase):
             id="job", payload={"invocation_id": "invocation", "plan_commitment": "plan"}
         )
         live._delegation = SimpleNamespace(delegation_id="delegation")
-        live._connection = object()
+        live._selected = Mock()
         live._session_id = "session"
         turn = SimpleNamespace(
             state=currentness_module.AgentSessionTurnState.RUNNING,
@@ -566,7 +576,7 @@ class FunctionToolCurrentBindingFactsTests(unittest.TestCase):
                 new_callable=PropertyMock,
                 side_effect=AssertionError("hot digest revalidation"),
             ),
-            patch.object(currentness_module, "function_tool_turn_for_run", return_value=rows),
+            patch.object(live._selected, "turn", return_value=rows),
             patch.object(currentness_module, "require_function_tool_turn", return_value=turn),
             patch.object(currentness_module, "_require_typed_authorizations"),
             patch.object(

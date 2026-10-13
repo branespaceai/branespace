@@ -47,8 +47,8 @@ from .metadata import (
     SequentialHttpResponseConstructionMetadataEvidence,
     revalidate_sequential_http_response_construction_metadata,
 )
-from .sqlite_metadata import (
-    SQLiteSequentialHttpResponseConstructionMetadataAdapter,
+from .metadata_classification import (
+    SequentialHttpResponseConstructionMetadataAdapter,
 )
 from .transport_destination import (
     _publish_sequential_http_response_construction_metadata_result,
@@ -154,13 +154,13 @@ class SequentialHttpResponseConstructionCommandCoordinator:
         *,
         custody_manager: SequentialHttpChallengeCustodyManager,
         idempotency_coordinator: SequentialHttpIdempotencyCoordinator,
-        metadata_reader: SQLiteSequentialHttpResponseConstructionMetadataAdapter,
+        metadata_reader: SequentialHttpResponseConstructionMetadataAdapter,
         timestamp_now: Callable[[], str] | None = None,
     ) -> None:
         if (
             type(custody_manager) is not SequentialHttpChallengeCustodyManager
             or type(idempotency_coordinator) is not SequentialHttpIdempotencyCoordinator
-            or type(metadata_reader) is not SQLiteSequentialHttpResponseConstructionMetadataAdapter
+            or not isinstance(metadata_reader, SequentialHttpResponseConstructionMetadataAdapter)
         ):
             raise TypeError(_COMMANDS_UNAVAILABLE) from None
         clock = _current_utc_timestamp if timestamp_now is None else timestamp_now

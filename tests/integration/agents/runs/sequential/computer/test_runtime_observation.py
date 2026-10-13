@@ -35,6 +35,7 @@ from branespace.app.services.extensions.runtime.mounted.mounted_currentness impo
     _MountedRuntimeNamespaceChanged,
 )
 from branespace.app.services.models.inference.bound_invocations import _PresealedModelInferenceChild
+from branespace.app.services.operational_failures.fallback import capture_runtime_failure
 from branespace.data_layer.sqlite.database.manager import connect_existing_database, database_path
 from branespace.data_layer.sqlite.substrate.events.store import SQLiteEventStore
 from branespace.kernel.domain.agents.runs.agent_run_contracts import AgentRunInitiator
@@ -113,7 +114,11 @@ class SequentialComputerRuntimeObservationTests(unittest.TestCase):
                 wraps=load_plugin_runtime_providers,
             ) as loaded:
                 self.assertIs(_inspect(harness), original_result)
-            loaded.assert_called_once_with(home=harness.home, plugin_source_roots=(harness.root,))
+            loaded.assert_called_once_with(
+                home=harness.home,
+                plugin_source_roots=(harness.root,),
+                storage_provider=harness.resource._storage_provider,
+            )
             self.assertEqual(_events(harness), before)
             self.assertFalse(harness.computer_calls.exists())
 
@@ -133,22 +138,64 @@ class SequentialComputerRuntimeObservationTests(unittest.TestCase):
                 path.chmod(mode)
                 original_result = _inspect_with_original_loader(harness)
                 self.assertIs(original_result, SEQUENTIAL_EXECUTION_CURRENTNESS_UNAVAILABLE)
+                reported = _events(harness)
+                self.assertEqual(reported[: len(before)], before)
+                self.assertEqual(
+                    [event.event_type for event in reported[len(before) :]],
+                    ["core.operational_failure.observed"],
+                )
+                failure = capture_runtime_failure(
+                    COMPUTER_PLUGIN_ID, storage_provider=harness.resource._storage_provider
+                )
+                self.assertIsNotNone(failure)
+                self.assertEqual(failure.operation, "plugin.runtime.load")
                 with patch.object(
                     computer_module,
                     "load_plugin_runtime_providers",
-                    wraps=load_plugin_runtime_providers,
+                    side_effect=AssertionError("Unchanged publication reloaded"),
                 ) as loaded:
-                    self.assertIs(_inspect(harness), original_result)
-                loaded.assert_called_once_with(
-                    home=harness.home, plugin_source_roots=(harness.root,)
-                )
+                    # The published-generation path independently verifies the
+                    # staged bytes. Its integrity denial needs no registration;
+                    # full loading classifies its own failed import as unavailable.
+                    self.assertIs(_inspect(harness), SEQUENTIAL_EXECUTION_CURRENTNESS_DENIED)
+                loaded.assert_not_called()
+                self.assertEqual(_events(harness), reported)
             finally:
                 path.chmod(0o600)
                 path.write_bytes(original)
                 path.chmod(mode)
             with _without_registration():
                 self.assertIs(_inspect(harness), SEQUENTIAL_EXECUTION_CURRENT)
-            self.assertEqual(_events(harness), before)
+            self.assertEqual(_events(harness), reported)
+            self.assertEqual(
+                capture_runtime_failure(
+                    COMPUTER_PLUGIN_ID, storage_provider=harness.resource._storage_provider
+                ),
+                failure,
+            )
+            # Restoring bytes makes the retained mount usable; only the loading
+            # owner's successful load supplies proof for its recorded incident.
+            recovered = load_plugin_runtime_providers(
+                home=harness.home, plugin_source_roots=(harness.root,)
+            )
+            self.assertTrue(
+                any(
+                    item.plugin_id == COMPUTER_PLUGIN_ID and item.state == "loaded"
+                    for item in recovered.plugin_results
+                )
+            )
+            self.assertIsNone(
+                capture_runtime_failure(
+                    COMPUTER_PLUGIN_ID, storage_provider=harness.resource._storage_provider
+                )
+            )
+            settled = _events(harness)
+            self.assertEqual(settled[: len(reported)], reported)
+            self.assertEqual(
+                [event.event_type for event in settled[len(reported) :]],
+                ["core.operational_failure.resolved"],
+            )
+            self.assertEqual(settled[-1].payload["failure_id"], failure.failure_id)
             self.assertFalse(harness.computer_calls.exists())
 
     def test_new_activated_provider_id_collision_uses_full_loader_namespace_check(self):
@@ -158,14 +205,34 @@ class SequentialComputerRuntimeObservationTests(unittest.TestCase):
             before = _events(harness)
             original_result = _inspect_with_original_loader(harness)
             self.assertIsNot(original_result, SEQUENTIAL_EXECUTION_CURRENT)
+            reported = _events(harness)
+            self.assertEqual(reported[: len(before)], before)
+            observations = reported[len(before) :]
+            self.assertEqual(len(observations), 2)
+            self.assertTrue(
+                all(
+                    event.event_type == "core.operational_failure.observed"
+                    for event in observations
+                )
+            )
+            self.assertEqual(
+                {event.payload["observation"]["plugin_id"] for event in observations},
+                {COMPUTER_PLUGIN_ID, "ai.fixture.computer_collision"},
+            )
             with patch.object(
                 computer_module,
                 "load_plugin_runtime_providers",
                 wraps=load_plugin_runtime_providers,
             ) as loaded:
                 self.assertIs(_inspect(harness), original_result)
-            loaded.assert_called_once_with(home=harness.home, plugin_source_roots=(harness.root,))
-            self.assertEqual(_events(harness), before)
+            loaded.assert_called_once_with(
+                home=harness.home,
+                plugin_source_roots=(harness.root,),
+                storage_provider=harness.resource._storage_provider,
+            )
+            # Re-observing the same rejected release is idempotent. Loading
+            # diagnostics are required by ADR-167, not a computer effect.
+            self.assertEqual(_events(harness), reported)
             self.assertFalse(harness.computer_calls.exists())
 
     def test_denied_profile_match_still_revokes_the_exact_prepared_resource(self):

@@ -1,28 +1,11 @@
 """Compose explicit response-construction selection with canonical Setting custody."""
 
-from contextlib import closing
-from dataclasses import dataclass
-
-from branespace.bootstrap.home.paths import resolve_home
-from branespace.data_layer.sqlite.database.manager import (
-    connect_existing_database,
-    connect_readonly_database,
-    database_path,
-)
-from branespace.data_layer.sqlite.substrate.settings.canonical_setting import (
-    CanonicalSettingRevisionConflict,
-)
-from branespace.data_layer.sqlite.substrate.settings.legacy_agent_run_defaults import (
-    require_no_legacy_agent_run_defaults,
-)
-from branespace.data_layer.sqlite.substrate.settings.response_construction_selection import (
-    SQLiteResponseConstructionSelectionStore,
-)
 from branespace.kernel.domain.agents.construction.response_construction_selection import (
-    ResponseConstructionSelection,
+    ResponseConstructionSelectionRevisionConflict,
     response_construction_selection_from_value,
 )
 from branespace.kernel.domain.governance.commands import CommandDescriptor, CommandRequest
+from branespace.kernel.ports.agents.conversation_storage import ConversationStorageProvider
 from branespace.kernel.ports.substrate.transactions import TransactionOutcomeUnknownError
 from branespace.kernel.services.commands import CommandPolicy
 
@@ -46,28 +29,13 @@ class ResponseConstructionSelectionOutcomeUnknown(ResponseConstructionSelectionU
     pass
 
 
-@dataclass(frozen=True, slots=True)
-class ResponseConstructionSelectionSnapshot:
-    revision: int | None
-    selection: ResponseConstructionSelection
-
-
-def _snapshot(setting, revision):
-    return ResponseConstructionSelectionSnapshot(
-        revision,
-        ResponseConstructionSelection()
-        if setting is None
-        else response_construction_selection_from_value(setting.value),
-    )
-
-
-def inspect_response_construction_selection(*, home):
+def inspect_response_construction_selection(*, storage_provider: ConversationStorageProvider):
+    if storage_provider is None:
+        raise TypeError("Response-construction inspection requires selected storage.")
     try:
-        with closing(connect_readonly_database(database_path(resolve_home(home)))) as db:
-            current = SQLiteResponseConstructionSelectionStore(db).get_current()
-            if current[0] is None:
-                require_no_legacy_agent_run_defaults(db)
-            return _snapshot(*current)
+        with storage_provider.session(readonly=True) as session, session.read_snapshot():
+            result = session.response_construction_selection.inspect()
+        return result
     except Exception:
         raise ResponseConstructionSelectionUnavailable(
             "response_construction_selection_unavailable"
@@ -75,8 +43,14 @@ def inspect_response_construction_selection(*, home):
 
 
 def replace_response_construction_selection(
-    *, home, expected_revision, operator_provider_ids, command_origin
+    *,
+    storage_provider: ConversationStorageProvider,
+    expected_revision,
+    operator_provider_ids,
+    command_origin,
 ):
+    if storage_provider is None:
+        raise TypeError("Response-construction replacement requires selected storage.")
     try:
         _POLICY.require_allowed(CommandRequest(_COMMAND, command_origin))
         owned = response_construction_selection_from_value(
@@ -92,29 +66,23 @@ def replace_response_construction_selection(
         ) from None
     committed = False
     try:
-        with closing(connect_existing_database(database_path(resolve_home(home)))) as db:
-            store = SQLiteResponseConstructionSelectionStore(db)
-            if store.get_current()[0] is None:
-                require_no_legacy_agent_run_defaults(db)
-            result = store.replace(
-                expected_revision=expected_revision,
-                value=owned.value(),
-                require_valid_current=response_construction_selection_from_value,
-            )
+        with storage_provider.session() as session:
+            with session.transaction() as scope:
+                result = session.response_construction_selection.replace_selection(
+                    expected_revision=expected_revision,
+                    selection=owned,
+                    scope=scope,
+                )
             committed = True
-            return _snapshot(*result)
-    except CanonicalSettingRevisionConflict:
-        raise ResponseConstructionSelectionConflict(
-            "response_construction_selection_revision_conflict"
-        ) from None
-    except TransactionOutcomeUnknownError:
-        raise ResponseConstructionSelectionOutcomeUnknown(
-            "response_construction_selection_outcome_unknown"
-        ) from None
-    except Exception:
-        if committed:
+        return result
+    except Exception as error:
+        if committed or isinstance(error, TransactionOutcomeUnknownError):
             raise ResponseConstructionSelectionOutcomeUnknown(
                 "response_construction_selection_outcome_unknown"
+            ) from None
+        if isinstance(error, ResponseConstructionSelectionRevisionConflict):
+            raise ResponseConstructionSelectionConflict(
+                "response_construction_selection_revision_conflict"
             ) from None
         raise ResponseConstructionSelectionUnavailable(
             "response_construction_selection_unavailable"

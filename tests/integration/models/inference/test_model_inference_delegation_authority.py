@@ -28,7 +28,7 @@ from tests.support.models.inference_provider import (
     write_model_provider_fixture,
 )
 from tests.support.plugins.lifecycle import install_enable_activate_plugin
-from tests.support.substrate.home import initialized_home
+from tests.support.substrate.home import initialized_home, sqlite_storage_provider
 
 DELEGATED_MODEL_INFERENCE_RELATION_TYPE = "core.model_invocation.delegated_model_inference"
 
@@ -308,7 +308,9 @@ class ModelInferenceInvocationTests(unittest.TestCase):
                 downstream_provider_id=DOWNSTREAM_MODEL_PROVIDER_ID,
                 plugin_source_roots=(plugin_source_root,),
             )
-            traces = list_capability_invocation_traces(home=app_home).traces
+            traces = list_capability_invocation_traces(
+                storage_provider=sqlite_storage_provider(app_home), home=app_home
+            ).traces
             primary_call_log_text = primary_call_log_path.read_text(encoding="utf-8")
             downstream_call_log_exists = downstream_call_log_path.exists()
 

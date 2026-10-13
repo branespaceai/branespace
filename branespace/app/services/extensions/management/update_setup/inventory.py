@@ -1,44 +1,32 @@
 """Saved owner inventory and explicit selected-plugin dependency edges."""
 
-from contextlib import closing
-
-from branespace.data_layer.sqlite.agents.composition_presets.store import (
-    SQLiteAgentRunCompositionPresetStore,
-)
-from branespace.data_layer.sqlite.agents.routing_presets.store import SQLiteRoutingProfileStore
-from branespace.data_layer.sqlite.agents.sequential_presets.store import (
-    SQLiteSequentialAgentRunCompositionPresetStore,
-)
-from branespace.data_layer.sqlite.database.manager import connect_readonly_database
-from branespace.data_layer.sqlite.extensions.plugin_settings.store import SQLitePluginSettingsStore
-from branespace.data_layer.sqlite.transactions.snapshots import sqlite_read_snapshot
 from branespace.kernel.domain.agents.presets.composition_presets import (
     AGENT_RUN_COMPOSITION_PRESET_FAMILY,
 )
 from branespace.kernel.domain.agents.presets.sequential_composition_presets import (
     SEQUENTIAL_AGENT_RUN_FUNCTION_TOOL_PRESET_FAMILY,
 )
+from branespace.kernel.ports.agents.conversation_storage import ConversationStorageProvider
 
 
-def read_inventory(path, plugin_ids):
+def read_inventory(storage_provider: ConversationStorageProvider, plugin_ids):
     profiles, routers = [], []
-    with closing(connect_readonly_database(path)) as db, sqlite_read_snapshot(db):
-        settings_store = SQLitePluginSettingsStore(db)
+    with storage_provider.session(readonly=True) as session, session.read_snapshot():
         settings = {
             key: value
             for key in plugin_ids
-            if (value := settings_store.get(plugin_id=key)) is not None
+            if (value := session.settings.get(plugin_id=key)) is not None
         }
         for kind, family, store in (
             (
                 "basic_profile",
                 AGENT_RUN_COMPOSITION_PRESET_FAMILY,
-                SQLiteAgentRunCompositionPresetStore(db),
+                session.presets,
             ),
             (
                 "agent_profile",
                 SEQUENTIAL_AGENT_RUN_FUNCTION_TOOL_PRESET_FAMILY,
-                SQLiteSequentialAgentRunCompositionPresetStore(db),
+                session.agent_profile_presets,
             ),
         ):
             after = None
@@ -54,7 +42,7 @@ def read_inventory(path, plugin_ids):
                     break
                 after = page[-1].preset_id
         after = None
-        store = SQLiteRoutingProfileStore(db)
+        store = session.routing_profiles
         while True:
             page = store.list_records(limit=100, after_profile_id=after)
             routers.extend(page)

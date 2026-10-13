@@ -11,6 +11,7 @@ from branespace.app.server.features.governance.secrets.composition import (
     AppSecretCommand,
     secret_command_projection_from_result,
 )
+from branespace.app.services.agents.sequential_presets.storage import SequentialProfileStorage
 from branespace.app.services.governance import connections as connection_api
 from branespace.app.services.governance.local_access.http_secrets import (
     onboard_connection_from_local_http,
@@ -47,6 +48,7 @@ from tests.support.connections.fixtures import (
 )
 from tests.support.http.fakes import FakeAuthorityVerifier
 from tests.support.secrets.local_http import RecordingSecretVault
+from tests.support.substrate.home import sqlite_storage_provider
 
 
 class HttpSecretOnboardingSmokeTests(unittest.TestCase):
@@ -58,6 +60,7 @@ class HttpSecretOnboardingSmokeTests(unittest.TestCase):
             vault = RecordingSecretVault()
 
             result = onboard_connection_from_local_http(
+                storage_provider=sqlite_storage_provider(app_home),
                 home=app_home,
                 authority_scope=f"app_home:{app_home}",
                 idempotency_key="onboard-smoke-1",
@@ -412,6 +415,7 @@ class HttpSecretRouteTests(unittest.TestCase):
             activate_openai_plugin(app_home)
             vault = ToggleUnavailableSecretVault()
             command = AppSecretCommand(
+                storage_provider=sqlite_storage_provider(app_home),
                 app_home=app_home,
                 plugin_source_roots=PLUGIN_SOURCE_ROOTS,
                 vault=vault,
@@ -458,8 +462,8 @@ class HttpSecretRouteTests(unittest.TestCase):
                     },
                 )
             with patch(
-                "branespace.app.services.governance.connections.lifecycle.contract_resolution."
-                "read_plugin_lifecycle_records",
+                "branespace.data_layer.sqlite.extensions.plugins.store."
+                "SQLitePluginLifecycleStore.list_records",
                 side_effect=PluginLifecycleReadError("private lifecycle detail"),
             ):
                 contract_query_unavailable = client.get(
@@ -549,6 +553,7 @@ class HttpSecretRouteTests(unittest.TestCase):
             activate_openai_plugin(app_home)
             vault = RecordingSecretVault()
             command = AppSecretCommand(
+                storage_provider=sqlite_storage_provider(app_home),
                 app_home=app_home,
                 plugin_source_roots=PLUGIN_SOURCE_ROOTS,
                 vault=vault,
@@ -603,7 +608,11 @@ class HttpSecretRouteTests(unittest.TestCase):
                 activate_openai_plugin(app_home)
                 vault = RecordingSecretVault()
                 mounted_runtime = object()
+                provider = sqlite_storage_provider(app_home)
+                storage_context = SequentialProfileStorage(provider)
                 command = AppSecretCommand(
+                    profile_storage_context=storage_context,
+                    storage_provider=provider,
                     app_home=app_home,
                     plugin_source_roots=PLUGIN_SOURCE_ROOTS,
                     mounted_runtime=mounted_runtime,  # type: ignore[arg-type]
@@ -635,6 +644,7 @@ class HttpSecretRouteTests(unittest.TestCase):
                     expected_state,
                 )
                 reconcile.assert_called_once_with(
+                    storage_context=storage_context,
                     home=app_home,
                     mounted_runtime=mounted_runtime,
                     plugin_source_roots=PLUGIN_SOURCE_ROOTS,
@@ -651,6 +661,7 @@ class HttpSecretRouteTests(unittest.TestCase):
             app_home = initialized_home(tmpdir)
             activate_openai_plugin(app_home)
             command = AppSecretCommand(
+                storage_provider=sqlite_storage_provider(app_home),
                 app_home=app_home,
                 plugin_source_roots=PLUGIN_SOURCE_ROOTS,
                 mounted_runtime=object(),  # type: ignore[arg-type]
@@ -688,6 +699,7 @@ class HttpSecretRouteTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmpdir:
             app_home = initialized_home(Path(tmpdir))
             command = AppSecretCommand(
+                storage_provider=sqlite_storage_provider(app_home),
                 app_home=app_home,
                 plugin_source_roots=PLUGIN_SOURCE_ROOTS,
             )

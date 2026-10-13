@@ -3,7 +3,7 @@ from __future__ import annotations
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 
 from branespace.app.services.agents.runs.sequential.inspection.option_values import (
     SequentialRunCompositionOptionsState,
@@ -37,6 +37,11 @@ STANDARD_MEMORY_SETTINGS = "branespace.app.services.onboarding.standard_memory_s
 
 
 class OnboardingManagedDefaultTests(unittest.TestCase):
+    def setUp(self):
+        self.provider = MagicMock()
+        session = self.provider.session.return_value.__enter__.return_value
+        session.agent_profile_presets.get.return_value = None
+
     def test_standard_memory_settings_currentness_reports_missing_snapshot(self) -> None:
         with (
             patch(
@@ -48,6 +53,7 @@ class OnboardingManagedDefaultTests(unittest.TestCase):
             ) as resolve_schema,
         ):
             currentness = inspect_standard_memory_settings_currentness(
+                storage_provider=object(),
                 home=None,
                 plugin_source_roots=(Path("plugins"),),
             )
@@ -66,6 +72,7 @@ class OnboardingManagedDefaultTests(unittest.TestCase):
             self.assertRaises(PluginSettingsQueryError) as raised,
         ):
             inspect_standard_memory_settings_currentness(
+                storage_provider=object(),
                 home=None,
                 plugin_source_roots=(Path("plugins"),),
             )
@@ -103,6 +110,7 @@ class OnboardingManagedDefaultTests(unittest.TestCase):
                     ),
                 ):
                     currentness = inspect_standard_memory_settings_currentness(
+                        storage_provider=object(),
                         home=None,
                         plugin_source_roots=(Path("plugins"),),
                     )
@@ -144,6 +152,7 @@ class OnboardingManagedDefaultTests(unittest.TestCase):
             ) as replace,
         ):
             revision = onboarding_commands._ensure_standard_memory_settings(
+                storage_context=SimpleNamespace(provider=self.provider),
                 home=None,
                 roots=(),
                 plan=plan,
@@ -200,6 +209,7 @@ class OnboardingManagedDefaultTests(unittest.TestCase):
             patch(f"{COMMANDS}.replace_plugin_settings") as replace,
         ):
             revision = onboarding_commands._ensure_standard_memory_settings(
+                storage_context=SimpleNamespace(provider=self.provider),
                 home=None,
                 roots=(),
                 plan=plan,
@@ -247,6 +257,7 @@ class OnboardingManagedDefaultTests(unittest.TestCase):
             ) as replace,
         ):
             revision = onboarding_commands._ensure_standard_memory_settings(
+                storage_context=SimpleNamespace(provider=self.provider),
                 home=None,
                 roots=(Path("plugins"),),
                 plan=plan,
@@ -258,6 +269,7 @@ class OnboardingManagedDefaultTests(unittest.TestCase):
         self.assertEqual(revision, "current_revision")
         replace.assert_called_once_with(
             home=None,
+            storage_provider=self.provider,
             plugin_source_roots=(Path("plugins"),),
             plugin_id="ai.branespace.memory.local_vector",
             settings=desired,
@@ -376,6 +388,7 @@ class OnboardingManagedDefaultTests(unittest.TestCase):
             patch(f"{COMMANDS}.set_default_sequential_agent_run_composition_preset") as set_default,
         ):
             preset_id = onboarding_commands._ensure_standard_sequential_preset(
+                storage_provider=self.provider,
                 home=None,
                 roots=(),
                 plan=plan,
@@ -415,9 +428,10 @@ class OnboardingManagedDefaultTests(unittest.TestCase):
             computer_selection_id,
         )
         self.assertEqual(create.call_args.kwargs["preset_id_factory"](), managed_preset_id)
-        list_presets.assert_called_once_with(home=None, limit=1)
+        list_presets.assert_called_once_with(home=None, storage_provider=self.provider, limit=1)
         set_default.assert_called_once_with(
             home=None,
+            storage_provider=self.provider,
             preset_id=managed_preset_id,
             expected_revision="sequential_revision",
             command_origin=LOCAL_CLI_COMMAND_ORIGIN,
@@ -474,6 +488,7 @@ class OnboardingManagedDefaultTests(unittest.TestCase):
             self.assertRaises(OnboardingCommandError) as raised,
         ):
             onboarding_commands._ensure_standard_sequential_preset(
+                storage_provider=self.provider,
                 home=None,
                 roots=(),
                 plan=plan,
@@ -604,6 +619,7 @@ class OnboardingManagedDefaultTests(unittest.TestCase):
             patch(f"{COMMANDS}.set_default_sequential_agent_run_composition_preset") as set_default,
         ):
             preset_id = onboarding_commands._ensure_standard_sequential_preset(
+                storage_provider=self.provider,
                 home=None,
                 roots=(),
                 plan=plan,
@@ -636,7 +652,7 @@ class OnboardingManagedDefaultTests(unittest.TestCase):
             current.web_search_provider_id,
         )
         resolve_legacy_selection.assert_called_once_with(
-            home=None,
+            storage_provider=self.provider,
             preset_id=current.preset_id,
             preset_revision=current.revision,
             computer_resource_reference=current.computer_resource_reference,
@@ -748,6 +764,7 @@ class OnboardingManagedDefaultTests(unittest.TestCase):
             self.assertRaises(OnboardingCommandError) as raised,
         ):
             onboarding_commands._ensure_standard_sequential_preset(
+                storage_provider=self.provider,
                 home=None,
                 roots=(),
                 plan=plan,
@@ -762,7 +779,7 @@ class OnboardingManagedDefaultTests(unittest.TestCase):
             "managed_sequential_preset_unavailable",
         )
         resolve_legacy_selection.assert_called_once_with(
-            home=None,
+            storage_provider=self.provider,
             preset_id=current.preset_id,
             preset_revision=current.revision,
             computer_resource_reference=current.computer_resource_reference,
@@ -849,6 +866,7 @@ class OnboardingManagedDefaultTests(unittest.TestCase):
             self.assertRaises(OnboardingCommandError) as raised,
         ):
             onboarding_commands._ensure_standard_sequential_preset(
+                storage_provider=self.provider,
                 home=None,
                 roots=(),
                 plan=plan,
@@ -925,6 +943,7 @@ class OnboardingManagedDefaultTests(unittest.TestCase):
             ),
         ):
             preset_id = onboarding_commands._ensure_standard_sequential_preset(
+                storage_provider=self.provider,
                 home=None,
                 roots=(),
                 plan=plan,

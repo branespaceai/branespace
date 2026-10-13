@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import sqlite3
 from collections.abc import Sequence
-from dataclasses import dataclass
 from pathlib import Path
 
 from branespace.data_layer.sqlite.database.manager import connect_readonly_database
@@ -16,38 +15,100 @@ from branespace.kernel.domain.substrate.branes import (
     validate_relation_target_type,
     validate_relation_weight,
 )
+from branespace.kernel.ports.substrate.relations import (
+    RELATION_READ_FAILED_REASON,
+    RelationAdjacencyEntry,
+    RelationReadError,
+    RelationReadResult,
+)
 
 CREATE_RELATION_SAVEPOINT = "create_relation_projection"
 SQLITE_MAX_INTEGER = (1 << 63) - 1
 
 
-@dataclass(frozen=True)
-class RelationAdjacencyEntry:
-    anchor_target_type: str
-    anchor_target_id: str
-    relation_type: str
-    source_event_sequence: int
-    relation_id: str
-    peer_role: str
-    peer_target_type: str
-    peer_target_id: str
-    relation_created_at: str
-    source_event_id: str
-
-
-@dataclass(frozen=True)
-class RelationReadResult:
-    relation_id: str
-    relation_type: str
-    source_event_id: str
-    created_at: str
-    relation: Relation | None
-    error: str | None
-
-
 class SQLiteRelationStore:
     def __init__(self, connection: sqlite3.Connection) -> None:
         self._connection = connection
+
+    def read_results_for_target(
+        self, *, target_type: str, target_id: str, limit: int
+    ) -> tuple[RelationReadResult, ...]:
+        target_type = validate_relation_target_type(target_type).value
+        target_id = require_non_empty("target_id", target_id)
+        if type(limit) is not int or not 1 <= limit <= 100:
+            raise RelationReadError("relation inspection limit must be between 1 and 100.")
+        try:
+            rows = self._connection.execute(
+                "SELECT r.id, r.relation_type, r.source_event_id, r.created_at, "
+                "r.weight, r.schema_version FROM relations r "
+                "WHERE EXISTS (SELECT 1 FROM relation_participants p "
+                "WHERE p.relation_id = r.id AND p.target_type = ? "
+                "AND p.target_id COLLATE BINARY = ?) "
+                "ORDER BY r.created_at COLLATE BINARY, r.id COLLATE BINARY LIMIT ?",
+                (target_type, target_id, limit),
+            ).fetchall()
+            return tuple(relation_read_result_from_row(self._connection, row) for row in rows)
+        except sqlite3.Error, OSError, OverflowError:
+            raise RelationReadError(RELATION_READ_FAILED_REASON) from None
+
+    def read_results_by_types(
+        self, *, relation_types: Sequence[str], limit: int
+    ) -> tuple[RelationReadResult, ...]:
+        if type(limit) is not int or not 1 <= limit <= 101:
+            raise RelationReadError("relation inspection limit must be between 1 and 101.")
+        types = tuple(require_non_empty("relation_type", value) for value in relation_types)
+        if not types:
+            return ()
+        placeholders = ", ".join("?" for _ in types)
+        try:
+            rows = self._connection.execute(
+                "SELECT id, relation_type, source_event_id, created_at, weight, schema_version "
+                f"FROM relations WHERE relation_type IN ({placeholders}) "
+                "ORDER BY created_at COLLATE BINARY, id COLLATE BINARY LIMIT ?",
+                (*types, limit),
+            ).fetchall()
+            return tuple(relation_read_result_from_row(self._connection, row) for row in rows)
+        except sqlite3.Error, OSError, OverflowError:
+            raise RelationReadError(RELATION_READ_FAILED_REASON) from None
+
+    def read_adjacency_window(
+        self,
+        *,
+        anchor_target_type: str,
+        anchor_target_id: str,
+        relation_type: str,
+        limit: int,
+        after_sequence: int | None = None,
+        before_sequence: int | None = None,
+    ) -> tuple[RelationAdjacencyEntry, ...]:
+        if type(limit) is not int or not 1 <= limit <= 101:
+            raise RelationReadError("relation window limit must be between 1 and 101.")
+        if after_sequence is not None and before_sequence is not None:
+            raise RelationReadError("relation window cursors are mutually exclusive.")
+        predicate, parameters = "1 = 1", ()
+        try:
+            if after_sequence is not None:
+                predicate, parameters = (
+                    "source_event_sequence > ?",
+                    (validate_non_negative_integer("after_sequence", after_sequence),),
+                )
+            elif before_sequence is not None:
+                predicate, parameters = (
+                    "source_event_sequence < ?",
+                    (validate_positive_integer("before_sequence", before_sequence),),
+                )
+        except BraneValidationError:
+            raise RelationReadError("relation window cursor is invalid.") from None
+        return _read_adjacency_in_session(
+            self._connection,
+            anchor_target_type=validate_relation_target_type(anchor_target_type).value,
+            anchor_target_id=require_non_empty("anchor_target_id", anchor_target_id),
+            relation_type=require_non_empty("relation_type", relation_type),
+            limit=limit,
+            cursor_predicate=predicate,
+            cursor_parameters=parameters,
+            descending=after_sequence is None,
+        )
 
     def create_relation(
         self,
@@ -279,13 +340,6 @@ class SQLiteRelationStore:
         return participant_rows(self._connection, relation_id)
 
 
-class RelationReadError(RuntimeError):
-    """Raised when the relation registry cannot be read from SQLite."""
-
-
-RELATION_READ_FAILED_REASON = "relation registry could not be read."
-
-
 def read_relation_adjacency_window(
     path: Path,
     *,
@@ -374,88 +428,113 @@ def _read_relation_adjacency_entries(
     descending: bool,
     limit: int,
 ) -> tuple[RelationAdjacencyEntry, ...]:
-    direction = "DESC" if descending else "ASC"
-
     try:
         connection = connect_readonly_database(path)
         try:
-            rows = connection.execute(
-                f"""
-                WITH page_sequences AS (
-                    SELECT source_event_sequence
-                    FROM (
-                        SELECT DISTINCT source_event_sequence
-                        FROM relation_adjacency
-                        WHERE anchor_target_type = ?
-                            AND anchor_target_id = ?
-                            AND relation_type = ?
-                            AND ({cursor_predicate})
-                        ORDER BY source_event_sequence {direction}
-                        LIMIT ?
-                    )
-                )
-                SELECT
-                    adjacency.anchor_target_type,
-                    adjacency.anchor_target_id,
-                    adjacency.relation_type,
-                    adjacency.source_event_sequence,
-                    adjacency.relation_id,
-                    adjacency.peer_role,
-                    adjacency.peer_target_type,
-                    adjacency.peer_target_id,
-                    adjacency.relation_created_at,
-                    adjacency.source_event_id,
-                    canonical_relation.id AS canonical_relation_id,
-                    canonical_relation.relation_type AS canonical_relation_type,
-                    canonical_relation.source_event_id AS canonical_source_event_id,
-                    canonical_relation.created_at AS canonical_relation_created_at,
-                    canonical_event.id AS canonical_event_id,
-                    canonical_event.sequence AS canonical_source_event_sequence,
-                    EXISTS (
-                        SELECT 1
-                        FROM relation_participants AS canonical_anchor
-                        JOIN relation_participants AS canonical_peer
-                            ON canonical_peer.relation_id = canonical_anchor.relation_id
-                            AND canonical_peer.position <> canonical_anchor.position
-                        WHERE canonical_anchor.relation_id = adjacency.relation_id
-                            AND canonical_anchor.target_type = adjacency.anchor_target_type
-                            AND canonical_anchor.target_id = adjacency.anchor_target_id
-                            AND canonical_peer.role = adjacency.peer_role
-                            AND canonical_peer.target_type = adjacency.peer_target_type
-                            AND canonical_peer.target_id = adjacency.peer_target_id
-                    ) AS canonical_participant_pair_exists
-                FROM relation_adjacency AS adjacency
-                LEFT JOIN relations AS canonical_relation
-                    ON canonical_relation.id = adjacency.relation_id
-                LEFT JOIN events AS canonical_event
-                    ON canonical_event.id = canonical_relation.source_event_id
-                WHERE adjacency.anchor_target_type = ?
-                    AND adjacency.anchor_target_id = ?
-                    AND adjacency.relation_type = ?
-                    AND adjacency.source_event_sequence IN (
-                        SELECT source_event_sequence FROM page_sequences
-                    )
-                ORDER BY
-                    adjacency.source_event_sequence {direction},
-                    adjacency.relation_id {direction},
-                    adjacency.peer_role {direction},
-                    adjacency.peer_target_type {direction},
-                    adjacency.peer_target_id {direction}
-                """,
-                (
-                    anchor_target_type,
-                    anchor_target_id,
-                    relation_type,
-                    *cursor_parameters,
-                    limit,
-                    anchor_target_type,
-                    anchor_target_id,
-                    relation_type,
-                ),
-            ).fetchall()
-            return relation_adjacency_entries_from_rows(rows)
+            return _read_adjacency_in_session(
+                connection,
+                anchor_target_type=anchor_target_type,
+                anchor_target_id=anchor_target_id,
+                relation_type=relation_type,
+                cursor_predicate=cursor_predicate,
+                cursor_parameters=cursor_parameters,
+                descending=descending,
+                limit=limit,
+            )
         finally:
             connection.close()
+    except (OSError, sqlite3.Error, OverflowError) as exc:
+        raise RelationReadError(RELATION_READ_FAILED_REASON) from exc
+
+
+def _read_adjacency_in_session(
+    connection: sqlite3.Connection,
+    *,
+    anchor_target_type: str,
+    anchor_target_id: str,
+    relation_type: str,
+    cursor_predicate: str,
+    cursor_parameters: tuple[object, ...],
+    descending: bool,
+    limit: int,
+) -> tuple[RelationAdjacencyEntry, ...]:
+    direction = "DESC" if descending else "ASC"
+    try:
+        rows = connection.execute(
+            f"""
+            WITH page_sequences AS (
+                SELECT source_event_sequence
+                FROM (
+                    SELECT DISTINCT source_event_sequence
+                    FROM relation_adjacency
+                    WHERE anchor_target_type = ?
+                        AND anchor_target_id = ?
+                        AND relation_type = ?
+                        AND ({cursor_predicate})
+                    ORDER BY source_event_sequence {direction}
+                    LIMIT ?
+                )
+            )
+            SELECT
+                adjacency.anchor_target_type,
+                adjacency.anchor_target_id,
+                adjacency.relation_type,
+                adjacency.source_event_sequence,
+                adjacency.relation_id,
+                adjacency.peer_role,
+                adjacency.peer_target_type,
+                adjacency.peer_target_id,
+                adjacency.relation_created_at,
+                adjacency.source_event_id,
+                canonical_relation.id AS canonical_relation_id,
+                canonical_relation.relation_type AS canonical_relation_type,
+                canonical_relation.source_event_id AS canonical_source_event_id,
+                canonical_relation.created_at AS canonical_relation_created_at,
+                canonical_event.id AS canonical_event_id,
+                canonical_event.sequence AS canonical_source_event_sequence,
+                EXISTS (
+                    SELECT 1
+                    FROM relation_participants AS canonical_anchor
+                    JOIN relation_participants AS canonical_peer
+                        ON canonical_peer.relation_id = canonical_anchor.relation_id
+                        AND canonical_peer.position <> canonical_anchor.position
+                    WHERE canonical_anchor.relation_id = adjacency.relation_id
+                        AND canonical_anchor.target_type = adjacency.anchor_target_type
+                        AND canonical_anchor.target_id = adjacency.anchor_target_id
+                        AND canonical_peer.role = adjacency.peer_role
+                        AND canonical_peer.target_type = adjacency.peer_target_type
+                        AND canonical_peer.target_id = adjacency.peer_target_id
+                ) AS canonical_participant_pair_exists
+            FROM relation_adjacency AS adjacency
+            LEFT JOIN relations AS canonical_relation
+                ON canonical_relation.id = adjacency.relation_id
+            LEFT JOIN events AS canonical_event
+                ON canonical_event.id = canonical_relation.source_event_id
+            WHERE adjacency.anchor_target_type = ?
+                AND adjacency.anchor_target_id = ?
+                AND adjacency.relation_type = ?
+                AND adjacency.source_event_sequence IN (
+                    SELECT source_event_sequence FROM page_sequences
+                )
+            ORDER BY
+                adjacency.source_event_sequence {direction},
+                adjacency.relation_id {direction},
+                adjacency.peer_role {direction},
+                adjacency.peer_target_type {direction},
+                adjacency.peer_target_id {direction}
+            """,
+            (
+                anchor_target_type,
+                anchor_target_id,
+                relation_type,
+                *cursor_parameters,
+                limit,
+                anchor_target_type,
+                anchor_target_id,
+                relation_type,
+            ),
+        ).fetchall()
+        return relation_adjacency_entries_from_rows(rows)
     except (OSError, sqlite3.Error, OverflowError) as exc:
         raise RelationReadError(RELATION_READ_FAILED_REASON) from exc
 

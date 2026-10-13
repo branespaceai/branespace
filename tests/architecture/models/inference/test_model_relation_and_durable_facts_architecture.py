@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import ast
+import re
 import unittest
 from pathlib import Path
 
@@ -22,6 +23,81 @@ from tests.support.architecture.web_shell import (
 
 
 class ArchitectureBoundaryTests(unittest.TestCase):
+    def test_model_authority_and_event_writers_require_supplied_runtime(self):
+        from inspect import Parameter, signature
+
+        from branespace.app.services.models.inference import authority_queries, invocation_events
+
+        for reader in (
+            authority_queries.decide_model_inference_authority,
+            authority_queries.read_exact_model_inference_grant,
+        ):
+            for argument in ("storage_provider", "runtime_loading_result"):
+                self.assertIs(signature(reader).parameters[argument].default, Parameter.empty)
+        for writer in (
+            invocation_events.record_model_invocation_started_event,
+            invocation_events.record_model_invocation_terminal_event,
+            invocation_events.record_terminal_event_best_effort,
+        ):
+            self.assertIs(signature(writer).parameters["runtime_snapshot"].default, Parameter.empty)
+        for module in (authority_queries, invocation_events):
+            tree = ast.parse(Path(module.__file__).read_text())
+            imports = [
+                node.module
+                for node in ast.walk(tree)
+                if isinstance(node, ast.ImportFrom) and node.module
+            ] + [
+                name.name
+                for node in ast.walk(tree)
+                if isinstance(node, ast.Import)
+                for name in node.names
+            ]
+            self.assertFalse(
+                any(
+                    name.startswith(("branespace.data_layer", "branespace.app.runtime.storage"))
+                    for name in imports
+                ),
+                imports,
+            )
+
+    def test_model_inspection_requires_supplied_storage_interfaces(self):
+        from inspect import Parameter, signature
+
+        from branespace.app.services.models.inference import (
+            _invocation_event_inspection,
+            binding_inspection,
+            invocation_event_queries,
+        )
+
+        for operation in (
+            binding_inspection.inspect_model_inference_downstream_binding,
+            invocation_event_queries.read_model_invocation_terminal_event_after,
+            invocation_event_queries.inspect_model_invocation_delegated_model_inference_links,
+            invocation_event_queries.inspect_delegated_model_inference_trace_parent_links,
+        ):
+            self.assertIs(
+                signature(operation).parameters["storage_provider"].default, Parameter.empty
+            )
+        for module in (binding_inspection, invocation_event_queries, _invocation_event_inspection):
+            tree = ast.parse(Path(module.__file__).read_text())
+            imports = [
+                node.module
+                for node in ast.walk(tree)
+                if isinstance(node, ast.ImportFrom) and node.module
+            ] + [
+                name.name
+                for node in ast.walk(tree)
+                if isinstance(node, ast.Import)
+                for name in node.names
+            ]
+            self.assertFalse(
+                any(
+                    name.startswith(("branespace.data_layer", "branespace.app.runtime.storage"))
+                    for name in imports
+                ),
+                imports,
+            )
+
     def test_delegated_model_inference_relation_literal_stays_contract_scoped(
         self,
     ) -> None:
@@ -176,47 +252,115 @@ class ArchitectureBoundaryTests(unittest.TestCase):
 
 
 class DurableModelInvocationFactsArchitectureTests(unittest.TestCase):
-    def _string_literal_values(self, path: Path) -> tuple[str, ...]:
-        tree = ast.parse(path.read_text(encoding="utf-8"))
-        return tuple(
-            node.value
-            for node in ast.walk(tree)
-            if isinstance(node, ast.Constant) and isinstance(node.value, str)
-        )
+    def _model_storage_reference_findings(self, relative_path: Path, source: str) -> list[str]:
+        if not any(term in source.lower() for term in ("model_invocation", "model invocation")):
+            return []
+        # These migrations index canonical events; neither creates another fact store.
+        lineage_indexes = {
+            Path("data_layer/sqlite/migrations/models/0106_model_callback_lineage.sql"),
+            Path("data_layer/postgresql/migrations/substrate/0026_model_callback_lineage.sql"),
+        }
+        if relative_path in lineage_indexes:
+            statements = re.sub(r"--[^\n]*", "", source).split(";")
+            return [
+                f"{relative_path}: model lineage may only index canonical events"
+                for statement in statements
+                if statement.strip()
+                and re.fullmatch(
+                    r"\s*CREATE\s+INDEX\s+\w+\s+ON\s+events\s*\([^;]+\)"
+                    r"\s*(?:WHERE\s+[^;]+)?\s*",
+                    statement,
+                    re.IGNORECASE | re.DOTALL,
+                )
+                is None
+            ]
 
-    def test_adr_080_adds_no_model_invocation_projection_or_migration(self) -> None:
-        sequential_read_adapter = Path("data_layer/sqlite/agents/delegations/inspection.py")
-        offenders = []
-        for path in sorted((PACKAGE_ROOT / "data_layer" / "sqlite").rglob("*")):
-            if "__pycache__" in path.parts or not path.is_file():
+        # ADR-168 permits read projections joining model facts to numeric observations.
+        # Keep unrelated methods in those repositories outside this exception.
+        readers = {
+            Path("data_layer/sqlite/agents/delegations/inspection.py"): None,
+            Path("data_layer/postgresql/agents/inspection/diagnostics.py"): None,
+            Path("data_layer/sqlite/substrate/statistics/repository.py"): "read_agent_runs",
+            Path("data_layer/postgresql/substrate/statistics.py"): "read_agent_runs",
+        }
+        if relative_path not in readers:
+            return [str(relative_path)]
+        tree = ast.parse(source)
+        reader_name = readers[relative_path]
+        reader = tree
+        if reader_name is not None:
+            matches = [
+                node
+                for node in ast.walk(tree)
+                if isinstance(node, ast.FunctionDef) and node.name == reader_name
+            ]
+            if len(matches) != 1:
+                return [f"{relative_path}: expected one bounded statistics reader"]
+            reader = matches[0]
+        reader_nodes = {id(node) for node in ast.walk(reader)}
+        findings = []
+        for node in ast.walk(tree):
+            if not isinstance(node, ast.Constant) or not isinstance(node.value, str):
                 continue
-            relative_path = path.relative_to(PACKAGE_ROOT)
-            text = path.read_text(encoding="utf-8", errors="ignore").lower()
-            if "model_invocation" in text or "model invocation" in text:
-                if relative_path == sequential_read_adapter:
-                    self.assertIn("connect_readonly_database", text)
-                    mutation_prefixes = (
-                        "alter ",
-                        "create ",
-                        "delete ",
-                        "drop ",
-                        "insert ",
-                        "replace ",
-                        "update ",
-                    )
-                    sql_literals = self._string_literal_values(path)
-                    self.assertEqual(
-                        [
-                            literal
-                            for literal in sql_literals
-                            if literal.lstrip().casefold().startswith(mutation_prefixes)
-                        ],
-                        [],
-                    )
-                    continue
-                offenders.append(str(relative_path))
+            if id(node) not in reader_nodes:
+                if any(
+                    term in node.value.lower() for term in ("model_invocation", "model invocation")
+                ):
+                    findings.append(f"{relative_path}:{node.lineno}: model facts outside reader")
+            elif re.search(
+                r"\b(?:ALTER|CREATE|DELETE|DROP|INSERT|MERGE|REPLACE|TRUNCATE|UPDATE)\s",
+                node.value,
+                re.IGNORECASE,
+            ):
+                findings.append(f"{relative_path}:{node.lineno}: mutating SQL in model reader")
+        return findings
 
+    def test_adr_079_model_facts_remain_canonical_with_derived_reads_and_indexes(self) -> None:
+        sqlite_reader = PACKAGE_ROOT / "data_layer/sqlite/agents/delegations/inspection.py"
+        self.assertIn("connect_readonly_database", sqlite_reader.read_text(encoding="utf-8"))
+        offenders = []
+        for path in sorted((PACKAGE_ROOT / "data_layer").rglob("*")):
+            if path.suffix not in {".py", ".sql"} or not path.is_file():
+                continue
+            offenders.extend(
+                self._model_storage_reference_findings(
+                    path.relative_to(PACKAGE_ROOT), path.read_text(encoding="utf-8")
+                )
+            )
         self.assertEqual(offenders, [])
+
+    def test_model_fact_guard_rejects_new_tables_and_mutating_readers(self) -> None:
+        cases = (
+            (
+                "data_layer/example/model_invocations.py",
+                "sql = 'CREATE TABLE model_invocations(id TEXT)'",
+            ),
+            (
+                "data_layer/sqlite/migrations/models/0106_model_callback_lineage.sql",
+                "CREATE TABLE model_invocations(id TEXT);",
+            ),
+            (
+                "data_layer/postgresql/migrations/substrate/0026_model_callback_lineage.sql",
+                "CREATE INDEX model_invocation_idx ON other_facts(id);",
+            ),
+            (
+                "data_layer/postgresql/migrations/substrate/0026_model_callback_lineage.sql",
+                "CREATE INDEX model_invocation_idx ON events(id); DELETE FROM events;",
+            ),
+            (
+                "data_layer/sqlite/substrate/statistics/repository.py",
+                "def read_agent_runs(self):\n"
+                "    sql = 'WITH model_invocations AS (SELECT 1) UPDATE events SET id=1'",
+            ),
+            (
+                "data_layer/postgresql/substrate/statistics.py",
+                "def read_agent_runs(self):\n    sql = 'SELECT 1'\n"
+                "def record(self):\n    sql = 'INSERT INTO model_invocations VALUES (1)'",
+            ),
+        )
+        for path, source in cases:
+            with self.subTest(path=path, source=source):
+                self.assertTrue(self._model_storage_reference_findings(Path(path), source))
 
     def test_adr_080_adds_no_http_model_invocation_routes(self) -> None:
         route_terms = ("model-invocation", "model_invocation", "model/invocation")
@@ -230,7 +374,7 @@ class DurableModelInvocationFactsArchitectureTests(unittest.TestCase):
 
         self.assertEqual(offenders, [])
 
-    def test_adr_080_model_invocation_event_code_has_no_content_persistence_terms(
+    def test_adr_079_model_invocation_event_code_has_no_content_persistence_terms(
         self,
     ) -> None:
         checked_paths = (
@@ -261,8 +405,27 @@ class DurableModelInvocationFactsArchitectureTests(unittest.TestCase):
         )
         offenders = []
         for path in checked_paths:
-            # Scan string literals only so defensive validator identifiers stay allowed.
-            literal_values = self._string_literal_values(path)
+            tree = ast.parse(path.read_text(encoding="utf-8"))
+            # ADR-079's structured-result amendment names this fixed, content-free
+            # reason. Exempt only its exact declaration, never arbitrary output keys.
+            reason_nodes = {
+                id(node.value)
+                for node in tree.body
+                if path == checked_paths[0]
+                and isinstance(node, ast.Assign)
+                and len(node.targets) == 1
+                and isinstance(node.targets[0], ast.Name)
+                and node.targets[0].id == "MODEL_RESULT_MAX_OUTPUT_TOKENS_REASON"
+                and isinstance(node.value, ast.Constant)
+                and node.value.value == "model_result_max_output_tokens"
+            }
+            literal_values = tuple(
+                node.value
+                for node in ast.walk(tree)
+                if isinstance(node, ast.Constant)
+                and isinstance(node.value, str)
+                and id(node) not in reason_nodes
+            )
             for term in forbidden_terms:
                 if any(term in literal_value for literal_value in literal_values):
                     offenders.append(f"{path.relative_to(PACKAGE_ROOT)} contains {term}")

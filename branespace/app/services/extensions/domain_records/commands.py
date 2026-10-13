@@ -6,6 +6,7 @@ from pathlib import Path
 from typing import Any, Literal
 
 from branespace.app.services.extensions.domain_records.authority import (
+    core_local_record_storage,
     require_expected_local_domain_record_authority,
 )
 from branespace.app.services.extensions.domain_records.catalog import (
@@ -14,6 +15,10 @@ from branespace.app.services.extensions.domain_records.catalog import (
     list_activated_domain_record_types,
 )
 from branespace.app.services.extensions.domain_records.command_results import (
+    DOMAIN_RECORD_CREATE_COMMAND,
+    DOMAIN_RECORD_EVENT_SOURCE,
+    DOMAIN_RECORD_REPLACE_COMMAND,
+    DOMAIN_RECORD_TOMBSTONE_COMMAND,
     _duplicate_result,
     _known_failure_result,
     _success_result,
@@ -23,25 +28,12 @@ from branespace.app.services.extensions.domain_records.dtos import (
     DomainRecordMutationResult,
 )
 from branespace.bootstrap.adapters.object_store.local.store import LocalObjectStore
-from branespace.data_layer.sqlite.database.manager import (
-    DatabaseConnection,
-    connect_existing_database,
-    database_path,
-)
-from branespace.data_layer.sqlite.extensions.domain_records.store import (
+from branespace.kernel.domain.capabilities.contract_encoding import canonical_json_bytes
+from branespace.kernel.domain.domain_records.projections import (
     DomainRecordCurrentRow,
     DomainRecordLifecycleState,
     DomainRecordProjectionConflict,
-    SQLiteDomainRecordProjectionStore,
 )
-from branespace.data_layer.sqlite.governance.command_idempotency.store import (
-    SQLiteCommandIdempotencyRegistry,
-)
-from branespace.data_layer.sqlite.serialization.json_codec import encode_canonical_json
-from branespace.data_layer.sqlite.substrate.branes.store import SQLiteBraneStore
-from branespace.data_layer.sqlite.substrate.events.store import SQLiteEventStore
-from branespace.data_layer.sqlite.substrate.relations.store import SQLiteRelationStore
-from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
 from branespace.kernel.domain.extensions.domain_records import (
     DomainRecordValidationError,
     project_domain_record_text,
@@ -63,16 +55,15 @@ from branespace.kernel.domain.substrate.branes import (
     RelationTargetType,
 )
 from branespace.kernel.domain.substrate.objects import ObjectId
+from branespace.kernel.ports.extensions.domain_records import DomainRecordProjectionStore
+from branespace.kernel.ports.governance.command_idempotency import CommandIdempotencyRegistry
 from branespace.kernel.ports.substrate.transactions import (
     TransactionOutcomeUnknownError,
     TransactionScope,
 )
+from branespace.kernel.services.branes.resource_ownership import record_resource_ownership
 from branespace.kernel.services.branes.service import BraneRegistryService
 
-DOMAIN_RECORD_CREATE_COMMAND = "domain.record.create"
-DOMAIN_RECORD_REPLACE_COMMAND = "domain.record.replace"
-DOMAIN_RECORD_TOMBSTONE_COMMAND = "domain.record.tombstone"
-DOMAIN_RECORD_EVENT_SOURCE = "kernel.domain_records"
 DOMAIN_RECORD_ACTOR_ID = "local.node.operator"
 DOMAIN_RECORD_IDEMPOTENCY_TTL = timedelta(hours=24)
 
@@ -104,8 +95,10 @@ def create_domain_record(
     document: Mapping[str, Any],
     expected_authority: Mapping[str, Any] | None = None,
     command_authority: DomainRecordCommandAuthority | None = None,
+    storage=None,
     clock: Callable[[], datetime] = lambda: datetime.now(UTC),
 ) -> DomainRecordMutationResult:
+    storage = core_local_record_storage(app_home, storage)
     plugin_source_roots = tuple(plugin_source_roots)
     actor_id = DOMAIN_RECORD_ACTOR_ID if command_authority is None else command_authority.actor_id
     activated, reference_targets, action_id = _preflight(
@@ -116,6 +109,7 @@ def create_domain_record(
         declaration_digest=declaration_digest,
         action_id=action_id,
         idempotency_key=idempotency_key,
+        storage=storage,
     )
     frozen = validate_domain_record_document(activated.declaration, document)
     label, summary, semantic_text = project_domain_record_text(
@@ -128,6 +122,7 @@ def create_domain_record(
         command_name=DOMAIN_RECORD_CREATE_COMMAND,
         command_authority=command_authority,
         authority_scope=authority_scope,
+        principal=storage.principal,
         activated=activated,
     )
     digest = command_idempotency_request_digest(
@@ -138,17 +133,40 @@ def create_domain_record(
             "content_object_id": content_object_id,
         },
     )
-    connection = connect_existing_database(database_path(app_home))
-    try:
-        uow, events, branes, projections, idempotency = _transaction_services(connection)
+    with storage.open() as session:
+        events, projections, idempotency = (
+            session.events,
+            session.domain_records,
+            session.idempotency,
+        )
+        branes = BraneRegistryService(
+            branes=session.branes,
+            relations=session.relations,
+            events=events,
+            transactions=session.transactions,
+        )
         try:
-            with uow.transaction() as transaction:
+            with storage.transaction(session) as transaction:
                 require_expected_local_domain_record_authority(
                     app_home=app_home,
                     plugin_source_roots=plugin_source_roots,
                     declaring_plugin_id=declaring_plugin_id,
                     expected_authority=expected_authority,
+                    storage_session=session,
                 )
+                current_declaration, current_targets, _ = _preflight(
+                    app_home=app_home,
+                    plugin_source_roots=plugin_source_roots,
+                    declaring_plugin_id=activated.declaring_plugin_id,
+                    record_type_id=activated.declaration.record_type_id,
+                    declaration_digest=activated.declaration_digest,
+                    action_id=action_id,
+                    idempotency_key=action_id,
+                    storage_session=session,
+                )
+                if current_declaration != activated:
+                    raise DomainRecordCommandUnavailable("The record declaration changed.")
+                reference_targets = current_targets
                 reservation = _reserve(
                     idempotency,
                     scope=scope,
@@ -168,6 +186,14 @@ def create_domain_record(
                 stable = branes.create_brane_in_current_transaction(
                     scope=transaction,
                     brane_type=activated.declaration.stable_brane_type,
+                    actor_id=actor_id,
+                )
+                record_resource_ownership(
+                    registry=branes,
+                    ownership=session.ownership,
+                    transaction_scope=transaction,
+                    principal_scope=storage.principal,
+                    resource_id=stable.id,
                     actor_id=actor_id,
                 )
                 version = branes.create_brane_in_current_transaction(
@@ -247,8 +273,6 @@ def create_domain_record(
             raise DomainRecordCommandOutcomeUnknown(
                 "Domain-record create outcome is unknown; inspect the action before retrying."
             ) from exc
-    finally:
-        connection.close()
 
 
 def replace_domain_record(
@@ -266,8 +290,10 @@ def replace_domain_record(
     document: Mapping[str, Any],
     expected_authority: Mapping[str, Any] | None = None,
     command_authority: DomainRecordCommandAuthority | None = None,
+    storage=None,
     clock: Callable[[], datetime] = lambda: datetime.now(UTC),
 ) -> DomainRecordMutationResult:
+    storage = core_local_record_storage(app_home, storage)
     plugin_source_roots = tuple(plugin_source_roots)
     activated, reference_targets, action_id = _preflight(
         app_home=app_home,
@@ -277,6 +303,7 @@ def replace_domain_record(
         declaration_digest=declaration_digest,
         action_id=action_id,
         idempotency_key=idempotency_key,
+        storage=storage,
     )
     record_id = validate_domain_record_uuid("record_id", record_id)
     expected_revision = validate_domain_record_revision(
@@ -292,6 +319,7 @@ def replace_domain_record(
     content_object_id = ObjectId.from_bytes(content).value
     return _mutate_existing(
         kind="replace",
+        storage=storage,
         command_authority=command_authority,
         expected_authority=expected_authority,
         plugin_source_roots=plugin_source_roots,
@@ -330,8 +358,10 @@ def tombstone_domain_record(
     expected_revision: int,
     expected_authority: Mapping[str, Any] | None = None,
     command_authority: DomainRecordCommandAuthority | None = None,
+    storage=None,
     clock: Callable[[], datetime] = lambda: datetime.now(UTC),
 ) -> DomainRecordMutationResult:
+    storage = core_local_record_storage(app_home, storage)
     plugin_source_roots = tuple(plugin_source_roots)
     activated, _reference_targets, action_id = _preflight(
         app_home=app_home,
@@ -341,6 +371,7 @@ def tombstone_domain_record(
         declaration_digest=declaration_digest,
         action_id=action_id,
         idempotency_key=idempotency_key,
+        storage=storage,
     )
     record_id = validate_domain_record_uuid("record_id", record_id)
     expected_revision = validate_domain_record_revision(
@@ -349,6 +380,7 @@ def tombstone_domain_record(
     )
     return _mutate_existing(
         kind="tombstone",
+        storage=storage,
         expected_authority=expected_authority,
         plugin_source_roots=plugin_source_roots,
         command_authority=command_authority,
@@ -375,6 +407,7 @@ def tombstone_domain_record(
 def _mutate_existing(
     *,
     kind: Literal["replace", "tombstone"],
+    storage,
     app_home: Path,
     authority_scope: str,
     activated: ActivatedDomainRecordType,
@@ -399,21 +432,44 @@ def _mutate_existing(
         command_name=command_name,
         command_authority=command_authority,
         authority_scope=authority_scope,
+        principal=storage.principal,
         activated=activated,
     )
     digest = command_idempotency_request_digest(scope=scope, payload=request_payload)
-    connection = connect_existing_database(database_path(app_home))
-    try:
-        uow, events, branes, projections, idempotency = _transaction_services(connection)
+    with storage.open() as session:
+        events, projections, idempotency = (
+            session.events,
+            session.domain_records,
+            session.idempotency,
+        )
+        branes = BraneRegistryService(
+            branes=session.branes,
+            relations=session.relations,
+            events=events,
+            transactions=session.transactions,
+        )
         try:
-            with uow.transaction() as transaction:
-                # BEGIN IMMEDIATE holds settings writes until this mutation commits.
+            with storage.transaction(session) as transaction:
                 require_expected_local_domain_record_authority(
                     app_home=app_home,
                     plugin_source_roots=plugin_source_roots,
                     declaring_plugin_id=activated.declaring_plugin_id,
                     expected_authority=expected_authority,
+                    storage_session=session,
                 )
+                current_declaration, current_targets, _ = _preflight(
+                    app_home=app_home,
+                    plugin_source_roots=plugin_source_roots,
+                    declaring_plugin_id=activated.declaring_plugin_id,
+                    record_type_id=activated.declaration.record_type_id,
+                    declaration_digest=activated.declaration_digest,
+                    action_id=action_id,
+                    idempotency_key=action_id,
+                    storage_session=session,
+                )
+                if current_declaration != activated:
+                    raise DomainRecordCommandUnavailable("The record declaration changed.")
+                reference_targets = current_targets
                 reservation = _reserve(
                     idempotency,
                     scope=scope,
@@ -568,8 +624,6 @@ def _mutate_existing(
             raise DomainRecordCommandOutcomeUnknown(
                 "Domain-record mutation outcome is unknown; inspect the action before retrying."
             ) from exc
-    finally:
-        connection.close()
 
 
 def _preflight(
@@ -581,15 +635,30 @@ def _preflight(
     declaration_digest: str,
     action_id: str,
     idempotency_key: str,
+    storage=None,
+    storage_session=None,
 ) -> tuple[
     ActivatedDomainRecordType,
     Mapping[str, ActivatedDomainRecordType],
     str,
 ]:
     try:
+        if storage_session is None:
+            with storage.snapshot() as session:
+                return _preflight(
+                    app_home=app_home,
+                    plugin_source_roots=plugin_source_roots,
+                    declaring_plugin_id=declaring_plugin_id,
+                    record_type_id=record_type_id,
+                    declaration_digest=declaration_digest,
+                    action_id=action_id,
+                    idempotency_key=idempotency_key,
+                    storage_session=session,
+                )
         catalog = list_activated_domain_record_types(
             app_home=app_home,
             plugin_source_roots=plugin_source_roots,
+            storage_session=storage_session,
         )
         matches = tuple(
             item
@@ -626,35 +695,10 @@ def _preflight(
     return activated, reference_targets, action_id
 
 
-def _transaction_services(
-    connection: DatabaseConnection,
-) -> tuple[
-    SQLiteUnitOfWork,
-    SQLiteEventStore,
-    BraneRegistryService,
-    SQLiteDomainRecordProjectionStore,
-    SQLiteCommandIdempotencyRegistry,
-]:
-    uow = SQLiteUnitOfWork(connection)
-    events = SQLiteEventStore(connection)
-    branes = BraneRegistryService(
-        branes=SQLiteBraneStore(connection),
-        relations=SQLiteRelationStore(connection),
-        events=events,
-        transactions=uow,
-    )
-    return (
-        uow,
-        events,
-        branes,
-        SQLiteDomainRecordProjectionStore(connection),
-        SQLiteCommandIdempotencyRegistry(connection),
-    )
-
-
 def _scope(
     *,
     command_name: str,
+    principal,
     authority_scope: str,
     activated: ActivatedDomainRecordType,
     command_authority: DomainRecordCommandAuthority | None = None,
@@ -666,7 +710,9 @@ def _scope(
             if command_authority is None
             else command_authority.command_origin
         ),
-        authority_scope=authority_scope,
+        authority_scope=canonical_json_bytes(
+            [authority_scope, principal.principal_id, principal.private_space_id]
+        ).decode("utf-8"),
         caller_plugin_id=(
             activated.declaring_plugin_id
             if command_authority is None
@@ -677,7 +723,7 @@ def _scope(
 
 
 def _reserve(
-    registry: SQLiteCommandIdempotencyRegistry,
+    registry: CommandIdempotencyRegistry,
     *,
     scope: CommandIdempotencyScope,
     action_id: str,
@@ -697,7 +743,7 @@ def _reserve(
 
 
 def _complete(
-    registry: SQLiteCommandIdempotencyRegistry,
+    registry: CommandIdempotencyRegistry,
     *,
     reservation: CommandIdempotencyReservationResult,
     scope: CommandIdempotencyScope,
@@ -720,7 +766,7 @@ def _complete(
 
 
 def _fail(
-    registry: SQLiteCommandIdempotencyRegistry,
+    registry: CommandIdempotencyRegistry,
     *,
     reservation: CommandIdempotencyReservationResult,
     scope: CommandIdempotencyScope,
@@ -753,7 +799,7 @@ def _create_version_relations(
     content_object_id: str,
     document: Mapping[str, Any],
     reference_targets: Mapping[str, ActivatedDomainRecordType],
-    projections: SQLiteDomainRecordProjectionStore,
+    projections: DomainRecordProjectionStore,
     actor_id: str,
 ) -> None:
     branes.create_relation_in_current_transaction(
@@ -890,12 +936,12 @@ def _content_bytes(
     activated: ActivatedDomainRecordType,
     document: Mapping[str, Any],
 ) -> bytes:
-    return encode_canonical_json(
+    return canonical_json_bytes(
         {
             "record_schema_id": activated.declaration.record_schema_id,
             "value": document,
         }
-    ).encode("utf-8")
+    )
 
 
 def _timestamp(value: datetime) -> str:

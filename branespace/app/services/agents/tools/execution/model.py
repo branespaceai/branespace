@@ -53,7 +53,6 @@ from branespace.app.services.governance.capabilities.invocations.queries import 
     _invoke_provider_handler_membrane,
 )
 from branespace.app.services.models.inference.invocation_events import ModelInvocationEventContext
-from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
 from branespace.kernel.domain.agents.presets.sequential_composition_presets import (
     SequentialAgentRunFunctionToolPresetDocument,
 )
@@ -80,6 +79,7 @@ from branespace.kernel.domain.models.model_inference_tools import (
     unified_tool_definition_set_digest,
 )
 from branespace.kernel.domain.models.model_invocations import MODEL_RESPONSE_CONTRACT_INVALID_REASON
+from branespace.kernel.domain.substrate.storage import CoreHistoryAdmission
 from branespace.kernel.domain.tools.agent.authority.scopes import (
     CONTEXTUAL_FUNCTION_TOOLS_PROFILE,
     FUNCTION_TOOLS_PROFILE,
@@ -89,8 +89,10 @@ from branespace.kernel.domain.tools.agent.authority.scopes import (
     function_tool_profile_accepts_artifacts,
 )
 from branespace.kernel.domain.tools.agent.execution.worker_values import ToolTranscriptHandle
+from branespace.kernel.ports.agents.conversation_storage import ConversationStorageSession
 from branespace.kernel.ports.substrate.secrets import SecretVault
 from branespace.kernel.ports.substrate.transactions import (
+    ScopedTransactionManager,
     TransactionOutcomeUnknownError,
     TransactionScope,
 )
@@ -112,8 +114,10 @@ class _BoundFunctionToolModel:
         custody: RunToolCustody,
         identity: SequentialAgentModelCallbackIdentity,
         session: SequentialBoundModelSessionCustody,
-        connection: Any,
-        transactions: SQLiteUnitOfWork,
+        connection: Any = None,
+        transactions: ScopedTransactionManager | None = None,
+        storage: ConversationStorageSession,
+        expected_history: CoreHistoryAdmission | None = None,
         vault: SecretVault | None = None,
         artifact_inputs: tuple[Mapping[str, Any], ...] = (),
         artifact_custody: RunArtifactCustody | None = None,
@@ -135,11 +139,34 @@ class _BoundFunctionToolModel:
         binding = admission.require_model_session(
             connection=connection,
             transactions=transactions,
+            storage=storage,
+            expected_history=expected_history,
             binding_digest=identity.binding_digest,
             job_id=identity.job_id,
             run_id=identity.run_id,
             worker_generation=identity.worker_generation_id,
         )
+        self._storage, self._history = storage, expected_history
+        self._storage_provider = None
+        publication = prepared.generation._publication_metadata
+        if (
+            document.execution_profile
+            not in {
+                FUNCTION_TOOLS_PROFILE,
+                CONTEXTUAL_FUNCTION_TOOLS_PROFILE,
+                OPTIONAL_CONTEXT_FUNCTION_TOOLS_PROFILE,
+                INSTRUCTION_CONTEXT_FUNCTION_TOOLS_PROFILE,
+                UNIFIED_FUNCTION_TOOLS_PROFILE,
+            }
+            or identity.command_origin not in {"local.cli", "local.http", "remote.channel"}
+            or publication is None
+            or publication.home != home
+            or (publication.cursor.store_id, publication.cursor.history_id)
+            != (expected_history.identity.store_id, expected_history.history_id)
+        ):
+            raise ValueError("function_tool_model_storage_lane_unavailable")
+        transactions = storage.transactions
+        self._storage_provider = publication.storage_provider
         value = binding.payload
         for key in (
             "execution_profile",
@@ -251,6 +278,8 @@ class _BoundFunctionToolModel:
             identity=self.identity,
             model_scope=self.admission.model_scope,
             initial_artifacts=self.artifacts,
+            storage=self._storage,
+            expected_history=self._history,
         )
         self.artifact_custody = custody
 
@@ -274,6 +303,8 @@ class _BoundFunctionToolModel:
         )
 
     def require_current(self, scope: TransactionScope, move: Move | None = None) -> None:
+        self._storage.require_participants(scope)
+        self._storage.history.require_current(self._history, scope=scope)
         if self._configured_profile is None:
             self.prepared.require_current(
                 home=self.home,
@@ -387,7 +418,7 @@ class _BoundFunctionToolModel:
             raise SequentialAgentModelCallbackUnavailable("unified_tool_custody_unavailable")
 
         def current():
-            with runtime_currentness_transaction(self.transactions) as scope:
+            with runtime_currentness_transaction(self._storage) as scope:
                 require_move(scope, move)
                 self.require_current(scope, move)
                 if self.artifact_custody is not None and artifacts is not None:
@@ -410,7 +441,7 @@ class _BoundFunctionToolModel:
         )
         artifacts = self.artifacts
         if self.artifact_custody is not None:
-            with runtime_currentness_transaction(self.transactions) as scope:
+            with runtime_currentness_transaction(self._storage) as scope:
                 require_move(scope, move)
                 self.require_current(scope, move)
                 try:
@@ -419,9 +450,34 @@ class _BoundFunctionToolModel:
                     raise SequentialAgentModelCallbackUnavailable("authority_denied") from None
         from branespace.app.services.agents.sessions.inputs.service import PendingInputs
 
-        updates = PendingInputs(self.home).model_updates(
-            run_id=self.identity.run_id, invocation_id=context.invocation_id
-        )
+        # Local steering belongs to its controlling surface. A paired remote
+        # Run retains route authority and cannot acquire that local queue.
+        if self.identity.command_origin in {
+            "local.cli",
+            "local.http",
+        }:
+            from branespace.app.services.agents.sessions.lifecycle.personal_storage import (
+                require_personal_scope,
+            )
+            from branespace.app.services.agents.sessions.personal.storage import (
+                PersonalExecutionStorage,
+            )
+
+            inputs = PendingInputs(
+                self.home,
+                execution=PersonalExecutionStorage(self._storage_provider),
+            )
+            with runtime_currentness_transaction(self._storage) as scope:
+                require_move(scope, move)
+                self.require_current(scope, move)
+                principal = require_personal_scope(self._storage)
+                updates = inputs.model_updates_in_current_transaction(
+                    store=self._storage.personal_inputs.bound(principal, scope),
+                    run_id=self.identity.run_id,
+                    invocation_id=context.invocation_id,
+                )
+        else:
+            updates = ()
         request = self.request(
             (*layout.text_inputs, *updates),
             artifacts,
@@ -496,6 +552,7 @@ class _BoundFunctionToolModel:
                 handler_ref=self.prepared.handler,
                 plugin_source_roots=self.roots,
                 vault=self.vault,
+                storage_provider=self._storage_provider,
                 operation_binding_context=self.prepared.binding_context,
                 enforce_bound_connection_type=True,
                 bound_connection_type_id=context.connection_type_id,

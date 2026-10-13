@@ -1,21 +1,21 @@
-"""Canonical routing receipts with a rebuildable lookup projection."""
+"""Canonical routing receipts and coherent native lookup projections."""
 
 import json
 from contextlib import nullcontext
 from uuid import UUID, uuid5
 
 from branespace.data_layer.sqlite.substrate.branes.store import SQLiteBraneStore
-from branespace.data_layer.sqlite.substrate.events.store import SQLiteEventStore
+from branespace.data_layer.sqlite.substrate.events.store import SQLiteEventStore, event_from_row
 from branespace.data_layer.sqlite.substrate.relations.store import SQLiteRelationStore
 from branespace.data_layer.sqlite.transactions.snapshots import sqlite_read_snapshot
 from branespace.kernel.domain.agents.routing.attempts import (
+    ROUTING_ACTIVE_STATES,
     ROUTING_ATTEMPT_BRANE,
     ROUTING_ATTEMPT_EVENT,
     ROUTING_ATTEMPT_SOURCE,
     RoutingAttempt,
     RoutingAttemptConflict,
-    routing_attempt_from_payload,
-    validate_routing_transition,
+    require_routing_attempt_facts,
 )
 from branespace.kernel.domain.capabilities.contract_encoding import canonical_json_bytes
 from branespace.kernel.domain.substrate.branes import RelationParticipant, RelationTargetType
@@ -26,110 +26,163 @@ from branespace.kernel.domain.tools.agent.values.primitives import (
 
 
 class SQLiteRoutingAttemptStore:
-    def __init__(self, connection):
-        self._db = connection
+    def __init__(self, connection, transactions=None):
+        self._connection = self._db = connection
+        self._transactions = transactions
         self._events = SQLiteEventStore(connection)
         self._branes = SQLiteBraneStore(connection)
         self._relations = SQLiteRelationStore(connection)
 
-    def _writer(self):
-        if not self._db.in_transaction:
+    def _snapshot(self):
+        return (
+            nullcontext()
+            if self._connection.in_transaction
+            else sqlite_read_snapshot(self._connection)
+        )
+
+    def _writer(self, scope):
+        if self._transactions is not None:
+            self._transactions.require_active_for_connection(scope, connection=self._connection)
+        elif scope is not None or not self._connection.in_transaction:
             raise RoutingAttemptConflict("routing_attempt_transaction_required")
 
     def get(self, attempt_id):
         require_correlation_id(attempt_id)
-        with nullcontext() if self._db.in_transaction else sqlite_read_snapshot(self._db):
+        with self._snapshot():
             row = self._db.execute(
                 "SELECT * FROM conversation_routing_attempts WHERE attempt_id = ?", (attempt_id,)
             ).fetchone()
-            rows = self._db.execute(
-                """SELECT id, actor_id, payload_json FROM events
-                WHERE source = 'kernel.profile_routing'
-                  AND event_type = 'kernel.profile_routing.attempt.updated'
-                  AND json_extract(payload_json, '$.attempt_id') = ?
-                ORDER BY sequence LIMIT 13""",
-                (attempt_id,),
-            ).fetchall()
+            events = tuple(
+                event_from_row(row)
+                for row in self._db.execute(
+                    """SELECT * FROM events WHERE event_type = ?
+                AND json_extract(payload_json, '$.attempt_id') = ? ORDER BY sequence LIMIT 13""",
+                    (ROUTING_ATTEMPT_EVENT, attempt_id),
+                ).fetchall()
+            )
             brane = self._branes.get_brane(attempt_id)
-            if row is None and not rows and brane is None:
+            if row is None and not events and brane is None:
                 return None
-            if row is None or not 1 <= len(rows) <= 12 or brane is None:
+            if row is None or not events or brane is None:
                 raise RoutingAttemptConflict("routing_attempt_lineage_invalid")
-            previous = None
-            for event in rows:
-                if event["actor_id"] != "local.node.operator":
-                    raise RoutingAttemptConflict("routing_attempt_actor_invalid")
-                try:
-                    current = routing_attempt_from_payload(json.loads(event["payload_json"]))
-                    if previous is None:
-                        if current.state != "reserved" or current.revision != 1:
-                            raise ValueError
-                    else:
-                        validate_routing_transition(previous, current)
-                except (TypeError, ValueError) as error:
-                    raise RoutingAttemptConflict("routing_attempt_lineage_invalid") from error
-                previous = current
+            try:
+                current = require_routing_attempt_facts(events)
+                projected = json.loads(row["payload_json"])
+            except (TypeError, ValueError) as error:
+                raise RoutingAttemptConflict("routing_attempt_lineage_invalid") from error
             if (
-                previous.attempt_id != attempt_id
+                current.attempt_id != attempt_id
                 or brane.brane_type != ROUTING_ATTEMPT_BRANE
-                or brane.source_event_id != rows[0]["id"]
-                or row["latest_event_id"] != rows[-1]["id"]
-                or row["conversation_id"] != previous.session_id
-                or row["request_key_digest"] != previous.request_key_digest
-                or row["state"] != previous.state
-                or row["revision"] != previous.revision
-                or row["turn_id"] != previous.turn_id
-                or json.loads(row["payload_json"]) != previous.payload()
+                or brane.source_event_id != events[0].id
+                or row["latest_event_id"] != events[-1].id
+                or row["conversation_id"] != current.session_id
+                or row["request_key_digest"] != current.request_key_digest
+                or row["state"] != current.state
+                or row["revision"] != current.revision
+                or row["turn_id"] != current.turn_id
+                or projected != current.payload()
             ):
                 raise RoutingAttemptConflict("routing_attempt_projection_invalid")
-            self._require_relation(previous, "conversation", previous.session_id, rows[0]["id"])
-            if previous.turn_id is not None:
-                self._require_relation(previous, "turn", previous.turn_id, rows[-1]["id"])
-            return previous
+            self._require_relation(current, "conversation", current.session_id, events[0].id)
+            if current.turn_id is not None:
+                self._require_relation(current, "turn", current.turn_id, events[-1].id)
+            return current
+
+    def _records(self, projected, canonical, values=(), *, limit=2, descending=False):
+        # Only caller-owned constants enter predicates. Values remain bound.
+        # Canonical and projected inventories are joined before LIMIT, so a
+        # missing projection cannot make a reserved conversation appear idle.
+        order = "DESC" if descending else "ASC"
+        with self._snapshot():
+            rows = self._db.execute(
+                f"""WITH facts AS (
+                    SELECT json_extract(payload_json, '$.attempt_id') AS attempt_id,
+                        json_extract(payload_json, '$.session_id') AS session_id,
+                        json_extract(payload_json, '$.request_key_digest') AS request_key_digest,
+                        json_extract(payload_json, '$.turn_id') AS turn_id,
+                        json_extract(payload_json, '$.state') AS state,
+                        MIN(sequence) OVER (PARTITION BY json_extract(payload_json, '$.attempt_id')) AS born,
+                        ROW_NUMBER() OVER (
+                            PARTITION BY json_extract(payload_json, '$.attempt_id') ORDER BY sequence DESC
+                        ) AS current_rank
+                    FROM events WHERE event_type = ?
+                ), candidates AS (
+                    SELECT attempt_id, born FROM facts WHERE current_rank = 1 AND {canonical}
+                    UNION
+                    SELECT attempt_id, COALESCE((SELECT MIN(born) FROM facts
+                        WHERE facts.attempt_id = p.attempt_id), 0) AS born
+                    FROM conversation_routing_attempts p WHERE {projected}
+                ) SELECT attempt_id, MIN(born) AS born FROM candidates GROUP BY attempt_id
+                    ORDER BY born {order}, attempt_id {order} LIMIT ?""",
+                (ROUTING_ATTEMPT_EVENT, *values, *values, limit),
+            ).fetchall()
+            records = tuple(self.get(row["attempt_id"]) for row in rows)
+            if any(record is None for record in records):
+                raise RoutingAttemptConflict("routing_attempt_inventory_invalid")
+            return records
+
+    @staticmethod
+    def _one(records):
+        if len(records) > 1:
+            raise RoutingAttemptConflict("routing_attempt_inventory_invalid")
+        return records[0] if records else None
 
     def by_request(self, digest):
         require_digest(digest)
-        row = self._db.execute(
-            "SELECT attempt_id FROM conversation_routing_attempts WHERE request_key_digest = ?",
-            (digest,),
-        ).fetchone()
-        return None if row is None else self.get(row["attempt_id"])
+        record = self._one(
+            self._records("request_key_digest = ?", "request_key_digest = ?", (digest,))
+        )
+        if record is not None and record.request_key_digest != digest:
+            raise RoutingAttemptConflict("routing_attempt_inventory_invalid")
+        return record
 
     def for_turn(self, turn_id):
         require_correlation_id(turn_id)
-        row = self._db.execute(
-            "SELECT attempt_id FROM conversation_routing_attempts WHERE turn_id = ?", (turn_id,)
-        ).fetchone()
-        return None if row is None else self.get(row["attempt_id"])
+        record = self._one(self._records("turn_id = ?", "turn_id = ?", (turn_id,)))
+        if record is not None and record.turn_id != turn_id:
+            raise RoutingAttemptConflict("routing_attempt_inventory_invalid")
+        return record
 
     def active_for_conversation(self, session_id):
         require_correlation_id(session_id)
-        row = self._db.execute(
-            """SELECT attempt_id FROM conversation_routing_attempts WHERE conversation_id = ?
-            AND state IN ('reserved', 'classifying', 'selected', 'dispatching')""",
-            (session_id,),
-        ).fetchone()
-        return None if row is None else self.get(row["attempt_id"])
+        active = "state IN ('reserved', 'classifying', 'selected', 'dispatching')"
+        record = self._one(
+            self._records(
+                "conversation_id = ? AND " + active,
+                "session_id = ? AND " + active,
+                (session_id,),
+            )
+        )
+        if record is not None and (
+            record.session_id != session_id or record.state not in ROUTING_ACTIVE_STATES
+        ):
+            raise RoutingAttemptConflict("routing_attempt_inventory_invalid")
+        return record
 
     def pending(self):
-        rows = self._db.execute(
-            """SELECT attempt_id FROM conversation_routing_attempts
-            WHERE state IN ('reserved', 'classifying', 'selected', 'dispatching')
-            ORDER BY rowid LIMIT 64"""
-        ).fetchall()
-        return tuple(self.get(row["attempt_id"]) for row in rows)
+        active = "state IN ('reserved', 'classifying', 'selected', 'dispatching')"
+        records = self._records(active, active, limit=64)
+        if any(record.state not in ROUTING_ACTIVE_STATES for record in records):
+            raise RoutingAttemptConflict("routing_attempt_inventory_invalid")
+        return records
 
     def previous_submission(self, session_id):
         require_correlation_id(session_id)
-        row = self._db.execute(
-            """SELECT attempt_id FROM conversation_routing_attempts WHERE conversation_id = ?
-            AND state = 'submitted' ORDER BY rowid DESC LIMIT 1""",
-            (session_id,),
-        ).fetchone()
-        return None if row is None else self.get(row["attempt_id"])
+        record = self._one(
+            self._records(
+                "conversation_id = ? AND state = 'submitted'",
+                "session_id = ? AND state = 'submitted'",
+                (session_id,),
+                limit=1,
+                descending=True,
+            )
+        )
+        if record is not None and (record.session_id != session_id or record.state != "submitted"):
+            raise RoutingAttemptConflict("routing_attempt_inventory_invalid")
+        return record
 
-    def reserve(self, record):
-        self._writer()
+    def reserve(self, record, *, scope=None):
+        self._writer(scope)
         if type(record) is not RoutingAttempt or record.revision != 1 or record.state != "reserved":
             raise RoutingAttemptConflict("routing_attempt_reservation_invalid")
         previous = self.by_request(record.request_key_digest)
@@ -161,8 +214,8 @@ class SQLiteRoutingAttemptStore:
         self._create_relation(record, "conversation", record.session_id, event.id)
         return self.get(record.attempt_id), True
 
-    def advance(self, expected, **changes):
-        self._writer()
+    def advance(self, expected, *, scope=None, **changes):
+        self._writer(scope)
         if self.get(expected.attempt_id) != expected:
             raise RoutingAttemptConflict("routing_attempt_revision_changed")
         current = expected.advance(**changes)
@@ -194,8 +247,9 @@ class SQLiteRoutingAttemptStore:
         preset_revision,
         submitted_content_object_id,
         idempotency_key,
+        scope=None,
     ):
-        self._writer()
+        self._writer(scope)
         active = self.active_for_conversation(session_id)
         if attempt_id is None:
             if active is not None:

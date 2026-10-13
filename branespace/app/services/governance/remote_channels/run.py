@@ -1,20 +1,19 @@
 """Host custody of an admitted channel turn, before and after its Run exists."""
 
-from contextlib import closing
 from datetime import UTC, datetime, timedelta
 from threading import Event, current_thread
 from uuid import uuid4
 
-from branespace.data_layer.sqlite.database.manager import connect_readonly_database, database_path
-from branespace.data_layer.sqlite.transactions.snapshots import sqlite_read_snapshot
-from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
+from branespace.app.services.agents.sessions.lifecycle.personal_storage import (
+    require_private_turn_in_session,
+)
 from branespace.kernel.domain.agents.runs.agent_run_contracts import AgentRunInitiator
 from branespace.kernel.domain.governance.channel_transport import CHANNEL_SEND_CAPABILITY
 from branespace.kernel.domain.governance.remote_channels import RemoteChannelUnavailable
 
-from .dtos import _ChannelTurnAdmission
+from .control import _ChannelTurnAdmission
 from .presenter import _ChannelRouteControls, _RemotePresenterSession, _RemoteRunPresenter
-from .queries import _channel_authority
+from .queries import _authority_from_session
 
 
 class _RemoteTurnAuthority:
@@ -32,6 +31,7 @@ class _RemoteTurnAuthority:
         admission.require_current()
         self.admission, self.controls, self.claimed = admission, controls, claimed
         self.route, self.home = admission.binding, admission.transport.calls.home
+        self._storage_provider = admission.transport.calls._storage_provider
         self.context = self.route.approval_context(claimed.turn_id)
         self.initiator = AgentRunInitiator.for_remote_channel(self.route, turn_id=claimed.turn_id)
         self.session = _RemotePresenterSession(
@@ -44,10 +44,11 @@ class _RemoteTurnAuthority:
         self._thread, self.presenter = current_thread(), None
         self.require_current()
         with (
-            closing(connect_readonly_database(database_path(self.home))) as connection,
-            sqlite_read_snapshot(connection),
+            self._storage_provider.session(readonly=True) as storage,
+            storage.read_snapshot(),
         ):
-            self.require_in_connection(connection)
+            self._history = storage.history.current()
+            self.require_in_session(storage)
 
     def require_current(self):
         if (
@@ -61,19 +62,17 @@ class _RemoteTurnAuthority:
         self.controls.transport.require_current(CHANNEL_SEND_CAPABILITY)
         return self.session
 
-    def require_in_connection(self, connection):
+    def require_in_session(self, storage):
         from branespace.app.services.agents.runs.function_tools.inspection.turn_facts import (
             require_function_tool_turn,
         )
-        from branespace.data_layer.sqlite.agents.delegations.function_tool_turns import (
-            function_tool_turn_by_id,
-        )
 
         self.require_current()
-        authority = _channel_authority(connection, SQLiteUnitOfWork(connection))
+        storage.history.require_current(self._history)
+        authority = _authority_from_session(storage)
         route = authority.require_active(self.route.route_id, self.route.revision)
         receipt = authority.admission(self.route.route_id, self.admission.message.external_id)
-        rows = function_tool_turn_by_id(connection, turn_id=self.claimed.turn_id)
+        rows = storage.function_tool_turns.by_id(self.claimed.turn_id)
         turn = None if rows is None else require_function_tool_turn(rows)
         if (
             not route.configuration.allow_submit
@@ -94,7 +93,7 @@ class _RemoteTurnAuthority:
             or turn.claimed_generation_id != self.claimed.claimed_generation_id
         ):
             raise RemoteChannelUnavailable("remote_turn_authority_unavailable")
-        return turn
+        return require_private_turn_in_session(storage, turn)
 
     def bind_run(self, custody):
         from branespace.app.services.agents.runs.function_tools.preparation.launch_custody import (
@@ -110,8 +109,11 @@ class _RemoteTurnAuthority:
             or custody._prepared.authority.payload["initiator"] != self.initiator.payload
         ):
             raise RemoteChannelUnavailable("remote_run_authority_unavailable")
-        with closing(connect_readonly_database(database_path(self.home))) as connection:
-            turn = self.require_in_connection(connection)
+        with (
+            self._storage_provider.session(readonly=True) as storage,
+            storage.read_snapshot(),
+        ):
+            turn = self.require_in_session(storage)
             if (turn.run_id, turn.job_id) != (custody._turn.run_id, custody._turn.job_id):
                 raise RemoteChannelUnavailable("remote_run_authority_unavailable")
         self.presenter = _RemoteRunPresenter(

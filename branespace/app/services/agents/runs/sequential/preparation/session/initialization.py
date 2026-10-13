@@ -2,34 +2,19 @@
 
 from __future__ import annotations
 
-from contextlib import closing
 from dataclasses import dataclass
 from pathlib import Path
 from threading import get_ident
 from typing import Any
 from uuid import uuid4
 
+from branespace.app.runtime.storage.selection import select_core_storage
 from branespace.app.services.agents.runs.sequential.execution.currentness.transactions import (
     runtime_currentness_transaction,
 )
-from branespace.app.services.agents.runs.sequential.execution.lifecycle.lifecycle_types import (
-    SequentialMoveRole,
+from branespace.app.services.agents.runs.sequential.preparation.initial.persistence import (
+    _transaction_utc_timestamp,
 )
-from branespace.data_layer.sqlite.agents.challenges import (
-    SQLiteSequentialRunChallengeStore,
-)
-from branespace.data_layer.sqlite.agents.delegations.store import (
-    SQLiteSequentialRunDelegationStore,
-)
-from branespace.data_layer.sqlite.database.manager import (
-    connect_existing_database,
-    database_path,
-)
-from branespace.data_layer.sqlite.extensions.runtime.store import SQLiteRuntimeStore
-from branespace.data_layer.sqlite.governance.computer_delegation_policy import (
-    read_computer_delegation_policy,
-)
-from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
 from branespace.kernel.domain.agents.construction.sequential_response_construction_challenge_states import (
     SequentialRunResponseConstructionSupervisedChallenge,
 )
@@ -43,11 +28,13 @@ from branespace.kernel.domain.agents.sequential.admission.sequential_run_challen
 )
 from branespace.kernel.domain.agents.sequential.admission.sequential_run_delegations import (
     SequentialRunDelegation,
-    SequentialRunDelegationState,
 )
 from branespace.kernel.domain.agents.sequential.computer.sequential_computer_executions import (
     SequentialRunComputerLimits,
     SequentialRunComputerPolicy,
+)
+from branespace.kernel.domain.agents.sequential.contracts.sequential_requirements import (
+    AGENT_RUN_FUNCTION_TOOL_EXECUTION_PROFILES,
 )
 from branespace.kernel.domain.agents.sequential.contracts.sequential_session_metadata import (
     SequentialAgentRunAuthorityScope,
@@ -58,17 +45,19 @@ from branespace.kernel.domain.agents.sequential.contracts.sequential_worker_cont
 )
 from branespace.kernel.domain.extensions.runtime import (
     Job,
-    MoveState,
     Run,
 )
 from branespace.kernel.domain.governance.agent_run_policy import (
     agent_run_policy_snapshot_from_value,
 )
+from branespace.kernel.domain.substrate.storage import CoreHistoryAdmission
+from branespace.kernel.ports.agents.conversation_storage import ConversationStorageProvider
 from branespace.kernel.ports.substrate.transactions import (
+    ScopedTransactionManager,
     TransactionOutcomeUnknownError,
-    TransactionScope,
 )
 
+from .callback_predicate import _SESSION_PREDICATE_GUARD, InitializedSequentialAgentSessionPredicate
 from .challenge_initialization import (
     _consume_approved_challenge_and_initialize_sequential_agent_session,  # noqa: F401
     _consume_initial_challenge_in_transaction,
@@ -79,11 +68,9 @@ from .challenge_initialization import (
     _sealed_authorities_match_binding,
     _seed_at_authoritative_consumption,
     _strict_sequential_run_challenge_readback,
-    _transaction_utc_timestamp,
 )
 from .contracts import (
     SequentialAgentSessionCurrentness,
-    SequentialAgentSessionCurrentnessPhase,
     SequentialRunDelegationScopeSeed,
     _require_exact_consumed_session_correlation,
 )
@@ -100,7 +87,6 @@ SEQUENTIAL_SESSION_INITIALIZATION_OUTCOME_UNKNOWN_REASON = (
     "sequential agent session initialization outcome is unknown."
 )
 _SESSION_CLAIM_GUARD = object()
-_SESSION_PREDICATE_GUARD = object()
 _SESSION_CUSTODY_GUARD = object()
 _FIXTURE_CHALLENGE_CONSUMPTION_GUARD = object()
 
@@ -113,6 +99,8 @@ class InitializedSequentialAgentSessionClaim:
         "_binding",
         "_delegation",
         "_job",
+        "_history",
+        "_storage_provider",
         "_predicate_bound",
         "_run",
         "_thread_id",
@@ -122,11 +110,13 @@ class InitializedSequentialAgentSessionClaim:
         self,
         *,
         _guard: object,
+        storage_provider,
         job: Job,
         run: Run,
         delegation: SequentialRunDelegation,
         binding: SequentialAgentRunBinding,
         authority_scope: SequentialAgentRunAuthorityScope,
+        expected_history: CoreHistoryAdmission | None = None,
     ) -> None:
         if _guard is not _SESSION_CLAIM_GUARD:
             raise TypeError("initialized sequential agent session claim is not mintable.")
@@ -136,6 +126,8 @@ class InitializedSequentialAgentSessionClaim:
         self._delegation = delegation
         self._binding = binding
         self._authority_scope = authority_scope
+        self._history = expected_history
+        self._storage_provider = storage_provider
         self._predicate_bound = False
 
     @property
@@ -166,21 +158,23 @@ class InitializedSequentialAgentSessionClaim:
     def bind_move_session_predicate(
         self,
         *,
-        connection: Any,
-        transactions: SQLiteUnitOfWork,
+        connection: Any = None,
+        transactions: ScopedTransactionManager | None = None,
+        storage,
         currentness: SequentialAgentSessionCurrentness,
     ) -> InitializedSequentialAgentSessionPredicate:
-        """Bind the canonical claim to one exact SQLite callback transaction lane."""
+        """Bind the canonical claim to one exact provider callback transaction lane."""
 
         self._require_thread()
         if self._predicate_bound:
             raise RuntimeError("initialized sequential agent session predicate was already bound.")
-        if type(transactions) is not SQLiteUnitOfWork:
+        if connection is not None or transactions is not None:
             raise TypeError("sequential agent session predicate participants are invalid.")
         if not callable(getattr(currentness, "session_is_current_in_current_transaction", None)):
             raise TypeError("sequential agent session currentness predicate is invalid.")
         predicate = InitializedSequentialAgentSessionPredicate(
             _guard=_SESSION_PREDICATE_GUARD,
+            storage=storage,
             connection=connection,
             transactions=transactions,
             job=self._job,
@@ -189,6 +183,7 @@ class InitializedSequentialAgentSessionClaim:
             binding=self._binding,
             authority_scope=self._authority_scope,
             currentness=currentness,
+            expected_history=self._history,
         )
         self._predicate_bound = True
         return predicate
@@ -214,367 +209,32 @@ class InitializedSequentialAgentSessionClaim:
             )
 
 
-class InitializedSequentialAgentSessionPredicate:
-    """SQLite-serialized session fence for Memory/model Move admission/delivery."""
+class InitializedSequentialAgentSessionCustody:
+    """One-use handoff from committed initialization to the live coordinator."""
 
     __slots__ = (
-        "_active_callback",
         "_authority_scope",
         "_binding",
-        "_connection",
-        "_currentness",
+        "_claimed",
         "_delegation",
-        "_delegations",
-        "_frozen",
+        "_history",
+        "_storage_provider",
         "_job",
-        "_last_move",
         "_run",
-        "_runtime",
         "_thread_id",
-        "_transactions",
     )
 
     def __init__(
         self,
         *,
         _guard: object,
-        connection: Any,
-        transactions: SQLiteUnitOfWork,
+        storage_provider,
         job: Job,
         run: Run,
         delegation: SequentialRunDelegation,
         binding: SequentialAgentRunBinding,
         authority_scope: SequentialAgentRunAuthorityScope,
-        currentness: SequentialAgentSessionCurrentness,
-    ) -> None:
-        if _guard is not _SESSION_PREDICATE_GUARD:
-            raise TypeError("initialized sequential agent session predicate is not mintable.")
-        self._thread_id = get_ident()
-        self._connection = connection
-        self._transactions = transactions
-        self._runtime = SQLiteRuntimeStore(connection)
-        self._delegations = SQLiteSequentialRunDelegationStore(
-            connection,
-            transactions=transactions,
-        )
-        self._job = job
-        self._run = run
-        self._delegation = delegation
-        self._binding = binding
-        self._authority_scope = authority_scope
-        self._currentness = currentness
-        self._last_move = None
-        self._active_callback: tuple[SequentialMoveRole, int] | None = None
-        self._frozen = False
-        self._require_canonical_session_readback()
-        prefix = self._delegations.get_move_prefix(self._run.id)
-        if (
-            prefix is None
-            or prefix.delegation_id != self._delegation.delegation_id
-            or prefix.move_count != 0
-            or prefix.last_move_id is not None
-            or prefix.last_move_state is not None
-        ):
-            raise RuntimeError("initialized sequential agent session no longer has zero Moves.")
-
-    def require_callback_admission_in_current_transaction(
-        self,
-        *,
-        scope: TransactionScope,
-        role: SequentialMoveRole,
-        callback_ordinal: int,
-    ) -> int:
-        self._require_thread()
-        self._transactions.require_active_for_connection(
-            scope,
-            connection=self._connection,
-        )
-        if (
-            self._frozen
-            or self._active_callback is not None
-            or not isinstance(role, SequentialMoveRole)
-            or type(callback_ordinal) is not int
-            or callback_ordinal < 1
-        ):
-            raise RuntimeError("sequential agent callback admission is unavailable.")
-        self._require_canonical_session_readback()
-        delegation = self._required_live_delegation()
-        prefix = self._delegations.get_move_prefix(self._run.id)
-        expected_ordinal = 1 if self._last_move is None else self._last_move.sequence + 1
-        if (
-            prefix is None
-            or prefix.delegation_id != delegation.delegation_id
-            or prefix.move_count != callback_ordinal - 1
-            or callback_ordinal != expected_ordinal
-        ):
-            raise RuntimeError("sequential agent Move prefix is not admissible.")
-        if self._last_move is None:
-            if prefix.last_move_id is not None or prefix.last_move_state is not None:
-                raise RuntimeError("sequential agent Move prefix is not admissible.")
-        else:
-            last_readback = self._runtime.get_move(self._last_move.id)
-            if (
-                prefix.last_move_id != self._last_move.id
-                or prefix.last_move_state is not MoveState.COMPLETED
-                or last_readback != self._last_move
-                or last_readback.state is not MoveState.COMPLETED
-            ):
-                raise RuntimeError("sequential agent Move prefix is not admissible.")
-        self._require_external_currentness(
-            scope=scope,
-            phase=SequentialAgentSessionCurrentnessPhase.ADMISSION,
-            delegation=delegation,
-            role=role,
-            callback_ordinal=callback_ordinal,
-            move_id=None,
-        )
-        self._delegation = delegation
-        self._active_callback = (role, callback_ordinal)
-        return (
-            delegation.revision + 1
-            if role is SequentialMoveRole.COMPUTER_EXECUTION
-            else delegation.revision
-        )
-
-    def callback_delivery_is_current(
-        self,
-        *,
-        role: SequentialMoveRole,
-        callback_ordinal: int,
-        move_id: str,
-    ) -> bool:
-        self._require_thread()
-        if self._active_callback != (role, callback_ordinal) or self._frozen:
-            return False
-        with runtime_currentness_transaction(self._transactions) as scope:
-            job = self._runtime.get_job(self._job.id)
-            run = self._runtime.get_run(self._run.id)
-            delegation = self._delegations.get(self._delegation.delegation_id)
-            prefix = self._delegations.get_move_prefix(self._run.id)
-            move = self._runtime.get_move(move_id)
-            current = (
-                job == self._job
-                and run == self._run
-                and delegation is not None
-                and self._same_delegation_scope(delegation)
-                and delegation.state
-                in {
-                    SequentialRunDelegationState.ACTIVE,
-                    SequentialRunDelegationState.EXHAUSTED,
-                    SequentialRunDelegationState.EXPIRED,
-                }
-                and prefix is not None
-                and prefix.delegation_id == delegation.delegation_id
-                and prefix.move_count == callback_ordinal
-                and prefix.last_move_id == move_id
-                and prefix.last_move_state in {MoveState.COMPLETED, MoveState.FAILED}
-                and move is not None
-                and move.run_id == self._run.id
-                and move.sequence == callback_ordinal
-                and move.move_type == role.move_type
-                and move.state in {MoveState.COMPLETED, MoveState.FAILED}
-            )
-            if current:
-                assert delegation is not None
-                current = self._external_currentness(
-                    scope=scope,
-                    phase=SequentialAgentSessionCurrentnessPhase.DELIVERY,
-                    delegation=delegation,
-                    role=role,
-                    callback_ordinal=callback_ordinal,
-                    move_id=move_id,
-                )
-        self._active_callback = None
-        if not current:
-            self._frozen = True
-            return False
-        assert delegation is not None
-        assert move is not None
-        self._delegation = delegation
-        self._last_move = move
-        return True
-
-    def frame_delivery_is_current(
-        self,
-        *,
-        role: SequentialMoveRole,
-        callback_ordinal: int,
-    ) -> bool:
-        """Linearize one terminal callback frame against cancellation/currentness."""
-
-        self._require_thread()
-        last_move = self._last_move
-        if (
-            self._frozen
-            or self._active_callback is not None
-            or not isinstance(role, SequentialMoveRole)
-            or type(callback_ordinal) is not int
-            or callback_ordinal < 1
-            or last_move is None
-            or last_move.sequence != callback_ordinal
-            or last_move.move_type != role.move_type
-            or last_move.state not in {MoveState.COMPLETED, MoveState.FAILED}
-        ):
-            self._frozen = True
-            return False
-        try:
-            with runtime_currentness_transaction(self._transactions) as scope:
-                job = self._runtime.get_job(self._job.id)
-                run = self._runtime.get_run(self._run.id)
-                delegation = self._delegations.get(self._delegation.delegation_id)
-                prefix = self._delegations.get_move_prefix(self._run.id)
-                move = self._runtime.get_move(last_move.id)
-                current = (
-                    job == self._job
-                    and run == self._run
-                    and delegation == self._delegation
-                    and delegation.state
-                    in {
-                        SequentialRunDelegationState.ACTIVE,
-                        SequentialRunDelegationState.EXHAUSTED,
-                        SequentialRunDelegationState.EXPIRED,
-                    }
-                    and prefix is not None
-                    and prefix.delegation_id == delegation.delegation_id
-                    and prefix.move_count == callback_ordinal
-                    and prefix.last_move_id == last_move.id
-                    and prefix.last_move_state is last_move.state
-                    and move == last_move
-                )
-                if current:
-                    assert delegation is not None
-                    current = self._external_currentness(
-                        scope=scope,
-                        phase=SequentialAgentSessionCurrentnessPhase.FRAME_DELIVERY,
-                        delegation=delegation,
-                        role=role,
-                        callback_ordinal=callback_ordinal,
-                        move_id=last_move.id,
-                    )
-        except Exception:
-            self._frozen = True
-            raise
-        if not current:
-            self._frozen = True
-            return False
-        return True
-
-    def freeze(self) -> None:
-        self._require_thread()
-        self._frozen = True
-
-    def __copy__(self) -> Any:
-        raise TypeError("initialized sequential agent session predicate is noncopyable.")
-
-    def __deepcopy__(self, memo: object) -> Any:
-        del memo
-        raise TypeError("initialized sequential agent session predicate is noncopyable.")
-
-    def __reduce__(self) -> Any:
-        raise TypeError("initialized sequential agent session predicate is nonserializable.")
-
-    def __reduce_ex__(self, protocol: int) -> Any:
-        del protocol
-        raise TypeError("initialized sequential agent session predicate is nonserializable.")
-
-    def _require_canonical_session_readback(self) -> None:
-        job = self._runtime.get_job(self._job.id)
-        run = self._runtime.get_run(self._run.id)
-        delegation = self._delegations.get(self._delegation.delegation_id)
-        if (
-            job != self._job
-            or run != self._run
-            or delegation is None
-            or not self._same_delegation_scope(delegation)
-        ):
-            raise RuntimeError("initialized sequential agent session readback changed.")
-
-    def _required_live_delegation(self) -> SequentialRunDelegation:
-        delegation = self._delegations.get(self._delegation.delegation_id)
-        if (
-            delegation is None
-            or not self._same_delegation_scope(delegation)
-            or delegation.state
-            not in {
-                SequentialRunDelegationState.ACTIVE,
-                SequentialRunDelegationState.EXHAUSTED,
-                SequentialRunDelegationState.EXPIRED,
-            }
-        ):
-            raise RuntimeError("sequential agent delegation is not live.")
-        return delegation
-
-    def _same_delegation_scope(self, current: SequentialRunDelegation) -> bool:
-        return (
-            current.scope == self._delegation.scope
-            and current.delegation_scope_digest == self._delegation.delegation_scope_digest
-        )
-
-    def _require_external_currentness(
-        self,
-        *,
-        scope: TransactionScope,
-        phase: SequentialAgentSessionCurrentnessPhase,
-        delegation: SequentialRunDelegation,
-        role: SequentialMoveRole,
-        callback_ordinal: int,
-        move_id: str | None,
-    ) -> None:
-        if not self._external_currentness(
-            scope=scope,
-            phase=phase,
-            delegation=delegation,
-            role=role,
-            callback_ordinal=callback_ordinal,
-            move_id=move_id,
-        ):
-            raise RuntimeError("sequential agent binding or authority is no longer current.")
-
-    def _external_currentness(
-        self,
-        *,
-        scope: TransactionScope,
-        phase: SequentialAgentSessionCurrentnessPhase,
-        delegation: SequentialRunDelegation,
-        role: SequentialMoveRole,
-        callback_ordinal: int,
-        move_id: str | None,
-    ) -> bool:
-        current = self._currentness.session_is_current_in_current_transaction(
-            scope=scope,
-            phase=phase,
-            job=self._job,
-            run=self._run,
-            delegation=delegation,
-            binding=self._binding,
-            authority_scope=self._authority_scope,
-            role=role,
-            callback_ordinal=callback_ordinal,
-            move_id=move_id,
-        )
-        if type(current) is not bool:
-            raise RuntimeError("sequential agent currentness result is invalid.")
-        return current
-
-    def _require_thread(self) -> None:
-        if get_ident() != self._thread_id:
-            raise RuntimeError("sequential agent session predicate belongs to another thread.")
-
-
-class InitializedSequentialAgentSessionCustody:
-    """One-use handoff from committed initialization to the live coordinator."""
-
-    __slots__ = "_authority_scope _binding _claimed _delegation _job _run _thread_id".split()  # noqa: SIM905
-
-    def __init__(
-        self,
-        *,
-        _guard: object,
-        job: Job,
-        run: Run,
-        delegation: SequentialRunDelegation,
-        binding: SequentialAgentRunBinding,
-        authority_scope: SequentialAgentRunAuthorityScope,
+        expected_history: CoreHistoryAdmission | None = None,
     ) -> None:
         if _guard is not _SESSION_CUSTODY_GUARD:
             raise TypeError("initialized sequential agent session custody is not mintable.")
@@ -585,6 +245,8 @@ class InitializedSequentialAgentSessionCustody:
         self._delegation = delegation
         self._binding = binding
         self._authority_scope = authority_scope
+        self._history = expected_history
+        self._storage_provider = storage_provider
 
     def claim_for_worker_launch(self) -> InitializedSequentialAgentSessionClaim:
         self._require_thread()
@@ -593,11 +255,13 @@ class InitializedSequentialAgentSessionCustody:
         self._claimed = True
         return InitializedSequentialAgentSessionClaim(
             _guard=_SESSION_CLAIM_GUARD,
+            storage_provider=self._storage_provider,
             job=self._job,
             run=self._run,
             delegation=self._delegation,
             binding=self._binding,
             authority_scope=self._authority_scope,
+            expected_history=self._history,
         )
 
     def _require_exact_consumed_challenge(
@@ -698,6 +362,7 @@ def _initialize_sequential_agent_session(
     sealed_worker_settings: AgentRunSequentialWorkerSettings | None,
     sealed_authority: object | None,
     fixture_challenge_consumption_guard: object | None,
+    storage_provider: ConversationStorageProvider | None = None,
 ) -> SequentialAgentSessionInitializationResult:
     """Initialize either the explicit fixture seam or the production launch fence."""
 
@@ -795,19 +460,29 @@ def _initialize_sequential_agent_session(
         run_id = str(uuid4())
         expired_after_lock = False
 
-        with closing(connect_existing_database(database_path(app_home))) as connection:
-            transactions = SQLiteUnitOfWork(connection)
-            challenge_store = SQLiteSequentialRunChallengeStore(
-                connection,
-                transactions=transactions,
+        if sealed_authority is not None:
+            provider = sealed_authority.storage_provider
+            expected_history = sealed_authority.history
+            if storage_provider is not None and storage_provider is not provider:
+                raise ValueError("Initialization provider differs from sealed authority.")
+        else:
+            provider = (
+                select_core_storage(app_home).conversation_storage()
+                if storage_provider is None
+                else storage_provider
             )
-            with runtime_currentness_transaction(transactions) as transaction_scope:
+            expected_history = None  # Only the explicit fixture seam lacks production authority.
+        with provider.session() as session:
+            challenge_store = session.sequential_challenges
+            with runtime_currentness_transaction(session) as transaction_scope:
+                if expected_history is not None:
+                    session.history.require_current(expected_history, scope=transaction_scope)
                 effective_seed = delegation_scope_seed
                 durable_challenge = None
                 if approved_challenge is not None:
                     if prepare_result is None:
                         raise ValueError("challenge launch material disappeared.")
-                    transaction_now = _transaction_utc_timestamp(connection)
+                    transaction_now = _transaction_utc_timestamp(session, transaction_scope)
                     durable_challenge = challenge_store.access(
                         scope=transaction_scope,
                         challenge_id=approved_challenge.challenge_id,
@@ -828,8 +503,7 @@ def _initialize_sequential_agent_session(
                     if not expired_after_lock and not fixture_challenge_consumption:
                         invalidated_challenge = (
                             _invalidate_if_consumption_seal_changed_in_current_transaction(
-                                connection=connection,
-                                transactions=transactions,
+                                storage=session,
                                 scope=transaction_scope,
                                 challenge_store=challenge_store,
                                 challenge=durable_challenge,
@@ -839,23 +513,17 @@ def _initialize_sequential_agent_session(
                             )
                         )
                 if expired_after_lock:
-                    transactions.require_active_for_connection(
-                        transaction_scope,
-                        connection=connection,
-                    )
+                    session.require_participants(transaction_scope)
                 elif invalidated_challenge is None:
-                    transactions.require_active_for_connection(
-                        transaction_scope, connection=connection
-                    )
-                    read_computer_delegation_policy(connection).policy.require_permits(
+                    session.require_participants(transaction_scope)
+                    session.computer_delegation_policy.inspect().policy.require_permits(
                         computer_allowance=computer_policy.payload["computer_allowance"],
                         delegation_lifetime_seconds=(
                             computer_policy.payload["delegation_lifetime_seconds"]
                         ),
                     )
                     job, run, delegation = _create_zero_move_lifecycle_in_current_transaction(
-                        connection=connection,
-                        transactions=transactions,
+                        storage=session,
                         scope=transaction_scope,
                         initiator=initiator,
                         binding=binding,
@@ -870,13 +538,17 @@ def _initialize_sequential_agent_session(
                             )
                             if prepare_result is not None
                             and "agent_run_policy" in prepare_result.plan.payload
+                            else session.agent_run_policy.inspect()
+                            if binding.payload["execution_profile"]
+                            in AGENT_RUN_FUNCTION_TOOL_EXECUTION_PROFILES
                             else None
                         ),
                     )
                     if approved_challenge is not None:
                         consumed_challenge = _consume_initial_challenge_in_transaction(
-                            connection=connection,
-                            transactions=transactions,
+                            connection=None,
+                            transactions=None,
+                            storage=session,
                             scope=transaction_scope,
                             challenge_store=challenge_store,
                             challenge=durable_challenge,
@@ -920,6 +592,8 @@ def _initialize_sequential_agent_session(
             durable_invalidated = _strict_sequential_run_challenge_readback(
                 app_home=app_home,
                 expected=invalidated_challenge,
+                storage_provider=provider,
+                expected_history=expected_history,
             )
         except Exception:
             return SequentialAgentSessionInitializationResult(
@@ -947,6 +621,8 @@ def _initialize_sequential_agent_session(
     try:
         readback = _strict_session_initialization_readback(
             app_home=app_home,
+            storage_provider=provider,
+            expected_history=expected_history,
             expected_job=job,
             expected_run=run,
             expected_delegation=delegation,
@@ -961,6 +637,8 @@ def _initialize_sequential_agent_session(
             durable_consumed = _strict_sequential_run_challenge_readback(
                 app_home=app_home,
                 expected=consumed_challenge,
+                storage_provider=provider,
+                expected_history=expected_history,
             )
             _require_initialization_turn_readback(
                 challenge=durable_consumed, authority=sealed_authority
@@ -977,6 +655,8 @@ def _initialize_sequential_agent_session(
         reason="sequential agent session initialized.",
         custody=InitializedSequentialAgentSessionCustody(
             _guard=_SESSION_CUSTODY_GUARD,
+            storage_provider=provider,
+            expected_history=expected_history,
             job=readback[0],
             run=readback[1],
             delegation=readback[2],

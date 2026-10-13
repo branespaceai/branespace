@@ -18,7 +18,7 @@ from branespace.app.services.agents.runs.sequential.http.construction.release_cu
     _SequentialHttpResponseConstructionReleaseLaneMixin,
 )
 from branespace.app.services.agents.runs.sequential.http.owner.live_inspection import (
-    SQLiteSequentialHttpLiveInspector,
+    SequentialHttpLiveInspector,
 )
 from branespace.app.services.agents.runs.sequential.inspection.inspection import (
     SequentialAgentRunInspection,
@@ -192,7 +192,7 @@ class _SequentialHttpChallengeLane(
     def inspect_live_run(
         self,
         *,
-        inspector: SQLiteSequentialHttpLiveInspector,
+        inspector: SequentialHttpLiveInspector,
         job_id: str,
         after_sequence: int,
         page_limit: int,

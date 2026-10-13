@@ -1,11 +1,14 @@
 from __future__ import annotations
 
 from collections.abc import Iterable
-from contextlib import closing
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 
-from branespace.app.services.extensions.runtime import load_plugin_runtime_providers
+from branespace.app.services.extensions.runtime import (
+    PluginRuntimeLoadingResult,
+    load_plugin_runtime_providers,
+)
+from branespace.app.services.governance.permissions.storage import runtime_authority_transaction
 from branespace.app.services.memory.operation_contracts.dtos import (
     MemoryOperationAuthorityCommandResult,
 )
@@ -21,17 +24,6 @@ from branespace.app.services.memory.operation_coordination.plans.preparation imp
     prepare_memory_recall_participant,
 )
 from branespace.bootstrap.home.paths import resolve_home
-from branespace.data_layer.sqlite.database.manager import (
-    DATABASE_OPERATION_ERRORS,
-    connect_database,
-    database_path,
-)
-from branespace.data_layer.sqlite.governance.permissions.scoped_store import (
-    SQLiteScopedPermissionGrantStore,
-)
-from branespace.data_layer.sqlite.serialization.json_codec import JsonCodecError
-from branespace.data_layer.sqlite.substrate.events.store import SQLiteEventStore
-from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
 from branespace.kernel.domain.governance.commands import (
     LOCAL_CLI_COMMAND_ORIGIN,
     LOCAL_HTTP_COMMAND_ORIGIN,
@@ -53,6 +45,8 @@ from branespace.kernel.domain.memory.memory_operation_authority import (
     MemoryRecallAuthorityScope,
     MemoryRecallBinding,
 )
+from branespace.kernel.ports.agents.conversation_storage import ConversationStorageProvider
+from branespace.kernel.ports.extensions.runtime_storage import PluginRuntimeStorageProvider
 from branespace.kernel.ports.substrate.transactions import TransactionOutcomeUnknownError
 from branespace.kernel.services.commands import CommandPolicy, CommandPolicyDenied
 from branespace.kernel.services.permissions.scoped_grants import (
@@ -103,14 +97,21 @@ class MemoryOperationAuthorityCommandError(RuntimeError):
     """Raised when exact Memory operation authority cannot be changed."""
 
 
+class MemoryOperationAuthorityOutcomeUnknown(MemoryOperationAuthorityCommandError):
+    """The authority transaction or its acknowledgement could not be confirmed."""
+
+
 @dataclass(frozen=True, slots=True, repr=False)
 class _DerivedMemoryOperationAuthority:
     app_home: Path
     prepared: PreparedMemoryObserveParticipant | PreparedMemoryRecallParticipant
+    storage_provider: ConversationStorageProvider = field(repr=False)
+    runtime: PluginRuntimeLoadingResult = field(repr=False)
 
 
 def grant_memory_observe_authority(
     *,
+    storage_provider: PluginRuntimeStorageProvider,
     home: Path | None,
     caller_plugin_id: str,
     selection: MemoryObserveParticipantSelection,
@@ -125,6 +126,7 @@ def grant_memory_observe_authority(
     )
     return _grant_authority(
         _derive_observe_authority(
+            storage_provider=storage_provider,
             home=home,
             caller_plugin_id=caller_plugin_id,
             selection=selection,
@@ -137,6 +139,7 @@ def grant_memory_observe_authority(
 
 def revoke_memory_observe_authority(
     *,
+    storage_provider: PluginRuntimeStorageProvider,
     home: Path | None,
     caller_plugin_id: str,
     selection: MemoryObserveParticipantSelection,
@@ -151,6 +154,7 @@ def revoke_memory_observe_authority(
     )
     return _revoke_authority(
         _derive_observe_authority(
+            storage_provider=storage_provider,
             home=home,
             caller_plugin_id=caller_plugin_id,
             selection=selection,
@@ -163,6 +167,7 @@ def revoke_memory_observe_authority(
 
 def grant_memory_recall_authority(
     *,
+    storage_provider: PluginRuntimeStorageProvider,
     home: Path | None,
     caller_plugin_id: str,
     selection: MemoryRecallParticipantSelection,
@@ -177,6 +182,7 @@ def grant_memory_recall_authority(
     )
     return _grant_authority(
         _derive_recall_authority(
+            storage_provider=storage_provider,
             home=home,
             caller_plugin_id=caller_plugin_id,
             selection=selection,
@@ -189,6 +195,7 @@ def grant_memory_recall_authority(
 
 def revoke_memory_recall_authority(
     *,
+    storage_provider: PluginRuntimeStorageProvider,
     home: Path | None,
     caller_plugin_id: str,
     selection: MemoryRecallParticipantSelection,
@@ -203,6 +210,7 @@ def revoke_memory_recall_authority(
     )
     return _revoke_authority(
         _derive_recall_authority(
+            storage_provider=storage_provider,
             home=home,
             caller_plugin_id=caller_plugin_id,
             selection=selection,
@@ -215,10 +223,12 @@ def revoke_memory_recall_authority(
 
 def _grant_prepared_memory_operation_authority(
     *,
+    storage_provider: ConversationStorageProvider,
     home: Path | None,
     prepared: PreparedMemoryObserveParticipant | PreparedMemoryRecallParticipant,
     command_origin: str | None,
     actor_id: str | None,
+    runtime_snapshot: PluginRuntimeLoadingResult,
 ) -> MemoryOperationAuthorityCommandResult:
     """Grant one already profile-derived exact Memory participant."""
 
@@ -229,9 +239,11 @@ def _grant_prepared_memory_operation_authority(
     )
     return _grant_authority(
         _derived_prepared_authority(
+            storage_provider=storage_provider,
             home=home,
             prepared=prepared,
             failure_reason=AUTHORITY_GRANT_FAILED_REASON,
+            runtime_snapshot=runtime_snapshot,
         ),
         actor_id=actor_id,
     )
@@ -239,10 +251,12 @@ def _grant_prepared_memory_operation_authority(
 
 def _revoke_prepared_memory_operation_authority(
     *,
+    storage_provider: ConversationStorageProvider,
     home: Path | None,
     prepared: PreparedMemoryObserveParticipant | PreparedMemoryRecallParticipant,
     command_origin: str | None,
     actor_id: str | None,
+    runtime_snapshot: PluginRuntimeLoadingResult,
 ) -> MemoryOperationAuthorityCommandResult:
     """Revoke one already profile-derived exact Memory participant."""
 
@@ -253,9 +267,11 @@ def _revoke_prepared_memory_operation_authority(
     )
     return _revoke_authority(
         _derived_prepared_authority(
+            storage_provider=storage_provider,
             home=home,
             prepared=prepared,
             failure_reason=AUTHORITY_REVOKE_FAILED_REASON,
+            runtime_snapshot=runtime_snapshot,
         ),
         actor_id=actor_id,
     )
@@ -297,22 +313,25 @@ def _require_prepared_command_allowed(
 
 def _derived_prepared_authority(
     *,
+    storage_provider: ConversationStorageProvider,
     home: Path | None,
     prepared: PreparedMemoryObserveParticipant | PreparedMemoryRecallParticipant,
     failure_reason: str,
+    runtime_snapshot: PluginRuntimeLoadingResult,
 ) -> _DerivedMemoryOperationAuthority:
     app_home = resolve_home(home)
-    if not database_path(app_home).is_file():
-        raise MemoryOperationAuthorityCommandError(HOME_NOT_INITIALIZED_REASON)
     _binding_and_scope(prepared, failure_reason=failure_reason)
     return _DerivedMemoryOperationAuthority(
         app_home=app_home,
         prepared=prepared,
+        storage_provider=storage_provider,
+        runtime=runtime_snapshot,
     )
 
 
 def _derive_observe_authority(
     *,
+    storage_provider: PluginRuntimeStorageProvider,
     home: Path | None,
     caller_plugin_id: str,
     selection: MemoryObserveParticipantSelection,
@@ -321,10 +340,12 @@ def _derive_observe_authority(
 ) -> _DerivedMemoryOperationAuthority:
     try:
         app_home, source_roots = _authority_derivation_context(
+            storage_provider=storage_provider,
             home=home,
             plugin_source_roots=plugin_source_roots,
         )
         runtime = load_plugin_runtime_providers(
+            storage_provider=storage_provider,
             home=app_home,
             plugin_source_roots=source_roots,
         )
@@ -341,11 +362,18 @@ def _derive_observe_authority(
         raise MemoryOperationAuthorityCommandError(str(exc)) from exc
     except Exception as exc:
         raise MemoryOperationAuthorityCommandError(failure_reason) from exc
-    return _DerivedMemoryOperationAuthority(app_home=app_home, prepared=prepared)
+    return _derived_prepared_authority(
+        storage_provider=storage_provider,
+        home=app_home,
+        prepared=prepared,
+        failure_reason=failure_reason,
+        runtime_snapshot=runtime,
+    )
 
 
 def _derive_recall_authority(
     *,
+    storage_provider: PluginRuntimeStorageProvider,
     home: Path | None,
     caller_plugin_id: str,
     selection: MemoryRecallParticipantSelection,
@@ -354,10 +382,12 @@ def _derive_recall_authority(
 ) -> _DerivedMemoryOperationAuthority:
     try:
         app_home, source_roots = _authority_derivation_context(
+            storage_provider=storage_provider,
             home=home,
             plugin_source_roots=plugin_source_roots,
         )
         runtime = load_plugin_runtime_providers(
+            storage_provider=storage_provider,
             home=app_home,
             plugin_source_roots=source_roots,
         )
@@ -374,18 +404,24 @@ def _derive_recall_authority(
         raise MemoryOperationAuthorityCommandError(str(exc)) from exc
     except Exception as exc:
         raise MemoryOperationAuthorityCommandError(failure_reason) from exc
-    return _DerivedMemoryOperationAuthority(app_home=app_home, prepared=prepared)
+    return _derived_prepared_authority(
+        storage_provider=storage_provider,
+        home=app_home,
+        prepared=prepared,
+        failure_reason=failure_reason,
+        runtime_snapshot=runtime,
+    )
 
 
 def _authority_derivation_context(
     *,
+    storage_provider: PluginRuntimeStorageProvider,
     home: Path | None,
     plugin_source_roots: Iterable[Path],
 ) -> tuple[Path, tuple[Path, ...]]:
-    app_home = resolve_home(home)
-    if not database_path(app_home).is_file():
+    if storage_provider is None:
         raise MemoryOperationAuthorityCommandError(HOME_NOT_INITIALIZED_REASON)
-    return app_home, tuple(plugin_source_roots)
+    return resolve_home(home), tuple(plugin_source_roots)
 
 
 def _grant_authority(
@@ -398,8 +434,12 @@ def _grant_authority(
         failure_reason=AUTHORITY_GRANT_FAILED_REASON,
     )
     try:
-        with closing(connect_database(database_path(derived.app_home))) as connection:
-            grant_store = SQLiteScopedPermissionGrantStore(connection)
+        with runtime_authority_transaction(
+            home=derived.app_home,
+            runtime_loading_result=derived.runtime,
+            storage_provider=derived.storage_provider,
+        ) as (session, transaction):
+            grant_store = session.scoped_permissions
             existing = grant_store.get(
                 caller_plugin_id=binding.caller_plugin_id,
                 capability_name=binding.capability_name,
@@ -415,9 +455,10 @@ def _grant_authority(
             )
             record = ScopedPermissionGrantService(
                 grants=grant_store,
-                events=SQLiteEventStore(connection),
-                transactions=SQLiteUnitOfWork(connection),
-            ).grant(
+                events=session.events,
+                transactions=session,
+            ).grant_in_current_transaction(
+                scope=transaction,
                 caller_plugin_id=binding.caller_plugin_id,
                 capability_name=binding.capability_name,
                 risk_class=RiskClass.HIGH,
@@ -427,10 +468,12 @@ def _grant_authority(
                 actor_id=actor_id,
             )
     except TransactionOutcomeUnknownError as exc:
-        raise MemoryOperationAuthorityCommandError(AUTHORITY_GRANT_OUTCOME_UNKNOWN_REASON) from exc
+        raise MemoryOperationAuthorityOutcomeUnknown(
+            AUTHORITY_GRANT_OUTCOME_UNKNOWN_REASON
+        ) from exc
     except (PermissionValidationError, ScopedPermissionValidationError) as exc:
         raise MemoryOperationAuthorityCommandError(str(exc)) from exc
-    except (*DATABASE_OPERATION_ERRORS, JsonCodecError) as exc:
+    except Exception as exc:
         raise MemoryOperationAuthorityCommandError(AUTHORITY_GRANT_FAILED_REASON) from exc
     return _authority_result(
         derived=derived,
@@ -451,12 +494,17 @@ def _revoke_authority(
         failure_reason=AUTHORITY_REVOKE_FAILED_REASON,
     )
     try:
-        with closing(connect_database(database_path(derived.app_home))) as connection:
+        with runtime_authority_transaction(
+            home=derived.app_home,
+            runtime_loading_result=derived.runtime,
+            storage_provider=derived.storage_provider,
+        ) as (session, transaction):
             result = ScopedPermissionGrantService(
-                grants=SQLiteScopedPermissionGrantStore(connection),
-                events=SQLiteEventStore(connection),
-                transactions=SQLiteUnitOfWork(connection),
-            ).revoke(
+                grants=session.scoped_permissions,
+                events=session.events,
+                transactions=session,
+            ).revoke_in_current_transaction(
+                scope=transaction,
                 caller_plugin_id=binding.caller_plugin_id,
                 capability_name=binding.capability_name,
                 risk_class=RiskClass.HIGH,
@@ -465,10 +513,12 @@ def _revoke_authority(
                 actor_id=actor_id,
             )
     except TransactionOutcomeUnknownError as exc:
-        raise MemoryOperationAuthorityCommandError(AUTHORITY_REVOKE_OUTCOME_UNKNOWN_REASON) from exc
+        raise MemoryOperationAuthorityOutcomeUnknown(
+            AUTHORITY_REVOKE_OUTCOME_UNKNOWN_REASON
+        ) from exc
     except (PermissionValidationError, ScopedPermissionValidationError) as exc:
         raise MemoryOperationAuthorityCommandError(str(exc)) from exc
-    except (*DATABASE_OPERATION_ERRORS, JsonCodecError) as exc:
+    except Exception as exc:
         raise MemoryOperationAuthorityCommandError(AUTHORITY_REVOKE_FAILED_REASON) from exc
     status = (
         result.record.status.value

@@ -8,6 +8,7 @@ from contextlib import closing
 from pathlib import Path
 from unittest.mock import patch
 
+from branespace.app.runtime.storage.selection import initialize_selected_core
 from branespace.app.services.extensions.registry import (
     RegistryHttpResponse,
     RegistryTransportError,
@@ -33,7 +34,6 @@ from branespace.bootstrap.home.paths import ensure_home
 from branespace.data_layer.sqlite.database.manager import (
     connect_database,
     database_path,
-    initialize_database,
 )
 from branespace.data_layer.sqlite.extensions.plugin_registry_sources import (
     PluginRegistrySourceProjectionError,
@@ -58,7 +58,13 @@ class PluginRegistrySourceServiceTests(unittest.TestCase):
             recommendation = recommend_plugin_registry_source()
             listed = list_plugin_registry_sources(home=home)
             with closing(connect_database(database_path(home))) as connection:
-                events = SQLiteEventStore(connection).list_events()
+                events = SQLiteEventStore(connection).list_events_by_type(
+                    event_types=(
+                        "kernel.plugin_registry_source.created",
+                        "kernel.plugin_registry_source.replaced",
+                        "kernel.plugin_registry_source.deleted",
+                    )
+                )
 
         self.assertEqual(recommendation.base_url, OFFICIAL_ORIGIN)
         self.assertTrue(recommendation.requires_explicit_confirmation)
@@ -201,7 +207,14 @@ class PluginRegistrySourceServiceTests(unittest.TestCase):
             after_delete = list_plugin_registry_sources(home=home)
             with closing(connect_database(database_path(home))) as connection:
                 event_types = tuple(
-                    event.event_type for event in SQLiteEventStore(connection).list_events()
+                    event.event_type
+                    for event in SQLiteEventStore(connection).list_events_by_type(
+                        event_types=(
+                            "kernel.plugin_registry_source.created",
+                            "kernel.plugin_registry_source.replaced",
+                            "kernel.plugin_registry_source.deleted",
+                        )
+                    )
                 )
 
         self.assertTrue(created.changed)
@@ -246,7 +259,13 @@ class PluginRegistrySourceServiceTests(unittest.TestCase):
                 )
             listed = list_plugin_registry_sources(home=home)
             with closing(connect_database(database_path(home))) as connection:
-                events = SQLiteEventStore(connection).list_events()
+                events = SQLiteEventStore(connection).list_events_by_type(
+                    event_types=(
+                        "kernel.plugin_registry_source.created",
+                        "kernel.plugin_registry_source.replaced",
+                        "kernel.plugin_registry_source.deleted",
+                    )
+                )
 
         self.assertEqual(listed.sources, ())
         self.assertEqual(events, ())
@@ -630,8 +649,7 @@ class PluginRegistrySourceServiceTests(unittest.TestCase):
 
             with (
                 patch(
-                    "branespace.app.services.extensions.registry_sources.commands."
-                    "read_plugin_registry_source",
+                    "branespace.app.services.extensions.registry_sources.commands.read_source",
                     side_effect=PluginRegistrySourceReadError("private-read-sentinel"),
                 ),
                 self.assertRaises(PluginRegistrySourceCommandUnavailable) as read_failure,
@@ -771,7 +789,7 @@ def _catalog_page() -> dict[str, object]:
 
 def _initialized_home(tmpdir: str) -> Path:
     home = ensure_home(Path(tmpdir) / ".branespace")
-    initialize_database(home)
+    initialize_selected_core(home)
     return home
 
 

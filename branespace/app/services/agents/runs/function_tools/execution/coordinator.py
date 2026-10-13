@@ -7,7 +7,7 @@ this entry point nor its caller can manufacture initial or operation consent.
 
 from __future__ import annotations
 
-from contextlib import ExitStack, closing, suppress
+from contextlib import ExitStack, suppress
 from datetime import UTC, datetime
 from threading import current_thread
 from uuid import uuid4
@@ -45,6 +45,9 @@ from branespace.app.services.agents.runs.function_tools.execution.host_session i
 from branespace.app.services.agents.runs.function_tools.execution.native_roles import (
     FunctionToolNativeRoles,
 )
+from branespace.app.services.agents.runs.function_tools.execution.persistence import (
+    open_function_tool_execution_storage,
+)
 from branespace.app.services.agents.runs.function_tools.execution.typed_tools import (
     prepare_typed_tool_executor,
     typed_tool_review,
@@ -60,6 +63,9 @@ from branespace.app.services.agents.runs.sequential.callbacks.model.contracts im
 )
 from branespace.app.services.agents.runs.sequential.execution.coordinator.results import (
     SequentialAgentRunExecutionResult,
+)
+from branespace.app.services.agents.runs.sequential.execution.coordinator.terminal_results import (
+    _known_terminal_result,
 )
 from branespace.app.services.agents.runs.sequential.execution.currentness.computer import (
     _mint_sequential_computer_currentness_from_prepared_resource,
@@ -85,9 +91,6 @@ from branespace.app.services.agents.runs.sequential.execution.terminal.integrity
 )
 from branespace.app.services.agents.runs.sequential.execution.terminal.terminalization import (
     SequentialAgentRunTerminalizer,
-)
-from branespace.app.services.agents.runs.sequential.memory.execution.observation import (
-    SequentialMemoryObservationResult,
 )
 from branespace.app.services.agents.runs.sequential.preparation.session.diagnostics import (
     report_run_failure,
@@ -124,23 +127,6 @@ from branespace.app.services.governance.local_access.web_shell_presenter.tool_op
     FunctionToolOperationPresenter,
 )
 from branespace.bootstrap.adapters.secrets.registry import default_secret_vault_registry
-from branespace.data_layer.sqlite.agents.delegations.computer_operation_approvals import (
-    SQLiteSequentialComputerOperationApprovalStore,
-)
-from branespace.data_layer.sqlite.agents.delegations.store import (
-    SQLiteSequentialRunDelegationStore,
-)
-from branespace.data_layer.sqlite.computer_executions.sequential_operations import (
-    SQLiteSequentialRunComputerExecutionStore,
-)
-from branespace.data_layer.sqlite.database.manager import connect_existing_database, database_path
-from branespace.data_layer.sqlite.extensions.runtime.store import SQLiteRuntimeStore
-from branespace.data_layer.sqlite.substrate.events.store import SQLiteEventStore
-from branespace.data_layer.sqlite.substrate.relations.store import SQLiteRelationStore
-from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
-from branespace.kernel.domain.agents.runs.agent_run_artifacts import (
-    AgentRunNativeImageArtifactDrafts,
-)
 from branespace.kernel.domain.agents.runs.agent_run_contracts import AgentRunRequest
 from branespace.kernel.domain.substrate.json_values import to_json_compatible
 from branespace.kernel.domain.tools.agent.declarations.definitions import tool_definition_set_digest
@@ -282,16 +268,12 @@ def _execute_function_tool_launch(
             request = AgentRunRequest.from_sequential_payload(
                 prepared.prepare_result.plan.payload["request"]
             )
-            connection = resources.enter_context(
-                closing(connect_existing_database(database_path(profile.home)))
-            )
-            transactions = SQLiteUnitOfWork(connection)
+            persistence = open_function_tool_execution_storage(resources, prepared)
             delegations = publish_function_tool_delegations(
                 custody,
                 prepared=prepared,
                 claim=claim,
-                connection=connection,
-                transactions=transactions,
+                storage=persistence.session,
             )
             vault = default_secret_vault_registry()
             memory = (
@@ -299,7 +281,7 @@ def _execute_function_tool_launch(
                 if custody._memory is None
                 else custody._memory._build_runtime_owners(
                     session=claim,
-                    event_reader=SQLiteEventStore(connection),
+                    event_reader=persistence.session.events,
                     vault=vault,
                 )
             )
@@ -323,8 +305,8 @@ def _execute_function_tool_launch(
                 computer_proof=proof,
                 worker=worker,
                 session_id=session_id,
-                connection=connection,
-                transactions=transactions,
+                storage=persistence.session,
+                expected_history=persistence.history,
                 memory=memory,
                 execution_facts=prepared.execution_facts,
             )
@@ -333,8 +315,6 @@ def _execute_function_tool_launch(
                 raise RuntimeError(_UNAVAILABLE)
             callbacks, values = _callbacks(
                 resources,
-                connection,
-                transactions,
                 prepared,
                 claim,
                 live,
@@ -386,9 +366,10 @@ def _execute_function_tool_launch(
                     roots=profile.source_roots,
                     goal=request.text_goals,
                     workspace=prepared.operation_workspace,
+                    storage_provider=persistence.provider,
                     record=skill_provenance_recorder(
-                        connection=connection,
-                        transactions=transactions,
+                        storage=persistence.session,
+                        expected_history=persistence.history,
                         run_id=live._run.id,
                         actor_id=profile.agent.caller_activation.plugin_id,
                     ),
@@ -404,7 +385,7 @@ def _execute_function_tool_launch(
                 session_id,
                 acquisition_available=acquisition_available,
             )
-            terminalizer = _terminalizer(connection, transactions, live)
+            terminalizer = _terminalizer(live)
             result = _execute(
                 worker,
                 host,
@@ -435,8 +416,6 @@ def _execute_function_tool_launch(
 
 def _callbacks(
     resources,
-    connection,
-    transactions,
     prepared,
     claim,
     live,
@@ -447,6 +426,7 @@ def _callbacks(
     delegations,
     model_input_capture=None,
 ):
+    persistence = dict(storage=live._selected.storage, expected_history=live._selected.history)
     profile = prepared.profile
     bindings, model_scope = (
         profile.record.document.function_tool_bindings,
@@ -457,8 +437,7 @@ def _callbacks(
         for _, authority, _, _ in prepared_function_tool_leaves(profile)
     )
     admission = FunctionToolRunAdmission(
-        connection=connection,
-        transactions=transactions,
+        **persistence,
         binding=claim.binding,
         job_id=claim.job.id,
         run_id=claim.run.id,
@@ -471,7 +450,7 @@ def _callbacks(
         execution_facts=live._execution_facts,
     )
     resources.callback(admission.close)
-    with runtime_currentness_transaction(transactions) as scope:
+    with runtime_currentness_transaction(live._transactions) as scope:
         requirements = admission.derive_requirements(scope=scope)
     deadline = claim.delegation.scope.expires_at
     values = RunToolCustody(
@@ -485,8 +464,7 @@ def _callbacks(
     )
     resources.callback(values.close)
     journal = FunctionToolInvocationJournal(
-        connection=connection,
-        transactions=transactions,
+        **persistence,
         bindings=bindings,
         limits=RunToolLimits.from_bindings(
             bindings, issued_at=claim.delegation.scope.consumed_at, deadline=deadline
@@ -529,8 +507,7 @@ def _callbacks(
         custody=values,
         identity=_identity(claim, profile, worker),
         session=live,
-        connection=connection,
-        transactions=transactions,
+        **persistence,
         vault=vault,
         artifact_inputs=prepared.artifact_inputs,
         configured_profile=profile,
@@ -543,7 +520,7 @@ def _callbacks(
         },
     )
     model = FunctionToolModelMoves(
-        connection=connection,
+        connection=None,
         bound=bound,
         deadline=deadline,
         model_policy=prepared.model_policy,
@@ -563,6 +540,10 @@ def _operation_presenter(
     *, resources, prepared, claim, admission, journal, values, presenter_ready, delegations
 ):
     from functools import partial
+
+    from branespace.app.services.agents.sessions.lifecycle.personal_storage import (
+        require_personal_scope,
+    )
 
     typed_review = (
         partial(typed_tool_review, prepared.profile) if prepared.profile.projections else None
@@ -598,9 +579,15 @@ def _operation_presenter(
     turn = prepared.prepare_result.plan.payload["request"]["metadata"][
         "branespace.conversation_turn.v1"
     ]
+    with claim._storage_provider.session(readonly=True) as storage, storage.read_snapshot():
+        storage.history.require_current(claim._history)
+        principal = require_personal_scope(storage)
+        if storage.conversations.get_private_session(turn["conversation_id"], principal) is None:
+            raise RuntimeError(_UNAVAILABLE)
     remember_context = {
         "profile_id": prepared.profile.record.preset_id,
         "conversation_id": turn["conversation_id"],
+        "principal_scope": principal,
     }
     if web is None:
         if presenter_ready is not None:
@@ -724,18 +711,21 @@ def _semantic(
     )
 
 
-def _terminalizer(connection, transactions, live):
-    events, runtime = SQLiteEventStore(connection), SQLiteRuntimeStore(connection)
+def _terminalizer(live):
+    storage = live._selected.storage
+    transactions = storage
+    events, runtime, relations = storage.events, storage.runtime, storage.relations
+    operations, approvals = (
+        storage.sequential_computer_operations,
+        storage.sequential_computer_approvals,
+    )
+    delegations = storage.sequential_delegations
     fence = SequentialAgentRunTerminalIntegrityFence(
         transactions=transactions,
         events=events,
-        relations=SQLiteRelationStore(connection),
-        computer_operations=SQLiteSequentialRunComputerExecutionStore(
-            connection, transactions=transactions
-        ),
-        computer_approvals=SQLiteSequentialComputerOperationApprovalStore(
-            connection, transactions=transactions
-        ),
+        relations=relations,
+        computer_operations=operations,
+        computer_approvals=approvals,
         currentness=live,
     )
     return SequentialAgentRunTerminalizer(
@@ -743,7 +733,7 @@ def _terminalizer(connection, transactions, live):
         runtime=RuntimeService(runtime=runtime, events=events, transactions=transactions),
         events=events,
         transactions=transactions,
-        delegations=SQLiteSequentialRunDelegationStore(connection, transactions=transactions),
+        delegations=delegations,
         fence=fence,
     )
 
@@ -805,7 +795,7 @@ def _execute(
             if cancel_requested:
                 cancellation = (
                     _compose_sequential_agent_run_cancellation(
-                        connection=live._connection, currentness=live
+                        storage=live._selected.storage, currentness=live
                     )
                     if host.cancellation_requested()
                     else _begin_requested_cancellation(host, claim, live)
@@ -859,7 +849,7 @@ def _begin_requested_cancellation(host, claim, live):
     cancellation = None
     try:
         cancellation = _compose_sequential_agent_run_cancellation(
-            connection=live._connection, currentness=live
+            storage=live._selected.storage, currentness=live
         )
         delegation = live._delegations.get(claim.delegation.delegation_id)
         timestamp = datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
@@ -904,32 +894,19 @@ def _finish_requested_cancellation(host, claim, cancellation):
 
 
 def _terminal_result(terminal, claim, *, native=None):
-    known = terminal.state in {"succeeded", "failed", "cancelled"}
+    if terminal.state in {"succeeded", "failed", "cancelled"}:
+        return _known_terminal_result(
+            claim=claim,
+            terminal=terminal,
+            observation=None if native is None else native.observation,
+            image_drafts=None if native is None else native.image_drafts,
+        )
     return SequentialAgentRunExecutionResult(
         state=terminal.state,
         reason_code=terminal.reason_code,
         job_id=claim.job.id,
         run_id=claim.run.id,
-        response=terminal.response if terminal.state == "succeeded" else None,
-        generated_artifacts=(
-            native.image_drafts.claim_after_success()
-            if terminal.state == "succeeded"
-            and native is not None
-            and native.image_drafts is not None
-            else AgentRunNativeImageArtifactDrafts()
-        ),
         terminalization=terminal,
-        observation=native.observation.observe_known_terminal(
-            agent_terminal_state="completed" if terminal.state == "succeeded" else terminal.state
-        )
-        if known and native is not None and native.observation is not None
-        else SequentialMemoryObservationResult(
-            agent_terminal_state="completed" if terminal.state == "succeeded" else terminal.state,
-            observation_lane_state="disabled",
-            coordination_state="disabled",
-        )
-        if known
-        else None,
     )
 
 

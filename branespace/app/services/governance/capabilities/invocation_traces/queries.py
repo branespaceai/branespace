@@ -2,13 +2,8 @@ from __future__ import annotations
 
 from pathlib import Path
 
+from branespace.app.services.governance.connections.lifecycle.storage import connection_storage
 from branespace.bootstrap.home.paths import resolve_home
-from branespace.data_layer.sqlite.database.manager import database_path
-from branespace.data_layer.sqlite.substrate.events.store import (
-    EventReadError,
-    EventReadResult,
-    read_event_results_by_type_after,
-)
 from branespace.kernel.domain.agents.runs.capability_invocation_traces import (
     CAPABILITY_INVOCATION_TRACE_EVENT_SOURCE,
     CAPABILITY_INVOCATION_TRACED_EVENT_TYPE,
@@ -16,6 +11,7 @@ from branespace.kernel.domain.agents.runs.capability_invocation_traces import (
     parse_capability_invocation_trace_payload_union,
 )
 from branespace.kernel.domain.substrate.events import Event
+from branespace.kernel.ports.substrate.events import EventReadResult
 
 from .dtos import (
     CapabilityInvocationTraceEntry,
@@ -32,35 +28,24 @@ def list_capability_invocation_traces(
     home: Path | None,
     after_sequence: int = 0,
     limit: int = DEFAULT_TRACE_LIMIT,
+    storage_provider,
 ) -> CapabilityInvocationTraceListResult:
     normalized_after_sequence = _validate_after_sequence(after_sequence)
     normalized_limit = _validate_limit(limit)
     app_home = resolve_home(home)
-    db_path = database_path(app_home)
-
-    if not db_path.is_file():
-        return CapabilityInvocationTraceListResult(
-            app_home=app_home,
-            database_error="database does not exist.",
-            after_sequence=normalized_after_sequence,
-            limit=normalized_limit,
-            returned_count=0,
-            invalid_trace_count=0,
-            traces=(),
-            invalid_traces=(),
-        )
 
     try:
-        event_results = read_event_results_by_type_after(
-            db_path,
-            event_type=CAPABILITY_INVOCATION_TRACED_EVENT_TYPE,
-            after_sequence=normalized_after_sequence,
-            limit=normalized_limit,
-        )
-    except EventReadError as exc:
+        provider = connection_storage(storage_provider)
+        with provider.session(readonly=True) as storage, storage.read_snapshot():
+            event_results = storage.events.read_results_after(
+                event_type=CAPABILITY_INVOCATION_TRACED_EVENT_TYPE,
+                after_sequence=normalized_after_sequence,
+                limit=normalized_limit,
+            )
+    except Exception:
         return CapabilityInvocationTraceListResult(
             app_home=app_home,
-            database_error=str(exc),
+            database_error="selected Core event ledger could not be read.",
             after_sequence=normalized_after_sequence,
             limit=normalized_limit,
             returned_count=0,

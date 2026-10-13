@@ -1,12 +1,7 @@
 from __future__ import annotations
 
 import hmac
-from typing import Any
 
-from branespace.data_layer.sqlite.governance.command_idempotency import (
-    SQLiteCommandIdempotencyRegistry,
-)
-from branespace.data_layer.sqlite.substrate.events.store import SQLiteEventStore
 from branespace.kernel.domain.computer.executions.execution_operations import (
     ComputerExecutionOperationRecord,
 )
@@ -40,6 +35,8 @@ from branespace.kernel.domain.governance.command_idempotency import (
     CommandIdempotencyRecordState,
 )
 from branespace.kernel.domain.substrate.events import Event
+from branespace.kernel.ports.agents.conversation_storage import ConversationEventStore
+from branespace.kernel.ports.governance.command_idempotency import CommandIdempotencyRegistry
 
 from .dtos import (
     ComputerExecutionDuplicateClassification,
@@ -145,7 +142,7 @@ def require_duplicate_links(
     challenge: ComputerSupervisedChallenge,
     record: CommandIdempotencyRecord,
     inspection: ComputerExecutionOperationInspection,
-    events: SQLiteEventStore,
+    events: ConversationEventStore,
 ) -> None:
     operation = inspection.operation
     if (
@@ -211,13 +208,13 @@ def project_t1_duplicate_result(
 
 def read_receipt_idempotency(
     *,
-    connection: Any,
+    registry: CommandIdempotencyRegistry,
     receipt: ComputerExecutionT1WriteReceipt,
 ) -> CommandIdempotencyRecord | None:
     expected = receipt.idempotency_reservation
     if expected is None:
         return None
-    return SQLiteCommandIdempotencyRegistry(connection).get(
+    return registry.get(
         scope=expected.scope,
         idempotency_key=expected.idempotency_key,
     )
@@ -225,13 +222,13 @@ def read_receipt_idempotency(
 
 def read_completed_idempotency(
     *,
-    connection: Any,
+    registry: CommandIdempotencyRegistry,
     receipt: ComputerExecutionT2WriteReceipt,
 ) -> CommandIdempotencyRecord | None:
     expected = receipt.completed_idempotency
     if expected is None:
         return None
-    return SQLiteCommandIdempotencyRegistry(connection).get(
+    return registry.get(
         scope=expected.scope,
         idempotency_key=expected.idempotency_key,
     )

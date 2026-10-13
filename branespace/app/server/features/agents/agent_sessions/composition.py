@@ -28,7 +28,6 @@ from branespace.app.services.agents.sessions import (
     AgentSessionTurnView,
     AgentSessionUnavailable,
     AgentSessionView,
-    read_agent_session_corpus_revision_details,
 )
 from branespace.app.services.agents.sessions.construction.review import (
     ConversationConstructionReviewError,
@@ -106,9 +105,7 @@ class AppAgentSessionEndpoint:
 
     def corpus_revision(self) -> AgentSessionCorpusRevisionProjection:
         try:
-            revision, non_feedback_revision = read_agent_session_corpus_revision_details(
-                app_home=self._service.app_home,
-            )
+            revision, non_feedback_revision = self._service.corpus_revision()
         except AgentSessionUnavailable as exc:
             raise AgentSessionEndpointUnavailable(str(exc)) from None
         return AgentSessionCorpusRevisionProjection(
@@ -413,6 +410,7 @@ class AppAgentSessionEndpoint:
         authority_scope: str,
         idempotency_key: str,
         _routing_attempt_id=None,
+        _pending_input_admission=None,
     ) -> AgentSessionTurnSubmissionProjection:
         try:
             run_limits = None if run_defaults is None else captured_run_limits(run_defaults)
@@ -490,6 +488,7 @@ class AppAgentSessionEndpoint:
                 authority_scope=authority_scope,
                 idempotency_key=idempotency_key,
                 _routing_attempt_id=_routing_attempt_id,
+                _pending_input_admission=_pending_input_admission,
             )
         except AgentSessionBusy as exc:
             raise AgentSessionEndpointBusy(str(exc)) from None

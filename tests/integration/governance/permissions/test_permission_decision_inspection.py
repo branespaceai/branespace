@@ -17,11 +17,14 @@ from branespace.data_layer.sqlite.database.manager import (
     database_path,
 )
 from branespace.data_layer.sqlite.governance.permissions.store import SQLitePermissionGrantStore
+from branespace.data_layer.sqlite.substrate.events.store import SQLiteEventStore
+from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
 from branespace.kernel.domain.governance.commands import LOCAL_CLI_COMMAND_ORIGIN
 from branespace.kernel.domain.governance.permissions import (
     PermissionValidationError,
     RiskClass,
 )
+from branespace.kernel.services.permissions.grants import PermissionGrantService
 from tests.support.capabilities.admission import (
     BROKEN_RUNTIME_PLUGIN_ID,
     CALLER_PLUGIN_ID,
@@ -109,7 +112,7 @@ class PermissionDecisionInspectionTests(unittest.TestCase):
             )
 
             self.assertEqual(result.app_home, app_home.resolve())
-            self.assertEqual(result.database_error, "database missing")
+            self.assertEqual(result.database_error, "Permission persistence is unavailable.")
             self.assertIsNone(result.runtime_lifecycle_error)
             self.assertIsNone(result.runtime_activation_error)
             self.assertEqual(result.source_error_count, 0)
@@ -328,11 +331,15 @@ class PermissionDecisionInspectionTests(unittest.TestCase):
             remove_sqlite_journal_sidecars(db_path)
 
             with closing(connect_database(db_path)) as connection:
-                SQLitePermissionGrantStore(connection).grant(
+                PermissionGrantService(
+                    grants=SQLitePermissionGrantStore(connection),
+                    events=SQLiteEventStore(connection),
+                    transactions=SQLiteUnitOfWork(connection),
+                ).grant(
                     caller_plugin_id=HIGH_CALLER_PLUGIN_ID,
                     capability_name=HIGH_CAPABILITY_NAME,
                     risk_class=RiskClass.HIGH,
-                    granted_by=None,
+                    actor_id=None,
                 )
                 journal_mode = connection.execute("PRAGMA journal_mode").fetchone()[0]
                 before_sidecars = sqlite_journal_sidecar_snapshot(db_path)

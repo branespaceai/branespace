@@ -64,6 +64,7 @@ from branespace.app.services.agents.runs.sequential.preparation.initial.surface 
     _surface_authority_scope,
     _web_presenter_context,
 )
+from branespace.app.services.agents.tools.preparation.storage import runtime_storage_provider
 from branespace.app.services.computer_executions.direct.queries import (
     durable_quarantined_computer_resource_lock_ids,
 )
@@ -260,7 +261,9 @@ def _prepare_sequential_run_response_construction(
         )
         issued = _current_utc_second()
         challenge_expires = issued + timedelta(seconds=SEQUENTIAL_RUN_CHALLENGE_LIFETIME_SECONDS)
-        provisional_delegation_expires = computer_delegation_deadline(issued, delegation_lifetime_seconds)
+        provisional_delegation_expires = computer_delegation_deadline(
+            issued, delegation_lifetime_seconds
+        )
         presenter_session = _resolve_presenter_session(
             exact_surface,
             mounted_runtime=mounted_runtime,
@@ -311,7 +314,9 @@ def _prepare_sequential_run_response_construction(
         computer_catalog._prepare_resource_for_challenge_into_response_construction_handoff(
             resource_reference=resource_reference,
             durable_quarantined_physical_resource_lock_ids=(
-                durable_quarantined_computer_resource_lock_ids(home=app_home)
+                durable_quarantined_computer_resource_lock_ids(
+                    home=app_home, storage_provider=runtime_storage_provider(app_home, runtime)
+                )
             ),
             handoff=computer_handoff,
         )
@@ -324,6 +329,7 @@ def _prepare_sequential_run_response_construction(
             raise RuntimeError
         computer = prepare_sequential_run_computer_resource(
             app_home=app_home,
+            storage_provider=runtime_storage_provider(app_home, runtime),
             catalog=computer_catalog,
             prepared_resource=raw_computer,
             presenter_id=exact_surface.presenter_id,

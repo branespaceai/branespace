@@ -41,6 +41,7 @@ from branespace.app.services.agents.runs.sequential.execution.host.custody impor
 from branespace.app.services.agents.runs.sequential.preparation.initial.currentness import (
     _SequentialAgentSettingsCurrentnessCustody as _SequentialAgentSettingsCurrentness,
 )
+from branespace.app.services.agents.tools.preparation.storage import runtime_storage_provider
 from branespace.app.services.extensions.runtime import (
     MountedPluginRuntime,
     PluginRuntimeLoadingResult,
@@ -187,6 +188,22 @@ class SequentialRunResponseConstructionInitialCurrentnessCustody:
                 _CURRENTNESS_UNAVAILABLE
             ) from None
         return result
+
+    def _storage_inputs(self, app_home: Path) -> dict:
+        """Retain the publication's persistence throughout the selected v2 operation."""
+
+        if (
+            get_ident() != self._owner_thread_id
+            or resolve_home(app_home) != self._composition.app_home
+        ):
+            raise SequentialRunResponseConstructionInitialCurrentnessUnavailableError(
+                _CURRENTNESS_UNAVAILABLE
+            )
+        runtime = self._mounted_loading_result
+        return {
+            "storage_provider": runtime_storage_provider(app_home, runtime),
+            "expected_history": runtime._publication_metadata.history,
+        }
 
     def _require_exact_initial_inputs(
         self,
@@ -396,6 +413,7 @@ def _capture_attempt(
             raise ValueError
         settings = _SequentialAgentSettingsCurrentness(
             app_home=home,
+            runtime_snapshot=mounted_runtime.loading_result,
             worker_settings=worker_settings,
         )
         computer_currentness = _mint_sequential_computer_currentness_from_prepared_resource(

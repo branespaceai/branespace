@@ -5,7 +5,7 @@ from pathlib import Path
 
 from branespace.app.services.extensions.management.lifecycle import list_plugins
 from branespace.app.services.extensions.management.lifecycle.queries import (
-    activation_statuses_for_home,
+    configuration_facts_for_home,
 )
 from branespace.app.services.extensions.runtime import MountedPluginRuntime, PluginRuntimeLoadState
 from branespace.app.services.extensions.runtime.mounted.onboarding_expansion import (
@@ -13,16 +13,22 @@ from branespace.app.services.extensions.runtime.mounted.onboarding_expansion imp
     current_onboarding_runtime_plugin_ids,
 )
 from branespace.bootstrap.home.paths import resolve_home
+from branespace.kernel.domain.substrate.storage import CoreStorageUnavailable
+from branespace.kernel.ports.agents.conversation_storage import ConversationStorageError
 
 from .command_errors import OnboardingCommandError
 from .provider_catalog import ONBOARDING_SOURCE_ONLY_PLUGIN_IDS
 
 
 def require_plugin_sources(
-    *, home: Path | None, roots: tuple[Path, ...], plugin_ids: Iterable[str]
+    *, home: Path | None, roots: tuple[Path, ...], plugin_ids: Iterable[str], storage_provider
 ) -> None:
     """Setup never implicitly replaces an installed release from a changed catalog."""
-    inventory = list_plugins(home=home, plugin_source_roots=roots)
+    if storage_provider is None:
+        raise OnboardingCommandError("Plugin readiness requires the selected storage provider.")
+    inventory = list_plugins(
+        home=home, plugin_source_roots=roots, storage_provider=storage_provider
+    )
     if inventory.lifecycle_error is not None or inventory.activation_error is not None:
         raise OnboardingCommandError("Plugin readiness could not be verified.")
     entries = {entry.plugin_id: entry for entry in inventory.entries}
@@ -38,7 +44,9 @@ def require_plugin_sources(
             failure_code="plugin_source_unavailable",
             repair_plugin_ids=missing,
         )
-    activations, error = activation_statuses_for_home(resolve_home(home))
+    _, (activations, error) = configuration_facts_for_home(
+        resolve_home(home), storage_provider=storage_provider
+    )
     if error is not None:
         raise OnboardingCommandError("Plugin readiness could not be verified.")
     review = []
@@ -66,7 +74,11 @@ def require_plugin_sources(
 
 
 def require_current_onboarding_runtime(
-    *, home: Path | None, roots: tuple[Path, ...], mounted_runtime: MountedPluginRuntime | None
+    *,
+    home: Path | None,
+    roots: tuple[Path, ...],
+    mounted_runtime: MountedPluginRuntime | None,
+    storage_provider,
 ) -> None:
     if mounted_runtime is None:
         return
@@ -76,12 +88,17 @@ def require_current_onboarding_runtime(
         if item.state is PluginRuntimeLoadState.LOADED
     }
     try:
+        publication = mounted_runtime.loading_result._publication_metadata
+        if publication is None or publication.history is None or storage_provider is None:
+            raise OnboardingRuntimeExpansionError("Runtime storage identity is unavailable.")
+        with storage_provider.session(readonly=True) as session, session.read_snapshot():
+            session.history.require_current(publication.history)
         current = set(
             current_onboarding_runtime_plugin_ids(
                 home=home, plugin_source_roots=roots, mounted_runtime=mounted_runtime
             )
         )
-    except OnboardingRuntimeExpansionError:
+    except OnboardingRuntimeExpansionError, CoreStorageUnavailable, ConversationStorageError:
         raise OnboardingCommandError(
             "The active plugin runtime could not be verified.",
             failure_code="runtime_expansion_unavailable",

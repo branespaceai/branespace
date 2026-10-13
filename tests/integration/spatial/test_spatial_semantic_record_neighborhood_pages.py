@@ -54,6 +54,7 @@ from branespace.kernel.domain.spatial.semantic_record_neighborhood_rank_v2 impor
 from branespace.kernel.domain.substrate.message_content import (
     message_content_bytes_from_text,
 )
+from tests.support.conversations.fixtures import ProjectionOnlyStorage
 
 _DECLARING_PLUGIN_ID = "example.neutral_records"
 _PROVIDER_PLUGIN_ID = SPATIAL_SEMANTIC_RECORD_NEIGHBORHOOD_RANK_V2_CALLER_PLUGIN_ID
@@ -429,6 +430,7 @@ def _service(
         return pages[0] if kwargs["cursor"] is None else pages[1]
 
     return SpatialSemanticRecordNeighborhoodV2Service(
+        storage_provider=ProjectionOnlyStorage((_id(1),)),
         app_home=home,
         plugin_source_roots=(),
         runtime_loading_result=_RUNTIME,

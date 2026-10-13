@@ -10,15 +10,13 @@ from branespace.app.services.governance.authorizations.custody.credentials impor
     OAuthCredentialVault,
 )
 from branespace.app.services.governance.authorizations.lifecycle import refresh as refresh_attempt
+from branespace.data_layer.authorization_journal import publications
+from branespace.data_layer.authorization_journal.metadata_effects import (
+    AuthorizationMetadataEffectStore,
+)
 from branespace.data_layer.sqlite.database.manager import connect_existing_database, database_path
-from branespace.data_layer.sqlite.governance.authorizations import (
-    ceremony_read_memo,
-    publications,
-)
+from branespace.data_layer.sqlite.governance.authorizations import ceremony_read_memo, resource_use
 from branespace.data_layer.sqlite.governance.authorizations import refresh as refresh_records
-from branespace.data_layer.sqlite.governance.authorizations.metadata_effects import (
-    SQLiteAuthorizationMetadataEffectStore,
-)
 from branespace.data_layer.sqlite.governance.permissions.scoped_store import (
     SQLiteScopedPermissionGrantStore,
 )
@@ -44,8 +42,8 @@ class OAuthRefreshParentCheckTests(scenario.OAuthDiscoveryScenario, unittest.Tes
 
     def test_each_refresh_admission_checks_recipient_before_and_after_policy_once(self):
         previous, vault = self.initial()
-        original_admit = SQLiteAuthorizationMetadataEffectStore._admit
-        original_recipient = refresh_attempt.require_recipient_current
+        original_admit = AuthorizationMetadataEffectStore._admit
+        original_recipient = resource_use.require_recipient_current
         original_policy = refresh_attempt._RefreshAttempt._require_policy
         active = []
         admissions = []
@@ -70,8 +68,8 @@ class OAuthRefreshParentCheckTests(scenario.OAuthDiscoveryScenario, unittest.Tes
                 admissions.append(active.pop())
 
         with (
-            patch.object(SQLiteAuthorizationMetadataEffectStore, "_admit", admit),
-            patch.object(refresh_attempt, "require_recipient_current", recipient),
+            patch.object(AuthorizationMetadataEffectStore, "_admit", admit),
+            patch.object(resource_use, "require_recipient_current", recipient),
             patch.object(refresh_attempt._RefreshAttempt, "_require_policy", policy),
             self.network(
                 (
@@ -96,7 +94,7 @@ class OAuthRefreshParentCheckTests(scenario.OAuthDiscoveryScenario, unittest.Tes
         previous, vault = self.initial()
         authority = maintenance_scope(binding=previous.binding, approval=previous.approvals[-1])
         grant_key = refresh_grant_key(authority)
-        original_admit = SQLiteAuthorizationMetadataEffectStore._admit
+        original_admit = AuthorizationMetadataEffectStore._admit
         original_policy = refresh_attempt._RefreshAttempt._require_policy
         active = []
         revoked = []
@@ -122,7 +120,7 @@ class OAuthRefreshParentCheckTests(scenario.OAuthDiscoveryScenario, unittest.Tes
                 revoked.append(True)
 
         with (
-            patch.object(SQLiteAuthorizationMetadataEffectStore, "_admit", admit),
+            patch.object(AuthorizationMetadataEffectStore, "_admit", admit),
             patch.object(refresh_attempt._RefreshAttempt, "_require_policy", policy),
             patch.object(
                 OAuthCredentialVault, "read_candidate", side_effect=AssertionError("revoked read")
@@ -380,7 +378,9 @@ class OAuthPublicationParentProofTests(scenario.OAuthDiscoveryScenario, unittest
         with closing(connect_existing_database(database_path(self.home))) as database:
 
             def prepared():
-                replay = publications.CredentialPublicationReplay(database)
+                replay = publications.CredentialPublicationReplay(
+                    lambda **kwargs: refresh_records.require_refresh_grant(database, **kwargs)
+                )
                 replay.binding, replay.pointer = binding, pointer
                 replay.binding_revision, replay.pointer_revision = (
                     binding_revision,

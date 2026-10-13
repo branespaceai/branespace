@@ -35,6 +35,7 @@ from tests.support.connections.fixtures import (
     read_events,
 )
 from tests.support.plugins.catalog import CORE_PLUGIN_SOURCE_ROOT, conformance_plugin_directory
+from tests.support.substrate.home import sqlite_storage_provider
 
 
 def budget_schema():
@@ -147,6 +148,7 @@ class ConnectionSchemaBoundsTests(unittest.TestCase):
             enable_plugin(**command)
             self.assertTrue(activate_plugin(**sourced).activated)
             created = create_connection(
+                storage_provider=sqlite_storage_provider(home),
                 home=home,
                 plugin_source_roots=roots,
                 connection_type_id=OPENAI_CONNECTION_TYPE_ID,
@@ -156,6 +158,7 @@ class ConnectionSchemaBoundsTests(unittest.TestCase):
                 command_origin=LOCAL_CLI_COMMAND_ORIGIN,
             )
             set_global_default_connection(
+                storage_provider=sqlite_storage_provider(home),
                 home=home,
                 connection_type_id=OPENAI_CONNECTION_TYPE_ID,
                 connection_id=created.connection_id,
@@ -164,6 +167,7 @@ class ConnectionSchemaBoundsTests(unittest.TestCase):
 
             def resolve():
                 return resolve_global_default_connection(
+                    storage_provider=sqlite_storage_provider(home),
                     home=home,
                     plugin_source_roots=roots,
                     connection_type_id=OPENAI_CONNECTION_TYPE_ID,
@@ -185,6 +189,7 @@ class ConnectionSchemaBoundsTests(unittest.TestCase):
             self.assertEqual(stale.reason, "default connection digest mismatch.")
             before = read_events(home)
             values = dict(
+                storage_provider=sqlite_storage_provider(home),
                 home=home,
                 plugin_source_roots=roots,
                 connection_id=created.connection_id,
@@ -208,6 +213,7 @@ class ConnectionSchemaBoundsTests(unittest.TestCase):
             self.assertEqual(resolve().connection.settings, {"web_search_action_budget": 32})
             self.assertEqual(updated.secret_refs, created.secret_refs)
             context = ModelProviderOptionsContext(
+                storage_provider=sqlite_storage_provider(home),
                 app_home=home,
                 plugin_source_roots=roots,
                 selected_provider_plugin_id=OPENAI_PLUGIN_ID,

@@ -211,6 +211,9 @@ class _ExternalDomainRecordRoutePreseal:
     connection_type: ResolvedConnectionType = field(repr=False)
     connection: ConnectionRecord = field(repr=False)
 
+    record_storage: Any = field(default=None, repr=False)
+    grant_revision: int | None = None
+
 
 @dataclass(frozen=True, slots=True, repr=False)
 class _TombstonePreReadEvidence:

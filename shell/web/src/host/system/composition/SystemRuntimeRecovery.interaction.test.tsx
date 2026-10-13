@@ -101,7 +101,6 @@ describe("SystemSurface Core projection boundary", () => {
       reconcileManagedRuntime={reconcile} onPluginChangesSettled={onSettled} onPluginChangeVerified={onVerified}
       pendingUpdateSetup onResumeUpdateSetup={onFinishSetup} />, host);
     activeDisposers.push(() => { dispose(); host.remove(); });
-    await waitFor(() => host.textContent?.includes("Batch plugin 0"));
     clickButton(host, "Plugins");
     await waitFor(() => host.textContent?.includes("Batch plugin 0"));
     clickButton(host, "Update all (2)");

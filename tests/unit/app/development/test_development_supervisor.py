@@ -10,8 +10,12 @@ from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
 from branespace.app.cli.main import node
+from branespace.app.runtime.storage.selection import initialize_selected_core
 from branespace.app.runtime.web_shell import development_supervisor as subject
 from branespace.app.runtime.web_shell.protocol import TrustedWebShellLaunch, WebShellCoreReadyV2
+from branespace.bootstrap.home.paths import ensure_home
+from branespace.bootstrap.storage.runtime import personal_storage_maintenance
+from branespace.kernel.domain.substrate.storage import CoreStorageUnavailable
 
 
 class DevelopmentSupervisorTests(unittest.TestCase):
@@ -64,13 +68,41 @@ class DevelopmentSupervisorTests(unittest.TestCase):
         self.assertEqual(len(calls), 1)
         self.assertEqual(cleanup[0], [child])
 
+    def test_setup_opens_only_the_first_fresh_normal_launch(self):
+        first, second = Mock(), Mock()
+        first.process.poll.return_value = 75
+        second.process.poll.return_value = 0
+        self.run_generations([first, second], storage_setup=True)
+        self.browser.assert_called_once_with(
+            "http://127.0.0.1:5173/?session=fixture"
+            "#branespace_handoff=first&branespace_presenter_handoff=second",
+            new=2,
+            autoraise=True,
+        )
+
+    def test_browser_failure_retains_core_and_sanitized_manual_launch_guidance(self):
+        for failure in (False, OSError("sensitive-launch-detail")):
+            with self.subTest(failure=type(failure).__name__):
+                child = Mock()
+                child.process.poll.return_value = 0
+                calls, _, output = self.run_generations(
+                    [child], storage_setup=True, browser_result=failure
+                )
+                self.assertEqual(len(calls), 1)
+                self.browser.assert_called_once()
+                self.assertIn("Trusted Web Shell launch URL:", output)
+                self.assertIn("browser could not be opened", self.errors.getvalue())
+                self.assertNotIn("sensitive-launch-detail", self.errors.getvalue())
+
     def test_operator_restart_replaces_lifetime_without_listener_or_pairing_change(self):
         first, second = Mock(), Mock()
         first.process.poll.return_value = 76
         second.process.poll.return_value = 0
         calls, cleanup, output = self.run_generations([first, second])
         initial, replacement = (call.kwargs for call in calls)
-        self.assertNotEqual(initial["supervisor_lifetime_id"], replacement["supervisor_lifetime_id"])
+        self.assertNotEqual(
+            initial["supervisor_lifetime_id"], replacement["supervisor_lifetime_id"]
+        )
         self.assertIs(initial["listener"], replacement["listener"])
         self.assertEqual(initial["installation_id"], replacement["installation_id"])
         self.assertFalse(replacement["issue_initial_pairing"])
@@ -106,7 +138,13 @@ class DevelopmentSupervisorTests(unittest.TestCase):
         lock.assert_not_called()
 
     def run_generations(
-        self, children, *, replacement_origin="http://127.0.0.1:49153", cancel_readiness=False
+        self,
+        children,
+        *,
+        replacement_origin="http://127.0.0.1:49153",
+        cancel_readiness=False,
+        storage_setup=False,
+        browser_result=True,
     ):
         listener = Mock()
         listener.getsockname.return_value = ("127.0.0.1", 49153)
@@ -123,12 +161,23 @@ class DevelopmentSupervisorTests(unittest.TestCase):
                 WebShellCoreReadyV2(core_origin=replacement_origin, initial_trusted_launch=None)
             )
         output = io.StringIO()
+        self.errors = io.StringIO()
         self.cleanup = []
+
+        def record_cleanup(current):
+            # This runs between old-child shutdown and replacement admission,
+            # including when neither child exists. Supervisor custody remains.
+            with self.assertRaises(CoreStorageUnavailable), personal_storage_maintenance(home):
+                self.fail("maintenance entered between supervised child generations")
+            self.cleanup.append(list(current))
+
         with (
             tempfile.TemporaryDirectory() as directory,
             patch.object(subject, "_acquire_installed_runtime_lock", return_value=1000),
             patch.object(subject, "_close_quietly") as close,
             patch.object(subject, "_reserve_loopback_listener", return_value=listener) as reserve,
+            patch.object(subject, "run_storage_setup_server", return_value=True),
+            patch.object(subject.webbrowser, "open", return_value=browser_result) as browser,
             patch.object(
                 subject,
                 "prepare_development_shell_binding",
@@ -152,24 +201,34 @@ class DevelopmentSupervisorTests(unittest.TestCase):
             patch.object(
                 subject,
                 "_shutdown_children",
-                side_effect=lambda current: self.cleanup.append(list(current)),
+                side_effect=record_cleanup,
             ),
             redirect_stdout(output),
-            redirect_stderr(io.StringIO()),
+            redirect_stderr(self.errors),
         ):
+            self.browser = browser
+            if isinstance(browser_result, Exception):
+                browser.side_effect = browser_result
+            home = ensure_home(Path(directory).resolve())
+            initialize_selected_core(home)
             try:
                 self.assertEqual(
                     subject.run_development_server(
-                        app_home=Path(directory),
+                        app_home=home,
                         host="127.0.0.1",
                         port=49153,
                         plugin_source_roots=(),
                         shell_launch_url="http://127.0.0.1:5173/?session=fixture",
+                        storage_setup=storage_setup,
                     ),
                     0 if cancel_readiness else 1,
                 )
             finally:
+                if not storage_setup or cancel_readiness:
+                    browser.assert_not_called()
                 reserve.assert_called_once_with(49153, reuse_address=True)
                 listener.close.assert_called_once_with()
                 close.assert_called_once_with(1000)
+                with personal_storage_maintenance(home):
+                    pass
         return spawn.call_args_list, self.cleanup, output.getvalue()

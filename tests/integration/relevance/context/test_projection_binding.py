@@ -111,7 +111,10 @@ class ProjectionEmbeddingPlanScopeTests(unittest.TestCase):
     def setUp(self):
         self.plans = ProjectionEmbeddingPlanBindings()
         self.resolver = SimpleNamespace(
-            _app_home=Path("/unused"), _plugin_source_roots=(), _mounted_runtime=object()
+            _app_home=Path("/unused"),
+            _plugin_source_roots=(),
+            _mounted_runtime=object(),
+            _storage=SimpleNamespace(_provider=None),
         )
         self.facts = SimpleNamespace(
             runtime_snapshot=object(),

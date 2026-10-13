@@ -94,7 +94,6 @@ export interface WorkspaceElements {
   readonly history: HTMLElement;
   readonly historyStatus: HTMLElement;
   readonly outputAnnouncer: HTMLElement;
-  readonly refreshHistory: HTMLButtonElement;
   readonly form: HTMLFormElement;
 }
 
@@ -248,11 +247,9 @@ export function buildWorkspace(viewId: string, onProfileSelect: (value: string) 
 
   const historySection = element("section", "agentic-card agentic-history-card");
   const historyHeading = element("div", "agentic-section-heading");
-  const historyCopy = element("div");
+  const historyCopy = element("div", "agentic-history-title");
   historyCopy.append(element("h3", "", "Conversation"));
-  const refreshHistory = button("Refresh", "agentic-secondary-action");
-  setUiTooltip(refreshHistory, "Refresh this conversation from Core");
-  historyHeading.append(historyCopy, refreshHistory);
+  historyHeading.append(historyCopy);
   const historyStatus = element(
     "p",
     "agentic-history-status",
@@ -787,7 +784,6 @@ export function buildWorkspace(viewId: string, onProfileSelect: (value: string) 
     history,
     historyStatus,
     outputAnnouncer,
-    refreshHistory,
     form,
   };
 }

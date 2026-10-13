@@ -3,12 +3,11 @@ from __future__ import annotations
 from pathlib import Path
 
 from branespace.app.services.agents.sessions.contracts.errors import AgentSessionUnavailable
-from branespace.data_layer.sqlite.agents.conversation_turns.corpus_revision import (
-    read_corpus_revision_watermarks,
+from branespace.app.services.agents.sessions.lifecycle.personal_storage import (
+    require_personal_scope,
 )
-from branespace.data_layer.sqlite.database.manager import database_path
-from branespace.data_layer.sqlite.substrate.events.store import (
-    EventReadError,
+from branespace.app.services.agents.sessions.personal.storage import (
+    select_personal_execution_storage,
 )
 from branespace.kernel.domain.agents.sessions.session_turns import (
     AGENT_SESSION_ARCHIVED_EVENT_TYPE,
@@ -32,7 +31,12 @@ from branespace.kernel.domain.extensions.plugins import (
     PLUGIN_INSTALLED_EVENT_TYPE,
     PLUGIN_RELEASE_REPLACED_EVENT_TYPE,
 )
+from branespace.kernel.domain.governance.identity import ResourceAuthorityError
 from branespace.kernel.domain.substrate.feedback import FEEDBACK_SET_EVENT_TYPE
+from branespace.kernel.domain.substrate.storage import CoreStorageUnavailable
+from branespace.kernel.ports.agents.conversation_storage import ConversationStorageError
+from branespace.kernel.ports.substrate.events import EventReadError
+from branespace.kernel.ports.substrate.transactions import TransactionError
 
 # Disposable presentation invalidation. Provider interpretation remains in
 # plugins; this cursor contains no transcript, identities, or assessment values.
@@ -62,21 +66,40 @@ SPATIAL_SEMANTIC_PROVIDER_REVISION_EVENT_TYPES = (
 )
 
 
-def read_agent_session_corpus_revision(*, app_home: Path) -> int:
-    return read_agent_session_corpus_revision_details(app_home=app_home)[0]
+def read_agent_session_corpus_revision(*, app_home: Path, storage_provider=None) -> int:
+    return read_agent_session_corpus_revision_details(
+        app_home=app_home, storage_provider=storage_provider
+    )[0]
 
 
-def read_agent_session_corpus_revision_details(*, app_home: Path) -> tuple[int, int]:
+def read_agent_session_corpus_revision_details(
+    *, app_home: Path, storage_provider=None
+) -> tuple[int, int]:
     """Read overall and non-feedback invalidation watermarks coherently."""
     try:
-        return read_corpus_revision_watermarks(
-            database_path(app_home),
-            event_types=(
-                *AGENT_SESSION_CORPUS_REVISION_EVENT_TYPES,
-                *SPATIAL_SEMANTIC_PROVIDER_REVISION_EVENT_TYPES,
-            ),
-            feedback_event_type=FEEDBACK_SET_EVENT_TYPE,
-            projection_job_type="relevance.projection.host_local.v1",
-        )
-    except (EventReadError, OSError) as exc:
+        provider = select_personal_execution_storage(app_home, storage_provider).provider
+        with provider.session(readonly=True) as session, session.read_snapshot():
+            session.history.require_current(None)
+            session.ownership.require_private_scope(require_personal_scope(session))
+            return agent_session_corpus_revision_details(session.conversations)
+    except (
+        EventReadError,
+        OSError,
+        CoreStorageUnavailable,
+        ConversationStorageError,
+        TransactionError,
+        ResourceAuthorityError,
+    ) as exc:
         raise AgentSessionUnavailable("Agent session corpus revision is unavailable.") from exc
+
+
+def agent_session_corpus_revision_details(conversations) -> tuple[int, int]:
+    """Use the caller's captured metadata participant and snapshot."""
+    return conversations.corpus_revision_watermarks(
+        event_types=(
+            *AGENT_SESSION_CORPUS_REVISION_EVENT_TYPES,
+            *SPATIAL_SEMANTIC_PROVIDER_REVISION_EVENT_TYPES,
+        ),
+        feedback_event_type=FEEDBACK_SET_EVENT_TYPE,
+        projection_job_type="relevance.projection.host_local.v1",
+    )

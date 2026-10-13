@@ -5,7 +5,6 @@ Every use rereads canonical lifecycle/activation and actual staged bytes. This
 owner closes before network preparation and never enters a saved snapshot.
 """
 
-from contextlib import closing
 from dataclasses import astuple
 from threading import get_ident
 
@@ -14,25 +13,24 @@ from branespace.app.runtime.plugins.sources import (
     discover_activation_manifest_candidates,
     discover_source_plugins,
 )
-from branespace.app.services.extensions.management.lifecycle.queries import (
-    activation_statuses_for_home,
-    lifecycle_records_for_home,
-)
 from branespace.app.services.extensions.runtime import load_plugin_runtime_providers
 from branespace.app.services.extensions.runtime.loading.queries import (
     _revalidate_exact_provider_runtime_route,
     _seal_exact_provider_runtime_route,
 )
-from branespace.data_layer.sqlite.database.manager import (
-    connect_readonly_database,
-    database_path,
+from branespace.app.services.governance.connections.lifecycle.storage import connection_storage
+from branespace.kernel.domain.extensions.plugins import (
+    PLUGIN_ACTIVATION_FAILED_EVENT_TYPE,
+    PLUGIN_ACTIVATION_SUCCEEDED_EVENT_TYPE,
 )
-from branespace.data_layer.sqlite.transactions.snapshots import sqlite_read_snapshot
 from branespace.kernel.services.capabilities.registry import ActiveCapabilityRegistry
 from branespace.kernel.services.extensions.plugins.activated_contracts import (
     currently_activated_plugin_manifests,
 )
-from branespace.kernel.services.extensions.plugins.activation import manifest_contract_digest
+from branespace.kernel.services.extensions.plugins.activation import (
+    activation_statuses_from_events,
+    manifest_contract_digest,
+)
 
 
 class _CatalogRuntimeObservation:
@@ -40,6 +38,13 @@ class _CatalogRuntimeObservation:
         self._home, self._roots, self._mounted = home, roots, mounted
         self._thread, self._closed = get_ident(), False
         self._generation = mounted.loading_result_for_host(app_home=home, source_roots=roots)
+        self._publication = (
+            None if self._generation is None else self._generation._publication_metadata
+        )
+        self._provider = connection_storage(
+            None if self._publication is None else self._publication.storage_provider
+        )
+        self._history = None if self._publication is None else self._publication.history
         self._scope = mounted.open_operation_scope()
         self._fresh = self._fingerprint = self._namespaces = None
         self._routes = {}
@@ -47,9 +52,11 @@ class _CatalogRuntimeObservation:
     def fresh(self, *, home, roots, mounted, generation):
         self._require_owner(home, roots, mounted, generation)
         if self._fresh is None:
-            before = _inert_fingerprint(home, roots)
-            fresh = load_plugin_runtime_providers(home=home, plugin_source_roots=roots)
-            after = _inert_fingerprint(home, roots)
+            before = self._read_fingerprint()
+            fresh = load_plugin_runtime_providers(
+                home=home, plugin_source_roots=roots, storage_provider=self._provider
+            )
+            after = self._read_fingerprint()
             if before != after:
                 raise ValueError("catalog runtime changed")
             # Loose-source runtime imports have no complete pinned-byte witness.
@@ -97,7 +104,7 @@ class _CatalogRuntimeObservation:
         if self._fresh is None:
             return
         if (
-            _inert_fingerprint(self._home, self._roots) != self._fingerprint
+            self._read_fingerprint() != self._fingerprint
             or (_namespace(self._generation), _namespace(self._fresh)) != self._namespaces
         ):
             raise ValueError("catalog runtime changed")
@@ -107,6 +114,11 @@ class _CatalogRuntimeObservation:
             )
         self._require_owner(self._home, self._roots, self._mounted, self._generation)
 
+    def _read_fingerprint(self):
+        return _inert_fingerprint(
+            self._home, self._roots, storage_provider=self._provider, expected_history=self._history
+        )
+
     def _require_owner(self, home, roots, mounted, generation):
         if (
             self._closed
@@ -115,6 +127,7 @@ class _CatalogRuntimeObservation:
             or mounted is not self._mounted
             or generation is not self._generation
             or generation is None
+            or generation._publication_metadata is not self._publication
             or mounted.loading_result_for_host(app_home=home, source_roots=roots) is not generation
         ):
             raise ValueError("catalog runtime observation unavailable")
@@ -127,18 +140,25 @@ class _CatalogRuntimeObservation:
         self._scope.revoke()
 
 
-def _inert_fingerprint(home, roots):
+def _inert_fingerprint(home, roots, *, storage_provider=None, expected_history=None):
     discovery = discover_source_plugins(roots)
     if discovery.errors or discovery.conflicts:
         raise ValueError("catalog runtime source unavailable")
     with (
-        closing(connect_readonly_database(database_path(home))) as database,
-        sqlite_read_snapshot(database),
+        connection_storage(storage_provider).session(readonly=True) as storage,
+        storage.read_snapshot(),
     ):
-        lifecycle, lifecycle_error = lifecycle_records_for_home(home, database=database)
-        statuses, activation_error = activation_statuses_for_home(home, database=database)
-    if lifecycle_error is not None or activation_error is not None:
-        raise ValueError("catalog runtime lifecycle unavailable")
+        history = storage.history.require_current(expected_history)
+        lifecycle = storage.lifecycle.list_records()
+        statuses = activation_statuses_from_events(
+            storage.events.list_events_by_type(
+                event_types=(
+                    PLUGIN_ACTIVATION_SUCCEEDED_EVENT_TYPE,
+                    PLUGIN_ACTIVATION_FAILED_EVENT_TYPE,
+                )
+            )
+        )
+        storage.history.require_current(history)
     activated = currently_activated_plugin_manifests(
         lifecycle_records=lifecycle,
         activation_candidates=discover_activation_manifest_candidates(discovery),
@@ -165,6 +185,7 @@ def _inert_fingerprint(home, roots):
             )
         )
     return (
+        history,
         tuple(
             (item.source_root, item.manifest_path, manifest_contract_digest(item.manifest))
             for item in discovery.records

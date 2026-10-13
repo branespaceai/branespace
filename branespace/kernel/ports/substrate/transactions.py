@@ -12,6 +12,10 @@ class TransactionScopeError(TransactionError):
     """Raised when an operation lacks its manager's active transaction scope."""
 
 
+class TransactionAdmissionBusy(TransactionError):
+    """Adapter proved contention before the caller body, with no changes or unknown outcome."""
+
+
 class TransactionOutcomeUnknownError(TransactionError):
     """Raised when a transaction's durable outcome cannot be classified safely."""
 

@@ -14,11 +14,6 @@ from branespace.app.services.extensions.management.settings.commands import (
 from branespace.app.services.models.embedding.bindings import (
     ModelEmbeddingOperationBindingContext,
 )
-from branespace.data_layer.sqlite.database.manager import database_path
-from branespace.data_layer.sqlite.governance.permissions.scoped_store import (
-    ScopedPermissionGrantReadError,
-    read_scoped_permission_grant_snapshot,
-)
 from branespace.kernel.domain.extensions.plugin_settings import (
     PluginSettingsModelSelector,
     PluginSettingsSchemaArtifact,
@@ -40,6 +35,8 @@ from branespace.kernel.domain.models.model_embedding_authority import (
     ModelEmbeddingAuthorityScope,
     ModelEmbeddingAuthorityValidationError,
 )
+from branespace.kernel.ports.agents.conversation_storage import ConversationStorageProvider
+from branespace.kernel.ports.governance.permissions import ScopedPermissionGrantReadError
 
 from .dtos import _EligibleMemoryRevectorizationEmbeddingTarget
 
@@ -67,17 +64,20 @@ class _MemoryRevectorizationDesiredTarget:
 
 def _resolve_desired_target(
     *,
+    storage_provider: ConversationStorageProvider,
     app_home: Path,
     source_roots: tuple[Path, ...],
     provider: MemoryRevectorizationActiveGenerationPinDatabaseBinding,
     expected_revision: str,
 ) -> _MemoryRevectorizationDesiredTarget:
     artifact = resolve_activated_plugin_settings_schema(
+        storage_provider=storage_provider,
         home=app_home,
         plugin_source_roots=source_roots,
         plugin_id=provider.provider_plugin_id,
     )
     inspection = get_plugin_settings(
+        storage_provider=storage_provider,
         home=app_home,
         plugin_id=provider.provider_plugin_id,
     )
@@ -171,19 +171,24 @@ def _child_grant(
 
 def _require_active_child_grant(
     *,
+    storage_provider: ConversationStorageProvider,
     app_home: Path,
     grant: ScopedPermissionGrant,
     target_scope: ModelEmbeddingAuthorityScope,
 ) -> None:
     try:
-        records = read_scoped_permission_grant_snapshot(
-            database_path(app_home),
-            grants=(grant,),
-        )
+        with storage_provider.session(readonly=True) as session, session.read_snapshot():
+            record, _ = session.scoped_permissions.get_current_with_event_revision(
+                caller_plugin_id=grant.caller_plugin_id,
+                capability_name=grant.capability_name,
+                risk_class=grant.risk_class,
+                authority_scope_schema_id=grant.authority_scope_schema_id,
+                authority_scope_digest=grant.authority_scope_digest,
+            )
     except ScopedPermissionGrantReadError:
         raise _MemoryRevectorizationStartUnavailable from None
-    if len(records) != 1 or not _active_grant_matches(
-        records[0],
+    if not _active_grant_matches(
+        record,
         grant=grant,
         target_scope=target_scope,
     ):

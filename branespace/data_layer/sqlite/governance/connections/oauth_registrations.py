@@ -20,6 +20,12 @@ from branespace.kernel.domain.external_authorizations.registrations import (
 )
 from branespace.kernel.domain.substrate.branes import RelationParticipant, RelationTargetType
 from branespace.kernel.domain.tools.remote.sources import CUSTOM_REMOTE_SOURCE_SCHEMA_ID
+from branespace.kernel.ports.external_authorizations.registrations import (
+    RegistrationPersistenceUnavailable as RegistrationPersistenceUnavailable,
+)
+from branespace.kernel.ports.external_authorizations.registrations import (
+    RegistrationPublicationConflict as RegistrationPublicationConflict,
+)
 from branespace.kernel.ports.substrate.transactions import (
     TransactionOutcomeUnknownError,
     TransactionRollbackOutcomeUnknownError,
@@ -41,16 +47,6 @@ from branespace.plugin_api.contracts.connection_authorization_oauth_v1._protocol
     identity,
     parse_protocol_json,
 )
-
-
-class RegistrationPersistenceUnavailable(RuntimeError):
-    def __init__(self):
-        super().__init__("registration_persistence_unavailable")
-
-
-class RegistrationPublicationConflict(RuntimeError):
-    def __init__(self):
-        super().__init__("registration_publication_conflict")
 
 
 class SQLiteAuthorizationRegistrationStore:

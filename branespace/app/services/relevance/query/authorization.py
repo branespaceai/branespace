@@ -3,26 +3,11 @@
 from __future__ import annotations
 
 import re
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from enum import StrEnum
-from pathlib import Path
 from typing import Any, Protocol
 
-from branespace.bootstrap.home.paths import resolve_home
-from branespace.data_layer.sqlite.database.manager import (
-    DatabaseSessionError,
-    DatabaseSessionFactory,
-)
-from branespace.data_layer.sqlite.governance.permissions.scoped_store import (
-    SQLiteScopedPermissionGrantStore,
-)
-from branespace.data_layer.sqlite.serialization.json_codec import JsonCodecError
-from branespace.data_layer.sqlite.substrate.events.store import SQLiteEventStore
-from branespace.data_layer.sqlite.transactions.unit_of_work import (
-    SQLiteUnitOfWork,
-    TransactionError,
-)
 from branespace.kernel.domain.extensions.domain_record_authorities import (
     DomainRecordAuthorityKind,
 )
@@ -30,10 +15,8 @@ from branespace.kernel.domain.extensions.relevance_declarations import (
     RelevanceQueryMode,
     RelevanceRouteKind,
 )
-from branespace.kernel.domain.governance.permissions import PermissionValidationError
 from branespace.kernel.domain.governance.scoped_permissions import (
     ScopedPermissionGrant,
-    ScopedPermissionValidationError,
 )
 from branespace.kernel.domain.relevance.query_v1 import (
     RELEVANCE_QUERY_AUTHORITY_SCOPE_SCHEMA_ID,
@@ -47,11 +30,7 @@ from branespace.kernel.domain.relevance.query_v1 import (
     relevance_query_request_digest,
     relevance_query_route_digest,
 )
-from branespace.kernel.domain.substrate.events import EventValidationError
 from branespace.kernel.domain.substrate.json_values import to_json_compatible
-from branespace.kernel.services.permissions.scoped_grants import (
-    ScopedPermissionGrantService,
-)
 
 from ..sources.routes import SealedRelevanceRoute
 
@@ -203,15 +182,15 @@ class RelevanceAuthorizationCeremony:
     def __init__(
         self,
         *,
-        app_home: Path,
         inspector: RelevanceAuthorizationInspector,
-        database_sessions: DatabaseSessionFactory,
+        change_authority: Callable[[RelevanceQueryAuthorityScope, bool], None],
     ) -> None:
-        self._app_home = resolve_home(app_home)
         if not callable(getattr(inspector, "inspect_authorization", None)):
             raise TypeError("relevance authorization inspector is unavailable")
         self._inspector = inspector
-        self._database_sessions = database_sessions
+        if not callable(change_authority):
+            raise TypeError("relevance authorization mutation is unavailable")
+        self._apply_change = change_authority
 
     def inspect(
         self,
@@ -277,7 +256,7 @@ class RelevanceAuthorizationCeremony:
                 "The selected relevance authority scope is no longer current."
             )
         if route.state is RelevanceAuthorizationRouteState.PERMISSION_NEEDED:
-            self._grant(scope_payload=scope.payload, scope_digest=scope.digest)
+            self._change(scope, active=True)
         return self._require_postcondition(
             focus_session_id=focus_session_id,
             focus_turn_id=focus_turn_id,
@@ -323,7 +302,10 @@ class RelevanceAuthorizationCeremony:
                 "The selected relevance route has no revocable authority."
             )
         if route.state is RelevanceAuthorizationRouteState.AUTHORIZED:
-            self._revoke(scope_digest=authority_scope_digest)
+            scope = route.authority_scope
+            if scope is None:
+                raise RelevanceAuthorizationCeremonyConflict("Relevance authority scope changed.")
+            self._change(scope, active=False)
         return self._require_postcondition(
             focus_session_id=focus_session_id,
             focus_turn_id=focus_turn_id,
@@ -333,66 +315,14 @@ class RelevanceAuthorizationCeremony:
             caller_coordinate=caller_coordinate,
         )
 
-    def _grant(
-        self,
-        *,
-        scope_payload: Mapping[str, Any],
-        scope_digest: str,
-    ) -> None:
+    def _change(self, scope: RelevanceQueryAuthorityScope, *, active: bool) -> None:
         try:
-            with self._database_sessions.existing() as connection:
-                transactions = SQLiteUnitOfWork(connection)
-                ScopedPermissionGrantService(
-                    grants=SQLiteScopedPermissionGrantStore(connection),
-                    events=SQLiteEventStore(connection),
-                    transactions=transactions,
-                ).grant(
-                    caller_plugin_id=SPATIAL_RELEVANCE_CALLER_PLUGIN_ID,
-                    capability_name=RELEVANCE_QUERY_CAPABILITY_NAME,
-                    risk_class=RELEVANCE_QUERY_REQUIRED_RISK_CLASS,
-                    authority_scope_schema_id=RELEVANCE_QUERY_AUTHORITY_SCOPE_SCHEMA_ID,
-                    authority_scope=scope_payload,
-                    authority_scope_digest=scope_digest,
-                    actor_id=RELEVANCE_AUTHORIZATION_ACTOR_ID,
-                )
-        except (
-            EventValidationError,
-            JsonCodecError,
-            PermissionValidationError,
-            ScopedPermissionValidationError,
-            TransactionError,
-            DatabaseSessionError,
-        ) as exc:
+            self._apply_change(scope, active)
+        except RelevanceAuthorizationCeremonyError:
+            raise
+        except Exception as exc:
             raise RelevanceAuthorizationCeremonyUnavailable(
-                "Relevance-query authority could not be granted."
-            ) from exc
-
-    def _revoke(self, *, scope_digest: str) -> None:
-        try:
-            with self._database_sessions.existing() as connection:
-                transactions = SQLiteUnitOfWork(connection)
-                ScopedPermissionGrantService(
-                    grants=SQLiteScopedPermissionGrantStore(connection),
-                    events=SQLiteEventStore(connection),
-                    transactions=transactions,
-                ).revoke(
-                    caller_plugin_id=SPATIAL_RELEVANCE_CALLER_PLUGIN_ID,
-                    capability_name=RELEVANCE_QUERY_CAPABILITY_NAME,
-                    risk_class=RELEVANCE_QUERY_REQUIRED_RISK_CLASS,
-                    authority_scope_schema_id=RELEVANCE_QUERY_AUTHORITY_SCOPE_SCHEMA_ID,
-                    authority_scope_digest=scope_digest,
-                    actor_id=RELEVANCE_AUTHORIZATION_ACTOR_ID,
-                )
-        except (
-            EventValidationError,
-            JsonCodecError,
-            PermissionValidationError,
-            ScopedPermissionValidationError,
-            TransactionError,
-            DatabaseSessionError,
-        ) as exc:
-            raise RelevanceAuthorizationCeremonyUnavailable(
-                "Relevance-query authority could not be revoked."
+                "Relevance-query authority could not be changed."
             ) from exc
 
     def _require_postcondition(

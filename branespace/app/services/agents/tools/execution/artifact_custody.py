@@ -15,13 +15,6 @@ from pathlib import Path
 from threading import get_ident
 from typing import Any, NoReturn
 
-from branespace.app.services.agents.runs.sequential.execution.currentness.transactions import (
-    runtime_currentness_transaction,
-)
-from branespace.app.services.agents.sessions.context.artifact_graph import (
-    _require_current_attachment_graph,
-)
-from branespace.app.services.agents.sessions.contracts.errors import AgentSessionConflict
 from branespace.app.services.artifacts.commands import (
     validate_artifact_content,
     validate_artifact_display_name,
@@ -31,15 +24,12 @@ from branespace.app.services.artifacts.publication import (
     record_artifact_graph_in_current_transaction,
 )
 from branespace.bootstrap.adapters.object_store.local.store import LocalObjectStore
-from branespace.data_layer.sqlite.substrate.branes.store import SQLiteBraneStore
-from branespace.data_layer.sqlite.substrate.events.store import SQLiteEventStore
-from branespace.data_layer.sqlite.substrate.relations.store import SQLiteRelationStore
-from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
 from branespace.kernel.domain.agents.sessions.session_turns import (
     AGENT_SESSION_TURN_EVENT_SOURCE,
     CORE_CONVERSATION_TURN_BRANE_TYPE,
     AgentSessionTurnAttachment,
 )
+from branespace.kernel.domain.governance.identity import PrincipalScope, ResourceAuthorityError
 from branespace.kernel.domain.models.model_inference_contextual import (
     MAX_CONTEXTUAL_ARTIFACT_AGGREGATE_BYTES,
     MAX_CONTEXTUAL_ARTIFACTS,
@@ -53,10 +43,14 @@ from branespace.kernel.domain.tools.agent.values.primitives import (
     require_digest,
     require_identifier,
 )
+from branespace.kernel.ports.governance.resource_ownership import ResourceOwnershipStore
 from branespace.kernel.ports.substrate.transactions import (
+    ScopedTransactionManager,
     TransactionOutcomeUnknownError,
     TransactionScope,
 )
+from branespace.kernel.services.branes.identity_facts import require_relation_fact
+from branespace.kernel.services.branes.resource_ownership import record_resource_ownership
 from branespace.kernel.services.branes.service import BraneRegistryService
 
 ARTIFACT_ACQUIRED_EVENT = "kernel.conversation.turn.artifact_acquired"
@@ -129,11 +123,12 @@ class AcquiredRunArtifact:
 class RunArtifactCustody:
     """Host-only, thread-affine acquisition and disclosure custody for one Run.
 
-    The three verification closures are composed by the host, never contributed
-    by a plugin. Currentness proves the exact canonical turn/Run association,
-    worker, binding and live authority. Acquisition proves the exact settled source operation;
-    disclosure proves the consumed exact approval and its continued authority.
-    Both checks run inside the caller's current transaction. A committed graph
+    Verification closures are composed by the host, never contributed by a
+    plugin. Currentness proves the canonical turn/Run association, worker,
+    binding and live authority. Resource authority supplies the originating
+    conversation's private owner in that same writer. Acquisition proves the
+    settled source operation; disclosure proves the consumed exact approval and
+    its continued authority. A committed owned graph
     is not itself disclosure consent, and closing custody never deletes it.
     """
 
@@ -141,33 +136,47 @@ class RunArtifactCustody:
         self,
         *,
         home: Path,
-        connection: Any,
-        transactions: SQLiteUnitOfWork,
+        connection: Any = None,
+        transactions: ScopedTransactionManager | None = None,
+        storage,
+        expected_history=None,
         identity: RunArtifactCustodyIdentity,
         initial_artifacts: tuple[Mapping[str, Any], ...],
         require_current: Callable[[TransactionScope], None],
         require_acquisition: Callable[[TransactionScope, str, str, str, int], None],
         require_disclosure: Callable[[TransactionScope, AcquiredRunArtifact, str], None],
+        require_artifact_authority: Callable[[], tuple[ResourceOwnershipStore, PrincipalScope]],
     ) -> None:
         if (
             type(identity) is not RunArtifactCustodyIdentity
-            or type(transactions) is not SQLiteUnitOfWork
+            or (transactions is not None or connection is not None or expected_history is None)
             or type(initial_artifacts) is not tuple
             or any(
                 not callable(item)
-                for item in (require_current, require_acquisition, require_disclosure)
+                for item in (
+                    require_current,
+                    require_acquisition,
+                    require_disclosure,
+                    require_artifact_authority,
+                )
             )
         ):
             raise RunArtifactCustodyUnavailable("artifact_custody_binding_invalid")
         self.identity = identity
-        self._home, self._connection, self._transactions = Path(home), connection, transactions
+        self._home, self._connection = Path(home), connection
+        self._storage, self._expected_history = storage, expected_history
+        self._transactions = storage.transactions
+        storage.history.require_current(expected_history)
         self._initial = _validated_blocks(initial_artifacts)
         if len({item["artifact_version_id"] for item in self._initial}) != len(self._initial):
             raise RunArtifactCustodyUnavailable("artifact_custody_initial_duplicates")
         self._require_current = require_current
         self._require_acquisition = require_acquisition
         self._require_disclosure = require_disclosure
-        self._events = SQLiteEventStore(connection)
+        self._require_artifact_authority = require_artifact_authority
+        self._ownership = None
+        self._principal_scope = None
+        self._events = storage.events
         if any(
             event.event_type in {ARTIFACT_ACQUIRED_EVENT, ARTIFACT_DISCLOSURE_ADMITTED_EVENT}
             and event.payload.get("run_id") == identity.run_id
@@ -179,13 +188,13 @@ class RunArtifactCustody:
             # Durable provenance survives custody loss; it never recreates the
             # lost one-use approval, worker, or model-disclosure authority.
             raise RunArtifactCustodyUnavailable("artifact_custody_cannot_resume")
-        self._relations = SQLiteRelationStore(connection)
-        self._branes = SQLiteBraneStore(connection)
+        self._relations = storage.relations
+        self._branes = storage.branes
         self._registry = BraneRegistryService(
             branes=self._branes,
             relations=self._relations,
             events=self._events,
-            transactions=transactions,
+            transactions=self._transactions,
         )
         self._objects = LocalObjectStore(root=self._home / "objects")
         self._owner_thread = get_ident()
@@ -216,11 +225,15 @@ class RunArtifactCustody:
         identity,
         model_scope,
         initial_artifacts,
+        storage,
+        expected_history=None,
     ) -> None:
         self._check()
         if (
             connection is not self._connection
             or transactions is not self._transactions
+            or storage is not self._storage
+            or expected_history != self._expected_history
             or Path(home) != self._home
             or (
                 identity.job_id,
@@ -241,6 +254,7 @@ class RunArtifactCustody:
             or initial_artifacts != self._initial
         ):
             raise RunArtifactCustodyUnavailable("artifact_custody_model_substituted")
+        storage.history.require_current(expected_history)
 
     def admit_acquired(
         self,
@@ -251,6 +265,10 @@ class RunArtifactCustody:
         acquisition_operation_id: str,
         source_binding_digest: str,
     ) -> AcquiredRunArtifact:
+        from branespace.app.services.agents.runs.sequential.execution.currentness.transactions import (
+            runtime_currentness_transaction,
+        )
+
         self._check()
         content = validate_artifact_content(content)
         # Empty files cannot satisfy the existing contextual model contract.
@@ -279,6 +297,14 @@ class RunArtifactCustody:
                     registry=self._registry,
                     scope=scope,
                     stored_object=stored,
+                    actor_id=self.identity.actor_id,
+                )
+                record_resource_ownership(
+                    registry=self._registry,
+                    ownership=self._ownership,
+                    transaction_scope=scope,
+                    principal_scope=self._principal_scope,
+                    resource_id=graph.artifact.id,
                     actor_id=self.identity.actor_id,
                 )
                 relation = self._registry.create_relation_in_current_transaction(
@@ -317,6 +343,10 @@ class RunArtifactCustody:
         return acquired
 
     def admit_disclosure(self, artifact_version_id: str, *, approval_id: str) -> None:
+        from branespace.app.services.agents.runs.sequential.execution.currentness.transactions import (
+            runtime_currentness_transaction,
+        )
+
         self._check()
         require_correlation_id(approval_id)
         acquired = self._acquired.get(artifact_version_id)
@@ -377,8 +407,23 @@ class RunArtifactCustody:
 
     def _current(self, scope) -> None:
         self._check()
-        self._transactions.require_active_for_connection(scope, connection=self._connection)
+        self._storage.require_participants(scope)
+        self._storage.history.require_current(self._expected_history, scope=scope)
         self._require_current(scope)
+        try:
+            ownership, principal = self._require_artifact_authority()
+            if ownership is not self._storage.ownership:
+                raise ValueError
+            if type(principal) is not PrincipalScope or (
+                self._principal_scope is not None and self._principal_scope != principal
+            ):
+                raise ValueError
+            ownership.require_private_scope(principal)
+        except TransactionOutcomeUnknownError:
+            raise
+        except Exception:
+            raise RunArtifactCustodyUnavailable("artifact_custody_owner_unavailable") from None
+        self._ownership, self._principal_scope = ownership, principal
         turn = self._branes.get_brane(self.identity.turn_id)
         if turn is None or turn.brane_type != CORE_CONVERSATION_TURN_BRANE_TYPE:
             raise RunArtifactCustodyUnavailable("artifact_custody_turn_unavailable")
@@ -394,36 +439,54 @@ class RunArtifactCustody:
             raise RunArtifactCustodyUnavailable("artifact_custody_capacity_exceeded")
 
     def _materialize_acquired(self, acquired) -> Mapping[str, Any]:
+        from branespace.app.services.agents.sessions.contracts.errors import AgentSessionConflict
+
         metadata = asdict(acquired)
         del metadata["acquisition_event_id"]
+        acquired_event = self._events.get_event(acquired.acquisition_event_id)
         self._require_event(
-            self._events.get_event(acquired.acquisition_event_id),
+            acquired_event,
             ARTIFACT_ACQUIRED_EVENT,
             self._event_payload(metadata),
         )
         relation = self._relations.get_relation(acquired.relation_id)
-        if (
-            relation is None
-            or relation.relation_type != ACQUIRED_ARTIFACT_RELATION
-            or relation.participants
-            != self._participants(
-                acquired.artifact_id,
-                acquired.artifact_version_id,
-                acquired.content_object_id,
-            )
-        ):
-            raise RunArtifactCustodyUnavailable("artifact_acquisition_graph_unavailable")
         try:
-            _require_current_attachment_graph(
-                self._connection,
-                app_home=self._home,
-                attachments=(acquired.attachment(),),
+            relation_event = (
+                None if relation is None else self._events.get_event(relation.source_event_id)
             )
+            require_relation_fact(
+                relation,
+                relation_event,
+                relation_type=ACQUIRED_ARTIFACT_RELATION,
+                participants=self._participants(
+                    acquired.artifact_id,
+                    acquired.artifact_version_id,
+                    acquired.content_object_id,
+                ),
+            )
+            if relation_event.sequence >= acquired_event.sequence:
+                raise ResourceAuthorityError("Acquired artifact relation follows publication.")
+        except ResourceAuthorityError:
+            raise RunArtifactCustodyUnavailable("artifact_acquisition_graph_unavailable") from None
+        try:
+            if self._ownership.get_owned(acquired.artifact_id, self._principal_scope) is None:
+                raise ResourceAuthorityError("Acquired artifact ownership is unavailable.")
+            from branespace.app.services.artifacts.graph import require_owned_artifact_version
+
+            graph_sequence = require_owned_artifact_version(
+                self._storage,
+                self._principal_scope,
+                artifact_id=acquired.artifact_id,
+                version_id=acquired.artifact_version_id,
+                content_object_id=acquired.content_object_id,
+            )
+            if graph_sequence >= relation_event.sequence:
+                raise ResourceAuthorityError("Acquired artifact relation precedes its graph.")
             content = self._objects.get_bounded(
                 ObjectId(acquired.content_object_id),
                 max_bytes=acquired.size_bytes,
             )
-        except OSError, ObjectStoreIntegrityError, AgentSessionConflict:
+        except OSError, ObjectStoreIntegrityError, AgentSessionConflict, ResourceAuthorityError:
             raise RunArtifactCustodyUnavailable(
                 "artifact_acquisition_content_unavailable"
             ) from None

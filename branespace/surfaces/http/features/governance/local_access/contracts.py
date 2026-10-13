@@ -7,6 +7,11 @@ from typing import Protocol
 from branespace.kernel.domain.governance.http_command_authority import (
     LocalHttpCommandAuthorityDecision,
 )
+from branespace.kernel.domain.governance.identity import LocalIdentity
+
+
+class LocalIdentityReader(Protocol):
+    def read(self) -> LocalIdentity | None: ...
 
 
 class RuntimeRestartCommand(Protocol):

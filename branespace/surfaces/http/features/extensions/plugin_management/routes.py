@@ -35,6 +35,7 @@ from branespace.surfaces.http.features.extensions.plugin_management.contracts im
     PluginLifecycleIdentityConflict,
     PluginSettingsEndpoint,
     PluginSettingsNotFound,
+    PluginSettingsOutcomeUnknown,
     PluginSettingsRevisionConflict,
     PluginSettingsUnavailable,
     PluginSettingsValidationRejected,
@@ -165,6 +166,10 @@ async def put_plugin_settings(
         )
     except PluginSettingsRevisionConflict:
         raise_http_error(409, "Plugin settings revision conflict.")
+    except PluginSettingsOutcomeUnknown:
+        raise_http_error(
+            503, "Plugin settings outcome is unknown. Inspect current settings before retrying."
+        )
     except PluginSettingsValidationRejected:
         raise_http_error(422, "Plugin settings replacement was rejected.")
     except PluginSettingsUnavailable:

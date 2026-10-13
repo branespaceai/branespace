@@ -23,6 +23,7 @@ from branespace.app.services.agents.runs.sequential.preparation.session.consumpt
 from branespace.app.services.agents.sequential_presets.function_tool_authority import (
     FunctionToolProfileAuthority,
 )
+from branespace.app.services.agents.tools.preparation.storage import runtime_storage_provider
 from branespace.kernel.domain.agents.sequential.admission.sequential_run_challenges import (
     SequentialRunSupervisedChallengeInvalidationCode,
 )
@@ -63,6 +64,9 @@ def _capture(prepared):
             )
         captured = _capture_sequential_run_consumption_authority_snapshot(
             app_home=prepared.profile.home,
+            storage_provider=runtime_storage_provider(
+                prepared.profile.home, prepared.profile.agent.generation
+            ),
             activations=(*_participants(prepared), *memory_activations),
             grants=tuple(
                 _SequentialConsumptionGrantExpectation(

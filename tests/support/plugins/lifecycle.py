@@ -5,6 +5,7 @@ from contextlib import closing
 from pathlib import Path
 from typing import Any
 
+from branespace.app.runtime.storage.selection import initialize_selected_core, select_core_storage
 from branespace.app.services.agents.runs.core import (
     grant_agent_run_authority,
     invoke_agent_run,
@@ -19,7 +20,6 @@ from branespace.bootstrap.home.paths import ensure_home
 from branespace.data_layer.sqlite.database.manager import (
     connect_database,
     database_path,
-    initialize_database,
 )
 from branespace.data_layer.sqlite.extensions.plugins.store import SQLitePluginLifecycleStore
 from branespace.kernel.domain.extensions.plugins import PluginLifecycleState
@@ -138,7 +138,7 @@ def write_manifest(
 
 def initialized_home(root: Path) -> Path:
     app_home = ensure_home(root / ".branespace")
-    initialize_database(app_home)
+    initialize_selected_core(app_home)
     return app_home
 
 
@@ -170,6 +170,7 @@ def grant_fixture_authority(app_home: Path, source_root: Path) -> None:
 
 def grant_model_authority(app_home: Path, source_root: Path) -> None:
     grant_model_inference_authority(
+        storage_provider=select_core_storage(app_home).conversation_storage(),
         home=app_home,
         caller_plugin_id=AGENT_PLUGIN_ID,
         provider_id=MODEL_PROVIDER_ID,
@@ -181,6 +182,7 @@ def grant_model_authority(app_home: Path, source_root: Path) -> None:
 
 def grant_composed_agent_authority(app_home: Path, source_root: Path) -> None:
     grant_agent_run_authority(
+        storage_provider=select_core_storage(app_home).conversation_storage(),
         home=app_home,
         caller_plugin_id=CALLER_PLUGIN_ID,
         agent_provider_id=AGENT_PROVIDER_ID,

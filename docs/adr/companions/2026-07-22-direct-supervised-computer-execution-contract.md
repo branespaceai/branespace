@@ -8,6 +8,10 @@ Authority: This document inherits only ADR-122's Accepted status and scope.
 
 Governing ADR: ADR-122. No other ADR incorporates this file.
 
+ADR-175 amends ADR-122 for selected Core persistence. SQLite is the bundled
+default; each adapter must preserve the ordering, atomicity, fresh reservation
+readback and uncertainty rules below. No direct or delegated authority changes.
+
 ## 1. Scope
 
 This companion fixes the first direct-supervised `computer.execute` profile:
@@ -888,7 +892,7 @@ cannot substitute; proxy/worker loss or drift is `outcome_unknown` with no
 retry. Worker generation is never a plan, authority, durable binding, event, or
 database input.
 
-One SQLite transaction then does all applicable work. For HTTP it first
+One transaction in the selected Core store then does all applicable work. For HTTP it first
 reserves or classifies idempotency. Only `reserved` continues to the remaining
 steps; a matching duplicate returns bounded duplicate metadata without trying
 to consume the already consumed challenge, and a conflict denies:
@@ -899,13 +903,13 @@ approved challenge -> consumed, only after reserved or for CLI
 create one supervised-authority record and its metadata-only digest
 append one kernel.computer.execution.intent_recorded event containing the
   full exact binding, policy, and limits records plus bounded metadata only
-create the intent operation referencing that event; its partial unique
-  physical-resource-lock index reserves the alias-collapsed resource
+create the intent operation referencing that event and atomically reserve
+  its alias-collapsed physical resource in the shared reservation namespace
 ```
 
 The operation id is host-generated before the transaction, so the intent can
-name it. The existing SQLite event store allocates and returns the intent event
-id inside T1; the subsequent operation row references that id. A resource-lock
+name it. The selected event store allocates and returns the intent event id
+inside T1; the subsequent operation row references that id. A resource-lock
 conflict rolls back the intent event and every other T1 write; the generic
 event store requires no changed allocation protocol.
 
@@ -943,7 +947,7 @@ kernel.computer.execution.intent_recorded
 kernel.computer.execution.terminal_recorded
 ```
 
-Challenge preparation/approval and quarantine/reservation are bounded SQLite
+Challenge preparation/approval and quarantine/reservation are bounded Core
 operational state, not additional event truth. The intent is the first
 canonical execution fact; an intent without a proven terminal is itself the
 durable quarantine authority.

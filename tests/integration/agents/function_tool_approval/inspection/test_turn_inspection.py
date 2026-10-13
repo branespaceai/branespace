@@ -8,6 +8,7 @@ import subprocess
 import sys
 import unittest
 from contextlib import closing
+from dataclasses import replace
 from datetime import UTC, datetime
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -15,10 +16,12 @@ from unittest.mock import patch
 from uuid import uuid4
 
 from branespace.app.runtime.agent_worker.session import AgentRunSequentialWorkerUnavailableError
+from branespace.app.runtime.storage.selection import select_core_storage
 from branespace.app.services.agents.conversations.messages.message_graph import (
     record_message_graph_in_current_transaction,
     store_text_blocks_content,
 )
+from branespace.app.services.agents.conversations.messages.storage import registry_for
 from branespace.app.services.agents.runs.function_tools.inspection.receipts import (
     FunctionToolReceiptsUnavailable,
 )
@@ -31,10 +34,10 @@ from branespace.app.services.agents.runs.function_tools.inspection.turn_facts im
 from branespace.app.services.agents.runs.function_tools.inspection.turn_receipts import (
     read_function_tool_turn_receipts,
 )
-from branespace.app.services.agents.sessions.lifecycle.command_support import _brane_registry
 from branespace.app.services.agents.sessions.lifecycle.completion_graph import (
     _record_turn_execution_relation,
 )
+from branespace.app.services.agents.sessions.lifecycle.session_mutations import create_session
 from branespace.app.services.governance.connections.network.policy import (
     RemoteNetworkPolicyUnavailable,
 )
@@ -70,6 +73,7 @@ from tests.integration.agents.function_tool_approval.worker import (
 )
 from tests.integration.agents.function_tool_approval.worker import test_terminalization as fixture
 from tests.support.extensions.mcp_gateway import reply
+from tests.support.substrate.home import sqlite_session, sqlite_storage_provider
 
 ACTOR = "local.node.operator"
 
@@ -99,7 +103,9 @@ class FunctionToolTurnInspectionTests(unittest.TestCase):
         require_function_tool_turn(
             function_tool_turn_by_id(h.connection, turn_id=self.turn.turn_id)
         )
-        result = inspect_function_tool_run(home=h.home, job_id=h.job.id)
+        result = inspect_function_tool_run(
+            storage_provider=sqlite_storage_provider(h.home), home=h.home, job_id=h.job.id
+        )
         self.assertEqual(result["classification"], "outcome_unknown")
         value = result["record"]
         self.assertEqual(value["turn_id"], self.turn.turn_id)
@@ -134,7 +140,11 @@ class FunctionToolTurnInspectionTests(unittest.TestCase):
         )
         self.assertEqual(terminal.state, "succeeded")
         self.record_unknown_turn(state=AgentSessionTurnState.COMPLETED)
-        result = inspect_function_tool_run(home=self.f.f.h.home, job_id=self.f.f.h.job.id)
+        result = inspect_function_tool_run(
+            storage_provider=sqlite_storage_provider(self.f.f.h.home),
+            home=self.f.f.h.home,
+            job_id=self.f.f.h.job.id,
+        )
         self.assertEqual(result["classification"], "completed")
         page = self.read_receipts(page_limit=1)
         self.assertEqual(page["schema_id"], "conversation.turn.tool_receipt_page.v1")
@@ -173,6 +183,7 @@ class FunctionToolTurnInspectionTests(unittest.TestCase):
         return read_function_tool_turn_receipts(
             **{
                 "home": self.f.f.h.home,
+                "storage_provider": sqlite_storage_provider(self.f.f.h.home),
                 "session_id": self.turn.conversation_id,
                 "turn_id": self.turn.turn_id,
                 **values,
@@ -188,12 +199,15 @@ class FunctionToolTurnInspectionTests(unittest.TestCase):
                 """
 import sys
 from pathlib import Path
+from tests.support.substrate.home import sqlite_storage_provider
 from branespace.app.services.agents.runs.function_tools.inspection.runs import inspect_function_tool_run
 from branespace.app.services.agents.runs.function_tools.inspection.turn_receipts import read_function_tool_turn_receipts
 from branespace.kernel.domain.capabilities.contract_encoding import canonical_json_bytes
 home = Path(sys.argv[1])
-run = inspect_function_tool_run(home=home, job_id=sys.argv[2])
-page = read_function_tool_turn_receipts(home=home, session_id=sys.argv[3], turn_id=sys.argv[4])
+run = inspect_function_tool_run(storage_provider=sqlite_storage_provider(home), home=home, job_id=sys.argv[2])
+page = read_function_tool_turn_receipts(
+    storage_provider=sqlite_storage_provider(home), home=home,
+    session_id=sys.argv[3], turn_id=sys.argv[4])
 print(canonical_json_bytes({'run': run, 'page': page}).decode())
 """,
                 str(self.f.f.h.home),
@@ -276,17 +290,20 @@ print(canonical_json_bytes({'run': run, 'page': page}).decode())
                             payload=event.payload,
                         )
                     target.commit()
-                result = inspect_function_tool_run(home=home, job_id=h.job.id)
+                provider = replace(select_core_storage(h.home).conversation_storage(), path=path)
+                result = inspect_function_tool_run(
+                    home=home, job_id=h.job.id, storage_provider=provider
+                )
                 self.assertEqual(result["classification"], "structural_invalid")
                 self.assertIsNone(result["record"])
                 with self.assertRaisesRegex(
                     FunctionToolReceiptsUnavailable, "^function_tool_turn_receipts_unavailable$"
                 ):
-                    self.read_receipts(home=home)
+                    self.read_receipts(home=home, storage_provider=provider)
 
     def record_unknown_turn(self, *, state=AgentSessionTurnState.OUTCOME_UNKNOWN):
         h = self.f.f.h
-        registry = _brane_registry(h.connection, transactions=h.transactions, events=h.events)
+        registry = registry_for(h.storage)
         store = SQLiteAgentSessionTurnStore(h.connection)
         move = h.store.list_moves_for_run(h.run.id)[-1]
         output = None
@@ -379,11 +396,21 @@ def queued_and_running_turn(
     # This uses the existing canonical turn event, brane, relation and projection
     # writers before the fixture's outer Run admission. It is not public Profile
     # submission or a production conversation coordinator.
+    if conversation_id is None:
+        conversation_id = create_session(
+            app_home=home,
+            storage_provider=select_core_storage(home).conversation_storage(),
+            clock=lambda: datetime.now(UTC),
+            origin="local.cli",
+            actor_id=ACTOR,
+            authority_scope=f"app_home:{home}",
+            idempotency_key=str(uuid4()),
+        ).session.session_id
     content = None if text_blocks is None else store_text_blocks_content(home, text_blocks)
     content_id = "0" * 64 if content is None else content.object_id.value
     with closing(connect_existing_database(database_path(home))) as connection:
         transactions, events = SQLiteUnitOfWork(connection), SQLiteEventStore(connection)
-        registry = _brane_registry(connection, transactions=transactions, events=events)
+        registry = registry_for(sqlite_session(connection, transactions))
         store = SQLiteAgentSessionTurnStore(connection)
         with transactions.transaction() as scope:
 

@@ -54,6 +54,7 @@ from tests.integration.agents.function_tool_preparation.submissions import (
     test_submission as submission_fixture,
 )
 from tests.integration.agents.runs.sequential.admission import test_http_preparation as web_fixture
+from tests.support.substrate.home import sqlite_storage_provider
 from tests.unit.agents.run_contracts import test_function_tool_initial_challenges as consent_fixture
 
 _PRESENTER = (
@@ -305,7 +306,7 @@ class FunctionToolInitialOwnerTests(unittest.TestCase):
             patch(_PRESENTER, side_effect=approve_after_expiry),
             patch(
                 "branespace.app.services.agents.runs.sequential.preparation.initial.persistence._transaction_utc_timestamp",
-                side_effect=lambda _connection: clock[0],
+                side_effect=lambda _session, _scope: clock[0],
             ),
         ):
             result = owner.present_and_consume()
@@ -367,6 +368,7 @@ class FunctionToolInitialOwnerTests(unittest.TestCase):
                 request=plan["request"],
                 computer_cwd=plan["computer_cwd"],
                 computer_predicates=plan["computer_predicates"],
+                operation_workspace=self.f.prepared.operation_workspace,
             )
             current = prepare_function_tool_cli_initial_run(prepared)
             self.addCleanup(current.close)
@@ -397,7 +399,9 @@ class FunctionToolInitialOwnerTests(unittest.TestCase):
         consumed = self.read(challenge_id)
         self.assertIs(consumed.state, SequentialRunSupervisedChallengeState.CONSUMED)
         inspection = inspect_function_tool_run(
-            home=self.f.owner.harness.home, job_id=consumed.payload["job_id"]
+            storage_provider=sqlite_storage_provider(self.f.owner.harness.home),
+            home=self.f.owner.harness.home,
+            job_id=consumed.payload["job_id"],
         )
         self.assertEqual(inspection["classification"], "running")
         self.assertEqual(inspection["record"]["move_count"], 0)

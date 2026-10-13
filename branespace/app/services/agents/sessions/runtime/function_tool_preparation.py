@@ -34,6 +34,7 @@ from branespace.app.services.agents.tools.preparation.profile import (
     PreparedFunctionToolProfile,
     prepare_function_tool_profile,
 )
+from branespace.app.services.agents.tools.preparation.storage import runtime_storage_provider
 from branespace.app.services.computer_executions.direct.queries import (
     durable_quarantined_computer_resource_lock_ids,
 )
@@ -112,7 +113,9 @@ class PreparedFunctionToolRunRoles:
 def _require_role_context(profile, computer, surface, expires):
     if datetime.now(UTC) >= expires:
         raise ValueError
-    inspect_computer_delegation_policy(home=profile.home).policy.require_permits(
+    inspect_computer_delegation_policy(
+        storage_provider=runtime_storage_provider(profile.home, profile.agent.generation),
+    ).policy.require_permits(
         computer_allowance=computer.policy.payload["computer_allowance"],
         delegation_lifetime_seconds=computer.policy.payload["delegation_lifetime_seconds"],
     )
@@ -244,7 +247,12 @@ def _prepare_roles(
             raw = catalog.prepare_resource_for_challenge(
                 resource_reference=profile.computer_resource_reference,
                 durable_quarantined_physical_resource_lock_ids=(
-                    durable_quarantined_computer_resource_lock_ids(home=profile.home)
+                    durable_quarantined_computer_resource_lock_ids(
+                        home=profile.home,
+                        storage_provider=runtime_storage_provider(
+                            profile.home, profile.agent.generation
+                        ),
+                    )
                 ),
             )
             # Register cleanup before deriving policy: any later failure must
@@ -252,6 +260,7 @@ def _prepare_roles(
             resources.callback(catalog.revoke_prepared_resource_for_challenge, raw)
             computer = prepare_sequential_run_computer_resource(
                 app_home=profile.home,
+                storage_provider=runtime_storage_provider(profile.home, profile.agent.generation),
                 catalog=catalog,
                 prepared_resource=raw,
                 presenter_id=surface.presenter_id

@@ -5,7 +5,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 
-from branespace.data_layer.sqlite.governance.local_shell_browser_bindings import (
+from branespace.kernel.domain.governance.http_command_authority import (
     LocalShellBrowserBinding,
 )
 

@@ -620,9 +620,10 @@ class InMemoryWebShellPresenterRegistry:
         *,
         job_id: str,
         presenter_session_id: str,
+        for_review: bool = False,
     ) -> WebShellPresenterSessionBinding | None:
         return self._tool_presenters.resolve(
-            job_id=job_id, presenter_session_id=presenter_session_id
+            job_id=job_id, presenter_session_id=presenter_session_id, for_review=for_review
         )
 
     def retire_tool_operation_session(self, *, job_id: str, presenter_session_id: str) -> bool:
@@ -630,7 +631,9 @@ class InMemoryWebShellPresenterRegistry:
             job_id=job_id, presenter_session_id=presenter_session_id
         )
 
-    def run_while_tool_operation_session_active(self, *, job_id, binding, operation):
+    def run_while_tool_operation_session_active(
+        self, *, job_id, binding, operation, for_review=False
+    ):
         """Serialize bounded host journal admission with presenter retirement.
 
         The operation may perform durable admission checks, never dispatch an
@@ -638,7 +641,7 @@ class InMemoryWebShellPresenterRegistry:
         Journal callers reserve the runtime callback lane before this method.
         """
         return self._tool_presenters.run_while_active(
-            job_id=job_id, binding=binding, operation=operation
+            job_id=job_id, binding=binding, operation=operation, for_review=for_review
         )
 
     def describe_tool_operation_session(self, *, job_id: str, presenter_session_id: str):
@@ -767,8 +770,8 @@ class InMemoryWebShellPresenterRegistry:
             return None
         binding_id = record.binding.browser_binding_id
         if binding_id is not None and not self._binding_is_active(binding_id):
-            self._sessions.pop(presenter_session_id, None)
-            record.wipe()
+            # Failed currentness is not proof of revocation. Deny this use;
+            # expiry and explicit binding retirement still destroy the key.
             return None
         return record
 

@@ -39,6 +39,7 @@ from .dtos import (
     SequentialAgentRunCompositionPresetAnyResult,
     SequentialAgentRunCompositionPresetAvailabilityResult,
 )
+from .storage import SequentialProfileStorage, select_sequential_profile_storage
 
 PRESET_DELETED_REASON = "The sequential composition preset is deleted."
 PRESET_RETAINED_REASON = "The sequential composition preset is retained for inspection only."
@@ -60,6 +61,7 @@ def inspect_sequential_agent_run_composition_preset_availability(
     plugin_source_roots: Iterable[Path],
     mounted_runtime: MountedPluginRuntime,
     vault: SecretVault | None = None,
+    storage_context: SequentialProfileStorage | None = None,
 ) -> SequentialAgentRunCompositionPresetAvailabilityResult:
     if preset.status != "active":
         return _unavailable(PRESET_DELETED_REASON)
@@ -67,6 +69,20 @@ def inspect_sequential_agent_run_composition_preset_availability(
         return _unavailable(COMPUTER_SELECTION_UPDATE_REQUIRED_REASON)
     if preset.family != SEQUENTIAL_AGENT_RUN_COMPOSITION_PRESET_FAMILY_V5:
         return _unavailable(PRESET_RETAINED_REASON)
+    try:
+        context = (
+            select_sequential_profile_storage(home) if storage_context is None else storage_context
+        )
+        if type(context) is not SequentialProfileStorage:
+            raise ValueError("Profile storage context is unavailable.")
+    except Exception:
+        return _indeterminate()
+    if not context._legacy_local_reads_allowed and (
+        preset.memory_mode == "bound"
+        or getattr(preset, "image_generation_provider_id", None) is not None
+        or getattr(preset, "web_search_provider_id", None) is not None
+    ):
+        return _indeterminate()
     roots = tuple(plugin_source_roots)
     candidates: tuple[SequentialRunMemoryScopeCandidate, ...] = ()
     if preset.memory_mode == "bound":
@@ -82,6 +98,7 @@ def inspect_sequential_agent_run_composition_preset_availability(
             return _unavailable(MEMORY_UNAVAILABLE_REASON)
     result = query_sequential_run_composition_options(
         home=home,
+        storage_context=context,
         plugin_source_roots=roots,
         mounted_runtime=mounted_runtime,
         agent_provider_id=preset.agent_provider_id,
@@ -231,4 +248,11 @@ def _unavailable(
     return SequentialAgentRunCompositionPresetAvailabilityResult(
         state=SEQUENTIAL_AGENT_RUN_COMPOSITION_PRESET_UNAVAILABLE,
         reason=reason,
+    )
+
+
+def _indeterminate():
+    return SequentialAgentRunCompositionPresetAvailabilityResult(
+        state=SEQUENTIAL_AGENT_RUN_COMPOSITION_PRESET_INDETERMINATE,
+        reason=OPTIONS_INDETERMINATE_REASON,
     )

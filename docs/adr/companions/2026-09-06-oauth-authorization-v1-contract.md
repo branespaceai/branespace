@@ -3275,20 +3275,26 @@ initial-authorization presenter inputs. It changes neither approval phases nor
 effect contracts. The exact inventories below are preimages, not additional
 canonical objects or caller-supplied authority.
 
+The 2026-10-08 inventory correction includes the existing operation kind,
+predecessor state and proposed authorization generation described below, and
+orders the field lists lexically. It introduces no new field semantics.
+
 ```json
 {
   "options_schema_id": "connection.authorization.oauth.metadata_adapter_options.v1",
   "options_fields": [
-    "authorization_id", "authorization_profile_digest", "authorization_profile_id",
+    "authorization_generation", "authorization_id", "authorization_profile_digest", "authorization_profile_id",
     "connection_binding_digest", "connection_id", "connection_revision",
+    "consumer_binding_digest", "consumer_class",
     "expected_authorization_revision", "expires_at_epoch_ms", "issued_at_epoch_ms",
-    "lease_generation", "nonce", "options", "presenter_origin", "presenter_session_id",
-    "registration_record_digest", "registration_selection_digest", "consumer_class", "consumer_binding_digest",
+    "lease_generation", "nonce", "operation_kind", "options", "predecessor_state",
+    "presenter_origin", "presenter_session_id",
+    "registration_record_digest", "registration_selection_digest",
     "schema_id", "schema_version", "snapshot_id"
   ],
   "rendering_schema_id": "connection.authorization.oauth.metadata_discovery_terminal.v1",
   "rendering_fields": [
-    "connection_name", "endpoint_projection", "metadata_urls", "registration_record",
+    "connection_name", "endpoint_projection", "metadata_urls", "operation_kind", "predecessor_state", "registration_record",
     "resource_endpoint_binding", "resource_indicator", "review", "schema_id", "schema_version"
   ],
   "request_schema_id": "connection.authorization.oauth.connect_request.v1",

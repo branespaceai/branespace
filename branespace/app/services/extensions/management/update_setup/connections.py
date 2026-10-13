@@ -14,10 +14,10 @@ from branespace.kernel.domain.substrate.connections import (
 from .contracts import item
 
 
-def inspect_connection_setup(home, roots, plugins, updated_plugin_ids):
+def inspect_connection_setup(home, roots, plugins, updated_plugin_ids, *, storage_provider):
     rows = []
     # An unavailable inventory must fail inspection, never imply no pending setup.
-    for record in list_connections(home=home).connections:
+    for record in list_connections(storage_provider=storage_provider, home=home).connections:
         owner = plugins.get(record.declaring_plugin_id)
         if (
             record.status != "active"
@@ -29,7 +29,9 @@ def inspect_connection_setup(home, roots, plugins, updated_plugin_ids):
             continue
         state, reason = "ready", None
         try:
-            declaration = resolve_activated_connection_type(home, roots, record.connection_type_id)
+            declaration = resolve_activated_connection_type(
+                home, roots, record.connection_type_id, storage_provider=storage_provider
+            )
             if declaration.plugin_id != record.declaring_plugin_id:
                 state, reason = "unavailable", "connection_owner_unavailable"
             elif declaration.digest != record.connection_type_digest:

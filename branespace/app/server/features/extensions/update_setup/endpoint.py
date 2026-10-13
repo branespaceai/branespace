@@ -62,10 +62,13 @@ class AppUpdateSetupEndpoint:
             raise UpdateSetupUnavailable from None
 
 
-def compose_update_setup(home, roots, mounted, presenters, origin, agent_endpoints, relevance):
+def compose_update_setup(
+    home, roots, mounted, presenters, origin, agent_endpoints, relevance, *, storage_provider
+):
     owner = agent_endpoints["function_tool_preset_endpoint"].grants
     return AppUpdateSetupEndpoint(
         inspection=UpdateSetupInspection(
+            storage_provider=storage_provider,
             home=home,
             plugin_source_roots=roots,
             mounted_runtime=mounted,

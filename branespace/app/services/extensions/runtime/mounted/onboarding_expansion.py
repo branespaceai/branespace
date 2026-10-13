@@ -10,6 +10,7 @@ from branespace.app.runtime.computer.platforms import (
     resolve_local_computer_platform,
 )
 from branespace.bootstrap.home.paths import resolve_home
+from branespace.kernel.ports.extensions.runtime_storage import PluginRuntimeStorageProvider
 
 from ..loading.dtos import ActivatedPluginManifestDigest, PluginRuntimeLoadState
 from ..loading.queries import PluginRuntimeLoadingResult
@@ -19,6 +20,7 @@ from .mounted_currentness import (
     _MountedRuntimeParticipantChanged,
     _require_mounted_runtime_current,
 )
+from .publication_metadata import RuntimePublicationMetadata
 
 ONBOARDING_RUNTIME_PLUGIN_IDS = (
     frozenset(
@@ -89,6 +91,13 @@ def expand_mounted_onboarding_runtime(
         )
         if type(current) is not PluginRuntimeLoadingResult:
             raise ValueError
+        publication = current._publication_metadata
+        if (
+            type(publication) is not RuntimePublicationMetadata
+            or publication.storage_provider is None
+            or publication.history is None
+        ):
+            raise ValueError
         current_ids = _loaded_plugin_ids(current)
         if current_ids:
             observed = _require_mounted_runtime_current(
@@ -120,7 +129,19 @@ def expand_mounted_onboarding_runtime(
             home=home,
             plugin_source_roots=roots,
             included_plugin_ids=(current_ids | required),
+            storage_provider=publication.storage_provider,
+            native_stats_repository=publication.native_stats_repository,
+            expected_history=publication.history,
         )
+        candidate_publication = candidate._publication_metadata
+        if (
+            type(candidate_publication) is not RuntimePublicationMetadata
+            or candidate_publication.storage_provider is not publication.storage_provider
+            or candidate_publication.native_stats_repository
+            is not publication.native_stats_repository
+            or candidate_publication.history != publication.history
+        ):
+            raise ValueError
         candidate_ids = _loaded_plugin_ids(candidate)
         added_ids = candidate_ids - current_ids
         _require_closed_runtime(
@@ -250,12 +271,15 @@ def current_onboarding_runtime_plugin_ids(
 
 def load_ephemeral_onboarding_runtime(
     *,
+    storage_provider: PluginRuntimeStorageProvider,
     home: Path | None,
     plugin_source_roots: Iterable[Path],
     required_plugin_ids: Iterable[str],
 ) -> OnboardingRuntimeExpansionResult:
-    """Load the same closed candidate for one short-lived CLI process."""
+    """Load the same closed candidate using the CLI startup participant."""
 
+    if storage_provider is None:
+        raise TypeError("Onboarding runtime requires a storage provider.")
     try:
         roots = tuple(Path(root) for root in plugin_source_roots)
         required = _bounded_plugin_ids(required_plugin_ids)
@@ -264,6 +288,7 @@ def load_ephemeral_onboarding_runtime(
             home=home,
             plugin_source_roots=roots,
             included_plugin_ids=host_plugin_ids,
+            storage_provider=storage_provider,
         )
         candidate_ids = _loaded_plugin_ids(candidate)
         if not candidate_ids.issubset(host_plugin_ids):

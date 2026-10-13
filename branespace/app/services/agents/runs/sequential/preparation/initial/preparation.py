@@ -77,6 +77,7 @@ from branespace.app.services.agents.runs.sequential.preparation.initial.surface 
     _surface_result,
     _web_presenter_context,
 )
+from branespace.app.services.agents.tools.preparation.storage import runtime_storage_provider
 from branespace.app.services.computer_executions.direct.queries import (
     durable_quarantined_computer_resource_lock_ids,
 )
@@ -103,8 +104,6 @@ from branespace.app.services.models.inference.bound_invocations import (
     _PresealedModelInferenceChild,
 )
 from branespace.bootstrap.home.paths import resolve_home
-from branespace.data_layer.sqlite.database.manager import database_path
-from branespace.data_layer.sqlite.extensions.plugin_settings.store import read_plugin_settings
 from branespace.kernel.domain.agents.runs.agent_run_contracts import (
     AgentRunContextualRequest,
     AgentRunInitiator,
@@ -470,11 +469,14 @@ def _prepare_sequential_run(
         raw_computer = computer_catalog.prepare_resource_for_challenge(
             resource_reference=resource_reference,
             durable_quarantined_physical_resource_lock_ids=(
-                durable_quarantined_computer_resource_lock_ids(home=app_home)
+                durable_quarantined_computer_resource_lock_ids(
+                    home=app_home, storage_provider=runtime_storage_provider(app_home, runtime)
+                )
             ),
         )
         computer = prepare_sequential_run_computer_resource(
             app_home=app_home,
+            storage_provider=runtime_storage_provider(app_home, runtime),
             catalog=computer_catalog,
             prepared_resource=raw_computer,
             presenter_id=surface.presenter_id,
@@ -719,6 +721,7 @@ def _model_child(evidence: _SequentialOuterEvidence) -> _PresealedModelInference
         app_home=evidence.app_home,
         plugin_source_roots=evidence.source_roots,
         mounted_runtime=evidence.mounted_runtime,
+        storage_provider=runtime_storage_provider(evidence.app_home, evidence.loading_result),
     )
 
 
@@ -730,7 +733,11 @@ def _worker_settings(
     agent = evidence.agent
     plugin_id = agent.provider_snapshot.provider_plugin_id
     manifest_digest = agent.activation_snapshot.manifest_digest
-    snapshot = read_plugin_settings(database_path(app_home), plugin_id=plugin_id)
+    runtime = evidence.loading_result
+    provider = runtime_storage_provider(app_home, runtime)
+    with provider.session(readonly=True) as session, session.read_snapshot():
+        session.history.require_current(runtime._publication_metadata.history)
+        snapshot = session.settings.get(plugin_id=plugin_id)
     if snapshot is None:
         revision = None
         settings: Mapping[str, Any] = {}

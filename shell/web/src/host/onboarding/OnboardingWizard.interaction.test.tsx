@@ -36,6 +36,7 @@ import type {
   PluginRegistryOperations,
 } from "../../contracts/plugins/pluginRegistry";
 import { OnboardingWizard } from "./OnboardingWizard";
+import type { ManagedContextOperations } from "../../contracts/onboarding/managedContexts";
 import { authority, defaultCatalog, defaultSequentialCatalog } from "../../modules/agentic/interactionFixtures/profiles.test.fixture";
 import type { RelevanceAuthorizationOperations } from "../../contracts/relevance/relevanceAuthorizations";
 import type { AgenticViewOperations } from "../../contracts/agents/agentic";
@@ -54,8 +55,31 @@ describe("OnboardingWizard mixed-provider composition", () => {
 
   afterEach(() => {
     for (const dispose of activeDisposers.splice(0)) dispose();
+    vi.useRealTimers();
     vi.unstubAllGlobals();
     document.body.replaceChildren();
+  });
+
+  test("keeps personal mode independent of engine and explicitly opens managed join", async () => {
+    const list = vi.fn(async () => []);
+    const managed = { list } as unknown as ManagedContextOperations;
+    const host = document.createElement("div"); document.body.append(host);
+    activeDisposers.push(render(() => <OnboardingWizard openRequest={1}
+      operations={onboardingOperations({ inspectOnboarding: vi.fn().mockResolvedValue(onboardingSnapshot()) })}
+      agenticHost={agenticHost({})} registryOperations={registryOperations()} managedContexts={managed} />, host));
+    await waitFor(() => document.body.textContent?.includes("Choose your workspace"));
+    expect(document.querySelector<HTMLInputElement>('input[type="radio"][aria-label="Personal"]')?.checked).toBe(true);
+    expect(document.body.textContent).toContain("No braneID account is needed.");
+    expect(document.body.textContent).toContain("Personal uses this Core’s selected database.");
+    expect(document.body.textContent).not.toContain("local SQLite"); expect(list).not.toHaveBeenCalled();
+    document.querySelector<HTMLInputElement>('input[type="radio"][aria-label="Join managed workspace"]')!.click();
+    await waitFor(() => document.body.textContent?.includes("Choose configuration file…"));
+    expect(list).toHaveBeenCalledOnce(); expect(document.body.textContent).toContain("Joining does not upload Personal conversations.");
+    buttonByLabel(document.body, "Connection requirements").click();
+    expect(document.body.textContent).toContain("ask your administrator to enroll it before sending messages");
+    buttonByLabel(document.body, "Continue personal Core setup").click();
+    expect(document.querySelector<HTMLInputElement>('input[type="radio"][aria-label="Personal"]')?.checked).toBe(true);
+    expect(document.body.textContent).not.toContain("Choose configuration file…");
   });
 
   async function permissionsWizard(options: {
@@ -63,11 +87,13 @@ describe("OnboardingWizard mixed-provider composition", () => {
     inspected?: AgenticViewOperations["inspectModelOnlyRunAuthority"];
     profileUnavailable?: boolean;
     savedSetup?: boolean;
+    initiallyAuthorized?: boolean;
+    profiles?: NonNullable<AgenticViewOperations["listSequentialCompositionPresets"]>;
   } = {}) {
-    let profileActive = false;
-    let queryActive = false;
-    let modelActive = false;
-    let indexingActive = false;
+    let profileActive = options.initiallyAuthorized ?? false;
+    let queryActive = options.initiallyAuthorized ?? false;
+    let modelActive = options.initiallyAuthorized ?? false;
+    let indexingActive = options.initiallyAuthorized ?? false;
     const scope = `sha256:${"a".repeat(64)}`;
     const query = () => ({ routes: [{ sourcePluginId: "ai.example.records", state: queryActive ? "authorized" as const : "permission_needed" as const,
       authorityScopeDigest: scope, disclosureClass: "query_content" as const, destinationId: "example.local", dataEgressClass: "local_process" }] });
@@ -103,11 +129,11 @@ describe("OnboardingWizard mixed-provider composition", () => {
       onAuthorizationChanged={changed}
       openRequest={options.savedSetup ? 1 : undefined}
       agenticHost={agenticHost({ listModelOnlyCompositionPresets: async () => defaultCatalog(),
-        listSequentialCompositionPresets: async () => options.profileUnavailable ? {
+        listSequentialCompositionPresets: options.profiles ?? (async () => options.profileUnavailable ? {
           ...defaultSequentialCatalog(), presets: defaultSequentialCatalog().presets.map(preset => ({
             ...preset, availability: "unavailable", availabilityReason: "The selected Memory binding is unavailable.",
           })),
-        } : defaultSequentialCatalog(),
+        } : defaultSequentialCatalog()),
         inspectModelOnlyRunAuthority: inspect, grantModelOnlyRunAuthority: grant })} />, host);
     activeDisposers.push(dispose);
     if (options.savedSetup) {
@@ -187,6 +213,75 @@ describe("OnboardingWizard mixed-provider composition", () => {
     await waitFor(() => document.body.textContent?.includes("Conversation profile authorized"));
     expect(fixture.grant).toHaveBeenCalledTimes(1);
     expect(fixture.relevance.grantRelevanceAuthorization).not.toHaveBeenCalled();
+  });
+
+  test("finishes when discovery and authority reads each fit their budget but together exceed eight seconds", async () => {
+    let slow = false;
+    const fixture = await permissionsWizard({ savedSetup: true, initiallyAuthorized: true,
+      profiles: async () => {
+        if (slow) await new Promise(resolve => window.setTimeout(resolve, 5_300));
+        return defaultSequentialCatalog();
+      },
+      inspected: async ({ selection, signal }) => {
+        if (slow) await new Promise(resolve => window.setTimeout(resolve, 3_900));
+        if (signal?.aborted) throw new DOMException("Aborted", "AbortError");
+        return authority("inspect", "active", selection.modelId, selection.executionProfile);
+      },
+    });
+    await waitFor(() => !buttonByLabel(document.body, "Finish setup").disabled);
+    slow = true; vi.useFakeTimers();
+    buttonByLabel(document.body, "Finish setup").click();
+    await vi.advanceTimersByTimeAsync(8_100);
+    expect(document.body.textContent).toContain("Checking current profile permissions");
+    await vi.advanceTimersByTimeAsync(1_100);
+    expect(document.querySelector(".onboarding")).toBeNull();
+    expect(fixture.grant).not.toHaveBeenCalled();
+    expect(fixture.operations.applyOnboarding).not.toHaveBeenCalled();
+    expect(fixture.relevance.grantRelevanceAuthorization).not.toHaveBeenCalled();
+  });
+
+  test.each(["discovery", "inspection"] as const)("a timed-out %s read remains bounded and can be refreshed without a grant", async stage => {
+    let stall = false;
+    let rejectedSignal: AbortSignal | undefined;
+    const waitUntilAborted = (signal?: AbortSignal) => new Promise<never>((_, reject) => {
+      rejectedSignal = signal;
+      signal!.addEventListener("abort", () => reject(new DOMException("Aborted", "AbortError")), { once: true });
+    });
+    const fixture = await permissionsWizard({ savedSetup: true, initiallyAuthorized: true,
+      profiles: async ({ signal } = {}) => stall && stage === "discovery" ? waitUntilAborted(signal) : defaultSequentialCatalog(),
+      inspected: async ({ selection, signal }) => stall && stage === "inspection" ? waitUntilAborted(signal)
+        : authority("inspect", "active", selection.modelId, selection.executionProfile),
+    });
+    await waitFor(() => !buttonByLabel(document.body, "Finish setup").disabled);
+    stall = true; vi.useFakeTimers();
+    buttonByLabel(document.body, "Refresh profile permissions").click();
+    await vi.advanceTimersByTimeAsync(8_000);
+    expect(rejectedSignal?.aborted).toBe(true);
+    expect(document.body.textContent).toContain("The profile permission check timed out");
+    expect(buttonByLabel(document.body, "Finish setup").disabled).toBe(true);
+    stall = false;
+    buttonByLabel(document.body, "Refresh profile permissions").click();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(document.body.textContent).toContain("Conversation profile authorized");
+    expect(document.body.textContent).not.toContain("timed out");
+    expect(fixture.grant).not.toHaveBeenCalled();
+  });
+
+  test("finishing still aborts stalled relevance reads and keeps setup open", async () => {
+    const fixture = await permissionsWizard({ savedSetup: true, initiallyAuthorized: true });
+    await waitFor(() => !buttonByLabel(document.body, "Finish setup").disabled);
+    let readSignal: AbortSignal | undefined;
+    vi.mocked(fixture.relevance.inspectRelevanceAuthorizations).mockImplementationOnce(({ signal }) => new Promise((_, reject) => {
+      readSignal = signal;
+      signal!.addEventListener("abort", () => reject(new DOMException("Aborted", "AbortError")), { once: true });
+    }));
+    vi.useFakeTimers();
+    buttonByLabel(document.body, "Finish setup").click();
+    await vi.advanceTimersByTimeAsync(8_000);
+    expect(readSignal?.aborted).toBe(true);
+    expect(document.querySelector(".onboarding")).not.toBeNull();
+    expect(document.body.textContent).toContain("Setup permissions could not be verified");
+    expect(fixture.grant).not.toHaveBeenCalled();
   });
 
   test("late profile inspection cannot publish authorization after the wizard is disposed", async () => {

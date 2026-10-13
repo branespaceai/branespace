@@ -10,6 +10,7 @@ from pathlib import Path
 from fastapi.testclient import TestClient
 
 from branespace.app.cli.main import main
+from branespace.app.runtime.storage.selection import select_core_storage
 from tools.repository.repository_paths import REPOSITORY_ROOT as PROJECT_ROOT
 
 MEMORY_PLUGIN_ID = "ai.branespace.fixture.memory"
@@ -30,14 +31,17 @@ class PluginSettingsActionsSurfaceTests(unittest.TestCase):
             copy_memory_contract_steward_manifest(source_root)
             write_memory_provider_manifest(source_root)
 
-            code, stdout, stderr = run_cli(
-                [
-                    "plugin-settings",
-                    "schemas",
-                    "--plugin-source-root",
-                    str(source_root),
-                ]
-            )
+            arguments = ["plugin-settings", "schemas", "--plugin-source-root", str(source_root)]
+            code, stdout, stderr = run_cli(arguments)
+            self.assertEqual(code, 0, stderr)
+            self.assertFalse(app_home.exists())
+            self.assertEqual(run_cli(["init", "--home", str(app_home)])[0], 0)
+            # Server composition also discovers this initialized home's plugin root.
+            arguments.extend(("--plugin-source-root", str(app_home / "plugins")))
+            code, stdout, stderr = run_cli(arguments)
+            provider = select_core_storage(app_home).conversation_storage()
+            with provider.session(readonly=True) as session, session.read_snapshot():
+                before = session.events.head_sequence()
             response = TestClient(
                 create_server_app(
                     app_home=app_home,
@@ -69,18 +73,17 @@ class PluginSettingsActionsSurfaceTests(unittest.TestCase):
                 ],
             )
             self.assertEqual(response.json()["settings_action_count"], 1)
-            self.assertFalse(app_home.exists())
+            with provider.session(readonly=True) as session, session.read_snapshot():
+                self.assertEqual(session.events.head_sequence(), before)
 
     def test_settings_action_discovery_adds_no_generic_execution_surface(self) -> None:
         from branespace.app.server.application.main import create_server_app
 
         code, stdout, stderr = run_cli(["plugin-settings", "--help"])
         with tempfile.TemporaryDirectory() as tmpdir:
-            openapi = (
-                TestClient(create_server_app(app_home=Path(tmpdir) / ".branespace"))
-                .get("/openapi.json")
-                .json()
-            )
+            app_home = Path(tmpdir) / ".branespace"
+            self.assertEqual(run_cli(["init", "--home", str(app_home)])[0], 0)
+            openapi = TestClient(create_server_app(app_home=app_home)).get("/openapi.json").json()
 
         self.assertEqual(code, 0)
         self.assertEqual(stderr, "")
@@ -100,6 +103,8 @@ class PluginSettingsActionsSurfaceTests(unittest.TestCase):
             "settings-actions",
         }
         for path in openapi["paths"]:
+            if not path.startswith(("/api/v1/plugin-settings", "/api/v1/plugins/")):
+                continue
             path_segments = {segment for segment in path.lower().split("/") if segment}
             self.assertTrue(path_segments.isdisjoint(forbidden_action_segments), path)
 

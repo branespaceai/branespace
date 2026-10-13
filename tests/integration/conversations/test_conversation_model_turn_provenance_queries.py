@@ -12,8 +12,12 @@ from branespace.app.services.agents.conversations import (
     run_conversation_model_turn,
 )
 from branespace.app.services.agents.conversations.messages.queries import MAX_CONVERSATION_LIMIT
+from branespace.data_layer.sqlite.agents.conversation_turns.composition import (
+    SQLiteConversationStorageProvider,
+)
 from branespace.data_layer.sqlite.database.manager import connect_database, database_path
 from branespace.kernel.domain.governance.commands import LOCAL_CLI_COMMAND_ORIGIN
+from tests.support.conversations import selected as native_fixture
 from tests.support.conversations.fixtures import CONVERSATION_PLUGIN_SOURCE_ROOT
 from tests.support.models.scoped_authority import (
     SCOPED_MODEL_CALLER_PLUGIN_ID,
@@ -34,8 +38,10 @@ class ConversationModelTurnProvenanceQueryTests(unittest.TestCase):
                 plugin_source_roots=plugin_source_roots,
                 text="seed provenance",
                 command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+                storage_provider=SQLiteConversationStorageProvider(database_path(app_home)),
             )
             turn = run_conversation_model_turn(
+                storage_provider=SQLiteConversationStorageProvider(database_path(app_home)),
                 home=app_home,
                 plugin_source_roots=plugin_source_roots,
                 conversation_id=seed.conversation_id,
@@ -47,10 +53,12 @@ class ConversationModelTurnProvenanceQueryTests(unittest.TestCase):
             )
 
             input_result = inspect_message_model_provenance(
+                storage_provider=SQLiteConversationStorageProvider(database_path(app_home)),
                 home=app_home,
                 message_id=turn.user_message_id or "",
             )
             output_result = inspect_message_model_provenance(
+                storage_provider=SQLiteConversationStorageProvider(database_path(app_home)),
                 home=app_home,
                 message_id=turn.model_output_message_id or "",
             )
@@ -86,8 +94,10 @@ class ConversationModelTurnProvenanceQueryTests(unittest.TestCase):
                 plugin_source_roots=plugin_source_roots,
                 text="seed invocation",
                 command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+                storage_provider=SQLiteConversationStorageProvider(database_path(app_home)),
             )
             turn = run_conversation_model_turn(
+                storage_provider=SQLiteConversationStorageProvider(database_path(app_home)),
                 home=app_home,
                 plugin_source_roots=plugin_source_roots,
                 conversation_id=seed.conversation_id,
@@ -99,6 +109,7 @@ class ConversationModelTurnProvenanceQueryTests(unittest.TestCase):
             )
 
             result = inspect_model_invocation_message_links(
+                storage_provider=SQLiteConversationStorageProvider(database_path(app_home)),
                 home=app_home,
                 terminal_event_id=turn.terminal_event_id or "",
             )
@@ -124,8 +135,10 @@ class ConversationModelTurnProvenanceQueryTests(unittest.TestCase):
                 plugin_source_roots=plugin_source_roots,
                 text="seed noisy message",
                 command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+                storage_provider=SQLiteConversationStorageProvider(database_path(app_home)),
             )
             turn = run_conversation_model_turn(
+                storage_provider=SQLiteConversationStorageProvider(database_path(app_home)),
                 home=app_home,
                 plugin_source_roots=plugin_source_roots,
                 conversation_id=seed.conversation_id,
@@ -143,6 +156,7 @@ class ConversationModelTurnProvenanceQueryTests(unittest.TestCase):
             )
 
             result = inspect_message_model_provenance(
+                storage_provider=SQLiteConversationStorageProvider(database_path(app_home)),
                 home=app_home,
                 message_id=turn.user_message_id or "",
             )
@@ -169,8 +183,10 @@ class ConversationModelTurnProvenanceQueryTests(unittest.TestCase):
                 plugin_source_roots=plugin_source_roots,
                 text="seed noisy invocation",
                 command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+                storage_provider=SQLiteConversationStorageProvider(database_path(app_home)),
             )
             turn = run_conversation_model_turn(
+                storage_provider=SQLiteConversationStorageProvider(database_path(app_home)),
                 home=app_home,
                 plugin_source_roots=plugin_source_roots,
                 conversation_id=seed.conversation_id,
@@ -188,6 +204,7 @@ class ConversationModelTurnProvenanceQueryTests(unittest.TestCase):
             )
 
             result = inspect_model_invocation_message_links(
+                storage_provider=SQLiteConversationStorageProvider(database_path(app_home)),
                 home=app_home,
                 terminal_event_id=turn.terminal_event_id or "",
             )
@@ -213,15 +230,16 @@ class ConversationModelTurnProvenanceQueryTests(unittest.TestCase):
             app_home = Path(tmpdir) / "missing-home"
 
             result = inspect_message_model_provenance(
+                storage_provider=SQLiteConversationStorageProvider(database_path(app_home)),
                 home=app_home,
                 message_id="missing-message",
             )
 
-        self.assertEqual(result.database_error, "database missing")
+        self.assertEqual(result.database_error, "Conversation storage is unavailable.")
         self.assertFalse(app_home.exists())
         self.assertEqual(result.relation_count, 0)
 
-    def test_wrong_brane_type_reports_type_error_without_relations(self) -> None:
+    def test_non_message_anchor_discloses_no_brane_or_relations(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             app_home, plugin_source_root, _ = scoped_fixture(Path(tmpdir))
             created = create_text_message(
@@ -229,19 +247,22 @@ class ConversationModelTurnProvenanceQueryTests(unittest.TestCase):
                 plugin_source_roots=(CONVERSATION_PLUGIN_SOURCE_ROOT, plugin_source_root),
                 text="wrong type private text",
                 command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+                storage_provider=SQLiteConversationStorageProvider(database_path(app_home)),
             )
 
             result = inspect_message_model_provenance(
+                storage_provider=SQLiteConversationStorageProvider(database_path(app_home)),
                 home=app_home,
                 message_id=created.conversation_id,
             )
 
-        self.assertTrue(result.found)
-        self.assertEqual(result.type_error, "expected core.message")
+        self.assertFalse(result.found)
+        self.assertIsNone(result.type_error)
+        self.assertIsNone(result.brane_type)
         self.assertEqual(result.relation_count, 0)
         self.assertNotIn("wrong type private text", repr(result))
 
-    def test_malformed_relation_participant_is_reported_per_relation(self) -> None:
+    def test_unscoped_malformed_message_participant_is_not_disclosed(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             app_home, plugin_source_root, _ = scoped_fixture(Path(tmpdir))
             plugin_source_roots = (CONVERSATION_PLUGIN_SOURCE_ROOT, plugin_source_root)
@@ -251,8 +272,10 @@ class ConversationModelTurnProvenanceQueryTests(unittest.TestCase):
                 plugin_source_roots=plugin_source_roots,
                 text="seed malformed",
                 command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+                storage_provider=SQLiteConversationStorageProvider(database_path(app_home)),
             )
             turn = run_conversation_model_turn(
+                storage_provider=SQLiteConversationStorageProvider(database_path(app_home)),
                 home=app_home,
                 plugin_source_roots=plugin_source_roots,
                 conversation_id=seed.conversation_id,
@@ -273,16 +296,16 @@ class ConversationModelTurnProvenanceQueryTests(unittest.TestCase):
                 )
 
             result = inspect_model_invocation_message_links(
+                storage_provider=SQLiteConversationStorageProvider(database_path(app_home)),
                 home=app_home,
                 terminal_event_id=turn.terminal_event_id or "",
             )
 
-        broken = [
-            relation
-            for relation in result.relations
-            if relation.relation_id == turn.input_provenance_relation_id
-        ][0]
-        self.assertEqual(broken.relation_error, "message participant missing")
+        self.assertIsNone(result.database_error)
+        self.assertEqual(
+            [r.relation_id for r in result.relations], [turn.output_provenance_relation_id]
+        )
+        self.assertNotIn(turn.input_provenance_relation_id, repr(result))
         self.assertNotIn("malformed relation text", repr(result))
 
     def test_structurally_malformed_provenance_relation_reports_bounded_error(
@@ -297,8 +320,10 @@ class ConversationModelTurnProvenanceQueryTests(unittest.TestCase):
                 plugin_source_roots=plugin_source_roots,
                 text="seed structurally malformed",
                 command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+                storage_provider=SQLiteConversationStorageProvider(database_path(app_home)),
             )
             turn = run_conversation_model_turn(
+                storage_provider=SQLiteConversationStorageProvider(database_path(app_home)),
                 home=app_home,
                 plugin_source_roots=plugin_source_roots,
                 conversation_id=seed.conversation_id,
@@ -319,27 +344,18 @@ class ConversationModelTurnProvenanceQueryTests(unittest.TestCase):
                 )
 
             result = inspect_model_invocation_message_links(
+                storage_provider=SQLiteConversationStorageProvider(database_path(app_home)),
                 home=app_home,
                 terminal_event_id=turn.terminal_event_id or "",
             )
 
-        broken = [
-            relation
-            for relation in result.relations
-            if relation.relation_id == turn.input_provenance_relation_id
-        ][0]
-        self.assertEqual(broken.relation_error, "relation invalid")
-        self.assertEqual(broken.relation_id, turn.input_provenance_relation_id)
-        self.assertEqual(
-            broken.relation_type,
-            "core.message.used_as_model_invocation_input",
-        )
-        self.assertIsNone(broken.message_id)
-        self.assertEqual(broken.terminal_event_id, turn.terminal_event_id)
+        self.assertEqual(result.database_error, "Conversation storage is unavailable.")
+        self.assertEqual(result.relations, ())
+        self.assertEqual(result.relation_count, 0)
         self.assertNotIn("structurally malformed private text", repr(result))
         self.assertNotIn("scoped: structurally malformed private text", repr(result))
 
-    def test_malformed_invocation_event_participant_uses_per_relation_missing_event(
+    def test_invocation_participant_projection_substitution_withholds_results(
         self,
     ) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
@@ -351,8 +367,10 @@ class ConversationModelTurnProvenanceQueryTests(unittest.TestCase):
                 plugin_source_roots=plugin_source_roots,
                 text="seed malformed event participant",
                 command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+                storage_provider=SQLiteConversationStorageProvider(database_path(app_home)),
             )
             turn = run_conversation_model_turn(
+                storage_provider=SQLiteConversationStorageProvider(database_path(app_home)),
                 home=app_home,
                 plugin_source_roots=plugin_source_roots,
                 conversation_id=seed.conversation_id,
@@ -373,26 +391,18 @@ class ConversationModelTurnProvenanceQueryTests(unittest.TestCase):
                 )
 
             result = inspect_model_invocation_message_links(
+                storage_provider=SQLiteConversationStorageProvider(database_path(app_home)),
                 home=app_home,
                 terminal_event_id=turn.terminal_event_id or "",
             )
 
-        broken = [
-            relation
-            for relation in result.relations
-            if relation.relation_id == turn.input_provenance_relation_id
-        ][0]
-        self.assertEqual(
-            broken.relation_error,
-            "model invocation event participant missing",
-        )
-        self.assertIsNone(broken.terminal_event_id)
-        self.assertFalse(broken.terminal_event.found)
-        self.assertEqual(broken.terminal_event.event_error, "terminal event not found")
+        self.assertEqual(result.database_error, "Conversation storage is unavailable.")
+        self.assertEqual(result.relations, ())
+        self.assertEqual(result.relation_count, 0)
         self.assertNotIn("malformed invocation anchor text", repr(result))
         self.assertNotIn("scoped: malformed invocation anchor text", repr(result))
 
-    def test_invalid_terminal_event_payload_is_bounded(self) -> None:
+    def test_terminal_target_projection_substitution_withholds_results(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             app_home, plugin_source_root, _ = scoped_fixture(Path(tmpdir))
             plugin_source_roots = (CONVERSATION_PLUGIN_SOURCE_ROOT, plugin_source_root)
@@ -402,8 +412,10 @@ class ConversationModelTurnProvenanceQueryTests(unittest.TestCase):
                 plugin_source_roots=plugin_source_roots,
                 text="seed invalid event",
                 command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+                storage_provider=SQLiteConversationStorageProvider(database_path(app_home)),
             )
             turn = run_conversation_model_turn(
+                storage_provider=SQLiteConversationStorageProvider(database_path(app_home)),
                 home=app_home,
                 plugin_source_roots=plugin_source_roots,
                 conversation_id=seed.conversation_id,
@@ -438,14 +450,14 @@ class ConversationModelTurnProvenanceQueryTests(unittest.TestCase):
                 )
 
             result = inspect_message_model_provenance(
+                storage_provider=SQLiteConversationStorageProvider(database_path(app_home)),
                 home=app_home,
                 message_id=turn.user_message_id or "",
             )
 
-        self.assertEqual(
-            result.relations[0].terminal_event.event_error,
-            "terminal event payload invalid",
-        )
+        self.assertEqual(result.database_error, "Conversation storage is unavailable.")
+        self.assertEqual(result.relations, ())
+        self.assertEqual(result.relation_count, 0)
         self.assertNotIn("invalid event payload text", repr(result))
 
 
@@ -534,6 +546,221 @@ def append_unrelated_relations(
                     ),
                 ),
             )
+
+
+class SelectedModelProvenanceContract:
+    def test_foreign_message_scope_precedes_limits_in_both_directions(self):
+        self.seed()
+        _, _, foreign = self.foreign_conversation()
+        self.link(
+            foreign.message_id,
+            self.model.id,
+            "core.message.used_as_model_invocation_input",
+            count=100,
+        )
+        expected = []
+        for relation_type in (
+            "core.message.used_as_model_invocation_input",
+            "core.message.generated_by_model_invocation",
+        ):
+            expected.extend(self.link(self.created["message_id"], self.model.id, relation_type))
+        inspected = self.command("provenance", "invocation", self.model.id)
+        self.assertIsNone(inspected["database_error"])
+        self.assertEqual(
+            {r["relation_id"] for r in inspected["relations"]}, {r.id for r in expected}
+        )
+        self.assertNotIn(foreign.message_id, repr(inspected))
+        hidden = self.command("provenance", "message", foreign.message_id)
+        self.assertFalse(hidden["found"])
+        self.assertIsNone(hidden["database_error"])
+        self.assertEqual(hidden["relations"], [])
+
+    def test_private_relation_types_share_one_ordered_result_limit(self):
+        self.seed()
+        relations = []
+        for relation_type in (
+            "core.message.used_as_model_invocation_input",
+            "core.message.generated_by_model_invocation",
+        ):
+            relations.extend(
+                self.link(self.created["message_id"], self.model.id, relation_type, count=60)
+            )
+        expected = sorted(relations, key=lambda relation: (relation.created_at, relation.id))[:100]
+        inspected = self.command("provenance", "invocation", self.model.id)
+        self.assertIsNone(inspected["database_error"])
+        self.assertEqual(
+            [r["relation_id"] for r in inspected["relations"]], [r.id for r in expected]
+        )
+        self.assertEqual(inspected["relation_count"], 100)
+
+    def test_invalid_canonical_terminal_payload_and_inconsistent_state_are_bounded(self):
+        from tests.support.conversations.events import model_terminal_payload
+
+        self.seed()
+        for payload in (
+            {"private": "private malformed terminal"},
+            model_terminal_payload(terminal_state="failed"),
+        ):
+            with self.provider.session() as session, session.transaction() as scope:
+                session.require_participants(scope)
+                invalid = session.events.append(
+                    event_type="kernel.model.invocation.completed",
+                    actor_id="fixture",
+                    source="kernel.model.invocation",
+                    payload=payload,
+                )
+            self.link(
+                self.created["message_id"],
+                invalid.id,
+                "core.message.used_as_model_invocation_input",
+            )
+            inspected = self.command("provenance", "invocation", invalid.id)
+            self.assertIsNone(inspected["database_error"])
+            self.assertEqual(
+                inspected["terminal_event"]["event_error"], "terminal event payload invalid"
+            )
+            self.assertEqual(inspected["relation_count"], 1)
+            self.assertNotIn("private malformed terminal", repr(inspected))
+
+    def test_canonical_relation_substitution_withholds_both_directions(self):
+        from dataclasses import replace
+        from json import loads
+
+        self.seed()
+        relation = self.link(
+            self.created["message_id"], self.model.id, "core.message.used_as_model_invocation_input"
+        )[0]
+
+        def configure(session, index, readonly):
+            original = session.events.get_event
+
+            def read(event_id):
+                event = original(event_id)
+                return (
+                    replace(
+                        event, payload={**event.payload, "relation_type": "invalid.substitution"}
+                    )
+                    if event_id == relation.source_event_id
+                    else event
+                )
+
+            session.events.get_event = read
+
+        for direction, anchor in (
+            ("message", self.created["message_id"]),
+            ("invocation", self.model.id),
+        ):
+            code, output, error = self.with_provider(
+                native_fixture.SessionIntercept(self.provider, configure),
+                "provenance",
+                direction,
+                anchor,
+            )
+            self.assertEqual((code, error), (0, ""))
+            inspected = loads(output)
+            self.assertEqual(inspected["database_error"], "Conversation storage is unavailable.")
+            self.assertEqual(inspected["relations"], [])
+
+    def test_ambiguous_parent_does_not_authorize_message_disclosure(self):
+        from branespace.app.services.agents.conversations.messages.storage import registry_for
+        from branespace.kernel.domain.substrate.branes import (
+            RelationParticipant,
+            RelationTargetType,
+        )
+
+        self.seed()
+        foreign, _, message = self.foreign_conversation()
+        self.link(message.message_id, self.model.id, "core.message.used_as_model_invocation_input")
+        with self.provider.session() as session, session.transaction() as scope:
+            registry_for(session).create_relation_in_current_transaction(
+                scope=scope,
+                relation_type="core.conversation.has_message",
+                actor_id=None,
+                participants=(
+                    RelationParticipant(
+                        "conversation", RelationTargetType.BRANE, self.created["conversation_id"], 1
+                    ),
+                    RelationParticipant("message", RelationTargetType.BRANE, message.message_id, 2),
+                ),
+            )
+        self.assertFalse(self.command("provenance", "message", message.message_id)["found"])
+        self.assertEqual(self.command("provenance", "invocation", self.model.id)["relations"], [])
+
+    def test_read_cleanup_failure_withholds_provenance(self):
+        from contextlib import contextmanager
+        from json import loads
+
+        from branespace.kernel.ports.substrate.transactions import (
+            TransactionRollbackOutcomeUnknownError,
+        )
+
+        self.seed()
+        self.link(
+            self.created["message_id"], self.model.id, "core.message.used_as_model_invocation_input"
+        )
+
+        def configure(session, index, readonly):
+            original = session.read_snapshot
+
+            @contextmanager
+            def snapshot():
+                with original():
+                    yield
+                raise TransactionRollbackOutcomeUnknownError("private cleanup diagnostic")
+
+            session.read_snapshot = snapshot
+
+        head = self.event_head()
+        for direction, anchor in (
+            ("message", self.created["message_id"]),
+            ("invocation", self.model.id),
+        ):
+            code, output, error = self.with_provider(
+                native_fixture.SessionIntercept(self.provider, configure),
+                "provenance",
+                direction,
+                anchor,
+            )
+            self.assertEqual((code, error), (0, ""))
+            self.assertNotIn("private cleanup diagnostic", output)
+            inspected = loads(output)
+            self.assertEqual(inspected["database_error"], "Conversation storage is unavailable.")
+            self.assertEqual(inspected["relations"], [])
+        self.assertEqual(self.event_head(), head)
+
+    def test_cli_inspects_both_model_provenance_directions_without_writes(self):
+        self.seed()
+        relation = self.link(
+            self.created["message_id"],
+            self.model.id,
+            "core.message.used_as_model_invocation_input",
+        )[0]
+        head = self.event_head()
+        for direction, anchor in (
+            ("message", self.created["message_id"]),
+            ("invocation", self.model.id),
+        ):
+            inspected = self.command("provenance", direction, anchor)
+            self.assertIsNone(inspected["database_error"])
+            self.assertEqual(inspected["relation_count"], 1)
+            self.assertEqual(inspected["relations"][0]["relation_id"], relation.id)
+            self.assertEqual(
+                inspected["relations"][0]["terminal_event"]["terminal_state"], "completed"
+            )
+            self.assertNotIn("private provenance seed", repr(inspected))
+        self.assertEqual(self.event_head(), head)
+
+
+class SQLiteSelectedModelProvenanceTests(
+    SelectedModelProvenanceContract, native_fixture.SQLiteProvenanceFixture
+):
+    pass
+
+
+class PostgreSQLSelectedModelProvenanceTests(
+    SelectedModelProvenanceContract, native_fixture.PostgreSQLProvenanceFixture
+):
+    pass
 
 
 if __name__ == "__main__":

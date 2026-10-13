@@ -37,6 +37,48 @@ from tests.support.architecture.web_shell import (
 
 
 class ProviderModelScopedAuthorityArchitectureTests(unittest.TestCase):
+    def test_http_capability_and_view_services_require_composed_storage_ports(self) -> None:
+        services = {
+            "app/services/governance/local_access/http_capability_invocations/commands.py": {
+                "invoke_capability_from_local_http",
+                "prepare_local_http_capability_provider_invocation",
+            },
+            "app/services/extensions/views/catalog.py": {
+                "list_activated_plugin_view_types",
+                "resolve_activated_plugin_view_type",
+                "read_activated_plugin_view_asset",
+            },
+            "app/services/extensions/views/operations.py": {"__init__"},
+        }
+        for relative, functions in services.items():
+            path = PACKAGE_ROOT / relative
+            with self.subTest(path=relative):
+                self.assertFalse(
+                    any(
+                        imports_forbidden_prefix(
+                            reference.module_name,
+                            ("branespace.data_layer", "branespace.app.runtime.storage"),
+                        )
+                        for reference in import_references(path)
+                    )
+                )
+                tree = ast.parse(path.read_text())
+                selected = [
+                    node
+                    for node in ast.walk(tree)
+                    if isinstance(node, ast.FunctionDef) and node.name in functions
+                ]
+                self.assertEqual({node.name for node in selected}, functions)
+                for node in selected:
+                    arguments = {
+                        arg.arg: default
+                        for arg, default in zip(
+                            node.args.kwonlyargs, node.args.kw_defaults, strict=True
+                        )
+                    }
+                    self.assertIn("storage_provider", arguments)
+                    self.assertIsNone(arguments["storage_provider"], node.name)
+
     def test_adr_079_active_provider_descriptor_stays_minimal(self) -> None:
         source = (PACKAGE_ROOT / "kernel" / "services" / "capabilities" / "registry.py").read_text(
             encoding="utf-8"
@@ -107,6 +149,8 @@ class ProviderModelScopedAuthorityArchitectureTests(unittest.TestCase):
         allowed_paths = {
             PACKAGE_ROOT / "app/services/governance/capabilities/invocations/queries.py",
             PACKAGE_ROOT / "app" / "services" / "models" / "inference" / "commands.py",
+            # ADR-153 v2/v3 declared view operations retain their exact contract fences.
+            PACKAGE_ROOT / "app/services/extensions/views/operations.py",
             # ADR-116's strict child uses the already-prepared leaf handler exactly once.
             PACKAGE_ROOT / "app/services/agents/runs/core/model_child.py",
         }

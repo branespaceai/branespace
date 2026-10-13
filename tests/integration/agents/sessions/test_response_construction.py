@@ -49,6 +49,7 @@ from tests.support.agents.sequential.runtime import (
     _write_computer_plugin,
 )
 from tests.support.plugins.lifecycle import initialized_home, install_enable_activate_plugin
+from tests.support.substrate.home import sqlite_storage_provider
 
 _ORIGIN = "http://127.0.0.1:5173"
 _PATH = "/api/v1/agent-sessions"
@@ -204,6 +205,7 @@ class OrdinaryConversationConstructionTests(unittest.TestCase):
             AGENT_RUN_SEQUENTIAL_CONVERSATION_CONTEXTUAL_TOOLS_TRUSTED_HOST_EXECUTION_PROFILE,
         ):
             granted = grant_agent_run_model_authority(
+                storage_provider=self.mounted.loading_result._publication_metadata.storage_provider,
                 home=self.home,
                 runtime_snapshot=self.mounted,
                 plugin_source_roots=self.source_roots,
@@ -366,7 +368,9 @@ class OrdinaryConversationConstructionTests(unittest.TestCase):
         terminal = self.terminal(turn)
         self.assertEqual(terminal.state, "failed", terminal)
         self.assertIsNone(terminal.output_message_id)
-        inspected = inspect_agent_run_by_profile(self.home, terminal.job_id)
+        inspected = inspect_agent_run_by_profile(
+            self.home, terminal.job_id, storage_provider=sqlite_storage_provider(self.home)
+        )
         self.assertEqual(inspected.sequential_inspection.classification, "completed")
         self.assertEqual(len(self.calls.read_text().splitlines()), 1)
         hub = self.services.agent_session_endpoint._worker._activity_hub
@@ -468,7 +472,9 @@ class OrdinaryConversationConstructionTests(unittest.TestCase):
         self.assertIsNone(terminal.output_message_id)
         self.assertEqual(terminal.output_artifacts, ())
         inspected = inspect_agent_run_by_profile(
-            self.home, publication["response_payload"]["job_id"]
+            self.home,
+            publication["response_payload"]["job_id"],
+            storage_provider=sqlite_storage_provider(self.home),
         )
         self.assertEqual(inspected.sequential_inspection.classification, "completed")
         self.assertEqual(len(self.calls.read_text().splitlines()), 1)

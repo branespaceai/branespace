@@ -18,10 +18,9 @@ from branespace.app.services.models.provider_options.embedding_metadata import (
 )
 from branespace.bootstrap.adapters.object_store.local.store import LocalObjectStore
 from branespace.bootstrap.home.paths import resolve_home
-from branespace.data_layer.sqlite.relevance.projections.domain_record_changes import (
+from branespace.kernel.domain.domain_records.changes import (
     DomainRecordRelevanceChange,
 )
-from branespace.data_layer.sqlite.relevance.projections.message_source import MessageRelevanceChange
 from branespace.kernel.domain.extensions.relevance_declarations import (
     SemanticFacetDeclaration,
     semantic_facet_declaration_digest,
@@ -31,6 +30,7 @@ from branespace.kernel.domain.models.model_embedding_multimodal import (
     MODEL_EMBED_MULTIMODAL_MAX_RASTER_AGGREGATE_AREA_PIXELS,
     MODEL_EMBED_MULTIMODAL_MAX_RASTER_AGGREGATE_BYTES,
 )
+from branespace.kernel.domain.relevance.message_source import MessageRelevanceChange
 from branespace.kernel.domain.substrate.json_values import freeze_json_like
 from branespace.kernel.domain.substrate.message_content import message_content_payload_from_bytes
 from branespace.kernel.domain.substrate.objects import ObjectId
@@ -80,6 +80,8 @@ def materialize_relevance_host_projection_batch(
     changes: tuple[DomainRecordRelevanceChange | MessageRelevanceChange, ...],
     target_generation_digest: str,
     require_current: Callable[[], None],
+    record_storage=None,
+    source_storage=None,
 ) -> RelevanceHostProjectionBatch:
     """Materialize complete mutation/facet units without splitting a record event."""
 
@@ -131,6 +133,8 @@ def materialize_relevance_host_projection_batch(
             prepared=prepared,
             change=change,
             require_current=require_current,
+            record_storage=record_storage,
+            source_storage=source_storage,
         )
         rasters = [item["document_material"] for item in event_items if "document_material" in item]
         raster_bytes = sum(block["size_bytes"] for block in rasters)
@@ -184,13 +188,15 @@ def _materialize_change(
     prepared: PreparedRelevanceHostProjection,
     change: DomainRecordRelevanceChange | MessageRelevanceChange,
     require_current: Callable[[], None],
+    record_storage=None,
+    source_storage=None,
 ) -> tuple[
     tuple[Mapping[str, Any], ...],
     tuple[Mapping[str, Any], ...],
     int,
 ]:
     if isinstance(change, MessageRelevanceChange):
-        return _materialize_message(app_home, prepared, change)
+        return _materialize_message(app_home, prepared, change, source_storage=source_storage)
     payload = _event_payload(change)
     if payload["declaring_plugin_id"] != prepared.source.source_plugin_id:
         return (), (), 0
@@ -222,6 +228,7 @@ def _materialize_change(
             record_type_id=activated.declaration.record_type_id,
             declaration_digest=activated.declaration_digest,
             record_id=payload["record_id"],
+            storage=record_storage,
         )
     except DomainRecordQueryUnavailable as exc:
         raise RelevanceHostProjectionMaintenanceUnavailable(
@@ -313,7 +320,11 @@ def _materialize_change(
 
 
 def _materialize_message(
-    app_home: Path, prepared: PreparedRelevanceHostProjection, change: MessageRelevanceChange
+    app_home: Path,
+    prepared: PreparedRelevanceHostProjection,
+    change: MessageRelevanceChange,
+    *,
+    source_storage=None,
 ) -> tuple[tuple[Mapping[str, Any], ...], tuple[Mapping[str, Any], ...], int]:
     source = change.source
     if source.changed_event_sequence > change.event_sequence:
@@ -344,7 +355,9 @@ def _materialize_message(
         position = generated_image_position(facet)
         if position is not None:
             image = (
-                read_message_image(app_home=app_home, source=source, position=position)
+                read_message_image(
+                    app_home=app_home, source=source, position=position, storage=source_storage
+                )
                 if multimodal and source.eligible
                 else None
             )

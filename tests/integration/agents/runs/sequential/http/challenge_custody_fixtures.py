@@ -6,7 +6,9 @@ import tempfile
 import threading
 from contextlib import suppress
 from datetime import UTC, datetime
+from pathlib import Path
 
+from branespace.app.runtime.storage.selection import initialize_selected_core
 from branespace.app.services.agents.runs.sequential.http.challenge.custody import (
     SequentialHttpCancellationCommand,
     SequentialHttpChallengeAbandonReason,
@@ -74,7 +76,7 @@ from tests.support.agents.sequential.http_cancellation import (
     FakeSequentialHttpCancellationPreflightReader,
 )
 from tests.support.computer.resources.descriptors import _descriptor
-from tests.support.substrate.command_idempotency import initialize_home
+from tests.support.substrate.home import sqlite_storage_provider
 
 _TOKEN = "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8"
 
@@ -563,8 +565,10 @@ def _start_preflight_and_reservation(
         idempotency_key=idempotency_key,
     )
     with tempfile.TemporaryDirectory() as tmpdir:
+        home = Path(tmpdir) / ".branespace"
+        initialize_selected_core(home)
         reservation = SequentialHttpIdempotencyCoordinator(
-            home=initialize_home(tmpdir)
+            storage_provider=sqlite_storage_provider(home)
         ).reserve_start(
             value=preflight.idempotency_input,
             idempotency_key=idempotency_key,
@@ -585,8 +589,10 @@ def _cancellation_preflight_and_reservation(
         idempotency_key=idempotency_key,
     )
     with tempfile.TemporaryDirectory() as tmpdir:
+        home = Path(tmpdir) / ".branespace"
+        initialize_selected_core(home)
         reservation = SequentialHttpIdempotencyCoordinator(
-            home=initialize_home(tmpdir)
+            storage_provider=sqlite_storage_provider(home)
         ).reserve_cancellation(
             value=preflight.idempotency_input,
             idempotency_key=idempotency_key,

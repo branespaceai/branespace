@@ -6,14 +6,9 @@ are never accepted as save selectors, grants, or invocation authority.
 """
 
 from collections.abc import Mapping
-from contextlib import closing
 from typing import Any
 
-from branespace.data_layer.sqlite.database.manager import connect_readonly_database, database_path
-from branespace.data_layer.sqlite.governance.connections.remote_catalog import (
-    SQLiteCatalogOperationStore,
-)
-from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
+from branespace.app.services.governance.connections.lifecycle.storage import connection_storage
 from branespace.kernel.domain.tools.agent.values.json_values import tool_value_digest
 
 _IDENTITY_FIELDS = (
@@ -53,7 +48,7 @@ def tool_selection_metadata(binding: Mapping[str, Any]) -> dict[str, str]:
     }
 
 
-def saved_tool_connection_ids(*, home, bindings) -> dict[str, str]:
+def saved_tool_connection_ids(*, home, bindings, storage_provider) -> dict[str, str]:
     """Project exact historical targets without making saved intent depend on readiness.
 
     A changed/expired catalog must not hide the Profile that needs repair. An
@@ -63,31 +58,35 @@ def saved_tool_connection_ids(*, home, bindings) -> dict[str, str]:
     selected = tuple(item for item in bindings if item["source_class"] == "remote_mcp")
     if not selected:
         return {}
+    provider = connection_storage(storage_provider)
+    with provider.session(readonly=True) as session, session.read_snapshot():
+        return _historical_connections(session.catalog_operations, selected)
+
+
+def _historical_connections(store, selected):
     connections, observations = {}, {}
     try:
-        with closing(connect_readonly_database(database_path(home))) as database:
-            store = SQLiteCatalogOperationStore(database, transactions=SQLiteUnitOfWork(database))
-            for binding in selected:
-                revision = binding["observed_catalog_revision"]
-                if revision not in observations:
-                    try:
-                        observations[revision] = store.historical_observation_at(revision)
-                    except Exception:
-                        observations[revision] = None
-                observation = observations[revision]
-                if observation is None:
-                    continue
-                record = observation.record.payload
-                scope = record["authority_scope"]
-                expected = {
-                    "source_id": scope["remote_source_id"],
-                    "remote_source_binding_digest": scope["remote_source_binding_digest"],
-                    "remote_client_binding_digest": scope["remote_client_binding_digest"],
-                    "connection_binding_digest": scope["connection_binding_digest"],
-                    "observed_catalog_digest": observation.terminal_fact["catalog_digest"],
-                }
-                if all(binding[key] == value for key, value in expected.items()):
-                    connections[binding["binding_id"]] = record["connection_id"]
+        for binding in selected:
+            revision = binding["observed_catalog_revision"]
+            if revision not in observations:
+                try:
+                    observations[revision] = store.historical_observation_at(revision)
+                except Exception:
+                    observations[revision] = None
+            observation = observations[revision]
+            if observation is None:
+                continue
+            record = observation.record.payload
+            scope = record["authority_scope"]
+            expected = {
+                "source_id": scope["remote_source_id"],
+                "remote_source_binding_digest": scope["remote_source_binding_digest"],
+                "remote_client_binding_digest": scope["remote_client_binding_digest"],
+                "connection_binding_digest": scope["connection_binding_digest"],
+                "observed_catalog_digest": observation.terminal_fact["catalog_digest"],
+            }
+            if all(binding[key] == value for key, value in expected.items()):
+                connections[binding["binding_id"]] = record["connection_id"]
     except Exception:
         # Inspection remains available even when a catalog's historical journal
         # cannot be recovered. Refresh/preparation must reject the missing target.

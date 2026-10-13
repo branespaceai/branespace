@@ -12,7 +12,6 @@ from branespace.app.services.governance.authorizations.custody.credentials impor
 )
 from branespace.app.services.governance.authorizations.custody.token import OAuthTokenCustody
 from branespace.bootstrap.adapters.secrets.registry import default_secret_vault_registry
-from branespace.data_layer.sqlite.governance.connections.store import SQLiteConnectionStore
 from branespace.kernel.domain.substrate.secrets import SecretRef
 from branespace.plugin_api.contracts.connection_authorization_oauth_v1 import (
     OAuthCodeExchangeResponse,
@@ -47,9 +46,7 @@ def _client_secret(attempt, approval):
             or inputs.registration.payload != approval.payload["parents"]["registration_record"]
         ):
             raise OAuthTokenAttemptUnavailable
-        connection, _ = SQLiteConnectionStore(store._db).get_active_with_event_revision(
-            inputs.origin.connection_id
-        )
+        connection = store.require_current_connection(attempt._operation)
         return SecretRef.parse(connection.secret_refs[requirement])
 
     ref = attempt._writer(selected)

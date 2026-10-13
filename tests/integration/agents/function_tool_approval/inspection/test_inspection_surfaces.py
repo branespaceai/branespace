@@ -14,6 +14,10 @@ from uuid import uuid4
 from fastapi.testclient import TestClient
 
 from branespace.app.cli.main import main
+from branespace.app.cli.sequential.function_tool_inspection import (
+    run_function_tool_inspect,
+    run_tool_receipts,
+)
 from branespace.app.server.features.agents.agent_runs.function_tool_inspection import (
     AppFunctionToolInspectionEndpoint,
 )
@@ -22,6 +26,7 @@ from branespace.kernel.domain.tools.agent.authority.scopes import FUNCTION_TOOLS
 from branespace.surfaces.http.application.asgi import create_asgi_app
 from branespace.surfaces.http.application.services import HttpServices
 from tests.support.http.fakes import FakeAuthorityVerifier, StaticStatusService
+from tests.support.substrate.home import sqlite_storage_provider
 
 IDENTITY = "00000000-0000-4000-8000-000000000001"
 RUN_PATH = f"/api/v1/agent-runs/{IDENTITY}/function-tool-inspection"
@@ -31,7 +36,13 @@ AUTHORIZATION = {"Authorization": "Bearer disposable-inspection-fixture"}
 
 def inspection_client(home):
     return TestClient(
-        create_asgi_app(services=services(AppFunctionToolInspectionEndpoint(app_home=home))),
+        create_asgi_app(
+            services=services(
+                AppFunctionToolInspectionEndpoint(
+                    storage_provider=sqlite_storage_provider(home), app_home=home
+                )
+            )
+        ),
         headers=AUTHORIZATION,
     )
 
@@ -258,10 +269,8 @@ def run_cli(values):
 
 class FunctionToolCliInspectionTests(unittest.TestCase):
     def test_new_read_commands_forward_exact_queries_and_keep_empty_page_successful(self):
-        with patch(
-            "branespace.app.cli.sequential.function_tool_inspection.read_function_tool_turn_receipts",
-            return_value=empty_page(),
-        ) as read:
+        read = Mock(return_value=empty_page())
+        with patch.dict("branespace.app.cli.main.inspection.COMMANDS", {run_tool_receipts: read}):
             code, stdout, stderr = run_cli(
                 [
                     "agent-sessions",
@@ -281,9 +290,9 @@ class FunctionToolCliInspectionTests(unittest.TestCase):
         self.assertEqual(read.call_args.kwargs["after_sequence"], 9)
         self.assertEqual(read.call_args.kwargs["page_limit"], 1)
         for state, expected in (("completed", 0), ("failed", 1), ("outcome_unknown", 1)):
-            with patch(
-                "branespace.app.cli.sequential.function_tool_inspection.inspect_function_tool_run",
-                return_value={"classification": state},
+            with patch.dict(
+                "branespace.app.cli.main.inspection.COMMANDS",
+                {run_function_tool_inspect: Mock(return_value={"classification": state})},
             ):
                 code, stdout, stderr = run_cli(["agent-runs", "function-tool-inspect", IDENTITY])
             self.assertEqual((code, stderr), (expected, ""))

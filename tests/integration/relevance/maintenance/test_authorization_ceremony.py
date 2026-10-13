@@ -6,6 +6,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
+from branespace.app.runtime.storage.selection import initialize_selected_core
 from branespace.app.services.relevance.maintenance.authorization import (
     active_relevance_host_projection_maintenance_scope_for_digest,
     list_active_relevance_host_projection_maintenance_scopes,
@@ -22,6 +23,7 @@ from branespace.app.services.relevance.maintenance.contracts import (
 from branespace.app.services.relevance.maintenance.planning import (
     RelevanceHostProjectionPlanner,
 )
+from branespace.app.services.relevance.persistence.projections import RelevanceProjectionStorage
 from branespace.app.services.relevance.query.authorization import (
     RelevanceAuthorizationCeremonyConflict,
     RelevanceAuthorizationCeremonyRejected,
@@ -29,9 +31,7 @@ from branespace.app.services.relevance.query.authorization import (
 from branespace.app.services.relevance.runtime.embedding_authority import require_embedding_grant
 from branespace.bootstrap.home.paths import ensure_home
 from branespace.data_layer.sqlite.database.manager import (
-    SQLiteDatabaseSessionFactory,
     database_path,
-    initialize_database_with_result,
 )
 from branespace.data_layer.sqlite.governance.permissions.scoped_store import (
     read_scoped_permission_grants,
@@ -41,6 +41,7 @@ from branespace.kernel.domain.models.model_embedding_authority import ModelEmbed
 from branespace.kernel.domain.relevance.host_projection_maintenance_authority import (
     RELEVANCE_HOST_PROJECTION_MAINTENANCE_PERMISSION_NAME,
 )
+from tests.support.substrate.home import sqlite_storage_provider
 from tests.unit.relevance.test_host_projection_maintenance_authority import _scope
 
 
@@ -48,10 +49,12 @@ class RelevanceMaintenanceAuthorizationCeremonyTests(unittest.TestCase):
     def test_stale_settings_identify_the_relevance_plugin_without_offering_a_grant(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:
             home = ensure_home(Path(temporary))
-            initialize_database_with_result(home)
+            initialize_selected_core(home)
             ceremony = _ceremony(home, _scope())
             review = RelevanceSettingsReview("example.vector", "1.0.0", "1.1.0")
-            ceremony._planner.prepare_authorization_route.side_effect = RelevanceSettingsReviewNeeded(review)
+            ceremony._planner.prepare_authorization_route.side_effect = (
+                RelevanceSettingsReviewNeeded(review)
+            )
             route = ceremony.inspect().routes[0]
             self.assertEqual(route.reason_code, "relevance.maintenance.settings_release_stale")
             self.assertEqual(route.settings_review, review)
@@ -62,7 +65,7 @@ class RelevanceMaintenanceAuthorizationCeremonyTests(unittest.TestCase):
     def test_missing_model_permission_is_actionable_and_grants_only_exact_model(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:
             home = ensure_home(Path(temporary))
-            initialize_database_with_result(home)
+            initialize_selected_core(home)
             scope = _scope()
             ceremony = _ceremony(home, scope)
             prepared = ceremony._planner.prepare_authorization_route.return_value
@@ -79,7 +82,7 @@ class RelevanceMaintenanceAuthorizationCeremonyTests(unittest.TestCase):
 
             def prepare(**_):
                 require_embedding_grant(
-                    app_home=home,
+                    storage=ceremony._storage,
                     caller_plugin_id="example.relevance",
                     authority_scope=model_scope,
                     binding_digest=binding,
@@ -118,7 +121,8 @@ class RelevanceMaintenanceAuthorizationCeremonyTests(unittest.TestCase):
             self.assertEqual(grants[0].capability_name, "model.embed")
             self.assertEqual(grants[0].authority_scope, model_scope.payload)
             self.assertEqual(
-                list_active_relevance_host_projection_maintenance_scopes(app_home=home), ()
+                _read_authority(ceremony, list_active_relevance_host_projection_maintenance_scopes),
+                (),
             )
             ceremony.grant(
                 source_plugin_id=scope.source_plugin_id,
@@ -133,7 +137,7 @@ class RelevanceMaintenanceAuthorizationCeremonyTests(unittest.TestCase):
     def test_grant_is_durable_restart_safe_separate_and_revocable(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:
             home = ensure_home(Path(temporary) / ".branespace")
-            initialize_database_with_result(home)
+            initialize_selected_core(home)
             scope = _scope()
             first = _ceremony(home, scope)
 
@@ -160,14 +164,15 @@ class RelevanceMaintenanceAuthorizationCeremonyTests(unittest.TestCase):
             self.assertNotEqual(records[0].capability_name, "model.embed")
             self.assertNotEqual(records[0].capability_name, "relevance.query")
             self.assertEqual(
-                list_active_relevance_host_projection_maintenance_scopes(
-                    app_home=home,
+                _read_authority(
+                    restarted, list_active_relevance_host_projection_maintenance_scopes
                 ),
                 (scope,),
             )
             self.assertEqual(
-                active_relevance_host_projection_maintenance_scope_for_digest(
-                    app_home=home,
+                _read_authority(
+                    restarted,
+                    active_relevance_host_projection_maintenance_scope_for_digest,
                     authority_scope_digest=scope.digest,
                 ),
                 scope,
@@ -184,14 +189,15 @@ class RelevanceMaintenanceAuthorizationCeremonyTests(unittest.TestCase):
                 RelevanceMaintenanceAuthorizationState.PERMISSION_NEEDED,
             )
             self.assertEqual(
-                list_active_relevance_host_projection_maintenance_scopes(
-                    app_home=home,
+                _read_authority(
+                    restarted, list_active_relevance_host_projection_maintenance_scopes
                 ),
                 (),
             )
             self.assertIsNone(
-                active_relevance_host_projection_maintenance_scope_for_digest(
-                    app_home=home,
+                _read_authority(
+                    restarted,
+                    active_relevance_host_projection_maintenance_scope_for_digest,
                     authority_scope_digest=scope.digest,
                 )
             )
@@ -199,7 +205,7 @@ class RelevanceMaintenanceAuthorizationCeremonyTests(unittest.TestCase):
     def test_unreadable_grant_registry_fails_closed_without_exposing_details(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:
             home = ensure_home(Path(temporary) / ".branespace")
-            initialize_database_with_result(home)
+            initialize_selected_core(home)
             ceremony = _ceremony(home, _scope())
 
             with patch(
@@ -220,8 +226,17 @@ class RelevanceMaintenanceAuthorizationCeremonyTests(unittest.TestCase):
             self.assertIsNone(route.authority_scope_digest)
 
 
+def _read_authority(ceremony, read, **values):
+    with ceremony._storage.open(readonly=True) as storage, storage.snapshot():
+        return read(storage=storage, **values)
+
+
 def _ceremony(home: Path, scope) -> RelevanceMaintenanceAuthorizationCeremony:
     planner = object.__new__(RelevanceHostProjectionPlanner)
+    planner._storage = RelevanceProjectionStorage(
+        home,
+        storage_provider=sqlite_storage_provider(home),
+    )
     source = SimpleNamespace(
         source_plugin_id=scope.source_plugin_id,
         relevance_routes=(SimpleNamespace(kind=RelevanceRouteKind.HOST_LOCAL_PROJECTION),),
@@ -240,7 +255,6 @@ def _ceremony(home: Path, scope) -> RelevanceMaintenanceAuthorizationCeremony:
     )
     return RelevanceMaintenanceAuthorizationCeremony(
         app_home=home,
-        database_sessions=SQLiteDatabaseSessionFactory(database_path(home)),
         planner=planner,
     )
 

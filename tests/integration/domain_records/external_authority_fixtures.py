@@ -369,14 +369,14 @@ class _ExternalAuthorityInvocationFixture(unittest.TestCase):
         self._patches.enter_context(
             patch.object(
                 admission,
-                "resolve_activated_connection_type",
+                "resolve_activated_connection_type_in_session",
                 return_value=self.connection_type,
             )
         )
         self._patches.enter_context(
             patch.object(
                 admission,
-                "resolve_global_default_connection",
+                "resolve_global_default_connection_in_session",
                 return_value=self.default_connection,
             )
         )

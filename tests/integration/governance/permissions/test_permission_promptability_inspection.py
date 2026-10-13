@@ -186,7 +186,7 @@ class PermissionPromptabilityInspectionTests(unittest.TestCase):
             self.assertEqual(result.promptability, "not_promptable")
             self.assertEqual(result.promptability_reason, "diagnostic unavailable")
             self.assertEqual(result.effective_grant_state, "unavailable")
-            self.assertEqual(result.database_error, "database missing")
+            self.assertEqual(result.database_error, "Permission persistence is unavailable.")
             self.assertFalse(database_path(app_home).exists())
 
     def test_permission_grant_read_error_is_diagnostic_unavailable(self) -> None:
@@ -208,7 +208,10 @@ class PermissionPromptabilityInspectionTests(unittest.TestCase):
             self.assertEqual(result.promptability_reason, "diagnostic unavailable")
             self.assertEqual(result.effective_grant_state, "unavailable")
             self.assertIsNotNone(result.grant_read_error)
-            self.assertIn("permission_grants", result.grant_read_error)
+            self.assertEqual(
+                result.grant_read_error,
+                "Permission grants contradict canonical authority or are unavailable.",
+            )
             self.assertIsNone(result.database_error)
             after_event_types = event_types(app_home)
             self.assertEqual(after_event_types, before_event_types)

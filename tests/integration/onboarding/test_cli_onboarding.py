@@ -6,13 +6,13 @@ import tempfile
 from pathlib import Path
 from unittest.mock import patch
 
+from branespace.app.runtime.storage.selection import initialize_selected_core
 from branespace.app.services.onboarding import (
     OnboardingApplyResult,
     OnboardingCommandOutcomeUnknown,
     OnboardingProviderPreparationResult,
 )
 from branespace.bootstrap.home.paths import ensure_home
-from branespace.data_layer.sqlite.database.manager import initialize_database
 from branespace.kernel.domain.governance.commands import LOCAL_CLI_COMMAND_ORIGIN
 from tests.support.substrate.cli import LocalCliTestCase
 
@@ -23,7 +23,7 @@ class OnboardingCliTests(LocalCliTestCase):
     def test_status_projects_the_shared_ollama_endpoint_suggestion(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             home = ensure_home(Path(tmpdir) / ".branespace")
-            initialize_database(home)
+            initialize_selected_core(home)
             code, stdout, stderr = self.run_cli(
                 [
                     "onboarding",
@@ -88,7 +88,7 @@ class OnboardingCliTests(LocalCliTestCase):
         with (
             patch("sys.stdin", stdin),
             patch(
-                "branespace.app.cli.commands.common.onboarding.apply_onboarding",
+                "branespace.app.cli.main.apply_onboarding",
                 return_value=result,
             ) as apply,
         ):
@@ -112,7 +112,7 @@ class OnboardingCliTests(LocalCliTestCase):
         )
         with (
             patch("sys.stdin", stdin),
-            patch("branespace.app.cli.commands.common.onboarding.apply_onboarding") as apply,
+            patch("branespace.app.cli.main.apply_onboarding") as apply,
         ):
             code, stdout, stderr = self.run_cli(_apply_args())
 
@@ -130,7 +130,7 @@ class OnboardingCliTests(LocalCliTestCase):
             restart_required=True,
         )
         with patch(
-            "branespace.app.cli.commands.common.onboarding.prepare_onboarding_provider",
+            "branespace.app.cli.main.prepare_onboarding_provider",
             return_value=result,
         ) as prepare:
             code, stdout, stderr = self.run_cli(
@@ -163,7 +163,7 @@ class OnboardingCliTests(LocalCliTestCase):
             completed_steps=("plugin:ai.branespace.core.models",),
         )
         with patch(
-            "branespace.app.cli.commands.common.onboarding.apply_onboarding",
+            "branespace.app.cli.main.apply_onboarding",
             side_effect=unknown,
         ) as apply:
             code, stdout, stderr = self.run_cli(_apply_args(include_stdin=False))
@@ -173,6 +173,23 @@ class OnboardingCliTests(LocalCliTestCase):
         self.assertIn("completed_steps:", stdout)
         self.assertIn("plugin:ai.branespace.core.models", stdout)
         self.assertIn("inspect status before another command", stderr)
+
+    def test_prepare_unknown_is_reported_once_with_completed_steps(self) -> None:
+        unknown = OnboardingCommandOutcomeUnknown(
+            "state is unknown", completed_steps=("plugin:ai.branespace.provider.openai:enabled",)
+        )
+        with patch(
+            "branespace.app.cli.main.prepare_onboarding_provider",
+            side_effect=unknown,
+        ) as prepare:
+            code, stdout, stderr = self.run_cli(
+                ["onboarding", "prepare-provider", "--provider", "openai"]
+            )
+        self.assertEqual(code, 1)
+        self.assertEqual(prepare.call_count, 1)
+        self.assertIn("plugin:ai.branespace.provider.openai:enabled", stdout)
+        self.assertIn("inspect status before another command", stderr)
+        self.assertNotIn("preparation failed", stderr)
 
 
 def _apply_args(*, include_stdin: bool = True) -> list[str]:

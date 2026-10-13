@@ -1,0 +1,352 @@
+"""Personal function-tool Profile intake on its selected Core transaction.
+
+The foreground owner claims the turn atomically with acceptance. This composes
+existing graph, ownership, receipt and lifecycle contracts; it grants no Run or
+worker custody. Routing uses the existing atomic target receipt. Attachments retain exact private
+ownership and explicit model-disclosure consent.
+"""
+
+from branespace.app.runtime.plugins.snapshot_imports import plugin_runtime_callback_gate
+from branespace.app.services.agents.conversations.messages.message_graph import (
+    store_text_blocks_content,
+)
+from branespace.app.services.agents.routing.storage import (
+    require_routing_admission,
+    require_routing_replay,
+    selected_route,
+)
+from branespace.app.services.agents.scheduling.admission import (
+    complete_scheduled_submission,
+    require_scheduled_replay,
+    selected_schedule,
+)
+from branespace.app.services.agents.sessions.context.preset_selection import _selection_from_record
+from branespace.app.services.agents.sessions.contracts.dtos import AgentSessionTurnSubmissionResult
+from branespace.app.services.agents.sessions.contracts.errors import (
+    AgentSessionBusy,
+    AgentSessionConflict,
+    AgentSessionUnavailable,
+)
+from branespace.app.services.agents.sessions.lifecycle.command_support import (
+    AGENT_SESSION_ACTOR_ID,
+    AGENT_SESSION_TURN_PROFILE_NAMESPACE,
+    AGENT_SESSION_TURN_SUBMIT_COMMAND,
+    _duplicate_invocation_id,
+    _idempotency_timestamps,
+    _timestamp_milliseconds,
+)
+from branespace.app.services.agents.sessions.lifecycle.completion_graph import (
+    _attachment_event_payload,
+)
+from branespace.app.services.agents.sessions.personal.acceptance import record_queued_turn
+from branespace.app.services.agents.sessions.personal.artifacts import require_attachments
+from branespace.app.services.agents.sessions.personal.projections import (
+    inspect_turn,
+    require_session,
+    turn_view,
+)
+from branespace.app.services.agents.sessions.personal.storage import (
+    SELECTED_FUNCTION_TOOL_PROFILES,
+    personal_operation,
+    personal_turn_session,
+)
+from branespace.app.services.agents.tools.preparation.storage import profile_read_session
+from branespace.kernel.domain.agents.sessions.session_turns import (
+    AgentSessionTurnValidationError,
+    validate_agent_session_turn_attachments,
+    validate_uuid,
+)
+from branespace.kernel.domain.governance.command_idempotency import (
+    CommandIdempotencyReservationState,
+    CommandIdempotencyScope,
+    command_idempotency_request_digest,
+)
+from branespace.kernel.domain.substrate.message_content import (
+    MessageContentValidationError,
+    message_content_bytes_from_text_blocks,
+)
+from branespace.kernel.domain.substrate.objects import ObjectId
+from branespace.kernel.domain.tools.agent.authority.scopes import (
+    function_tool_profile_accepts_artifacts,
+)
+
+
+def submit_turn(
+    service,
+    *,
+    profile,
+    session_id,
+    text_blocks,
+    generation_id,
+    idempotency_key,
+    web_roles=None,
+    attachments=(),
+    attachment_egress_confirmed=False,
+    routing_attempt_id=None,
+    remote_admission=None,
+):
+    from branespace.app.services.agents.sessions.lifecycle.submission import (
+        claim_turn_in_current_transaction,
+    )
+
+    execution_profile = profile.record.document.execution_profile
+    if profile.home != service.app_home or execution_profile not in SELECTED_FUNCTION_TOOL_PROFILES:
+        raise AgentSessionConflict("function-tool turn selection is invalid.")
+    try:
+        attachments = validate_agent_session_turn_attachments(
+            attachments, attachment_egress_confirmed=attachment_egress_confirmed
+        )
+    except AgentSessionTurnValidationError as exc:
+        raise AgentSessionConflict("function-tool turn attachments are invalid.") from exc
+    if not function_tool_profile_accepts_artifacts(execution_profile, bool(attachments)):
+        raise AgentSessionConflict("function-tool profile does not admit these attachments.")
+    session_id = validate_uuid("session_id", session_id)
+    generation_id = validate_uuid("generation_id", generation_id)
+    remote = remote_admission is not None
+    if remote:
+        from branespace.app.services.governance.remote_channels.control import _ChannelTurnAdmission
+
+        if (
+            type(remote_admission) is not _ChannelTurnAdmission
+            or web_roles is not None
+            or attachments
+            or attachment_egress_confirmed
+            or routing_attempt_id is not None
+            or idempotency_key != remote_admission.idempotency_key
+        ):
+            raise AgentSessionConflict("remote turn selection is invalid.")
+        remote_admission.require_selection(
+            home=service.app_home,
+            session_id=session_id,
+            preset_id=profile.record.preset_id,
+            preset_revision=profile.record.revision,
+            text_blocks=text_blocks,
+        )
+    actor = AGENT_SESSION_ACTOR_ID if not remote else remote_admission.binding.actor_id
+    origin = "remote.channel" if remote else "local.cli" if web_roles is None else "local.http"
+    presenter = None if web_roles is None else web_roles._surface.presenter_session_id
+    authority_scope = remote_admission.authority_scope if remote else f"app_home:{service.app_home}"
+    if web_roles is not None and (
+        web_roles.profile is not profile
+        or web_roles._surface.command_origin != origin
+        or web_roles._surface.authority_scope != authority_scope
+        or presenter is None
+    ):
+        raise AgentSessionConflict("function-tool Web turn preparation is invalid.")
+    if presenter is not None:
+        presenter = validate_uuid("web_presenter_session_id", presenter)
+    preparation = profile if web_roles is None else web_roles
+    service._require_ready()
+    service._require_source_contract()
+    preparation.require_current()
+    text_blocks = tuple(text_blocks)
+    try:
+        content_id = ObjectId.from_bytes(message_content_bytes_from_text_blocks(text_blocks))
+    except MessageContentValidationError as exc:
+        raise AgentSessionConflict("message content is invalid.") from exc
+    selection = _selection_from_record(profile.record, model_id=None)
+    receipt_scope = CommandIdempotencyScope(
+        command_name=AGENT_SESSION_TURN_SUBMIT_COMMAND,
+        command_origin=origin,
+        authority_scope=authority_scope,
+        profile_namespace=AGENT_SESSION_TURN_PROFILE_NAMESPACE,
+        requested_provider_id=selection.agent_provider_id,
+    )
+    digest = command_idempotency_request_digest(
+        scope=receipt_scope,
+        payload={
+            "session_id": session_id,
+            "submitted_content_object_id": content_id.value,
+            "execution_profile": execution_profile,
+            "preset_id": selection.preset_id,
+            "preset_revision": selection.preset_revision,
+            "agent_provider_id": selection.agent_provider_id,
+            "agent_provider_plugin_id": selection.agent_provider_plugin_id,
+            "conversation_authority_agent_provider_id": selection.agent_provider_id,
+            "conversation_authority_agent_provider_plugin_id": selection.agent_provider_plugin_id,
+            "web_presenter_session_id": presenter,
+            "model_provider_id": selection.model_provider_id,
+            "model_provider_plugin_id": selection.model_provider_plugin_id,
+            "model_id": selection.model_id,
+            "attachments": [_attachment_event_payload(item) for item in attachments],
+            "attachment_egress_confirmed": attachment_egress_confirmed,
+        },
+    )
+    now = service._clock()
+    timestamp = _timestamp_milliseconds(now)
+    receipt_now, expires = _idempotency_timestamps(now)
+    with personal_operation("function-tool turn could not be accepted."):
+        with profile_read_session(profile.home, profile.agent.generation) as source:
+            expected_history = source.history.current()
+        with (
+            plugin_runtime_callback_gate(),
+            personal_turn_session(service._execution, profiles=(execution_profile,)) as context,
+        ):
+            session, scope = context.session, context.scope
+            # Remote intake has its own route custody. It cannot grant the local
+            # background worker permission to claim this origin.
+            turns = session.turns if remote else context.turns
+            session.require_participants(scope)
+            session.history.require_current(expected_history, scope=scope)
+            require_session(context, session_id)
+            if remote:
+                from branespace.kernel.domain.agents.sessions.session_turns import (
+                    AGENT_SESSION_TURN_ACCEPTED_EVENT_TYPE,
+                )
+
+                authority = remote_admission.require_in_session(session, scope)
+                admitted = authority.admission(
+                    remote_admission.binding.route_id, remote_admission.message.external_id
+                )
+                if admitted is not None:
+                    original = session.events.get_event(admitted["result_event_id"])
+                    record = (
+                        None
+                        if original is None
+                        else inspect_turn(service, context, original.payload.get("turn_id"))
+                    )
+                    if (
+                        original is None
+                        or original.event_type != AGENT_SESSION_TURN_ACCEPTED_EVENT_TYPE
+                        or record is None
+                        or record.accepted_event_id != original.id
+                        or record.conversation_id != session_id
+                        or record.command_origin != origin
+                        or record.selection != selection
+                        or record.submitted_content_object_id != content_id.value
+                    ):
+                        raise AgentSessionConflict("remote input identity is already in use.")
+                    remote_admission.record_in_session(
+                        session, scope, now=now, result_event_id=original.id
+                    )
+                    return AgentSessionTurnSubmissionResult(
+                        turn=turn_view(service, context, record), duplicate=True
+                    ), None
+            route = selected_route(
+                context,
+                attempt_id=routing_attempt_id,
+                session_id=session_id,
+                selection=selection,
+                family="agent.run.composition_preset.sequential_function_tools_trusted_host.v1",
+                content_id=content_id.value,
+                key=idempotency_key,
+            )
+            scheduled = selected_schedule(
+                context,
+                home=service.app_home,
+                session_id=session_id,
+                key=idempotency_key,
+                route=route,
+                selection=selection,
+                content_id=content_id.value,
+                family="function_tools",
+            )
+            if route is None and scheduled is None:
+                session.intake.require_direct_submission_available(
+                    session_id, idempotency_key, scope=scope
+                )
+            preparation.require_current()
+            if session.agent_profile_presets.get(selection.preset_id) != profile.record:
+                raise AgentSessionConflict(
+                    "function-tool run profile changed before turn acceptance."
+                )
+            reservation = session.idempotency.reserve(
+                scope=receipt_scope,
+                idempotency_key=idempotency_key,
+                request_digest=digest,
+                selected_provider_id=selection.agent_provider_id,
+                invocation_id=None,
+                now=receipt_now,
+                expires_at=expires,
+            )
+            duplicate_id = _duplicate_invocation_id(reservation)
+            if duplicate_id is not None:
+                require_routing_replay(route, duplicate_id)
+                require_scheduled_replay(scheduled, duplicate_id)
+                record = inspect_turn(service, context, duplicate_id)
+                receipt = reservation.record
+                if (
+                    record.conversation_id != session_id
+                    or record.command_origin != origin
+                    or record.execution_profile != execution_profile
+                    or record.web_presenter_session_id != presenter
+                    or record.attachments != attachments
+                    or record.attachment_egress_confirmed != attachment_egress_confirmed
+                    or record.selection != selection
+                    or record.submitted_content_object_id != content_id.value
+                    or receipt is None
+                    or (receipt.trace_event_id, receipt.trace_event_sequence)
+                    != (record.accepted_event_id, record.accepted_event_sequence)
+                ):
+                    raise AgentSessionUnavailable("Turn submission receipt is inconsistent.")
+                if remote:
+                    remote_admission.record_in_session(
+                        session, scope, now=now, result_event_id=record.accepted_event_id
+                    )
+                return AgentSessionTurnSubmissionResult(
+                    turn=turn_view(service, context, record), duplicate=True
+                ), None
+            if reservation.state is CommandIdempotencyReservationState.CONFLICT:
+                raise AgentSessionConflict("idempotency key was already used for another turn.")
+            if reservation.state is not CommandIdempotencyReservationState.RESERVED:
+                raise AgentSessionUnavailable("turn submission idempotency is unavailable.")
+            if scheduled is not None:
+                session.intake.require_scheduled_submission_available(
+                    scheduled, route=route, scope=scope
+                )
+            else:
+                require_routing_admission(context, route)
+            if session.turns.active_for_conversation(session_id) is not None:
+                raise AgentSessionBusy("this session already has a queued or running turn.")
+            require_attachments(service, context, attachments)
+            stored = store_text_blocks_content(service.app_home, text_blocks)
+            record = record_queued_turn(
+                registry=context.registry,
+                transaction_scope=scope,
+                events=session.events,
+                turns=turns,
+                session_id=session_id,
+                selection=selection,
+                conversation_authority_selection=selection,
+                stored_input=stored,
+                execution_profile=execution_profile,
+                origin=origin,
+                actor_id=actor,
+                timestamp=timestamp,
+                normalized_attachments=attachments,
+                attachment_egress_confirmed=attachment_egress_confirmed,
+                web_presenter_session_id=presenter,
+            )
+            if remote:
+                remote_admission.record_in_session(
+                    session, scope, now=now, result_event_id=record.accepted_event_id
+                )
+            session.idempotency.complete(
+                expected_reservation=reservation.record,
+                scope=receipt_scope,
+                idempotency_key=idempotency_key,
+                selected_provider_id=selection.agent_provider_id,
+                invocation_id=record.turn_id,
+                trace_event_id=record.accepted_event_id,
+                trace_event_sequence=record.accepted_event_sequence,
+                now=receipt_now,
+            )
+            complete_scheduled_submission(context, scheduled, record.turn_id)
+            if route is not None:
+                session.routing_attempts.advance(
+                    route, state="submitted", turn_id=record.turn_id, scope=scope
+                )
+            record = claim_turn_in_current_transaction(
+                turns=turns,
+                events=session.events,
+                record=record,
+                generation_id=generation_id,
+                timestamp=timestamp,
+                actor_id=actor,
+            )
+            preparation.require_current()
+            session.require_participants(scope)
+            result = AgentSessionTurnSubmissionResult(
+                turn=turn_view(service, context, record), duplicate=False
+            )
+    return result, record

@@ -6,6 +6,7 @@ from collections.abc import Iterator, Mapping
 from pathlib import Path
 from unittest.mock import patch
 
+from branespace.app.runtime.storage.selection import select_core_storage
 from branespace.app.services.models.embedding import commands as model_embedding_commands
 from branespace.app.services.models.embedding import (
     grant_model_embedding_authority,
@@ -230,6 +231,7 @@ class _SwitchingModelRequest(Mapping[str, object]):
 
 def _grant_embedding_authority(fixture) -> None:
     grant_model_embedding_authority(
+        storage_provider=select_core_storage(fixture.app_home).conversation_storage(),
         home=fixture.app_home,
         caller_plugin_id=FIXTURE_CALLER_PLUGIN_ID,
         provider_id=FIXTURE_PROVIDER_ID,

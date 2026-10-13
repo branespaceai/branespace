@@ -9,9 +9,6 @@ from uuid import uuid4
 from branespace.app.server.features.agents.sequential_agent_run_composition_presets.function_tools import (
     AppFunctionToolPresetEndpoint,
 )
-from branespace.app.services.governance.authorizations.custody.credentials import (
-    OAuthCredentialVault,
-)
 from branespace.app.services.governance.authorizations.lifecycle import refresh
 from branespace.app.services.governance.connections.catalog.authority import (
     RemoteCatalogAuthorityOutcomeUnknown,
@@ -22,6 +19,7 @@ from branespace.app.services.governance.connections.catalog.discovery import (
 from tests.integration.extensions.authorization.catalog import test_oauth_mcp as oauth_fixture
 from tests.support.connections.fixtures import last_event_sequence
 from tests.support.extensions.mcp_gateway import fault_server, reply, tool
+from tests.support.substrate.home import sqlite_storage_provider
 
 from . import test_http_catalog_grants as grant_fixture
 from . import test_http_client_selection as http_fixture
@@ -151,7 +149,10 @@ class CatalogOAuthFailureHttpTests(unittest.TestCase):
         f.setUp()
         f.setup_catalog(expires_in=110, allow_refresh=True)
         profiles = AppFunctionToolPresetEndpoint(
-            app_home=f.home, plugin_source_roots=f.roots, mounted_runtime=f.commands._mounted
+            storage_provider=sqlite_storage_provider(f.home),
+            app_home=f.home,
+            plugin_source_roots=f.roots,
+            mounted_runtime=f.commands._mounted,
         )
         self.addCleanup(profiles.close)
         endpoint = profiles.remote_tools
@@ -193,9 +194,6 @@ class CatalogOAuthFailureHttpTests(unittest.TestCase):
                         "expires_in": 3600,
                     },
                 )
-            ),
-            patch.object(
-                refresh, "OAuthCredentialVault", side_effect=lambda: OAuthCredentialVault(f.vault)
             ),
             patch.object(refresh, "refresh_oauth_authorization", side_effect=after_refresh),
             patch.object(endpoint._authority, "_clock", side_effect=observed_clock),
@@ -309,6 +307,7 @@ class CatalogOAuthFailureHttpTests(unittest.TestCase):
         # A short credential enters the actual proactive refresh gate.
         f.setup_catalog(expires_in=110, allow_refresh=True)
         profiles = AppFunctionToolPresetEndpoint(
+            storage_provider=sqlite_storage_provider(f.home),
             app_home=f.home,
             plugin_source_roots=f.roots,
             mounted_runtime=f.commands._mounted,

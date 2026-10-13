@@ -28,14 +28,12 @@ from branespace.kernel.domain.tools.remote.client_selections import (
     replay_remote_client_selection,
 )
 from branespace.kernel.ports.substrate.transactions import TransactionRollbackOutcomeUnknownError
-
-
-class RemoteClientSelectionPersistenceError(RuntimeError):
-    """Fixed diagnostic without source, connection, or provider contents."""
-
-
-class RemoteClientSelectionConflict(RemoteClientSelectionPersistenceError):
-    """An exact canonical predecessor or identity changed."""
+from branespace.kernel.ports.tools.remote_client_selections import (
+    RemoteClientSelectionConflict as RemoteClientSelectionConflict,
+)
+from branespace.kernel.ports.tools.remote_client_selections import (
+    RemoteClientSelectionPersistenceError as RemoteClientSelectionPersistenceError,
+)
 
 
 class SQLiteRemoteClientSelectionStore:

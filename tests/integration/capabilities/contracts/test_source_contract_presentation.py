@@ -9,12 +9,16 @@ from pathlib import Path
 
 from fastapi.testclient import TestClient
 
+from branespace.app.runtime.storage.selection import initialize_selected_core
 from branespace.app.server.features.extensions.plugin_management.composition import (
     AppPluginLifecycleCommand,
     AppPluginListReader,
 )
 from branespace.bootstrap.home.paths import ensure_home
-from branespace.data_layer.sqlite.database.manager import initialize_database
+from branespace.data_layer.sqlite.agents.conversation_turns.composition import (
+    SQLiteConversationStorageProvider,
+)
+from branespace.data_layer.sqlite.database.manager import database_path
 from tests.integration.extensions.lifecycle.test_http_plugin_lifecycle import (
     AUTHORIZATION,
     identity_body,
@@ -30,7 +34,7 @@ class SourceContractPresentationTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
             home = ensure_home(root / "home")
-            initialize_database(home)
+            initialize_selected_core(home)
             sources = root / "plugins"
             for name in ("core.tools", "core.models", "core.conversations"):
                 target = sources / name
@@ -42,9 +46,15 @@ class SourceContractPresentationTests(unittest.TestCase):
             def app():
                 return route_app(
                     command=AppPluginLifecycleCommand(
-                        app_home=home, plugin_source_roots=(sources,)
+                        storage_provider=SQLiteConversationStorageProvider(database_path(home)),
+                        app_home=home,
+                        plugin_source_roots=(sources,),
                     ),
-                    reader=AppPluginListReader(app_home=home, plugin_source_roots=(sources,)),
+                    reader=AppPluginListReader(
+                        storage_provider=SQLiteConversationStorageProvider(database_path(home)),
+                        app_home=home,
+                        plugin_source_roots=(sources,),
+                    ),
                 )
 
             def entries(client):
@@ -73,6 +83,7 @@ class SourceContractPresentationTests(unittest.TestCase):
                 self.assertFalse(failed["runtime_loaded"])
                 # A changed source must not disguise an older still-mounted runtime.
                 loaded = AppPluginListReader(
+                    storage_provider=SQLiteConversationStorageProvider(database_path(home)),
                     app_home=home,
                     plugin_source_roots=(sources,),
                     runtime_loaded_plugin_ids=(TOOLS_ID,),

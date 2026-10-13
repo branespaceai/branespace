@@ -1,0 +1,1 @@
+"""MySQL durable store identity."""

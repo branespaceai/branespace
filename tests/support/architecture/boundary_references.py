@@ -431,23 +431,6 @@ def trace_storage_and_mutation_import_offenders(
     *,
     trace_root: Path,
 ) -> list[str]:
-    allowed_data_layer_members_by_trace_path = {
-        Path("commands.py"): {
-            # ADR-160 reuses the canonical direct-resource settlement trace.
-            "branespace.data_layer.sqlite.governance.authorizations.direct_invocations.SQLiteDirectResourceInvocationStore",
-            "branespace.data_layer.sqlite.database.manager.connect_existing_database",
-            "branespace.data_layer.sqlite.database.manager.database_path",
-            "branespace.data_layer.sqlite.database.manager.inspect_database",
-            "branespace.data_layer.sqlite.substrate.events.store.SQLiteEventStore",
-            "branespace.data_layer.sqlite.transactions.unit_of_work.SQLiteUnitOfWork",
-        },
-        Path("queries.py"): {
-            "branespace.data_layer.sqlite.database.manager.database_path",
-            "branespace.data_layer.sqlite.substrate.events.store.EventReadError",
-            "branespace.data_layer.sqlite.substrate.events.store.EventReadResult",
-            "branespace.data_layer.sqlite.substrate.events.store.read_event_results_by_type_after",
-        },
-    }
     forbidden_import_roots = (
         "branespace.app.server",
         "branespace.app.services.governance.permissions.commands",
@@ -500,21 +483,30 @@ def trace_storage_and_mutation_import_offenders(
     for path in trace_paths:
         trace_path = path.relative_to(trace_root)
         display = trace_path.as_posix()
-        allowed_data_layer_members = allowed_data_layer_members_by_trace_path.get(
-            trace_path,
-            set(),
-        )
+        read_module = "branespace.kernel.ports.substrate.events"
+        read_lines = {
+            node.lineno
+            for node in ast.walk(ast.parse(path.read_text(encoding="utf-8")))
+            if trace_path == Path("queries.py")
+            and isinstance(node, ast.ImportFrom)
+            and node.module == read_module
+            and tuple(alias.name for alias in node.names) == ("EventReadResult",)
+        }
         for reference in data_layer_import_member_references(path):
-            if reference.module_name not in allowed_data_layer_members:
-                offenders.append(
-                    f"{display} imports {reference.module_name} on line {reference.lineno}"
-                )
+            offenders.append(
+                f"{display} imports {reference.module_name} on line {reference.lineno}"
+            )
         for reference in broad_data_layer_import_references(path):
             offenders.append(
                 f"{display} imports {reference.module_name} on line {reference.lineno}"
             )
         for reference in import_references(path):
             if imports_forbidden_prefix(reference.module_name, forbidden_import_roots):
+                if reference.lineno in read_lines and reference.module_name in {
+                    read_module,
+                    read_module + ".EventReadResult",
+                }:
+                    continue
                 offenders.append(
                     f"{display} imports {reference.module_name} on line {reference.lineno}"
                 )
@@ -551,14 +543,6 @@ def forbidden_call_references(
 def invocation_storage_and_mutation_import_offenders(
     invocation_paths: tuple[Path, ...], *, invocation_root: Path
 ) -> list[str]:
-    oauth_data_layer_members = {
-        "branespace.data_layer.sqlite.governance.authorizations.direct_invocations.SQLiteDirectResourceInvocationStore",
-        "branespace.data_layer.sqlite.governance.authorizations.resource_use.prepare_resource_fences",
-        "branespace.data_layer.sqlite.governance.authorizations.resource_use.require_resource_reservation",
-        "branespace.data_layer.sqlite.database.manager.connect_existing_database",
-        "branespace.data_layer.sqlite.database.manager.database_path",
-        "branespace.data_layer.sqlite.transactions.unit_of_work.SQLiteUnitOfWork",
-    }
     forbidden_import_roots = (
         "branespace.app.server",
         "branespace.app.services.governance.permissions.commands",
@@ -599,16 +583,22 @@ def invocation_storage_and_mutation_import_offenders(
     offenders = []
 
     for path in invocation_paths:
-        # ADR-160's typed OAuth dispatcher owns its exact durable reservation/fences.
-        allowed_members = (
-            oauth_data_layer_members if path == invocation_root / "oauth.py" else set()
-        )
+        # ADR-168 permits this optional numeric recorder, not event appenders or
+        # a general events-service import at the provider membrane.
+        observation_module = "branespace.kernel.services.events.native_stats"
+        observation_lines = {
+            node.lineno
+            for node in ast.walk(ast.parse(path.read_text(encoding="utf-8")))
+            if path == invocation_root / "native_stats.py"
+            and isinstance(node, ast.ImportFrom)
+            and node.module == observation_module
+            and tuple(alias.name for alias in node.names) == ("InvocationNativeStats",)
+        }
         for reference in data_layer_import_member_references(path):
-            if reference.module_name not in allowed_members:
-                offenders.append(
-                    f"{path.relative_to(invocation_root)} imports "
-                    f"{reference.module_name} on line {reference.lineno}"
-                )
+            offenders.append(
+                f"{path.relative_to(invocation_root)} imports "
+                f"{reference.module_name} on line {reference.lineno}"
+            )
         for reference in broad_data_layer_import_references(path):
             offenders.append(
                 f"{path.relative_to(invocation_root)} imports "
@@ -616,6 +606,11 @@ def invocation_storage_and_mutation_import_offenders(
             )
         for reference in import_references(path):
             if imports_forbidden_prefix(reference.module_name, forbidden_import_roots):
+                if reference.lineno in observation_lines and reference.module_name in {
+                    observation_module,
+                    observation_module + ".InvocationNativeStats",
+                }:
+                    continue
                 offenders.append(
                     f"{path.relative_to(invocation_root)} imports "
                     f"{reference.module_name} on line {reference.lineno}"

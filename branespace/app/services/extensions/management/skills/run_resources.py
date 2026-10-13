@@ -17,9 +17,12 @@ from branespace.kernel.domain.agents.skills.skill_resources import (
 class RunSkillResources:
     """One admitted catalog, immutable staged resources, and content-free read receipts."""
 
-    def __init__(self, *, home: Path, roots, goal, record, workspace=None):
+    def __init__(self, *, home: Path, roots, goal, record, storage_provider, workspace=None):
         self._home = home
-        self._skills = {skill.id: skill for skill in installed_skills(home, roots)}
+        self._skills = {
+            skill.id: skill
+            for skill in installed_skills(home, roots, storage_provider=storage_provider)
+        }
         self._explicit = resolve_explicit_skills("\n".join(goal), tuple(self._skills.values()))
         self._record = record
         self._workspace = workspace

@@ -14,10 +14,7 @@ from branespace.app.runtime.plugins.sources import (
     discover_activation_manifest_candidates,
     discover_source_plugins,
 )
-from branespace.app.services.extensions.management.lifecycle.queries import (
-    activation_statuses_for_home,
-    lifecycle_records_for_home,
-)
+from branespace.app.services.extensions.runtime.loading.storage import selected_runtime_facts
 from branespace.app.services.extensions.views.assets import (
     PluginViewAssetValidationError,
     VerifiedPluginViewAsset,
@@ -40,6 +37,9 @@ from branespace.kernel.domain.extensions.plugin_views import (
 from branespace.kernel.domain.extensions.runtime_artifacts import (
     RuntimeArtifactValidationError,
 )
+from branespace.kernel.domain.substrate.storage import CoreStorageUnavailable
+from branespace.kernel.ports.extensions.configuration import PluginConfigurationStorageError
+from branespace.kernel.ports.extensions.runtime_storage import PluginRuntimeStorageProvider
 from branespace.kernel.services.extensions.plugins.activated_contracts import (
     ActivatedPluginManifest,
     currently_activated_plugin_manifests,
@@ -115,15 +115,26 @@ def list_activated_plugin_view_types(
     *,
     app_home: Path,
     plugin_source_roots: Iterable[Path],
+    storage_provider: PluginRuntimeStorageProvider,
+    expected_history=None,
 ) -> tuple[ActivatedPluginViewType, ...]:
+    lifecycle_records, activation_statuses, _ = _view_runtime_facts(
+        storage_provider, expected_history
+    )
+    return project_activated_plugin_view_types(
+        app_home=app_home,
+        plugin_source_roots=plugin_source_roots,
+        lifecycle_records=lifecycle_records,
+        activation_statuses=activation_statuses,
+    )
+
+
+def project_activated_plugin_view_types(
+    *, app_home, plugin_source_roots, lifecycle_records, activation_statuses
+) -> tuple[ActivatedPluginViewType, ...]:
+    """Verify view assets against supplied runtime facts without opening storage."""
     source_roots = tuple(Path(root) for root in plugin_source_roots)
     discovery = discover_source_plugins(source_roots)
-    lifecycle_records, lifecycle_error = lifecycle_records_for_home(app_home)
-    activation_statuses, activation_error = activation_statuses_for_home(app_home)
-    if lifecycle_error is not None or activation_error is not None:
-        raise PluginViewCatalogUnavailable(
-            "Activated plugin view declarations are temporarily unavailable."
-        )
     activated = currently_activated_plugin_manifests(
         lifecycle_records=lifecycle_records,
         activation_candidates=discover_activation_manifest_candidates(discovery),
@@ -189,6 +200,8 @@ def resolve_activated_plugin_view_type(
     *,
     app_home: Path,
     plugin_source_roots: Iterable[Path],
+    storage_provider: PluginRuntimeStorageProvider,
+    expected_history=None,
     declaring_plugin_id: str,
     plugin_version: str,
     view_type_id: str,
@@ -202,6 +215,8 @@ def resolve_activated_plugin_view_type(
         for item in list_activated_plugin_view_types(
             app_home=app_home,
             plugin_source_roots=plugin_source_roots,
+            storage_provider=storage_provider,
+            expected_history=expected_history,
         )
         if item.declaring_plugin_id == declaring_plugin_id
         and item.plugin_version == plugin_version
@@ -222,6 +237,8 @@ def read_activated_plugin_view_asset(
     *,
     app_home: Path,
     plugin_source_roots: Iterable[Path],
+    storage_provider: PluginRuntimeStorageProvider,
+    expected_history=None,
     declaring_plugin_id: str,
     plugin_version: str,
     view_type_id: str,
@@ -234,6 +251,7 @@ def read_activated_plugin_view_asset(
     size_bytes: int,
     content_digest: str,
 ) -> PluginViewAssetReadResult:
+    _, _, expected_history = _view_runtime_facts(storage_provider, expected_history)
     source_roots = tuple(Path(root) for root in plugin_source_roots)
     coordinate = {
         "declaring_plugin_id": declaring_plugin_id,
@@ -247,6 +265,8 @@ def read_activated_plugin_view_asset(
     view = resolve_activated_plugin_view_type(
         app_home=app_home,
         plugin_source_roots=source_roots,
+        storage_provider=storage_provider,
+        expected_history=expected_history,
         **coordinate,
     )
     expected = next(
@@ -272,6 +292,8 @@ def read_activated_plugin_view_asset(
             manifest=_activated_manifest_for_view(
                 app_home=app_home,
                 plugin_source_roots=source_roots,
+                storage_provider=storage_provider,
+                expected_history=expected_history,
                 view=view,
             ).manifest,
             snapshot=snapshot,
@@ -292,6 +314,8 @@ def read_activated_plugin_view_asset(
     current = resolve_activated_plugin_view_type(
         app_home=app_home,
         plugin_source_roots=source_roots,
+        storage_provider=storage_provider,
+        expected_history=expected_history,
         **coordinate,
     )
     if current != view:
@@ -438,13 +462,12 @@ def _activated_manifest_for_view(
     *,
     app_home: Path,
     plugin_source_roots: Iterable[Path],
+    storage_provider: PluginRuntimeStorageProvider,
+    expected_history=None,
     view: ActivatedPluginViewType,
 ) -> ActivatedPluginManifest:
     discovery = discover_source_plugins(tuple(Path(root) for root in plugin_source_roots))
-    lifecycle_records, lifecycle_error = lifecycle_records_for_home(app_home)
-    statuses, activation_error = activation_statuses_for_home(app_home)
-    if lifecycle_error is not None or activation_error is not None:
-        raise PluginViewCatalogUnavailable("Plugin view currentness is unavailable.")
+    lifecycle_records, statuses, _ = _view_runtime_facts(storage_provider, expected_history)
     matches = tuple(
         plugin
         for plugin in currently_activated_plugin_manifests(
@@ -483,3 +506,13 @@ def _bounded_projection_text(
     ):
         raise _PluginViewProjectionInvalid(f"Plugin view {field_name} is invalid for projection.")
     return value
+
+
+def _view_runtime_facts(storage_provider, expected_history):
+    try:
+        _, records, statuses, history = selected_runtime_facts(storage_provider)
+        if expected_history is not None and history != expected_history:
+            raise PluginViewCatalogUnavailable("Plugin view history changed.")
+        return records, statuses, history
+    except CoreStorageUnavailable, PluginConfigurationStorageError:
+        raise PluginViewCatalogUnavailable("Plugin view currentness is unavailable.") from None

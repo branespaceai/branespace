@@ -425,7 +425,7 @@ class SQLiteWriteQueueTests(unittest.TestCase):
             frames.assert_not_called()
             warning.assert_not_called()
 
-    def test_admission_diagnostics_distinguish_exact_host_failures_without_private_text(self):
+    def test_admission_diagnostics_do_not_expose_native_errors_or_private_text(self):
         for error_type in (
             write_queue.SQLiteWriterAdmissionTimeout,
             write_queue.SQLiteWriterAdmissionReentry,
@@ -436,7 +436,7 @@ class SQLiteWriteQueueTests(unittest.TestCase):
                 wrapped.__cause__ = error
                 for observed in (error, wrapped):
                     evidence = failure_evidence(observed)
-                    self.assertEqual(evidence[2], error_type.__name__)
+                    self.assertEqual(evidence[2], "unavailable")
                     self.assertNotIn("private", " ".join(evidence))
                 foreign = type("private_subclass", (error_type,), {})("private detail")
                 self.assertEqual(failure_evidence(foreign)[2], "unavailable")

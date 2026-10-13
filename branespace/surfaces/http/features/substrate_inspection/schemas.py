@@ -9,6 +9,7 @@ from branespace.kernel.domain.substrate.status import KernelStatus, StatusCheck
 from branespace.surfaces.http.features.substrate_inspection.contracts import (
     BraneListProjection,
     BraneProjection,
+    CoreStorageProjection,
     EventListProjection,
     EventProjection,
     InvalidEventProjection,
@@ -438,3 +439,27 @@ class KernelStatusResponse(BaseModel):
             healthy=status.healthy,
             checks=tuple(StatusCheckResponse.from_domain(check) for check in status.checks),
         )
+
+
+class CoreStorageDetailResponse(BaseModel):
+    model_config = {"from_attributes": True}
+
+    label: str
+    value: str
+    help: str
+
+
+class CoreStorageResponse(BaseModel):
+    engine: str
+    provider_id: str
+    profile: str
+    available: bool
+    home: str
+    store_id: str
+    history_id: str
+    selection_revision: int
+    details: tuple[CoreStorageDetailResponse, ...]
+
+    @classmethod
+    def from_projection(cls, projection: CoreStorageProjection) -> CoreStorageResponse:
+        return cls.model_validate(projection, from_attributes=True)

@@ -2,24 +2,11 @@
 
 from __future__ import annotations
 
-from contextlib import closing
-from pathlib import Path
-
 from branespace.app.services.agents.sessions.contracts.errors import (
     AgentSessionConflict,
     AgentSessionUnavailable,
 )
 from branespace.app.services.agents.sessions.lifecycle.command_support import _SESSION_READ_ERRORS
-from branespace.data_layer.sqlite.agents.composition_presets.store import (
-    SQLiteAgentRunCompositionPresetStore,
-)
-from branespace.data_layer.sqlite.agents.sequential_presets.store import (
-    SQLiteSequentialAgentRunCompositionPresetStore,
-)
-from branespace.data_layer.sqlite.database.manager import (
-    connect_readonly_database,
-    database_path,
-)
 from branespace.kernel.domain.agents.presets.composition_presets import (
     AgentRunCompositionPresetStatus,
 )
@@ -31,6 +18,7 @@ from branespace.kernel.domain.agents.presets.sequential_composition_presets impo
 from branespace.kernel.domain.agents.sessions.session_turns import (
     AgentSessionTurnSelection,
 )
+from branespace.kernel.ports.agents.conversation_storage import ConversationStorageError
 
 
 def _selection_from_record(record, *, model_id: str | None) -> AgentSessionTurnSelection:
@@ -73,12 +61,12 @@ def _conversation_authority_selection_for_sequential_turn(
 
 
 def _selection_from_current_preset(
-    *, app_home: Path, preset_id: str, preset_revision: str, model_id: str | None
+    *, storage_provider, preset_id: str, preset_revision: str, model_id: str | None
 ) -> AgentSessionTurnSelection:
     try:
-        with closing(connect_readonly_database(database_path(app_home))) as connection:
-            record = SQLiteAgentRunCompositionPresetStore(connection).get(preset_id)
-    except _SESSION_READ_ERRORS as exc:
+        with storage_provider.session(readonly=True) as session, session.read_snapshot():
+            record = session.presets.get(preset_id)
+    except (ConversationStorageError, *_SESSION_READ_ERRORS) as exc:
         raise AgentSessionUnavailable("selected run profile could not be read.") from exc
     if (
         record is None
@@ -90,12 +78,12 @@ def _selection_from_current_preset(
 
 
 def _selection_from_current_sequential_preset(
-    *, app_home: Path, preset_id: str, preset_revision: str, model_id: str | None
+    *, storage_provider, preset_id: str, preset_revision: str, model_id: str | None
 ) -> tuple[AgentSessionTurnSelection, str]:
     try:
-        with closing(connect_readonly_database(database_path(app_home))) as connection:
-            record = SQLiteSequentialAgentRunCompositionPresetStore(connection).get(preset_id)
-    except _SESSION_READ_ERRORS as exc:
+        with storage_provider.session(readonly=True) as session, session.read_snapshot():
+            record = session.sequential_presets.get(preset_id)
+    except (ConversationStorageError, *_SESSION_READ_ERRORS) as exc:
         raise AgentSessionUnavailable("selected sequential run profile could not be read.") from exc
     if (
         record is None

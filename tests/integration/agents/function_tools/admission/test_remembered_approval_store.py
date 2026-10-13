@@ -1,7 +1,6 @@
 """Event-derived remembered consent survives refresh and revocation fences new admission."""
 
 import io
-import json
 import unittest
 from contextlib import closing, redirect_stderr, redirect_stdout
 from unittest.mock import patch
@@ -9,6 +8,7 @@ from uuid import uuid4
 
 from branespace.app.cli.main import main
 from branespace.app.services.agents.tools.authority.consent_management import (
+    RememberedConsentManagementUnavailable,
     list_remembered_tool_consents,
     revoke_remembered_tool_consent,
 )
@@ -40,6 +40,7 @@ from tests.contract.tools.agent.test_run_approvals import (
 from tests.integration.agents.function_tools.admission import (
     test_operation_approval_store as fixture,
 )
+from tests.support.substrate.home import sqlite_storage_provider
 
 PROFILE = "preset_" + "a" * 32
 OTHER_PROFILE = "preset_" + "b" * 32
@@ -108,18 +109,26 @@ class RememberedApprovalStoreTests(unittest.TestCase):
             }
         )
         self.assertEqual(fresh.require_operation(derived, current=True), record)
-        page = list_remembered_tool_consents(home=f.home, profile_id=PROFILE)
-        self.assertEqual(page["approvals"][0]["tool_name"], "remote_update")
+        # This storage fixture deliberately has no private conversation or person.
+        # The real owned CLI/HTTP workflow is covered by the native worker contract.
+        with self.assertRaises(RememberedConsentManagementUnavailable):
+            list_remembered_tool_consents(
+                storage_provider=sqlite_storage_provider(f.home), profile_id=PROFILE
+            )
+        self.assertEqual(fresh.list_for_profile(PROFILE)[0].payload["tool_name"], "remote_update")
         arguments = dict(
-            home=f.home,
+            storage_provider=sqlite_storage_provider(f.home),
             profile_id=PROFILE,
             consent_id=record.payload["consent_id"],
             expected_revision=1,
             command_origin="local.cli",
         )
-        revoked = revoke_remembered_tool_consent(**arguments)
-        self.assertEqual(revoked["state"], "revoked")
-        self.assertEqual(revoke_remembered_tool_consent(**arguments), revoked)
+        with self.assertRaises(RememberedConsentManagementUnavailable):
+            revoke_remembered_tool_consent(**arguments)
+        with f.transactions.transaction() as scope:
+            revoked = fresh.revoke(scope=scope, expected=record, now=NOW)
+            self.assertEqual(fresh.revoke(scope=scope, expected=revoked, now=NOW), revoked)
+        self.assertEqual(revoked.payload["state"], "revoked")
         self.assertIsNone(fresh.find_active(**selectors))
         with self.assertRaises(ValueError):
             fresh.require_operation(derived, current=True)
@@ -139,7 +148,7 @@ class RememberedApprovalStoreTests(unittest.TestCase):
             )
         )
 
-    def test_cli_lists_and_revokes_persisted_consent_through_a_fresh_connection(self):
+    def test_cli_cannot_expose_or_revoke_an_unprovisioned_private_consent(self):
         record = self.publish("profile")
         f = self.fixture
         with closing(connect_existing_database(f.path)) as connection:
@@ -156,9 +165,9 @@ class RememberedApprovalStoreTests(unittest.TestCase):
             stdout, stderr = io.StringIO(), io.StringIO()
             with redirect_stdout(stdout), redirect_stderr(stderr):
                 status = main(["agent-tools", "remembered-approvals", *command])
-            self.assertEqual(status, 0, stderr.getvalue())
-            result = json.loads(stdout.getvalue())
-        self.assertEqual(result["approvals"][0]["state"], "revoked")
+            self.assertEqual(status, 1)
+            self.assertEqual(stdout.getvalue(), "")
+        self.assertEqual(self.store.get(record.payload["consent_id"]).payload["state"], "active")
 
     def test_only_freshness_coordinates_are_excluded_from_identity(self):
         binding = self.bindings.bindings[0]

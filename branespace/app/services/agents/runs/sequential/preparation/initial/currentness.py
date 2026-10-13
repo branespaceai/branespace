@@ -53,6 +53,7 @@ from branespace.app.services.agents.runs.sequential.preparation.session.consumpt
 from branespace.app.services.agents.runs.sequential.preparation.session.initialization import (
     InitializedSequentialAgentSessionCustody,
 )
+from branespace.app.services.agents.tools.preparation.storage import runtime_storage_provider
 from branespace.app.services.extensions.runtime import (
     MountedPluginRuntime,
     PluginRuntimeLoadingResult,
@@ -63,11 +64,6 @@ from branespace.app.services.models.inference.bound_invocations import (
     _PresealedModelInferenceChild,
 )
 from branespace.bootstrap.home.paths import resolve_home
-from branespace.data_layer.sqlite.database.manager import database_path
-from branespace.data_layer.sqlite.extensions.plugin_settings.store import (
-    PluginSettingsReadError,
-    read_plugin_settings,
-)
 from branespace.kernel.domain.agents.runs.agent_run_contracts import (
     AgentRunInitiator,
     AgentRunRequest,
@@ -220,17 +216,19 @@ class SequentialRunConsumedLiveCustody:
 
 
 class _SequentialAgentSettingsCurrentnessCustody:
-    """Fresh SQLite proof for the exact settings document sealed into a binding."""
+    """Selected-store proof for the exact settings document sealed into a binding."""
 
-    __slots__ = ("_app_home", "_owner_thread_id", "_worker_settings")
+    __slots__ = ("_provider", "_history", "_owner_thread_id", "_worker_settings")
 
     def __init__(
         self,
         *,
         app_home: Path,
+        runtime_snapshot: PluginRuntimeLoadingResult,
         worker_settings: AgentRunSequentialWorkerSettings,
     ) -> None:
-        self._app_home = app_home
+        self._provider = runtime_storage_provider(app_home, runtime_snapshot)
+        self._history = runtime_snapshot._publication_metadata.history
         self._worker_settings = worker_settings
         self._owner_thread_id = get_ident()
 
@@ -254,11 +252,10 @@ class _SequentialAgentSettingsCurrentnessCustody:
         ):
             return SequentialExecutionCurrentnessState.DENIED
         try:
-            current = read_plugin_settings(
-                database_path(self._app_home),
-                plugin_id=expected["plugin_id"],
-            )
-        except PluginSettingsReadError, OSError, ValueError:
+            with self._provider.session(readonly=True) as session, session.read_snapshot():
+                session.history.require_current(self._history)
+                current = session.settings.get(plugin_id=expected["plugin_id"])
+        except Exception:
             return SequentialExecutionCurrentnessState.UNAVAILABLE
         if expected["revision"] is None:
             return (
@@ -331,6 +328,18 @@ class SequentialRunInitialCurrentnessCustody:
         self._require_thread()
         return self._composition.memory_owner
 
+    def _storage_inputs(self, app_home: Path) -> dict:
+        """Keep persistence on the runtime publication captured with this owner."""
+
+        self._require_thread()
+        if resolve_home(app_home) != self._composition.app_home:
+            raise RuntimeError(_INITIAL_CURRENTNESS_UNAVAILABLE)
+        runtime = self._mounted_loading_result
+        return {
+            "storage_provider": runtime_storage_provider(app_home, runtime),
+            "expected_history": runtime._publication_metadata.history,
+        }
+
     def _require_exact_initial_inputs(
         self,
         *,
@@ -387,14 +396,18 @@ class SequentialRunInitialCurrentnessCustody:
                 or binding is not composition.binding
             ):
                 raise RuntimeError(_INITIAL_CURRENTNESS_UNAVAILABLE)
-            return _seal_sequential_run_consumption_authority(
+            sealed = _seal_sequential_run_consumption_authority(
                 app_home=composition.app_home,
                 prepare_result=composition.prepare_result,
                 binding=composition.binding,
                 authority_scope=composition.authority_scope,
                 model_child=composition.model.child,
+                storage_provider=self._mounted_loading_result._publication_metadata.storage_provider,
                 memory_owner=composition.memory_owner,
             )
+            if sealed.history != self._mounted_loading_result._publication_metadata.history:
+                raise RuntimeError(_INITIAL_CURRENTNESS_UNAVAILABLE)
+            return sealed
 
     def inspect_and_seal_before_consumption(
         self,
@@ -727,6 +740,7 @@ def _capture_sequential_run_initial_currentness_custody(
         )
         settings_currentness = _SequentialAgentSettingsCurrentnessCustody(
             app_home=home,
+            runtime_snapshot=mounted_runtime.loading_result,
             worker_settings=worker_settings,
         )
         if (

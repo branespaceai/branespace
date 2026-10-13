@@ -665,6 +665,7 @@ class _MemoryObserveContextController:
                 command_origin=self._command_origin,
                 vault=self._vault,
                 pre_provider_revalidation=self._revalidate_before_embedding_provider,
+                _mounted_runtime=self._mounted_runtime,
             )
         except BaseException as exc:
             with self._lock:
@@ -844,6 +845,7 @@ class _MemoryObserveContextController:
         final_grant = _inspect_current_memory_observe_authority(
             app_home=self._app_home,
             participant=current.participant,
+            runtime_snapshot=self._mounted_runtime.loading_result,
         )
         if final_grant is not _MemoryOperationAuthorityInspectionState.READY:
             return (
@@ -905,6 +907,7 @@ class _MemoryObserveContextController:
         final_grant = _inspect_current_memory_observe_authority(
             app_home=self._app_home,
             participant=current.participant,
+            runtime_snapshot=self._mounted_runtime.loading_result,
         )
         if final_grant is _MemoryOperationAuthorityInspectionState.DENIED:
             return "authority_denied"

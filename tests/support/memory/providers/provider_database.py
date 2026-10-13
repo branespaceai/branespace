@@ -8,6 +8,7 @@ from typing import Any
 
 import branespace.app.services.memory.operation_coordination.plans.currentness as plans_currentness_1
 import branespace.app.services.memory.operation_coordination.plans.runtime_evidence as plans_runtime_evidence_2
+from branespace.app.runtime.storage.selection import initialize_selected_core
 from branespace.app.services.extensions.management.lifecycle.commands import (
     activate_plugin,
     enable_plugin,
@@ -25,7 +26,6 @@ from branespace.bootstrap.home.paths import ensure_home
 from branespace.data_layer.sqlite.database.manager import (
     connect_database,
     database_path,
-    initialize_database,
 )
 from branespace.data_layer.sqlite.governance.permissions.scoped_store import (
     SQLiteScopedPermissionGrantStore,
@@ -62,7 +62,7 @@ class MemoryDatabaseFacetFixture:
     def __init__(self, root: Path) -> None:
         self.root = root
         self.app_home = ensure_home(root / ".branespace")
-        initialize_database(self.app_home)
+        initialize_selected_core(self.app_home)
         self.plugin_root = root / "plugins"
         self.plugin_root.mkdir()
         self.source_roots = (self.plugin_root,)

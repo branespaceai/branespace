@@ -6,11 +6,11 @@ from contextlib import closing
 from json import dumps, loads
 from pathlib import Path
 
+from branespace.app.runtime.storage.selection import initialize_selected_core
 from branespace.bootstrap.home.paths import ensure_home
 from branespace.data_layer.sqlite.database.manager import (
     connect_database,
     database_path,
-    initialize_database,
 )
 from branespace.data_layer.sqlite.extensions.plugins.store import SQLitePluginLifecycleStore
 from branespace.data_layer.sqlite.substrate.events.store import SQLiteEventStore
@@ -31,7 +31,7 @@ class ActivatedPluginContractQueryTests(unittest.TestCase):
         )
 
         with tempfile.TemporaryDirectory() as tmpdir:
-            root = Path(tmpdir)
+            root = Path(tmpdir).resolve()
             app_home = ensure_home(root / ".branespace")
             plugin_source_root = root / "plugins"
             activated_path = write_manifest(
@@ -70,7 +70,7 @@ class ActivatedPluginContractQueryTests(unittest.TestCase):
                 provides=("fixture.source_only",),
                 event_types=("fixture.source_only",),
             )
-            initialize_database(app_home)
+            initialize_selected_core(app_home)
 
             with closing(connect_database(database_path(app_home))) as connection:
                 lifecycle = SQLitePluginLifecycleStore(connection)
@@ -146,7 +146,7 @@ class ActivatedPluginContractQueryTests(unittest.TestCase):
         )
 
         with tempfile.TemporaryDirectory() as tmpdir:
-            root = Path(tmpdir)
+            root = Path(tmpdir).resolve()
             app_home = root / ".branespace"
             plugin_source_root = root / "plugins"
             write_manifest(
@@ -164,8 +164,8 @@ class ActivatedPluginContractQueryTests(unittest.TestCase):
 
         self.assertEqual(result.source_discovered_count, 1)
         self.assertEqual(result.activated_plugin_count, 0)
-        self.assertEqual(result.lifecycle_error, "database missing")
-        self.assertEqual(result.activation_error, "database missing")
+        self.assertEqual(result.lifecycle_error, "selected storage unavailable")
+        self.assertEqual(result.activation_error, "selected storage unavailable")
 
 
 def write_manifest(

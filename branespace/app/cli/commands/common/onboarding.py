@@ -13,10 +13,8 @@ from branespace.app.services.onboarding import (
     OnboardingCommandOutcomeUnknown,
     OnboardingPlanResult,
     OnboardingQueryError,
-    apply_onboarding,
     compile_onboarding_plan,
     inspect_onboarding,
-    prepare_onboarding_provider,
 )
 from branespace.kernel.domain.governance.commands import LOCAL_CLI_COMMAND_ORIGIN
 from branespace.kernel.domain.substrate.json_values import (
@@ -179,7 +177,7 @@ def run_onboarding_plan(args: argparse.Namespace) -> int:
     return 0
 
 
-def run_onboarding_apply(args: argparse.Namespace) -> int:
+def run_onboarding_apply(args: argparse.Namespace, *, command) -> int:
     secrets: dict[str, dict[str, str]] = {"inference": {}, "embedding": {}}
     if args.secrets_json_stdin:
         try:
@@ -188,7 +186,7 @@ def run_onboarding_apply(args: argparse.Namespace) -> int:
             return _failure("Onboarding apply failed", exc)
     try:
         settings = _settings_from_args(args)
-        result = apply_onboarding(
+        result = command(
             home=args.home,
             plugin_source_roots=plugin_source_roots_from_args(args),
             inference_provider_key=args.inference_provider,
@@ -216,7 +214,7 @@ def run_onboarding_apply(args: argparse.Namespace) -> int:
     return 0
 
 
-def run_onboarding_prepare_provider(args: argparse.Namespace) -> int:
+def run_onboarding_prepare_provider(args: argparse.Namespace, *, command) -> int:
     secrets: dict[str, str] = {}
     if args.secrets_json_stdin:
         try:
@@ -224,7 +222,7 @@ def run_onboarding_prepare_provider(args: argparse.Namespace) -> int:
         except ValueError as exc:
             return _failure("Onboarding provider preparation failed", exc)
     try:
-        result = prepare_onboarding_provider(
+        result = command(
             home=args.home,
             plugin_source_roots=plugin_source_roots_from_args(args),
             provider_key=args.provider,
@@ -233,6 +231,9 @@ def run_onboarding_prepare_provider(args: argparse.Namespace) -> int:
             command_origin=LOCAL_CLI_COMMAND_ORIGIN,
             expand_runtime_generation=True,
         )
+    except OnboardingCommandOutcomeUnknown as exc:
+        _print_completed_steps(exc.completed_steps)
+        return _failure("Onboarding outcome is unknown; inspect status before another command", exc)
     except (OnboardingCommandError, ValueError) as exc:
         _print_completed_steps(getattr(exc, "completed_steps", ()))
         return _failure("Onboarding provider preparation failed", exc)

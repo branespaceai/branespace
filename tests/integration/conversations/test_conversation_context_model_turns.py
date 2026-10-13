@@ -22,6 +22,9 @@ from branespace.app.services.agents.conversations.turns.context_model_turns impo
     CONVERSATION_CONTEXT_MODEL_TURN_INPUT_PROVENANCE_NOT_RECORDED_REASON,
     CONVERSATION_CONTEXT_MODEL_TURN_TERMINAL_EVENT_NOT_RECORDED_REASON,
 )
+from branespace.data_layer.sqlite.agents.conversation_turns.composition import (
+    SQLiteConversationStorageProvider,
+)
 from branespace.data_layer.sqlite.database.manager import database_path
 from branespace.data_layer.sqlite.substrate.relations.store import read_relations_for_target
 from branespace.kernel.domain.governance.commands import LOCAL_CLI_COMMAND_ORIGIN
@@ -66,6 +69,9 @@ class ContextBoundConversationModelTurnTests(unittest.TestCase):
                     message_limit=1,
                     text_character_budget=1,
                     command_origin=command_origin,
+                    storage_provider=SQLiteConversationStorageProvider(
+                        database_path(Path("/unused"))
+                    ),
                 )
             resolve_home.assert_not_called()
 
@@ -81,6 +87,7 @@ class ContextBoundConversationModelTurnTests(unittest.TestCase):
                 plugin_source_roots=plugin_source_roots,
                 text="prior one",
                 command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+                storage_provider=SQLiteConversationStorageProvider(database_path(app_home)),
             )
             appended = append_text_message(
                 home=app_home,
@@ -88,6 +95,7 @@ class ContextBoundConversationModelTurnTests(unittest.TestCase):
                 conversation_id=created.conversation_id,
                 text="prior two",
                 command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+                storage_provider=SQLiteConversationStorageProvider(database_path(app_home)),
             )
 
             result = run_context_bound_conversation_model_turn(
@@ -102,6 +110,7 @@ class ContextBoundConversationModelTurnTests(unittest.TestCase):
                 text_character_budget=200,
                 command_origin=LOCAL_CLI_COMMAND_ORIGIN,
                 reveal_output=False,
+                storage_provider=SQLiteConversationStorageProvider(database_path(app_home)),
             )
 
             window = window_conversation_messages(
@@ -109,6 +118,7 @@ class ContextBoundConversationModelTurnTests(unittest.TestCase):
                 conversation_id=created.conversation_id,
                 limit=10,
                 include_content=True,
+                storage_provider=SQLiteConversationStorageProvider(database_path(app_home)),
             )
             invocation_relations = read_relations_for_target(
                 database_path(app_home),
@@ -170,6 +180,7 @@ class ContextBoundConversationModelTurnTests(unittest.TestCase):
                 plugin_source_roots=plugin_source_roots,
                 text=history_text,
                 command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+                storage_provider=SQLiteConversationStorageProvider(database_path(app_home)),
             )
 
             result = run_context_bound_conversation_model_turn(
@@ -184,12 +195,14 @@ class ContextBoundConversationModelTurnTests(unittest.TestCase):
                 text_character_budget=200,
                 command_origin=LOCAL_CLI_COMMAND_ORIGIN,
                 reveal_output=True,
+                storage_provider=SQLiteConversationStorageProvider(database_path(app_home)),
             )
             window = window_conversation_messages(
                 home=app_home,
                 conversation_id=created.conversation_id,
                 limit=10,
                 include_content=True,
+                storage_provider=SQLiteConversationStorageProvider(database_path(app_home)),
             )
 
         expected_output = f"scoped: {history_text} {current_text}"
@@ -211,6 +224,7 @@ class ContextBoundConversationModelTurnTests(unittest.TestCase):
                 plugin_source_roots=plugin_source_roots,
                 text="too long for budget",
                 command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+                storage_provider=SQLiteConversationStorageProvider(database_path(app_home)),
             )
 
             result = run_context_bound_conversation_model_turn(
@@ -224,6 +238,7 @@ class ContextBoundConversationModelTurnTests(unittest.TestCase):
                 message_limit=5,
                 text_character_budget=1,
                 command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+                storage_provider=SQLiteConversationStorageProvider(database_path(app_home)),
             )
 
             window = window_conversation_messages(
@@ -231,6 +246,7 @@ class ContextBoundConversationModelTurnTests(unittest.TestCase):
                 conversation_id=created.conversation_id,
                 limit=10,
                 include_content=True,
+                storage_provider=SQLiteConversationStorageProvider(database_path(app_home)),
             )
 
         self.assertEqual(result.state, "failed")
@@ -251,6 +267,7 @@ class ContextBoundConversationModelTurnTests(unittest.TestCase):
                 plugin_source_roots=plugin_source_roots,
                 text="prior safe",
                 command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+                storage_provider=SQLiteConversationStorageProvider(database_path(app_home)),
             )
             attach_extra_text_content_object(
                 app_home,
@@ -269,12 +286,14 @@ class ContextBoundConversationModelTurnTests(unittest.TestCase):
                 message_limit=5,
                 text_character_budget=200,
                 command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+                storage_provider=SQLiteConversationStorageProvider(database_path(app_home)),
             )
             window = window_conversation_messages(
                 home=app_home,
                 conversation_id=created.conversation_id,
                 limit=10,
                 include_content=True,
+                storage_provider=SQLiteConversationStorageProvider(database_path(app_home)),
             )
 
         self.assertEqual(result.state, "failed")
@@ -300,6 +319,7 @@ class ContextBoundConversationModelTurnTests(unittest.TestCase):
                 plugin_source_roots=plugin_source_roots,
                 text="prior context",
                 command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+                storage_provider=SQLiteConversationStorageProvider(database_path(app_home)),
             )
 
             result = run_context_bound_conversation_model_turn(
@@ -313,6 +333,7 @@ class ContextBoundConversationModelTurnTests(unittest.TestCase):
                 message_limit=5,
                 text_character_budget=200,
                 command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+                storage_provider=SQLiteConversationStorageProvider(database_path(app_home)),
             )
 
             window = window_conversation_messages(
@@ -320,6 +341,7 @@ class ContextBoundConversationModelTurnTests(unittest.TestCase):
                 conversation_id=created.conversation_id,
                 limit=10,
                 include_content=True,
+                storage_provider=SQLiteConversationStorageProvider(database_path(app_home)),
             )
 
         self.assertEqual(result.state, "failed")
@@ -340,6 +362,7 @@ class ContextBoundConversationModelTurnTests(unittest.TestCase):
                 plugin_source_roots=plugin_source_roots,
                 text="prior context",
                 command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+                storage_provider=SQLiteConversationStorageProvider(database_path(app_home)),
             )
 
             with patch.object(
@@ -358,6 +381,7 @@ class ContextBoundConversationModelTurnTests(unittest.TestCase):
                     message_limit=5,
                     text_character_budget=200,
                     command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+                    storage_provider=SQLiteConversationStorageProvider(database_path(app_home)),
                 )
 
             window = window_conversation_messages(
@@ -365,6 +389,7 @@ class ContextBoundConversationModelTurnTests(unittest.TestCase):
                 conversation_id=created.conversation_id,
                 limit=10,
                 include_content=True,
+                storage_provider=SQLiteConversationStorageProvider(database_path(app_home)),
             )
 
         self.assertEqual(result.state, "failed")
@@ -385,6 +410,7 @@ class ContextBoundConversationModelTurnTests(unittest.TestCase):
                 plugin_source_roots=plugin_source_roots,
                 text="prior context",
                 command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+                storage_provider=SQLiteConversationStorageProvider(database_path(app_home)),
             )
             original_record_relation = (
                 message_graph._record_message_model_invocation_relation_in_current_transaction
@@ -414,6 +440,7 @@ class ContextBoundConversationModelTurnTests(unittest.TestCase):
                     message_limit=5,
                     text_character_budget=200,
                     command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+                    storage_provider=SQLiteConversationStorageProvider(database_path(app_home)),
                 )
 
             invocation_relations = read_relations_for_target(
@@ -427,6 +454,7 @@ class ContextBoundConversationModelTurnTests(unittest.TestCase):
                 conversation_id=created.conversation_id,
                 limit=10,
                 include_content=True,
+                storage_provider=SQLiteConversationStorageProvider(database_path(app_home)),
             )
 
         self.assertEqual(result.state, "failed")
@@ -460,11 +488,10 @@ class ContextBoundConversationModelTurnTests(unittest.TestCase):
                 plugin_source_roots=plugin_source_roots,
                 text="prior context",
                 command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+                storage_provider=SQLiteConversationStorageProvider(database_path(app_home)),
             )
 
-            with patch.object(
-                service, "read_model_invocation_terminal_event_after", return_value=None
-            ):
+            with patch.object(service, "terminal_model_fact", return_value=None):
                 result = run_context_bound_conversation_model_turn(
                     home=app_home,
                     plugin_source_roots=plugin_source_roots,
@@ -476,6 +503,7 @@ class ContextBoundConversationModelTurnTests(unittest.TestCase):
                     message_limit=5,
                     text_character_budget=200,
                     command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+                    storage_provider=SQLiteConversationStorageProvider(database_path(app_home)),
                 )
 
             window = window_conversation_messages(
@@ -483,6 +511,7 @@ class ContextBoundConversationModelTurnTests(unittest.TestCase):
                 conversation_id=created.conversation_id,
                 limit=10,
                 include_content=True,
+                storage_provider=SQLiteConversationStorageProvider(database_path(app_home)),
             )
 
         self.assertEqual(result.state, "failed")
@@ -505,6 +534,7 @@ class ContextBoundConversationModelTurnTests(unittest.TestCase):
                 plugin_source_roots=plugin_source_roots,
                 text="prior context",
                 command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+                storage_provider=SQLiteConversationStorageProvider(database_path(app_home)),
             )
 
             result = run_context_bound_conversation_model_turn(
@@ -519,6 +549,7 @@ class ContextBoundConversationModelTurnTests(unittest.TestCase):
                 text_character_budget=200,
                 command_origin=LOCAL_CLI_COMMAND_ORIGIN,
                 reveal_output=True,
+                storage_provider=SQLiteConversationStorageProvider(database_path(app_home)),
             )
 
         self.assertEqual(result.state, "succeeded")

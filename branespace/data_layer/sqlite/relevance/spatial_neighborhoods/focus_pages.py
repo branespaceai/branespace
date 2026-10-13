@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import sqlite3
 from contextlib import closing
-from dataclasses import dataclass
 from pathlib import Path
 
 from branespace.data_layer.sqlite.database.manager import (
@@ -13,98 +12,21 @@ from branespace.kernel.domain.agents.sessions.session_turns import (
     AgentSessionTurnValidationError,
     validate_uuid,
 )
+from branespace.kernel.ports.relevance.spatial_candidates import (
+    MAX_SPATIAL_SEMANTIC_FOCUS_PAGE_MESSAGE_ITEMS,
+    MAX_SPATIAL_SEMANTIC_FOCUS_PAGE_TURNS,
+    SpatialSemanticFocusPage,
+    SpatialSemanticFocusPageCursor,
+    SpatialSemanticFocusPageStoreError,
+    SpatialSemanticFocusPageValidationError,
+    SpatialSemanticFocusRecordSet,
+    _validate_corpus_revision,
+    _validate_turn_ids,
+)
 
 from .store import SpatialSemanticCandidateRecord
 
-MAX_SPATIAL_SEMANTIC_FOCUS_PAGE_TURNS = 8
-MAX_SPATIAL_SEMANTIC_FOCUS_PAGE_MESSAGE_ITEMS = 16
-
 _FOCUS_PAGE_LOOKAHEAD_TURNS = MAX_SPATIAL_SEMANTIC_FOCUS_PAGE_TURNS + 1
-_SIGNED_64_MAX = (1 << 63) - 1
-
-
-class SpatialSemanticFocusPageValidationError(ValueError):
-    """Raised when an internal focus-page coordinate or revision pin is invalid."""
-
-
-class SpatialSemanticFocusPageStoreError(RuntimeError):
-    """Raised when the bounded focus-page projection cannot be read."""
-
-
-@dataclass(frozen=True, slots=True, repr=False)
-class SpatialSemanticFocusPageCursor:
-    """Opaque application-internal keyset coordinate bound to one corpus revision.
-
-    The cursor is not a transport token. The application layer owns the strong
-    conversation-corpus revision read and must revalidate that revision around
-    every page. Binding the coordinate here prevents accidental reuse across a
-    different focus, exact-turn request, or revision.
-    """
-
-    _focus_session_id: str
-    _focus_turn_id: str | None
-    _corpus_revision: int
-    _accepted_event_sequence: int
-    _turn_id: str
-
-    def __post_init__(self) -> None:
-        try:
-            validate_uuid("focus_session_id", self._focus_session_id)
-            if self._focus_turn_id is not None:
-                validate_uuid("focus_turn_id", self._focus_turn_id)
-            validate_uuid("turn_id", self._turn_id)
-        except AgentSessionTurnValidationError as exc:
-            raise SpatialSemanticFocusPageValidationError(
-                "focus page cursor identity is invalid."
-            ) from exc
-        _validate_corpus_revision(self._corpus_revision)
-        if (
-            type(self._accepted_event_sequence) is not int
-            or not 1 <= self._accepted_event_sequence <= _SIGNED_64_MAX
-        ):
-            raise SpatialSemanticFocusPageValidationError("focus page cursor sequence is invalid.")
-
-    def _require_binding(
-        self,
-        *,
-        focus_session_id: str,
-        focus_turn_id: str | None,
-        corpus_revision: int,
-    ) -> None:
-        if (
-            self._focus_session_id != focus_session_id
-            or self._focus_turn_id != focus_turn_id
-            or self._corpus_revision != corpus_revision
-        ):
-            raise SpatialSemanticFocusPageValidationError(
-                "focus page cursor does not match the requested focus revision."
-            )
-
-    def _sql_coordinate(self) -> tuple[int, str]:
-        return self._accepted_event_sequence, self._turn_id
-
-
-@dataclass(frozen=True, slots=True)
-class SpatialSemanticFocusPage:
-    focus_session_id: str
-    focus_turn_id: str | None
-    corpus_revision: int
-    focus_archived: bool
-    focus_title: str | None
-    records: tuple[SpatialSemanticCandidateRecord, ...]
-    next_cursor: SpatialSemanticFocusPageCursor | None
-
-    @property
-    def message_item_count(self) -> int:
-        return len(self.records) * 2
-
-
-@dataclass(frozen=True, slots=True)
-class SpatialSemanticFocusRecordSet:
-    focus_session_id: str
-    corpus_revision: int
-    focus_archived: bool
-    records: tuple[SpatialSemanticCandidateRecord, ...]
 
 
 def read_spatial_semantic_focus_page(
@@ -401,21 +323,6 @@ def _record(row: sqlite3.Row) -> SpatialSemanticCandidateRecord:
         accepted_event_sequence=row["accepted_event_sequence"],
         completed_event_sequence=row["completed_event_sequence"],
     )
-
-
-def _validate_corpus_revision(value: int) -> int:
-    if type(value) is not int or not 0 <= value <= _SIGNED_64_MAX:
-        raise SpatialSemanticFocusPageValidationError("conversation corpus revision is invalid.")
-    return value
-
-
-def _validate_turn_ids(value: tuple[str, ...]) -> tuple[str, ...]:
-    if type(value) is not tuple or not 1 <= len(value) <= MAX_SPATIAL_SEMANTIC_FOCUS_PAGE_TURNS:
-        raise SpatialSemanticFocusPageValidationError("focus record turn_ids are invalid.")
-    normalized = tuple(validate_uuid("turn_id", turn_id) for turn_id in value)
-    if len(set(normalized)) != len(normalized):
-        raise SpatialSemanticFocusPageValidationError("focus record turn_ids are invalid.")
-    return normalized
 
 
 __all__ = (

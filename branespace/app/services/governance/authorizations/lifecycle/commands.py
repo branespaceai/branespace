@@ -1,21 +1,11 @@
 """OAuth connection entry and bounded, credential-free operation inspection."""
 
-from contextlib import closing
-
 from branespace.app.services.governance.authorizations.ceremony.discovery import (
     open_oauth_metadata_discovery,
 )
-from branespace.bootstrap.home.paths import resolve_home
-from branespace.data_layer.sqlite.database.manager import connect_readonly_database, database_path
-from branespace.data_layer.sqlite.governance.authorizations.ceremonies import (
-    SQLiteAuthorizationCeremonyStore,
-)
-from branespace.data_layer.sqlite.governance.authorizations.refresh import (
-    AuthorizationCeremonyConflict,
-    require_refresh_grant,
-)
-from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
+from branespace.app.services.governance.connections.lifecycle.storage import connection_storage
 from branespace.kernel.domain.substrate.connections import validate_connection_id
+from branespace.kernel.ports.external_authorizations.ceremonies import AuthorizationCeremonyConflict
 from branespace.plugin_api.contracts.connection_authorization_oauth_v1 import (
     OAUTH_AUTHORIZATION_PROFILE_ID,
 )
@@ -36,6 +26,7 @@ def connect_from_controlling_terminal(
     replace_existing=False,
     connection_id=None,
     consumer_class="remote_mcp",
+    storage_provider,
 ):
     with open_oauth_metadata_discovery(
         home=home,
@@ -47,6 +38,7 @@ def connect_from_controlling_terminal(
         replace_existing=replace_existing,
         connection_id=connection_id,
         consumer_class=consumer_class,
+        storage_provider=storage_provider,
     ) as attempt:
         attempt.read("protected_resource")
         attempt.read("authorization_server")
@@ -84,14 +76,13 @@ def operation_status(snapshot, operation_id):
     }
 
 
-def inspect_oauth_operation(*, home, operation_id):
+def inspect_oauth_operation(*, home, operation_id, storage_provider):
     def unavailable(*_):
         raise RuntimeError("oauth_inspection_cannot_authorize")
 
-    with closing(connect_readonly_database(database_path(resolve_home(home)))) as db:
-        store = SQLiteAuthorizationCeremonyStore(
-            db,
-            transactions=SQLiteUnitOfWork(db),
+    provider = connection_storage(storage_provider)
+    with provider.session(readonly=True) as storage, storage.read_snapshot():
+        store = storage.authorization_ceremony_store(
             require_parents_current=unavailable,
             require_presenter_decision=unavailable,
             require_coordinator_start=unavailable,
@@ -103,17 +94,16 @@ def inspect_oauth_operation(*, home, operation_id):
         return operation_status(snapshot, operation_id)
 
 
-def inspect_oauth_authorization(*, home, connection_id):
+def inspect_oauth_authorization(*, home, connection_id, storage_provider):
     """Saved authorization metadata only; this read neither refreshes nor grants resource use."""
     validate_connection_id(connection_id)
 
     def unavailable(*_):
         raise RuntimeError("oauth_inspection_cannot_authorize")
 
-    with closing(connect_readonly_database(database_path(resolve_home(home)))) as db:
-        store = SQLiteAuthorizationCeremonyStore(
-            db,
-            transactions=SQLiteUnitOfWork(db),
+    provider = connection_storage(storage_provider)
+    with provider.session(readonly=True) as storage, storage.read_snapshot():
+        store = storage.authorization_ceremony_store(
             require_parents_current=unavailable,
             require_presenter_decision=unavailable,
             require_coordinator_start=unavailable,
@@ -127,8 +117,8 @@ def inspect_oauth_authorization(*, home, connection_id):
                     for a in snapshot.approvals
                     if a.digest == snapshot.binding["ceremony_approval_digest"]
                 )
-                require_refresh_grant(
-                    db, authority=maintenance_scope(binding=snapshot.binding, approval=approval)
+                store.require_refresh_grant(
+                    authority=maintenance_scope(binding=snapshot.binding, approval=approval)
                 )
             except StopIteration, ValueError, AuthorizationCeremonyConflict:
                 pass

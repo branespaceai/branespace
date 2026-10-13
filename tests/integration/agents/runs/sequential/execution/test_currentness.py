@@ -134,6 +134,7 @@ from tests.support.memory.operations.operation_plan_dependencies import (
     _build_dependency_fixture,
     _retention_dependency,
 )
+from tests.support.substrate.home import sqlite_session
 
 _PLAN_COMMITMENT = "hmac-sha256:" + ("a" * 64)
 _WORKER_GENERATION_ID = "10000000-0000-4000-8000-000000000001"
@@ -164,9 +165,8 @@ class SequentialAgentCurrentnessTests(unittest.TestCase):
                     transactions=transactions,
                 )
                 predicate = harness.claim.bind_move_session_predicate(
-                    connection=connection,
-                    transactions=transactions,
                     currentness=harness.custody,
+                    storage=sqlite_session(connection, transactions),
                 )
                 with transactions.transaction() as scope:
                     revision = predicate.require_callback_admission_in_current_transaction(
@@ -227,9 +227,8 @@ class SequentialAgentCurrentnessTests(unittest.TestCase):
                     transactions=transactions,
                 )
                 predicate = harness.claim.bind_move_session_predicate(
-                    connection=connection,
-                    transactions=transactions,
                     currentness=harness.custody,
+                    storage=sqlite_session(connection, transactions),
                 )
                 with transactions.transaction() as scope:
                     predicate.require_callback_admission_in_current_transaction(
@@ -299,8 +298,8 @@ class SequentialAgentCurrentnessTests(unittest.TestCase):
 
             physical_lock_id = harness.claim.binding.computer_binding["physical_resource_lock_id"]
             with patch.object(
-                computer_currentness_module,
-                "durable_quarantined_computer_resource_lock_ids",
+                type(harness.computer_proof),
+                "_quarantine_snapshot",
                 return_value=(physical_lock_id,),
             ):
                 lifecycle_result = harness.custody.inspect_lifecycle_currentness(

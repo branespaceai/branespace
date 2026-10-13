@@ -9,11 +9,11 @@ from pathlib import Path
 from branespace.app.services.agents.runs.sequential.callbacks.computer.execution.inspection import (
     SequentialRunComputerOperationInspector,
 )
-from branespace.app.services.agents.runs.sequential.callbacks.computer.execution.sqlite_inspection import (
-    SQLiteSequentialRunComputerOperationInspectionSnapshotReader,
-)
 from branespace.kernel.domain.agents.sequential.computer.sequential_computer_executions import (
     SequentialRunComputerOperationRecord,
+)
+from tests.support.agents.storage_inspection.computer import (
+    SQLiteSequentialRunComputerOperationInspectionSnapshotReader,
 )
 
 

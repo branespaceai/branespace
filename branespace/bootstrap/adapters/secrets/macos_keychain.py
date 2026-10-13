@@ -2,12 +2,16 @@ from __future__ import annotations
 
 import ctypes
 import sys
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 
+from branespace.bootstrap.storage.credential_claims import BootCredentialOwnershipError
 from branespace.kernel.domain.substrate.secrets import (
     SecretRef,
     SecretValue,
 )
 from branespace.kernel.ports.substrate.secrets import (
+    SecretBackendPreconditionUnavailable,
     SecretBackendUnavailable,
     SecretNotFound,
 )
@@ -15,6 +19,8 @@ from branespace.kernel.ports.substrate.secrets import (
 ERR_SEC_SUCCESS = 0
 ERR_SEC_DUPLICATE_ITEM = -25299
 ERR_SEC_ITEM_NOT_FOUND = -25300
+_MAX_OWNED_BYTES = 1024 * 1024
+_OWNERSHIP = "boot credential ownership is unavailable"
 
 
 class MacOSKeychainSecretVault:
@@ -45,6 +51,8 @@ class MacOSKeychainSecretVault:
         self._api.delete(self.SERVICE_NAME, secret_ref.name)
 
     def _require_namespace(self, secret_ref: SecretRef) -> None:
+        if secret_ref.namespace == "os" and secret_ref.name.startswith("core-storage."):
+            raise SecretBackendPreconditionUnavailable("boot credentials require owned custody")
         if secret_ref.namespace != self.namespace:
             raise SecretBackendUnavailable("secret backend is unavailable: os")
 
@@ -133,6 +141,162 @@ class MacOSSecurityAPI:
             self._raise_for_status(status)
         finally:
             self._release(item_ref)
+
+    def create_only(self, service: str, account: str, value: str) -> None:
+        try:
+            raw = value.encode("utf-8")
+        except UnicodeEncodeError:
+            raw = b""
+        if not 0 < len(raw) <= _MAX_OWNED_BYTES:
+            raise SecretBackendPreconditionUnavailable("secret backend is unavailable: os")
+        # Detect ambiguity across the search list before native Add, which itself
+        # refuses a duplicate in the destination keychain. Home custody excludes
+        # cooperating writers; arbitrary same-user vault changes are not isolated.
+        try:
+            with self._owned_item(service, account, required=False) as existing:
+                if existing is not None:
+                    raise BootCredentialOwnershipError(_OWNERSHIP)
+        except BootCredentialOwnershipError:
+            raise
+        except SecretBackendUnavailable:
+            raise SecretBackendPreconditionUnavailable(
+                "secret backend is unavailable: os"
+            ) from None
+        security = self._require_security()
+        service_bytes, account_bytes = service.encode("utf-8"), account.encode("utf-8")
+        buffer = ctypes.create_string_buffer(raw)
+        item = ctypes.c_void_p()
+        try:
+            status = security.SecKeychainAddGenericPassword(
+                None,
+                len(service_bytes),
+                service_bytes,
+                len(account_bytes),
+                account_bytes,
+                len(raw),
+                ctypes.cast(buffer, ctypes.c_void_p),
+                ctypes.byref(item),
+            )
+            if status == ERR_SEC_DUPLICATE_ITEM:
+                raise BootCredentialOwnershipError(_OWNERSHIP)
+            self._raise_for_status(status)
+        finally:
+            self._release(item)
+
+    def read_checked(self, service: str, account: str, validate: Callable[[str], str]) -> str:
+        with self._owned_item(service, account) as item:
+            return validate(self._read_owned_item(item))
+
+    def delete_checked(self, service: str, account: str, validate: Callable[[str], str]) -> None:
+        with self._owned_item(service, account) as item:
+            validate(self._read_owned_item(item))
+            self._raise_for_status(self._require_security().SecKeychainItemDelete(item))
+
+    def _read_owned_item(self, item: ctypes.c_void_p) -> str:
+        security = self._require_security()
+        length, data = ctypes.c_uint32(), ctypes.c_void_p()
+        try:
+            self._raise_for_status(
+                security.SecKeychainItemCopyContent(
+                    item,
+                    None,
+                    None,
+                    ctypes.byref(length),
+                    ctypes.byref(data),
+                )
+            )
+            if not data.value or not 0 < length.value <= _MAX_OWNED_BYTES:
+                raise BootCredentialOwnershipError(_OWNERSHIP)
+            try:
+                return ctypes.string_at(data, length.value).decode("utf-8")
+            except UnicodeDecodeError:
+                pass
+            raise BootCredentialOwnershipError(_OWNERSHIP)
+        finally:
+            if data.value:
+                security.SecKeychainItemFreeContent(None, data)
+
+    @contextmanager
+    def _owned_item(
+        self,
+        service: str,
+        account: str,
+        *,
+        required: bool = True,
+    ) -> Iterator[ctypes.c_void_p | None]:
+        security, cf = self._require_security(), self._require_core_foundation()
+        self._configure_owned_api()
+        query, strings, result = ctypes.c_void_p(), [], ctypes.c_void_p()
+        try:
+            # All dictionary keys are native interned constants; values stay
+            # alive explicitly until the query has returned. No callbacks retain
+            # borrowed pointers, and no secret material enters this query.
+            query = ctypes.c_void_p(cf.CFDictionaryCreateMutable(None, 0, None, None))
+            if not query.value:
+                raise SecretBackendUnavailable("secret backend is unavailable: os")
+            pairs = {
+                "kSecClass": self._constant("kSecClassGenericPassword"),
+                "kSecMatchLimit": self._constant("kSecMatchLimitAll"),
+                "kSecReturnRef": ctypes.c_void_p.in_dll(cf, "kCFBooleanTrue"),
+            }
+            for name, text in (("kSecAttrService", service), ("kSecAttrAccount", account)):
+                raw = text.encode("utf-8")
+                string = ctypes.c_void_p(
+                    cf.CFStringCreateWithBytes(
+                        None,
+                        raw,
+                        len(raw),
+                        0x08000100,
+                        False,
+                    )
+                )
+                if not string.value:
+                    raise SecretBackendUnavailable("secret backend is unavailable: os")
+                strings.append(string)
+                pairs[name] = string
+            for name, value in pairs.items():
+                cf.CFDictionarySetValue(query, self._constant(name), value)
+            status = security.SecItemCopyMatching(query, ctypes.byref(result))
+            if status == ERR_SEC_ITEM_NOT_FOUND and not required:
+                yield None
+                return
+            self._raise_for_status(status)
+            if not result.value or cf.CFArrayGetCount(result) != 1:
+                raise BootCredentialOwnershipError(_OWNERSHIP)
+            item = ctypes.c_void_p(cf.CFArrayGetValueAtIndex(result, 0))
+            if not item.value:
+                raise BootCredentialOwnershipError(_OWNERSHIP)
+            # The result array owns this exact item through read/validate/delete.
+            yield item
+        finally:
+            self._release(result)
+            self._release(query)
+            for string in strings:
+                self._release(string)
+
+    def _constant(self, name: str) -> ctypes.c_void_p:
+        return ctypes.c_void_p.in_dll(self._require_security(), name)
+
+    def _configure_owned_api(self) -> None:
+        security, cf = self._require_security(), self._require_core_foundation()
+        p, z = ctypes.c_void_p, ctypes.c_long
+        signatures = (
+            (security, "SecItemCopyMatching", [p, ctypes.POINTER(p)], ctypes.c_int32),
+            (
+                security,
+                "SecKeychainItemCopyContent",
+                [p, p, p, ctypes.POINTER(ctypes.c_uint32), ctypes.POINTER(p)],
+                ctypes.c_int32,
+            ),
+            (cf, "CFDictionaryCreateMutable", [p, z, p, p], p),
+            (cf, "CFDictionarySetValue", [p, p, p], None),
+            (cf, "CFStringCreateWithBytes", [p, p, z, ctypes.c_uint32, ctypes.c_bool], p),
+            (cf, "CFArrayGetCount", [p], z),
+            (cf, "CFArrayGetValueAtIndex", [p, z], p),
+        )
+        for library, name, args, result in signatures:
+            function = getattr(library, name)
+            function.argtypes, function.restype = args, result
 
     def update(self, service: str, account: str, value: str) -> None:
         security = self._require_security()

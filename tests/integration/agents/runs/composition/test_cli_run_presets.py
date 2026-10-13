@@ -8,6 +8,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 from branespace.app.cli.main import main
+from branespace.app.runtime.storage.selection import initialize_selected_core
 from branespace.app.services.agents.composition_presets import (
     get_agent_run_composition_preset,
     list_agent_run_composition_presets,
@@ -16,16 +17,29 @@ from branespace.bootstrap.home.paths import ensure_home
 from branespace.data_layer.sqlite.database.manager import (
     connect_database,
     database_path,
-    initialize_database,
 )
 from branespace.data_layer.sqlite.substrate.events.store import SQLiteEventStore
+from branespace.kernel.domain.agents.presets.composition_presets import (
+    AGENT_RUN_COMPOSITION_PRESET_EVENT_SOURCE,
+)
 
 
 class CliAgentRunCompositionPresetTests(unittest.TestCase):
+    def test_model_only_parser_fix_keeps_unknown_options_and_other_families_closed(self):
+        for argv in (
+            ["agent-runs", "presets", "create", "--private-invalid=sentinel"],
+            ["agent-runs", "sequential-presets", "create", "--help"],
+            ["agent-runs", "sequential-presets", "replace", "--help"],
+        ):
+            with self.subTest(argv=argv):
+                code, _stdout, stderr = run_cli(argv)
+                self.assertEqual(code, 2)
+                self.assertNotIn("sentinel", stderr)
+
     def test_cli_exposes_same_family_specific_commands(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             app_home = ensure_home(Path(tmpdir) / ".branespace")
-            initialize_database(app_home)
+            initialize_selected_core(app_home)
 
             create_code, create_stdout, create_stderr = run_cli(
                 ["agent-runs", "presets", "create", *document_args(), "--home", str(app_home)]
@@ -114,7 +128,11 @@ class CliAgentRunCompositionPresetTests(unittest.TestCase):
             )
 
             with closing(connect_database(database_path(app_home))) as connection:
-                events = SQLiteEventStore(connection).list_events()
+                events = tuple(
+                    event
+                    for event in SQLiteEventStore(connection).list_events()
+                    if event.source == AGENT_RUN_COMPOSITION_PRESET_EVENT_SOURCE
+                )
 
         self.assertEqual(create_code, 0, create_stderr)
         self.assertIn('display_name: "Local starter"', create_stdout)

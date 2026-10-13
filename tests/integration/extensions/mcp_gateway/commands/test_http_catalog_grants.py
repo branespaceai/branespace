@@ -23,6 +23,7 @@ from branespace.kernel.domain.tools.remote.sources import CUSTOM_REMOTE_SOURCE_S
 from tests.integration.extensions.mcp_gateway.catalog import test_catalog_authority as fixture
 from tests.support.connections.fixtures import last_event_sequence
 from tests.support.extensions.mcp_gateway import save_client_selection
+from tests.support.substrate.home import sqlite_storage_provider
 
 from . import test_http_client_selection as http_fixture
 
@@ -41,6 +42,7 @@ class RemoteCatalogGrantHttpTests(unittest.TestCase):
         self.addCleanup(self.f.doCleanups)
         self.f.setUp()
         self.profiles = AppFunctionToolPresetEndpoint(
+            storage_provider=sqlite_storage_provider(self.f.home),
             app_home=self.f.home,
             plugin_source_roots=self.f.roots,
             mounted_runtime=self.f.mounted,
@@ -199,6 +201,7 @@ class RemoteCatalogGrantHttpTests(unittest.TestCase):
     def test_renaming_connection_requires_explicit_client_review_without_rebinding(self):
         self.review()
         update_connection(
+            storage_provider=sqlite_storage_provider(self.f.home),
             home=self.f.home,
             plugin_source_roots=self.f.roots,
             connection_id=self.f.connection.connection_id,
@@ -220,6 +223,7 @@ class RemoteCatalogGrantHttpTests(unittest.TestCase):
             "schema_id": CUSTOM_REMOTE_SOURCE_SCHEMA_ID
         }
         command = {
+            "storage_provider": sqlite_storage_provider(self.f.home),
             "home": self.f.home,
             "plugin_source_roots": self.f.roots,
             "connection_id": self.f.connection.connection_id,

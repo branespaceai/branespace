@@ -10,12 +10,15 @@ from dataclasses import replace
 from pathlib import Path
 from unittest.mock import patch
 
+from branespace.app.runtime.storage.selection import initialize_selected_core
 from branespace.app.services.agents.runs.sequential.execution.lifecycle.lifecycle_types import (
     SequentialMoveRole,
 )
 from branespace.app.services.agents.runs.sequential.preparation.session import (
     diagnostics,
-    initialization,
+)
+from branespace.app.services.agents.runs.sequential.preparation.session.callback_predicate import (
+    InitializedSequentialAgentSessionPredicate,
 )
 from branespace.app.services.agents.runs.sequential.preparation.session.fixture_initialization import (
     _initialize_sequential_agent_session_for_test_fixture,
@@ -23,7 +26,6 @@ from branespace.app.services.agents.runs.sequential.preparation.session.fixture_
 from branespace.app.services.agents.runs.sequential.preparation.session.initialization import (
     InitializedSequentialAgentSessionClaim,
     InitializedSequentialAgentSessionCustody,
-    InitializedSequentialAgentSessionPredicate,
     SequentialRunDelegationScopeSeed,
 )
 from branespace.bootstrap.home.paths import ensure_home
@@ -33,7 +35,6 @@ from branespace.data_layer.sqlite.agents.delegations.store import (
 from branespace.data_layer.sqlite.database.manager import (
     connect_existing_database,
     database_path,
-    initialize_database,
 )
 from branespace.data_layer.sqlite.extensions.runtime.store import SQLiteRuntimeStore
 from branespace.data_layer.sqlite.governance.computer_delegation_policy import (
@@ -84,6 +85,7 @@ from branespace.kernel.ports.agents.sequential_run_delegations import (
     SequentialRunDelegationCompareAndSetError,
 )
 from branespace.kernel.services.extensions.runtime.service import RuntimeService
+from tests.support.substrate.home import sqlite_session
 
 _DIGEST_1 = "sha256:" + ("1" * 64)
 _DIGEST_2 = "sha256:" + ("2" * 64)
@@ -101,9 +103,8 @@ class SequentialAgentSessionInitializationTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmpdir:
             app_home = _initialized_home(Path(tmpdir))
             with (
-                patch.object(
-                    initialization,
-                    "connect_existing_database",
+                patch(
+                    "branespace.data_layer.sqlite.database.manager.connect_existing_database",
                     side_effect=RuntimeError("private provider data must not be logged"),
                 ) as connect,
                 self.assertLogs(diagnostics._LOGGER, level="WARNING") as captured,
@@ -138,6 +139,8 @@ class SequentialAgentSessionInitializationTests(unittest.TestCase):
     def test_initialization_atomically_starts_job_and_run_with_zero_moves(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             app_home = _initialized_home(Path(tmpdir))
+            with closing(connect_existing_database(database_path(app_home))) as connection:
+                prior_events = SQLiteEventStore(connection).list_events()
             binding = _binding()
             result = _initialize(app_home, binding=binding)
 
@@ -182,7 +185,7 @@ class SequentialAgentSessionInitializationTests(unittest.TestCase):
                 self.assertEqual(prefix.move_count, 0)
                 self.assertIsNone(prefix.last_move_id)
                 self.assertIsNone(prefix.last_move_state)
-                events = SQLiteEventStore(connection).list_events()
+                events = SQLiteEventStore(connection).list_events()[len(prior_events) :]
                 durable_row = connection.execute(
                     """
                     SELECT delegation_scope_json, state, revision
@@ -228,6 +231,7 @@ class SequentialAgentSessionInitializationTests(unittest.TestCase):
 
             with self.assertRaisesRegex(TypeError, "claim is not mintable"):
                 InitializedSequentialAgentSessionClaim(
+                    storage_provider=object(),
                     _guard=object(),
                     job=claim.job,
                     run=claim.run,
@@ -237,6 +241,7 @@ class SequentialAgentSessionInitializationTests(unittest.TestCase):
                 )
             with self.assertRaisesRegex(TypeError, "custody is not mintable"):
                 InitializedSequentialAgentSessionCustody(
+                    storage_provider=object(),
                     _guard=object(),
                     job=claim.job,
                     run=claim.run,
@@ -247,19 +252,22 @@ class SequentialAgentSessionInitializationTests(unittest.TestCase):
             with self.assertRaisesRegex(TypeError, "predicate is not mintable"):
                 InitializedSequentialAgentSessionPredicate(
                     _guard=object(),
-                    connection=object(),  # type: ignore[arg-type]
-                    transactions=object(),  # type: ignore[arg-type]
                     job=claim.job,
                     run=claim.run,
                     delegation=claim.delegation,
                     binding=claim.binding,
                     authority_scope=claim.authority_scope,
-                    currentness=object(),  # type: ignore[arg-type]
+                    currentness=object(),
+                    storage=object(),
+                    connection=None,
+                    transactions=None,
                 )
 
     def test_invalid_prevalidated_lineage_rolls_back_without_lifecycle(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             app_home = _initialized_home(Path(tmpdir))
+            with closing(connect_existing_database(database_path(app_home))) as connection:
+                events_before = SQLiteEventStore(connection).list_events()
             binding = _binding()
             seed = _scope_seed(binding)
             invalid = replace(
@@ -287,7 +295,7 @@ class SequentialAgentSessionInitializationTests(unittest.TestCase):
             self.assertIsNone(result.custody)
             with closing(connect_existing_database(database_path(app_home))) as connection:
                 self.assertEqual(SQLiteRuntimeStore(connection).list_jobs(), ())
-                self.assertEqual(SQLiteEventStore(connection).list_events(), ())
+                self.assertEqual(SQLiteEventStore(connection).list_events(), events_before)
                 count = connection.execute(
                     "SELECT COUNT(*) FROM agent_run_sequential_delegations"
                 ).fetchone()[0]
@@ -396,9 +404,7 @@ class SequentialAgentSessionInitializationTests(unittest.TestCase):
                 )
                 currentness = _ExactCurrentness(claim)
                 predicate = claim.bind_move_session_predicate(
-                    connection=connection,
-                    transactions=transactions,
-                    currentness=currentness,
+                    currentness=currentness, storage=sqlite_session(connection, transactions)
                 )
                 with transactions.transaction() as scope:
                     revision = predicate.require_callback_admission_in_current_transaction(
@@ -500,9 +506,8 @@ class SequentialAgentSessionInitializationTests(unittest.TestCase):
             with closing(connect_existing_database(database_path(app_home))) as connection:
                 transactions = SQLiteUnitOfWork(connection)
                 predicate = claim.bind_move_session_predicate(
-                    connection=connection,
-                    transactions=transactions,
                     currentness=_ExactCurrentness(claim),
+                    storage=sqlite_session(connection, transactions),
                 )
                 with transactions.transaction() as scope:
                     revision = predicate.require_callback_admission_in_current_transaction(
@@ -581,7 +586,7 @@ class SequentialAgentSessionInitializationTests(unittest.TestCase):
 
 def _initialized_home(tmpdir: Path) -> Path:
     app_home = ensure_home(tmpdir / ".branespace")
-    initialize_database(app_home)
+    initialize_selected_core(app_home)
     return app_home
 
 

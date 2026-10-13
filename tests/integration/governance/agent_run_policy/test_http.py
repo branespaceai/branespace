@@ -2,7 +2,6 @@
 
 import asyncio
 import json
-import shutil
 import unittest
 from contextlib import closing, contextmanager
 from dataclasses import replace
@@ -13,6 +12,7 @@ from unittest.mock import patch
 
 from fastapi.testclient import TestClient
 
+from branespace.app.runtime.storage.selection import initialize_selected_core
 from branespace.app.server.features.governance.agent_run_policy import (
     AppAgentRunPolicyEndpoint,
 )
@@ -24,7 +24,6 @@ from branespace.app.services.governance.agent_run_policy import (
 from branespace.data_layer.sqlite.database.manager import (
     connect_readonly_database,
     database_path,
-    initialize_database,
 )
 from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
 from branespace.kernel.domain.governance.agent_run_policy import (
@@ -49,22 +48,11 @@ CUSTOM = {
 
 
 class AgentRunPolicyHttpTests(unittest.TestCase):
-    @classmethod
-    def setUpClass(cls):
-        cls.template = TemporaryDirectory()
-        cls.template_home = Path(cls.template.name)
-        initialize_database(cls.template_home)
-
-    @classmethod
-    def tearDownClass(cls):
-        cls.template.cleanup()
-
     def setUp(self):
         self.directory = TemporaryDirectory()
         self.addCleanup(self.directory.cleanup)
         self.home = Path(self.directory.name)
-        database_path(self.home).parent.mkdir()
-        shutil.copyfile(database_path(self.template_home), database_path(self.home))
+        initialize_selected_core(self.home)
         self.endpoint = AppAgentRunPolicyEndpoint(app_home=self.home)
         self.services = HttpServices(
             status_service=StaticStatusService(
@@ -86,7 +74,10 @@ class AgentRunPolicyHttpTests(unittest.TestCase):
     def events(self):
         with closing(connect_readonly_database(database_path(self.home))) as db:
             return tuple(
-                db.execute("SELECT event_type, payload_json FROM events ORDER BY sequence")
+                db.execute(
+                    "SELECT event_type, payload_json FROM events "
+                    "WHERE event_type = 'kernel.setting.set' ORDER BY sequence"
+                )
             )
 
     def test_absent_read_is_pure_and_save_survives_fresh_endpoint_and_cas(self):
@@ -194,8 +185,7 @@ class AgentRunPolicyHttpTests(unittest.TestCase):
                 wraps=AppAgentRunPolicyEndpoint,
             ) as endpoint,
             patch(
-                "branespace.app.server.application.main."
-                "generate_local_http_command_authority_token",
+                "branespace.app.server.application.main._generate_http_command_authority_secret",
                 return_value="disposable-policy-authority",
             ),
             patch("socket.getaddrinfo", side_effect=AssertionError("Unexpected DNS")),
@@ -279,7 +269,7 @@ class AgentRunPolicyHttpTests(unittest.TestCase):
 
     def test_database_or_unconfigured_service_errors_never_fallback(self):
         with patch(
-            "branespace.app.services.governance.agent_run_policy.service.connect_readonly_database",
+            "branespace.app.server.features.governance.agent_run_policy.endpoint.select_core_storage",
             side_effect=OSError("synthetic private failure"),
         ):
             response = self.client.get(PATH, headers=HEADERS)

@@ -7,20 +7,16 @@ exact key. Pages advance over inspected profiles, including non-matches.
 
 from __future__ import annotations
 
-from contextlib import closing
 from dataclasses import dataclass
-from pathlib import Path
 
 from branespace.app.services.governance.connections.catalog.bindings import (
     remote_tool_invocation_scope,
 )
-from branespace.data_layer.sqlite.agents.sequential_presets.store import (
-    SQLiteSequentialAgentRunCompositionPresetStore,
-)
-from branespace.data_layer.sqlite.database.manager import connect_readonly_database, database_path
-from branespace.data_layer.sqlite.transactions.snapshots import sqlite_read_snapshot
 from branespace.kernel.domain.governance.permissions import RiskClass
 from branespace.kernel.domain.governance.scoped_permissions import ScopedPermissionGrant
+from branespace.kernel.ports.agents.sequential_agent_run_composition_presets import (
+    SequentialAgentRunCompositionPresetStore,
+)
 
 
 @dataclass(frozen=True, slots=True)
@@ -57,29 +53,9 @@ class FunctionToolSavedLeafDependents:
     page: FunctionToolLeafDependents
 
 
-def query_function_tool_leaf_dependents(
-    *,
-    home: Path,
-    grant: ScopedPermissionGrant,
-    limit: int = 50,
-    after_preset_id: str | None = None,
-) -> FunctionToolLeafDependents:
-    """Match the whole captured grant key, never a public name or provider alone."""
-    with (
-        closing(connect_readonly_database(database_path(home))) as database,
-        sqlite_read_snapshot(database),
-    ):
-        return read_function_tool_leaf_dependents(
-            store=SQLiteSequentialAgentRunCompositionPresetStore(database),
-            grant=grant,
-            limit=limit,
-            after_preset_id=after_preset_id,
-        )
-
-
 def read_function_tool_leaf_dependents(
     *,
-    store: SQLiteSequentialAgentRunCompositionPresetStore,
+    store: SequentialAgentRunCompositionPresetStore,
     grant: ScopedPermissionGrant,
     limit: int = 50,
     after_preset_id: str | None = None,

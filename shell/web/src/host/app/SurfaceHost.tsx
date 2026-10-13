@@ -1,3 +1,8 @@
+import type { CoreStorageOperations } from "../../contracts/onboarding/coreStorage";
+import type { ManagedContextOperations } from "../../contracts/onboarding/managedContexts";
+import type { ManagedQueueOperations } from "../../contracts/onboarding/managedQueue";
+import type { ManagedConversationOperations } from "../../contracts/onboarding/managedConversations";
+import { WorkspaceContextHost } from "../workspace/managed/WorkspaceContextHost";
 import type { SchedulerOperations } from "../../contracts/agents/scheduling";
 import type { RoutingProfileOperations } from "../../contracts/routing/routingProfiles";
 import type { OpenRoutingProfileDetails } from "../../contracts/routing/profileNavigation";
@@ -83,6 +88,10 @@ import type { NotificationUnreadState } from "../notifications/controller";
 interface SurfaceHostProps {
   restartRuntime?: (signal?: AbortSignal) => Promise<void>;
   relevanceIndexes?: RelevanceIndexOperations;
+  managedContexts?: ManagedContextOperations;
+  managedConversations?: ManagedConversationOperations;
+  managedQueue?: ManagedQueueOperations;
+  coreStorage?: CoreStorageOperations;
   nativeStats?: NativeStatsOperations;
   agentDebugger?: AgentDebuggerOperations;
   defaultConnectionCredentials?: DefaultConnectionCredentialOperations;
@@ -146,6 +155,8 @@ export function ProductSurfaceHost(props: SurfaceHostProps) {
   const [runControlsOpen, setRunControlsOpen] = createSignal(false);
   const [workspaceTabsMount, setWorkspaceTabsMount] =
     createSignal<HTMLElement>();
+  const [workspaceSelectorMount, setWorkspaceSelectorMount] = createSignal<HTMLElement>();
+  const [managedWorkspaceSelected, setManagedWorkspaceSelected] = createSignal(false);
   const [workspaceRequest, setWorkspaceRequest] =
     createSignal<WorkspaceCommandRequest>();
   const [workspaceState, setWorkspaceState] =
@@ -525,6 +536,7 @@ export function ProductSurfaceHost(props: SurfaceHostProps) {
                 open={systemMenuOpen()} onOpenChange={changeSystemMenuOpen}
                 triggerRef={element => { systemSummary = element; }}
                 settingsOpen={systemOpen()} workspace={workspaceState()}
+                personalWorkspaceAvailable={!managedWorkspaceSelected()}
                 releaseDifferenceCount={localReleaseDifferenceCount()}
                 operationalStatus={operationalStatus}
                 notificationUnread={notificationUnread()}
@@ -593,7 +605,10 @@ export function ProductSurfaceHost(props: SurfaceHostProps) {
           class="product-view product-view--workspace"
           aria-label="Agentic workspace"
         >
-          <ShellCompositionWorkspace
+          <WorkspaceContextHost contexts={props.managedContexts} conversations={props.managedConversations} queue={props.managedQueue}
+            selectorMount={workspaceSelectorMount()} tabMount={workspaceTabsMount()}
+            onContextChange={managed => { setManagedWorkspaceSelected(managed); if (managed) setWorkspaceState({ archiveDialogOpen: false, archivedSessionCount: 0, busy: false, safeMode: false, spatialEnabled: false }); }}
+            personal={() => <ShellCompositionWorkspace
             scheduler={props.scheduler}
             desktopNotifications={desktopNotifications}
             agenticHost={props.workspaceCommands ?? props.agenticHost}
@@ -630,10 +645,11 @@ export function ProductSurfaceHost(props: SurfaceHostProps) {
             coreConfigurationRevision={coreConfigurationRevision()}
             relevanceAuthorizationRevision={relevanceAuthorizationRevision() + indexing.relevanceRevision()}
             preferredInferencePresetId={preferredInferencePresetId()}
-          />
+          />} />
         </section>
 
         <OnboardingWizard
+          managedContexts={props.managedContexts}
           operations={props.onboarding}
           agenticHost={props.agenticHost}
           registryOperations={props.pluginRegistries}
@@ -703,7 +719,10 @@ export function ProductSurfaceHost(props: SurfaceHostProps) {
           onCheckAllSetup={checkAllSetup}
           onReviewPluginUpdateSetup={reviewPluginUpdateSetup}
           reconcileManagedRuntime={props.reconcileManagedRuntime}
+          managedContexts={props.managedContexts}
+          coreStorage={props.coreStorage}
           nativeStats={props.nativeStats}
+          onWorkspaceSelectorMount={setWorkspaceSelectorMount}
           pluginSettings={props.pluginSettings}
           memoryRebuilds={props.memoryRebuilds}
           pluginRegistries={props.pluginRegistries}

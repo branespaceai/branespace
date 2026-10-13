@@ -1,7 +1,6 @@
 """New remote-task catalog preflight; saved selections never grant authority."""
 
 import time
-from contextlib import closing
 from dataclasses import dataclass
 
 from branespace.app.services.governance.connections.catalog.authority import (
@@ -16,20 +15,12 @@ from branespace.app.services.governance.connections.catalog.discovery import (
 from branespace.app.services.governance.connections.catalog.saved_observations import (
     selected_binding_observations as _observations,
 )
-from branespace.data_layer.sqlite.agents.sequential_presets.store import (
-    SQLiteSequentialAgentRunCompositionPresetStore,
-)
-from branespace.data_layer.sqlite.database.manager import connect_readonly_database, database_path
-from branespace.data_layer.sqlite.governance.connections.remote_catalog import (
-    CatalogObservationChanged,
-    SQLiteCatalogOperationStore,
-)
-from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
 from branespace.kernel.domain.capabilities.contract_encoding import canonical_json_bytes
 from branespace.kernel.domain.governance.remote_channels import text_commitment
+from branespace.kernel.ports.tools.catalog_operations import CatalogObservationChanged
 
-from .dtos import _ChannelTurnAdmission
-from .queries import _channel_authority
+from .control import _ChannelTurnAdmission
+from .queries import _channel_records
 
 _GUARD = object()
 _READINESS_MARGIN_NS = 60_000_000_000
@@ -48,10 +39,12 @@ class _Target:
 
 
 def _profile(admission):
-    with closing(connect_readonly_database(database_path(admission.transport.calls.home))) as db:
-        record = SQLiteSequentialAgentRunCompositionPresetStore(db).get(
-            admission.binding.profile_id
-        )
+    with (
+        admission.transport.calls._storage_provider.session(readonly=True) as session,
+        session.read_snapshot(),
+    ):
+        session.require_coherent_read()
+        record = session.agent_profile_presets.get(admission.binding.profile_id)
     if (
         record is None
         or record.revision != admission.binding.profile_revision
@@ -62,8 +55,7 @@ def _profile(admission):
 
 
 def _already_recorded(admission):
-    with closing(connect_readonly_database(database_path(admission.transport.calls.home))) as db:
-        authority = _channel_authority(db, SQLiteUnitOfWork(db))
+    with _channel_records(admission.transport.calls._storage_provider) as (authority, _):
         return (
             authority.admission(admission.binding.route_id, admission.message.external_id)
             is not None
@@ -116,8 +108,9 @@ class _ChannelCatalogRefresh:
             raise ChannelCatalogPreflightUnavailable("profile_changed")
         # Catalog discovery owns runtime, credentials and exact grants. Its
         # parent additionally retains this saved selection's canonical lineage.
-        with closing(connect_readonly_database(self.catalog._path)) as db:
-            store = SQLiteCatalogOperationStore(db, transactions=SQLiteUnitOfWork(db))
+        with self.catalog._provider.session(readonly=True) as storage, storage.read_snapshot():
+            storage.require_coherent_read()
+            store = storage.catalog_operations
             latest = store.latest_for_source(
                 source_id=self.target.source_id, connection_id=self.target.connection_id
             )

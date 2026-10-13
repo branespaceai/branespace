@@ -5,6 +5,10 @@ from pathlib import Path
 
 from branespace.bootstrap.home.paths import resolve_home
 from branespace.kernel.domain.substrate.events import require_non_empty
+from branespace.kernel.ports.agents.conversation_storage import (
+    ConversationStorageProvider,
+    ConversationStorageSession,
+)
 
 from ..contracts.dtos import (
     ModelCapabilityRequestCausalityRelationResult,
@@ -12,14 +16,22 @@ from ..contracts.dtos import (
     TurnStepChainInspectResult,
 )
 from ..contracts.identities import CORE_MESSAGE_USED_AS_MODEL_INVOCATION_INPUT_RELATION_TYPE
-from .capability_result_provenance_queries import inspect_capability_invocation_message_links
-from .model_capability_causality import inspect_model_invocation_capability_request_links
-from .model_provenance_queries import inspect_model_invocation_message_links
+from .capability_result_provenance_queries import (
+    capability_invocation_message_links_in_session,
+    capability_trace_event_not_found,
+)
+from .model_capability_causality import model_invocation_capability_request_links_in_session
+from .model_provenance_queries import (
+    PROVENANCE_READ_ERRORS,
+    model_invocation_message_links_in_session,
+    terminal_event_not_found,
+)
 
 
 def inspect_turn_step_chain(
     *,
     home: Path | None,
+    storage_provider: ConversationStorageProvider,
     model_invocation_event_id: str,
     capability_invocation_trace_event_id: str,
     capability_result_message_id: str | None = None,
@@ -43,12 +55,58 @@ def inspect_turn_step_chain(
         follow_up_model_invocation_event_id,
     )
 
-    causality = inspect_model_invocation_capability_request_links(
-        home=app_home,
+    try:
+        with storage_provider.session(readonly=True) as session, session.read_snapshot():
+            return turn_step_chain_in_session(
+                app_home=app_home,
+                session=session,
+                normalized_model_event_id=normalized_model_event_id,
+                normalized_trace_event_id=normalized_trace_event_id,
+                normalized_result_message_id=normalized_result_message_id,
+                normalized_follow_up_event_id=normalized_follow_up_event_id,
+            )
+    except PROVENANCE_READ_ERRORS:
+        return TurnStepChainInspectResult(
+            app_home=app_home,
+            database_error="Conversation storage is unavailable.",
+            model_invocation_event_id=normalized_model_event_id,
+            capability_invocation_trace_event_id=normalized_trace_event_id,
+            capability_result_message_id=normalized_result_message_id,
+            follow_up_model_invocation_event_id=normalized_follow_up_event_id,
+            model_invocation_event=terminal_event_not_found(normalized_model_event_id),
+            trace_event=capability_trace_event_not_found(normalized_trace_event_id),
+            causality_relation_count=0,
+            causality_relations=(),
+            causality_diagnostic=None,
+            capability_result_message_relation_ids=(),
+            capability_result_message_ids=(),
+            capability_result_message_selected=None,
+            capability_result_message_diagnostic=None,
+            follow_up_model_invocation_event=None,
+            follow_up_input_relation_ids=(),
+            follow_up_input_message_ids=(),
+            follow_up_result_input_message_ids=(),
+            follow_up_diagnostic=None,
+        )
+
+
+def turn_step_chain_in_session(
+    *,
+    app_home: Path,
+    session: ConversationStorageSession,
+    normalized_model_event_id: str,
+    normalized_trace_event_id: str,
+    normalized_result_message_id: str | None,
+    normalized_follow_up_event_id: str | None,
+) -> TurnStepChainInspectResult:
+    causality = model_invocation_capability_request_links_in_session(
+        app_home=app_home,
+        session=session,
         model_invocation_event_id=normalized_model_event_id,
     )
-    capability_results = inspect_capability_invocation_message_links(
-        home=app_home,
+    capability_results = capability_invocation_message_links_in_session(
+        app_home=app_home,
+        session=session,
         trace_event_id=normalized_trace_event_id,
     )
     database_error = causality.database_error or capability_results.database_error
@@ -90,6 +148,7 @@ def inspect_turn_step_chain(
             follow_up_diagnostic,
         ) = inspect_follow_up_input_links(
             home=app_home,
+            session=session,
             follow_up_model_invocation_event_id=normalized_follow_up_event_id,
             candidate_result_message_ids=candidate_result_message_ids(
                 selected_result_message_id=normalized_result_message_id,
@@ -134,6 +193,7 @@ def inspect_turn_step_chain(
 def inspect_follow_up_input_links(
     *,
     home: Path,
+    session: ConversationStorageSession,
     follow_up_model_invocation_event_id: str,
     candidate_result_message_ids: tuple[str, ...],
     selected_result_message_id: str | None,
@@ -144,8 +204,9 @@ def inspect_follow_up_input_links(
     tuple[str, ...],
     str | None,
 ]:
-    follow_up = inspect_model_invocation_message_links(
-        home=home,
+    follow_up = model_invocation_message_links_in_session(
+        app_home=home,
+        session=session,
         terminal_event_id=follow_up_model_invocation_event_id,
     )
     input_relations = tuple(

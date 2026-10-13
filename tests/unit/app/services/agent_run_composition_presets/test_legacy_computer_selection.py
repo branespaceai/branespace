@@ -3,7 +3,7 @@ from __future__ import annotations
 from collections.abc import Mapping, Sequence
 from pathlib import Path
 from unittest import TestCase
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 
 from branespace.app.services.agents.sequential_presets.legacy_computer_selection import (
     LegacyV4ComputerSelectionLineageUnavailable,
@@ -16,7 +16,6 @@ from branespace.app.services.onboarding.provider_catalog import (
     LOCAL_COMPUTER_PLUGIN_ID,
     LOCAL_COMPUTER_PROVIDER_ID,
 )
-from branespace.data_layer.sqlite.substrate.events.store import EventReadResult
 from branespace.kernel.domain.agents.presets.composition_presets import (
     AGENT_RUN_COMPOSITION_PRESET_CREATED_EVENT_TYPE,
     AGENT_RUN_COMPOSITION_PRESET_EVENT_SOURCE,
@@ -247,17 +246,16 @@ def _resolve(
     overrides = dict(mirrored_job_overrides or {})
 
     def read_page(
-        path: Path,
         *,
         event_types: tuple[str, ...],
         after_sequence: int,
         limit: int,
-    ) -> tuple[EventReadResult, ...]:
-        del path, event_types
+    ) -> tuple[Event, ...]:
+        del event_types
         if read_calls is not None:
             read_calls.append((after_sequence, limit))
         page = tuple(event for event in ordered if event.sequence > after_sequence)[:limit]
-        return tuple(_read_result(event) for event in page)
+        return page
 
     def validate_recorded_job(payload):
         if recorded_job_validator is not None:
@@ -283,8 +281,10 @@ def _resolve(
             for job_id in job_ids
         )
 
+    provider = MagicMock()
+    session = provider.session.return_value.__enter__.return_value
+    session.events.list_events_by_type.side_effect = read_page
     with (
-        patch(f"{MODULE}.read_event_results_by_types_after", side_effect=read_page),
         patch(f"{MODULE}._read_mirrored_jobs", side_effect=read_mirrored_jobs),
         patch(
             f"{MODULE}.validate_recorded_sequential_agent_run_job_metadata",
@@ -292,7 +292,7 @@ def _resolve(
         ),
     ):
         return resolve_legacy_v4_computer_selection_from_managed_lineage(
-            home=_HOME,
+            storage_provider=provider,
             preset_id=_CUSTOM_ID,
             preset_revision=preset_revision,
             computer_resource_reference=_REFERENCE,
@@ -511,15 +511,4 @@ def _event(
         source=source,
         payload=payload,
         created_at=_TIMESTAMP,
-    )
-
-
-def _read_result(event: Event) -> EventReadResult:
-    return EventReadResult(
-        sequence=event.sequence,
-        event_id=event.id,
-        event_type=event.event_type,
-        created_at=event.created_at,
-        event=event,
-        error=None,
     )

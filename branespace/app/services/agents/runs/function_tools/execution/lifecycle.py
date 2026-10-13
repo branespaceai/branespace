@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from contextlib import contextmanager
 from threading import get_ident
 
 from branespace.app.services.agents.runs.sequential.execution.lifecycle.lifecycle_types import (
@@ -33,6 +34,8 @@ def freeze_function_tool_lifecycle(
         type(model) is not FunctionToolModelMoves
         or type(journal) is not FunctionToolInvocationJournal
         or model._transactions is not journal._transactions
+        or model._storage is not journal._storage
+        or model._history != journal._history
         or model._bound.identity.run_id != journal._run_id
         or model._bound.identity.worker_generation_id != journal._worker_generation
         or model._bound.document.function_tool_bindings != journal._bindings
@@ -62,9 +65,26 @@ def freeze_function_tool_lifecycle(
         raise SequentialMoveOutcomeUnknown("function_tool_lifecycle_readback_unknown") from None
 
 
+@contextmanager
+def function_tool_lifecycle_readback(*, model, journal):
+    """Read one exact model/tool history, without acquiring new callback authority."""
+    if (
+        model._transactions is not journal._transactions
+        or model._storage is not journal._storage
+        or model._history != journal._history
+    ):
+        raise ValueError("function_tool_lifecycle_storage_changed")
+    with model._transactions.transaction() if model._storage is None else model._snapshot():
+        model._require_storage()
+        journal._require_storage()
+        yield
+        model._require_storage()
+        journal._require_storage()
+
+
 def read_function_tool_lifecycle_records(*, model, journal, retained=()):
     """Read back the exact acknowledged union owned by the serial callback services."""
-    with model._transactions.transaction():
+    with function_tool_lifecycle_readback(model=model, journal=journal):
         records = list(model._records)
         for invocation_id, acknowledged in journal._records.items():
             if journal._store.get(invocation_id) != acknowledged:

@@ -32,6 +32,7 @@ from tests.support.extensions.mcp_gateway import (
     save_client_selection,
     tool,
 )
+from tests.support.substrate.home import sqlite_storage_provider
 
 OWNER = "ai.branespace.integration.mcp"
 
@@ -61,6 +62,7 @@ class CatalogDiscoveryTests(unittest.TestCase):
         )
         self.addCleanup(lambda: asyncio.run(self.mounted.stop()))
         self.authority = RemoteCatalogAuthority(
+            storage_provider=sqlite_storage_provider(self.home),
             home=self.home,
             plugin_source_roots=self.roots,
             mounted_runtime=self.mounted,
@@ -70,6 +72,7 @@ class CatalogDiscoveryTests(unittest.TestCase):
         self.discovery = RemoteCatalogDiscovery(authority=self.authority)
         self.addCleanup(self.discovery.close)
         self.connection = create_connection(
+            storage_provider=sqlite_storage_provider(self.home),
             home=self.home,
             plugin_source_roots=self.roots,
             connection_type_id=OWNER + ".public",
@@ -186,6 +189,7 @@ class CatalogDiscoveryTests(unittest.TestCase):
 
         def edit(context):
             update_connection(
+                storage_provider=sqlite_storage_provider(self.home),
                 home=self.home,
                 plugin_source_roots=self.roots,
                 connection_id=self.connection.connection_id,
@@ -489,6 +493,7 @@ class CatalogDiscoveryTests(unittest.TestCase):
         with fault_server(self.http, lambda body, _: reply(body, {"tools": [tool(next(names))]})):
             first = self.discover()
             connection = create_connection(
+                storage_provider=sqlite_storage_provider(self.home),
                 home=self.home,
                 plugin_source_roots=self.roots,
                 connection_type_id=OWNER + ".public",

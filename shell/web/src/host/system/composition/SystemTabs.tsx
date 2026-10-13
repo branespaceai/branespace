@@ -1,6 +1,6 @@
 import { Tabs } from "@brane-uikit";
 import type { JSX } from "solid-js";
-import { createEffect, createSignal, on } from "solid-js";
+import { Show, createEffect, createSignal, on } from "solid-js";
 
 export type SystemSection =
   | "overview"
@@ -11,7 +11,8 @@ export type SystemSection =
   | "browsers"
   | "data-authority"
   | "permissions"
-  | "profiles";
+  | "profiles"
+  | "managed-hosts";
 
 export const SYSTEM_SECTIONS: readonly {
   id: SystemSection;
@@ -26,6 +27,7 @@ export const SYSTEM_SECTIONS: readonly {
   { id: "data-authority", label: "Data Authority" },
   { id: "permissions", label: "Permissions" },
   { id: "profiles", label: "Profiles" },
+  { id: "managed-hosts", label: "Managed Hosts" },
 ];
 
 export function SystemPanel(props: {
@@ -33,6 +35,10 @@ export function SystemPanel(props: {
   active: boolean;
   children: JSX.Element;
 }) {
+  const [mounted, setMounted] = createSignal(false);
+  createEffect(() => {
+    if (props.active) setMounted(true);
+  });
   return (
     <Tabs.Content value={props.id} forceMount
       id={`system-panel-${props.id}`}
@@ -40,7 +46,7 @@ export function SystemPanel(props: {
       aria-labelledby={`system-tab-${props.id}`}
       hidden={!props.active}
     >
-      {props.children}
+      <Show when={mounted()}>{props.children}</Show>
     </Tabs.Content>
   );
 }

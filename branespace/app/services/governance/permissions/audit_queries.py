@@ -1,36 +1,36 @@
 from __future__ import annotations
 
 from pathlib import Path
+from time import monotonic
 
 from branespace.bootstrap.home.paths import resolve_home
-from branespace.data_layer.sqlite.database.manager import database_path
-from branespace.data_layer.sqlite.substrate.events.store import (
-    EventReadError,
-    EventReadResult,
-    read_event_results_by_types_after,
-)
 from branespace.kernel.domain.governance.permissions import (
-    PERMISSION_GRANTED_EVENT_TYPE,
-    PERMISSION_REVOKED_EVENT_TYPE,
     PermissionValidationError,
     parse_permission_grant_audit_payload,
     permission_grant_audit_action_for_event_type,
     require_non_empty,
 )
 from branespace.kernel.domain.substrate.events import Event
+from branespace.kernel.ports.agents.conversation_storage import ConversationStorageProvider
+from branespace.kernel.ports.governance.permissions import (
+    PermissionGrantAuditReadResult,
+    PermissionGrantReadError,
+)
 
 from .dtos import (
     InvalidPermissionGrantAuditEntry,
     PermissionGrantAuditEntry,
     PermissionGrantAuditListResult,
 )
+from .storage import permission_read_session
 
 DEFAULT_PERMISSION_GRANT_AUDIT_LIMIT = 50
 MAX_PERMISSION_GRANT_AUDIT_LIMIT = 100
-PERMISSION_GRANT_AUDIT_EVENT_TYPES = (
-    PERMISSION_GRANTED_EVENT_TYPE,
-    PERMISSION_REVOKED_EVENT_TYPE,
-)
+# Operational scan guards: elapsed time is checked between bounded native pages.
+# They do not interrupt a running SQLite statement or promise a wall-time bound.
+MAX_PERMISSION_AUDIT_SCAN_ROWS = 10_000
+PERMISSION_AUDIT_PAGE_BUDGET_SECONDS = 5.0
+PERMISSION_AUDIT_BUDGET_EXHAUSTED = "Permission audit inspection budget exhausted."
 
 
 def list_permission_grant_audit_entries(
@@ -40,6 +40,7 @@ def list_permission_grant_audit_entries(
     limit: int = DEFAULT_PERMISSION_GRANT_AUDIT_LIMIT,
     caller_plugin_id: str | None = None,
     capability_name: str | None = None,
+    storage_provider: ConversationStorageProvider | None = None,
 ) -> PermissionGrantAuditListResult:
     normalized_after_sequence = _validate_after_sequence(after_sequence)
     normalized_limit = _validate_limit(limit)
@@ -52,12 +53,52 @@ def list_permission_grant_audit_entries(
         capability_name,
     )
     app_home = resolve_home(home)
-    db_path = database_path(app_home)
+    entries: list[PermissionGrantAuditEntry] = []
+    invalid_entries: list[InvalidPermissionGrantAuditEntry] = []
+    read_after_sequence = normalized_after_sequence
+    inspected_rows = 0
+    started_at = monotonic()
 
-    if not db_path.is_file():
+    try:
+        with permission_read_session(app_home, storage_provider) as session:
+            while len(entries) + len(invalid_entries) < normalized_limit:
+                if (
+                    inspected_rows >= MAX_PERMISSION_AUDIT_SCAN_ROWS
+                    or monotonic() - started_at >= PERMISSION_AUDIT_PAGE_BUDGET_SECONDS
+                ):
+                    raise PermissionGrantReadError(PERMISSION_AUDIT_BUDGET_EXHAUSTED)
+                event_results = session.permissions.read_audit_after(
+                    after_sequence=read_after_sequence,
+                    limit=min(normalized_limit, MAX_PERMISSION_AUDIT_SCAN_ROWS - inspected_rows),
+                )
+                inspected_rows += len(event_results)
+                if not event_results:
+                    break
+
+                for result in event_results:
+                    read_after_sequence = result.sequence
+                    if result.event is None:
+                        invalid_entries.append(_invalid_entry_from_read_result(result))
+                    else:
+                        try:
+                            entry = _entry_from_event(result.event)
+                        except PermissionValidationError as exc:
+                            invalid_entries.append(
+                                _invalid_entry_from_event(result.event, str(exc))
+                            )
+                        else:
+                            if _entry_matches_filters(
+                                entry,
+                                caller_plugin_id=normalized_caller_plugin_id,
+                                capability_name=normalized_capability_name,
+                            ):
+                                entries.append(entry)
+                    if len(entries) + len(invalid_entries) >= normalized_limit:
+                        break
+    except PermissionGrantReadError as exc:
         return PermissionGrantAuditListResult(
             app_home=app_home,
-            database_error="database does not exist.",
+            database_error=str(exc),
             after_sequence=normalized_after_sequence,
             limit=normalized_limit,
             caller_plugin_id=normalized_caller_plugin_id,
@@ -67,54 +108,6 @@ def list_permission_grant_audit_entries(
             entries=(),
             invalid_entries=(),
         )
-
-    entries: list[PermissionGrantAuditEntry] = []
-    invalid_entries: list[InvalidPermissionGrantAuditEntry] = []
-    read_after_sequence = normalized_after_sequence
-
-    while len(entries) + len(invalid_entries) < normalized_limit:
-        try:
-            event_results = read_event_results_by_types_after(
-                db_path,
-                event_types=PERMISSION_GRANT_AUDIT_EVENT_TYPES,
-                after_sequence=read_after_sequence,
-                limit=normalized_limit,
-            )
-        except EventReadError as exc:
-            return PermissionGrantAuditListResult(
-                app_home=app_home,
-                database_error=str(exc),
-                after_sequence=normalized_after_sequence,
-                limit=normalized_limit,
-                caller_plugin_id=normalized_caller_plugin_id,
-                capability_name=normalized_capability_name,
-                returned_count=0,
-                invalid_entry_count=0,
-                entries=(),
-                invalid_entries=(),
-            )
-
-        if not event_results:
-            break
-
-        for result in event_results:
-            read_after_sequence = result.sequence
-            if result.event is None:
-                invalid_entries.append(_invalid_entry_from_read_result(result))
-            else:
-                try:
-                    entry = _entry_from_event(result.event)
-                except PermissionValidationError as exc:
-                    invalid_entries.append(_invalid_entry_from_event(result.event, str(exc)))
-                else:
-                    if _entry_matches_filters(
-                        entry,
-                        caller_plugin_id=normalized_caller_plugin_id,
-                        capability_name=normalized_capability_name,
-                    ):
-                        entries.append(entry)
-            if len(entries) + len(invalid_entries) >= normalized_limit:
-                break
 
     return PermissionGrantAuditListResult(
         app_home=app_home,
@@ -197,7 +190,7 @@ def _invalid_entry_from_event(
 
 
 def _invalid_entry_from_read_result(
-    result: EventReadResult,
+    result: PermissionGrantAuditReadResult,
 ) -> InvalidPermissionGrantAuditEntry:
     return InvalidPermissionGrantAuditEntry(
         sequence=result.sequence,

@@ -1,7 +1,6 @@
 """Real MCP uncertainty feeds global status without replay or false settlement."""
 
 import unittest
-from contextlib import closing
 from dataclasses import replace
 from unittest.mock import patch
 from uuid import uuid4
@@ -12,28 +11,39 @@ from branespace.app.services.agents.tools.execution.local import (
 from branespace.app.services.governance.connections.execution.tools import (
     RemoteToolSettlementUnavailable,
 )
-from branespace.app.services.operational_failures.commands import service_for_connection
+from branespace.app.services.operational_failures.commands import service_for_session
 from branespace.app.services.operational_failures.recovery import OperationalRecovery
 from branespace.app.services.operational_failures.uncertainty import (
     inspect_tool_outcome,
     report_unknown_tool,
     tool_recovery_binding,
 )
-from branespace.data_layer.sqlite.database.manager import connect_readonly_database, database_path
+from branespace.kernel.domain.governance.agent_run_policy import (
+    AgentRunPolicy,
+    AgentRunPolicySnapshot,
+)
 from branespace.kernel.domain.substrate.branes import RelationTargetType
 from tests.integration.agents.function_tools.execution import (
     test_remote as remote_fixtures,
 )
 from tests.support.extensions.mcp_gateway import fault_server, reply
+from tests.support.substrate.home import sqlite_storage_provider
 
 
 class ToolOperationalFailureTests(unittest.TestCase):
     def setUp(self):
+        base = remote_fixtures.remote_fixture.RemoteFunctionToolPreparationTests()
+        self.addCleanup(base.doCleanups)
+        base.setUp(model_policy=AgentRunPolicySnapshot(None, AgentRunPolicy()))
         self.fixture = remote_fixtures.RemoteFunctionToolExecutionTests()
         self.addCleanup(self.fixture.doCleanups)
-        self.fixture.setUp()
+        self.fixture.setUp(base=base, selected_storage=True)
         self.h = self.fixture.harness
-        self.service, self.transactions, self.store = service_for_connection(self.h.connection)
+        self.storage = self.fixture.persistence["storage"]
+        self.history = self.fixture.persistence["expected_history"]
+        self.service, self.transactions, self.store = service_for_session(
+            self.storage, expected_history=self.history
+        )
 
     def unknown(self):
         command = self.fixture.proposal()
@@ -67,7 +77,10 @@ class ToolOperationalFailureTests(unittest.TestCase):
         self.assertNotIn("private-error", repr(self.h.events.list_events()))
 
         again = report_unknown_tool(
-            home=self.h.home, connection=self.h.connection, invocation_id=invocation_id
+            home=self.h.home,
+            storage=self.storage,
+            expected_history=self.history,
+            invocation_id=invocation_id,
         )
         self.assertEqual(again, failure)
         before = self.h.events.list_events()
@@ -78,17 +91,25 @@ class ToolOperationalFailureTests(unittest.TestCase):
             ),
         ):
             resolved, evidence = inspect_tool_outcome(
-                connection=self.h.connection, failure=failure, action=failure.observation.actions[0]
+                journal=self.storage.tool_invocations,
+                failure=failure,
+                action=failure.observation.actions[0],
             )
         self.assertFalse(resolved)
         self.assertEqual(evidence, failure.observation.evidence)
         self.assertEqual(self.h.events.list_events(), before)
         self.assertIsNone(self.fixture.invocation().settlement)
-        with closing(connect_readonly_database(database_path(self.h.home))) as reopened:
-            fresh, _, _ = service_for_connection(reopened)
+        with (
+            sqlite_storage_provider(self.h.home).session(readonly=True) as reopened,
+            reopened.read_snapshot(),
+        ):
+            fresh, _, _ = service_for_session(reopened, expected_history=self.history)
             self.assertEqual(fresh.list_active_failures(), (failure,))
         recovery = OperationalRecovery(
-            home=self.h.home, mounted_runtime=self.h.mounted, plugin_source_roots=(self.h.root,)
+            storage_provider=sqlite_storage_provider(self.h.home),
+            home=self.h.home,
+            mounted_runtime=self.h.mounted,
+            plugin_source_roots=(self.h.root,),
         )
         with patch("socket.getaddrinfo", side_effect=AssertionError("recovery attempted network")):
             result = recovery.recover(
@@ -107,7 +128,7 @@ class ToolOperationalFailureTests(unittest.TestCase):
         action = failure.observation.actions[0]
         provider = self.fixture.invocation().reservation.approval.payload["provider"]
         self.assertEqual(
-            tool_recovery_binding(connection=self.h.connection, action=action),
+            tool_recovery_binding(journal=self.storage.tool_invocations, action=action),
             (
                 provider["provider_plugin_id"],
                 provider["activated_manifest_digest"],
@@ -120,7 +141,9 @@ class ToolOperationalFailureTests(unittest.TestCase):
             replace(action, plugin_id="other.plugin"),
         ):
             with self.subTest(action=changed), self.assertRaises(ValueError):
-                inspect_tool_outcome(connection=self.h.connection, failure=failure, action=changed)
+                inspect_tool_outcome(
+                    journal=self.storage.tool_invocations, failure=failure, action=changed
+                )
         self.assertEqual(self.service.list_active_failures(), (failure,))
         self.assertIsNone(self.fixture.invocation().settlement)
 
@@ -133,13 +156,16 @@ class ToolOperationalFailureTests(unittest.TestCase):
             "socket.getaddrinfo", side_effect=AssertionError("inspection attempted network")
         ):
             resolved, evidence = inspect_tool_outcome(
-                connection=self.h.connection, failure=failure, action=action
+                journal=self.storage.tool_invocations, failure=failure, action=action
             )
         self.assertTrue(resolved)
         self.assertEqual(self.h.events.list_events(), before)
         self.assertNotIn("private-result", repr(before))
         recovery = OperationalRecovery(
-            home=self.h.home, mounted_runtime=self.h.mounted, plugin_source_roots=(self.h.root,)
+            storage_provider=sqlite_storage_provider(self.h.home),
+            home=self.h.home,
+            mounted_runtime=self.h.mounted,
+            plugin_source_roots=(self.h.root,),
         )
         values = dict(
             failure_id=failure.failure_id,
@@ -165,15 +191,15 @@ class ToolOperationalFailureTests(unittest.TestCase):
 
     def _lost_settlement_ack(self):
         command = self.fixture.proposal()
-        original = self.fixture.journal._store.get
+        original = self.fixture.journal._read_record
+        lost = []
 
-        def lose_ack(identity):
-            record = original(identity)
-            return (
-                None
-                if record and record.settlement is not None and not self.h.connection.in_transaction
-                else record
-            )
+        def lose_ack(identity, **kwargs):
+            record = original(identity, **kwargs)
+            if record.settlement is not None and kwargs.get("scope") is None and not lost:
+                lost.append(True)
+                raise RuntimeError("synthetic lost settlement readback")
+            return record
 
         with (
             fault_server(
@@ -182,11 +208,12 @@ class ToolOperationalFailureTests(unittest.TestCase):
                     body, {"content": [{"type": "text", "text": "private-result"}]}
                 ),
             ) as seen,
-            patch.object(self.fixture.journal._store, "get", side_effect=lose_ack),
+            patch.object(self.fixture.journal, "_read_record", side_effect=lose_ack),
             self.assertRaises(RemoteToolSettlementUnavailable),
         ):
             self.fixture.executor.invoke(**command)
         self.assertEqual(len(seen), 1)
+        self.assertEqual(lost, [True])
         (failure,) = self.service.list_active_failures()
         return failure
 
@@ -212,7 +239,10 @@ class ToolOperationalFailureTests(unittest.TestCase):
 
     def _check_retained(self, failure, values):
         recovery = OperationalRecovery(
-            home=self.h.home, mounted_runtime=self.h.mounted, plugin_source_roots=(self.h.root,)
+            storage_provider=sqlite_storage_provider(self.h.home),
+            home=self.h.home,
+            mounted_runtime=self.h.mounted,
+            plugin_source_roots=(self.h.root,),
         )
         invocation = self.fixture.invocation()
         with (
@@ -262,7 +292,7 @@ class CredentialClosureOperationalFailureTests(unittest.TestCase):
     def test_proved_credential_cleanup_does_not_resolve_unknown_remote_effect(self):
         fixture = remote_fixtures.OAuthRemoteCustodyClosureTests()
         self.addCleanup(fixture.doCleanups)
-        command = fixture.prepare()
+        command = fixture.prepare(selected_storage=True)
         with (
             fault_server(
                 fixture.oauth.http, lambda body, _: (200, "application/json", b'{"jsonrpc":', [])
@@ -272,10 +302,13 @@ class CredentialClosureOperationalFailureTests(unittest.TestCase):
             fixture.f.executor.invoke(**command)
         self.assertEqual(len(seen), 1)
         fixture.require_closed_without_settlement(command)
-        service, _, _ = service_for_connection(fixture.h.connection)
+        storage = fixture.f.persistence["storage"]
+        service, _, _ = service_for_session(
+            storage, expected_history=fixture.f.persistence["expected_history"]
+        )
         (failure,) = service.list_active_failures()
         resolved, _ = inspect_tool_outcome(
-            connection=fixture.h.connection,
+            journal=storage.tool_invocations,
             failure=failure,
             action=failure.observation.actions[0],
         )

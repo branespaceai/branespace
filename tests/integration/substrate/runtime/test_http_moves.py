@@ -7,11 +7,11 @@ from pathlib import Path
 
 from fastapi.testclient import TestClient
 
+from branespace.app.runtime.storage.selection import initialize_selected_core
 from branespace.bootstrap.home.paths import ensure_home
 from branespace.data_layer.sqlite.database.manager import (
     connect_database,
     database_path,
-    initialize_database,
 )
 from branespace.data_layer.sqlite.extensions.runtime.store import SQLiteRuntimeStore
 from branespace.data_layer.sqlite.substrate.events.store import SQLiteEventStore
@@ -24,6 +24,7 @@ from branespace.kernel.domain.extensions.runtime import (
 )
 from branespace.kernel.domain.substrate.json_values import to_json_compatible
 from branespace.kernel.services.extensions.runtime.service import RuntimeService
+from tests.integration.substrate.runtime.test_runtime_adapters import runtime_client
 
 
 class HttpMoveSurfaceTests(unittest.TestCase):
@@ -32,7 +33,7 @@ class HttpMoveSurfaceTests(unittest.TestCase):
 
         with tempfile.TemporaryDirectory() as tmpdir:
             app_home = ensure_home(Path(tmpdir) / ".branespace")
-            initialize_database(app_home)
+            initialize_selected_core(app_home)
             job = create_job(app_home)
             run = create_run(app_home, job_id=job.id)
             unrelated_run = create_run(app_home, job_id=job.id)
@@ -88,12 +89,10 @@ class HttpMoveSurfaceTests(unittest.TestCase):
             )
 
     def test_moves_endpoint_reports_missing_database_without_creating_it(self) -> None:
-        from branespace.app.server.application.main import create_server_app
-
         with tempfile.TemporaryDirectory() as tmpdir:
             app_home = ensure_home(Path(tmpdir) / ".branespace")
 
-            response = TestClient(create_server_app(app_home=app_home)).get(
+            response = runtime_client(app_home).get(
                 "/api/v1/moves",
                 params={"run_id": "missing-run"},
             )
@@ -103,7 +102,7 @@ class HttpMoveSurfaceTests(unittest.TestCase):
                 response.json(),
                 {
                     "app_home": str(app_home),
-                    "database_error": "database missing",
+                    "database_error": "runtime state could not be read.",
                     "run_id": "missing-run",
                     "limit": 50,
                     "returned_count": 0,
@@ -117,7 +116,7 @@ class HttpMoveSurfaceTests(unittest.TestCase):
 
         with tempfile.TemporaryDirectory() as tmpdir:
             app_home = ensure_home(Path(tmpdir) / ".branespace")
-            initialize_database(app_home)
+            initialize_selected_core(app_home)
             job = create_job(app_home)
             run = create_run(app_home, job_id=job.id)
             with closing(connect_database(database_path(app_home))) as connection:
@@ -156,7 +155,7 @@ class HttpMoveSurfaceTests(unittest.TestCase):
 
         with tempfile.TemporaryDirectory() as tmpdir:
             app_home = ensure_home(Path(tmpdir) / ".branespace")
-            initialize_database(app_home)
+            initialize_selected_core(app_home)
 
             response = TestClient(create_server_app(app_home=app_home)).get("/api/v1/moves")
 
@@ -167,7 +166,7 @@ class HttpMoveSurfaceTests(unittest.TestCase):
 
         with tempfile.TemporaryDirectory() as tmpdir:
             app_home = ensure_home(Path(tmpdir) / ".branespace")
-            initialize_database(app_home)
+            initialize_selected_core(app_home)
 
             response = TestClient(
                 create_server_app(app_home=app_home),

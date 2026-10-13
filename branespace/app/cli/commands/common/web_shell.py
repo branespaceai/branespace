@@ -63,6 +63,11 @@ def register_web_shell_parsers(
         action="store_true",
         help="Confirm that every browser profile must be paired again.",
     )
+    launch_parser.add_argument(
+        "--storage-setup",
+        action="store_true",
+        help="Explicitly open database setup for an interrupted or existing home.",
+    )
     launch_parser.add_argument("--core-compatibility-lock", type=Path, required=True)
     launch_parser.add_argument("--core-wheel", type=Path, required=True)
     launch_parser.add_argument("--integration-contract", type=Path, required=True)
@@ -116,6 +121,9 @@ def run_web_shell_launch(args: argparse.Namespace) -> int:
     if args.rebind_origin != args.confirm_origin_rebind:
         print("Production Web Shell origin rebind requires explicit confirmation.", file=sys.stderr)
         return 1
+    if args.storage_setup and args.rebind_origin:
+        print("Database setup and origin rebind require separate launches.", file=sys.stderr)
+        return 1
     spec = WebShellLaunchSpec(
         compatibility_record_path=_absolute(args.shell_compatibility),
         expected_compatibility_record_sha256=args.expected_shell_compatibility_sha256,
@@ -126,11 +134,12 @@ def run_web_shell_launch(args: argparse.Namespace) -> int:
         app_home=resolve_home(args.home),
         plugin_source_roots=tuple(_absolute(root) for root in plugin_source_roots_from_args(args)),
         rebind_origin=args.rebind_origin,
+        storage_setup=args.storage_setup,
     )
     try:
         if args.rebind_origin:
             _request_running_origin_rebind(spec.app_home)
-        elif _open_running_shell(spec.app_home, browser=args.browser):
+        elif not args.storage_setup and _open_running_shell(spec.app_home, browser=args.browser):
             return 0
         try:
             return launch_web_shell(
@@ -139,11 +148,16 @@ def run_web_shell_launch(args: argparse.Namespace) -> int:
                     launch,
                     browser=args.browser,
                 ),
+                setup_launch_sink=lambda url: _open_browser_url(url, browser=args.browser),
             )
         except WebShellRuntimeAlreadyActiveError:
-            if not args.rebind_origin and _open_running_shell(
-                spec.app_home,
-                browser=args.browser,
+            if (
+                not args.rebind_origin
+                and not args.storage_setup
+                and _open_running_shell(
+                    spec.app_home,
+                    browser=args.browser,
+                )
             ):
                 return 0
             raise

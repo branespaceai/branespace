@@ -3,52 +3,24 @@
 from __future__ import annotations
 
 from collections.abc import Sequence
-from contextlib import closing
 from pathlib import Path
 
-from branespace.app.services.agents.sessions.context.artifact_graph import (
-    _require_input_artifact_graph,
-    _require_output_artifact_graph,
-)
 from branespace.app.services.agents.sessions.contracts.dtos import (
-    AgentSessionArtifactContent,
     AgentSessionSummary,
-    AgentSessionTurnAttachmentView,
-    AgentSessionTurnOutputArtifactView,
     AgentSessionTurnSelectionView,
     AgentSessionTurnView,
-    AgentSessionView,
 )
 from branespace.app.services.agents.sessions.contracts.errors import (
     AgentSessionConflict,
     AgentSessionError,
-    AgentSessionNotFound,
     AgentSessionUnavailable,
 )
 from branespace.app.services.agents.sessions.lifecycle.command_support import (
     _SESSION_READ_ERRORS,
-    AGENT_SESSION_TURN_PROFILE_NAMESPACE,
-    AGENT_SESSION_TURN_SUBMIT_COMMAND,
     SESSION_CONTENT_MAX_BYTES,
     SESSION_TITLE_MAX_CHARACTERS,
 )
 from branespace.bootstrap.adapters.object_store.local.store import LocalObjectStore
-from branespace.data_layer.sqlite.agents.conversation_turns.attachments import (
-    first_appearance_attachment_versions,
-)
-from branespace.data_layer.sqlite.agents.conversation_turns.store import (
-    SQLiteAgentSessionTurnStore,
-)
-from branespace.data_layer.sqlite.database.manager import (
-    connect_readonly_database,
-    database_path,
-)
-from branespace.data_layer.sqlite.governance.command_idempotency.store import (
-    SQLiteCommandIdempotencyRegistry,
-)
-from branespace.data_layer.sqlite.substrate.events.store import SQLiteEventStore
-from branespace.data_layer.sqlite.substrate.statistics.repository import SQLiteNativeStatsRepository
-from branespace.data_layer.sqlite.transactions.snapshots import sqlite_read_snapshot
 from branespace.kernel.domain.agents.runs.agent_run_artifacts import (
     AGENT_RUN_ARTIFACT_PUBLICATION_MAX_AGGREGATE_CONTENT_BYTES,
 )
@@ -58,19 +30,13 @@ from branespace.kernel.domain.agents.runs.agent_run_primitives import (
 from branespace.kernel.domain.agents.sessions.session_turns import (
     AGENT_SESSION_TURN_COMPLETED_EVENT_TYPE,
     AgentSessionRecord,
-    AgentSessionTurnAttachment,
     AgentSessionTurnOutputArtifact,
     AgentSessionTurnRecord,
     AgentSessionTurnSelection,
     AgentSessionTurnState,
     AgentSessionTurnValidationError,
-    validate_uuid,
 )
-from branespace.kernel.domain.governance.command_idempotency import (
-    CommandIdempotencyRecordState,
-    CommandIdempotencyScope,
-    CommandIdempotencyValidationError,
-)
+from branespace.kernel.domain.governance.identity import ResourceAuthorityError
 from branespace.kernel.domain.substrate.message_content import (
     MessageContentValidationError,
     message_content_payload_from_bytes,
@@ -86,6 +52,11 @@ from branespace.kernel.domain.tools.agent.authority.scopes import (
     OPTIONAL_CONTEXT_FUNCTION_TOOLS_PROFILE,
     UNIFIED_FUNCTION_TOOLS_PROFILE,
 )
+from branespace.kernel.ports.agents.conversation_storage import (
+    ConversationStorageError,
+    ConversationStorageProvider,
+)
+from branespace.kernel.ports.substrate.native_stats import NativeStatsRepository
 from branespace.kernel.ports.substrate.transactions import TransactionError
 from branespace.kernel.services.events.token_usage import agent_run_token_usage
 
@@ -112,189 +83,34 @@ def _selection_view(value: AgentSessionTurnSelection) -> AgentSessionTurnSelecti
 
 
 def list_sessions(
-    *, app_home: Path, include_archived: bool, normalized_limit: int
-) -> tuple[AgentSessionSummary, ...]:
-    try:
-        with closing(connect_readonly_database(database_path(app_home))) as connection:
-            records = SQLiteAgentSessionTurnStore(connection).list_sessions(
-                limit=normalized_limit,
-                include_archived=include_archived,
-            )
-    except _SESSION_READ_ERRORS as exc:
-        raise AgentSessionUnavailable("durable sessions could not be read.") from exc
-    return tuple(_summary(app_home, record) for record in records)
-
-
-def get_session(
-    *, app_home: Path, session_id: str, after_sequence: int | None, normalized_limit: int
-) -> AgentSessionView:
-    try:
-        with closing(connect_readonly_database(database_path(app_home))) as connection:
-            store = SQLiteAgentSessionTurnStore(connection)
-            session = store.get_session(session_id)
-            if session is None:
-                raise AgentSessionNotFound("agent session was not found.")
-            records = store.list_for_conversation(
-                conversation_id=session_id,
-                limit=normalized_limit + 1,
-                after_sequence=after_sequence,
-            )
-    except AgentSessionError:
-        raise
-    except _SESSION_READ_ERRORS as exc:
-        raise AgentSessionUnavailable("durable session could not be read.") from exc
-    page = records[:normalized_limit]
-    usage = _token_usage(app_home, page)
-    return AgentSessionView(
-        summary=_summary(app_home, session),
-        turns=tuple(_turn_view(app_home, record, usage=usage) for record in page),
-        has_more=len(records) > normalized_limit,
-        next_cursor=(page[-1].accepted_event_sequence if page else after_sequence),
-    )
-
-
-def submission_turn_id(
     *,
     app_home: Path,
-    session_id: str,
-    authority_scope: str,
-    agent_provider_id: str,
-    idempotency_key: str,
-) -> str | None:
-    """Read the exact accepted command; absence never proves it was rejected."""
-
-    try:
-        validate_uuid("session_id", session_id)
-        scope = CommandIdempotencyScope(
-            command_name=AGENT_SESSION_TURN_SUBMIT_COMMAND,
-            command_origin="local.http",
-            authority_scope=authority_scope,
-            profile_namespace=AGENT_SESSION_TURN_PROFILE_NAMESPACE,
-            requested_provider_id=agent_provider_id,
-        )
-        with (
-            closing(connect_readonly_database(database_path(app_home))) as connection,
-            sqlite_read_snapshot(connection),
-        ):
-            receipt = SQLiteCommandIdempotencyRegistry(connection).get(
-                scope=scope,
-                idempotency_key=idempotency_key,
-            )
-            if (
-                receipt is None
-                or receipt.state is not CommandIdempotencyRecordState.COMPLETED
-                or receipt.invocation_id is None
-            ):
-                return None
-            turns = SQLiteAgentSessionTurnStore(connection)
-            turn = turns.get(receipt.invocation_id)
-            session = turns.get_session(session_id)
-            if (
-                turn is None
-                or turn.conversation_id != session_id
-                or turn.selection.agent_provider_id != agent_provider_id
-                or session is None
-                or session.archived
-            ):
-                return None
-            return turn.turn_id
-    except (AgentSessionTurnValidationError, CommandIdempotencyValidationError) as exc:
-        raise AgentSessionConflict("turn submission receipt is invalid.") from exc
-    except (*_SESSION_READ_ERRORS, TransactionError) as exc:
-        raise AgentSessionUnavailable("turn submission receipt is unavailable.") from exc
-
-
-def get_turn(*, app_home: Path, session_id: str, turn_id: str) -> AgentSessionTurnView:
-    try:
-        with closing(connect_readonly_database(database_path(app_home))) as connection:
-            record = SQLiteAgentSessionTurnStore(connection).get(turn_id)
-    except _SESSION_READ_ERRORS as exc:
-        raise AgentSessionUnavailable("durable turn could not be read.") from exc
-    if record is None or record.conversation_id != session_id:
-        raise AgentSessionNotFound("agent session turn was not found.")
-    return _turn_view(app_home, record)
-
-
-def read_artifact_content(
-    *, app_home: Path, session_id: str, turn_id: str, artifact_version_id: str
-) -> AgentSessionArtifactContent:
-    try:
-        with closing(connect_readonly_database(database_path(app_home))) as connection:
-            store = SQLiteAgentSessionTurnStore(connection)
-            session = store.get_session(session_id)
-            record = store.get(turn_id)
-            if session is None or session.archived:
-                raise AgentSessionNotFound("agent session was not found.")
-            if record is None or record.conversation_id != session_id:
-                raise AgentSessionNotFound("agent session turn was not found.")
-            selected_attachment = next(
-                (
-                    item
-                    for item in record.attachments
-                    if item.artifact_version_id == artifact_version_id
-                ),
-                None,
-            )
-            if selected_attachment is not None:
-                selected: AgentSessionTurnAttachment | AgentSessionTurnOutputArtifact = (
-                    selected_attachment
-                )
-                _require_input_artifact_graph(
-                    connection,
-                    app_home=app_home,
-                    turn_id=turn_id,
-                    attachment=selected_attachment,
-                )
-            else:
-                artifacts, error = _read_output_artifacts(app_home, record)
-                selected_output = next(
-                    (item for item in artifacts if item.artifact_version_id == artifact_version_id),
-                    None,
-                )
-                if selected_output is not None:
-                    selected = selected_output
-                    _require_output_artifact_graph(
-                        connection,
-                        turn_id=turn_id,
-                        artifact=selected_output,
-                    )
-                else:
-                    acquired = read_acquired_artifacts(connection, app_home=app_home, record=record)
-                    selected_acquired = next(
-                        (
-                            item
-                            for item in acquired
-                            if item.artifact_version_id == artifact_version_id
-                        ),
-                        None,
-                    )
-                    if selected_acquired is None:
-                        if error is not None:
-                            raise AgentSessionUnavailable(error)
-                        raise AgentSessionNotFound("Agent session artifact was not found.")
-                    selected = selected_acquired
-    except AgentSessionError:
-        raise
-    except _SESSION_READ_ERRORS as exc:
-        raise AgentSessionUnavailable("Agent session artifact could not be read.") from exc
-    try:
-        content = LocalObjectStore(root=app_home / "objects").get(
-            ObjectId(selected.content_object_id)
-        )
-    except (OSError, ObjectNotFoundError, ObjectStoreIntegrityError) as exc:
-        raise AgentSessionUnavailable("Agent session artifact content is unavailable.") from exc
-    if len(content) != selected.size_bytes:
-        raise AgentSessionUnavailable("Agent session artifact content size changed.")
-    return AgentSessionArtifactContent(
-        session_id=session_id,
-        turn_id=turn_id,
-        artifact_id=selected.artifact_id,
-        artifact_version_id=selected.artifact_version_id,
-        content_object_id=selected.content_object_id,
-        display_name=selected.display_name,
-        media_type=selected.media_type,
-        content=content,
+    include_archived: bool,
+    normalized_limit: int,
+    storage_provider: ConversationStorageProvider | None = None,
+) -> tuple[AgentSessionSummary, ...]:
+    from branespace.app.services.agents.sessions.lifecycle.personal_storage import (
+        require_personal_scope,
     )
+    from branespace.app.services.agents.sessions.lifecycle.storage import local_conversation_storage
+
+    try:
+        provider = (
+            local_conversation_storage(app_home) if storage_provider is None else storage_provider
+        )
+        with provider.session(readonly=True) as session, session.read_snapshot():
+            principal_scope = require_personal_scope(session)
+            records = session.conversations.list_private_sessions(
+                principal_scope, limit=normalized_limit, include_archived=include_archived
+            )
+    except (
+        ConversationStorageError,
+        ResourceAuthorityError,
+        TransactionError,
+        *_SESSION_READ_ERRORS,
+    ) as exc:
+        raise AgentSessionUnavailable("durable sessions could not be read.") from exc
+    return tuple(_summary(app_home, record) for record in records)
 
 
 def _summary(app_home: Path, record: AgentSessionRecord) -> AgentSessionSummary:
@@ -335,7 +151,10 @@ def _session_title(app_home: Path, record: AgentSessionRecord) -> str:
 
 
 def _token_usage(
-    app_home: Path, records: Sequence[AgentSessionTurnRecord]
+    app_home: Path,
+    records: Sequence[AgentSessionTurnRecord],
+    *,
+    repository: NativeStatsRepository,
 ) -> dict[str, AgentRunTokenUsage | None]:
     scopes = tuple(
         AgentRunStatsScope(record.agent_run_invocation_id, record.job_id, record.run_id)
@@ -345,21 +164,18 @@ def _token_usage(
         and record.run_id is not None
     )
     try:
-        return agent_run_token_usage(SQLiteNativeStatsRepository(database_path(app_home)), scopes)
-    except (*_SESSION_READ_ERRORS, ValueError, OverflowError):
+        return agent_run_token_usage(repository, scopes)
+    except Exception:
         # Optional statistics failure must not hide the conversation or become
         # fabricated zero usage. No provider call or write repairs a read.
         return {}
 
 
-def _first_attachment_versions(
-    app_home: Path, record: AgentSessionTurnRecord
-) -> frozenset[str] | None:
+def _first_attachment_versions(context, record: AgentSessionTurnRecord) -> frozenset[str] | None:
     if not record.attachments:
         return frozenset()
     try:
-        with closing(connect_readonly_database(database_path(app_home))) as connection:
-            return first_appearance_attachment_versions(connection, record)
+        return context.turns.first_appearance_attachment_versions(record)
     except _SESSION_READ_ERRORS:
         # Missing origin evidence suppresses enrichment, never the conversation.
         return None
@@ -369,10 +185,11 @@ def _turn_view(
     app_home: Path,
     record: AgentSessionTurnRecord,
     *,
+    context,
     usage: dict[str, AgentRunTokenUsage | None] | None = None,
 ) -> AgentSessionTurnView:
     if usage is None:
-        usage = _token_usage(app_home, (record,))
+        usage = {}
     submitted_blocks, submitted_error = _read_text_blocks(
         app_home, record.submitted_content_object_id
     )
@@ -380,83 +197,30 @@ def _turn_view(
         output_blocks, output_error = (), None
     else:
         output_blocks, output_error = _read_text_blocks(app_home, record.output_content_object_id)
-    output_artifacts, output_artifacts_error = _read_output_artifacts(app_home, record)
-    acquired_artifacts, acquired_artifacts_error = _read_acquired_artifacts(app_home, record)
-    first_versions = _first_attachment_versions(app_home, record)
-    return AgentSessionTurnView(
-        turn_id=record.turn_id,
-        session_id=record.conversation_id,
-        state=record.state.value,
-        revision=record.revision,
+    output_artifacts, output_artifacts_error = _read_output_artifacts(context.session, record)
+    acquired_artifacts, acquired_artifacts_error = _read_acquired_artifacts(
+        app_home, record, context=context
+    )
+    first_versions = _first_attachment_versions(context, record)
+    from .turn_view import materialize_turn_view
+
+    return materialize_turn_view(
+        record=record,
         selection=_selection_view(record.selection),
-        submitted_message_id=record.submitted_message_id,
-        submitted_text_blocks=submitted_blocks,
-        submitted_content_error=submitted_error,
-        attachments=tuple(
-            AgentSessionTurnAttachmentView(
-                position=item.position,
-                artifact_id=item.artifact_id,
-                artifact_version_id=item.artifact_version_id,
-                content_object_id=item.content_object_id,
-                display_name=item.display_name,
-                media_type=item.media_type,
-                size_bytes=item.size_bytes,
-                is_first_appearance=(
-                    item.artifact_version_id in first_versions
-                    if first_versions is not None
-                    else None
-                ),
-            )
-            for item in record.attachments
-        ),
-        attachment_egress_confirmed=record.attachment_egress_confirmed,
-        output_message_id=record.output_message_id,
-        output_text_blocks=output_blocks,
-        output_content_error=output_error,
-        output_artifacts=tuple(
-            AgentSessionTurnOutputArtifactView(
-                position=item.position,
-                artifact_id=item.artifact_id,
-                artifact_version_id=item.artifact_version_id,
-                content_object_id=item.content_object_id,
-                display_name=item.display_name,
-                media_type=item.media_type,
-                size_bytes=item.size_bytes,
-            )
-            for item in output_artifacts
-        ),
+        usage=usage,
+        submitted_blocks=submitted_blocks,
+        submitted_error=submitted_error,
+        output_blocks=output_blocks,
+        output_error=output_error,
+        output_artifacts=output_artifacts,
         output_artifacts_error=output_artifacts_error,
-        acquired_artifacts=tuple(
-            AgentSessionTurnAttachmentView(
-                position=item.position,
-                artifact_id=item.artifact_id,
-                artifact_version_id=item.artifact_version_id,
-                content_object_id=item.content_object_id,
-                display_name=item.display_name,
-                media_type=item.media_type,
-                size_bytes=item.size_bytes,
-            )
-            for item in acquired_artifacts
-        ),
+        acquired_artifacts=acquired_artifacts,
         acquired_artifacts_error=acquired_artifacts_error,
-        token_usage=usage.get(record.agent_run_invocation_id),
-        agent_run_invocation_id=record.agent_run_invocation_id,
-        job_id=record.job_id,
-        run_id=record.run_id,
-        move_id=record.move_id,
-        reason_code=record.reason_code,
-        reason=record.reason,
-        accepted_event_sequence=record.accepted_event_sequence,
-        latest_event_sequence=record.latest_event_sequence,
-        created_at=record.created_at,
-        updated_at=record.updated_at,
-        started_at=record.started_at,
-        terminal_at=record.terminal_at,
-        execution_profile=record.execution_profile,
+        first_versions=first_versions,
     )
 
 
-def _read_acquired_artifacts(app_home, record):
+def _read_acquired_artifacts(app_home, record, *, context):
     if (
         record.execution_profile
         not in {
@@ -469,23 +233,23 @@ def _read_acquired_artifacts(app_home, record):
     ):
         return (), None
     try:
-        with (
-            closing(connect_readonly_database(database_path(app_home))) as connection,
-            sqlite_read_snapshot(connection),
-        ):
-            return read_acquired_artifacts(connection, app_home=app_home, record=record), None
+        return read_acquired_artifacts(
+            storage=context.session,
+            principal_scope=context.principal_scope,
+            app_home=app_home,
+            record=record,
+        ), None
     except (AgentSessionError, *_SESSION_READ_ERRORS):
         return (), "Acquired file metadata could not be verified."
 
 
 def _read_output_artifacts(
-    app_home: Path, record: AgentSessionTurnRecord
+    storage, record: AgentSessionTurnRecord
 ) -> tuple[tuple[AgentSessionTurnOutputArtifact, ...], str | None]:
     if record.state is not AgentSessionTurnState.COMPLETED:
         return (), None
     try:
-        with closing(connect_readonly_database(database_path(app_home))) as connection:
-            event = SQLiteEventStore(connection).get_event(record.latest_event_id)
+        event = storage.events.get_event(record.latest_event_id)
     except _SESSION_READ_ERRORS:
         return (), "output artifact metadata is unavailable."
     if event is None or event.event_type != AGENT_SESSION_TURN_COMPLETED_EVENT_TYPE:

@@ -486,6 +486,50 @@ class WebShellPresenterRegistryIntegrationTests(unittest.TestCase):
         finally:
             registry.close()
 
+    def test_binding_read_outage_cannot_authorize_an_approval_or_extend_expiry(self) -> None:
+        clock = UtcClock(datetime(2026, 8, 2, 10, 0, 0, tzinfo=UTC))
+        validator = Mock(return_value=True)
+        registry = InMemoryWebShellPresenterRegistry(
+            host_generation_id=HOST_GENERATION_ID,
+            shell_origin=SHELL_ORIGIN,
+            actor_id=ACTOR_ID,
+            authority_scope=AUTHORITY_SCOPE,
+            create_initial_handoff=False,
+            utc_now=clock,
+            random_bytes=lambda count: SESSION_KEY_BYTES[:count],
+            binding_authority_validator=validator,
+        )
+        self.addCleanup(registry.close)
+        session = registry.issue_binding_session(
+            binding_id=BROWSER_BINDING_ID, page_instance_id=PAGE_INSTANCE_ID
+        )
+        target = replace(self.target, presenter_session_id=session.presenter_session_id)
+        proof = make_proof(target)
+        clock.value += timedelta(seconds=3)
+        effect = Mock(return_value="approved")
+        validator.side_effect = RuntimeError("binding read unavailable")
+        with self.assertRaises(WebShellPresenterProofRejectedError):
+            apply_proof(registry, proof=proof, target=target, approval_cas=effect)
+        effect.assert_not_called()
+
+        validator.side_effect = None
+        self.assertEqual(
+            apply_proof(registry, proof=proof, target=target, approval_cas=effect), "approved"
+        )
+        effect.assert_called_once()
+        validator.side_effect = RuntimeError("binding read unavailable")
+        clock.value += timedelta(hours=8)
+        surface = dict(
+            presenter_session_id=session.presenter_session_id,
+            shell_origin=SHELL_ORIGIN,
+            actor_id=ACTOR_ID,
+            authority_scope=AUTHORITY_SCOPE,
+            host_generation_id=HOST_GENERATION_ID,
+        )
+        self.assertIsNone(registry.resolve_session(**surface))
+        validator.side_effect = None
+        self.assertIsNone(registry.resolve_active_successor(**surface))
+
     def test_close_cannot_invalidate_generation_between_verification_and_approval_cas(
         self,
     ) -> None:

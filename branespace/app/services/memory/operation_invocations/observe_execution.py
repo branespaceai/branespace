@@ -201,6 +201,7 @@ def _invoke_memory_observe_profile_participant(
                     parent_operation_id=envelope.causal_exclusion_id,
                     participant=participant,
                     participant_snapshot=participant_snapshot,
+                    runtime_snapshot=mounted_runtime.loading_result,
                 )
             except TransactionOutcomeUnknownError:
                 result = _result("outcome_unknown")
@@ -350,7 +351,12 @@ def _run_memory_observe_profile_participant(
             lane_custody=lane_custody,
             admitted_lane=admitted_lane,
         )
-        retention_inference_child = _retention_inference_child(metadata)
+        retention_inference_child = _retention_inference_child(
+            metadata,
+            app_home=resolved_home,
+            plugin_source_roots=source_roots,
+            mounted_runtime=mounted_runtime,
+        )
         document_embedding_child = _document_embedding_child(metadata)
     except Exception:
         return _result("unavailable")
@@ -362,6 +368,7 @@ def _run_memory_observe_profile_participant(
             parent_operation_id=envelope.causal_exclusion_id,
             participant=participant,
             participant_snapshot=participant_snapshot,
+            runtime_snapshot=mounted_runtime.loading_result,
         )
     except TransactionOutcomeUnknownError:
         return _result("outcome_unknown")
@@ -546,6 +553,7 @@ def _run_memory_observe_participant(
                 operation_id=operation_id,
                 parent_operation_id=envelope.causal_exclusion_id,
                 participant=participant,
+                runtime_snapshot=mounted_runtime.loading_result,
             )
         except TransactionOutcomeUnknownError:
             return _result("outcome_unknown")
@@ -590,7 +598,12 @@ def _run_memory_observe_participant(
 
     request = envelope.request
     try:
-        retention_inference_child = _retention_inference_child(current_participant)
+        retention_inference_child = _retention_inference_child(
+            current_participant,
+            app_home=resolved_home,
+            plugin_source_roots=source_roots,
+            mounted_runtime=mounted_runtime,
+        )
         document_embedding_child = _document_embedding_child(current_participant)
     except Exception:
         return _result("unavailable")
@@ -601,6 +614,7 @@ def _run_memory_observe_participant(
             operation_id=operation_id,
             parent_operation_id=envelope.causal_exclusion_id,
             participant=current_participant,
+            runtime_snapshot=mounted_runtime.loading_result,
         )
     except TransactionOutcomeUnknownError:
         return _result("outcome_unknown")

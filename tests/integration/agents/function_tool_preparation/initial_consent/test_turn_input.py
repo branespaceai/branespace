@@ -32,6 +32,7 @@ from branespace.kernel.domain.capabilities.contract_encoding import canonical_js
 from tests.integration.agents.function_tool_preparation.initial_consent import (
     test_initial_authority as fixture,
 )
+from tests.support.substrate.home import sqlite_storage_provider
 
 
 class FunctionToolTurnInputTests(unittest.TestCase):
@@ -111,7 +112,9 @@ class FunctionToolTurnInputTests(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, "^function_tool_initial_launch_unavailable$"):
             initialized.custody._claim_for_worker_launch()
         inspection = inspect_function_tool_run(
-            home=self.home, job_id=initialized.challenge.payload["job_id"]
+            storage_provider=sqlite_storage_provider(self.home),
+            home=self.home,
+            job_id=initialized.challenge.payload["job_id"],
         )
         self.assertEqual(inspection["classification"], "running")
         self.assertEqual(inspection["record"]["turn_id"], self.f.turn.turn_id)

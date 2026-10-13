@@ -28,6 +28,33 @@ MODEL_ID = "model.primary"
 
 
 class MemoryAwareAgentRunForegroundTests(unittest.TestCase):
+    def test_invoke_requires_supplied_storage_before_admission(self) -> None:
+        arguments = dict(
+            home=APP_HOME,
+            request_payload=object(),
+            profile_plan=MemoryAwareAgentRunProfilePlan(),
+            agent_provider_id=AGENT_PROVIDER_ID,
+            model_provider_id=MODEL_PROVIDER_ID,
+            model_id=MODEL_ID,
+            plugin_source_roots=(SOURCE_ROOT,),
+        )
+        for storage_arguments in ({}, {"storage_provider": None}):
+            with (
+                self.subTest(storage_arguments=storage_arguments),
+                patch.object(
+                    foreground_module,
+                    "_admit_memory_aware_agent_run_command",
+                    return_value=invocation_result(),
+                ) as admit,
+                patch.object(foreground_module, "load_and_mount_plugin_runtime") as loader,
+            ):
+                with self.assertRaises(TypeError):
+                    invoke_memory_aware_agent_run_in_foreground_from_local_operator(
+                        **arguments, **storage_arguments
+                    )
+                admit.assert_not_called()
+                loader.assert_not_called()
+
     def test_denied_invoke_never_loads_or_starts_plugin_runtime(self) -> None:
         denied_policy = CommandPolicy(descriptors=())
         with (
@@ -35,6 +62,7 @@ class MemoryAwareAgentRunForegroundTests(unittest.TestCase):
             patch.object(foreground_module, "load_and_mount_plugin_runtime") as loader,
         ):
             result = invoke_memory_aware_agent_run_in_foreground_from_local_operator(
+                storage_provider=sentinel.storage,
                 home=APP_HOME,
                 request_payload=object(),
                 profile_plan=MemoryAwareAgentRunProfilePlan(),
@@ -64,6 +92,8 @@ class MemoryAwareAgentRunForegroundTests(unittest.TestCase):
             ) as invoke,
         ):
             result = invoke_memory_aware_agent_run_in_foreground_from_local_operator(
+                storage_provider=sentinel.storage,
+                native_stats_repository=sentinel.statistics,
                 home=APP_HOME,
                 request_payload={"schema_version": 1, "goal": [{"type": "text", "text": "x"}]},
                 profile_plan=MemoryAwareAgentRunProfilePlan(),
@@ -76,10 +106,12 @@ class MemoryAwareAgentRunForegroundTests(unittest.TestCase):
         self.assertIs(result, expected)
         self.assertEqual((runtime.start_count, runtime.stop_count), (1, 1))
         loader.assert_called_once_with(
+            storage_provider=sentinel.storage,
             home=APP_HOME,
             plugin_source_roots=(SOURCE_ROOT,),
         )
         self.assertIs(invoke.call_args.kwargs["mounted_runtime"], runtime)
+        self.assertIs(invoke.call_args.kwargs["native_stats_repository"], sentinel.statistics)
         self.assertEqual(invoke.call_args.kwargs["command_origin"], LOCAL_CLI_COMMAND_ORIGIN)
 
     def test_invoke_failure_still_stops_the_started_runtime(self) -> None:
@@ -98,6 +130,7 @@ class MemoryAwareAgentRunForegroundTests(unittest.TestCase):
             self.assertRaises(RuntimeError),
         ):
             invoke_memory_aware_agent_run_in_foreground_from_local_operator(
+                storage_provider=sentinel.storage,
                 home=APP_HOME,
                 request_payload={"schema_version": 1, "goal": [{"type": "text", "text": "x"}]},
                 profile_plan=MemoryAwareAgentRunProfilePlan(),
@@ -115,6 +148,7 @@ class MemoryAwareAgentRunForegroundTests(unittest.TestCase):
             self.assertRaises(MemoryOperationAuthorityCommandError),
         ):
             grant_memory_aware_agent_run_recall_authority_in_foreground(
+                storage_provider=sentinel.storage,
                 home=APP_HOME,
                 profile_plan=MemoryAwareAgentRunProfilePlan(),
                 memory_provider_id="memory.provider.primary",
@@ -143,6 +177,7 @@ class MemoryAwareAgentRunForegroundTests(unittest.TestCase):
             ),
         ):
             result = grant_memory_aware_agent_run_recall_authority_in_foreground(
+                storage_provider=sentinel.storage,
                 home=APP_HOME,
                 profile_plan=MemoryAwareAgentRunProfilePlan(),
                 memory_provider_id="memory.provider.primary",
@@ -158,6 +193,50 @@ class MemoryAwareAgentRunForegroundTests(unittest.TestCase):
         self.assertIs(command.call_args.kwargs["mounted_runtime"], runtime)
         self.assertEqual(command.call_args.kwargs["command_origin"], LOCAL_CLI_COMMAND_ORIGIN)
         self.assertEqual(command.call_args.kwargs["plugin_source_roots"], (SOURCE_ROOT,))
+
+    def test_authority_shutdown_failure_preserves_unknown_outcome(self):
+        from branespace.app.services.memory.operation_authority.authority_commands import (
+            MemoryOperationAuthorityOutcomeUnknown,
+        )
+
+        class FailedStop(_Runtime):
+            async def stop(self):
+                await super().stop()
+                raise RuntimeError("private shutdown detail")
+
+        for command_fails in (False, True):
+            runtime = FailedStop()
+            command = Mock(return_value=sentinel.result)
+            if command_fails:
+                command.side_effect = MemoryOperationAuthorityOutcomeUnknown(
+                    "Memory operation authority grant outcome is unknown."
+                )
+            with (
+                self.subTest(command_fails=command_fails),
+                patch.object(
+                    foreground_module, "load_and_mount_plugin_runtime", return_value=runtime
+                ),
+                patch.object(
+                    foreground_module, "grant_memory_aware_agent_run_recall_authority", command
+                ),
+            ):
+                with self.assertRaisesRegex(
+                    MemoryOperationAuthorityOutcomeUnknown,
+                    "Memory operation authority grant outcome is unknown",
+                ) as raised:
+                    grant_memory_aware_agent_run_recall_authority_in_foreground(
+                        home=APP_HOME,
+                        storage_provider=sentinel.storage,
+                        profile_plan=MemoryAwareAgentRunProfilePlan(),
+                        memory_provider_id="memory.provider.primary",
+                        agent_provider_id=AGENT_PROVIDER_ID,
+                        model_provider_id=MODEL_PROVIDER_ID,
+                        model_id=MODEL_ID,
+                        plugin_source_roots=(SOURCE_ROOT,),
+                    )
+                self.assertNotIn("private", str(raised.exception))
+            self.assertEqual((runtime.start_count, runtime.stop_count), (1, 1))
+            self.assertEqual(command.call_count, 1)
 
 
 class _Runtime:

@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import unittest
 import uuid
-from contextlib import closing
+from contextlib import closing, contextmanager
 from unittest.mock import patch
 
 from branespace.app.services.governance.connections.catalog.context import (
@@ -249,16 +249,21 @@ class StaticMcpCatalogTests(unittest.TestCase):
     def test_lost_reflection_readback_preserves_committed_pair_without_releasing_a_catalog(self):
         from branespace.app.services.governance.connections.catalog import credentials
 
-        connect = credentials.connect_readonly_database
+        provider = self.discovery._provider
         published = []
         invalidate = credentials._persist_invalidation
 
         def lose_readback(context):
-            def unavailable(path):
-                published.append(True)
-                raise ValueError("synthetic reflection readback loss")
+            class UnavailableReadback:
+                @contextmanager
+                def session(self, *, readonly=False):
+                    if readonly:
+                        published.append(True)
+                        raise ValueError("synthetic reflection readback loss")
+                    with provider.session(readonly=readonly) as storage:
+                        yield storage
 
-            with patch.object(credentials, "connect_readonly_database", unavailable):
+            with patch.object(context._owner, "_provider", UnavailableReadback()):
                 invalidate(context)
 
         with (
@@ -270,7 +275,7 @@ class StaticMcpCatalogTests(unittest.TestCase):
             result = self.discover()
         self.assertEqual(len(seen), 1)
         self.assertEqual(published, [True])
-        self.assertIs(credentials.connect_readonly_database, connect)
+        self.assertIs(self.discovery._provider, provider)
         self.assertEqual((result.status, result.dispatch_status), ("unavailable", "unknown"))
         self.assertIsNone(result.response)
         self.assertEqual(self.f.record().payload["state"], "invalidated")

@@ -2,14 +2,13 @@
 
 No route, command, eligibility path, or provider-selection surface imports this
 module.  It consumes only the guarded preparation custody and composes the
-real SQLite-backed lifecycle around the already-bound plugin/model resources.
+selected-store lifecycle around the already-bound plugin/model resources.
 """
 
 from __future__ import annotations
 
-from contextlib import closing, suppress
+from contextlib import suppress
 from datetime import UTC, datetime
-from typing import Any
 
 from branespace.app.runtime.agent_worker.session import (
     AgentRunSequentialWorkerAgentResultInvalidError,
@@ -88,25 +87,15 @@ from branespace.app.services.extensions.management.skills.provenance import (
     skill_provenance_recorder,
 )
 from branespace.app.services.extensions.management.skills.run_resources import RunSkillResources
-from branespace.bootstrap.home.paths import resolve_home
-from branespace.data_layer.sqlite.agents.delegations.store import (
-    SQLiteSequentialRunDelegationStore,
-)
-from branespace.data_layer.sqlite.database.manager import (
-    connect_existing_database,
-    database_path,
-)
-from branespace.data_layer.sqlite.extensions.runtime.store import SQLiteRuntimeStore
-from branespace.data_layer.sqlite.substrate.branes.store import SQLiteBraneStore
-from branespace.data_layer.sqlite.substrate.events.store import SQLiteEventStore
-from branespace.data_layer.sqlite.substrate.relations.store import SQLiteRelationStore
-from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
 from branespace.kernel.domain.agents.runs.agent_run_contracts import AgentRunProviderResult
 from branespace.kernel.domain.agents.sequential.admission.sequential_run_delegations import (
     SequentialRunDelegation,
 )
 from branespace.kernel.domain.agents.sequential.contracts.sequential_session_metadata import (
     validate_sequential_agent_run_job_metadata,
+)
+from branespace.kernel.ports.agents.sequential_run_delegations import (
+    SequentialRunDelegationStore,
 )
 from branespace.kernel.services.branes.service import BraneRegistryService
 from branespace.kernel.services.extensions.runtime.service import RuntimeService
@@ -226,31 +215,25 @@ class SequentialAgentRunCoordinator:
             else self._live_control_slot._wait_for_interrupt_resolution_from_owner
         )
 
-        with closing(
-            connect_existing_database(database_path(resolve_home(prepared.app_home)))
-        ) as connection:
-            runtime_store = SQLiteRuntimeStore(connection)
-            events = SQLiteEventStore(connection)
-            relations = SQLiteRelationStore(connection)
-            transactions = SQLiteUnitOfWork(connection)
-            delegations = SQLiteSequentialRunDelegationStore(
-                connection,
-                transactions=transactions,
-            )
+        with claim._storage_provider.session() as storage:
+            with storage.read_snapshot():
+                history = storage.history.require_current(claim._history)
+            runtime_store, events, relations = storage.runtime, storage.events, storage.relations
+            transactions = storage.transactions
+            delegations = storage.sequential_delegations
             runtime = RuntimeService(
                 runtime=runtime_store,
                 events=events,
                 transactions=transactions,
             )
             branes = BraneRegistryService(
-                branes=SQLiteBraneStore(connection),
+                branes=storage.branes,
                 relations=relations,
                 events=events,
                 transactions=transactions,
             )
             predicate = claim.bind_move_session_predicate(
-                connection=connection,
-                transactions=transactions,
+                storage=storage,
                 currentness=prepared.currentness,
             )
             lifecycle = SequentialAgentMoveLifecycleOwner(
@@ -271,7 +254,7 @@ class SequentialAgentRunCoordinator:
                 branes=branes,
                 lifecycle=lifecycle,
                 model_input_capture=self._model_input_capture,
-                connection=connection,
+                storage=storage,
             )
             native_tools = _compose_sequential_native_tool_callbacks(
                 prepared=prepared,
@@ -293,7 +276,8 @@ class SequentialAgentRunCoordinator:
                 branes=branes,
             )
             computer = _compose_sequential_computer_callback(
-                connection=connection,
+                storage=storage,
+                expected_history=history,
                 prepared=prepared,
                 metadata=metadata,
                 transactions=transactions,
@@ -327,12 +311,13 @@ class SequentialAgentRunCoordinator:
                 skill_resources=(
                     RunSkillResources(
                         home=prepared.app_home,
+                        storage_provider=claim._storage_provider,
                         roots=prepared.plugin_source_roots,
                         goal=prepared.original_input,
                         workspace=self._output_workspace,
                         record=skill_provenance_recorder(
-                            connection=connection,
-                            transactions=transactions,
+                            storage=storage,
+                            expected_history=history,
                             run_id=run.id,
                             actor_id=metadata["agent_provider_plugin_id"],
                         ),
@@ -348,6 +333,8 @@ class SequentialAgentRunCoordinator:
                 runtime_store=runtime_store,
                 events=events,
                 clock=_now,
+                storage=storage,
+                expected_history=history,
             )
             terminalizer = SequentialAgentRunTerminalizer(
                 runtime_store=runtime_store,
@@ -391,7 +378,7 @@ class SequentialAgentRunCoordinator:
 
             if host.cancellation_requested():
                 cancellation_result = _finish_requested_cancellation(
-                    connection=connection,
+                    storage=storage,
                     prepared=prepared,
                     host=host,
                     observation=observation,
@@ -610,7 +597,7 @@ class SequentialAgentRunCoordinator:
 
 def _finish_requested_cancellation(
     *,
-    connection: Any,
+    storage,
     prepared: _SequentialPreparedExecution,
     host: SequentialAgentWorkerHostSession,
     observation: SequentialMemoryObservation,
@@ -656,7 +643,7 @@ def _finish_requested_cancellation(
     try:
         try:
             cancellation = _compose_sequential_agent_run_cancellation(
-                connection=connection,
+                storage=storage,
                 currentness=prepared.currentness,
             )
             finished = cancellation.finish_cancellation(continuation.custody)
@@ -808,7 +795,7 @@ def _finish_known_failure(
     prepared: _SequentialPreparedExecution,
     host: SequentialAgentWorkerHostSession,
     terminalizer: SequentialAgentRunTerminalizer,
-    delegations: SQLiteSequentialRunDelegationStore,
+    delegations: SequentialRunDelegationStore,
     observation: SequentialMemoryObservation,
     reason_code: str,
     image_drafts: SequentialImageDraftCustody | None,
@@ -860,7 +847,7 @@ def _finish_failure_with_currentness_precedence(
     prepared: _SequentialPreparedExecution,
     host: SequentialAgentWorkerHostSession,
     terminalizer: SequentialAgentRunTerminalizer,
-    delegations: SQLiteSequentialRunDelegationStore,
+    delegations: SequentialRunDelegationStore,
     observation: SequentialMemoryObservation,
     reason_code: str,
     image_drafts: SequentialImageDraftCustody | None,
@@ -893,7 +880,7 @@ def _finish_failure_with_currentness_precedence(
 def _currentness_precedence(
     prepared: _SequentialPreparedExecution,
     *,
-    delegations: SQLiteSequentialRunDelegationStore,
+    delegations: SequentialRunDelegationStore,
 ) -> str | None:
     claim = prepared.session
     latest_delegation = _latest_delegation(
@@ -921,7 +908,7 @@ def _currentness_precedence(
 
 
 def _latest_delegation(
-    delegations: SQLiteSequentialRunDelegationStore,
+    delegations: SequentialRunDelegationStore,
     *,
     initialized: SequentialRunDelegation,
 ) -> SequentialRunDelegation | None:

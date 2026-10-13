@@ -5,6 +5,7 @@ from .lifecycle.commands import (
     CONNECTION_DISABLE_COMMAND,
     CONNECTION_UPDATE_COMMAND,
     ConnectionCommandError,
+    ConnectionCommandOutcomeUnknown,
     create_connection,
     delete_connection,
     disable_connection,
@@ -33,6 +34,7 @@ from .lifecycle.dtos import (
 )
 from .lifecycle.onboarding import (
     CONNECTION_ONBOARD_COMMAND,
+    ConnectionOnboardingOutcomeUnknown,
     onboard_connection,
 )
 from .lifecycle.queries import (
@@ -49,12 +51,14 @@ __all__ = [
     "CONNECTION_DISABLE_COMMAND",
     "CONNECTION_UPDATE_COMMAND",
     "ConnectionCommandError",
+    "ConnectionCommandOutcomeUnknown",
     "ConnectionCommandResult",
     "ConnectionDefaultResolutionResult",
     "ConnectionDefaultResult",
     "ConnectionInspectResult",
     "ConnectionListResult",
     "ConnectionOnboardingResult",
+    "ConnectionOnboardingOutcomeUnknown",
     "ConnectionQueryError",
     "ConnectionRecordResult",
     "DEFAULT_CONNECTION_CREDENTIAL_CONFIGURE_COMMAND",

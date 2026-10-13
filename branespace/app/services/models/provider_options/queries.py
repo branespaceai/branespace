@@ -21,12 +21,14 @@ from branespace.app.services.extensions.runtime.facets.model_embedding_artifact_
 )
 from branespace.app.services.extensions.runtime.mounted.mount import MountedPluginRuntime
 from branespace.app.services.extensions.runtime.mounted.mounted_currentness import (
-    _capture_published_runtime_participant,
+    _MountedRuntimeNamespaceChanged,
+    _MountedRuntimeParticipantChanged,
 )
 from branespace.app.services.governance.connection_context import (
     ModelProviderOptionsContext,
 )
 from branespace.app.services.governance.connections.lifecycle.contract_resolution import (
+    ConnectionContractResolutionError,
     resolve_activated_connection_type,
 )
 from branespace.bootstrap.home.paths import resolve_home
@@ -58,6 +60,14 @@ from .dtos import (
     ModelProviderOptionsResult,
 )
 from .embedding_metadata import resolve_embedding_vector_space
+from .storage import (
+    model_options_inputs,
+    model_options_storage,
+    select_model_options_storage,
+)
+from .storage import (
+    published_model_inputs as _published_model_inputs,
+)
 
 _MODEL_PROVIDER_OPTION_FIELDS = frozenset(("model_id", "availability", "resolved_target"))
 _MODEL_PROVIDER_OPTIONS_ENVELOPE_FIELDS = frozenset(
@@ -113,6 +123,7 @@ def list_model_provider_options(
     plugin_source_roots: Iterable[Path],
     provider_id: str,
     max_options: int = MODEL_PROVIDER_OPTIONS_MAX_OPTIONS,
+    storage_provider=None,
 ) -> ModelProviderOptionsResult:
     """Return one bounded, transient options view for an exact active provider."""
 
@@ -123,7 +134,9 @@ def list_model_provider_options(
     try:
         normalized_provider_id = _require_identifier("provider_id", provider_id)
         normalized_max_options = _require_max_options(max_options)
+        storage_provider = select_model_options_storage(app_home, storage_provider)
         runtime_snapshot = load_plugin_runtime_providers(
+            storage_provider=storage_provider,
             home=app_home,
             plugin_source_roots=source_roots,
         )
@@ -137,6 +150,7 @@ def list_model_provider_options(
             selected=selected,
             requested_model_id=None,
             max_options=normalized_max_options,
+            **model_options_inputs(app_home, runtime_snapshot, storage_provider),
         )
     except Exception:
         return _unavailable_result(
@@ -153,6 +167,7 @@ def list_model_provider_options_from_mounted_runtime(
     mounted_runtime: MountedPluginRuntime,
     provider_id: str,
     max_options: int = MODEL_PROVIDER_OPTIONS_MAX_OPTIONS,
+    storage_provider=None,
 ) -> ModelProviderOptionsResult:
     """Return options from one exact mounted host runtime generation."""
 
@@ -181,12 +196,17 @@ def list_model_provider_options_from_mounted_runtime(
             selected=selected,
             requested_model_id=None,
             max_options=normalized_max_options,
-            **_published_model_inputs(
+            **model_options_inputs(
                 app_home,
-                source_roots,
                 runtime_snapshot,
-                selected,
-                mounted_runtime=mounted_runtime,
+                storage_provider,
+                **_published_model_inputs(
+                    app_home,
+                    source_roots,
+                    runtime_snapshot,
+                    selected,
+                    mounted_runtime=mounted_runtime,
+                ),
             ),
         )
     except Exception:
@@ -207,6 +227,7 @@ def resolve_model_provider_option(
     _source_discovery: SourcePluginDiscovery | None = None,
     _activation_candidates: tuple[ActivationManifestCandidate, ...] | None = None,
     _mounted_runtime: MountedPluginRuntime | None = None,
+    storage_provider=None,
 ) -> ModelProviderOption:
     """Resolve one exact provider/model option from an already loaded runtime."""
 
@@ -225,21 +246,26 @@ def resolve_model_provider_option(
             selected=selected,
             requested_model_id=normalized_model_id,
             max_options=1,
-            **(
-                _published_model_inputs(
-                    app_home,
-                    source_roots,
-                    runtime_snapshot,
-                    selected,
-                    mounted_runtime=_mounted_runtime,
-                )
-                if _mounted_runtime is not None
-                and _source_discovery is None
-                and _activation_candidates is None
-                else {
-                    "_source_discovery": _source_discovery,
-                    "_activation_candidates": _activation_candidates,
-                }
+            **model_options_inputs(
+                app_home,
+                runtime_snapshot,
+                storage_provider,
+                **(
+                    _published_model_inputs(
+                        app_home,
+                        source_roots,
+                        runtime_snapshot,
+                        selected,
+                        mounted_runtime=_mounted_runtime,
+                    )
+                    if _mounted_runtime is not None
+                    and _source_discovery is None
+                    and _activation_candidates is None
+                    else {
+                        "_source_discovery": _source_discovery,
+                        "_activation_candidates": _activation_candidates,
+                    }
+                ),
             ),
         )
         if (
@@ -256,29 +282,10 @@ def resolve_model_provider_option(
         raise ModelProviderOptionsError(MODEL_PROVIDER_OPTIONS_UNAVAILABLE_REASON) from None
 
 
-def _published_model_inputs(app_home, source_roots, runtime, selected, *, mounted_runtime=None):
-    publication = _capture_published_runtime_participant(
-        home=app_home,
-        plugin_source_roots=source_roots,
-        runtime_snapshot=runtime,
-        selected_plugin_ids=(selected.provider.provider_plugin_id,),
-        mounted_runtime=mounted_runtime,
-    )
-    if publication is None:
-        return {}
-    discovery, candidates = publication._source_inputs()
-    return {
-        "_source_discovery": discovery,
-        "_activation_candidates": candidates,
-        "revalidate": lambda: publication._require_current(
-            runtime_snapshot=runtime, home=app_home, plugin_source_roots=source_roots
-        ),
-    }
-
-
 def _resolve_model_provider_option_with_captured_resolver(
     *,
     app_home: Path,
+    runtime_snapshot: PluginRuntimeLoadingResult,
     plugin_source_roots: tuple[Path, ...],
     provider: ActiveCapabilityProviderDescriptor,
     resolver_reference: ModelProviderOptionsResolverReference,
@@ -317,7 +324,7 @@ def _resolve_model_provider_option_with_captured_resolver(
             requested_model_id=_require_identifier("model_id", model_id),
             max_options=1,
             resolver_callable=resolver_callable,
-            revalidate=revalidate,
+            **model_options_inputs(app_home, runtime_snapshot, revalidate=revalidate),
         )
         if (
             result.state != MODEL_PROVIDER_OPTIONS_READY
@@ -344,6 +351,7 @@ def inspect_model_provider_option(
     _source_discovery: SourcePluginDiscovery | None = None,
     _activation_candidates: tuple[ActivationManifestCandidate, ...] | None = None,
     _revalidate: Callable[[], None] | None = None,
+    storage_provider=None,
 ) -> ModelProviderOptionInspection:
     """Inspect exact model-option evidence without turning absence into authority.
 
@@ -373,15 +381,31 @@ def inspect_model_provider_option(
                 runtime_snapshot,
                 provider_id=normalized_provider_id,
             )
+            published = _published_model_inputs(app_home, source_roots, runtime_snapshot, selected)
+            storage_provider, revalidate = model_options_storage(
+                app_home,
+                runtime_snapshot,
+                storage_provider,
+                revalidate=_revalidate if _revalidate is not None else published.get("revalidate"),
+            )
             result = _query_selected_model_provider_options(
                 app_home=app_home,
                 plugin_source_roots=source_roots,
                 selected=selected,
                 requested_model_id=normalized_model_id,
                 max_options=1,
-                _source_discovery=_source_discovery,
-                _activation_candidates=_activation_candidates,
-                revalidate=_revalidate,
+                _source_discovery=(
+                    _source_discovery
+                    if _source_discovery is not None
+                    else published.get("_source_discovery")
+                ),
+                _activation_candidates=(
+                    _activation_candidates
+                    if _activation_candidates is not None
+                    else published.get("_activation_candidates")
+                ),
+                revalidate=revalidate,
+                storage_provider=storage_provider,
             )
         except _RequestedModelOptionSubstitutedError:
             return _inspection(MODEL_PROVIDER_OPTION_INSPECTION_REJECTED)
@@ -398,7 +422,12 @@ def inspect_model_provider_option(
         ):
             return _inspection(MODEL_PROVIDER_OPTION_INSPECTION_REJECTED)
         return _inspection(MODEL_PROVIDER_OPTION_INSPECTION_AVAILABLE, option=option)
-    except ModelProviderOptionsError:
+    except (
+        ModelProviderOptionsError,
+        ConnectionContractResolutionError,
+        _MountedRuntimeNamespaceChanged,
+        _MountedRuntimeParticipantChanged,
+    ):
         return _inspection(MODEL_PROVIDER_OPTION_INSPECTION_UNAVAILABLE)
 
 
@@ -560,6 +589,7 @@ def _query_selected_model_provider_options(
     revalidate: Callable[[], None] | None = None,
     _source_discovery: SourcePluginDiscovery | None = None,
     _activation_candidates: tuple[ActivationManifestCandidate, ...] | None = None,
+    storage_provider=None,
 ) -> ModelProviderOptionsResult:
     provider = selected.provider
     resolver = selected.resolver
@@ -572,6 +602,7 @@ def _query_selected_model_provider_options(
             app_home,
             plugin_source_roots,
             authority.connection_type_id,
+            storage_provider=storage_provider,
             _source_discovery=_source_discovery,
             _activation_candidates=_activation_candidates,
         )
@@ -587,6 +618,7 @@ def _query_selected_model_provider_options(
     )
     context = ModelProviderOptionsContext(
         app_home=app_home,
+        storage_provider=storage_provider,
         plugin_source_roots=plugin_source_roots,
         selected_provider_plugin_id=provider.provider_plugin_id,
         bound_connection_type_id=authority.connection_type_id,

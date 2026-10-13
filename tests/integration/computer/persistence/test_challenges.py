@@ -6,12 +6,15 @@ import sqlite3
 import tempfile
 import unittest
 from concurrent.futures import ThreadPoolExecutor
-from contextlib import closing
+from contextlib import closing, contextmanager
 from pathlib import Path
 from unittest.mock import patch
 
 from branespace.app.services.computer_executions.persistence import operations as persistence
 from branespace.bootstrap.home.paths import ensure_home
+from branespace.data_layer.sqlite.agents.conversation_turns.composition import (
+    SQLiteConversationStorageProvider,
+)
 from branespace.data_layer.sqlite.computer_executions import (
     SQLiteComputerExecutionStore,
 )
@@ -48,7 +51,6 @@ from tests.support.computer.persistence.execution import (
     REQUEST_CWD_MARKER,
     REQUEST_EXECUTABLE_MARKER,
     T1_AT,
-    _CloseFailingConnection,
     _commit_then_report_unknown,
     _http_idempotency,
     _prepared_challenge,
@@ -78,6 +80,7 @@ class ComputerChallengePreparationAndApprovalPersistenceTests(unittest.TestCase)
         now: str = ISSUED_AT,
     ) -> persistence.ComputerChallengePreparationPersistenceResult:
         return persistence.prepare_durable_challenge(
+            storage_provider=SQLiteConversationStorageProvider(database_path(self.app_home)),
             app_home=self.app_home,
             challenge=self.prepared if challenge is None else challenge,
             now=now,
@@ -88,11 +91,11 @@ class ComputerChallengePreparationAndApprovalPersistenceTests(unittest.TestCase)
         decision_signature = inspect.signature(persistence.apply_presenter_decision)
         self.assertEqual(
             tuple(prepare_signature.parameters),
-            ("app_home", "challenge", "now"),
+            ("app_home", "storage_provider", "challenge", "now"),
         )
         self.assertEqual(
             tuple(decision_signature.parameters),
-            ("app_home", "expected", "presenter_approved", "transitioned_at"),
+            ("app_home", "storage_provider", "expected", "presenter_approved", "transitioned_at"),
         )
         self.assertTrue(
             all(
@@ -119,17 +122,18 @@ class ComputerChallengePreparationAndApprovalPersistenceTests(unittest.TestCase)
 
     def test_prepare_commits_once_freshly_confirms_and_exposes_no_content(self) -> None:
         opened_connections: list[sqlite3.Connection] = []
-        real_connect = persistence.connect_existing_database
+        original_session = SQLiteConversationStorageProvider.session
 
-        def tracked_connect(path: Path) -> sqlite3.Connection:
-            connection = real_connect(path)
-            opened_connections.append(connection)
-            return connection
+        @contextmanager
+        def tracked_session(provider, **options):
+            with original_session(provider, **options) as session:
+                opened_connections.append(session._connection)
+                yield session
 
         with patch.object(
-            persistence,
-            "connect_existing_database",
-            side_effect=tracked_connect,
+            SQLiteConversationStorageProvider,
+            "session",
+            tracked_session,
         ):
             result = self._prepare()
         self.assertIs(result.state, ComputerChallengePreparationState.PREPARED)
@@ -185,6 +189,7 @@ class ComputerChallengePreparationAndApprovalPersistenceTests(unittest.TestCase)
         prepared_result = self._prepare()
         assert prepared_result.receipt is not None
         approved = persistence.apply_presenter_decision(
+            storage_provider=SQLiteConversationStorageProvider(database_path(self.app_home)),
             app_home=self.app_home,
             expected=prepared_result.receipt.challenge,
             presenter_approved=True,
@@ -200,6 +205,7 @@ class ComputerChallengePreparationAndApprovalPersistenceTests(unittest.TestCase)
         self.assertIsNone(result.receipt)
         self.assertEqual(
             persistence.read_durable_challenge(
+                storage_provider=SQLiteConversationStorageProvider(database_path(self.app_home)),
                 app_home=self.app_home,
                 challenge_id=CHALLENGE_ID,
             ),
@@ -207,6 +213,7 @@ class ComputerChallengePreparationAndApprovalPersistenceTests(unittest.TestCase)
         )
         self.assertIsNone(
             persistence.read_durable_challenge(
+                storage_provider=SQLiteConversationStorageProvider(database_path(self.app_home)),
                 app_home=self.app_home,
                 challenge_id=OTHER_CHALLENGE_ID,
             )
@@ -218,6 +225,7 @@ class ComputerChallengePreparationAndApprovalPersistenceTests(unittest.TestCase)
         prepared_result = self._prepare()
         assert prepared_result.receipt is not None
         approved = persistence.apply_presenter_decision(
+            storage_provider=SQLiteConversationStorageProvider(database_path(self.app_home)),
             app_home=self.app_home,
             expected=prepared_result.receipt.challenge,
             presenter_approved=True,
@@ -225,6 +233,7 @@ class ComputerChallengePreparationAndApprovalPersistenceTests(unittest.TestCase)
         )
         assert approved.receipt is not None
         t1 = persistence.persist_t1(
+            storage_provider=SQLiteConversationStorageProvider(database_path(self.app_home)),
             app_home=self.app_home,
             approved_challenge=approved.receipt.challenge,
             authority_id=AUTHORITY_ID,
@@ -245,6 +254,7 @@ class ComputerChallengePreparationAndApprovalPersistenceTests(unittest.TestCase)
         self.assertIsNone(result.receipt)
         self.assertIsNone(
             persistence.read_durable_challenge(
+                storage_provider=SQLiteConversationStorageProvider(database_path(self.app_home)),
                 app_home=self.app_home,
                 challenge_id=OTHER_CHALLENGE_ID,
             )
@@ -282,6 +292,7 @@ class ComputerChallengePreparationAndApprovalPersistenceTests(unittest.TestCase)
         self.assertIsNone(captured.exception.quarantine_hint)
         self.assertEqual(
             persistence.read_durable_challenge(
+                storage_provider=SQLiteConversationStorageProvider(database_path(self.app_home)),
                 app_home=self.app_home,
                 challenge_id=CHALLENGE_ID,
             ),
@@ -309,6 +320,7 @@ class ComputerChallengePreparationAndApprovalPersistenceTests(unittest.TestCase)
         self.assertIsNone(captured.exception.quarantine_hint)
         self.assertIsNone(
             persistence.read_durable_challenge(
+                storage_provider=SQLiteConversationStorageProvider(database_path(self.app_home)),
                 app_home=self.app_home,
                 challenge_id=CHALLENGE_ID,
             )
@@ -332,6 +344,7 @@ class ComputerChallengePreparationAndApprovalPersistenceTests(unittest.TestCase)
         self.assertNotIn("injected", repr(captured.exception))
         self.assertIsNone(
             persistence.read_durable_challenge(
+                storage_provider=SQLiteConversationStorageProvider(database_path(self.app_home)),
                 app_home=self.app_home,
                 challenge_id=CHALLENGE_ID,
             )
@@ -408,6 +421,7 @@ class ComputerChallengePreparationAndApprovalPersistenceTests(unittest.TestCase)
                     ) as captured,
                 ):
                     persistence.prepare_durable_challenge(
+                        storage_provider=SQLiteConversationStorageProvider(database_path(home)),
                         app_home=home,
                         challenge=candidate,
                         now=ISSUED_AT,
@@ -416,6 +430,7 @@ class ComputerChallengePreparationAndApprovalPersistenceTests(unittest.TestCase)
                 self.assertIsNone(captured.exception.quarantine_hint)
                 self.assertEqual(
                     persistence.read_durable_challenge(
+                        storage_provider=SQLiteConversationStorageProvider(database_path(home)),
                         app_home=home,
                         challenge_id=CHALLENGE_ID,
                     ),
@@ -423,16 +438,19 @@ class ComputerChallengePreparationAndApprovalPersistenceTests(unittest.TestCase)
                 )
 
     def test_prepare_post_commit_close_failure_is_outcome_unknown(self) -> None:
-        real_connect = persistence.connect_existing_database
+        original_session = SQLiteConversationStorageProvider.session
 
-        def close_failing_connect(path: Path) -> _CloseFailingConnection:
-            return _CloseFailingConnection(real_connect(path))
+        @contextmanager
+        def close_failing_session(provider, **options):
+            with original_session(provider, **options) as session:
+                yield session
+            raise RuntimeError("injected session close failure")
 
         with (
             patch.object(
-                persistence,
-                "connect_existing_database",
-                side_effect=close_failing_connect,
+                SQLiteConversationStorageProvider,
+                "session",
+                close_failing_session,
             ),
             self.assertRaises(persistence.ComputerExecutionPersistenceOutcomeUnknownError),
         ):
@@ -440,6 +458,7 @@ class ComputerChallengePreparationAndApprovalPersistenceTests(unittest.TestCase)
 
         self.assertEqual(
             persistence.read_durable_challenge(
+                storage_provider=SQLiteConversationStorageProvider(database_path(self.app_home)),
                 app_home=self.app_home,
                 challenge_id=CHALLENGE_ID,
             ),
@@ -496,6 +515,7 @@ class ComputerChallengePreparationAndApprovalPersistenceTests(unittest.TestCase)
             ),
         ):
             result = persistence.apply_presenter_decision(
+                storage_provider=SQLiteConversationStorageProvider(database_path(self.app_home)),
                 app_home=self.app_home,
                 expected=prepared_result.receipt.challenge,
                 presenter_approved=True,
@@ -523,6 +543,7 @@ class ComputerChallengePreparationAndApprovalPersistenceTests(unittest.TestCase)
         assert prepared_result.receipt is not None
 
         result = persistence.apply_presenter_decision(
+            storage_provider=SQLiteConversationStorageProvider(database_path(self.app_home)),
             app_home=self.app_home,
             expected=prepared_result.receipt.challenge,
             presenter_approved=False,
@@ -542,6 +563,7 @@ class ComputerChallengePreparationAndApprovalPersistenceTests(unittest.TestCase)
             ComputerSupervisedChallengeInvalidationCode.PRESENTER_DENIED,
         )
         repeated = persistence.apply_presenter_decision(
+            storage_provider=SQLiteConversationStorageProvider(database_path(self.app_home)),
             app_home=self.app_home,
             expected=prepared_result.receipt.challenge,
             presenter_approved=True,
@@ -554,6 +576,7 @@ class ComputerChallengePreparationAndApprovalPersistenceTests(unittest.TestCase)
         self.assertIsNone(repeated.receipt)
         self.assertEqual(
             persistence.read_durable_challenge(
+                storage_provider=SQLiteConversationStorageProvider(database_path(self.app_home)),
                 app_home=self.app_home,
                 challenge_id=CHALLENGE_ID,
             ),
@@ -565,6 +588,7 @@ class ComputerChallengePreparationAndApprovalPersistenceTests(unittest.TestCase)
         assert prepared_result.receipt is not None
 
         result = persistence.apply_presenter_decision(
+            storage_provider=SQLiteConversationStorageProvider(database_path(self.app_home)),
             app_home=self.app_home,
             expected=prepared_result.receipt.challenge,
             presenter_approved=True,
@@ -585,6 +609,7 @@ class ComputerChallengePreparationAndApprovalPersistenceTests(unittest.TestCase)
 
     def test_presenter_decision_separates_missing_and_stale_expected(self) -> None:
         missing = persistence.apply_presenter_decision(
+            storage_provider=SQLiteConversationStorageProvider(database_path(self.app_home)),
             app_home=self.app_home,
             expected=self.prepared,
             presenter_approved=True,
@@ -602,6 +627,7 @@ class ComputerChallengePreparationAndApprovalPersistenceTests(unittest.TestCase)
             authority_scope=f"{AUTHORITY_SCOPE}:stale",
         )
         stale_result = persistence.apply_presenter_decision(
+            storage_provider=SQLiteConversationStorageProvider(database_path(self.app_home)),
             app_home=self.app_home,
             expected=stale,
             presenter_approved=True,
@@ -614,6 +640,7 @@ class ComputerChallengePreparationAndApprovalPersistenceTests(unittest.TestCase)
         self.assertIsNone(stale_result.receipt)
         self.assertEqual(
             persistence.read_durable_challenge(
+                storage_provider=SQLiteConversationStorageProvider(database_path(self.app_home)),
                 app_home=self.app_home,
                 challenge_id=CHALLENGE_ID,
             ),
@@ -631,6 +658,7 @@ class ComputerChallengePreparationAndApprovalPersistenceTests(unittest.TestCase)
             side_effect=ComputerExecutionCompareAndSetError("injected compare-and-set loss"),
         ):
             result = persistence.apply_presenter_decision(
+                storage_provider=SQLiteConversationStorageProvider(database_path(self.app_home)),
                 app_home=self.app_home,
                 expected=self.prepared,
                 presenter_approved=True,
@@ -644,6 +672,7 @@ class ComputerChallengePreparationAndApprovalPersistenceTests(unittest.TestCase)
         self.assertIsNone(result.receipt)
         self.assertEqual(
             persistence.read_durable_challenge(
+                storage_provider=SQLiteConversationStorageProvider(database_path(self.app_home)),
                 app_home=self.app_home,
                 challenge_id=CHALLENGE_ID,
             ),
@@ -663,6 +692,7 @@ class ComputerChallengePreparationAndApprovalPersistenceTests(unittest.TestCase)
             ) as captured,
         ):
             persistence.apply_presenter_decision(
+                storage_provider=SQLiteConversationStorageProvider(database_path(self.app_home)),
                 app_home=self.app_home,
                 expected=self.prepared,
                 presenter_approved=True,
@@ -671,6 +701,7 @@ class ComputerChallengePreparationAndApprovalPersistenceTests(unittest.TestCase)
 
         self.assertIsNone(captured.exception.quarantine_hint)
         persisted = persistence.read_durable_challenge(
+            storage_provider=SQLiteConversationStorageProvider(database_path(self.app_home)),
             app_home=self.app_home,
             challenge_id=CHALLENGE_ID,
         )
@@ -697,6 +728,7 @@ class ComputerChallengePreparationAndApprovalPersistenceTests(unittest.TestCase)
             ) as captured,
         ):
             persistence.apply_presenter_decision(
+                storage_provider=SQLiteConversationStorageProvider(database_path(self.app_home)),
                 app_home=self.app_home,
                 expected=self.prepared,
                 presenter_approved=False,
@@ -706,6 +738,7 @@ class ComputerChallengePreparationAndApprovalPersistenceTests(unittest.TestCase)
         self.assertIsNone(captured.exception.quarantine_hint)
         self.assertEqual(
             persistence.read_durable_challenge(
+                storage_provider=SQLiteConversationStorageProvider(database_path(self.app_home)),
                 app_home=self.app_home,
                 challenge_id=CHALLENGE_ID,
             ),
@@ -724,6 +757,7 @@ class ComputerChallengePreparationAndApprovalPersistenceTests(unittest.TestCase)
             self.assertRaises(persistence.ComputerExecutionPersistenceOutcomeUnknownError),
         ):
             persistence.apply_presenter_decision(
+                storage_provider=SQLiteConversationStorageProvider(database_path(self.app_home)),
                 app_home=self.app_home,
                 expected=self.prepared,
                 presenter_approved=True,
@@ -744,6 +778,7 @@ class ComputerChallengePreparationAndApprovalPersistenceTests(unittest.TestCase)
 
         def decide(_: int) -> persistence.ComputerChallengePresenterDecisionResult:
             return persistence.apply_presenter_decision(
+                storage_provider=SQLiteConversationStorageProvider(database_path(self.app_home)),
                 app_home=self.app_home,
                 expected=self.prepared,
                 presenter_approved=True,
@@ -765,6 +800,7 @@ class ComputerChallengePreparationAndApprovalPersistenceTests(unittest.TestCase)
             1,
         )
         persisted = persistence.read_durable_challenge(
+            storage_provider=SQLiteConversationStorageProvider(database_path(self.app_home)),
             app_home=self.app_home,
             challenge_id=CHALLENGE_ID,
         )
@@ -781,6 +817,9 @@ class ComputerChallengePreparationAndApprovalPersistenceTests(unittest.TestCase)
                 self.assertRaises(persistence.ComputerExecutionPersistenceUnavailableError),
             ):
                 persistence.apply_presenter_decision(
+                    storage_provider=SQLiteConversationStorageProvider(
+                        database_path(self.app_home)
+                    ),
                     app_home=self.app_home,
                     expected=self.prepared,
                     presenter_approved=value,  # type: ignore[arg-type]
@@ -789,6 +828,7 @@ class ComputerChallengePreparationAndApprovalPersistenceTests(unittest.TestCase)
 
         self.assertEqual(
             persistence.read_durable_challenge(
+                storage_provider=SQLiteConversationStorageProvider(database_path(self.app_home)),
                 app_home=self.app_home,
                 challenge_id=CHALLENGE_ID,
             ),

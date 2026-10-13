@@ -21,6 +21,7 @@ from branespace.app.services.agents.runs.core.invocation import _AgentRunAdmissi
 from branespace.app.services.extensions.runtime import PluginRuntimeLoadingResult
 from branespace.app.services.governance.local_access.command_idempotency import (
     CommandIdempotencyCommandError,
+    CommandIdempotencyOutcomeUnknown,
     complete_command_idempotency,
     fail_command_idempotency,
     reserve_command_idempotency,
@@ -72,6 +73,7 @@ def invoke_agent_run_from_local_http(
     activity_sink: Callable[[str, Mapping[str, Any]], None] | None = None,
     execution_profile: str = AGENT_RUN_EXECUTION_PROFILE,
     conversation_history_source: AgentRunConversationHistorySourceReader | None = None,
+    storage_provider=None,
 ) -> LocalHttpAgentRunResult:
     source_roots = tuple(Path(root) for root in plugin_source_roots)
     host_preparation = _prepare_agent_run_from_local_http(
@@ -84,6 +86,7 @@ def invoke_agent_run_from_local_http(
         vault=vault,
         runtime_loading_result=runtime_loading_result,
         execution_profile=execution_profile,
+        storage_provider=storage_provider,
     )
     if isinstance(host_preparation, AgentRunInvocationResult):
         return result_from_invocation(host_preparation)
@@ -104,7 +107,6 @@ def invoke_agent_run_from_local_http(
     now, expires_at = idempotency_timestamps(clock)
     try:
         reservation = reserve_command_idempotency(
-            home=preparation.app_home,
             scope=scope,
             idempotency_key=idempotency_key,
             request_digest=request_digest,
@@ -112,6 +114,18 @@ def invoke_agent_run_from_local_http(
             invocation_id=agent_run_invocation_id,
             now=now,
             expires_at=expires_at,
+            storage_provider=preparation._storage_provider,
+        )
+    except CommandIdempotencyOutcomeUnknown:
+        return replace(
+            result_without_invocation(
+                preparation=preparation,
+                result_state="outcome_unknown",
+                result_reason=IDEMPOTENCY_OUTCOME_UNKNOWN_REASON,
+            ),
+            invocation_state="outcome_unknown",
+            invocation_reason=IDEMPOTENCY_OUTCOME_UNKNOWN_REASON,
+            agent_run_invocation_id=agent_run_invocation_id,
         )
     except CommandIdempotencyCommandError:
         return result_without_invocation(
@@ -140,6 +154,7 @@ def invoke_agent_run_from_local_http(
             activity_sink=activity_sink,
             execution_profile=preparation.execution_profile,
             conversation_history_source=conversation_history_source,
+            storage_provider=preparation._storage_provider,
         )
     except Exception:
         return close_unexpected_host_failure(
@@ -216,7 +231,7 @@ def finalize_idempotency(
     now: str,
 ) -> CommandIdempotencyRecord:
     arguments = {
-        "home": preparation.app_home,
+        "storage_provider": preparation._storage_provider,
         "expected_reservation": expected_reservation,
         "scope": scope,
         "idempotency_key": idempotency_key,

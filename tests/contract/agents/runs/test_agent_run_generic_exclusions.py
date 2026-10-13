@@ -46,6 +46,7 @@ from branespace.kernel.domain.governance.commands import (
     LOCAL_HTTP_COMMAND_ORIGIN,
 )
 from branespace.kernel.services.capabilities.registry import CapabilityRegistrationError
+from tests.support.substrate.home import sqlite_storage_provider
 from tools.repository.repository_paths import REPOSITORY_ROOT as PROJECT_ROOT
 
 PROOF_SURFACE_MARKERS = (
@@ -162,7 +163,13 @@ class AgentRunGenericExclusionTests(unittest.TestCase):
         self.assertNotIn("py-modules", setuptools_config)
         self.assertEqual(
             frozenset(setuptools_config.get("package-data", {})),
-            frozenset(("branespace.data_layer.sqlite.migrations",)),
+            frozenset(
+                (
+                    "branespace.data_layer.sqlite.migrations",
+                    "branespace.data_layer.postgresql.migrations",
+                    "branespace.data_layer.postgresql.database",
+                )
+            ),
         )
 
     def test_preflight_denies_before_admission_or_home_work(self) -> None:
@@ -217,6 +224,7 @@ class AgentRunGenericExclusionTests(unittest.TestCase):
             "prepare_capability_provider_invocation"
         ) as prepare:
             result = invoke_capability_provider(
+                storage_provider=object(),
                 home=Path("/must/not/be/resolved"),
                 caller_plugin_id="ai.example.caller",
                 capability_name=AGENT_RUN_CAPABILITY_NAME,
@@ -235,6 +243,7 @@ class AgentRunGenericExclusionTests(unittest.TestCase):
             "branespace.app.services.governance.capabilities.admissions.queries.load_plugin_runtime_providers"
         ) as load_runtime:
             prepared = prepare_capability_provider_invocation(
+                storage_provider=object(),
                 home=Path("/must/not/be/resolved"),
                 caller_plugin_id="ai.example.caller",
                 capability_name=AGENT_RUN_CAPABILITY_NAME,
@@ -403,6 +412,7 @@ class AgentRunGenericExclusionTests(unittest.TestCase):
             "invoke_capability_provider"
         ) as invoke:
             result = invoke_capability_provider_with_trace(
+                storage_provider=sqlite_storage_provider(Path("/must/not/be/resolved")),
                 home=Path("/must/not/be/resolved"),
                 caller_plugin_id="ai.example.caller",
                 capability_name=AGENT_RUN_CAPABILITY_NAME,
@@ -436,13 +446,13 @@ class AgentRunGenericExclusionTests(unittest.TestCase):
             response_error=None,
         )
         with patch(
-            "branespace.app.services.governance.capabilities.invocation_traces.commands.inspect_database"
-        ) as inspect_database:
+            "branespace.app.services.governance.capabilities.invocation_traces.commands.connection_storage"
+        ) as connection_storage:
             result = trace_capability_provider_invocation_result(forged)
 
         self.assertEqual(result.invocation_result.invocation_state, "command_denied")
         self.assertEqual(result.trace_state, "skipped")
-        inspect_database.assert_not_called()
+        connection_storage.assert_not_called()
 
     def test_local_http_denies_before_preparation_or_idempotency(self) -> None:
         with (
@@ -463,6 +473,7 @@ class AgentRunGenericExclusionTests(unittest.TestCase):
                 capability_name=AGENT_RUN_CAPABILITY_NAME,
                 payload=object(),
                 provider_id="ai.example.agent",
+                storage_provider=sqlite_storage_provider(Path("/must/not/be/resolved")),
             )
 
         self.assertEqual(result.command_origin, LOCAL_HTTP_COMMAND_ORIGIN)
@@ -474,6 +485,7 @@ class AgentRunGenericExclusionTests(unittest.TestCase):
 
     def test_invalid_origin_still_wins_before_generic_agent_rejection(self) -> None:
         result = invoke_capability_provider(
+            storage_provider=object(),
             home=Path("/must/not/be/resolved"),
             caller_plugin_id=" padded caller ",
             capability_name=AGENT_RUN_CAPABILITY_NAME,

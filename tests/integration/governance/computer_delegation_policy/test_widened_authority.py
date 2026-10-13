@@ -43,6 +43,7 @@ from branespace.kernel.services.branes.service import BraneRegistryService
 from branespace.kernel.services.extensions.runtime.service import RuntimeService
 from tests.support.agents.sequential.public_preparation import prepare_disabled_fixture
 from tests.support.agents.sequential.runtime import sequential_runtime_fixture
+from tests.support.substrate.home import sqlite_session
 
 
 class WidenedComputerAuthorityTests(unittest.TestCase):
@@ -124,9 +125,8 @@ class WidenedComputerAuthorityTests(unittest.TestCase):
                 transactions=transactions,
             )
             predicate = claim.bind_move_session_predicate(
-                connection=connection,
-                transactions=transactions,
                 currentness=prepared.currentness,
+                storage=sqlite_session(connection, transactions),
             )
             lifecycle = SequentialAgentMoveLifecycleOwner(
                 job=claim.job,
@@ -137,16 +137,19 @@ class WidenedComputerAuthorityTests(unittest.TestCase):
                 transactions=transactions,
                 session=predicate,
             )
+            with predicate._storage.read_snapshot():
+                history = predicate._storage.history.current()
             computer = _compose_sequential_computer_callback(
-                connection=connection,
                 prepared=prepared,
                 metadata=metadata,
-                transactions=transactions,
-                delegations=delegations,
+                transactions=predicate._storage.transactions,
+                delegations=predicate._storage.sequential_delegations,
                 lifecycle=lifecycle,
-                events=events,
-                relations=relations,
+                events=predicate._storage.events,
+                relations=predicate._storage.relations,
                 branes=branes,
+                storage=predicate._storage,
+                expected_history=history,
             )
             callback = computer.callback
             self.addCleanup(callback.freeze)

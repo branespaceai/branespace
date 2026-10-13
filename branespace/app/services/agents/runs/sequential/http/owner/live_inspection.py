@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 from dataclasses import replace
-from pathlib import Path
 from threading import Lock
 from typing import NoReturn
 from uuid import RFC_4122, UUID
@@ -15,19 +14,13 @@ from branespace.app.services.agents.runs.sequential.inspection.inspection import
     SequentialInspectionStructuralInvalid,
     SequentialInspectionUnavailable,
 )
-from branespace.app.services.agents.runs.sequential.inspection.sqlite import (
-    SEQUENTIAL_SQLITE_INSPECTION_VOCABULARY,
-    sequential_inspection_snapshot_from_sqlite_rows,
+from branespace.app.services.agents.runs.sequential.inspection.selected import (
+    SelectedSequentialInspectionReader,
+)
+from branespace.app.services.agents.runs.sequential.inspection.snapshot import (
+    sequential_inspection_snapshot_from_rows,
     validate_sequential_inspection_move_chunk,
 )
-from branespace.bootstrap.home.paths import resolve_home
-from branespace.data_layer.sqlite.agents.delegations.inspection import (
-    SQLiteSequentialInspectionReader,
-    SQLiteSequentialInspectionReadError,
-    SQLiteSequentialInspectionRows,
-    SQLiteSequentialInspectionStructuralError,
-)
-from branespace.data_layer.sqlite.database.manager import database_path
 from branespace.kernel.domain.agents.sequential.admission.sequential_run_delegations import (
     SequentialRunDelegationState,
 )
@@ -35,6 +28,9 @@ from branespace.kernel.domain.agents.sequential.contracts.sequential_recorded_jo
     validate_recorded_sequential_agent_run_job_metadata,
 )
 from branespace.kernel.domain.extensions.runtime import JobState, RunState
+from branespace.kernel.domain.substrate.storage import CoreHistoryAdmission
+from branespace.kernel.ports.agents.conversation_storage import ConversationStorageProvider
+from branespace.kernel.ports.tools.inspection import SequentialInspectionRows
 
 _LIVE_INSPECTION_PROBE_GUARD = object()
 _LIVE_INSPECTION_CANDIDATE_GUARD = object()
@@ -251,16 +247,22 @@ def _mint_sequential_http_live_inspection_probe(
     )
 
 
-class SQLiteSequentialHttpLiveInspector:
+class SequentialHttpLiveInspector:
     """Read one candidate for post-read resolution by the exact live slot."""
 
     __slots__ = ("_reader",)
 
-    def __init__(self, *, app_home: Path) -> None:
-        home = resolve_home(app_home)
-        self._reader = SQLiteSequentialInspectionReader(
-            database_path(home),
-            vocabulary=SEQUENTIAL_SQLITE_INSPECTION_VOCABULARY,
+    def __init__(
+        self,
+        *,
+        storage_provider: ConversationStorageProvider,
+        expected_history: CoreHistoryAdmission | None,
+    ) -> None:
+        if storage_provider is None:
+            raise TypeError("live Run inspection requires selected storage.")
+        self._reader = SelectedSequentialInspectionReader(
+            storage_provider=storage_provider,
+            expected_history=expected_history,
         )
 
     def _read_live_candidate(
@@ -380,7 +382,7 @@ class _CoherentInspectionRead:
     def __init__(
         self,
         *,
-        reader: SQLiteSequentialInspectionReader,
+        reader: SelectedSequentialInspectionReader,
         probe: SequentialHttpLiveInspectionProbe,
         job_id: str,
         after_sequence: int,
@@ -392,7 +394,7 @@ class _CoherentInspectionRead:
         self._after_sequence = after_sequence
         self._page_limit = page_limit
         self._loaded = False
-        self._rows: SQLiteSequentialInspectionRows | None = None
+        self._rows: SequentialInspectionRows | None = None
         self._snapshot: SequentialInspectionSnapshot | None = None
         self._error: Exception | None = None
 
@@ -437,18 +439,8 @@ class _CoherentInspectionRead:
             )
             self._rows = rows
             self._snapshot = (
-                None if rows is None else sequential_inspection_snapshot_from_sqlite_rows(rows)
+                None if rows is None else sequential_inspection_snapshot_from_rows(rows)
             )
-        except SQLiteSequentialInspectionStructuralError as exc:
-            self._error = SequentialInspectionStructuralInvalid(
-                "sequential inspection rows are contradictory."
-            )
-            self._error.__cause__ = exc
-        except SQLiteSequentialInspectionReadError as exc:
-            self._error = SequentialInspectionUnavailable(
-                "sequential inspection rows are unavailable."
-            )
-            self._error.__cause__ = exc
         except (SequentialInspectionStructuralInvalid, SequentialInspectionUnavailable) as exc:
             self._error = exc
         except Exception as exc:
@@ -483,7 +475,7 @@ class _CoherentSnapshotView:
 def _owner_aware_snapshot(
     *,
     snapshot: SequentialInspectionSnapshot,
-    rows: SQLiteSequentialInspectionRows,
+    rows: SequentialInspectionRows,
     probe: SequentialHttpLiveInspectionProbe,
 ) -> SequentialInspectionSnapshot:
     prior_uncertainty = probe.prior_effect_or_commit_uncertainty_recorded
@@ -509,7 +501,7 @@ def _owner_aware_snapshot(
 def _probe_matches_coherent_rows(
     probe: SequentialHttpLiveInspectionProbe,
     *,
-    rows: SQLiteSequentialInspectionRows,
+    rows: SequentialInspectionRows,
 ) -> bool:
     try:
         probe._revalidate()

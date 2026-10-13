@@ -226,6 +226,8 @@ class ConversationResponseConstructionTests(unittest.TestCase):
             with self.subTest(changes=changes), self.assertRaises(ValueError):
                 ConversationTurnConstruction(
                     home=None,
+                    storage_provider=object(),
+                    expected_history=None,
                     claimed=claimed,
                     prepared=None,
                     review=SimpleNamespace(plan={**review, **changes}),
@@ -236,6 +238,8 @@ class ConversationResponseConstructionTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             ConversationTurnConstruction(
                 home=None,
+                storage_provider=object(),
+                expected_history=None,
                 claimed=claimed,
                 prepared=None,
                 review=SimpleNamespace(plan=review),
@@ -270,6 +274,8 @@ class ConversationResponseConstructionTests(unittest.TestCase):
         ):
             ConversationTurnConstruction(
                 home=None,
+                storage_provider=object(),
+                expected_history=None,
                 claimed=claimed,
                 prepared=None,
                 review=SimpleNamespace(plan=review),

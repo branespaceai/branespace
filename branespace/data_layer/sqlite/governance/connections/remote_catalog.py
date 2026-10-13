@@ -60,19 +60,15 @@ from branespace.kernel.domain.tools.remote.operations import (
 from branespace.kernel.domain.tools.remote.recipient_acceptance import (
     static_mcp_recipient_acceptance_id,
 )
-
-
-class CatalogPersistenceUnavailable(RuntimeError):
-    """Fixed diagnostic; canonical payloads and database errors stay private."""
-
-
-class CatalogObservationChanged(CatalogPersistenceUnavailable):
-    """A validated later catalog permanently invalidated the selected lineage."""
-
-
-class CatalogCompareAndSetLost(CatalogPersistenceUnavailable):
-    """The exact catalog prefix cannot make the requested transition."""
-
+from branespace.kernel.ports.tools.catalog_operations import (
+    CatalogCompareAndSetLost as CatalogCompareAndSetLost,
+)
+from branespace.kernel.ports.tools.catalog_operations import (
+    CatalogObservationChanged as CatalogObservationChanged,
+)
+from branespace.kernel.ports.tools.catalog_operations import (
+    CatalogPersistenceUnavailable as CatalogPersistenceUnavailable,
+)
 
 _catalog_get_memo = _DependencyMemo(
     maximum_queries=4096,

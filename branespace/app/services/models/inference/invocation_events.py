@@ -3,7 +3,6 @@ from __future__ import annotations
 import hashlib
 import json
 from collections.abc import Callable, Mapping, Sequence
-from contextlib import closing
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -16,12 +15,7 @@ from branespace.app.services.governance.capabilities.invocations.dtos import (
     PreparedCapabilityProviderInvocation,
 )
 from branespace.app.services.operational_failures.fallback import capture_model_invocation
-from branespace.data_layer.sqlite.database.manager import (
-    connect_existing_database,
-    database_path,
-)
-from branespace.data_layer.sqlite.substrate.events.store import SQLiteEventStore
-from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
+from branespace.bootstrap.home.paths import resolve_home
 from branespace.kernel.domain.agents.runs.capability_invocation_traces import (
     CAPABILITY_INVOCATION_RESPONSE_INVALID_REASON as RESPONSE_INVALID_REASON,
 )
@@ -77,6 +71,7 @@ from branespace.kernel.domain.models.model_invocations import (
     model_invocation_terminal_payload,
 )
 from branespace.kernel.domain.substrate.events import Event
+from branespace.kernel.domain.substrate.storage import CoreHistoryAdmission
 from branespace.kernel.ports.substrate.events import EventAppender
 from branespace.kernel.ports.substrate.transactions import TransactionOutcomeUnknownError
 
@@ -256,6 +251,21 @@ def record_model_invocation_started_event(
     *,
     app_home: Path,
     context: ModelInvocationEventContext,
+    runtime_snapshot: PluginRuntimeLoadingResult,
+) -> Event:
+    return _record_model_event(
+        app_home=app_home,
+        runtime_snapshot=runtime_snapshot,
+        record=record_model_invocation_started_event_in_current_transaction,
+        context=context,
+        readback_error="model-inference started fact readback is uncertain.",
+    )
+
+
+def record_model_invocation_started_event_in_current_transaction(
+    *,
+    events: EventAppender,
+    context: ModelInvocationEventContext,
 ) -> Event:
     payload = model_invocation_started_payload(
         invocation_id=context.invocation_id,
@@ -276,22 +286,12 @@ def record_model_invocation_started_event(
         payload_persisted=False,
         response_data_persisted=False,
     )
-    with closing(connect_existing_database(database_path(app_home))) as connection:
-        events = SQLiteEventStore(connection)
-        transactions = SQLiteUnitOfWork(connection)
-        with transactions.transaction() as scope:
-            transactions.require_active(scope)
-            written = events.append(
-                event_type=MODEL_INVOCATION_STARTED_EVENT_TYPE,
-                actor_id=context.caller_plugin_id,
-                source=MODEL_INVOCATION_EVENT_SOURCE,
-                payload=payload,
-            )
-        return _confirm_event(
-            events=events,
-            written=written,
-            readback_error="model-inference started fact readback is uncertain.",
-        )
+    return events.append(
+        event_type=MODEL_INVOCATION_STARTED_EVENT_TYPE,
+        actor_id=context.caller_plugin_id,
+        source=MODEL_INVOCATION_EVENT_SOURCE,
+        payload=payload,
+    )
 
 
 def record_model_invocation_terminal_event(
@@ -303,31 +303,86 @@ def record_model_invocation_terminal_event(
     provider_error_type: str | None,
     provider_error_reason: str | None,
     response_error: str | None,
+    runtime_snapshot: PluginRuntimeLoadingResult,
 ) -> Event:
-    with closing(connect_existing_database(database_path(app_home))) as connection:
-        events = SQLiteEventStore(connection)
-        transactions = SQLiteUnitOfWork(connection)
-        with transactions.transaction() as scope:
-            transactions.require_active(scope)
-            written = record_model_invocation_terminal_event_in_current_transaction(
-                events=events,
-                context=context,
-                terminal_state=terminal_state,
-                terminal_reason=terminal_reason,
-                provider_error_type=provider_error_type,
-                provider_error_reason=provider_error_reason,
-                response_error=response_error,
-            )
-        return _confirm_event(
-            events=events,
-            written=written,
-            readback_error="model-inference terminal fact readback is uncertain.",
-        )
+    return _record_model_event(
+        app_home=app_home,
+        runtime_snapshot=runtime_snapshot,
+        record=record_model_invocation_terminal_event_in_current_transaction,
+        context=context,
+        terminal_state=terminal_state,
+        terminal_reason=terminal_reason,
+        provider_error_type=provider_error_type,
+        provider_error_reason=provider_error_reason,
+        response_error=response_error,
+        readback_error="model-inference terminal fact readback is uncertain.",
+    )
+
+
+def _record_model_event(
+    *, app_home, runtime_snapshot, record, readback_error, wait_for_locks=True, **values
+):
+    if not isinstance(runtime_snapshot, PluginRuntimeLoadingResult):
+        raise ValueError("Model invocation runtime is unavailable.")
+    publication = runtime_snapshot._publication_metadata
+    if (
+        publication is None
+        or publication.home != resolve_home(app_home)
+        or type(publication.history) is not CoreHistoryAdmission
+    ):
+        raise ValueError("Model invocation storage identity is unavailable.")
+    history = publication.history
+    committed = False
+    try:
+        with publication.storage_provider.session(wait_for_locks=wait_for_locks) as session:
+            with session.transaction() as scope:
+                session.require_participants(scope)
+                session.history.require_current(history, scope=scope)
+                written = record(events=session.events, **values)
+                session.history.require_current(history, scope=scope)
+            committed = True
+            with session.read_snapshot():
+                session.history.require_current(history)
+                return _confirm_event(
+                    events=session.events, written=written, readback_error=readback_error
+                )
+    except TransactionOutcomeUnknownError:
+        raise
+    except Exception as exc:
+        if committed:
+            raise TransactionOutcomeUnknownError(readback_error) from exc
+        raise
+
+
+def record_bound_inference_trace(prepared, result):
+    """Record an authorized child's optional trace in its captured Core history."""
+    from branespace.app.services.governance.capabilities.invocation_traces.commands import (
+        trace_payload_from_result,
+    )
+    from branespace.kernel.domain.agents.runs.capability_invocation_traces import (
+        CAPABILITY_INVOCATION_TRACE_EVENT_SOURCE,
+        CAPABILITY_INVOCATION_TRACED_EVENT_TYPE,
+    )
+
+    if result.capability_name != MODEL_INFER_CAPABILITY_NAME or result.request_envelope is None:
+        raise ValueError("Bound inference trace authority is unavailable.")
+    return _record_model_event(
+        app_home=result.app_home,
+        runtime_snapshot=prepared.runtime_loading_result,
+        wait_for_locks=False,
+        record=lambda *, events: events.append(
+            event_type=CAPABILITY_INVOCATION_TRACED_EVENT_TYPE,
+            actor_id=result.caller_plugin_id,
+            source=CAPABILITY_INVOCATION_TRACE_EVENT_SOURCE,
+            payload=trace_payload_from_result(result),
+        ),
+        readback_error="model-inference trace readback is uncertain.",
+    )
 
 
 def _confirm_event(
     *,
-    events: SQLiteEventStore,
+    events: EventAppender,
     written: Event,
     readback_error: str,
 ) -> Event:
@@ -429,10 +484,12 @@ def record_terminal_event_best_effort(
     context: ModelInvocationEventContext,
     result: CapabilityProviderInvocationResult,
     terminal_reason: str | None = None,
+    runtime_snapshot: PluginRuntimeLoadingResult,
 ) -> Event | None:
     metadata = terminal_metadata_from_result(result, terminal_reason=terminal_reason)
     try:
         return record_model_invocation_terminal_event(
+            runtime_snapshot=runtime_snapshot,
             app_home=app_home,
             context=context,
             terminal_state=metadata.terminal_state,

@@ -8,6 +8,11 @@ Accepted
 
 Accepted on 2026-07-17.
 
+Amended by ADR-175 on 2026-10-09 only to persist Core Job authorization,
+acquisition and cutover custody through the selected Core storage interfaces.
+Plugin-private corpus truth, generation pins, child grants, disclosure, promotion
+and restart reconciliation remain governed here and are unchanged.
+
 Amended by ADR-161 on 2026-09-30 only to apply the verified text-vector compatibility
 rule to completed relevance projections. Memory custody, pins, current child grants
 and revectorization remain unchanged; multimodal proof stays separate under ADR-157.

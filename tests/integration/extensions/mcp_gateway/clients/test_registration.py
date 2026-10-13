@@ -39,6 +39,7 @@ from branespace.kernel.services.extensions.plugins.connection_type_catalog impor
 )
 from tests.support.extensions.mcp_gateway import DIGEST, PLUGIN, load_gateway
 from tests.support.plugins.catalog import conformance_plugin_directory
+from tests.support.substrate.home import sqlite_storage_provider
 
 OWNER = "ai.branespace.integration.mcp"
 
@@ -182,6 +183,7 @@ class RemoteRegistrationTests(unittest.TestCase):
 
     def test_declared_endpoint_connection_is_created_and_read_back_through_host_commands(self):
         arguments = {
+            "storage_provider": sqlite_storage_provider(self.root / "home"),
             "home": self.root / "home",
             "plugin_source_roots": (self.root / "plugins",),
             "connection_type_id": OWNER + ".public",
@@ -193,16 +195,28 @@ class RemoteRegistrationTests(unittest.TestCase):
             created = create_connection(
                 **arguments, settings={"endpoint": "https://mcp.example/endpoint"}
             )
-            reopened = get_connection(home=arguments["home"], connection_id=created.connection_id)
+            reopened = get_connection(
+                storage_provider=sqlite_storage_provider(arguments["home"]),
+                home=arguments["home"],
+                connection_id=created.connection_id,
+            )
             self.assertEqual(
                 dict(reopened.connection.settings), {"endpoint": "https://mcp.example/endpoint"}
             )
             self.assertEqual(reopened.connection.secret_refs, {})
-            before = list_connections(home=arguments["home"])
+            before = list_connections(
+                storage_provider=sqlite_storage_provider(arguments["home"]), home=arguments["home"]
+            )
             for endpoint in ("", "https://mcp.example/" + "x" * 2048):
                 with self.assertRaises(ConnectionCommandError):
                     create_connection(**arguments, settings={"endpoint": endpoint})
-            self.assertEqual(list_connections(home=arguments["home"]), before)
+            self.assertEqual(
+                list_connections(
+                    storage_provider=sqlite_storage_provider(arguments["home"]),
+                    home=arguments["home"],
+                ),
+                before,
+            )
 
     def test_grouped_sources_require_explicit_replacement_and_preserve_connections(self):
         with tempfile.TemporaryDirectory() as temporary:
@@ -214,6 +228,7 @@ class RemoteRegistrationTests(unittest.TestCase):
                 for item in runtime.function_tool_contributions
             }
             created = create_connection(
+                storage_provider=sqlite_storage_provider(home),
                 home=home,
                 plugin_source_roots=(catalog,),
                 connection_type_id=OWNER + ".public",
@@ -222,7 +237,11 @@ class RemoteRegistrationTests(unittest.TestCase):
                 secret_refs={},
                 command_origin=LOCAL_CLI_COMMAND_ORIGIN,
             )
-            before = get_connection(home=home, connection_id=created.connection_id)
+            before = get_connection(
+                storage_provider=sqlite_storage_provider(home),
+                home=home,
+                connection_id=created.connection_id,
+            )
             group = catalog / "mcp"
             group.mkdir()
             for name in ("integration.mcp", "provider.mcp"):
@@ -253,7 +272,14 @@ class RemoteRegistrationTests(unittest.TestCase):
             self.assertEqual(
                 {item.plugin_id for item in restored.function_tool_contributions}, {OWNER, PLUGIN}
             )
-            self.assertEqual(get_connection(home=home, connection_id=created.connection_id), before)
+            self.assertEqual(
+                get_connection(
+                    storage_provider=sqlite_storage_provider(home),
+                    home=home,
+                    connection_id=created.connection_id,
+                ),
+                before,
+            )
 
     def test_external_repository_replacement_preserves_runtime_bytes_and_oauth_connections(self):
         with tempfile.TemporaryDirectory() as temporary:
@@ -279,6 +305,7 @@ class RemoteRegistrationTests(unittest.TestCase):
                 for item in initial.activated_manifest_digests
             }
             created = create_connection(
+                storage_provider=sqlite_storage_provider(home),
                 home=home,
                 plugin_source_roots=(catalog,),
                 connection_type_id=OWNER + ".oauth",
@@ -287,7 +314,11 @@ class RemoteRegistrationTests(unittest.TestCase):
                 secret_refs={},
                 command_origin=LOCAL_CLI_COMMAND_ORIGIN,
             )
-            before = get_connection(home=home, connection_id=created.connection_id)
+            before = get_connection(
+                storage_provider=sqlite_storage_provider(home),
+                home=home,
+                connection_id=created.connection_id,
+            )
             external = root / "independent-plugin-repositories"
             external.mkdir()
             names = ("core.connections", "integration.mcp", "provider.mcp")
@@ -319,7 +350,14 @@ class RemoteRegistrationTests(unittest.TestCase):
             self.assertEqual(len(restored.provider_handlers), 7)
             self.assertEqual(len(restored.authorization_profiles), 1)
             self.assertEqual(len(restored.authorization_metadata_adapters), 1)
-            self.assertEqual(get_connection(home=home, connection_id=created.connection_id), before)
+            self.assertEqual(
+                get_connection(
+                    storage_provider=sqlite_storage_provider(home),
+                    home=home,
+                    connection_id=created.connection_id,
+                ),
+                before,
+            )
 
     def test_missing_duplicated_wrong_owner_handler_or_sidecar_rejects_entire_client(self):
         for name in ("providers", "handlers", "sidecars"):

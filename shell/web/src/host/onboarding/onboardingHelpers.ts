@@ -129,7 +129,9 @@ export function createOnboardingProfileAuthorization(options: {
     controller?.abort();
     const current = new AbortController();
     controller = current;
-    const timeout = window.setTimeout(() => current.abort(), 8_000);
+    let timedOut = false;
+    const abortRead = () => { timedOut = true; current.abort(); };
+    let timeout = window.setTimeout(abortRead, 8_000);
     setBusy(true); setError(undefined); setAuthority(undefined); setSelection(undefined);
     try {
       const view = host?.bindAgenticView({ moduleId: "ai.branespace.shell.onboarding", viewId: "onboarding-permissions" });
@@ -148,6 +150,10 @@ export function createOnboardingProfileAuthorization(options: {
         return false;
       }
       const exact = authoritySelection(profile.companion, profile.preset, 0);
+      // Discovery and exact authority are sequential reads. Neither should
+      // consume the other's request budget on a slower storage provider.
+      window.clearTimeout(timeout);
+      timeout = window.setTimeout(abortRead, 8_000);
       const inspected = await view.inspectModelOnlyRunAuthority({ selection: exact, signal: current.signal });
       if (request !== sequence || current.signal.aborted) return false;
       setName(profile.preset.displayName); setSelection(exact); setAuthority(inspected);
@@ -157,7 +163,10 @@ export function createOnboardingProfileAuthorization(options: {
       return false;
     } finally {
       window.clearTimeout(timeout);
-      if (request === sequence) setBusy(false);
+      if (request === sequence) {
+        if (timedOut) setError("The profile permission check timed out. Refresh profile permissions to try again. No permissions were changed.");
+        setBusy(false);
+      }
     }
   }
 

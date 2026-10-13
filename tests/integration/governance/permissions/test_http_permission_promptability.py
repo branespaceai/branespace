@@ -39,7 +39,9 @@ from tests.support.capabilities.local_http_surface import (
     command_idempotency_rows,
 )
 from tests.support.http.fakes import StaticStatusService
-from tests.support.http.local_server import create_server_app_with_local_secret
+from tests.support.http.local_server import (
+    create_permission_inspection_app as create_server_app_with_local_secret,
+)
 from tests.support.plugins.lifecycle import install_enable_activate_plugin
 from tests.support.substrate.home import initialized_home
 
@@ -237,7 +239,7 @@ class HttpPermissionPromptabilitySurfaceTests(unittest.TestCase):
         self.assertEqual(body["promptability"], "not_promptable")
         self.assertEqual(body["promptability_reason"], "diagnostic unavailable")
         self.assertEqual(body["effective_grant_state"], "unavailable")
-        self.assertEqual(body["database_error"], "database missing")
+        self.assertEqual(body["database_error"], "Permission persistence is unavailable.")
 
     def test_promptability_endpoint_reports_grant_read_error_as_not_promptable(
         self,
@@ -266,7 +268,10 @@ class HttpPermissionPromptabilitySurfaceTests(unittest.TestCase):
         self.assertEqual(body["promptability_reason"], "diagnostic unavailable")
         self.assertEqual(body["effective_grant_state"], "unavailable")
         self.assertIsNotNone(body["grant_read_error"])
-        self.assertIn("permission_grants", body["grant_read_error"])
+        self.assertEqual(
+            body["grant_read_error"],
+            "Permission grants contradict canonical authority or are unavailable.",
+        )
 
     def test_promptability_endpoint_reports_source_only_plugins_as_not_promptable(
         self,

@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-from contextlib import closing
 from threading import current_thread
 
 from branespace.app.services.agents.runs.function_tools.construction.execution import (
@@ -32,19 +31,14 @@ from branespace.app.services.agents.sessions.contracts.errors import (
 )
 from branespace.app.services.agents.sessions.lifecycle.command_support import _require_current_claim
 from branespace.app.services.agents.sessions.lifecycle.commands import AgentSessionService
+from branespace.app.services.agents.sessions.personal.sequential_completion import (
+    sequential_turn_session,
+)
+from branespace.app.services.agents.sessions.personal.storage import personal_operation
 from branespace.app.services.agents.sessions.projections.activity import (
     _AgentSessionAnswerSnapshotPublisher,
 )
-from branespace.data_layer.sqlite.agents.delegations.function_tool_turns import (
-    function_tool_turn_by_id,
-)
-from branespace.data_layer.sqlite.database.manager import (
-    connect_existing_database,
-    connect_readonly_database,
-    database_path,
-)
-from branespace.data_layer.sqlite.transactions.snapshots import sqlite_read_snapshot
-from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
+from branespace.app.services.agents.tools.preparation.storage import runtime_storage_provider
 from branespace.kernel.domain.agents.sessions.session_turns import AgentSessionTurnState
 
 
@@ -60,10 +54,13 @@ def fail_unpublished_function_tool_turn(
     """Close a failed launch once, preserving any Run that already exists."""
     home = service._app_home
     with (
-        closing(connect_readonly_database(database_path(home))) as connection,
-        sqlite_read_snapshot(connection),
+        personal_operation("function-tool turn could not be read."),
+        sequential_turn_session(
+            service._execution.provider, claimed=claimed, readonly=True
+        ) as context,
     ):
-        rows = function_tool_turn_by_id(connection, turn_id=claimed.turn_id)
+        history = context.session.history.current()
+        rows = context.session.function_tool_turns.by_id(claimed.turn_id)
         if rows is None:
             raise AgentSessionOutcomeUnknown("The function-tool turn could not be read.")
         current = require_function_tool_turn(rows)
@@ -72,11 +69,18 @@ def fail_unpublished_function_tool_turn(
         AgentSessionTurnState.CANCELLATION_REQUESTED,
     ):
         return current
-    inspected = None if current.run_id is None else _inspect_bound_run(home, current)
+    inspected = (
+        None
+        if current.run_id is None
+        else _inspect_bound_run(
+            home, current, storage_provider=service._execution.provider, expected_history=history
+        )
+    )
     moves = () if inspected is None else inspected["record"]["moves"]["items"]
     return service.fail_turn(
         claimed=claimed,
         generation_id=claimed.claimed_generation_id,
+        expected_history=history,
         outcome_unknown=unknown or current.run_id is not None,
         reason_code="function_tool_turn_outcome_unknown"
         if unknown or current.run_id
@@ -111,16 +115,17 @@ def fail_unpublished_function_tool_turn(
     )
 
 
-def _publish_answer_snapshot(publisher, *, home, claimed, response):
+def _publish_answer_snapshot(publisher, *, storage_provider, expected_history, claimed, response):
     """One current Turn read excludes cancellation while Core publishes locally."""
     try:
-        # The same BEGIN IMMEDIATE fence used by cancel_turn. No database writes
-        # or arbitrary observer callbacks occur inside this boundary.
+        # The selected writer fence excludes cancellation. No durable writes or
+        # arbitrary observer callbacks occur inside this presentation boundary.
         with (
-            closing(connect_existing_database(database_path(home))) as connection,
-            SQLiteUnitOfWork(connection).transaction(),
+            sequential_turn_session(
+                storage_provider, claimed=claimed, expected_history=expected_history
+            ) as context,
         ):
-            rows = function_tool_turn_by_id(connection, turn_id=claimed.turn_id)
+            rows = context.session.function_tool_turns.by_id(claimed.turn_id)
             current = None if rows is None else require_function_tool_turn(rows)
             _require_current_claim(
                 current, claimed=claimed, generation_id=claimed.claimed_generation_id
@@ -222,7 +227,11 @@ def _execute_turn(custody, launch, *, answer_snapshot_publisher=None, **launch_o
         raise RuntimeError("function_tool_turn_execution_unavailable")
     claimed, profile = custody._turn, custody._prepared.profile
     workspace = custody._prepared.operation_workspace
-    service = AgentSessionService(app_home=profile.home, plugin_source_roots=profile.source_roots)
+    provider = runtime_storage_provider(profile.home, profile.agent.generation)
+    history = custody._prepared.computer._storage_history
+    service = AgentSessionService(
+        app_home=profile.home, plugin_source_roots=profile.source_roots, storage_provider=provider
+    )
     construction = (
         FunctionToolTurnConstruction(custody)
         if custody._prepared.construction is not None
@@ -236,7 +245,11 @@ def _execute_turn(custody, launch, *, answer_snapshot_publisher=None, **launch_o
         if construction is None:
             launch_options["provisional_response_ready"] = lambda response: (
                 _publish_answer_snapshot(
-                    publisher, home=profile.home, claimed=claimed, response=response
+                    publisher,
+                    storage_provider=provider,
+                    expected_history=history,
+                    claimed=claimed,
+                    response=response,
                 )
             )
     try:
@@ -260,18 +273,26 @@ def _execute_turn(custody, launch, *, answer_snapshot_publisher=None, **launch_o
                     response_payload=result.response,
                     agent_run_invocation_id=claimed.agent_run_invocation_id,
                     artifacts=artifacts,
+                    expected_history=history,
                 )
             )
         except AgentSessionError, AgentSessionOperationWorkspaceError:
             publication_unknown = True
         else:
             if terminal is not None:
-                return _require_terminal_readback(profile.home, claimed, terminal)
+                return _require_terminal_readback(
+                    profile.home,
+                    claimed,
+                    terminal,
+                    storage_provider=provider,
+                    expected_history=history,
+                )
             publication_unknown = construction is not None and construction.sink_opened
             if construction is not None and not publication_unknown:
                 terminal = service.fail_turn(
                     claimed=claimed,
                     generation_id=claimed.claimed_generation_id,
+                    expected_history=history,
                     outcome_unknown=False,
                     reason_code="function_tool_response_withheld",
                     reason="The Run completed, but its selected response filters withheld the conversation output.",
@@ -280,8 +301,16 @@ def _execute_turn(custody, launch, *, answer_snapshot_publisher=None, **launch_o
                     run_id=claimed.run_id,
                     move_id=result.response["final_move_id"],
                 )
-                return _require_terminal_readback(profile.home, claimed, terminal)
-    inspection = _inspect_bound_run(profile.home, claimed)
+                return _require_terminal_readback(
+                    profile.home,
+                    claimed,
+                    terminal,
+                    storage_provider=provider,
+                    expected_history=history,
+                )
+    inspection = _inspect_bound_run(
+        profile.home, claimed, storage_provider=provider, expected_history=history
+    )
     known = (
         not publication_unknown
         and result.state in {"failed", "cancelled"}
@@ -296,6 +325,7 @@ def _execute_turn(custody, launch, *, answer_snapshot_publisher=None, **launch_o
     terminal = service.fail_turn(
         claimed=claimed,
         generation_id=claimed.claimed_generation_id,
+        expected_history=history,
         outcome_unknown=not known,
         reason_code=f"function_tool_run_{result.state}"
         if known
@@ -316,11 +346,18 @@ def _execute_turn(custody, launch, *, answer_snapshot_publisher=None, **launch_o
         run_id=claimed.run_id,
         move_id=None if not items else items[-1]["move_id"],
     )
-    return _require_terminal_readback(profile.home, claimed, terminal)
+    return _require_terminal_readback(
+        profile.home, claimed, terminal, storage_provider=provider, expected_history=history
+    )
 
 
-def _inspect_bound_run(home, claimed):
-    inspection = inspect_function_tool_run(home=home, job_id=claimed.job_id)
+def _inspect_bound_run(home, claimed, *, storage_provider=None, expected_history=None):
+    inspection = inspect_function_tool_run(
+        home=home,
+        job_id=claimed.job_id,
+        storage_provider=storage_provider,
+        expected_history=expected_history,
+    )
     record = None if inspection is None else inspection["record"]
     if (
         record is None
@@ -336,8 +373,12 @@ def _inspect_bound_run(home, claimed):
     return inspection
 
 
-def _require_terminal_readback(home, claimed, terminal):
-    inspected = _inspect_bound_run(home, claimed)
+def _require_terminal_readback(
+    home, claimed, terminal, *, storage_provider=None, expected_history=None
+):
+    inspected = _inspect_bound_run(
+        home, claimed, storage_provider=storage_provider, expected_history=expected_history
+    )
     if (
         inspected is None
         or inspected["record"]["turn_state"] != terminal.state.value

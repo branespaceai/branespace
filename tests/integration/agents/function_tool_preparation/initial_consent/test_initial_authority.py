@@ -78,6 +78,7 @@ from tests.integration.agents.function_tool_preparation.profiles import (
 from tests.integration.agents.function_tool_preparation.profiles import (
     test_remote_authority as fixture,
 )
+from tests.support.substrate.home import sqlite_storage_provider
 from tests.unit.agents.run_contracts import test_function_tool_initial_challenges as consent_fixture
 from tools.repository.repository_paths import REPOSITORY_ROOT
 
@@ -341,6 +342,7 @@ class FunctionToolInitialAuthorityTests(unittest.TestCase):
             initialized.consumed_challenge.state, SequentialRunSupervisedChallengeState.CONSUMED
         )
         inspection = inspect_function_tool_run(
+            storage_provider=sqlite_storage_provider(self.prepared.profile.home),
             home=self.prepared.profile.home,
             job_id=initialized.consumed_challenge.payload["job_id"],
         )

@@ -12,6 +12,9 @@ from branespace.app.services.agents.runs.sequential.construction.initial import 
 from branespace.data_layer.sqlite.agents.challenges import (
     SQLiteSequentialRunChallengeStore,
 )
+from branespace.data_layer.sqlite.agents.conversation_turns.composition import (
+    SQLiteConversationSession,
+)
 from branespace.data_layer.sqlite.agents.delegations import (
     SQLiteSequentialRunDelegationStore,
 )
@@ -46,7 +49,7 @@ from branespace.kernel.domain.agents.sequential.computer.sequential_computer_exe
 from branespace.kernel.ports.agents.sequential_run_challenges import (
     SequentialRunChallengePreparationState,
 )
-from tests.support.substrate.home import initialized_home
+from tests.support.substrate.home import initialized_home, sqlite_storage_provider
 from tests.unit.agents.run_contracts.test_sequential_response_construction_challenge_states import (
     _fixture,
     _id,
@@ -73,9 +76,7 @@ class SequentialResponseConstructionChallengeAppPersistenceTests(unittest.TestCa
         else:
             self.fail("invalid selected-v2 timestamp unexpectedly passed")
         while traceback is not None:
-            if traceback.tb_frame.f_code.co_filename.endswith(
-                "/response_construction_challenge_persistence.py"
-            ):
+            if traceback.tb_frame.f_code.co_filename == persistence.__file__:
                 self.assertNotIn(canary, repr(traceback.tb_frame.f_locals))
             traceback = traceback.tb_next
 
@@ -90,17 +91,21 @@ class SequentialResponseConstructionChallengeAppPersistenceTests(unittest.TestCa
             self.assertEqual(
                 persistence.read_durable_sequential_run_response_construction_challenge(
                     app_home=app_home,
+                    storage_provider=sqlite_storage_provider(app_home),
+                    expected_history=None,
                     challenge_id=challenge.challenge_id,
                 ),
                 challenge,
             )
             with patch.object(
-                persistence,
-                "_transaction_utc_timestamp",
+                SQLiteConversationSession,
+                "transaction_utc_timestamp",
                 return_value=_EXPIRES,
             ):
                 expired = persistence.access_durable_sequential_run_response_construction_challenge(
                     app_home=app_home,
+                    storage_provider=sqlite_storage_provider(app_home),
+                    expected_history=None,
                     challenge_id=challenge.challenge_id,
                     now=_EXPIRES,
                 )
@@ -114,6 +119,8 @@ class SequentialResponseConstructionChallengeAppPersistenceTests(unittest.TestCa
             self.assertEqual(
                 persistence.read_durable_sequential_run_response_construction_challenge(
                     app_home=app_home,
+                    storage_provider=sqlite_storage_provider(app_home),
+                    expected_history=None,
                     challenge_id=challenge.challenge_id,
                 ),
                 expired,
@@ -129,12 +136,14 @@ class SequentialResponseConstructionChallengeAppPersistenceTests(unittest.TestCa
                 result.plan_commitment
             )
             with patch.object(
-                persistence,
-                "_transaction_utc_timestamp",
+                SQLiteConversationSession,
+                "transaction_utc_timestamp",
                 return_value=_DECIDED,
             ):
                 winner = persistence.apply_cli_sequential_run_response_construction_challenge_decision_with_receipt(
                     app_home=app_home,
+                    storage_provider=sqlite_storage_provider(app_home),
+                    expected_history=None,
                     expected=challenge,
                     prepare_result=result,
                     approval_phrase=phrase,
@@ -142,6 +151,8 @@ class SequentialResponseConstructionChallengeAppPersistenceTests(unittest.TestCa
                 )
                 loser = persistence.apply_cli_sequential_run_response_construction_challenge_decision_with_receipt(
                     app_home=app_home,
+                    storage_provider=sqlite_storage_provider(app_home),
+                    expected_history=None,
                     expected=challenge,
                     prepare_result=result,
                     approval_phrase=None,
@@ -162,12 +173,14 @@ class SequentialResponseConstructionChallengeAppPersistenceTests(unittest.TestCa
             app_home = initialized_home(Path(temporary))
             _persist(app_home, challenge)
             with patch.object(
-                persistence,
-                "_transaction_utc_timestamp",
+                SQLiteConversationSession,
+                "transaction_utc_timestamp",
                 return_value=_DECIDED,
             ):
                 denied = persistence.apply_cli_sequential_run_response_construction_challenge_decision_with_receipt(
                     app_home=app_home,
+                    storage_provider=sqlite_storage_provider(app_home),
+                    expected_history=None,
                     expected=challenge,
                     prepare_result=result,
                     approval_phrase=None,
@@ -202,8 +215,8 @@ class SequentialResponseConstructionChallengeAppPersistenceTests(unittest.TestCa
                     app_home = initialized_home(Path(temporary))
                     _persist(app_home, challenge)
                     with patch.object(
-                        persistence,
-                        "_transaction_utc_timestamp",
+                        SQLiteConversationSession,
+                        "transaction_utc_timestamp",
                         return_value=_DECIDED,
                     ):
                         receipt = _apply_verified_web_decision(
@@ -223,18 +236,22 @@ class SequentialResponseConstructionChallengeAppPersistenceTests(unittest.TestCa
             app_home = initialized_home(Path(temporary))
             _persist(app_home, challenge)
             with patch.object(
-                persistence,
-                "_transaction_utc_timestamp",
+                SQLiteConversationSession,
+                "transaction_utc_timestamp",
                 return_value=_DECIDED,
             ):
                 invalidated = persistence.invalidate_durable_sequential_run_response_construction_challenge(
                     app_home=app_home,
+                    storage_provider=sqlite_storage_provider(app_home),
+                    expected_history=None,
                     expected=challenge,
                     invalidation_code=SequentialRunResponseConstructionSupervisedChallengeInvalidationCode.RESPONSE_CONSTRUCTION_CHANGED,
                     transitioned_at=_DECIDED,
                 )
                 loser = persistence.invalidate_durable_sequential_run_response_construction_challenge(
                     app_home=app_home,
+                    storage_provider=sqlite_storage_provider(app_home),
+                    expected_history=None,
                     expected=challenge,
                     invalidation_code=SequentialRunResponseConstructionSupervisedChallengeInvalidationCode.REPLACED,
                     transitioned_at=_DECIDED,
@@ -269,8 +286,8 @@ class SequentialResponseConstructionChallengeAppPersistenceTests(unittest.TestCa
 
             with (
                 patch.object(
-                    persistence,
-                    "_transaction_utc_timestamp",
+                    SQLiteConversationSession,
+                    "transaction_utc_timestamp",
                     return_value=_DECIDED,
                 ),
                 patch.object(
@@ -284,6 +301,8 @@ class SequentialResponseConstructionChallengeAppPersistenceTests(unittest.TestCa
             ):
                 persistence.invalidate_durable_sequential_run_response_construction_challenge(
                     app_home=app_home,
+                    storage_provider=sqlite_storage_provider(app_home),
+                    expected_history=None,
                     expected=challenge,
                     invalidation_code=SequentialRunResponseConstructionSupervisedChallengeInvalidationCode.REPLACED,
                     transitioned_at=_DECIDED,
@@ -292,6 +311,8 @@ class SequentialResponseConstructionChallengeAppPersistenceTests(unittest.TestCa
             self.assertEqual(
                 persistence.read_durable_sequential_run_response_construction_challenge(
                     app_home=app_home,
+                    storage_provider=sqlite_storage_provider(app_home),
+                    expected_history=None,
                     challenge_id=challenge.challenge_id,
                 ),
                 challenge,
@@ -309,12 +330,14 @@ class SequentialResponseConstructionChallengeAppPersistenceTests(unittest.TestCa
             app_home = initialized_home(Path(temporary))
             _persist(app_home, challenge)
             with patch.object(
-                persistence,
-                "_transaction_utc_timestamp",
+                SQLiteConversationSession,
+                "transaction_utc_timestamp",
                 return_value=_DECIDED,
             ):
                 approved = persistence.apply_cli_sequential_run_response_construction_challenge_decision_with_receipt(
                     app_home=app_home,
+                    storage_provider=sqlite_storage_provider(app_home),
+                    expected_history=None,
                     expected=challenge,
                     prepare_result=result,
                     approval_phrase=(
@@ -396,6 +419,8 @@ class SequentialResponseConstructionChallengeAppPersistenceTests(unittest.TestCa
 
             durable = persistence.read_durable_sequential_run_response_construction_challenge(
                 app_home=app_home,
+                storage_provider=sqlite_storage_provider(app_home),
+                expected_history=None,
                 challenge_id=approved.challenge_id,
             )
             self.assertEqual(durable, winner.challenge)
@@ -427,6 +452,8 @@ class SequentialResponseConstructionChallengeAppPersistenceTests(unittest.TestCa
         try:
             persistence.prepare_durable_sequential_run_response_construction_challenge(
                 app_home=Path("/") / canary,
+                storage_provider=sqlite_storage_provider(Path("/") / canary),
+                expected_history=None,
                 challenge=challenge,
                 now=_ISSUED,
             )
@@ -447,9 +474,7 @@ class SequentialResponseConstructionChallengeAppPersistenceTests(unittest.TestCa
         frames: list[dict[str, object]] = []
         traceback = error_traceback
         while traceback is not None:
-            if traceback.tb_frame.f_code.co_filename.endswith(
-                "/response_construction_challenge_persistence.py"
-            ):
+            if traceback.tb_frame.f_code.co_filename == persistence.__file__:
                 frames.append(dict(traceback.tb_frame.f_locals))
             traceback = traceback.tb_next
         self.assertEqual(len(frames), 2)
@@ -476,8 +501,8 @@ class SequentialResponseConstructionChallengeAppPersistenceTests(unittest.TestCa
             )
             with (
                 patch.object(
-                    persistence,
-                    "_transaction_utc_timestamp",
+                    SQLiteConversationSession,
+                    "transaction_utc_timestamp",
                     return_value=_DECIDED,
                 ),
                 patch.object(
@@ -491,6 +516,8 @@ class SequentialResponseConstructionChallengeAppPersistenceTests(unittest.TestCa
             ):
                 persistence.apply_cli_sequential_run_response_construction_challenge_decision_with_receipt(
                     app_home=app_home,
+                    storage_provider=sqlite_storage_provider(app_home),
+                    expected_history=None,
                     expected=challenge,
                     prepare_result=result,
                     approval_phrase=phrase,
@@ -505,6 +532,8 @@ class SequentialResponseConstructionChallengeAppPersistenceTests(unittest.TestCa
             self.assertIsNone(caught.exception.__context__)
             durable = persistence.read_durable_sequential_run_response_construction_challenge(
                 app_home=app_home,
+                storage_provider=sqlite_storage_provider(app_home),
+                expected_history=None,
                 challenge_id=challenge.challenge_id,
             )
             assert durable is not None
@@ -516,12 +545,14 @@ def _persist(
     challenge: SequentialRunResponseConstructionSupervisedChallenge,
 ):
     with patch.object(
-        persistence,
-        "_transaction_utc_timestamp",
+        SQLiteConversationSession,
+        "transaction_utc_timestamp",
         return_value=_ISSUED,
     ):
         return persistence.prepare_durable_sequential_run_response_construction_challenge(
             app_home=app_home,
+            storage_provider=sqlite_storage_provider(app_home),
+            expected_history=None,
             challenge=challenge,
             now=_ISSUED,
         )
@@ -589,6 +620,8 @@ def _consume_in_transaction(
 
 
 def _apply_verified_web_decision(**kwargs):
+    kwargs["storage_provider"] = sqlite_storage_provider(kwargs["app_home"])
+    kwargs["expected_history"] = None
     return persistence.apply_verified_web_sequential_run_response_construction_challenge_decision_with_receipt(
         **kwargs
     )

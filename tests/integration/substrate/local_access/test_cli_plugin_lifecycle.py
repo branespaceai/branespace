@@ -1,13 +1,27 @@
 from __future__ import annotations
 
+import json
+import os
+import subprocess
+import sys
 import tempfile
 import unittest
-from contextlib import closing
+from contextlib import closing, contextmanager
 from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import patch
 
+from branespace.app.runtime.storage.selection import select_core_storage
 from branespace.data_layer.sqlite.database.manager import connect_database, database_path
+from branespace.data_layer.sqlite.extensions.plugins.migrations import (
+    connect_plugin_database,
+    plugin_database_path,
+)
 from branespace.data_layer.sqlite.extensions.plugins.store import SQLitePluginLifecycleStore
 from branespace.kernel.domain.extensions.plugins import PluginLifecycleState
+from branespace.kernel.ports.extensions.configuration import PluginConfigurationStorageError
+from branespace.kernel.ports.substrate.transactions import TransactionCommitOutcomeUnknownError
+from tests.integration.substrate.runtime.test_managed_storage_bootstrap import PostgreSQLTLSFixture
 from tests.support.substrate.cli import (
     LocalCliTestCase,
     append_malformed_activation_event,
@@ -15,6 +29,196 @@ from tests.support.substrate.cli import (
     lifecycle_records_and_event_types,
     write_manifest,
 )
+
+
+class SelectedPluginCliContract:
+    plugin_id = "ai.branespace.fixture.selected_cli"
+
+    def prepare_plugin(self):
+        self.sources = self.root / "plugin-sources"
+        manifest = self.sources / "fixture" / "plugin.json"
+        write_manifest(
+            manifest,
+            plugin_id=self.plugin_id,
+            name="Selected CLI fixture",
+            entrypoints={"python": "fixture_runtime:Plugin"},
+            migrations=("migrations/0001_init.sql",),
+        )
+        document = json.loads(manifest.read_text())
+        document["runtime_artifacts"] = ["fixture_runtime.py", "migrations/0001_init.sql"]
+        manifest.write_text(json.dumps(document))
+        self.runtime_marker = self.root / "runtime-executed"
+        (manifest.parent / "fixture_runtime.py").write_text(
+            f"from pathlib import Path\nPath({str(self.runtime_marker)!r}).write_text('executed')\n"
+            "class Plugin: pass\n"
+        )
+        migration = manifest.parent / "migrations" / "0001_init.sql"
+        migration.parent.mkdir()
+        migration.write_text(
+            "CREATE TABLE plugin_notes (body TEXT NOT NULL);\n"
+            "INSERT INTO plugin_notes VALUES ('once');\n"
+        )
+        self.private_path = plugin_database_path(self.home, plugin_id=self.plugin_id)
+
+    def arguments(self, action):
+        arguments = ["plugins", action]
+        if action not in {"list", "preflight"}:
+            arguments.append(self.plugin_id)
+        arguments.extend(("--home", str(self.home)))
+        if action in {"list", "preflight", "install", "activate"}:
+            arguments.extend(("--plugin-source-root", str(self.sources)))
+        return arguments
+
+    def command(self, action, *, expected=0):
+        code, output, error = self.run_cli(self.arguments(action))
+        self.assertEqual(code, expected, output + error)
+        self.assertNotIn("Traceback", error)
+        return output
+
+    def facts(self):
+        provider = select_core_storage(self.home).plugin_configuration_storage()
+        with provider.session(readonly=True) as session, session.read_snapshot():
+            return session.lifecycle.get(self.plugin_id), tuple(
+                event
+                for event in session.events.list_events()
+                if event.payload.get("plugin_id") == self.plugin_id
+            )
+
+    def test_selected_cli_lifecycle_keeps_private_migrations_and_activation_inert(self):
+        self.prepare_plugin()
+        self.assertIn(self.plugin_id, self.command("list"))
+        self.command("preflight")
+        self.assertFalse(self.private_path.exists())
+        self.command("install")
+        installed = self.facts()
+        self.command("install")
+        self.assertEqual(self.facts(), installed)
+        self.command("enable")
+        self.command("preflight")
+        self.assertFalse(self.private_path.exists())
+        self.assertIn("Activated plugin:", self.command("activate"))
+        self.assertFalse(self.runtime_marker.exists())
+        active = self.facts()
+        self.assertEqual(active[0].state, PluginLifecycleState.ENABLED)
+        self.assertEqual(
+            tuple(event.event_type for event in active[1]),
+            (
+                "kernel.plugin.installed",
+                "kernel.plugin.enabled",
+                "kernel.plugin.migration.succeeded",
+                "kernel.plugin.activation.succeeded",
+            ),
+        )
+        self.command("activate")
+        self.assertEqual(self.facts(), active)
+        listing = self.command("list")
+        self.assertIn("  activated: yes", listing)
+        self.assertIn("  runtime_loaded: no", listing)
+        self.command("disable")
+        self.assertEqual(self.facts()[0].state, PluginLifecycleState.DISABLED)
+        self.command("activate", expected=1)
+        self.command("enable")
+        self.command("activate")
+        with closing(connect_plugin_database(self.private_path)) as connection:
+            self.assertEqual(
+                connection.execute("SELECT count(*) FROM plugin_notes").fetchone()[0], 1
+            )
+        self.assertFalse(self.runtime_marker.exists())
+
+    def faulted_install(self, *, unknown):
+        selected = select_core_storage(self.home)
+        provider = selected.plugin_configuration_storage()
+        attempts = []
+
+        class FaultedProvider:
+            @contextmanager
+            def session(self, **options):
+                with provider.session(**options) as session:
+                    transaction = session.transaction
+
+                    @contextmanager
+                    def interrupted_transaction():
+                        attempts.append(True)
+                        with transaction() as scope:
+                            yield scope
+                            if not unknown:
+                                raise PluginConfigurationStorageError("private diagnostic")
+                        raise TransactionCommitOutcomeUnknownError("private diagnostic")
+
+                    session.transaction = interrupted_transaction
+                    yield session
+
+        selected = SimpleNamespace(plugin_configuration_storage=lambda: FaultedProvider())
+        with patch("branespace.app.cli.main.select_core_storage", return_value=selected):
+            result = LocalCliTestCase.run_cli(self, self.arguments("install"))
+        self.assertEqual(attempts, [True])
+        self.assertEqual(result[0], 1)
+        self.assertEqual(result[1], "")
+        self.assertNotIn("private diagnostic", result[2])
+        self.assertNotIn("Traceback", result[2])
+        return result[2]
+
+    def test_selected_cli_reports_confirmed_abort_without_partial_installation(self):
+        self.prepare_plugin()
+        before = self.facts()
+        self.faulted_install(unknown=False)
+        self.assertEqual(self.facts(), before)
+        self.command("install")
+        self.assertEqual(self.facts()[0].state, PluginLifecycleState.INSTALLED)
+
+    def test_selected_cli_keeps_uncertain_commit_and_does_not_retry_installation(self):
+        self.prepare_plugin()
+        self.assertIn("unconfirmed", self.faulted_install(unknown=True))
+        record, events = self.facts()
+        self.assertEqual(record.state, PluginLifecycleState.INSTALLED)
+        self.assertEqual(tuple(event.event_type for event in events), ("kernel.plugin.installed",))
+
+
+class SQLiteSelectedPluginCliTests(SelectedPluginCliContract, LocalCliTestCase):
+    def setUp(self):
+        self.root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.home = self.root / "home"
+        self.assertEqual(self.run_cli(["init", "--home", str(self.home)])[0], 0)
+
+
+@unittest.skipUnless(
+    os.environ.get("BRANESPACE_TEST_POSTGRES_TLS_ROOT"), "requires disposable TLS PostgreSQL"
+)
+class PostgreSQLSelectedPluginCliTests(
+    SelectedPluginCliContract, PostgreSQLTLSFixture, unittest.TestCase
+):
+    def setUp(self):
+        super().setUp()
+        code, output, error = self.run_cli(
+            [
+                "init",
+                "--home",
+                str(self.home),
+                "--storage-engine",
+                "postgresql",
+                "--destination",
+                str(self.setup_file),
+            ]
+        )
+        self.assertEqual(code, 0, output + error)
+        self.env.pop("BRANESPACE_BOOT_OPERATOR")
+        self.enterContext(
+            patch.dict(os.environ, {"BRANESPACE_BOOT_RUNTIME": self.env["BRANESPACE_BOOT_RUNTIME"]})
+        )
+
+    def run_cli(self, arguments):
+        result = subprocess.run(
+            [sys.executable, "-B", "-m", "branespace", *arguments],
+            cwd=self.source,
+            env=self.env,
+            capture_output=True,
+            text=True,
+            timeout=30,
+        )
+        for name in ("BRANESPACE_BOOT_OPERATOR", "BRANESPACE_BOOT_RUNTIME"):
+            if secret := self.env.get(name):
+                self.assertNotIn(secret, result.stdout + result.stderr)
+        return result.returncode, result.stdout, result.stderr
 
 
 class BranespaceCliTests(LocalCliTestCase):
@@ -199,8 +403,13 @@ class BranespaceCliTests(LocalCliTestCase):
             self.assertEqual(code, 0)
             self.assertEqual(stderr, "")
             self.assertIn("Source manifests: 1 discovered, 0 invalid, 0 conflicts", stdout)
-            self.assertIn("Lifecycle registry: unavailable (database missing)", stdout)
-            self.assertIn("Activation registry: unavailable (database missing)", stdout)
+            self.assertIn(
+                "Lifecycle registry: unavailable (plugin configuration storage unavailable)", stdout
+            )
+            self.assertIn(
+                "Activation registry: unavailable (plugin configuration storage unavailable)",
+                stdout,
+            )
             self.assertIn("ai.branespace.fixture.provider", stdout)
             self.assertIn("  source: discovered", stdout)
             self.assertIn("  installed: unavailable", stdout)

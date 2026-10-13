@@ -24,6 +24,7 @@ from branespace.app.services.agents.runs.function_tools.execution.currentness im
 )
 from branespace.app.services.agents.runs.function_tools.execution.lifecycle import (
     freeze_function_tool_lifecycle,
+    function_tool_lifecycle_readback,
 )
 from branespace.app.services.agents.runs.function_tools.execution.native_roles import (
     FunctionToolNativeRoles,
@@ -64,6 +65,7 @@ from branespace.kernel.domain.agents.sequential.contracts.sequential_worker_cont
 from branespace.kernel.domain.extensions.runtime import Move, MoveState
 from branespace.kernel.domain.tools.agent.authority.scopes import UNIFIED_FUNCTION_TOOLS_PROFILE
 from branespace.kernel.domain.tools.agent.values.json_values import bounded_json_value
+from branespace.kernel.ports.substrate.transactions import TransactionOutcomeUnknownError
 
 _OPERATIONS = frozenset(
     {
@@ -536,7 +538,9 @@ class FunctionToolWorkerHostSession(_SequentialHostExecutionCoordination):
                     self._unified.require_operation(operation, value)
             result = invoke(value)
             try:
-                with self._currentness._transactions.transaction():
+                with function_tool_lifecycle_readback(
+                    model=self._callbacks._model, journal=self._callbacks._executor._journal
+                ):
                     prefix = self._callbacks._model._completed_prefix()
             except Exception:
                 # A post-callback read failure cannot prove the durable prefix
@@ -560,10 +564,12 @@ class FunctionToolWorkerHostSession(_SequentialHostExecutionCoordination):
                     raise SequentialAgentWorkerHostSessionUnavailable(_UNAVAILABLE)
                 self._pending_frame = (operation, ordinal, prefix)
             return result
-        except BaseException:
+        except BaseException as exc:
             with self._lock:
                 self._poisoned = self._frozen = True
-                self._outcome_unknown |= self._callbacks.failure_kind in {
+                self._outcome_unknown |= isinstance(
+                    exc, TransactionOutcomeUnknownError
+                ) or self._callbacks.failure_kind in {
                     "tool_outcome_unknown",
                     "model_outcome_unknown",
                     "approval_outcome_unknown",
@@ -688,7 +694,9 @@ class FunctionToolWorkerHostSession(_SequentialHostExecutionCoordination):
         ):
             raise SequentialAgentWorkerHostSessionUnavailable(_UNAVAILABLE)
         try:
-            with self._currentness._transactions.transaction():
+            with function_tool_lifecycle_readback(
+                model=self._callbacks._model, journal=self._callbacks._executor._journal
+            ):
                 if self._callbacks._model._completed_prefix() != self._pending_frame[2]:
                     self._outcome_unknown = True
         except Exception:

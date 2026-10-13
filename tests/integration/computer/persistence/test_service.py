@@ -5,12 +5,15 @@ import json
 import sqlite3
 import tempfile
 import unittest
-from contextlib import closing
+from contextlib import closing, contextmanager
 from pathlib import Path
 from unittest.mock import patch
 
 from branespace.app.services.computer_executions.persistence import operations as persistence
 from branespace.bootstrap.home.paths import ensure_home
+from branespace.data_layer.sqlite.agents.conversation_turns.composition import (
+    SQLiteConversationStorageProvider,
+)
 from branespace.data_layer.sqlite.computer_executions import (
     SQLiteComputerExecutionStore,
 )
@@ -51,7 +54,6 @@ from tests.support.computer.persistence.execution import (
     T2_AT,
     T2_RETRY_AT,
     _approved_challenge,
-    _CloseFailingConnection,
     _commit_then_report_unknown,
     _http_idempotency,
     _response,
@@ -78,6 +80,7 @@ class ComputerExecutionPersistenceServiceTests(unittest.TestCase):
 
     def _persist_t1_receipt(self) -> persistence.ComputerExecutionT1WriteReceipt:
         result = persistence.persist_t1(
+            storage_provider=SQLiteConversationStorageProvider(database_path(self.app_home)),
             app_home=self.app_home,
             approved_challenge=self.approved,
             authority_id=AUTHORITY_ID,
@@ -97,6 +100,7 @@ class ComputerExecutionPersistenceServiceTests(unittest.TestCase):
         self,
     ) -> persistence.ComputerExecutionT1Confirmation:
         return persistence.confirm_t1(
+            storage_provider=SQLiteConversationStorageProvider(database_path(self.app_home)),
             app_home=self.app_home,
             receipt=self._persist_t1_receipt(),
         )
@@ -134,35 +138,40 @@ class ComputerExecutionPersistenceServiceTests(unittest.TestCase):
         self,
     ) -> None:
         opened_connections: list[sqlite3.Connection] = []
-        real_connect = persistence.connect_existing_database
+        original_session = SQLiteConversationStorageProvider.session
 
-        def tracked_connect(path: Path) -> sqlite3.Connection:
-            connection = real_connect(path)
-            opened_connections.append(connection)
-            return connection
+        @contextmanager
+        def tracked_session(provider, **options):
+            with original_session(provider, **options) as session:
+                opened_connections.append(session._connection)
+                yield session
 
         with patch.object(
-            persistence,
-            "connect_existing_database",
-            side_effect=tracked_connect,
+            SQLiteConversationStorageProvider,
+            "session",
+            tracked_session,
         ):
             t1 = self._persist_and_confirm_t1()
             in_progress = persistence.classify_http_duplicate(
+                storage_provider=SQLiteConversationStorageProvider(database_path(self.app_home)),
                 app_home=self.app_home,
                 challenge=self.approved,
                 idempotency=self.idempotency,
             )
             t2_receipt = persistence.persist_t2(
+                storage_provider=SQLiteConversationStorageProvider(database_path(self.app_home)),
                 app_home=self.app_home,
                 t1=t1,
                 response=_response(),
                 recorded_at=T2_AT,
             )
             t2 = persistence.confirm_t2(
+                storage_provider=SQLiteConversationStorageProvider(database_path(self.app_home)),
                 app_home=self.app_home,
                 receipt=t2_receipt,
             )
             completed = persistence.classify_http_duplicate(
+                storage_provider=SQLiteConversationStorageProvider(database_path(self.app_home)),
                 app_home=self.app_home,
                 challenge=self.approved,
                 idempotency=self.idempotency,
@@ -258,6 +267,7 @@ class ComputerExecutionPersistenceServiceTests(unittest.TestCase):
         )
 
         classification = persistence.classify_http_duplicate(
+            storage_provider=SQLiteConversationStorageProvider(database_path(self.app_home)),
             app_home=self.app_home,
             challenge=self.approved,
             idempotency=expired_view,
@@ -278,6 +288,7 @@ class ComputerExecutionPersistenceServiceTests(unittest.TestCase):
         )
 
         result = persistence.persist_t1(
+            storage_provider=SQLiteConversationStorageProvider(database_path(self.app_home)),
             app_home=self.app_home,
             approved_challenge=self.approved,
             authority_id=AUTHORITY_ID,
@@ -315,6 +326,7 @@ class ComputerExecutionPersistenceServiceTests(unittest.TestCase):
         )
 
         t1_result = persistence.persist_t1(
+            storage_provider=SQLiteConversationStorageProvider(database_path(cli_home)),
             app_home=cli_home,
             approved_challenge=approved,
             authority_id=AUTHORITY_ID,
@@ -333,10 +345,12 @@ class ComputerExecutionPersistenceServiceTests(unittest.TestCase):
         assert t1_result.receipt is not None
         self.assertIsNone(t1_result.receipt.idempotency_reservation)
         t1 = persistence.confirm_t1(
+            storage_provider=SQLiteConversationStorageProvider(database_path(cli_home)),
             app_home=cli_home,
             receipt=t1_result.receipt,
         )
         t2_receipt = persistence.persist_t2(
+            storage_provider=SQLiteConversationStorageProvider(database_path(cli_home)),
             app_home=cli_home,
             t1=t1,
             response=_response(),
@@ -344,6 +358,7 @@ class ComputerExecutionPersistenceServiceTests(unittest.TestCase):
         )
         self.assertIsNone(t2_receipt.completed_idempotency)
         persistence.confirm_t2(
+            storage_provider=SQLiteConversationStorageProvider(database_path(cli_home)),
             app_home=cli_home,
             receipt=t2_receipt,
         )
@@ -368,6 +383,7 @@ class ComputerExecutionPersistenceServiceTests(unittest.TestCase):
 
         with self.assertRaises(persistence.ComputerExecutionPersistenceUnavailableError):
             persistence.persist_t1(
+                storage_provider=SQLiteConversationStorageProvider(database_path(self.app_home)),
                 app_home=self.app_home,
                 approved_challenge=self.approved,
                 authority_id=AUTHORITY_ID,
@@ -404,6 +420,7 @@ class ComputerExecutionPersistenceServiceTests(unittest.TestCase):
             }
 
         duplicate = persistence.persist_t1(
+            storage_provider=SQLiteConversationStorageProvider(database_path(self.app_home)),
             app_home=self.app_home,
             approved_challenge=self.approved,
             authority_id=OTHER_AUTHORITY_ID,
@@ -450,6 +467,7 @@ class ComputerExecutionPersistenceServiceTests(unittest.TestCase):
             self.assertRaises(persistence.ComputerExecutionPersistenceUnavailableError) as captured,
         ):
             persistence.persist_t1(
+                storage_provider=SQLiteConversationStorageProvider(database_path(self.app_home)),
                 app_home=self.app_home,
                 approved_challenge=self.approved,
                 authority_id=AUTHORITY_ID,
@@ -496,6 +514,7 @@ class ComputerExecutionPersistenceServiceTests(unittest.TestCase):
             ) as captured,
         ):
             persistence.persist_t1(
+                storage_provider=SQLiteConversationStorageProvider(database_path(self.app_home)),
                 app_home=self.app_home,
                 approved_challenge=self.approved,
                 authority_id=AUTHORITY_ID,
@@ -534,22 +553,26 @@ class ComputerExecutionPersistenceServiceTests(unittest.TestCase):
             self.assertIs(idempotency.state, CommandIdempotencyRecordState.IN_PROGRESS)
 
     def test_t1_post_commit_close_failure_is_unknown_not_unavailable(self) -> None:
-        real_connect = persistence.connect_existing_database
+        original_session = SQLiteConversationStorageProvider.session
 
-        def close_failing_connect(path: Path) -> _CloseFailingConnection:
-            return _CloseFailingConnection(real_connect(path))
+        @contextmanager
+        def close_failing_session(provider, **options):
+            with original_session(provider, **options) as session:
+                yield session
+            raise RuntimeError("injected session close failure")
 
         with (
             patch.object(
-                persistence,
-                "connect_existing_database",
-                side_effect=close_failing_connect,
+                SQLiteConversationStorageProvider,
+                "session",
+                close_failing_session,
             ),
             self.assertRaises(
                 persistence.ComputerExecutionPersistenceOutcomeUnknownError
             ) as captured,
         ):
             persistence.persist_t1(
+                storage_provider=SQLiteConversationStorageProvider(database_path(self.app_home)),
                 app_home=self.app_home,
                 approved_challenge=self.approved,
                 authority_id=AUTHORITY_ID,
@@ -580,22 +603,26 @@ class ComputerExecutionPersistenceServiceTests(unittest.TestCase):
             self.assertIsNotNone(inspection.quarantine)
 
     def test_access_post_commit_close_failure_is_unknown_after_expiry(self) -> None:
-        real_connect = persistence.connect_existing_database
+        original_session = SQLiteConversationStorageProvider.session
 
-        def close_failing_connect(path: Path) -> _CloseFailingConnection:
-            return _CloseFailingConnection(real_connect(path))
+        @contextmanager
+        def close_failing_session(provider, **options):
+            with original_session(provider, **options) as session:
+                yield session
+            raise RuntimeError("injected session close failure")
 
         with (
             patch.object(
-                persistence,
-                "connect_existing_database",
-                side_effect=close_failing_connect,
+                SQLiteConversationStorageProvider,
+                "session",
+                close_failing_session,
             ),
             self.assertRaises(
                 persistence.ComputerExecutionPersistenceOutcomeUnknownError
             ) as captured,
         ):
             persistence.access_durable_challenge(
+                storage_provider=SQLiteConversationStorageProvider(database_path(self.app_home)),
                 app_home=self.app_home,
                 challenge_id=CHALLENGE_ID,
                 now=EXPIRES_AT,
@@ -613,22 +640,26 @@ class ComputerExecutionPersistenceServiceTests(unittest.TestCase):
             self.assertEqual(expired.state.value, "expired")
 
     def test_invalidation_post_commit_close_failure_is_unknown_after_write(self) -> None:
-        real_connect = persistence.connect_existing_database
+        original_session = SQLiteConversationStorageProvider.session
 
-        def close_failing_connect(path: Path) -> _CloseFailingConnection:
-            return _CloseFailingConnection(real_connect(path))
+        @contextmanager
+        def close_failing_session(provider, **options):
+            with original_session(provider, **options) as session:
+                yield session
+            raise RuntimeError("injected session close failure")
 
         with (
             patch.object(
-                persistence,
-                "connect_existing_database",
-                side_effect=close_failing_connect,
+                SQLiteConversationStorageProvider,
+                "session",
+                close_failing_session,
             ),
             self.assertRaises(
                 persistence.ComputerExecutionPersistenceOutcomeUnknownError
             ) as captured,
         ):
             persistence.invalidate_approved_challenge(
+                storage_provider=SQLiteConversationStorageProvider(database_path(self.app_home)),
                 app_home=self.app_home,
                 expected=self.approved,
                 transitioned_at=T1_AT,
@@ -652,6 +683,7 @@ class ComputerExecutionPersistenceServiceTests(unittest.TestCase):
 
     def test_approved_invalidation_cas_has_exact_fresh_readback(self) -> None:
         invalidated = persistence.invalidate_approved_challenge(
+            storage_provider=SQLiteConversationStorageProvider(database_path(self.app_home)),
             app_home=self.app_home,
             expected=self.approved,
             transitioned_at=T1_AT,
@@ -660,6 +692,7 @@ class ComputerExecutionPersistenceServiceTests(unittest.TestCase):
 
         self.assertEqual(
             persistence.read_durable_challenge(
+                storage_provider=SQLiteConversationStorageProvider(database_path(self.app_home)),
                 app_home=self.app_home,
                 challenge_id=CHALLENGE_ID,
             ),
@@ -688,6 +721,7 @@ class ComputerExecutionPersistenceServiceTests(unittest.TestCase):
             ) as captured,
         ):
             persistence.confirm_t1(
+                storage_provider=SQLiteConversationStorageProvider(database_path(self.app_home)),
                 app_home=self.app_home,
                 receipt=receipt,
             )
@@ -720,6 +754,7 @@ class ComputerExecutionPersistenceServiceTests(unittest.TestCase):
             ) as captured,
         ):
             persistence.persist_t2(
+                storage_provider=SQLiteConversationStorageProvider(database_path(self.app_home)),
                 app_home=self.app_home,
                 t1=t1,
                 response=_response(),
@@ -781,6 +816,7 @@ class ComputerExecutionPersistenceServiceTests(unittest.TestCase):
             ) as captured,
         ):
             persistence.persist_t2(
+                storage_provider=SQLiteConversationStorageProvider(database_path(self.app_home)),
                 app_home=self.app_home,
                 t1=t1,
                 response=_response(),
@@ -824,6 +860,7 @@ class ComputerExecutionPersistenceServiceTests(unittest.TestCase):
     def test_t2_fresh_readback_failure_is_unknown_with_exact_hint(self) -> None:
         t1 = self._persist_and_confirm_t1()
         receipt = persistence.persist_t2(
+            storage_provider=SQLiteConversationStorageProvider(database_path(self.app_home)),
             app_home=self.app_home,
             t1=t1,
             response=_response(),
@@ -841,6 +878,7 @@ class ComputerExecutionPersistenceServiceTests(unittest.TestCase):
             ) as captured,
         ):
             persistence.confirm_t2(
+                storage_provider=SQLiteConversationStorageProvider(database_path(self.app_home)),
                 app_home=self.app_home,
                 receipt=receipt,
             )
@@ -856,12 +894,14 @@ class ComputerExecutionPersistenceServiceTests(unittest.TestCase):
     def test_second_terminal_is_refused_atomically(self) -> None:
         t1 = self._persist_and_confirm_t1()
         first_terminal = persistence.persist_t2(
+            storage_provider=SQLiteConversationStorageProvider(database_path(self.app_home)),
             app_home=self.app_home,
             t1=t1,
             response=_response(),
             recorded_at=T2_AT,
         )
         first_confirmation = persistence.confirm_t2(
+            storage_provider=SQLiteConversationStorageProvider(database_path(self.app_home)),
             app_home=self.app_home,
             receipt=first_terminal,
         )
@@ -871,6 +911,7 @@ class ComputerExecutionPersistenceServiceTests(unittest.TestCase):
             persistence.ComputerExecutionPersistenceOutcomeUnknownError
         ) as second_terminal:
             persistence.persist_t2(
+                storage_provider=SQLiteConversationStorageProvider(database_path(self.app_home)),
                 app_home=self.app_home,
                 t1=t1,
                 response=_response(),

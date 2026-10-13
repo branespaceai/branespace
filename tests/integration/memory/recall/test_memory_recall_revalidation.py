@@ -122,6 +122,7 @@ class MemoryRecallRevalidationTests(unittest.TestCase):
                 revalidation_count += 1
                 if revalidation_count == 3:
                     revoke_memory_recall_authority(
+                        storage_provider=fixture.mounted_runtime.loading_result._publication_metadata.storage_provider,
                         home=fixture.app_home,
                         caller_plugin_id=fixture.participant.binding.caller_plugin_id,
                         selection=fixture.participant.selection,

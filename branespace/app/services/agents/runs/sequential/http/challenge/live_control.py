@@ -6,7 +6,7 @@ from threading import Lock, get_ident
 from typing import NoReturn, Protocol
 
 from branespace.app.services.agents.runs.sequential.http.owner.live_inspection import (
-    SQLiteSequentialHttpLiveInspector,
+    SequentialHttpLiveInspector,
 )
 from branespace.app.services.agents.runs.sequential.inspection.inspection import (
     SequentialAgentRunInspection,
@@ -84,12 +84,12 @@ class _SequentialHttpLiveControlSlot:
     def inspect_current_run(
         self,
         *,
-        inspector: SQLiteSequentialHttpLiveInspector,
+        inspector: SequentialHttpLiveInspector,
         job_id: str,
         after_sequence: int,
         page_limit: int,
     ) -> SequentialAgentRunInspection | None:
-        if type(inspector) is not SQLiteSequentialHttpLiveInspector:
+        if type(inspector) is not SequentialHttpLiveInspector:
             raise TypeError(HTTP_OWNER_UNAVAILABLE)
         with self._lock:
             if self._closed or self._control is None:

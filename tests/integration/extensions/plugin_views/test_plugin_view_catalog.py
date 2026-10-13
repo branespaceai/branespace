@@ -26,6 +26,7 @@ from tests.contract.extensions.catalogs.manifests.test_plugin_view_types_manifes
     manifest_data,
 )
 from tests.support.plugins.lifecycle import initialized_home
+from tests.support.substrate.home import sqlite_storage_provider
 
 PLUGIN_ID = "ai.example.board"
 
@@ -51,7 +52,9 @@ class PluginViewCatalogTests(unittest.TestCase):
             self.assertTrue(result.activated, result.failure_detail)
 
             (view,) = list_activated_plugin_view_types(
-                app_home=app_home, plugin_source_roots=(source_root,)
+                app_home=app_home,
+                plugin_source_roots=(source_root,),
+                storage_provider=sqlite_storage_provider(app_home),
             )
             (subject,) = view.subject_access
             manifest = PluginManifest.from_source_mapping(data)
@@ -88,6 +91,7 @@ class PluginViewCatalogTests(unittest.TestCase):
             views = list_activated_plugin_view_types(
                 app_home=app_home,
                 plugin_source_roots=(source_root,),
+                storage_provider=sqlite_storage_provider(app_home),
             )
 
             self.assertEqual(len(views), 1)
@@ -110,11 +114,13 @@ class PluginViewCatalogTests(unittest.TestCase):
                 path=asset.path,
                 size_bytes=asset.size_bytes,
                 content_digest=asset.content_digest,
+                storage_provider=sqlite_storage_provider(app_home),
             )
             self.assertEqual(read.content, b"globalThis.branespaceView = {};\n")
             projected = AppPluginViewEndpoint(
                 app_home=app_home,
                 plugin_source_roots=(source_root,),
+                storage_provider=sqlite_storage_provider(app_home),
             ).read_asset(
                 declaring_plugin_id=view.declaring_plugin_id,
                 plugin_version=view.plugin_version,
@@ -148,6 +154,7 @@ class PluginViewCatalogTests(unittest.TestCase):
                     path="../view.js",
                     size_bytes=asset.size_bytes,
                     content_digest=asset.content_digest,
+                    storage_provider=sqlite_storage_provider(app_home),
                 )
 
             manifest_path = source_root / "board" / "plugin.json"
@@ -161,6 +168,7 @@ class PluginViewCatalogTests(unittest.TestCase):
                 list_activated_plugin_view_types(
                     app_home=app_home,
                     plugin_source_roots=(source_root,),
+                    storage_provider=sqlite_storage_provider(app_home),
                 ),
                 (),
             )
@@ -181,6 +189,7 @@ class PluginViewCatalogTests(unittest.TestCase):
                     list_activated_plugin_view_types(
                         app_home=app_home,
                         plugin_source_roots=(source_root,),
+                        storage_provider=sqlite_storage_provider(app_home),
                     ),
                     (),
                 )
@@ -213,6 +222,7 @@ class PluginViewCatalogTests(unittest.TestCase):
             views = list_activated_plugin_view_types(
                 app_home=app_home,
                 plugin_source_roots=(source_root,),
+                storage_provider=sqlite_storage_provider(app_home),
             )
 
             self.assertEqual(

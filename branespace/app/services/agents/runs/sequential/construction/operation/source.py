@@ -5,7 +5,6 @@ from __future__ import annotations
 import json
 from collections.abc import Mapping
 from dataclasses import dataclass
-from pathlib import Path
 from threading import Lock, get_ident
 from typing import NoReturn, Protocol
 
@@ -375,7 +374,7 @@ class _SequentialResponseSourceAdapter:
 
 def _claim_strict_successful_sequential_response_construction_source(
     *,
-    app_home: Path,
+    inspection_reader,
     invocation_id: str,
     memory_mode: str,
     consumed_challenge: SequentialRunResponseConstructionSupervisedChallenge,
@@ -391,7 +390,7 @@ def _claim_strict_successful_sequential_response_construction_source(
     failed = False
     try:
         if (
-            not isinstance(app_home, Path)
+            not callable(getattr(inspection_reader, "read_sequential_inspection_snapshot", None))
             or type(invocation_id) is not str
             or type(memory_mode) is not str
             or type(consumed_challenge) is not SequentialRunResponseConstructionSupervisedChallenge
@@ -410,7 +409,7 @@ def _claim_strict_successful_sequential_response_construction_source(
         ):
             raise ValueError
         evidence = _strictly_read_sequential_execution_evidence(
-            app_home=app_home,
+            inspection_reader=inspection_reader,
             invocation_id=invocation_id,
             memory_mode=memory_mode,
             execution=execution,
@@ -440,7 +439,7 @@ def _claim_strict_successful_sequential_response_construction_source(
     evidence = None
     response = None
     snapshot = None
-    app_home = None  # type: ignore[assignment]
+    inspection_reader = None  # type: ignore[assignment]
     consumed_challenge = None  # type: ignore[assignment]
     execution = None  # type: ignore[assignment]
     if failed or custody is None:

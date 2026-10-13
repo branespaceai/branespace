@@ -10,6 +10,7 @@ from types import SimpleNamespace
 
 from fastapi.testclient import TestClient
 
+from branespace.app.runtime.storage.selection import initialize_selected_core
 from branespace.app.server.features.extensions.plugin_management.composition import (
     AppPluginLifecycleCommand,
 )
@@ -24,13 +25,12 @@ from branespace.app.services.extensions.management.skills.provenance import (
 )
 from branespace.app.services.extensions.management.skills.run_resources import RunSkillResources
 from branespace.bootstrap.home.paths import ensure_home
-from branespace.data_layer.sqlite.database.manager import (
-    connect_database,
-    database_path,
-    initialize_database,
+from branespace.data_layer.sqlite.agents.conversation_turns.composition import (
+    SQLiteConversationStorageProvider,
 )
-from branespace.data_layer.sqlite.substrate.events.store import SQLiteEventStore
-from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
+from branespace.data_layer.sqlite.database.manager import (
+    database_path,
+)
 from branespace.surfaces.http.application.asgi import create_asgi_app
 from tests.integration.extensions.lifecycle.test_http_plugin_lifecycle import (
     AUTHORIZATION,
@@ -42,10 +42,15 @@ class PluginSkillsIntegrationTests(unittest.TestCase):
     def test_http_install_update_disable_and_run_revision_custody(self):
         with tempfile.TemporaryDirectory() as temporary:
             home = ensure_home(Path(temporary).resolve() / "home")
-            initialize_database(home)
+            initialize_selected_core(home)
             roots = (home / "plugins",)
-            endpoint = AppSkillManagementEndpoint(home=home, roots=roots)
-            command = AppPluginLifecycleCommand(app_home=home, plugin_source_roots=roots)
+            provider = SQLiteConversationStorageProvider(database_path(home))
+            endpoint = AppSkillManagementEndpoint(home=home, roots=roots, storage_provider=provider)
+            command = AppPluginLifecycleCommand(
+                storage_provider=SQLiteConversationStorageProvider(database_path(home)),
+                app_home=home,
+                plugin_source_roots=roots,
+            )
             services = replace(
                 lifecycle_http_services(command=command, requester=lambda: True),
                 skill_management_endpoint=endpoint,
@@ -68,19 +73,22 @@ class PluginSkillsIntegrationTests(unittest.TestCase):
                 catalog = client.get("/api/v1/skills", headers=AUTHORIZATION).json()["skills"]
                 self.assertEqual(len(catalog), 1)
                 skill_id = catalog[0]["id"]
-                skill = installed_skills(home, roots)[0]
+                skill = installed_skills(home, roots, storage_provider=provider)[0]
                 self.assertEqual(resolve_explicit_skills("Use $review", (skill,)), (skill_id,))
                 inputs = home / "workspace" / "inputs"
                 inputs.mkdir(parents=True)
-                with connect_database(database_path(home)) as connection:
+                with provider.session() as storage:
+                    with storage.read_snapshot():
+                        history = storage.history.current()
                     resources = RunSkillResources(
+                        storage_provider=provider,
                         home=home,
                         roots=roots,
                         goal=("$review check this",),
                         workspace=SimpleNamespace(inputs=inputs),
                         record=skill_provenance_recorder(
-                            connection=connection,
-                            transactions=SQLiteUnitOfWork(connection),
+                            storage=storage,
+                            expected_history=history,
                             run_id="11111111-1111-4111-8111-111111111111",
                             actor_id="test.agent",
                         ),
@@ -140,9 +148,14 @@ class PluginSkillsIntegrationTests(unittest.TestCase):
                     )
                     with self.assertRaisesRegex(ValueError, "unavailable"):
                         RunSkillResources(
-                            home=home, roots=roots, goal=("$review",), record=lambda *_: None
+                            home=home,
+                            roots=roots,
+                            goal=("$review",),
+                            record=lambda *_: None,
+                            storage_provider=provider,
                         )
-                    events = SQLiteEventStore(connection).list_events()
+                    with storage.read_snapshot():
+                        events = storage.events.list_events()
                     evidence = [
                         event for event in events if event.event_type.startswith("agent_run.skill_")
                     ]

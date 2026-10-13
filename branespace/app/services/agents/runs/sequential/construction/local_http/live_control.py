@@ -27,8 +27,8 @@ from branespace.app.services.agents.runs.sequential.execution.lifecycle.live_can
 from branespace.app.services.agents.runs.sequential.http.challenge.live_control import (
     SequentialHttpLiveControlPublication,
 )
-from branespace.app.services.agents.runs.sequential.http.commands.sqlite_metadata import (
-    SQLiteSequentialHttpDurableMetadataAdapter,
+from branespace.app.services.agents.runs.sequential.http.commands.metadata import (
+    SequentialHttpDurableMetadataClassifier,
 )
 from branespace.app.services.agents.runs.sequential.http.owner.live_execution import (
     _ProductionSequentialHttpLiveRunControl,
@@ -67,7 +67,7 @@ class _LocalHttpResponseConstructionLiveControlHooks:
         app_home: Path,
         authority_scope: str,
         identity: SequentialHttpConsumedRunIdentity,
-        classifier: SQLiteSequentialHttpDurableMetadataAdapter,
+        classifier: SequentialHttpDurableMetadataClassifier,
         settlement: _TerminalSettlement,
         live_publication: SequentialHttpLiveControlPublication,
     ) -> None:
@@ -77,7 +77,10 @@ class _LocalHttpResponseConstructionLiveControlHooks:
             or type(authority_scope) is not str
             or not authority_scope
             or type(identity) is not SequentialHttpConsumedRunIdentity
-            or type(classifier) is not SQLiteSequentialHttpDurableMetadataAdapter
+            or not all(
+                callable(getattr(classifier, name, None))
+                for name in ("classify_start", "classify_cancellation")
+            )
             or type(settlement) is not _TerminalSettlement
             or type(live_publication) is not SequentialHttpLiveControlPublication
         ):
@@ -113,7 +116,6 @@ class _LocalHttpResponseConstructionLiveControlHooks:
             self._presenter_attempted = True
         try:
             presenter = build_sequential_web_computer_operation_approval_presenter(
-                app_home=self._app_home,
                 challenge_id=self._identity.challenge_id,
                 identity=approval_identity,
                 computer=prepared.computer,
@@ -197,7 +199,7 @@ def _open_local_http_response_construction_live_control_hooks(
     app_home: Path,
     authority_scope: str,
     identity: SequentialHttpConsumedRunIdentity,
-    classifier: SQLiteSequentialHttpDurableMetadataAdapter,
+    classifier: SequentialHttpDurableMetadataClassifier,
     settlement: _TerminalSettlement,
     live_publication: SequentialHttpLiveControlPublication,
 ) -> _LocalHttpResponseConstructionLiveControlHooks:

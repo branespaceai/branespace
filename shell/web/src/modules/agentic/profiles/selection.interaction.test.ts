@@ -5,16 +5,69 @@ import { RequestScope } from "../lifecycle/requests";
 import { buildWorkspace } from "../workspace/view";
 import { ProfileSelectionController } from "./selection";
 import { COMPOSER_PROFILE_STORAGE_KEY } from "./preference";
+import { authority as grantedAuthority } from "../interactionFixtures/profiles.test.fixture";
 
 const disposers: (() => void)[] = [];
 afterEach(() => {
   for (const dispose of disposers.splice(0).reverse()) dispose();
   document.body.replaceChildren();
   vi.restoreAllMocks();
+  vi.useRealTimers();
   window.localStorage.removeItem(COMPOSER_PROFILE_STORAGE_KEY);
 });
 
 describe("Profile selection owner", () => {
+  test("allows a slow catalog to finish and releases its deadline before authority inspection", async () => {
+    vi.useFakeTimers();
+    const setup = fixture();
+    const catalog = deferred<Awaited<ReturnType<AgenticViewOperations["listModelOnlyCompositionPresets"]>>>();
+    let catalogSignal: AbortSignal | undefined;
+    setup.operations.listModelOnlyCompositionPresets.mockImplementation(({ signal } = {}) => {
+      catalogSignal = signal;
+      return catalog.promise;
+    });
+    setup.controller.startRequestedRefresh();
+    await vi.advanceTimersByTimeAsync(13_000);
+    expect(catalogSignal?.aborted).toBe(false);
+    expect(setup.controller.loading).toBe(true);
+    expect(setup.elements.profileLoadNotice.element.hidden).toBe(true);
+    const inspected = deferred<ModelOnlyRunAuthority>();
+    setup.operations.inspectModelOnlyRunAuthority.mockReturnValue(inspected.promise);
+    catalog.resolve({ defaultPresetId: "authority-first", presets: [companion("first")] });
+    await settle(() => setup.operations.inspectModelOnlyRunAuthority.mock.calls.length === 1);
+    await vi.advanceTimersByTimeAsync(7_001);
+    expect(catalogSignal?.aborted).toBe(false);
+    expect(setup.operations.inspectModelOnlyRunAuthority.mock.calls[0]![0].signal?.aborted).toBe(false);
+    inspected.resolve(grantedAuthority("inspect", "active", "model-first", "agent.run.sequential.conversation_tools_trusted_host.v4"));
+    await settle(() => !setup.controller.loading);
+    expect(setup.controller.currentAuthorityIsActive()).toBe(true);
+  });
+
+  test("still bounds a stalled catalog, then clears its warning before the retry's authorization finishes", async () => {
+    vi.useFakeTimers();
+    const setup = fixture();
+    setup.operations.listModelOnlyCompositionPresets.mockImplementationOnce(({ signal } = {}) =>
+      new Promise((_, reject) => signal?.addEventListener("abort", () => reject(signal.reason), { once: true })));
+    setup.controller.startRequestedRefresh();
+    await vi.advanceTimersByTimeAsync(20_000);
+    expect(setup.controller.loading).toBe(false);
+    expect(setup.elements.profileLoadNotice.element.hidden).toBe(false);
+    expect(setup.elements.profileLoadNotice.element.textContent).toContain("Run profiles unavailable");
+    expect(setup.controller.currentAuthorityIsActive()).toBe(false);
+    const inspected = deferred<ModelOnlyRunAuthority>();
+    setup.operations.inspectModelOnlyRunAuthority.mockReturnValue(inspected.promise);
+    const retry = setup.controller.retryProfiles();
+    await settle(() => setup.operations.inspectModelOnlyRunAuthority.mock.calls.length === 1);
+    expect(setup.elements.profileLoadNotice.element.hidden).toBe(true);
+    expect(setup.elements.profileLoading.textContent).toContain("authorization");
+    expect(setup.controller.loading).toBe(true);
+    expect(setup.controller.currentAuthorityIsActive()).toBe(false);
+    inspected.resolve(grantedAuthority("inspect", "active", "model-first", "agent.run.sequential.conversation_tools_trusted_host.v4"));
+    await retry;
+    expect(setup.controller.currentAuthorityIsActive()).toBe(true);
+    expect(setup.operations.grantModelOnlyRunAuthority).not.toHaveBeenCalled();
+  });
+
   test("remembers deliberate choices across new views without replacing a warm view or saving automatic defaults", async () => {
     const first = fixture();
     first.controller.startRequestedRefresh();

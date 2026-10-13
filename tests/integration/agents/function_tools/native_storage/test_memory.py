@@ -1,0 +1,487 @@
+"""Memory's private store with selected Core consent, execution and publication."""
+
+import asyncio
+import os
+import unittest
+from concurrent.futures import ThreadPoolExecutor
+from dataclasses import replace
+from threading import Event
+from unittest.mock import patch
+from uuid import uuid4
+
+from branespace.app.services.agents.runs.function_tools.execution.host_session import (
+    FunctionToolWorkerHostSession,
+)
+from branespace.app.services.agents.runs.function_tools.execution.native_roles import (
+    FunctionToolNativeRoles,
+)
+from branespace.app.services.agents.runs.function_tools.inspection.runs import (
+    inspect_function_tool_run,
+)
+from branespace.app.services.agents.runs.sequential.execution.terminal.integrity import (
+    SequentialAgentRunTerminalIntegrityFence,
+)
+from branespace.app.services.agents.runs.sequential.memory.execution.observation import (
+    SEQUENTIAL_OBSERVATION_CLAIM_EVENT_TYPE,
+    SEQUENTIAL_OBSERVATION_TERMINAL_EVENT_TYPE,
+    SequentialMemoryObservation,
+)
+from branespace.app.services.agents.sequential_presets.function_tool_authority import (
+    FunctionToolProfileAuthority,
+)
+from branespace.app.services.agents.sessions.context.function_tool_context import (
+    prepare_function_tool_cli_turn,
+)
+from branespace.app.services.agents.sessions.runtime.function_tool_execution import (
+    execute_function_tool_cli_turn,
+)
+from branespace.app.services.agents.sessions.runtime.function_tool_preparation import (
+    prepare_function_tool_cli_roles,
+)
+from branespace.app.services.extensions.management.settings import replace_plugin_settings
+from branespace.app.services.memory.operation_authority import invocation_events
+from branespace.kernel.domain.agents.presets.sequential_composition_presets import (
+    SequentialAgentRunMemoryMode,
+)
+from branespace.kernel.domain.agents.sessions.session_turns import AgentSessionTurnState
+from branespace.kernel.domain.extensions.runtime import MoveState, RunState
+from branespace.kernel.domain.governance.permissions import RiskClass
+from branespace.kernel.domain.memory.memory_operation_invocations import (
+    MEMORY_OPERATION_INTENT_RECORDED_EVENT_TYPE as INTENT,
+)
+from branespace.kernel.domain.memory.memory_operation_invocations import (
+    MEMORY_OPERATION_OUTCOME_RECORDED_EVENT_TYPE as OUTCOME,
+)
+from branespace.kernel.ports.substrate.transactions import TransactionCommitOutcomeUnknownError
+from branespace.kernel.services.permissions.scoped_grants import ScopedPermissionGrantService
+from tests.integration.agents.function_tool_preparation.coordinators import (
+    test_memory as memory_fixture,
+)
+from tests.integration.agents.function_tool_preparation.profiles import test_preparation
+from tests.integration.agents.function_tool_preparation.storage import test_profile
+from tests.integration.agents.function_tools.storage.test_currentness import SelectedWorkerFixture
+from tests.integration.agents.function_tools.storage.test_launch import SelectedLaunchContract
+from tests.integration.agents.function_tools.storage.test_model import existing
+from tests.unit.agents.run_contracts import test_function_tool_initial_challenges as consent
+
+
+class SelectedMemoryContract(SelectedWorkerFixture):
+    consume = SelectedLaunchContract.consume
+
+    def setup_memory(self, setup):
+        harness = test_preparation.FunctionToolProfilePreparationTests.harness
+        memory, dependencies = memory_fixture.memory, memory_fixture.dependencies
+
+        def source(owner, **values):
+            result = harness(owner, **values)
+            self.memory_log = memory_fixture.install_memory(
+                result, model_children="child_models" in self._testMethodName
+            )
+            result.document = replace(
+                result.document,
+                memory_mode=SequentialAgentRunMemoryMode.BOUND,
+                memory_plugin_id=memory.PROVIDER_ONE_PLUGIN_ID,
+                memory_recall_provider_id=memory._provider_id(1, "recall"),
+                memory_observe_provider_id=memory._provider_id(1, "observe"),
+                memory_scope_id="fixture.memory.scope.v1",
+            )
+            return result
+
+        with (
+            patch.object(existing, "WORKER_SOURCE", memory_fixture.WORKER),
+            patch.object(test_preparation.FunctionToolProfilePreparationTests, "harness", source),
+        ):
+            setup(self)
+        asyncio.run(self.mounted.stop())
+        memory_fixture._seed_memory_recall_items(self.home, ("Synthetic remembered preference.",))
+        replace_plugin_settings(
+            home=self.home,
+            plugin_source_roots=(self.root,),
+            plugin_id=memory.PROVIDER_ONE_PLUGIN_ID,
+            expected_revision=None,
+            command_origin="local.cli",
+            runtime_snapshot=self.generation,
+            storage_provider=self.provider,
+            settings={
+                "retention_target": {
+                    "provider_id": dependencies.MODEL_INFER_PROVIDER_ID,
+                    "model_id": dependencies.RETENTION_MODEL_ID,
+                },
+                "embedding_target": {
+                    "provider_id": dependencies.MODEL_EMBED_PROVIDER_ID,
+                    "model_id": dependencies.MODEL_ID,
+                },
+            },
+        )
+        self.mount()
+        if "child_models" in self._testMethodName:
+            memory_fixture._seed_memory_generation(
+                self, self.generation, storage_provider=self.provider
+            )
+
+    def authority(self):
+        self.roles = self.enterContext(
+            prepare_function_tool_cli_roles(
+                **self.arguments(),
+                predicate_count=1,
+                computer_allowance=1,
+                delegation_lifetime_seconds=600,
+            )
+        )
+        owner = FunctionToolProfileAuthority(
+            profile=self.roles.profile, computer=self.roles.computer, memory=self.roles.memory
+        )
+        self.addCleanup(owner.close)
+        return owner
+
+    def prepare_context(self):
+        prepared = prepare_function_tool_cli_turn(
+            profile=self.profile,
+            computer=self.computer,
+            memory=self.roles.memory,
+            claimed=self.turn,
+            computer_predicates=consent.payloads(self.document.execution_profile)[1][
+                "computer_predicates"
+            ],
+        )
+        self.addCleanup(prepared.memory_owner.revoke)
+        return prepared
+
+    def execute(self, custody=None, **values):
+        custody = self.consume() if custody is None else custody
+        original = SequentialMemoryObservation.observe_known_terminal
+        self.observations = []
+
+        def observe(owner, **values):
+            result = original(owner, **values)
+            self.observations.append(result)
+            return result
+
+        with patch.object(SequentialMemoryObservation, "observe_known_terminal", observe):
+            return execute_function_tool_cli_turn(custody, **values)
+
+    def assert_published(self, turn):
+        self.assertIs(turn.state, AgentSessionTurnState.COMPLETED)
+        self.assertEqual(
+            self.memory_log.read_text().splitlines(),
+            ["recall provider call sentinel", "observe provider call sentinel"],
+        )
+        self.assertEqual(len(self.source.requests()), 1)
+        self.assertIn("Synthetic remembered preference.", repr(self.source.requests()))
+        self.assertFalse(self.source.computer_calls.exists())
+        with self.reopen().session(readonly=True) as reader, reader.read_snapshot():
+            self.assertIs(reader.runtime.get_run(turn.run_id).state, RunState.COMPLETED)
+            moves = reader.runtime.list_moves_for_run(turn.run_id)
+            self.assertEqual(len(moves), 2)
+            self.assertTrue(all(move.state is MoveState.COMPLETED for move in moves))
+        view = self.sessions.get_turn(session_id=turn.conversation_id, turn_id=turn.turn_id)
+        self.assertTrue(view.output_text_blocks)
+        self.assertEqual(len(self.observations), 1)
+        self.assertEqual(self.observations[0].observation_lane_state, "succeeded")
+
+    def test_recall_reaches_model_then_observe_and_private_conversation_publication(self):
+        self.assert_published(self.execute())
+
+    def test_terminal_readback_keeps_independent_readers_live_with_a_waiting_writer(self):
+        started, admitted = Event(), Event()
+        futures = []
+        exact = SequentialAgentRunTerminalIntegrityFence.require_terminal_readback
+
+        def write():
+            with self.provider.session() as session:
+                started.set()
+                with session.transaction():
+                    admitted.set()
+                    session.events.append(
+                        event_type="fixture.concurrent_readback",
+                        source="fixture.concurrent_readback",
+                        actor_id=None,
+                        payload={},
+                    )
+
+        with ThreadPoolExecutor(max_workers=1) as executor:
+
+            def read(fence, **values):
+                fence._transactions.require_active(values["scope"])
+                futures.append(executor.submit(write))
+                self.assertTrue(started.wait(2))
+                self.assertFalse(admitted.wait(0.05))
+                # The real currentness owners also open independent readers.
+                with self.provider.session(readonly=True) as session, session.read_snapshot():
+                    self.assertEqual(session.runtime.get_run(values["run"].id), values["run"])
+                return exact(fence, **values)
+
+            with patch.object(
+                SequentialAgentRunTerminalIntegrityFence, "require_terminal_readback", read
+            ):
+                result = self.execute()
+            for future in futures:
+                future.result(timeout=5)
+        self.assertEqual(len(futures), 1)
+        self.assertTrue(admitted.is_set())
+        self.assert_published(result)
+
+    def test_unrelated_receipts_do_not_block_the_memory_workflow(self):
+        with self.provider.session() as writer:
+            event_store = type(writer.events)
+            with writer.transaction():
+                for _ in range(128):
+                    for kind, field in (
+                        (INTENT, "operation_id"),
+                        (SEQUENTIAL_OBSERVATION_CLAIM_EVENT_TYPE, "run_id"),
+                    ):
+                        writer.events.append(
+                            event_type=kind,
+                            source="fixture.unrelated",
+                            actor_id=None,
+                            payload={field: str(uuid4())},
+                        )
+        query, observed = event_store.list_events_by_type, []
+
+        def read(events, **values):
+            observed.append(values)
+            return query(events, **values)
+
+        with patch.object(event_store, "list_events_by_type", read):
+            self.assert_published(self.execute())
+        memory_queries = [
+            values for values in observed if set(values["event_types"]) == {INTENT, OUTCOME}
+        ]
+        self.assertTrue(memory_queries)
+        self.assertTrue(any(values.get("operation_id") for values in memory_queries))
+        for values in memory_queries:
+            self.assertTrue(values.get("operation_id") or values.get("parent_operation_id"))
+            self.assertIsNotNone(values.get("limit"))
+            if values.get("operation_id"):
+                self.assertEqual(values["limit"], 3)
+        observation_queries = [
+            values
+            for values in observed
+            if set(values["event_types"])
+            == {SEQUENTIAL_OBSERVATION_CLAIM_EVENT_TYPE, SEQUENTIAL_OBSERVATION_TERMINAL_EVENT_TYPE}
+        ]
+        self.assertTrue(observation_queries)
+        for values in observation_queries:
+            self.assertTrue(values.get("run_id"))
+            self.assertEqual(values["limit"], 3)
+
+    def test_cancelled_recall_waits_for_publication_after_worker_return(self):
+        custody = self.consume()
+        original_turn = custody._turn
+        controls, requests, publications = [], [], []
+        reserved, publication_entered, release = Event(), Event(), Event()
+        invoke = FunctionToolNativeRoles.invoke_memory
+        reserve = FunctionToolWorkerHostSession.reserve_cancellation_attempt
+        publish = FunctionToolWorkerHostSession.publish_cancellation_result
+        claim = FunctionToolWorkerHostSession.claim_cancellation_continuation
+
+        def reserve_once(host):
+            result = reserve(host)
+            if result is not None:
+                reserved.set()
+            return result
+
+        def after_recall(native, **values):
+            result = invoke(native, **values)
+            self.sessions.cancel_turn(
+                session_id=original_turn.conversation_id,
+                turn_id=original_turn.turn_id,
+                command_origin="local.cli",
+                authority_scope=f"app_home:{self.home}",
+                idempotency_key=str(uuid4()),
+            )
+            requests.append(pool.submit(controls[0].cancel, reason_code="operator_cancelled"))
+            self.assertTrue(reserved.wait(5))
+            return result
+
+        def delayed_publication(host, reservation, result):
+            publications.append(result.state)
+            publication_entered.set()
+            self.assertTrue(release.wait(5))
+            return publish(host, reservation, result)
+
+        def after_worker_return(host, **values):
+            self.assertTrue(publication_entered.wait(5))
+            release.set()
+            return claim(host, **values)
+
+        with (
+            ThreadPoolExecutor(max_workers=1) as pool,
+            patch.object(FunctionToolNativeRoles, "invoke_memory", after_recall),
+            patch.object(
+                FunctionToolWorkerHostSession, "reserve_cancellation_attempt", reserve_once
+            ),
+            patch.object(
+                FunctionToolWorkerHostSession, "publish_cancellation_result", delayed_publication
+            ),
+            patch.object(
+                FunctionToolWorkerHostSession,
+                "claim_cancellation_continuation",
+                after_worker_return,
+            ),
+        ):
+            try:
+                turn = self.execute(custody, live_control_ready=controls.append)
+            finally:
+                release.set()
+            self.assertEqual(len(requests), 1)
+            self.assertEqual(requests[0].result(timeout=5).state, "revoked")
+        self.assertEqual(publications, ["revoked"])
+        self.assertIs(turn.state, AgentSessionTurnState.CANCELLED)
+        self.assertIsNone(turn.output_message_id)
+        self.assertEqual(self.source.requests(), [])
+        self.assertEqual(
+            self.memory_log.read_text().splitlines(),
+            ["recall provider call sentinel", "observe provider call sentinel"],
+        )
+        with self.reopen().session(readonly=True) as reader, reader.read_snapshot():
+            self.assertIs(reader.runtime.get_run(turn.run_id).state, RunState.CANCELLED)
+            (move,) = reader.runtime.list_moves_for_run(turn.run_id)
+            self.assertIs(move.state, MoveState.COMPLETED)
+        proof = inspect_function_tool_run(
+            home=self.home, storage_provider=self.reopen(), job_id=turn.job_id
+        )
+        self.assertEqual(proof["classification"], "cancelled", proof)
+
+    def test_child_models_and_generation_pin_use_selected_authority_with_private_corpus(self):
+        self.assert_published(self.execute())
+        self.assertTrue((self.source.home / "embedding-calls").read_text())
+        self.assertTrue((self.source.home / "retention-calls").read_text())
+
+    def test_revoked_recall_after_consent_starts_no_memory_or_model_effect(self):
+        custody = self.consume()
+        binding = self.prepared.binding.payload
+        with self.reopen().session() as writer:
+            ScopedPermissionGrantService(
+                grants=writer.scoped_permissions, events=writer.events, transactions=writer
+            ).revoke(
+                actor_id="fixture.admin",
+                caller_plugin_id=binding["agent_provider_plugin_id"],
+                capability_name="memory.recall",
+                risk_class=RiskClass.HIGH,
+                authority_scope_schema_id="memory.recall.authority_scope.v1",
+                authority_scope_digest=binding["memory_recall_authority_scope_digest"],
+            )
+        turn = self.execute(custody)
+        # Initial consent has already committed a Run. Revocation prevents
+        # acquiring its execution ownership, so this path cannot assert failure.
+        self.assertIs(turn.state, AgentSessionTurnState.OUTCOME_UNKNOWN)
+        self.assertFalse(self.memory_log.exists())
+        self.assertEqual(self.source.requests(), [])
+        with self.reopen().session(readonly=True) as reader, reader.read_snapshot():
+            self.assertIs(reader.runtime.get_run(turn.run_id).state, RunState.RUNNING)
+            self.assertEqual(reader.runtime.list_moves_for_run(turn.run_id), ())
+
+    def lose_observe_acknowledgement(self, event_type):
+        custody = self.consume()
+        append = invocation_events._append_and_confirm
+        lost = []
+
+        def uncertain(**values):
+            result = append(**values)
+            if values["event_type"] == event_type:
+                lost.append(result.id)
+                raise TransactionCommitOutcomeUnknownError("synthetic lost Memory receipt")
+            return result
+
+        with patch.object(invocation_events, "_append_and_confirm", uncertain):
+            turn = self.execute(custody)
+        self.assertIs(
+            turn.state,
+            AgentSessionTurnState.OUTCOME_UNKNOWN
+            if event_type == OUTCOME
+            else AgentSessionTurnState.COMPLETED,
+        )
+        self.assertEqual(len(lost), 1)
+        self.assertEqual(self.observations[0].observation_lane_state, "outcome_unknown")
+        self.assertEqual(
+            self.memory_log.read_text().splitlines(),
+            ["recall provider call sentinel"]
+            + (["observe provider call sentinel"] if event_type == OUTCOME else []),
+        )
+        with self.reopen().session(readonly=True) as reader, reader.read_snapshot():
+            self.assertIsNotNone(reader.events.get_event(lost[0]))
+            self.assertIs(reader.runtime.get_run(turn.run_id).state, RunState.COMPLETED)
+
+    def test_lost_observe_intent_acknowledgement_never_dispatches_observe(self):
+        self.lose_observe_acknowledgement(INTENT)
+
+    def test_lost_observe_outcome_acknowledgement_preserves_uncertainty_without_retry(self):
+        self.lose_observe_acknowledgement(OUTCOME)
+
+    def test_wrong_history_at_observe_intent_refuses_dispatch(self):
+        custody = self.consume()
+        capture = invocation_events._capture_event_storage
+
+        def foreign(*args):
+            provider, history = capture(*args)
+            history_id = str(uuid4())
+            return provider, replace(
+                history,
+                identity=replace(history.identity, history_id=history_id),
+                history_id=history_id,
+            )
+
+        with patch.object(invocation_events, "_capture_event_storage", foreign):
+            turn = self.execute(custody)
+        self.assertIs(turn.state, AgentSessionTurnState.COMPLETED)
+        self.assertEqual(self.observations[0].observation_lane_state, "failed")
+        self.assertEqual(
+            self.memory_log.read_text().splitlines(), ["recall provider call sentinel"]
+        )
+        with self.reopen().session(readonly=True) as reader, reader.read_snapshot():
+            self.assertEqual(
+                reader.events.list_events_by_type(
+                    event_types=(INTENT,), capability_name="memory.observe"
+                ),
+                (),
+            )
+
+    def test_duplicate_recall_terminal_invalidates_whole_prefix_before_visible_page(self):
+        turn = self.execute()
+        self.assert_published(turn)
+        with self.reopen().session() as writer, writer.transaction():
+            (terminal,) = writer.events.list_events_by_type(
+                event_types=(OUTCOME,), capability_name="memory.recall"
+            )
+            writer.events.append(
+                event_type=terminal.event_type,
+                actor_id=terminal.actor_id,
+                source=terminal.source,
+                payload=terminal.payload,
+            )
+        inspected = inspect_function_tool_run(
+            home=self.home,
+            storage_provider=self.reopen(),
+            job_id=turn.job_id,
+            after_sequence=1,
+            page_limit=1,
+        )
+        self.assertEqual(inspected["classification"], "structural_invalid", inspected)
+
+
+class SQLiteMemoryTests(SelectedMemoryContract, unittest.TestCase):
+    def setUp(self):
+        self.setup_memory(test_profile.SQLiteProfileTests.setUp)
+
+    reopen = test_profile.SQLiteProfileTests.reopen
+
+
+@unittest.skipUnless(
+    os.environ.get("BRANESPACE_TEST_POSTGRES_ENV"), "disposable PostgreSQL required"
+)
+class PostgreSQLMemoryTests(SelectedMemoryContract, unittest.TestCase):
+    def setUp(self):
+        self.setup_memory(test_profile.PostgreSQLProfileTests.setUp)
+
+    reopen = test_profile.PostgreSQLProfileTests.reopen
+
+    def test_private_sqlite_corpus_coexists_with_selected_core(self):
+        from branespace.data_layer.sqlite.extensions.plugins.migrations import plugin_database_path
+
+        self.assert_published(self.execute())
+        self.assertTrue(
+            plugin_database_path(
+                self.home, plugin_id=memory_fixture.memory.PROVIDER_ONE_PLUGIN_ID
+            ).is_file()
+        )

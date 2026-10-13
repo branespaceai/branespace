@@ -3,15 +3,12 @@ from __future__ import annotations
 from pathlib import Path
 
 from branespace.bootstrap.home.paths import resolve_home
-from branespace.data_layer.sqlite.database.manager import database_path
-from branespace.data_layer.sqlite.substrate.settings.store import (
-    SettingsReadError,
-    read_settings_for_scope,
-)
 from branespace.kernel.domain.substrate.settings import (
     Setting,
     require_non_empty,
 )
+from branespace.kernel.ports.extensions.configuration import PluginConfigurationProvider
+from branespace.kernel.ports.substrate.settings import SETTINGS_READ_FAILED_REASON
 
 from .dtos import SettingListResult, SettingResult
 
@@ -25,35 +22,24 @@ def list_settings(
     scope_type: str,
     scope_id: str,
     limit: int = DEFAULT_SETTING_LIMIT,
+    storage_provider: PluginConfigurationProvider,
 ) -> SettingListResult:
     app_home = resolve_home(home)
     normalized_scope_type = require_non_empty("scope_type", scope_type)
     normalized_scope_id = require_non_empty("scope_id", scope_id)
     normalized_limit = validate_limit(limit)
-    db_path = database_path(app_home)
-
-    if not db_path.is_file():
-        return SettingListResult(
-            app_home=app_home,
-            database_error="database missing",
-            scope_type=normalized_scope_type,
-            scope_id=normalized_scope_id,
-            limit=normalized_limit,
-            returned_count=0,
-            settings=(),
-        )
-
     try:
-        settings = read_settings_for_scope(
-            db_path,
-            scope_type=normalized_scope_type,
-            scope_id=normalized_scope_id,
-            limit=normalized_limit,
-        )
-    except SettingsReadError as exc:
+        with storage_provider.session(readonly=True) as session, session.read_snapshot():
+            settings = session.settings_registry.list_for_scope(
+                scope_type=normalized_scope_type,
+                scope_id=normalized_scope_id,
+                limit=normalized_limit,
+            )
+        # Disclose only after both snapshot and session settle successfully.
+    except Exception:
         return SettingListResult(
             app_home=app_home,
-            database_error=str(exc),
+            database_error=SETTINGS_READ_FAILED_REASON,
             scope_type=normalized_scope_type,
             scope_id=normalized_scope_id,
             limit=normalized_limit,

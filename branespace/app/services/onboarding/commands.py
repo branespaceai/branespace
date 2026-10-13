@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import asyncio
 from collections.abc import Iterable, Mapping
-from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
@@ -48,6 +47,8 @@ from branespace.app.services.extensions.runtime.mounted.onboarding_expansion imp
 )
 from branespace.app.services.governance.connections import (
     ConnectionCommandError,
+    ConnectionCommandOutcomeUnknown,
+    ConnectionOnboardingOutcomeUnknown,
     ConnectionQueryError,
     onboard_connection,
     resolve_global_default_connection,
@@ -91,11 +92,19 @@ from branespace.kernel.domain.models.embedding_presets import (
     ModelEmbeddingTargetPresetDocument,
     ModelEmbeddingTargetPresetValidationError,
 )
+from branespace.kernel.ports.substrate.transactions import TransactionOutcomeUnknownError
 from branespace.kernel.services.commands import CommandPolicy, CommandPolicyDenied
 
+from .command_values import (
+    _connection_plans,
+    _PreparedConnection,
+    _PreparedOnboarding,
+    _require_role_support,
+    _required_provider_id,
+    _secret_values,
+)
 from .dtos import (
     OnboardingApplyResult,
-    OnboardingConnectionPlanResult,
     OnboardingEmbeddingPresetPlanResult,
     OnboardingInferencePresetPlanResult,
     OnboardingPlanResult,
@@ -117,6 +126,7 @@ from .provider_catalog import (
     onboarding_foundations,
     onboarding_provider_definition,
 )
+from .storage import OnboardingStorage
 
 APPLY_ONBOARDING_COMMAND = "kernel.onboarding.apply"
 PREPARE_ONBOARDING_PROVIDER_COMMAND = "kernel.onboarding.provider.prepare"
@@ -133,18 +143,6 @@ ONBOARDING_COMMAND_POLICY = CommandPolicy(
     )
 )
 ONBOARDING_ACTOR_ID = "local.node.operator"
-
-
-@dataclass(frozen=True, slots=True)
-class _PreparedConnection:
-    plan: OnboardingConnectionPlanResult
-    secret_values: dict[str, str]
-
-
-@dataclass(frozen=True, slots=True)
-class _PreparedOnboarding:
-    plan: OnboardingPlanResult
-    connections: tuple[_PreparedConnection, ...]
 
 
 def compile_onboarding_plan(
@@ -186,12 +184,17 @@ def apply_onboarding(
     actor_id: str | None = ONBOARDING_ACTOR_ID,
     mounted_runtime: MountedPluginRuntime | None = None,
     expand_runtime_generation: bool = False,
+    storage_context: OnboardingStorage,
 ) -> OnboardingApplyResult:
     _require_onboarding_command(
         command_name=APPLY_ONBOARDING_COMMAND,
         command_origin=command_origin,
         actor_id=actor_id,
     )
+    storage = storage_context
+    if storage is None:
+        raise TypeError("Onboarding commands require a storage context.")
+    storage.require_full_apply()
     roots = tuple(Path(root) for root in plugin_source_roots)
     prepared = _prepare_onboarding(
         inference_provider_key=inference_provider_key,
@@ -203,8 +206,10 @@ def apply_onboarding(
         embedding_settings=embedding_settings,
         embedding_secret_values=embedding_secret_values,
     )
-    _preflight_apply(home=home, roots=roots, prepared=prepared)
-    require_current_onboarding_runtime(home=home, roots=roots, mounted_runtime=mounted_runtime)
+    _preflight_apply(home=home, storage_provider=storage.provider, roots=roots, prepared=prepared)
+    require_current_onboarding_runtime(
+        home=home, roots=roots, mounted_runtime=mounted_runtime, storage_provider=storage.provider
+    )
     completed: list[str] = []
     restart_required = False
     try:
@@ -213,6 +218,7 @@ def apply_onboarding(
                 continue
             lifecycle_disabled = _reconcile_source_only_plugin(
                 home=home,
+                storage_provider=storage.provider,
                 roots=roots,
                 plugin_id=plugin_id,
                 command_origin=command_origin,
@@ -235,6 +241,7 @@ def apply_onboarding(
         for plugin_id in runtime_plugin_ids:
             changed = _ensure_plugin_enabled(
                 home=home,
+                storage_provider=storage.provider,
                 roots=roots,
                 plugin_id=plugin_id,
                 command_origin=command_origin,
@@ -246,6 +253,7 @@ def apply_onboarding(
         for plugin_id in runtime_plugin_ids:
             changed = _ensure_plugin_activated(
                 home=home,
+                storage_provider=storage.provider,
                 roots=roots,
                 plugin_id=plugin_id,
                 command_origin=command_origin,
@@ -267,6 +275,7 @@ def apply_onboarding(
                 )
                 if mounted_runtime is not None
                 else load_ephemeral_onboarding_runtime(
+                    storage_provider=storage.provider,
                     home=home,
                     plugin_source_roots=roots,
                     required_plugin_ids=expandable_plugin_ids,
@@ -290,11 +299,14 @@ def apply_onboarding(
         )
 
         for connection in prepared.connections:
-            if _should_reuse_default(home=home, roots=roots, connection=connection):
+            if _should_reuse_default(
+                home=home, storage_provider=storage.provider, roots=roots, connection=connection
+            ):
                 completed.append(f"connection:{connection.plan.connection_type_id}:reused")
                 continue
             result = onboard_connection(
                 home=home,
+                storage_provider=storage.provider,
                 plugin_source_roots=roots,
                 connection_type_id=connection.plan.connection_type_id,
                 display_name=connection.plan.display_name,
@@ -309,6 +321,7 @@ def apply_onboarding(
 
         inference_preset_id = _ensure_inference_preset(
             home=home,
+            storage_provider=storage.provider,
             plan=prepared.plan.inference_preset,
             command_origin=command_origin,
             actor_id=actor_id,
@@ -316,6 +329,7 @@ def apply_onboarding(
         completed.append(f"inference_preset:{inference_preset_id}")
         embedding_preset_id = _ensure_embedding_preset(
             home=home,
+            storage_provider=storage.provider,
             plan=prepared.plan.embedding_preset,
             command_origin=command_origin,
             actor_id=actor_id,
@@ -336,6 +350,7 @@ def apply_onboarding(
             ):
                 memory_settings_revision = _ensure_standard_memory_settings(
                     home=home,
+                    storage_context=storage,
                     roots=roots,
                     plan=prepared.plan,
                     command_origin=command_origin,
@@ -345,6 +360,7 @@ def apply_onboarding(
                 completed.append(f"memory_settings:{memory_settings_revision}")
                 _ensure_relevance_settings(
                     home=home,
+                    storage_context=storage,
                     roots=roots,
                     plan=prepared.plan,
                     command_origin=command_origin,
@@ -353,6 +369,7 @@ def apply_onboarding(
                 )
                 sequential_preset_id = _ensure_standard_sequential_preset(
                     home=home,
+                    storage_provider=storage.provider,
                     roots=roots,
                     plan=prepared.plan,
                     inference_preset_id=inference_preset_id,
@@ -366,8 +383,11 @@ def apply_onboarding(
                 asyncio.run(ephemeral_runtime.stop())
     except (
         AgentRunCompositionPresetCommandOutcomeUnknown,
+        ConnectionCommandOutcomeUnknown,
+        ConnectionOnboardingOutcomeUnknown,
         ModelEmbeddingTargetPresetCommandOutcomeUnknown,
         SequentialAgentRunCompositionPresetCommandOutcomeUnknown,
+        TransactionOutcomeUnknownError,
     ) as exc:
         raise OnboardingCommandOutcomeUnknown(
             "onboarding outcome is unknown; refetch authoritative state before another command.",
@@ -435,6 +455,7 @@ def prepare_onboarding_provider(
     actor_id: str | None = ONBOARDING_ACTOR_ID,
     mounted_runtime: MountedPluginRuntime | None = None,
     expand_runtime_generation: bool = False,
+    storage_context: OnboardingStorage,
 ) -> OnboardingProviderPreparationResult:
     """Prepare one provider and expand the admitted host runtime when supplied."""
 
@@ -443,6 +464,10 @@ def prepare_onboarding_provider(
         command_origin=command_origin,
         actor_id=actor_id,
     )
+    storage = storage_context
+    if storage is None:
+        raise TypeError("Onboarding commands require a storage context.")
+    storage.require_full_apply()
     roots = tuple(Path(root) for root in plugin_source_roots)
     try:
         provider = onboarding_provider_definition(provider_key)
@@ -453,11 +478,17 @@ def prepare_onboarding_provider(
         connection = _connection_plans(((provider, validated_settings, validated_secrets),))[0]
         _preflight_provider_preparation(
             home=home,
+            storage_provider=storage.provider,
             roots=roots,
             provider=provider,
             connection=connection,
         )
-        require_current_onboarding_runtime(home=home, roots=roots, mounted_runtime=mounted_runtime)
+        require_current_onboarding_runtime(
+            home=home,
+            roots=roots,
+            mounted_runtime=mounted_runtime,
+            storage_provider=storage.provider,
+        )
     except (
         ConnectionContractResolutionError,
         ConnectionQueryError,
@@ -470,6 +501,7 @@ def prepare_onboarding_provider(
     try:
         changed = _ensure_plugin_enabled(
             home=home,
+            storage_provider=storage.provider,
             roots=roots,
             plugin_id=provider.plugin_id,
             command_origin=command_origin,
@@ -480,6 +512,7 @@ def prepare_onboarding_provider(
 
         changed = _ensure_plugin_activated(
             home=home,
+            storage_provider=storage.provider,
             roots=roots,
             plugin_id=provider.plugin_id,
             command_origin=command_origin,
@@ -498,6 +531,7 @@ def prepare_onboarding_provider(
                 )
                 if mounted_runtime is not None
                 else load_ephemeral_onboarding_runtime(
+                    storage_provider=storage.provider,
                     home=home,
                     plugin_source_roots=roots,
                     required_plugin_ids=(provider.plugin_id,),
@@ -508,11 +542,14 @@ def prepare_onboarding_provider(
             )
             restart_required = False
 
-        if _should_reuse_default(home=home, roots=roots, connection=connection):
+        if _should_reuse_default(
+            home=home, storage_provider=storage.provider, roots=roots, connection=connection
+        ):
             completed.append(f"connection:{connection.plan.connection_type_id}:reused")
         else:
             result = onboard_connection(
                 home=home,
+                storage_provider=storage.provider,
                 plugin_source_roots=roots,
                 connection_type_id=connection.plan.connection_type_id,
                 display_name=connection.plan.display_name,
@@ -524,6 +561,16 @@ def prepare_onboarding_provider(
                 actor_id=actor_id,
             )
             completed.append(f"connection:{result.connection_id}")
+    except (
+        ConnectionCommandOutcomeUnknown,
+        ConnectionOnboardingOutcomeUnknown,
+        TransactionOutcomeUnknownError,
+    ) as exc:
+        raise OnboardingCommandOutcomeUnknown(
+            "onboarding outcome is unknown; refetch authoritative state before another command.",
+            completed_steps=completed,
+            failure_code="outcome_unknown",
+        ) from exc
     except OnboardingCommandError as exc:
         raise OnboardingCommandError(
             str(exc),
@@ -670,62 +717,23 @@ def _mounted_runtime_loaded_plugin_ids(
     )
 
 
-def _connection_plans(
-    selections: tuple[
-        tuple[OnboardingProviderDefinition, dict[str, Any], dict[str, str]],
-        ...,
-    ],
-) -> tuple[_PreparedConnection, ...]:
-    merged: dict[
-        str, tuple[list[OnboardingProviderDefinition], dict[str, Any], dict[str, str]]
-    ] = {}
-    for provider, settings, secrets in selections:
-        existing = merged.get(provider.connection_type_id)
-        if existing is None:
-            merged[provider.connection_type_id] = ([provider], settings.copy(), secrets.copy())
-            continue
-        providers, merged_settings, merged_secrets = existing
-        _merge_without_conflict(merged_settings, settings, field_name="connection setting")
-        _merge_without_conflict(merged_secrets, secrets, field_name="connection secret")
-        if all(existing.provider_key != provider.provider_key for existing in providers):
-            providers.append(provider)
-
-    prepared: list[_PreparedConnection] = []
-    for connection_type_id, (providers, settings, secrets) in merged.items():
-        required_secret_names = tuple(
-            dict.fromkeys(name for provider in providers for name in provider.required_secret_names)
-        )
-        prepared.append(
-            _PreparedConnection(
-                plan=OnboardingConnectionPlanResult(
-                    connection_type_id=connection_type_id,
-                    provider_keys=tuple(provider.provider_key for provider in providers),
-                    display_name=" + ".join(provider.label for provider in providers)
-                    + " (onboarding)",
-                    settings=settings,
-                    required_secret_names=required_secret_names,
-                    provided_secret_names=tuple(sorted(secrets)),
-                    existing_default_may_be_reused=not settings and not secrets,
-                ),
-                secret_values=secrets,
-            )
-        )
-    return tuple(prepared)
-
-
 def _preflight_apply(
     *,
     home: Path | None,
     roots: tuple[Path, ...],
     prepared: _PreparedOnboarding,
+    storage_provider=None,
 ) -> None:
     _require_plugin_sources(
         home=home,
+        storage_provider=storage_provider,
         roots=roots,
         plugin_ids=prepared.plan.required_plugin_ids,
     )
     for connection in prepared.connections:
-        _preflight_connection(home=home, roots=roots, connection=connection)
+        _preflight_connection(
+            home=home, storage_provider=storage_provider, roots=roots, connection=connection
+        )
 
 
 def _preflight_provider_preparation(
@@ -734,9 +742,11 @@ def _preflight_provider_preparation(
     roots: tuple[Path, ...],
     provider: OnboardingProviderDefinition,
     connection: _PreparedConnection,
+    storage_provider=None,
 ) -> None:
     _require_plugin_sources(
         home=home,
+        storage_provider=storage_provider,
         roots=roots,
         plugin_ids=(
             *(
@@ -747,7 +757,9 @@ def _preflight_provider_preparation(
             provider.plugin_id,
         ),
     )
-    _preflight_connection(home=home, roots=roots, connection=connection)
+    _preflight_connection(
+        home=home, storage_provider=storage_provider, roots=roots, connection=connection
+    )
 
 
 def _preflight_connection(
@@ -755,9 +767,11 @@ def _preflight_connection(
     home: Path | None,
     roots: tuple[Path, ...],
     connection: _PreparedConnection,
+    storage_provider=None,
 ) -> None:
     default = resolve_global_default_connection(
         home=home,
+        storage_provider=storage_provider,
         plugin_source_roots=roots,
         connection_type_id=connection.plan.connection_type_id,
     )
@@ -783,12 +797,16 @@ def _reconcile_source_only_plugin(
     plugin_id: str,
     command_origin: str | None,
     actor_id: str | None,
+    storage_provider=None,
 ) -> bool:
-    entry = _current_plugin(home=home, roots=roots, plugin_id=plugin_id)
+    entry = _current_plugin(
+        home=home, storage_provider=storage_provider, roots=roots, plugin_id=plugin_id
+    )
     if entry.enabled is not True:
         return False
     disable_plugin(
         home=home,
+        storage_provider=storage_provider,
         plugin_id=plugin_id,
         plugin_source_roots=roots,
         command_origin=command_origin,
@@ -805,14 +823,20 @@ def _ensure_plugin_enabled(
     plugin_id: str,
     command_origin: str | None,
     actor_id: str | None,
+    storage_provider=None,
 ) -> bool:
-    entry = _current_plugin(home=home, roots=roots, plugin_id=plugin_id)
+    entry = _current_plugin(
+        home=home, storage_provider=storage_provider, roots=roots, plugin_id=plugin_id
+    )
     # Capture the command identity before rechecking release review. An external
     # edit after this check must lose the existing exact-identity command fence.
-    _require_plugin_sources(home=home, roots=roots, plugin_ids=(plugin_id,))
+    _require_plugin_sources(
+        home=home, storage_provider=storage_provider, roots=roots, plugin_ids=(plugin_id,)
+    )
     changed = False
     installed = install_plugin(
         home=home,
+        storage_provider=storage_provider,
         plugin_id=plugin_id,
         plugin_source_roots=roots,
         command_origin=command_origin,
@@ -821,10 +845,13 @@ def _ensure_plugin_enabled(
     )
     if installed.release_replaced or not installed.already_installed:
         changed = True
-    entry = _current_plugin(home=home, roots=roots, plugin_id=plugin_id)
+    entry = _current_plugin(
+        home=home, storage_provider=storage_provider, roots=roots, plugin_id=plugin_id
+    )
     if entry.enabled is not True:
         enable_plugin(
             home=home,
+            storage_provider=storage_provider,
             plugin_id=plugin_id,
             plugin_source_roots=roots,
             command_origin=command_origin,
@@ -842,12 +869,18 @@ def _ensure_plugin_activated(
     plugin_id: str,
     command_origin: str | None,
     actor_id: str | None,
+    storage_provider=None,
 ) -> bool:
-    entry = _current_plugin(home=home, roots=roots, plugin_id=plugin_id)
-    _require_plugin_sources(home=home, roots=roots, plugin_ids=(plugin_id,))
+    entry = _current_plugin(
+        home=home, storage_provider=storage_provider, roots=roots, plugin_id=plugin_id
+    )
+    _require_plugin_sources(
+        home=home, storage_provider=storage_provider, roots=roots, plugin_ids=(plugin_id,)
+    )
     if not entry.activated:
         result = activate_plugin(
             home=home,
+            storage_provider=storage_provider,
             plugin_id=plugin_id,
             plugin_source_roots=roots,
             command_origin=command_origin,
@@ -864,10 +897,14 @@ def _ensure_plugin_activated(
     return False
 
 
-def _current_plugin(*, home: Path | None, roots: tuple[Path, ...], plugin_id: str):
+def _current_plugin(
+    *, home: Path | None, roots: tuple[Path, ...], plugin_id: str, storage_provider=None
+):
     matches = tuple(
         entry
-        for entry in list_plugins(home=home, plugin_source_roots=roots).entries
+        for entry in list_plugins(
+            home=home, storage_provider=storage_provider, plugin_source_roots=roots
+        ).entries
         if entry.plugin_id == plugin_id
     )
     if len(matches) != 1 or not matches[0].source_discovered:
@@ -889,11 +926,13 @@ def _should_reuse_default(
     home: Path | None,
     roots: tuple[Path, ...],
     connection: _PreparedConnection,
+    storage_provider=None,
 ) -> bool:
     if not connection.plan.existing_default_may_be_reused:
         return False
     return resolve_global_default_connection(
         home=home,
+        storage_provider=storage_provider,
         plugin_source_roots=roots,
         connection_type_id=connection.plan.connection_type_id,
     ).available
@@ -915,57 +954,3 @@ def _require_onboarding_command(
         )
     except (CommandValidationError, CommandPolicyDenied) as exc:
         raise OnboardingCommandError("onboarding command is not allowed from this origin.") from exc
-
-
-def _require_role_support(
-    provider: OnboardingProviderDefinition,
-    *,
-    role: str,
-) -> None:
-    if provider.support_state != "supported":
-        raise ValueError(f"{provider.label} has no shipped {role} runtime.")
-    if role == "inference" and provider.model_provider_id is None:
-        raise ValueError(f"{provider.label} has no shipped inference runtime.")
-    if role == "embedding" and provider.embedding_provider_id is None:
-        raise ValueError(f"{provider.label} has no shipped embedding runtime.")
-
-
-def _required_provider_id(value: str | None, *, role: str) -> str:
-    if value is None:
-        raise ValueError(f"selected provider has no shipped {role} runtime.")
-    return value
-
-
-def _secret_values(values: Mapping[str, str]) -> dict[str, str]:
-    if not isinstance(values, Mapping) or len(values) > 16:
-        raise ValueError("onboarding secret values must be a bounded object.")
-    normalized: dict[str, str] = {}
-    for name, value in values.items():
-        if (
-            type(name) is not str
-            or not name
-            or name != name.strip()
-            or len(name.encode("utf-8")) > 64
-        ):
-            raise ValueError("onboarding secret name is invalid.")
-        if (
-            type(value) is not str
-            or not value
-            or value != value.strip()
-            or len(value.encode("utf-8")) > 16_384
-        ):
-            raise ValueError(f"onboarding secret value is invalid: {name}.")
-        normalized[name] = value
-    return normalized
-
-
-def _merge_without_conflict(
-    target: dict[str, Any],
-    source: Mapping[str, Any],
-    *,
-    field_name: str,
-) -> None:
-    for name, value in source.items():
-        if name in target and target[name] != value:
-            raise ValueError(f"conflicting {field_name}: {name}.")
-        target[name] = value

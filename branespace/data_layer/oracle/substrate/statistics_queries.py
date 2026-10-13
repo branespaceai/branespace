@@ -1,0 +1,94 @@
+"""Oracle statistics joins preserve whole identities and one count per attempted call."""
+
+AGENT_RUN_QUERY = """
+WITH requested AS (
+    SELECT * FROM JSON_TABLE(:requested,'$[*]' COLUMNS (
+        root_index FOR ORDINALITY, root_id CLOB PATH '$.root_id',
+        job_id CLOB PATH '$.job_id',run_id CLOB PATH '$.run_id'))
+), calls AS (
+    SELECT r.root_index, i.sequence,
+        JSON_VALUE(i.payload_json,'$.child_model_invocation_id.stringOnly()' RETURNING CLOB) AS child_id,
+        JSON_VALUE(i.payload_json,'$.model_provider_id.stringOnly()' RETURNING CLOB) AS provider_id,
+        JSON_VALUE(i.payload_json,'$.model_provider_plugin_id.stringOnly()' RETURNING CLOB) AS provider_plugin_id
+    FROM requested r JOIN events i
+      ON DBMS_LOB.COMPARE(JSON_VALUE(i.payload_json,'$.job_id.stringOnly()' RETURNING CLOB),r.job_id)=0
+    WHERE i.event_type='kernel.agent.move.model_inference.intent_recorded' AND i.source='kernel.agent.runtime'
+      AND DBMS_LOB.COMPARE(JSON_VALUE(i.payload_json,'$.run_id.stringOnly()' RETURNING CLOB),r.run_id)=0
+      AND DBMS_LOB.COMPARE(COALESCE(
+        JSON_VALUE(i.payload_json,'$.agent_run_invocation_id.stringOnly()' RETURNING CLOB),
+        JSON_VALUE(i.payload_json,'$.invocation_id.stringOnly()' RETURNING CLOB)),r.root_id)=0
+      AND EXISTS (SELECT 1 FROM events s
+        WHERE s.event_type='kernel.model.invocation.started' AND s.source='kernel.model.invocation'
+          AND DBMS_LOB.COMPARE(JSON_VALUE(s.payload_json,'$.invocation_id.stringOnly()' RETURNING CLOB),
+              JSON_VALUE(i.payload_json,'$.child_model_invocation_id.stringOnly()' RETURNING CLOB))=0
+          AND DBMS_LOB.COMPARE(JSON_VALUE(s.payload_json,'$.selected_provider_id.stringOnly()' RETURNING CLOB),
+              JSON_VALUE(i.payload_json,'$.model_provider_id.stringOnly()' RETURNING CLOB))=0
+          AND DBMS_LOB.COMPARE(JSON_VALUE(s.payload_json,'$.selected_provider_plugin_id.stringOnly()' RETURNING CLOB),
+              JSON_VALUE(i.payload_json,'$.model_provider_plugin_id.stringOnly()' RETURNING CLOB))=0)
+), children AS (
+    SELECT c.* FROM calls c WHERE NOT EXISTS (
+        SELECT 1 FROM calls earlier WHERE earlier.root_index=c.root_index AND earlier.sequence<c.sequence
+          AND DBMS_LOB.COMPARE(earlier.child_id,c.child_id)=0)
+), per_call AS (
+    SELECT c.root_index, input_value.value AS input_tokens, output_value.value AS output_tokens
+    FROM children c LEFT JOIN native_stat_observations o ON DBMS_LOB.COMPARE(o.invocation_id,c.child_id)=0
+    LEFT JOIN events e ON e.id=o.source_event_id AND e.event_type='kernel.native_stats.recorded'
+      AND e.source='kernel.native_stats'
+      AND JSON_VALUE(e.payload_json,'$.capability_name.stringOnly()')='model.infer'
+      AND EXISTS (SELECT 1 FROM calls proof WHERE proof.root_index=c.root_index
+        AND DBMS_LOB.COMPARE(proof.child_id,c.child_id)=0
+        AND DBMS_LOB.COMPARE(JSON_VALUE(e.payload_json,'$.provider_id.stringOnly()' RETURNING CLOB),proof.provider_id)=0
+        AND DBMS_LOB.COMPARE(JSON_VALUE(e.payload_json,'$.provider_plugin_id.stringOnly()' RETURNING CLOB),
+            proof.provider_plugin_id)=0)
+    LEFT JOIN native_stat_values input_value ON input_value.source_event_id=e.id AND input_value.metric_id=:input_metric
+    LEFT JOIN native_stat_values output_value ON output_value.source_event_id=e.id
+      AND output_value.metric_id=:output_metric
+)
+SELECT root_index,SUM(input_tokens) AS input_tokens,SUM(output_tokens) AS output_tokens,
+    COUNT(*) AS attempted_calls,
+    SUM(CASE WHEN input_tokens IS NOT NULL OR output_tokens IS NOT NULL THEN 1 ELSE 0 END) AS reported_calls,
+    SUM(CASE WHEN input_tokens IS NULL OR output_tokens IS NULL THEN 1 ELSE 0 END) AS incomplete_calls
+FROM per_call GROUP BY root_index
+"""
+
+_VALUES_FILTER = """
+FROM native_stat_values v JOIN events e ON e.id=v.source_event_id
+WHERE e.event_type='kernel.native_stats.recorded' AND e.source='kernel.native_stats'
+  AND EXISTS (SELECT 1 FROM JSON_TABLE(:metrics,'$[*]' COLUMNS(value CLOB PATH '$')) metric
+              WHERE DBMS_LOB.COMPARE(v.metric_id,metric.value)=0)
+  AND e.created_at>=:start_day AND e.created_at<:end_day
+"""
+
+DAILY_VALUES = (
+    "SELECT SUBSTR(e.created_at,1,10) AS day,v.metric_id,SUM(v.value) AS value "
+    + _VALUES_FILTER
+    + " GROUP BY SUBSTR(e.created_at,1,10),v.metric_id"
+)
+
+DAILY_REPORTED = (
+    "SELECT SUBSTR(e.created_at,1,10) AS day,COUNT(DISTINCT v.source_event_id) AS count "
+    + _VALUES_FILTER
+    + " GROUP BY SUBSTR(e.created_at,1,10)"
+)
+
+DAILY_INCOMPLETE = """
+WITH requested AS (
+    SELECT e.sequence,SUBSTR(e.created_at,1,10) AS day,
+        JSON_VALUE(e.payload_json,'$.invocation_id.stringOnly()' RETURNING CLOB) AS invocation_id
+    FROM events e WHERE e.created_at>=:start_day AND e.created_at<:end_day
+      AND EXISTS (SELECT 1 FROM JSON_TABLE(:sources,'$[*]'
+        COLUMNS(kind CLOB PATH '$.kind',source_name CLOB PATH '$.source')) s
+        WHERE DBMS_LOB.COMPARE(e.event_type,s.kind)=0 AND DBMS_LOB.COMPARE(e.source,s.source_name)=0)
+), missing AS (
+    SELECT r.* FROM requested r WHERE r.invocation_id IS NOT NULL AND
+      (SELECT COUNT(*) FROM native_stat_observations o
+       JOIN native_stat_values v ON v.source_event_id=o.source_event_id
+       WHERE DBMS_LOB.COMPARE(o.invocation_id,r.invocation_id)=0
+         AND EXISTS (SELECT 1 FROM JSON_TABLE(:metrics,'$[*]' COLUMNS(value CLOB PATH '$')) metric
+                     WHERE DBMS_LOB.COMPARE(v.metric_id,metric.value)=0)) < :metric_count
+)
+SELECT m.day,COUNT(*) AS count FROM missing m WHERE NOT EXISTS (
+    SELECT 1 FROM missing earlier WHERE earlier.day=m.day AND earlier.sequence<m.sequence
+      AND DBMS_LOB.COMPARE(earlier.invocation_id,m.invocation_id)=0)
+GROUP BY m.day
+"""

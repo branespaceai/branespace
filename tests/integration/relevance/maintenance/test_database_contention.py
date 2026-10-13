@@ -16,9 +16,9 @@ from branespace.app.services.relevance.maintenance.contracts import (
 from branespace.app.services.relevance.maintenance.service import (
     RelevanceHostProjectionMaintenanceService,
 )
+from branespace.app.services.relevance.persistence.projections import RelevanceProjectionStorage
 from branespace.data_layer.sqlite.database.manager import (
     DatabaseSessionError,
-    SQLiteDatabaseSessionFactory,
     connect_existing_database,
     database_path,
 )
@@ -37,10 +37,14 @@ from branespace.data_layer.sqlite.transactions.write_queue import (
 from branespace.kernel.domain.relevance.host_projection_jobs import (
     RelevanceHostProjectionLifecycleState as Lifecycle,
 )
-from branespace.kernel.ports.substrate.transactions import TransactionOutcomeUnknownError
+from branespace.kernel.ports.substrate.transactions import (
+    TransactionAdmissionBusy,
+    TransactionOutcomeUnknownError,
+)
 from tests.integration.relevance.maintenance import test_authorization as authority
 from tests.integration.relevance.maintenance.test_service import _MaintenanceHarness
 from tests.integration.substrate.operational_failures import test_relevance as operational
+from tests.support.substrate.home import sqlite_storage_provider
 from tests.unit.relevance.test_host_projection_maintenance_authority import _scope
 
 
@@ -80,11 +84,16 @@ class WriteQueueDeferralTests(TestCase):
                 raise error
 
 
-class _ImmediateSessions(SQLiteDatabaseSessionFactory):
+class _ImmediateStorage:
+    def __init__(self, provider):
+        self.provider = provider
+
     @contextmanager
-    def existing(self):
-        # Same lock semantics without spending five seconds per injected conflict.
-        yield from self._session(lambda path: connect_existing_database(path, busy_timeout_ms=0))
+    def session(self, *, readonly=False):
+        with self.provider.session(readonly=readonly) as session:
+            # Same native locks without five seconds per injected conflict.
+            session._connection.execute("PRAGMA busy_timeout = 0")
+            yield session
 
 
 class _AuthorizedOwner(_MaintenanceHarness):
@@ -96,8 +105,10 @@ class _AuthorizedOwner(_MaintenanceHarness):
 
     def __init__(self, *, home):
         super().__init__(home=home, current_revision=1)
-        self._database_sessions = _ImmediateSessions(database_path(home))
-        self._job_custody._database_sessions = self._database_sessions
+        self._storage = RelevanceProjectionStorage(
+            home, storage_provider=_ImmediateStorage(sqlite_storage_provider(home))
+        )
+        self._job_custody._storage = self._storage
 
     def _prepared(self, record):
         prepared = super()._prepared(record)
@@ -154,13 +165,21 @@ class MaintenanceDatabaseContentionTests(TestCase):
                 self.assertIsNone(current.inflight_operation)
                 self.assertEqual(current.checkpoint.revision, 0)
                 self.assertEqual(self.owner.requests, [])
-                self.assertIsNone(commands.read_active_failure(self.home, problem_key(current)))
+                self.assertIsNone(
+                    commands.read_active_failure(
+                        problem_key(current), storage_provider=sqlite_storage_provider(self.home)
+                    )
+                )
         self.assertEqual(
             [self.owner.run_once().state for _ in range(4)],
             [State.APPLIED, State.FINALIZED, State.PROMOTION_RESERVED, State.PROMOTED],
         )
         self.assertEqual(len(self.owner.requests), 2)
-        self.assertIsNone(commands.read_active_failure(self.home, problem_key(self.record)))
+        self.assertIsNone(
+            commands.read_active_failure(
+                problem_key(self.record), storage_provider=sqlite_storage_provider(self.home)
+            )
+        )
 
     def test_source_growth_during_planning_yields_without_failure_and_resumes(self):
         with (
@@ -180,7 +199,11 @@ class MaintenanceDatabaseContentionTests(TestCase):
         self.assertIsNone(current.inflight_operation)
         self.assertEqual(current.checkpoint, self.record.checkpoint)
         self.assertEqual(self.owner.requests, [])
-        self.assertIsNone(commands.read_active_failure(self.home, problem_key(current)))
+        self.assertIsNone(
+            commands.read_active_failure(
+                problem_key(current), storage_provider=sqlite_storage_provider(self.home)
+            )
+        )
         self.assertEqual(
             [self.owner.run_once().state for _ in range(4)],
             [State.APPLIED, State.FINALIZED, State.PROMOTION_RESERVED, State.PROMOTED],
@@ -234,7 +257,11 @@ class MaintenanceDatabaseContentionTests(TestCase):
         self.assertIsNone(current.inflight_operation)
         self.assertEqual(current.checkpoint.indexed_through_revision, 1)
         self.assertIsNotNone(current.checkpoint.provider_receipt_digest)
-        self.assertIsNone(commands.read_active_failure(self.home, problem_key(current)))
+        self.assertIsNone(
+            commands.read_active_failure(
+                problem_key(current), storage_provider=sqlite_storage_provider(self.home)
+            )
+        )
         self.assertEqual(
             [self.owner.run_once().state for _ in range(3)],
             [State.FINALIZED, State.PROMOTION_RESERVED, State.PROMOTED],
@@ -275,7 +302,11 @@ class MaintenanceDatabaseContentionTests(TestCase):
                 self.assertIsNotNone(record.inflight_operation)
                 self.assertEqual(record.checkpoint.revision, 0)
                 self.assertEqual(self.owner.requests[-1]["phase"], phase)
-                self.assertIsNone(commands.read_active_failure(self.home, problem_key(record)))
+                self.assertIsNone(
+                    commands.read_active_failure(
+                        problem_key(record), storage_provider=sqlite_storage_provider(self.home)
+                    )
+                )
             operation = record.inflight_operation
         self._revoke()
         self.assertEqual(self.owner.run_once().state, State.RECOVERED)
@@ -293,7 +324,7 @@ class MaintenanceDatabaseContentionTests(TestCase):
 
         def reject_after_checkpoint(**values):
             if values["record"].checkpoint.provider_receipt_digest is not None:
-                raise SQLiteWriteAdmissionBusy("planner marker is not write-admission proof")
+                raise TransactionAdmissionBusy("planner marker is not write-admission proof")
             return revalidate(**values)
 
         with patch.object(self.owner, "revalidate_prepared", side_effect=reject_after_checkpoint):
@@ -307,11 +338,18 @@ class MaintenanceDatabaseContentionTests(TestCase):
         self.owner.fail_next_execute = True
         self.assertEqual(self.owner.run_once().state, State.RETRY)
         before = self._record(self.record.job_id)
-        failure = commands.read_active_failure(self.home, problem_key(before))
+        failure = commands.read_active_failure(
+            problem_key(before), storage_provider=sqlite_storage_provider(self.home)
+        )
         self.assertIsNotNone(failure)
         self._assert_waiting(self._contended_attempt("acquire"))
         self.assertEqual(self._record(self.record.job_id), before)
-        self.assertEqual(commands.read_active_failure(self.home, problem_key(before)), failure)
+        self.assertEqual(
+            commands.read_active_failure(
+                problem_key(before), storage_provider=sqlite_storage_provider(self.home)
+            ),
+            failure,
+        )
         self.assertEqual(len(self.owner.requests), 1)
         self.assertEqual(self.owner.run_once().state, State.RECOVERED)
         self.assertEqual(
@@ -329,17 +367,21 @@ class MaintenanceDatabaseContentionTests(TestCase):
         ):
             attempt = self.owner.run_once()
         self.assertEqual(attempt.reason_code, "relevance.maintenance.retry")
-        self.assertIsNotNone(commands.read_active_failure(self.home, problem_key(self.record)))
+        self.assertIsNotNone(
+            commands.read_active_failure(
+                problem_key(self.record), storage_provider=sqlite_storage_provider(self.home)
+            )
+        )
         self.assertEqual(self.owner.requests, [])
 
     def test_admission_marker_from_planner_or_provider_does_not_become_safe_waiting(self):
         with patch.object(
-            self.owner, "prepare_for_record", side_effect=SQLiteWriteAdmissionBusy("synthetic")
+            self.owner, "prepare_for_record", side_effect=TransactionAdmissionBusy("synthetic")
         ):
             result = self.owner.run_once()
         self.assertEqual(result.reason_code, "relevance.maintenance.retry")
         with patch.object(
-            self.owner, "_invoke_worker", side_effect=SQLiteWriteAdmissionBusy("synthetic")
+            self.owner, "_invoke_worker", side_effect=TransactionAdmissionBusy("synthetic")
         ):
             result = self.owner.run_once()
         self.assertEqual(result.reason_code, "relevance.maintenance.provider_outcome_unresolved")

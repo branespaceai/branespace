@@ -1,12 +1,11 @@
 from __future__ import annotations
 
 from collections.abc import Iterable
-from contextlib import closing
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
-from typing import Any
 
+from branespace.app.services.agents.tools.preparation.storage import runtime_storage_provider
 from branespace.app.services.memory.operation_contracts.active_generation_pin_values import (
     _MemoryActiveGenerationPinState,
 )
@@ -25,28 +24,6 @@ from branespace.app.services.models.embedding.bindings import (
     resolve_model_embedding_operation_binding,
 )
 from branespace.bootstrap.home.paths import resolve_home
-from branespace.data_layer.sqlite.database.manager import (
-    DATABASE_OPERATION_ERRORS,
-    connect_existing_database,
-    connect_readonly_database,
-    database_path,
-)
-from branespace.data_layer.sqlite.extensions.plugin_settings.store import (
-    PluginSettingsStorageError,
-    SQLitePluginSettingsStore,
-)
-from branespace.data_layer.sqlite.extensions.runtime.store import SQLiteRuntimeStore
-from branespace.data_layer.sqlite.governance.command_idempotency import (
-    SQLiteCommandIdempotencyRegistry,
-)
-from branespace.data_layer.sqlite.governance.permissions.scoped_store import (
-    SQLiteScopedPermissionGrantStore,
-)
-from branespace.data_layer.sqlite.memory.revectorizations import (
-    SQLiteMemoryRevectorizeJobAuthorizationStore,
-)
-from branespace.data_layer.sqlite.substrate.events.store import SQLiteEventStore
-from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
 from branespace.kernel.domain.extensions.plugin_settings import (
     PluginSettingsValidationError,
     validate_plugin_settings_revision,
@@ -86,6 +63,14 @@ from branespace.kernel.domain.memory.revectorization_primitives import (
 )
 from branespace.kernel.domain.models.model_embedding_authority import (
     ModelEmbeddingAuthorityScope,
+)
+from branespace.kernel.ports.agents.conversation_storage import ConversationStorageProvider
+from branespace.kernel.ports.extensions.plugin_settings import PluginSettingsStore
+from branespace.kernel.ports.extensions.runtime import RuntimeStore
+from branespace.kernel.ports.governance.command_idempotency import CommandIdempotencyRegistry
+from branespace.kernel.ports.governance.permissions import ScopedPermissionGrantStore
+from branespace.kernel.ports.memory.memory_revectorizations import (
+    MemoryRevectorizeLiveBuildConflict,
 )
 from branespace.kernel.ports.substrate.transactions import TransactionOutcomeUnknownError
 from branespace.kernel.services.commands import CommandPolicy, CommandPolicyDenied
@@ -145,12 +130,6 @@ LIVE_BUILD_CONFLICT_REASON = "A Memory revectorization build is already active."
 OUTCOME_UNKNOWN_REASON = "Memory revectorization start outcome is unknown."
 IDEMPOTENCY_CONFLICT_REASON = "Memory revectorization idempotency key conflicts."
 
-_ONE_LIVE_BUILD_CONSTRAINT = (
-    "UNIQUE constraint failed: "
-    "memory_revectorization_job_authorizations.provider_plugin_id, "
-    "memory_revectorization_job_authorizations.memory_scope_id"
-)
-
 
 class _MemoryRevectorizationIdempotencyReplay(BaseException):
     def __init__(self, reservation: CommandIdempotencyReservationResult) -> None:
@@ -174,6 +153,7 @@ class _MemoryRevectorizationStartSource:
 
 @dataclass(frozen=True, slots=True, repr=False)
 class _PreparedMemoryRevectorizationStart:
+    storage_provider: ConversationStorageProvider = field(repr=False, compare=False)
     app_home: Path
     source_roots: tuple[Path, ...] = field(repr=False)
     command_origin: str
@@ -294,10 +274,9 @@ def preview_memory_revectorization(
     )
     if result.result_state != "input_invalid":
         try:
-            with closing(
-                connect_readonly_database(database_path(resolve_home(home)))
-            ) as connection:
-                latest = SQLiteMemoryRevectorizeJobAuthorizationStore(connection).latest_job_id(
+            provider = runtime_storage_provider(resolve_home(home), mounted_runtime.loading_result)
+            with provider.session(readonly=True) as session, session.read_snapshot():
+                latest = session.memory_authorizations.latest_job_id(
                     provider_id=memory_provider_id,
                     memory_scope_id=memory_scope_id,
                 )
@@ -341,10 +320,9 @@ def _start_memory_revectorization(
             raise ValueError
         source_roots = _snapshot_source_roots(plugin_source_roots)
         app_home = resolve_home(home)
-        if not database_path(app_home).is_file():
-            raise _MemoryRevectorizationStartUnavailable
         if type(mounted_runtime) is not MountedPluginRuntime:
             raise _MemoryRevectorizationStartUnavailable
+        storage_provider = runtime_storage_provider(app_home, mounted_runtime.loading_result)
         normalized_http_scope, normalized_key = _validate_http_inputs(
             command_origin=command_origin,
             verified_authority_scope=verified_http_authority_scope,
@@ -402,6 +380,7 @@ def _start_memory_revectorization(
 
     try:
         desired_target = _resolve_desired_target(
+            storage_provider=storage_provider,
             app_home=app_home,
             source_roots=source_roots,
             provider=start_source.provider,
@@ -437,6 +416,7 @@ def _start_memory_revectorization(
             model_id=desired_target.selector.model_id,
         )
         target_binding = resolve_model_embedding_operation_binding(
+            storage_provider=storage_provider,
             home=app_home,
             plugin_source_roots=source_roots,
             runtime_snapshot=mounted_runtime.loading_result,
@@ -508,6 +488,7 @@ def _start_memory_revectorization(
             )
         if not approved:
             _require_active_child_grant(
+                storage_provider=storage_provider,
                 app_home=app_home,
                 grant=child_grant,
                 target_scope=target_scope,
@@ -532,6 +513,7 @@ def _start_memory_revectorization(
             authority_scope=authority_scope,
         )
         prepared = _PreparedMemoryRevectorizationStart(
+            storage_provider=storage_provider,
             app_home=app_home,
             source_roots=source_roots,
             command_origin=decision.origin,
@@ -692,26 +674,26 @@ def _persist_start(
         now_value = utc_now()
         now = _timestamp_string(now_value)
         expires_at = _timestamp_string(now_value + IDEMPOTENCY_TTL)
-        with closing(connect_existing_database(database_path(prepared.app_home))) as connection:
-            transactions = SQLiteUnitOfWork(connection)
-            runtime_store = SQLiteRuntimeStore(connection)
+        with prepared.storage_provider.session() as session:
+            transactions = session
+            runtime_store = session.runtime
             runtime_service = RuntimeService(
                 runtime=runtime_store,
-                events=SQLiteEventStore(connection),
+                events=session.events,
                 transactions=transactions,
             )
-            authorization_store = SQLiteMemoryRevectorizeJobAuthorizationStore(connection)
+            authorization_store = session.memory_authorizations
             try:
                 with transactions.transaction() as transaction_scope:
                     _revalidate_settings_in_current_transaction(
-                        store=SQLitePluginSettingsStore(connection),
+                        store=session.settings,
                         desired_target=prepared.desired_target,
                     )
                     if prepared.approve_target_grant:
                         grant = prepared.child_grant
                         ScopedPermissionGrantService(
-                            grants=SQLiteScopedPermissionGrantStore(connection),
-                            events=SQLiteEventStore(connection),
+                            grants=session.scoped_permissions,
+                            events=session.events,
                             transactions=transactions,
                         ).grant_in_current_transaction(
                             scope=transaction_scope,
@@ -724,7 +706,7 @@ def _persist_start(
                             actor_id=prepared.actor_id,
                         )
                     _revalidate_child_grant_in_current_transaction(
-                        store=SQLiteScopedPermissionGrantStore(connection),
+                        store=session.scoped_permissions,
                         grant=prepared.child_grant,
                         target_scope=prepared.target_scope,
                     )
@@ -735,7 +717,7 @@ def _persist_start(
                         actor_id=prepared.actor_id,
                     )
                     reservation = _reserve_http_idempotency_in_current_transaction(
-                        connection=connection,
+                        registry=session.idempotency,
                         prepared=prepared,
                         job=job,
                         now=now,
@@ -778,7 +760,7 @@ def _persist_start(
                             actor_id=prepared.actor_id,
                         )
                     final_record = _complete_http_idempotency_in_current_transaction(
-                        connection=connection,
+                        registry=session.idempotency,
                         prepared=prepared,
                         job=job,
                         expected_reservation=(
@@ -825,16 +807,10 @@ def _persist_start(
             reason=OUTCOME_UNKNOWN_REASON,
             job=job,
         )
-    except DATABASE_OPERATION_ERRORS as exc:
-        if _ONE_LIVE_BUILD_CONSTRAINT in str(exc):
-            return _MemoryRevectorizationPersistenceResult(
-                state="conflict",
-                reason=LIVE_BUILD_CONFLICT_REASON,
-                job=None,
-            )
+    except MemoryRevectorizeLiveBuildConflict:
         return _MemoryRevectorizationPersistenceResult(
-            state="unavailable",
-            reason=UNAVAILABLE_REASON,
+            state="conflict",
+            reason=LIVE_BUILD_CONFLICT_REASON,
             job=None,
         )
     except Exception:
@@ -847,12 +823,12 @@ def _persist_start(
 
 def _revalidate_settings_in_current_transaction(
     *,
-    store: SQLitePluginSettingsStore,
+    store: PluginSettingsStore,
     desired_target: _MemoryRevectorizationDesiredTarget,
 ) -> None:
     try:
         current = store.get(plugin_id=desired_target.settings_snapshot.plugin_id)
-    except PluginSettingsStorageError:
+    except Exception:
         raise _MemoryRevectorizationStartUnavailable from None
     expected = desired_target.settings_snapshot
     if current is None or current.revision != expected.revision:
@@ -868,7 +844,7 @@ def _revalidate_settings_in_current_transaction(
 
 def _revalidate_child_grant_in_current_transaction(
     *,
-    store: SQLiteScopedPermissionGrantStore,
+    store: ScopedPermissionGrantStore,
     grant: ScopedPermissionGrant,
     target_scope: ModelEmbeddingAuthorityScope,
 ) -> None:
@@ -885,7 +861,7 @@ def _revalidate_child_grant_in_current_transaction(
 
 def _reserve_http_idempotency_in_current_transaction(
     *,
-    connection: Any,
+    registry: CommandIdempotencyRegistry,
     prepared: _PreparedMemoryRevectorizationStart,
     job: Job,
     now: str,
@@ -897,7 +873,7 @@ def _reserve_http_idempotency_in_current_transaction(
         return None
     if prepared.idempotency_key is None:
         raise _MemoryRevectorizationStartUnavailable
-    return SQLiteCommandIdempotencyRegistry(connection).reserve(
+    return registry.reserve(
         scope=prepared.idempotency_scope,
         idempotency_key=prepared.idempotency_key,
         request_digest=prepared.job_metadata.payload["idempotency_request_digest"],
@@ -910,7 +886,7 @@ def _reserve_http_idempotency_in_current_transaction(
 
 def _complete_http_idempotency_in_current_transaction(
     *,
-    connection: Any,
+    registry: CommandIdempotencyRegistry,
     prepared: _PreparedMemoryRevectorizationStart,
     job: Job,
     expected_reservation: CommandIdempotencyRecord | None,
@@ -920,7 +896,7 @@ def _complete_http_idempotency_in_current_transaction(
         return None
     if prepared.idempotency_key is None or expected_reservation is None:
         raise _MemoryRevectorizationStartUnavailable
-    return SQLiteCommandIdempotencyRegistry(connection).complete(
+    return registry.complete(
         expected_reservation=expected_reservation,
         scope=prepared.idempotency_scope,
         idempotency_key=prepared.idempotency_key,
@@ -934,7 +910,7 @@ def _complete_http_idempotency_in_current_transaction(
 
 def _result_from_idempotency_replay(
     *,
-    runtime_store: SQLiteRuntimeStore,
+    runtime_store: RuntimeStore,
     reservation: CommandIdempotencyReservationResult,
 ) -> _MemoryRevectorizationPersistenceResult:
     record = reservation.record

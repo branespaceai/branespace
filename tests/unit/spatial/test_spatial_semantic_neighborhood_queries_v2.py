@@ -36,6 +36,7 @@ from branespace.kernel.domain.spatial.semantic_neighborhood_rank_v2 import (
     SpatialSemanticNeighborhoodRankV2Request,
     SpatialSemanticNeighborhoodRankV2Response,
 )
+from tests.support.conversations.fixtures import ProjectionOnlyStorage
 
 
 class SpatialSemanticNeighborhoodV2ServiceTests(unittest.TestCase):
@@ -98,8 +99,8 @@ class SpatialSemanticNeighborhoodV2ServiceTests(unittest.TestCase):
         with (
             patch.object(subject, "_materialize_records", _materialize),
             patch.object(
-                subject,
-                "_read_candidate_snapshot",
+                service._storage,
+                "read_for_home",
                 return_value=candidate_snapshot,
             ),
         ):
@@ -460,6 +461,9 @@ class _Service(subject.SpatialSemanticNeighborhoodV2Service):
         self.requests: list[SpatialSemanticNeighborhoodRankV2Request] = []
         self._candidate_records = candidate_records
         super().__init__(
+            storage_provider=ProjectionOnlyStorage(
+                {_id(1), *(r.session_id for r in candidate_records)}
+            ),
             app_home=Path("/tmp/spatial-message-v2-service-test"),
             plugin_source_roots=(),
             runtime_loading_result=runtime,

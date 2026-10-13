@@ -36,14 +36,12 @@ from branespace.kernel.domain.tools.agent.values.primitives import (
     require_correlation_id,
 )
 from branespace.kernel.ports.substrate.transactions import TransactionScope
-
-
-class ToolApprovalPersistenceError(RuntimeError):
-    """No raw database, record or proposal values cross this failure boundary."""
-
-
-class ToolApprovalCompareAndSetError(ToolApprovalPersistenceError):
-    """The caller's expected approval revision no longer matches canonical state."""
+from branespace.kernel.ports.tools.approvals import (
+    ToolApprovalCompareAndSetError as ToolApprovalCompareAndSetError,
+)
+from branespace.kernel.ports.tools.approvals import (
+    ToolApprovalPersistenceError as ToolApprovalPersistenceError,
+)
 
 
 class SQLiteToolOperationApprovalStore:
@@ -54,6 +52,14 @@ class SQLiteToolOperationApprovalStore:
         self._branes = SQLiteBraneStore(connection)
         self._delegations = SQLiteToolDelegationStore(connection, transactions=transactions)
         self._remembered = SQLiteRememberedToolApprovalStore(connection, transactions=transactions)
+
+    @property
+    def remembered(self):
+        return self._remembered
+
+    @property
+    def delegations(self):
+        return self._delegations
 
     def list_for_run(self, run_id: str) -> tuple[ToolOperationApproval, ...]:
         """Bounded canonical approval inventory; mutable rows cannot add authority."""
@@ -126,6 +132,22 @@ class SQLiteToolOperationApprovalStore:
             ):
                 raise ToolApprovalPersistenceError("approval_projection_mismatch")
             return canonical
+
+    def source_event_id(self, approval: ToolOperationApproval) -> str:
+        if type(approval) is not ToolOperationApproval:
+            raise ToolApprovalPersistenceError("approval_record_invalid")
+        with (
+            self._read_boundary(),
+            nullcontext()
+            if self._connection.in_transaction
+            else sqlite_read_snapshot(self._connection),
+        ):
+            if self.get_by_id(approval.payload["approval_id"]) != approval:
+                raise ToolApprovalCompareAndSetError("approval_compare_and_set_lost")
+            _, event_id, _ = self._lineage(approval.payload["approval_id"])
+            if event_id is None:
+                raise ToolApprovalPersistenceError("approval_event_lineage_missing")
+            return event_id
 
     def create_prepared(
         self, *, scope: TransactionScope, approval: ToolOperationApproval

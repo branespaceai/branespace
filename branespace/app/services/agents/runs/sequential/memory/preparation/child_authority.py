@@ -3,13 +3,15 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
-from contextlib import closing
 from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any
 
 from branespace.app.services.agents.tools.preparation.changes import (
     ProfilePreparationChangeTracker,
+)
+from branespace.app.services.extensions.management.persistence.storage import (
+    plugin_configuration_storage,
 )
 from branespace.app.services.extensions.runtime import (
     ModelInferenceProviderAuthorityDescriptor,
@@ -52,11 +54,6 @@ from branespace.app.services.models.embedding.bindings import (
     _revalidate_profile_scoped_model_embedding_operation_binding,
     resolve_model_embedding_operation_binding,
 )
-from branespace.data_layer.sqlite.database.manager import (
-    connect_readonly_database,
-    database_path,
-)
-from branespace.data_layer.sqlite.governance.connections.store import SQLiteConnectionStore
 from branespace.kernel.domain.governance.permissions import RiskClass
 from branespace.kernel.domain.memory.memory_operations import (
     MEMORY_OBSERVE_CAPABILITY_NAME,
@@ -127,10 +124,16 @@ def prepare_sequential_memory_child_authority(
 
 def _prepare_sequential_memory_child_authority_currentness(*, preset_id, **inputs):
     """Observe child metadata before a writer; retain only exact host-side checks."""
-    tracker = ProfilePreparationChangeTracker(inputs["app_home"])
+    publication = inputs["runtime_snapshot"]._publication_metadata
+    provider = plugin_configuration_storage(
+        inputs["app_home"], None if publication is None else publication.storage_provider
+    )
+    tracker = ProfilePreparationChangeTracker(inputs["app_home"], storage_provider=provider)
     try:
         cursor = tracker.acquire_snapshot()
-        prepared = _prepare_child_authority(**inputs, _retained=(tracker, cursor, preset_id))
+        prepared = _prepare_child_authority(
+            **inputs, _retained=(tracker, cursor, preset_id, provider)
+        )
         prepared.require_current(prepared.authority)
         return prepared
     except BaseException:
@@ -341,7 +344,7 @@ def _prepare_child_authority(
         )
         if _retained is None:
             return authority
-        tracker, cursor, preset_id = _retained
+        tracker, cursor, preset_id, provider = _retained
         if selected_plugins != {
             memory_plugin_id,
             recall.provider_contract.steward_plugin_id,
@@ -371,7 +374,7 @@ def _prepare_child_authority(
             embedding_currentness,
             tracker,
             cursor,
-            _child_dependency_keys(app_home, preset_id, selected_plugins, requirements),
+            _child_dependency_keys(provider, preset_id, selected_plugins, requirements),
         )
     except SequentialMemoryChildAuthorityUnavailable:
         raise
@@ -487,11 +490,11 @@ def _require_retention_references(runtime, provider_id, expected):
                 raise ValueError
 
 
-def _child_dependency_keys(home, preset_id, plugin_ids, requirements):
+def _child_dependency_keys(provider, preset_id, plugin_ids, requirements):
     dependencies = {("profile", preset_id), *(("plugin", item) for item in plugin_ids)}
     connection_types = {item.connection_type_id for item in requirements} - {None}
-    with closing(connect_readonly_database(database_path(home))) as connection:
-        store = SQLiteConnectionStore(connection)
+    with provider.session(readonly=True) as session, session.read_snapshot():
+        store = session.connections
         for connection_type in connection_types:
             dependencies.add(("connection_type", connection_type))
             selected = store.get_global_default(connection_type)

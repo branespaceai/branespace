@@ -8,9 +8,6 @@ from uuid import uuid4
 from branespace.app.services.agents.runs.sequential.callbacks.computer.execution.inspection import (
     SequentialRunComputerOperationInspector,
 )
-from branespace.app.services.agents.runs.sequential.callbacks.computer.execution.sqlite_inspection import (
-    SQLiteSequentialRunComputerOperationInspectionSnapshotReader,
-)
 from branespace.data_layer.sqlite.agents.delegations import (
     SQLiteSequentialRunComputerExecutionStore,
     SQLiteSequentialRunDelegationStore,
@@ -88,6 +85,9 @@ from branespace.kernel.ports.computer.computer_executions import (
 )
 from tests.support.agents.sequential.operation_inspection import (
     assert_private_operation_inspection,
+)
+from tests.support.agents.storage_inspection.computer import (
+    SQLiteSequentialRunComputerOperationInspectionSnapshotReader,
 )
 from tests.support.computer.persistence.sqlite import (
     ONE_MINUTE_LATER,

@@ -11,17 +11,11 @@ from typing import Any
 from branespace.app.services.extensions.domain_records.authority import (
     ResolvedDomainRecordAuthority,
 )
-from branespace.data_layer.sqlite.database.manager import (
-    DatabaseSessionError,
-    DatabaseSessionFactory,
-)
-from branespace.data_layer.sqlite.extensions.domain_records.store import (
+from branespace.kernel.domain.capabilities.contract_encoding import canonical_json_bytes
+from branespace.kernel.domain.domain_records.changes import DOMAIN_RECORD_EVENT_SOURCE
+from branespace.kernel.domain.domain_records.projections import (
     DomainRecordProjectionConflict,
 )
-from branespace.data_layer.sqlite.relevance.projections.domain_record_changes import (
-    DOMAIN_RECORD_EVENT_SOURCE,
-)
-from branespace.kernel.domain.capabilities.contract_encoding import canonical_json_bytes
 from branespace.kernel.domain.extensions.domain_record_authorities import (
     DomainRecordAuthorityKind,
 )
@@ -34,8 +28,9 @@ from branespace.kernel.domain.relevance.host_projection_jobs import (
     RelevanceHostProjectionFacetSet,
     derive_relevance_host_projection_maintenance_route_digest,
 )
+from branespace.kernel.domain.substrate.storage import CoreStorageUnavailable
 
-from .canonical import canonical_source_identity, canonical_source_revision
+from .canonical import canonical_source_identity, is_message_source
 from .routes import ActivatedRelevanceSource, SealedRelevanceRoute
 
 RELEVANCE_HOST_LOCAL_SOURCE_COORDINATE_SCHEMA_ID = (
@@ -259,16 +254,17 @@ def build_relevance_source_scope_facts(
 
 def resolve_core_local_domain_record_relevance_source_coordinate(
     *,
-    database_sessions: DatabaseSessionFactory,
     source: ActivatedRelevanceSource,
     selected_authority: ResolvedDomainRecordAuthority,
     sealed_route: SealedRelevanceRoute,
+    source_storage,
 ) -> RelevanceHostLocalSourceCoordinate:
     """Resolve the canonical Core-local domain-record feed and current watermark."""
 
     try:
         if (
-            type(source) is not ActivatedRelevanceSource
+            source_storage is None
+            or type(source) is not ActivatedRelevanceSource
             or type(selected_authority) is not ResolvedDomainRecordAuthority
             or type(sealed_route) is not SealedRelevanceRoute
             or selected_authority.mode.kind is not DomainRecordAuthorityKind.CORE_LOCAL
@@ -319,8 +315,12 @@ def resolve_core_local_domain_record_relevance_source_coordinate(
                 ),
             }
         )
-        with database_sessions.readonly() as connection:
-            corpus_revision, _latest_event_sequence = canonical_source_revision(connection, source)
+        if is_message_source(source):
+            corpus_revision, _latest_event_sequence = source_storage.messages.current_revision()
+        else:
+            corpus_revision, _latest_event_sequence = (
+                source_storage.domain_records.corpus_revision()
+            )
         return RelevanceHostLocalSourceCoordinate(
             schema_id=RELEVANCE_HOST_LOCAL_SOURCE_COORDINATE_SCHEMA_ID,
             schema_version=1,
@@ -333,7 +333,12 @@ def resolve_core_local_domain_record_relevance_source_coordinate(
             authority_binding_digest=scope.authority_binding_digest,
             facet_set=facet_set,
         )
-    except DomainRecordProjectionConflict, DatabaseSessionError, TypeError, ValueError:
+    except (
+        DomainRecordProjectionConflict,
+        CoreStorageUnavailable,
+        TypeError,
+        ValueError,
+    ):
         raise RelevanceSourceCoordinateUnavailable(
             "Core-local relevance source coordinate is unavailable."
         ) from None

@@ -297,6 +297,13 @@ class ArchitectureBoundaryTests(unittest.TestCase):
             Path("app/runtime/agent_worker/recipe.py"),
         }
         allowed_subprocess_paths = {
+            # ADR-174/175: the concrete storage adapter owns bounded native
+            # archive processes under the independent maintenance authority.
+            # This admits subprocess custody only, never dynamic plugin loading.
+            Path("data_layer/postgresql/database/native_tools.py"),
+            # ADR-174: issuer and managed-service HTTPS share this exact bounded
+            # request worker owner for DNS/TLS/cancellation custody.
+            Path("app/runtime/managed/issuer_transport.py"),
             # ADR-162/164: exact Core/Shell bootstrap and child-process custody.
             Path("app/runtime/web_shell/supervisor.py"),
             Path("app/runtime/web_shell/processes.py"),
@@ -437,6 +444,9 @@ class ArchitectureBoundaryTests(unittest.TestCase):
             Path("app/services/memory/operation_coordination/plans/runtime_evidence.py"),
             # ADR-121 reacquires the exact Job-bound Memory handler here.
             Path("app/services/memory/revectorizations/execution/reacquisition.py"),
+            # ADR-121/123: the bound Memory pair retains and rechecks opaque
+            # retention-handler identity; this preparation never invokes it.
+            Path("app/services/agents/runs/sequential/memory/preparation/child_authority.py"),
             # ADR-131 revalidates one exact provider handler before its bounded
             # account-scoped metadata read; it never invokes that handler.
             Path("app/services/models/provider_account_catalog/queries.py"),
@@ -445,7 +455,13 @@ class ArchitectureBoundaryTests(unittest.TestCase):
             Path("app/services/agents/tools/preparation/snapshot.py"),
             # ADR-156/161: sealed, authority-affine Relevance invocation and currentness.
             Path("app/services/relevance/query/invocations.py"),
+            # ADR-156: the membrane's selected handler receives this sealed,
+            # operation-bound context wrapper, revoked when the callback exits.
+            Path("app/services/relevance/runtime/query_invocation.py"),
             Path("app/services/relevance/sources/routes.py"),
+            # ADR-170: exact channel selection enters the existing invocation
+            # membrane with live route/operation custody and registered contracts.
+            Path("app/services/governance/remote_channels/commands.py"),
             # ADR-159: exact finite Profile preparation, current selection and invocation.
             Path("app/services/agents/tools/preparation/model.py"),
             Path("app/services/agents/tools/authority/admission.py"),

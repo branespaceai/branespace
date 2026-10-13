@@ -1,48 +1,64 @@
 """Small transaction adapters for host-authored operational observations."""
 
 from contextlib import contextmanager
-from pathlib import Path
 
-from branespace.data_layer.sqlite.database.manager import (
-    SQLiteDatabaseSessionFactory,
-    database_path,
-)
-from branespace.data_layer.sqlite.operational_failures.store import SQLiteOperationalFailureStore
-from branespace.data_layer.sqlite.substrate.branes.store import SQLiteBraneStore
-from branespace.data_layer.sqlite.substrate.events.store import SQLiteEventStore
-from branespace.data_layer.sqlite.substrate.relations.store import SQLiteRelationStore
-from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
 from branespace.kernel.services.status.operational import OperationalFailureService
 
 
-def service_for_connection(connection):
-    transactions = SQLiteUnitOfWork(connection)
-    store = SQLiteOperationalFailureStore(connection)
-    service = OperationalFailureService(
-        store=store,
-        events=SQLiteEventStore(connection),
-        branes=SQLiteBraneStore(connection),
-        relations=SQLiteRelationStore(connection),
-        transactions=transactions,
+class _OperationalTransactions:
+    """Bind every operational graph participant to the selected owner's session."""
+
+    def __init__(self, session, expected_history=None):
+        self._session = session
+        self._expected_history = expected_history
+
+    def require_active(self, scope):
+        self._session.require_participants(scope)
+        self._session.history.require_current(self._expected_history, scope=scope)
+
+    @contextmanager
+    def transaction(self):
+        with self._session.transactions.transaction() as scope:
+            self.require_active(scope)
+            yield scope
+            self.require_active(scope)
+
+
+def service_for_session(session, *, expected_history=None):
+    transactions = _OperationalTransactions(session, expected_history)
+    store = session.operational_failures
+    return (
+        OperationalFailureService(
+            store=store,
+            events=session.events,
+            branes=session.branes,
+            relations=session.relations,
+            transactions=transactions,
+        ),
+        transactions,
+        store,
     )
-    return service, transactions, store
 
 
 @contextmanager
-def operational_connection(home: Path, connection=None, *, readonly=False):
-    if connection is not None:
-        yield connection
-    else:
-        sessions = SQLiteDatabaseSessionFactory(database_path(home))
-        with sessions.readonly() if readonly else sessions.existing() as opened:
-            yield opened
+def _operational_services(*, readonly=False, storage_provider, expected_history=None):
+    with storage_provider.session(readonly=readonly) as session:
+        if readonly:
+            with session.read_snapshot():
+                history = session.history.require_current(expected_history)
+                yield service_for_session(session, expected_history=history)
+                session.history.require_current(history)
+        else:
+            yield service_for_session(session, expected_history=expected_history)
 
 
-def record_observation(home, observation, connection=None):
+def record_observation(home, observation, *, storage_provider, expected_history=None):
     """Report a known boundary failure without replacing its original outcome."""
     try:
-        with operational_connection(home, connection) as opened:
-            service, transactions, _ = service_for_connection(opened)
+        with _operational_services(
+            storage_provider=storage_provider, expected_history=expected_history
+        ) as owners:
+            service, transactions, _ = owners
             with transactions.transaction() as scope:
                 return service.observe_failure(observation, scope=scope)
     except Exception:
@@ -50,33 +66,38 @@ def record_observation(home, observation, connection=None):
         return None
 
 
-def read_active_failure(home, problem_key, connection=None):
+def read_active_failure(problem_key, *, storage_provider, expected_history=None):
     """Capture an optional prior revision; None supplies no resolution proof."""
     try:
-        with operational_connection(home, connection, readonly=True) as opened:
-            return SQLiteOperationalFailureStore(opened).get_active(problem_key)
+        with _operational_services(
+            readonly=True,
+            storage_provider=storage_provider,
+            expected_history=expected_history,
+        ) as (_, _, store):
+            store.require_ready()
+            return store.get_active(problem_key)
     except Exception:
         # A lookup loses no new observation. Skip conditional resolution; later
         # failures still publish independently and status validates its own read.
         return None
 
 
-def read_failure_history(connection, failure_id, *, limit=100, after=0):
-    """Read canonical episode history on the caller's existing snapshot."""
-    return SQLiteOperationalFailureStore(connection).history(failure_id, limit=limit, after=after)
-
-
-def list_active_failures(connection, *, limit=100, after=""):
-    """Read the bounded active projection on the caller's existing snapshot."""
-    return SQLiteOperationalFailureStore(connection).list_active(limit=limit, after=after)
-
-
-def resolve_observation(home, failure_id, expected_revision, evidence, connection=None):
+def resolve_observation(
+    home,
+    failure_id,
+    expected_revision,
+    evidence,
+    *,
+    storage_provider,
+    expected_history=None,
+):
     from branespace.kernel.domain.substrate.operational_failures import OperationalFailureConflict
 
     try:
-        with operational_connection(home, connection) as opened:
-            service, transactions, _ = service_for_connection(opened)
+        with _operational_services(
+            storage_provider=storage_provider, expected_history=expected_history
+        ) as owners:
+            service, transactions, _ = owners
             with transactions.transaction() as scope:
                 return service.resolve_failure(
                     failure_id=failure_id,
@@ -91,13 +112,15 @@ def resolve_observation(home, failure_id, expected_revision, evidence, connectio
         return None
 
 
-def mark_reporting_unavailable(home):
+def mark_reporting_unavailable(home, *, storage_provider=None):
     import logging
 
     from branespace.data_layer.sqlite.operational_failures.reporting_health import (
         mark_reporting_unavailable as mark,
     )
 
+    # This negative local marker is separate custody from either selected Core
+    # database. Failure never opens or creates a fallback SQLite authority.
     try:
         mark(home)
     except OSError:

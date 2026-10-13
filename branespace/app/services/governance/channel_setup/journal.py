@@ -1,13 +1,7 @@
 """Existing command reservations fence duplicated HTTP effects across restarts."""
 
-from contextlib import closing
 from datetime import UTC, datetime, timedelta
 
-from branespace.data_layer.sqlite.database.manager import connect_existing_database, database_path
-from branespace.data_layer.sqlite.governance.command_idempotency.store import (
-    SQLiteCommandIdempotencyRegistry,
-)
-from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
 from branespace.kernel.domain.governance.command_idempotency import (
     CommandIdempotencyReservationState,
     CommandIdempotencyScope,
@@ -17,7 +11,7 @@ from branespace.kernel.domain.governance.command_idempotency import (
 from .reviews import ChannelSetupConflict
 
 
-def reserve(home, *, action_id, operation, payload):
+def reserve(home, *, action_id, operation, payload, storage_provider):
     scope = CommandIdempotencyScope(
         command_name="kernel.channel_setup." + operation,
         command_origin="local.http",
@@ -26,10 +20,11 @@ def reserve(home, *, action_id, operation, payload):
     )
     now = datetime.now(UTC)
     with (
-        closing(connect_existing_database(database_path(home))) as connection,
-        SQLiteUnitOfWork(connection).transaction(),
+        storage_provider.session() as session,
+        session.transaction() as transaction_scope,
     ):
-        reservation = SQLiteCommandIdempotencyRegistry(connection).reserve(
+        session.require_participants(transaction_scope)
+        reservation = session.idempotency.reserve(
             scope=scope,
             idempotency_key=action_id,
             request_digest=command_idempotency_request_digest(scope=scope, payload=payload),
@@ -43,13 +38,14 @@ def reserve(home, *, action_id, operation, payload):
     return reservation
 
 
-def finish(home, reservation):
+def finish(home, reservation, *, storage_provider):
     record = reservation.record
     with (
-        closing(connect_existing_database(database_path(home))) as connection,
-        SQLiteUnitOfWork(connection).transaction(),
+        storage_provider.session() as session,
+        session.transaction() as transaction_scope,
     ):
-        SQLiteCommandIdempotencyRegistry(connection).complete(
+        session.require_participants(transaction_scope)
+        session.idempotency.complete(
             expected_reservation=record,
             scope=record.scope,
             idempotency_key=record.idempotency_key,

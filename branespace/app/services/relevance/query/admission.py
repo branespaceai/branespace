@@ -3,14 +3,10 @@
 import uuid
 from dataclasses import replace
 
-from branespace.data_layer.sqlite.database.manager import DatabaseSessionError
-from branespace.data_layer.sqlite.relevance.queries.store import (
-    RelevanceQueryOperationConflict,
-    RelevanceQueryRouteBusy,
-    SQLiteRelevanceQueryOperationStore,
+from branespace.app.services.relevance.persistence.operations import (
+    ReceiptIdentityUnavailable,
+    query_storage,
 )
-from branespace.data_layer.sqlite.transactions.snapshots import sqlite_read_snapshot
-from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
 from branespace.kernel.domain.extensions.relevance_declarations import RelevanceRouteKind
 from branespace.kernel.domain.relevance.query_operations import (
     RelevanceQueryOperationKind,
@@ -18,6 +14,12 @@ from branespace.kernel.domain.relevance.query_operations import (
     RelevanceQueryOperationState,
 )
 from branespace.kernel.domain.relevance.query_v1 import RelevanceQueryAuthorityScope
+from branespace.kernel.domain.substrate.storage import CoreStorageUnavailable
+from branespace.kernel.ports.agents.conversation_storage import ConversationStorageError
+from branespace.kernel.ports.relevance.relevance_queries import (
+    RelevanceQueryOperationConflict,
+    RelevanceQueryRouteBusy,
+)
 from branespace.kernel.ports.substrate.transactions import (
     TransactionError,
     TransactionOutcomeUnknownError,
@@ -87,13 +89,13 @@ class _ProductionRelevanceQueryAdmissionMixin:
         try:
             with self._settlement_recovery.reserve(operation_id):
                 try:
-                    with (
-                        self._database_sessions.existing() as connection,
-                        SQLiteUnitOfWork(connection).transaction(),
-                    ):
-                        operation = SQLiteRelevanceQueryOperationStore(connection).create(
-                            **coordinates, now=now
-                        )
+                    with query_storage(self) as storage, storage.transaction():
+                        if (
+                            storage.session is not None
+                            and kind is RelevanceQueryOperationKind.QUERY
+                        ):
+                            storage.source.require_owned_conversation(focus_session_id)
+                        operation = storage.queries.create(**coordinates, now=now)
                 except TransactionOutcomeUnknownError as error:
                     creation_error = error
                     if operation is None:
@@ -131,11 +133,9 @@ class _ProductionRelevanceQueryAdmissionMixin:
         *,
         authority_scope: RelevanceQueryAuthorityScope,
     ) -> RelevanceQueryOperationRecord:
-        with (
-            self._database_sessions.existing() as connection,
-            SQLiteUnitOfWork(connection).transaction(),
-        ):
-            return SQLiteRelevanceQueryOperationStore(connection).bind_authority_scope(
+        with query_storage(self) as storage, storage.transaction():
+            storage.retained_operation(operation)
+            return storage.queries.bind_authority_scope(
                 operation_id=operation.operation_id,
                 operation_nonce=operation.operation_nonce,
                 authority_scope_digest=authority_scope.digest,
@@ -152,11 +152,9 @@ class _ProductionRelevanceQueryAdmissionMixin:
         if nonce != operation.operation_nonce:
             return False
         try:
-            with (
-                self._database_sessions.existing() as connection,
-                SQLiteUnitOfWork(connection).transaction(),
-            ):
-                SQLiteRelevanceQueryOperationStore(connection).consume_nonce(
+            with query_storage(self) as storage, storage.transaction():
+                storage.retained_operation(operation)
+                storage.queries.consume_nonce(
                     operation_id=operation.operation_id,
                     operation_nonce=nonce,
                     operation_kind=operation.operation_kind,
@@ -164,7 +162,13 @@ class _ProductionRelevanceQueryAdmissionMixin:
                     now=_timestamp(self._clock()),
                 )
             return True
-        except DatabaseSessionError, RelevanceQueryOperationConflict, TransactionError:
+        except (
+            CoreStorageUnavailable,
+            ConversationStorageError,
+            ReceiptIdentityUnavailable,
+            RelevanceQueryOperationConflict,
+            TransactionError,
+        ):
             return False
 
     def query(
@@ -221,11 +225,13 @@ class _ProductionRelevanceQueryAdmissionMixin:
             return ()
         proved = []
         try:
-            with self._database_sessions.readonly() as connection, sqlite_read_snapshot(connection):
-                store = SQLiteRelevanceQueryOperationStore(connection)
+            with query_storage(self, readonly=True) as storage, storage.snapshot():
+                store = storage.queries
                 for lane in lanes:
                     request = lane.request
                     current = store.get(request.operation_id)
+                    if current is not None:
+                        storage.require_operation(current)
                     if (
                         current is None
                         or current.state is not RelevanceQueryOperationState.FAILED

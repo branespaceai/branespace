@@ -1,13 +1,14 @@
 from __future__ import annotations
 
 from collections.abc import Iterable, Mapping
-from contextlib import closing
+from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Protocol
 
 from branespace.app.services.extensions.domain_records.authority import (
     DomainRecordAuthorityUnavailable,
+    core_local_record_storage,
     local_domain_record_authority_coordinate_digest,
     resolve_domain_record_authority,
 )
@@ -18,13 +19,10 @@ from branespace.app.services.extensions.domain_records.catalog import (
 )
 from branespace.app.services.extensions.management.settings import (
     PluginSettingsCommandValidationError,
-    PluginSettingsNotFoundError,
-    PluginSettingsQueryError,
     PluginSettingsRevisionConflictError,
     PluginSettingsSnapshotResult,
     PluginSettingsUnavailableError,
     PreparedPluginSettingsReplacement,
-    get_plugin_settings,
     prepare_plugin_settings_replacement,
     seal_domain_record_authority_settings_transition_admission,
 )
@@ -32,31 +30,11 @@ from branespace.app.services.extensions.management.settings.commands import (
     PluginSettingsContractResolutionError,
     resolve_activated_plugin_settings_schema,
 )
+from branespace.app.services.extensions.management.settings.queries import (
+    plugin_settings_snapshot_result,
+)
+from branespace.app.services.extensions.runtime import MountedPluginRuntime
 from branespace.bootstrap.home.paths import resolve_home
-from branespace.data_layer.sqlite.database.manager import (
-    DATABASE_OPERATION_ERRORS,
-    connect_existing_database,
-    database_path,
-)
-from branespace.data_layer.sqlite.extensions.plugin_settings.schema_current import (
-    SQLitePluginSettingsSchemaCurrentReader,
-)
-from branespace.data_layer.sqlite.extensions.plugin_settings.store import (
-    PluginSettingsStorageError,
-    SQLitePluginSettingsStore,
-)
-from branespace.data_layer.sqlite.governance.permissions.scoped_store import (
-    ScopedPermissionGrantReadError,
-    SQLiteScopedPermissionGrantStore,
-    query_scoped_permission_grants,
-    read_scoped_permission_grants,
-)
-from branespace.data_layer.sqlite.serialization.json_codec import JsonCodecError
-from branespace.data_layer.sqlite.substrate.events.store import SQLiteEventStore
-from branespace.data_layer.sqlite.transactions.unit_of_work import (
-    SQLiteUnitOfWork,
-    TransactionError,
-)
 from branespace.kernel.domain.domain_records.external_authority import (
     DOMAIN_RECORD_EXTERNAL_AUTHORITY_CAPABILITY_NAME,
     DOMAIN_RECORD_EXTERNAL_AUTHORITY_REQUIRED_RISK_CLASS,
@@ -82,8 +60,19 @@ from branespace.kernel.domain.substrate.json_values import (
     JsonValueValidationError,
     to_json_compatible,
 )
+from branespace.kernel.ports.agents.conversation_storage import (
+    ConversationStorageError,
+    ConversationStorageProvider,
+)
+from branespace.kernel.ports.extensions.configuration import PluginConfigurationStorageError
+from branespace.kernel.ports.extensions.plugin_settings import PluginSettingsStore
+from branespace.kernel.ports.governance.permissions import ScopedPermissionGrantReadError
 from branespace.kernel.ports.substrate.secrets import SecretVault
-from branespace.kernel.ports.substrate.transactions import TransactionScope
+from branespace.kernel.ports.substrate.transactions import (
+    TransactionError,
+    TransactionOutcomeUnknownError,
+    TransactionScope,
+)
 from branespace.kernel.services.extensions.plugin_settings import (
     PluginSettingsPersistenceError,
     PluginSettingsSchemaDriftError,
@@ -106,13 +95,15 @@ _ATOMIC_CEREMONY_ERRORS = (
     EventValidationError,
     PluginSettingsPersistenceError,
     PluginSettingsSchemaDriftError,
-    PluginSettingsStorageError,
+    PluginConfigurationStorageError,
     PluginSettingsValidationError,
     PermissionValidationError,
-    JsonCodecError,
+    ValueError,
     ScopedPermissionValidationError,
     TransactionError,
-    *DATABASE_OPERATION_ERRORS,
+    ConversationStorageError,
+    DomainRecordAuthorityUnavailable,
+    ScopedPermissionGrantReadError,
 )
 
 
@@ -185,26 +176,72 @@ class DomainRecordAuthorityCeremony:
         app_home: Path,
         plugin_source_roots: Iterable[Path],
         mounted_runtime: Any,
+        storage_provider: ConversationStorageProvider,
         vault: SecretVault,
         route_inspector: ExternalDomainRecordRouteInspector,
     ) -> None:
+        if storage_provider is None:
+            raise ValueError("Core storage provider is required for authority selection.")
         self._app_home = resolve_home(app_home)
         self._plugin_source_roots = tuple(Path(root) for root in plugin_source_roots)
         self._mounted_runtime = mounted_runtime
+        self._storage_provider = storage_provider
         self._vault = vault
         self._route_inspector = route_inspector
+        self._record_storage = None
 
     def list(self) -> tuple[DomainRecordAuthorityInspection, ...]:
-        grouped = self._authority_plugins()
-        return tuple(self._inspect_records(grouped[plugin_id]) for plugin_id in sorted(grouped))
+        with self._inspection_snapshot() as session:
+            grouped = self._authority_plugins(storage_session=session)
+            return tuple(
+                self._inspect_records(grouped[plugin_id], storage_session=session)
+                for plugin_id in sorted(grouped)
+            )
 
     def inspect(self, *, plugin_id: str) -> DomainRecordAuthorityInspection:
-        records = self._authority_plugins(include_implicit_local=True).get(plugin_id)
-        if records is None:
-            raise DomainRecordAuthorityCeremonyNotFound(
-                "Domain-record authority declaration was not found."
+        with self._inspection_snapshot() as session:
+            records = self._authority_plugins(
+                include_implicit_local=True, storage_session=session
+            ).get(plugin_id)
+            if records is None:
+                raise DomainRecordAuthorityCeremonyNotFound(
+                    "Domain-record authority declaration was not found."
+                )
+            return self._inspect_records(records, storage_session=session)
+
+    def _storage(self):
+        if self._record_storage is None:
+            self._record_storage = core_local_record_storage(
+                self._app_home,
+                provider=self._storage_provider,
+                mounted_runtime=(
+                    self._mounted_runtime
+                    if type(self._mounted_runtime) is MountedPluginRuntime
+                    else None
+                ),
+                source_roots=self._plugin_source_roots,
             )
-        return self._inspect_records(records)
+        return self._record_storage
+
+    @contextmanager
+    def _inspection_snapshot(self):
+        try:
+            storage = self._storage()
+            with storage.snapshot() as session:
+                yield session
+        except DomainRecordAuthorityUnavailable as exc:
+            raise DomainRecordAuthorityCeremonyUnavailable(
+                "Domain-record authority storage is unavailable."
+            ) from exc
+
+    @contextmanager
+    def _selection_transaction(self):
+        storage = self._storage()
+        with (
+            storage.open() as session,
+            storage.transaction(session) as scope,
+        ):
+            yield session, scope
 
     def select_external(
         self,
@@ -218,14 +255,18 @@ class DomainRecordAuthorityCeremony:
             raise DomainRecordAuthorityCeremonyRejected(
                 "Exact external domain-record authority was not authorized."
             )
-        records = self._require_records(plugin_id)
-        anchor = records[0]
+        with self._inspection_snapshot() as session:
+            records = self._require_records(plugin_id, storage_session=session)
+            anchor = records[0]
+            snapshot = self._settings(anchor, storage_session=session)
+            current = resolve_domain_record_authority(
+                app_home=self._app_home, activated=anchor, storage_session=session
+            )
         mode = _mode(anchor, mode_id)
         if mode.kind is not DomainRecordAuthorityKind.EXTERNAL_PROVIDER:
             raise DomainRecordAuthorityCeremonyRejected(
                 "The selected authority mode is not external."
             )
-        snapshot = self._settings(anchor)
         current_revision = None if snapshot is None else snapshot.revision
         if current_revision != expected_settings_revision:
             raise DomainRecordAuthorityCeremonyConflict(
@@ -255,43 +296,15 @@ class DomainRecordAuthorityCeremony:
                 "External domain-record authority prerequisites are incomplete."
             )
 
-        current = resolve_domain_record_authority(app_home=self._app_home, activated=anchor)
         prepared = None
-        if current.mode.id == mode.id:
-            pass
-        else:
-            admission = seal_domain_record_authority_settings_transition_admission(
-                plugin_id=anchor.declaring_plugin_id,
-                plugin_version=_required(anchor.plugin_version),
-                manifest_digest=_required(anchor.manifest_digest),
-                authority_declaration_digest=_required(anchor.authority_digest),
-                expected_revision=current_revision,
-                from_mode_id=current.mode.id,
-                to_mode_id=mode.id,
-                proposed_settings=proposed,
+        if current.mode.id != mode.id:
+            prepared = self._prepare_selection(
+                anchor=anchor,
+                current=current,
+                snapshot=snapshot,
+                proposed=proposed,
+                mode_id=mode.id,
             )
-            try:
-                prepared = prepare_plugin_settings_replacement(
-                    home=self._app_home,
-                    plugin_source_roots=self._plugin_source_roots,
-                    plugin_id=plugin_id,
-                    settings=proposed,
-                    expected_revision=current_revision,
-                    command_origin=LOCAL_HTTP_COMMAND_ORIGIN,
-                    domain_record_authority_transition_admission=admission,
-                )
-            except PluginSettingsRevisionConflictError as exc:
-                raise DomainRecordAuthorityCeremonyConflict(
-                    "Domain-record authority settings revision conflicted."
-                ) from exc
-            except PluginSettingsCommandValidationError as exc:
-                raise DomainRecordAuthorityCeremonyRejected(
-                    "Domain-record authority selection was rejected."
-                ) from exc
-            except PluginSettingsUnavailableError as exc:
-                raise DomainRecordAuthorityCeremonyUnavailable(
-                    "Domain-record authority settings are unavailable."
-                ) from exc
         self._commit_external_selection(
             plugin_id=plugin_id,
             mode_id=mode.id,
@@ -306,10 +319,13 @@ class DomainRecordAuthorityCeremony:
         plugin_id: str,
         expected_settings_revision: str | None,
     ) -> DomainRecordAuthorityInspection:
-        records = self._require_records(plugin_id)
-        anchor = records[0]
-        snapshot = self._settings(anchor)
-        current = resolve_domain_record_authority(app_home=self._app_home, activated=anchor)
+        with self._inspection_snapshot() as session:
+            records = self._require_records(plugin_id, storage_session=session)
+            anchor = records[0]
+            snapshot = self._settings(anchor, storage_session=session)
+            current = resolve_domain_record_authority(
+                app_home=self._app_home, activated=anchor, storage_session=session
+            )
         local = _local_mode(anchor)
         if local.kind is not DomainRecordAuthorityKind.CORE_LOCAL:
             raise DomainRecordAuthorityCeremonyUnavailable(
@@ -331,44 +347,55 @@ class DomainRecordAuthorityCeremony:
                 pointer=anchor.authority.selector_setting,
                 value=local.id,
             )
-            admission = seal_domain_record_authority_settings_transition_admission(
-                plugin_id=anchor.declaring_plugin_id,
-                plugin_version=_required(anchor.plugin_version),
-                manifest_digest=_required(anchor.manifest_digest),
-                authority_declaration_digest=_required(anchor.authority_digest),
-                expected_revision=snapshot.revision,
-                from_mode_id=current.mode.id,
-                to_mode_id=local.id,
-                proposed_settings=proposed,
+            prepared = self._prepare_selection(
+                anchor=anchor,
+                current=current,
+                snapshot=snapshot,
+                proposed=proposed,
+                mode_id=local.id,
             )
-            try:
-                prepared = prepare_plugin_settings_replacement(
-                    home=self._app_home,
-                    plugin_source_roots=self._plugin_source_roots,
-                    plugin_id=plugin_id,
-                    settings=proposed,
-                    expected_revision=snapshot.revision,
-                    command_origin=LOCAL_HTTP_COMMAND_ORIGIN,
-                    domain_record_authority_transition_admission=admission,
-                )
-            except PluginSettingsRevisionConflictError as exc:
-                raise DomainRecordAuthorityCeremonyConflict(
-                    "Domain-record authority settings revision conflicted."
-                ) from exc
-            except PluginSettingsCommandValidationError as exc:
-                raise DomainRecordAuthorityCeremonyRejected(
-                    "Domain-record authority selection was rejected."
-                ) from exc
-            except PluginSettingsUnavailableError as exc:
-                raise DomainRecordAuthorityCeremonyUnavailable(
-                    "Domain-record authority settings are unavailable."
-                ) from exc
         self._commit_local_selection(
             plugin_id=plugin_id,
             snapshot=snapshot,
             prepared=prepared,
         )
         return self.inspect(plugin_id=plugin_id)
+
+    def _prepare_selection(self, *, anchor, current, snapshot, proposed, mode_id):
+        revision = None if snapshot is None else snapshot.revision
+        admission = seal_domain_record_authority_settings_transition_admission(
+            plugin_id=anchor.declaring_plugin_id,
+            plugin_version=_required(anchor.plugin_version),
+            manifest_digest=_required(anchor.manifest_digest),
+            authority_declaration_digest=_required(anchor.authority_digest),
+            expected_revision=revision,
+            from_mode_id=current.mode.id,
+            to_mode_id=mode_id,
+            proposed_settings=proposed,
+        )
+        try:
+            return prepare_plugin_settings_replacement(
+                home=self._app_home,
+                plugin_source_roots=self._plugin_source_roots,
+                plugin_id=anchor.declaring_plugin_id,
+                settings=proposed,
+                expected_revision=revision,
+                command_origin=LOCAL_HTTP_COMMAND_ORIGIN,
+                domain_record_authority_transition_admission=admission,
+                storage_provider=self._storage().provider,
+            )
+        except PluginSettingsRevisionConflictError as exc:
+            raise DomainRecordAuthorityCeremonyConflict(
+                "Domain-record authority settings revision conflicted."
+            ) from exc
+        except PluginSettingsCommandValidationError as exc:
+            raise DomainRecordAuthorityCeremonyRejected(
+                "Domain-record authority selection was rejected."
+            ) from exc
+        except PluginSettingsUnavailableError as exc:
+            raise DomainRecordAuthorityCeremonyUnavailable(
+                "Domain-record authority settings are unavailable."
+            ) from exc
 
     def _commit_external_selection(
         self,
@@ -379,77 +406,75 @@ class DomainRecordAuthorityCeremony:
         prepared: PreparedPluginSettingsReplacement | None,
     ) -> None:
         try:
-            with closing(connect_existing_database(database_path(self._app_home))) as connection:
-                transactions = SQLiteUnitOfWork(connection)
-                settings_store = SQLitePluginSettingsStore(connection)
+            with self._selection_transaction() as (session, scope):
+                settings_store = session.settings
                 settings_service = PluginSettingsService(
                     settings=settings_store,
-                    events=SQLiteEventStore(connection),
-                    transactions=transactions,
+                    events=session.events,
+                    transactions=session.transactions,
                 )
-                grant_store = SQLiteScopedPermissionGrantStore(connection)
                 grant_service = ScopedPermissionGrantService(
-                    grants=grant_store,
-                    events=SQLiteEventStore(connection),
-                    transactions=transactions,
+                    grants=session.scoped_permissions,
+                    events=session.events,
+                    transactions=session.transactions,
                 )
-                with transactions.transaction() as scope:
-                    if prepared is None:
-                        if snapshot is None:
-                            raise DomainRecordAuthorityCeremonyUnavailable(
-                                "External domain-record authority settings are unavailable."
-                            )
-                        _require_current_settings_snapshot(
-                            settings_store=settings_store,
-                            plugin_id=plugin_id,
-                            expected=snapshot,
-                        )
-                        selected_revision = snapshot.revision
-                    else:
-                        persisted = settings_service.replace_in_current_transaction(
-                            scope=scope,
-                            schema_artifact=prepared.schema_artifact,
-                            document=prepared.document,
-                            expected_revision=prepared.expected_revision,
-                            actor_id=None,
-                            current_schema_artifact=SQLitePluginSettingsSchemaCurrentReader(
-                                connection=connection,
-                                resolver=prepared.schema_current_resolver,
-                            ),
-                        )
-                        selected_revision = persisted.revision
-
-                    selected = self._inspect_route(
-                        plugin_id=plugin_id,
-                        mode_id=mode_id,
-                        settings_revision=selected_revision,
-                    )
-                    if not selected.ready or selected.scope is None:
+                if prepared is None:
+                    if snapshot is None:
                         raise DomainRecordAuthorityCeremonyUnavailable(
-                            "External domain-record authority could not be sealed after selection."
+                            "External domain-record authority settings are unavailable."
                         )
-                    grant_service.grant_in_current_transaction(
-                        scope=scope,
-                        caller_plugin_id=plugin_id,
-                        capability_name=DOMAIN_RECORD_EXTERNAL_AUTHORITY_CAPABILITY_NAME,
-                        risk_class=DOMAIN_RECORD_EXTERNAL_AUTHORITY_REQUIRED_RISK_CLASS,
-                        authority_scope_schema_id=selected.scope.schema_id,
-                        authority_scope=selected.scope.payload,
-                        authority_scope_digest=selected.scope.digest,
-                        actor_id=None,
-                    )
-                    _revoke_external_grants_in_current_transaction(
-                        connection=connection,
-                        service=grant_service,
-                        scope=scope,
+                    _require_current_settings_snapshot(
+                        settings_store=settings_store,
                         plugin_id=plugin_id,
-                        keep_scope_digest=selected.scope.digest,
+                        expected=snapshot,
                     )
+                    selected_revision = snapshot.revision
+                else:
+                    persisted = settings_service.replace_in_current_transaction(
+                        scope=scope,
+                        schema_artifact=prepared.schema_artifact,
+                        document=prepared.document,
+                        expected_revision=prepared.expected_revision,
+                        actor_id=None,
+                        current_schema_artifact=session.settings_schema_reader(
+                            prepared.schema_current_resolver
+                        ),
+                    )
+                    selected_revision = persisted.revision
+
+                selected = self._inspect_route(
+                    plugin_id=plugin_id,
+                    mode_id=mode_id,
+                    settings_revision=selected_revision,
+                )
+                if not selected.ready or selected.scope is None:
+                    raise DomainRecordAuthorityCeremonyUnavailable(
+                        "External domain-record authority could not be sealed after selection."
+                    )
+                grant_service.grant_in_current_transaction(
+                    scope=scope,
+                    caller_plugin_id=plugin_id,
+                    capability_name=DOMAIN_RECORD_EXTERNAL_AUTHORITY_CAPABILITY_NAME,
+                    risk_class=DOMAIN_RECORD_EXTERNAL_AUTHORITY_REQUIRED_RISK_CLASS,
+                    authority_scope_schema_id=selected.scope.schema_id,
+                    authority_scope=selected.scope.payload,
+                    authority_scope_digest=selected.scope.digest,
+                    actor_id=None,
+                )
+                _revoke_external_grants_in_current_transaction(
+                    grants=session.scoped_permissions,
+                    service=grant_service,
+                    scope=scope,
+                    plugin_id=plugin_id,
+                    keep_scope_digest=selected.scope.digest,
+                )
         except KernelPluginSettingsRevisionConflictError as exc:
             raise DomainRecordAuthorityCeremonyConflict(
                 "Domain-record authority settings revision conflicted."
             ) from exc
         except DomainRecordAuthorityCeremonyError:
+            raise
+        except TransactionOutcomeUnknownError:
             raise
         except _ATOMIC_CEREMONY_ERRORS as exc:
             raise DomainRecordAuthorityCeremonyUnavailable(
@@ -464,49 +489,48 @@ class DomainRecordAuthorityCeremony:
         prepared: PreparedPluginSettingsReplacement | None,
     ) -> None:
         try:
-            with closing(connect_existing_database(database_path(self._app_home))) as connection:
-                transactions = SQLiteUnitOfWork(connection)
-                settings_store = SQLitePluginSettingsStore(connection)
+            with self._selection_transaction() as (session, scope):
+                settings_store = session.settings
                 grant_service = ScopedPermissionGrantService(
-                    grants=SQLiteScopedPermissionGrantStore(connection),
-                    events=SQLiteEventStore(connection),
-                    transactions=transactions,
+                    grants=session.scoped_permissions,
+                    events=session.events,
+                    transactions=session.transactions,
                 )
-                with transactions.transaction() as scope:
-                    if prepared is None:
-                        _require_current_settings_snapshot(
-                            settings_store=settings_store,
-                            plugin_id=plugin_id,
-                            expected=snapshot,
-                        )
-                    else:
-                        PluginSettingsService(
-                            settings=settings_store,
-                            events=SQLiteEventStore(connection),
-                            transactions=transactions,
-                        ).replace_in_current_transaction(
-                            scope=scope,
-                            schema_artifact=prepared.schema_artifact,
-                            document=prepared.document,
-                            expected_revision=prepared.expected_revision,
-                            actor_id=None,
-                            current_schema_artifact=SQLitePluginSettingsSchemaCurrentReader(
-                                connection=connection,
-                                resolver=prepared.schema_current_resolver,
-                            ),
-                        )
-                    _revoke_external_grants_in_current_transaction(
-                        connection=connection,
-                        service=grant_service,
-                        scope=scope,
+                if prepared is None:
+                    _require_current_settings_snapshot(
+                        settings_store=settings_store,
                         plugin_id=plugin_id,
-                        keep_scope_digest=None,
+                        expected=snapshot,
                     )
+                else:
+                    PluginSettingsService(
+                        settings=settings_store,
+                        events=session.events,
+                        transactions=session.transactions,
+                    ).replace_in_current_transaction(
+                        scope=scope,
+                        schema_artifact=prepared.schema_artifact,
+                        document=prepared.document,
+                        expected_revision=prepared.expected_revision,
+                        actor_id=None,
+                        current_schema_artifact=session.settings_schema_reader(
+                            prepared.schema_current_resolver
+                        ),
+                    )
+                _revoke_external_grants_in_current_transaction(
+                    grants=session.scoped_permissions,
+                    service=grant_service,
+                    scope=scope,
+                    plugin_id=plugin_id,
+                    keep_scope_digest=None,
+                )
         except KernelPluginSettingsRevisionConflictError as exc:
             raise DomainRecordAuthorityCeremonyConflict(
                 "Domain-record authority settings revision conflicted."
             ) from exc
         except DomainRecordAuthorityCeremonyError:
+            raise
+        except TransactionOutcomeUnknownError:
             raise
         except _ATOMIC_CEREMONY_ERRORS as exc:
             raise DomainRecordAuthorityCeremonyUnavailable(
@@ -516,10 +540,14 @@ class DomainRecordAuthorityCeremony:
     def _inspect_records(
         self,
         records: tuple[ActivatedDomainRecordType, ...],
+        *,
+        storage_session,
     ) -> DomainRecordAuthorityInspection:
         anchor = records[0]
         try:
-            resolved = resolve_domain_record_authority(app_home=self._app_home, activated=anchor)
+            resolved = resolve_domain_record_authority(
+                app_home=self._app_home, activated=anchor, storage_session=storage_session
+            )
         except DomainRecordAuthorityUnavailable as exc:
             raise DomainRecordAuthorityCeremonyUnavailable(str(exc)) from exc
         if anchor.authority is None:
@@ -545,7 +573,7 @@ class DomainRecordAuthorityCeremony:
                     selected=resolved,
                 ),
             )
-        settings = self._settings(anchor)
+        settings = self._settings(anchor, storage_session=storage_session)
         modes: list[DomainRecordAuthorityModeInspection] = []
         scope_digest = (
             local_domain_record_authority_coordinate_digest(records, selected=resolved)
@@ -595,6 +623,7 @@ class DomainRecordAuthorityCeremony:
                 and not self._scope_is_active(
                     plugin_id=anchor.declaring_plugin_id,
                     scope=route.scope,
+                    storage_session=storage_session,
                 )
             ):
                 blockers.append("authorization_required")
@@ -623,11 +652,13 @@ class DomainRecordAuthorityCeremony:
         self,
         *,
         include_implicit_local: bool = False,
+        storage_session,
     ) -> dict[str, tuple[ActivatedDomainRecordType, ...]]:
         try:
             catalog = list_activated_domain_record_types(
                 app_home=self._app_home,
                 plugin_source_roots=self._plugin_source_roots,
+                storage_session=storage_session,
             )
         except DomainRecordCatalogUnavailable as exc:
             raise DomainRecordAuthorityCeremonyUnavailable(
@@ -642,27 +673,26 @@ class DomainRecordAuthorityCeremony:
             for plugin_id, records in grouped.items()
         }
 
-    def _require_records(self, plugin_id: str) -> tuple[ActivatedDomainRecordType, ...]:
-        records = self._authority_plugins().get(plugin_id)
+    def _require_records(
+        self, plugin_id: str, *, storage_session
+    ) -> tuple[ActivatedDomainRecordType, ...]:
+        records = self._authority_plugins(storage_session=storage_session).get(plugin_id)
         if records is None:
             raise DomainRecordAuthorityCeremonyNotFound(
                 "Domain-record authority declaration was not found."
             )
         return records
 
-    def _settings(self, anchor: ActivatedDomainRecordType):
+    def _settings(self, anchor: ActivatedDomainRecordType, *, storage_session):
         try:
-            inspected = get_plugin_settings(
-                home=self._app_home,
-                plugin_id=anchor.declaring_plugin_id,
-            )
-        except PluginSettingsNotFoundError:
-            return None
-        except PluginSettingsQueryError as exc:
+            current = storage_session.settings.get(plugin_id=anchor.declaring_plugin_id)
+            snapshot = None if current is None else plugin_settings_snapshot_result(current)
+        except (PluginConfigurationStorageError, ConversationStorageError, ValueError) as exc:
             raise DomainRecordAuthorityCeremonyUnavailable(
                 "Domain-record authority settings are unavailable."
             ) from exc
-        snapshot = inspected.snapshot
+        if snapshot is None:
+            return None
         if (
             snapshot.plugin_version != anchor.plugin_version
             or snapshot.manifest_digest != anchor.manifest_digest
@@ -683,6 +713,7 @@ class DomainRecordAuthorityCeremony:
                 home=self._app_home,
                 plugin_source_roots=self._plugin_source_roots,
                 plugin_id=anchor.declaring_plugin_id,
+                storage_provider=self._storage().provider,
             )
         except PluginSettingsContractResolutionError as exc:
             raise DomainRecordAuthorityCeremonyUnavailable(
@@ -742,28 +773,30 @@ class DomainRecordAuthorityCeremony:
         *,
         plugin_id: str,
         scope: DomainRecordExternalAuthorityScope,
+        storage_session,
     ) -> bool:
         try:
-            grants = read_scoped_permission_grants(
-                database_path(self._app_home),
+            grant, _ = storage_session.scoped_permissions.get_current_with_event_revision(
                 caller_plugin_id=plugin_id,
                 capability_name=DOMAIN_RECORD_EXTERNAL_AUTHORITY_CAPABILITY_NAME,
                 risk_class=DOMAIN_RECORD_EXTERNAL_AUTHORITY_REQUIRED_RISK_CLASS,
                 authority_scope_schema_id=scope.schema_id,
                 authority_scope_digest=scope.digest,
-                status=ScopedPermissionGrantStatus.ACTIVE,
-                limit=2,
             )
         except ScopedPermissionGrantReadError as exc:
             raise DomainRecordAuthorityCeremonyUnavailable(
                 "External domain-record authority grant is unavailable."
             ) from exc
-        return len(grants) == 1 and grants[0].authority_scope == scope.payload
+        return (
+            grant is not None
+            and grant.status is ScopedPermissionGrantStatus.ACTIVE
+            and grant.authority_scope == scope.payload
+        )
 
 
 def _require_current_settings_snapshot(
     *,
-    settings_store: SQLitePluginSettingsStore,
+    settings_store: PluginSettingsStore,
     plugin_id: str,
     expected: PluginSettingsSnapshotResult | None,
 ) -> None:
@@ -789,34 +822,37 @@ def _require_current_settings_snapshot(
 
 def _revoke_external_grants_in_current_transaction(
     *,
-    connection: Any,
+    grants: Any,
     service: ScopedPermissionGrantService,
     scope: TransactionScope,
     plugin_id: str,
     keep_scope_digest: str | None,
 ) -> None:
-    grants = query_scoped_permission_grants(
-        connection,
-        caller_plugin_id=plugin_id,
-        capability_name=DOMAIN_RECORD_EXTERNAL_AUTHORITY_CAPABILITY_NAME,
-        risk_class=DOMAIN_RECORD_EXTERNAL_AUTHORITY_REQUIRED_RISK_CLASS,
-        authority_scope_schema_id=DOMAIN_RECORD_EXTERNAL_AUTHORITY_SCOPE_SCHEMA_ID,
-        authority_scope_digest=None,
-        status=ScopedPermissionGrantStatus.ACTIVE,
-        limit=None,
-    )
-    for grant in grants:
-        if grant.authority_scope_digest == keep_scope_digest:
-            continue
-        service.revoke_in_current_transaction(
-            scope=scope,
-            caller_plugin_id=grant.caller_plugin_id,
-            capability_name=grant.capability_name,
-            risk_class=grant.risk_class,
-            authority_scope_schema_id=grant.authority_scope_schema_id,
-            authority_scope_digest=grant.authority_scope_digest,
-            actor_id=None,
+    # Revoke bounded pages inside the same writer. The exact schema predicate
+    # precedes LIMIT, so unrelated grants cannot hide a later eligible page.
+    while True:
+        active = grants.list_current_grants(
+            caller_plugin_id=plugin_id,
+            capability_name=DOMAIN_RECORD_EXTERNAL_AUTHORITY_CAPABILITY_NAME,
+            risk_class=DOMAIN_RECORD_EXTERNAL_AUTHORITY_REQUIRED_RISK_CLASS,
+            authority_scope_schema_id=DOMAIN_RECORD_EXTERNAL_AUTHORITY_SCOPE_SCHEMA_ID,
+            status=ScopedPermissionGrantStatus.ACTIVE,
+            limit=128,
         )
+        for grant in active:
+            if grant.authority_scope_digest == keep_scope_digest:
+                continue
+            service.revoke_in_current_transaction(
+                scope=scope,
+                caller_plugin_id=grant.caller_plugin_id,
+                capability_name=grant.capability_name,
+                risk_class=grant.risk_class,
+                authority_scope_schema_id=grant.authority_scope_schema_id,
+                authority_scope_digest=grant.authority_scope_digest,
+                actor_id=None,
+            )
+        if len(active) < 128:
+            return
 
 
 def _mode(

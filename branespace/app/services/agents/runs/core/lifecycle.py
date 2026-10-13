@@ -1,18 +1,11 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
-from contextlib import closing
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from branespace.data_layer.sqlite.database.manager import (
-    connect_existing_database,
-    database_path,
-)
-from branespace.data_layer.sqlite.extensions.runtime.store import SQLiteRuntimeStore
-from branespace.data_layer.sqlite.substrate.events.store import SQLiteEventStore
-from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
+from branespace.app.services.governance.permissions.storage import select_permission_storage
 from branespace.kernel.domain.agents.memory_aware.memory_aware_authority import (
     AgentRunMemoryAwareAuthorityScope,
 )
@@ -49,6 +42,7 @@ from branespace.kernel.domain.extensions.runtime import (
     Run,
     RunState,
 )
+from branespace.kernel.ports.agents.conversation_storage import ConversationStorageSession
 from branespace.kernel.ports.substrate.transactions import (
     TransactionOutcomeUnknownError,
     TransactionScope,
@@ -88,6 +82,7 @@ def initialize_agent_run_lifecycle(
     model_authority_scope_digest: str,
     initiator: AgentRunInitiator | None = None,
     execution_profile: str = AGENT_RUN_EXECUTION_PROFILE,
+    storage_provider=None,
 ) -> AgentRunInitializationResult:
     resolved_initiator = _resolve_initiator(
         initiator=initiator,
@@ -124,6 +119,7 @@ def initialize_agent_run_lifecycle(
         app_home=app_home,
         job_payload=job_payload,
         move_payload=move_payload,
+        storage_provider=storage_provider,
     )
 
 
@@ -134,6 +130,7 @@ def initialize_memory_aware_agent_run_lifecycle(
     initiator: AgentRunInitiator,
     binding: AgentRunMemoryAwareBinding,
     authority_scope: AgentRunMemoryAwareAuthorityScope,
+    storage_provider=None,
 ) -> AgentRunInitializationResult:
     """Initialize the exact Memory-aware single-Move lifecycle."""
     try:
@@ -158,7 +155,71 @@ def initialize_memory_aware_agent_run_lifecycle(
         app_home=app_home,
         job_payload=job_payload,
         move_payload=move_payload,
+        storage_provider=storage_provider,
     )
+
+
+@dataclass(slots=True)
+class AgentRunLifecycleAllocation:
+    """Allocated identifiers retained if the caller's commit/rollback is unknown."""
+
+    job: Job | None = None
+    run: Run | None = None
+    move: Move | None = None
+
+    @property
+    def lifecycle(self) -> AgentRunLifecycle | None:
+        return lifecycle_from_allocated(job=self.job, run=self.run, move=self.move)
+
+
+def initialize_agent_run_lifecycle_in_current_transaction(
+    *,
+    session: ConversationStorageSession,
+    scope: TransactionScope,
+    job_payload: Mapping[str, Any],
+    move_payload: Mapping[str, Any],
+    allocation: AgentRunLifecycleAllocation | None = None,
+) -> AgentRunLifecycle:
+    """Stage existing canonical lifecycle facts; the caller owns commit and admission.
+
+    An allocated lifecycle is not a committed result. Exceptions must escape the
+    caller's transaction; this phase never commits, retries or invokes a provider.
+    """
+    session.require_participants(scope)
+    allocation = AgentRunLifecycleAllocation() if allocation is None else allocation
+    if any(value is not None for value in (allocation.job, allocation.run, allocation.move)):
+        raise ValueError("agent lifecycle allocation was already used.")
+    job_payload, move_payload, actor_id, provider_id = _validate_agent_run_lifecycle_payload_pair(
+        job_payload, move_payload
+    )
+    service = RuntimeService(
+        runtime=session.runtime, events=session.events, transactions=session.transactions
+    )
+    allocation.job = service.create_job_in_current_transaction(
+        scope=scope, job_type=AGENT_RUN_JOB_TYPE, payload=job_payload, actor_id=actor_id
+    )
+    service.transition_job_in_current_transaction(
+        scope=scope, job_id=allocation.job.id, state=JobState.RUNNING, actor_id=actor_id
+    )
+    allocation.run = service.create_run_in_current_transaction(
+        scope=scope, job_id=allocation.job.id, actor_id=provider_id
+    )
+    service.transition_run_in_current_transaction(
+        scope=scope, run_id=allocation.run.id, state=RunState.RUNNING, actor_id=provider_id
+    )
+    allocation.move = service.create_move_in_current_transaction(
+        scope=scope,
+        run_id=allocation.run.id,
+        move_type=AGENT_RUN_MOVE_TYPE,
+        payload=move_payload,
+        actor_id=provider_id,
+    )
+    service.transition_move_in_current_transaction(
+        scope=scope, move_id=allocation.move.id, state=MoveState.RUNNING, actor_id=provider_id
+    )
+    session.require_participants(scope)
+    assert allocation.lifecycle is not None
+    return allocation.lifecycle
 
 
 def _initialize_agent_run_lifecycle_with_payloads(
@@ -166,85 +227,40 @@ def _initialize_agent_run_lifecycle_with_payloads(
     app_home: Path,
     job_payload: Mapping[str, Any],
     move_payload: Mapping[str, Any],
+    storage_provider=None,
 ) -> AgentRunInitializationResult:
-    """Initialize one single-Move agent lifecycle from closed profile payloads."""
-    job: Job | None = None
-    run: Run | None = None
-    move: Move | None = None
+    """Selected storage composition around the caller-owned canonical phase."""
+    allocation = AgentRunLifecycleAllocation()
+    committed = False
     try:
-        (
-            job_payload,
-            move_payload,
-            initiator_actor_id,
-            agent_provider_plugin_id,
-        ) = _validate_agent_run_lifecycle_payload_pair(job_payload, move_payload)
-        with closing(connect_existing_database(database_path(app_home))) as connection:
-            transactions = SQLiteUnitOfWork(connection)
-            service = RuntimeService(
-                runtime=SQLiteRuntimeStore(connection),
-                events=SQLiteEventStore(connection),
-                transactions=transactions,
-            )
-            with transactions.transaction() as scope:
-                job = service.create_job_in_current_transaction(
+        with select_permission_storage(app_home, storage_provider).session() as session:
+            with session.transaction() as scope:
+                initialize_agent_run_lifecycle_in_current_transaction(
+                    session=session,
                     scope=scope,
-                    job_type=AGENT_RUN_JOB_TYPE,
-                    payload=job_payload,
-                    actor_id=initiator_actor_id,
+                    job_payload=job_payload,
+                    move_payload=move_payload,
+                    allocation=allocation,
                 )
-                service.transition_job_in_current_transaction(
-                    scope=scope,
-                    job_id=job.id,
-                    state=JobState.RUNNING,
-                    actor_id=initiator_actor_id,
-                )
-                run = service.create_run_in_current_transaction(
-                    scope=scope,
-                    job_id=job.id,
-                    actor_id=agent_provider_plugin_id,
-                )
-                service.transition_run_in_current_transaction(
-                    scope=scope,
-                    run_id=run.id,
-                    state=RunState.RUNNING,
-                    actor_id=agent_provider_plugin_id,
-                )
-                move = service.create_move_in_current_transaction(
-                    scope=scope,
-                    run_id=run.id,
-                    move_type=AGENT_RUN_MOVE_TYPE,
-                    payload=move_payload,
-                    actor_id=agent_provider_plugin_id,
-                )
-                service.transition_move_in_current_transaction(
-                    scope=scope,
-                    move_id=move.id,
-                    state=MoveState.RUNNING,
-                    actor_id=agent_provider_plugin_id,
-                )
+            committed = True
     except TransactionOutcomeUnknownError:
         return AgentRunInitializationResult(
             state="outcome_unknown",
             reason=INITIALIZATION_OUTCOME_UNKNOWN_REASON,
-            lifecycle=lifecycle_from_allocated(job=job, run=run, move=move),
+            lifecycle=allocation.lifecycle,
         )
     except Exception:
+        if committed:
+            return AgentRunInitializationResult(
+                state="outcome_unknown",
+                reason=INITIALIZATION_OUTCOME_UNKNOWN_REASON,
+                lifecycle=allocation.lifecycle,
+            )
         return AgentRunInitializationResult(
-            state="unavailable",
-            reason=INITIALIZATION_UNAVAILABLE_REASON,
-            lifecycle=None,
-        )
-
-    if job is None or run is None or move is None:
-        return AgentRunInitializationResult(
-            state="unavailable",
-            reason=INITIALIZATION_UNAVAILABLE_REASON,
-            lifecycle=None,
+            state="unavailable", reason=INITIALIZATION_UNAVAILABLE_REASON, lifecycle=None
         )
     return AgentRunInitializationResult(
-        state="initialized",
-        reason="agent lifecycle initialized.",
-        lifecycle=AgentRunLifecycle(job_id=job.id, run_id=run.id, move_id=move.id),
+        state="initialized", reason="agent lifecycle initialized.", lifecycle=allocation.lifecycle
     )
 
 

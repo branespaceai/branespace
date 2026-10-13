@@ -31,7 +31,7 @@ from branespace.app.services.agents.runs.sequential.http.construction.transport_
     _SequentialHttpResponseConstructionLaneProducer,
 )
 from branespace.app.services.agents.runs.sequential.http.owner.live_inspection import (
-    SQLiteSequentialHttpLiveInspector,
+    SequentialHttpLiveInspector,
 )
 from branespace.app.services.agents.runs.sequential.inspection.inspection import (
     SequentialAgentRunInspection,
@@ -491,7 +491,7 @@ class SequentialHttpChallengeCustodyManager:
     def inspect_live_sequential_run(
         self,
         *,
-        inspector: SQLiteSequentialHttpLiveInspector,
+        inspector: SequentialHttpLiveInspector,
         job_id: str,
         after_sequence: int,
         page_limit: int,
@@ -499,7 +499,7 @@ class SequentialHttpChallengeCustodyManager:
         """Inspect only while this generation's exact job lane holds custody."""
 
         exact_job_id = canonical_uuid("job_id", job_id)
-        if type(inspector) is not SQLiteSequentialHttpLiveInspector:
+        if type(inspector) is not SequentialHttpLiveInspector:
             raise TypeError(HTTP_OWNER_UNAVAILABLE)
         with self._lock:
             if not self._admitting:

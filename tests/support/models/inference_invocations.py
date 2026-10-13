@@ -22,7 +22,8 @@ from branespace.app.services.models.inference import (
 from branespace.app.services.models.inference.invocation_event_queries import (
     read_model_invocation_terminal_event_after,
 )
-from branespace.data_layer.sqlite.database.manager import database_path
+from branespace.data_layer.sqlite.substrate.events.store import SQLiteEventStore
+from branespace.data_layer.sqlite.substrate.relations.store import SQLiteRelationStore
 from branespace.kernel.domain.capabilities.capability_invocations import (
     CapabilityInvocationRequestEnvelope,
 )
@@ -32,9 +33,12 @@ from branespace.kernel.domain.models.model_inference import (
     MODEL_INFER_CAPABILITY_NAME,
 )
 from branespace.kernel.domain.substrate.branes import (
+    RELATION_CREATED_EVENT_TYPE,
+    RELATION_EVENT_SOURCE,
     Relation,
     RelationParticipant,
     RelationTargetType,
+    relation_participants_payload,
 )
 from tests.support.models.inference_provider import (
     DOWNSTREAM_MODEL_PROVIDER_ID,
@@ -55,7 +59,35 @@ from tests.support.models.scoped_authority import (
     SCOPED_MODEL_PROVIDER_ID,
 )
 from tests.support.plugins.lifecycle import install_enable_activate_plugin, write_manifest
-from tests.support.substrate.home import initialized_home
+from tests.support.substrate.home import initialized_home, sqlite_storage_provider
+
+
+def create_model_provenance_relation(
+    connection,
+    *,
+    relation_id: str,
+    relation_type: str,
+    participants: tuple[RelationParticipant, ...],
+) -> Relation:
+    """Build a canonical relation so endpoint diagnostics exercise their intended case."""
+    event = SQLiteEventStore(connection).append(
+        event_type=RELATION_CREATED_EVENT_TYPE,
+        actor_id="test-user",
+        source=RELATION_EVENT_SOURCE,
+        payload={
+            "relation_id": relation_id,
+            "relation_type": relation_type,
+            "weight": 1.0,
+            "schema_version": 1,
+            "participants": relation_participants_payload(participants),
+        },
+    )
+    return SQLiteRelationStore(connection).create_relation(
+        relation_id=relation_id,
+        relation_type=relation_type,
+        participants=participants,
+        source_event_id=event.id,
+    )
 
 
 def prepared_scoped_invocation(app_home: Path, plugin_source_root: Path):
@@ -116,12 +148,14 @@ def delegated_model_relation_fixture(
     parent_request = traced.invocation_result.request_envelope
     assert parent_request is not None
     parent_terminal = read_model_invocation_terminal_event_after(
-        database_path(app_home),
+        storage_provider=sqlite_storage_provider(app_home),
         invocation_id=parent_request.invocation_id,
         after_sequence=0,
     )
     assert parent_terminal is not None
-    traces = list_capability_invocation_traces(home=app_home).traces
+    traces = list_capability_invocation_traces(
+        storage_provider=sqlite_storage_provider(app_home), home=app_home
+    ).traces
     child_trace = traces[-2]
     return app_home, parent_terminal.event_id, child_trace.event_id
 

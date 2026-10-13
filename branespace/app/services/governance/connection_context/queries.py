@@ -7,6 +7,7 @@ from threading import Condition, Lock, get_ident
 from types import MappingProxyType
 from typing import Any
 
+from branespace.app.runtime.plugins.sources import discover_source_plugins
 from branespace.app.services.governance.connections import (
     ConnectionQueryError,
     ConnectionRecordResult,
@@ -173,6 +174,7 @@ class ProviderInvocationContext:
         *,
         app_home: Path,
         plugin_source_roots: Iterable[Path],
+        storage_provider=None,
         selected_provider_plugin_id: str,
         vault: SecretVault,
         secret_value_recorder: Callable[[str], None] | None = None,
@@ -208,6 +210,7 @@ class ProviderInvocationContext:
                 raise RuntimeConnectionResolutionError("connection unavailable") from None
             return _resolve_default_connection(
                 app_home=resolved_app_home,
+                storage_provider=storage_provider,
                 plugin_source_roots=resolved_source_roots,
                 selected_provider_plugin_id=selected_provider_plugin_id,
                 vault=vault,
@@ -346,6 +349,7 @@ class ModelProviderOptionsContext:
         *,
         app_home: Path,
         plugin_source_roots: Iterable[Path],
+        storage_provider=None,
         selected_provider_plugin_id: str,
         bound_connection_type_id: str | None,
         _source_discovery: SourcePluginDiscovery | None = None,
@@ -360,6 +364,7 @@ class ModelProviderOptionsContext:
             return connection_attempt.resolve(
                 lambda: _resolve_bound_connection_settings(
                     app_home=resolved_app_home,
+                    storage_provider=storage_provider,
                     plugin_source_roots=resolved_source_roots,
                     selected_provider_plugin_id=selected_provider_plugin_id,
                     bound_connection_type_id=bound_connection_type_id,
@@ -395,6 +400,7 @@ class ProviderAccountCatalogContext:
         *,
         app_home: Path,
         plugin_source_roots: Iterable[Path],
+        storage_provider=None,
         selected_provider_id: str,
         selected_provider_plugin_id: str,
         bound_connection_type_id: str | None,
@@ -418,6 +424,7 @@ class ProviderAccountCatalogContext:
         def require_bound_connection(_payload: Any) -> RuntimeConnection:
             return _resolve_default_connection(
                 app_home=resolved_app_home,
+                storage_provider=storage_provider,
                 plugin_source_roots=resolved_source_roots,
                 selected_provider_plugin_id=selected_provider_plugin_id,
                 vault=vault,
@@ -527,6 +534,7 @@ def _snapshot_immutable_operation_binding_value(value: Any) -> Any:
 def _resolve_default_connection(
     *,
     app_home: Path,
+    storage_provider=None,
     plugin_source_roots: tuple[Path, ...],
     selected_provider_plugin_id: str,
     vault: SecretVault,
@@ -535,9 +543,12 @@ def _resolve_default_connection(
     operation_scope: _OperationScope,
     connection_record_validator: Callable[[ConnectionRecord], None] | None = None,
 ) -> RuntimeConnection:
+    source_discovery = discover_source_plugins(plugin_source_roots)
     try:
         resolved_type = resolve_activated_connection_type(
+            _source_discovery=source_discovery,
             app_home=app_home,
+            storage_provider=storage_provider,
             plugin_source_roots=plugin_source_roots,
             connection_type_id=connection_type_id,
         )
@@ -551,7 +562,9 @@ def _resolve_default_connection(
 
     try:
         default = resolve_global_default_connection(
+            _source_discovery=source_discovery,
             home=app_home,
+            storage_provider=storage_provider,
             plugin_source_roots=plugin_source_roots,
             connection_type_id=connection_type_id,
             _resolved_connection_type=resolved_type,
@@ -570,12 +583,14 @@ def _resolve_default_connection(
         # Recheck the exact captured record, not a fresh default that could have
         # changed away and back while this callback retained another credential.
         _validate_connection_record(connection, connection_record_validator)
-        return _resolve_secret_by_requirement_name(
+        value = _resolve_secret_by_requirement_name(
             secret_refs=secret_refs,
             vault=vault,
             requirement_name=requirement_name,
             secret_value_recorder=secret_value_recorder,
         )
+        _validate_connection_record(connection, connection_record_validator)
+        return value
 
     return RuntimeConnection(
         connection_id=connection.connection_id,
@@ -615,6 +630,7 @@ def _validate_connection_record(connection, validator):
 def _resolve_bound_connection_settings(
     *,
     app_home: Path,
+    storage_provider=None,
     plugin_source_roots: tuple[Path, ...],
     selected_provider_plugin_id: str,
     bound_connection_type_id: str | None,
@@ -623,9 +639,12 @@ def _resolve_bound_connection_settings(
 ) -> Mapping[str, Any]:
     if bound_connection_type_id is None:
         raise RuntimeConnectionResolutionError("connection unavailable") from None
+    if _source_discovery is None:
+        _source_discovery = discover_source_plugins(plugin_source_roots)
     try:
         resolved_type = resolve_activated_connection_type(
             app_home=app_home,
+            storage_provider=storage_provider,
             plugin_source_roots=plugin_source_roots,
             connection_type_id=bound_connection_type_id,
             _source_discovery=_source_discovery,
@@ -635,9 +654,12 @@ def _resolve_bound_connection_settings(
             raise RuntimeConnectionResolutionError("connection unavailable")
         default = resolve_global_default_connection(
             home=app_home,
+            storage_provider=storage_provider,
             plugin_source_roots=plugin_source_roots,
             connection_type_id=bound_connection_type_id,
             _resolved_connection_type=resolved_type,
+            _source_discovery=_source_discovery,
+            _activation_candidates=_activation_candidates,
         )
         connection = default.connection
         if (

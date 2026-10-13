@@ -26,22 +26,20 @@ from branespace.app.services.extensions.runtime import (
     load_plugin_runtime_providers,
     mount_plugin_runtime,
 )
-from branespace.app.services.governance.authorizations.custody.credentials import (
-    OAuthCredentialVault,
-)
 from branespace.app.services.governance.authorizations.lifecycle import readiness
-from branespace.app.services.governance.authorizations.lifecycle import refresh as refresh_attempt
 from branespace.app.services.governance.connections.catalog.bindings import (
     PreparedRemoteFunctionTool,
 )
 from branespace.app.services.governance.connections.catalog.sources import (
     CustomRemoteSourceCommands,
 )
-from branespace.data_layer.sqlite.governance.authorizations.resource_use import (
+from branespace.data_layer.authorization_journal.resource_custody import (
     TOOL_CUSTODY_CLOSED_EVENT,
     TOOL_CUSTODY_CLOSURE_SCHEMA_ID,
     OAuthResourceUseUnavailable,
-    _tool_custody_closure_receipt,
+    tool_custody_closure_receipt,
+)
+from branespace.data_layer.sqlite.governance.authorizations.resource_use import (
     close_tool_credential_custody,
     inspect_tool_custody_closure,
     inspect_tool_recipient_rejection,
@@ -50,6 +48,10 @@ from branespace.data_layer.sqlite.governance.authorizations.resource_use import 
 from branespace.data_layer.sqlite.substrate.events.store import SQLiteEventStore
 from branespace.kernel.domain.extensions.plugins import PluginManifest
 from branespace.kernel.domain.extensions.runtime import MoveState
+from branespace.kernel.domain.governance.agent_run_policy import (
+    AgentRunPolicy,
+    AgentRunPolicySnapshot,
+)
 from branespace.kernel.ports.substrate.transactions import TransactionError, TransactionScopeError
 from branespace.plugin_api.contracts.connection_authorization_oauth_v1._protocol.values import (
     value_digest,
@@ -62,13 +64,19 @@ from tests.support.connections.sqlite_contention import pending_commit
 from tests.support.extensions.contract_sidecars import install_and_activate
 from tests.support.extensions.mcp_gateway import fault_server, reply, stage_gateway, tool
 from tests.support.plugins.catalog import conformance_plugin_directory
+from tests.support.substrate.home import sqlite_storage_provider
 
 TOKEN = "oauth.mcp.private.fixture"
 
 
 class OAuthRemoteToolExecutionTests(unittest.TestCase):
-    def prepare(self, *, refresh_on_tool=False, prepare_execution=True):
-        h = self.h = profiles.FunctionToolProfilePreparationTests.harness(self)
+    def prepare(self, *, refresh_on_tool=False, prepare_execution=True, selected_storage=False):
+        h = self.h = profiles.FunctionToolProfilePreparationTests.harness(
+            self,
+            model_policy=AgentRunPolicySnapshot(None, AgentRunPolicy())
+            if selected_storage
+            else None,
+        )
         stage_gateway(h.directory, include_sources=True, include_catalog_caller=True)
         source = h.root / "core.connections"
         shutil.copytree(conformance_plugin_directory("core.connections"), source)
@@ -101,7 +109,10 @@ class OAuthRemoteToolExecutionTests(unittest.TestCase):
         base.home, base.roots, base.runtime, base.harness = h.home, (h.root,), runtime, h
         base.connection = base.new_connection()
         base.commands = CustomRemoteSourceCommands(
-            home=h.home, plugin_source_roots=(h.root,), mounted_runtime=h.mounted
+            storage_provider=sqlite_storage_provider(h.home),
+            home=h.home,
+            plugin_source_roots=(h.root,),
+            mounted_runtime=h.mounted,
         )
         base.body = {
             "connection_id": base.connection.connection_id,
@@ -130,11 +141,6 @@ class OAuthRemoteToolExecutionTests(unittest.TestCase):
         )
         with (
             token_wire,
-            patch.object(
-                refresh_attempt,
-                "OAuthCredentialVault",
-                side_effect=lambda: OAuthCredentialVault(base.vault),
-            ),
             fault_server(base.http, lambda body, _: reply(body, {"tools": [tool("echo")]})),
         ):
             base.observation = base.discover()
@@ -173,7 +179,7 @@ class OAuthRemoteToolExecutionTests(unittest.TestCase):
         if prepare_execution:
             self.f = execution.RemoteFunctionToolExecutionTests()
             self.addCleanup(self.f.doCleanups)
-            self.f.setUp(base=base, remote_only=True)
+            self.f.setUp(base=base, remote_only=True, selected_storage=selected_storage)
 
     def test_pre_reservation_failure_reports_only_host_sites_without_credential_access(self):
         self.prepare()
@@ -226,12 +232,12 @@ class OAuthRemoteToolExecutionTests(unittest.TestCase):
             finally:
                 active.pop()
 
-        def renew(prepared, observations):
+        def renew(prepared, observations, *, _storage_session=None):
             if active:
                 index, expected = active[-1]
                 self.assertIs(prepared, expected)
                 checks[index] += 1
-            return source(prepared, observations)
+            return source(prepared, observations, _storage_session=_storage_session)
 
         with (
             patch.object(self.f.executor, "_require_current", side_effect=checkpoint),
@@ -317,10 +323,11 @@ class OAuthRemoteToolExecutionTests(unittest.TestCase):
 
             def join(**fields):
                 if not contended:
-                    self.assertTrue(fields["database"].in_transaction)
-                    writers.enter_context(
-                        pending_commit(self.h.home, held_database=fields["database"])
-                    )
+                    storage = fields["storage_session"]
+                    storage.require_coherent_read()
+                    database = storage.transactions._connection
+                    self.assertTrue(database.in_transaction)
+                    writers.enter_context(pending_commit(self.h.home, held_database=database))
                     contended.append(True)
                 return source_join(**fields)
 
@@ -574,11 +581,6 @@ class OAuthRemoteToolExecutionTests(unittest.TestCase):
                     },
                 )
             ),
-            patch.object(
-                refresh_attempt,
-                "OAuthCredentialVault",
-                side_effect=lambda *_: OAuthCredentialVault(self.base.vault),
-            ),
             fault_server(self.base.http, behavior) as requests,
         ):
             execution_datetime.now.side_effect = now_utc
@@ -681,9 +683,9 @@ class OAuthRemoteToolExecutionTests(unittest.TestCase):
             close(scope, replace(current, dispatch=None))
         for changed in (replace(current, dispatch=None), replace(current, settlement={})):
             with self.assertRaisesRegex(ValueError, "oauth_tool_custody_closure_invalid"):
-                _tool_custody_closure_receipt(changed, closure_method="provider_call_ended")
+                tool_custody_closure_receipt(changed, closure_method="provider_call_ended")
 
-        payload = _tool_custody_closure_receipt(current, closure_method="provider_call_ended")
+        payload = tool_custody_closure_receipt(current, closure_method="provider_call_ended")
         wrong_digest = "sha256:" + "a" * 64
         variants = [
             (payload, "foreign.source", "local.node.operator"),

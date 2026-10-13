@@ -24,6 +24,7 @@ from tests.integration.extensions.mcp_gateway.commands import (
 )
 from tests.support.connections.fixtures import last_event_sequence
 from tests.support.extensions.mcp_gateway import fault_server, reply, tool
+from tests.support.substrate.home import sqlite_storage_provider
 
 
 class HttpCatalogSetupTests(unittest.TestCase):
@@ -34,6 +35,7 @@ class HttpCatalogSetupTests(unittest.TestCase):
         self.profiles = self.endpoint()
         self.client = self.http(self.profiles)
         connection = create_connection(
+            storage_provider=sqlite_storage_provider(self.f.home),
             home=self.f.home,
             plugin_source_roots=(self.f.root,),
             connection_type_id=fixture.SOURCE + ".public",
@@ -52,7 +54,10 @@ class HttpCatalogSetupTests(unittest.TestCase):
 
     def endpoint(self):
         endpoint = AppFunctionToolPresetEndpoint(
-            app_home=self.f.home, plugin_source_roots=(self.f.root,), mounted_runtime=self.f.mounted
+            storage_provider=sqlite_storage_provider(self.f.home),
+            app_home=self.f.home,
+            plugin_source_roots=(self.f.root,),
+            mounted_runtime=self.f.mounted,
         )
         self.addCleanup(endpoint.close)
         return endpoint

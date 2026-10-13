@@ -35,7 +35,6 @@ from branespace.app.services.relevance.query.preparation import ProductionReleva
 from branespace.app.services.relevance.sources.catalog import _DiscoveredRoute
 from branespace.app.services.relevance.sources.routes import resolve_relevance_route
 from branespace.data_layer.sqlite.database.manager import (
-    SQLiteDatabaseSessionFactory,
     database_path,
 )
 from branespace.data_layer.sqlite.operational_failures.store import SQLiteOperationalFailureStore
@@ -47,6 +46,7 @@ from branespace.kernel.domain.extensions.relevance_declarations import (
 from branespace.kernel.domain.relevance.query_operations import (
     RelevanceQueryOperationKind,
     RelevanceQueryOperationState,
+    RelevanceQueryOperationValidationError,
 )
 from branespace.kernel.domain.relevance.query_v1 import RelevanceQueryRequest
 from branespace.kernel.domain.substrate.json_values import to_json_compatible
@@ -57,6 +57,7 @@ from branespace.kernel.ports.substrate.transactions import (
 from branespace.surfaces.http.application.asgi import create_asgi_app
 from tests.integration.relevance.context import test_message_workflow as message_fixture
 from tests.integration.relevance.federation.test_http import _route_app
+from tests.support.substrate.home import sqlite_storage_provider
 from tests.unit.app.server.test_relevance_federation_composition import _accepted_result
 from tests.unit.app.services.relevance._invocation_execution_fixture import local_execution_binding
 from tests.unit.app.services.relevance._route_fixtures import (
@@ -99,6 +100,7 @@ class StaleQueryAdmissionTests(unittest.TestCase):
 
         mounted = mounted_runtime(
             app_home=self.home,
+            storage_provider=sqlite_storage_provider(self.home),
             handler=handler,
             supports=(
                 runtime_support(
@@ -120,7 +122,6 @@ class StaleQueryAdmissionTests(unittest.TestCase):
             app_home=self.home,
             plugin_source_roots=(),
             mounted_runtime=mounted,
-            database_sessions=SQLiteDatabaseSessionFactory(database_path(self.home)),
             now_unix_ms=lambda: self.now,
         )
         provider = self.resolution.sealed_route.provider
@@ -668,6 +669,15 @@ class StaleQueryAdmissionTests(unittest.TestCase):
             caller_coordinate="local-node:test",
         )
         receipt = self.receipts()[0]
+
+        def projection():
+            return tuple(
+                self.connection.execute(
+                    "SELECT * FROM relevance_query_operations WHERE operation_id=?",
+                    (receipt.operation_id,),
+                ).fetchone()
+            )
+
         for case in ("different_nonce", "outcome_unknown"):
             with self.subTest(case=case):
                 self.connection.execute(
@@ -682,11 +692,13 @@ class StaleQueryAdmissionTests(unittest.TestCase):
                         receipt.operation_id,
                     ),
                 )
-                before = self.receipts()[0]
+                before = projection()
+                with self.assertRaises(RelevanceQueryOperationValidationError):
+                    self.receipts()
                 with patch.object(self.service, "_query_once", return_value=busy) as once:
                     response = self.post()
                 self.assertEqual(response.status_code, 503, response.text)
-                self.assertEqual(self.receipts()[0], before)
+                self.assertEqual(projection(), before)
                 once.assert_called_once()
                 with patch.object(
                     self.service, "_query_once", return_value=self._mixed_result(busy)
@@ -697,7 +709,7 @@ class StaleQueryAdmissionTests(unittest.TestCase):
                     response.json()["routes"]["failed"][0]["failure_code"],
                     "relevance.invocation.provider_invocation_in_flight",
                 )
-                self.assertEqual(self.receipts()[0], before)
+                self.assertEqual(projection(), before)
                 once.assert_called_once()
 
     def post(self, *, message=False):
@@ -792,22 +804,27 @@ class QueryWriteCommitTests(unittest.TestCase):
     @contextmanager
     def _lost_ack(self, *, commit_number=1, rollback=False):
         """Execute real SQLite boundaries, then lose one local acknowledgement."""
-        sessions = self.service._database_sessions
         committed = []
         path = database_path(self.home)
 
         class FaultConnection(sqlite3.Connection):
+            committed_changes = 0
+            write_transaction = False
+
             def execute(self, sql, parameters=()):
                 result = super().execute(sql, parameters)
-                if sql == "COMMIT":
+                if sql in {"BEGIN", "BEGIN IMMEDIATE"}:
+                    self.write_transaction = sql == "BEGIN IMMEDIATE"
+                if sql == "COMMIT" and self.total_changes > self.committed_changes:
+                    self.committed_changes = self.total_changes
                     committed.append(sql)
                     if len(committed) == commit_number and not rollback:
                         raise OSError("synthetic acknowledgement loss")
-                if sql == "ROLLBACK" and rollback:
+                if sql == "ROLLBACK" and rollback and self.write_transaction:
                     raise OSError("synthetic rollback acknowledgement loss")
                 return result
 
-        def open_existing(_path):
+        def open_existing(_path, **_options):
             connection = sqlite3.connect(
                 f"{path.as_uri()}?mode=rw", uri=True, autocommit=True, factory=FaultConnection
             )
@@ -815,15 +832,10 @@ class QueryWriteCommitTests(unittest.TestCase):
             connection.execute("PRAGMA foreign_keys = ON")
             return connection
 
-        class Sessions:
-            @contextmanager
-            def existing(self):
-                yield from sessions._session(open_existing)
-
-            def readonly(self):
-                return sessions.readonly()
-
-        with patch.object(self.service, "_database_sessions", Sessions()):
+        with patch(
+            "branespace.data_layer.sqlite.database.manager.connect_existing_database",
+            open_existing,
+        ):
             yield committed
 
     @contextmanager

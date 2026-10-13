@@ -85,6 +85,7 @@ class FunctionToolCallbackLockOrderTests(unittest.TestCase):
         # this rule; they do not execute currentness or a retained callback.
         methods = {
             "tools/execution/operations.py": {
+                "_transaction",
                 "preparation_deadline",
                 "_reserve",
                 "_mark_dispatch_started",
@@ -121,13 +122,34 @@ class FunctionToolCallbackLockOrderTests(unittest.TestCase):
                             for node in calls
                         )
                     )
-                    self.assertTrue(
-                        any(
-                            isinstance(node.func, ast.Name)
-                            and node.func.id == "runtime_currentness_transaction"
-                            for node in calls
-                        )
+                    journal_owner = (
+                        "self"
+                        if relative == "tools/execution/operations.py" and name != "_transaction"
+                        else "journal"
+                        if relative == "runs/function_tools/execution/callbacks.py"
+                        and name == "_proposal_rejection_reason"
+                        else None
                     )
+                    if journal_owner is not None:
+                        # The journal's _transaction is checked above too: it
+                        # owns selected participant admission and gate ordering.
+                        self.assertTrue(
+                            any(
+                                isinstance(node.func, ast.Attribute)
+                                and isinstance(node.func.value, ast.Name)
+                                and node.func.value.id == journal_owner
+                                and node.func.attr == "_transaction"
+                                for node in calls
+                            )
+                        )
+                    else:
+                        self.assertTrue(
+                            any(
+                                isinstance(node.func, ast.Name)
+                                and node.func.id == "runtime_currentness_transaction"
+                                for node in calls
+                            )
+                        )
 
     def test_delivery_gate_precedes_the_cancellation_lock(self):
         path = REPOSITORY_ROOT / (
@@ -148,34 +170,27 @@ class FunctionToolCallbackLockOrderTests(unittest.TestCase):
         path = REPOSITORY_ROOT / (
             "branespace/app/services/agents/sessions/context/function_tool_context.py"
         )
-        method = next(
-            node
-            for node in ast.walk(ast.parse(path.read_text()))
-            if isinstance(node, ast.FunctionDef) and node.name == "_prepare"
-        )
-        boundaries = [
-            node
-            for node in ast.walk(method)
-            if isinstance(node, ast.With)
-            and any(
-                isinstance(item.context_expr, ast.Call)
-                and (
-                    isinstance(item.context_expr.func, ast.Attribute)
-                    and item.context_expr.func.attr == "transaction"
-                    or isinstance(item.context_expr.func, ast.Name)
-                    and item.context_expr.func.id == "runtime_currentness_transaction"
+        tree = ast.parse(path.read_text())
+        # Selection now owns callback-bearing revalidation in two explicit
+        # composition paths. _prepare's final transaction checks only records.
+        for name in ("_select_personal_context", "_select_legacy_context"):
+            with self.subTest(method=name):
+                method = next(
+                    node
+                    for node in ast.walk(tree)
+                    if isinstance(node, ast.FunctionDef) and node.name == name
                 )
-                for item in node.items
-            )
-            and any(
-                isinstance(call, ast.Call)
-                and isinstance(call.func, ast.Attribute)
-                and call.func.attr == "require_current"
-                for call in ast.walk(node)
-            )
-        ]
-        self.assertEqual(len(boundaries), 1)
-        self.assertEqual(
-            ast.unparse(boundaries[0].items[0].context_expr),
-            "runtime_currentness_transaction(transactions)",
-        )
+                writers = [
+                    ast.unparse(item.context_expr)
+                    for node in ast.walk(method)
+                    if isinstance(node, ast.With)
+                    for item in node.items
+                    if isinstance(item.context_expr, ast.Call)
+                    and (
+                        isinstance(item.context_expr.func, ast.Name)
+                        and item.context_expr.func.id == "runtime_currentness_transaction"
+                        or isinstance(item.context_expr.func, ast.Attribute)
+                        and item.context_expr.func.attr == "transaction"
+                    )
+                ]
+                self.assertEqual(writers, ["runtime_currentness_transaction(storage)"])

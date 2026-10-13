@@ -7,7 +7,7 @@ from contextlib import suppress
 from pathlib import Path
 from types import ModuleType
 
-from branespace.data_layer.sqlite.database.manager import database_error_identity
+from branespace.kernel.ports.substrate.storage import storage_error_identity
 
 _LOGGER = logging.getLogger(__name__)
 _CORE_ROOT = Path(__file__).resolve().parents[4]
@@ -45,7 +45,7 @@ def failure_evidence(error: Exception) -> tuple[str, str, str]:
         if current is None or id(current) in seen:
             break
         seen.add(id(current))
-        database_identity = database_error_identity(current)
+        database_identity = storage_error_identity(current)
         if database_identity is not None:
             name, code = database_identity
             label = name if code is None else f"{name}:{code}"

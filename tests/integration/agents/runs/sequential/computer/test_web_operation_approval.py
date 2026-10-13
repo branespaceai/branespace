@@ -38,6 +38,9 @@ from branespace.app.services.governance.local_access.web_shell_presenter import 
     WebShellPresenterSession,
 )
 from branespace.bootstrap.home.paths import ensure_home
+from branespace.data_layer.sqlite.agents.conversation_turns.composition import (
+    SQLiteConversationStorageProvider,
+)
 from branespace.data_layer.sqlite.agents.delegations import (
     SQLiteSequentialComputerOperationApprovalStore,
     SQLiteSequentialRunDelegationStore,
@@ -372,6 +375,8 @@ class SequentialWebComputerOperationApprovalTests(unittest.TestCase):
         preparation = SequentialRunComputerResourcePreparation(
             _guard=computer_resource_profile._PROFILE_PREPARATION_GUARD,
             app_home=self.app_home,
+            storage_provider=SQLiteConversationStorageProvider(database_path(self.app_home)),
+            storage_history=None,
             catalog=object(),  # type: ignore[arg-type]
             prepared_resource=object(),  # type: ignore[arg-type]
             binding={"resource_reference": _id(5)},
@@ -543,7 +548,7 @@ class SequentialWebComputerOperationApprovalTests(unittest.TestCase):
                     )
             assert invalidated is not None
             self.assertEqual(invalidated.approval_id, packet.plan.payload["approval_id"])
-            presenter.notify_durable_run_cancellation(invalidated)
+            presenter.notify_durable_run_cancellation(expected_delegation_revision=revoked.revision)
 
         thread = Thread(target=cancel)
         thread.start()
@@ -837,7 +842,8 @@ class SequentialWebComputerOperationApprovalTests(unittest.TestCase):
         presenter_utc=None,
     ) -> SequentialWebComputerOperationApprovalPresenter:
         return SequentialWebComputerOperationApprovalPresenter(
-            app_home=self.app_home,
+            storage_provider=SQLiteConversationStorageProvider(database_path(self.app_home)),
+            expected_history=None,
             challenge_id=self.delegation.scope.challenge_id,
             identity=_identity(self.delegation),
             context=self.context,

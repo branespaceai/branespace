@@ -3,10 +3,14 @@
 import hashlib
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import suppress
+from pathlib import Path
 from threading import Event, Thread
 
+from branespace.app.services.agents.sessions.inputs.admission import (
+    PersonalPendingInputAdmission,
+    selected_text_command,
+)
 from branespace.app.services.agents.sessions.inputs.service import PendingInputs
-from branespace.data_layer.sqlite.agents.routing.attempts import SQLiteRoutingAttemptStore
 from branespace.kernel.domain.capabilities.contract_encoding import canonical_json_bytes
 from branespace.surfaces.http.features.agents.agent_sessions.contracts import (
     AgentSessionAttachmentSelection,
@@ -14,8 +18,13 @@ from branespace.surfaces.http.features.agents.agent_sessions.contracts import (
 
 
 class AppPendingInputEndpoint:
-    def __init__(self, *, home, session, function_tools, routing):
-        self.service = PendingInputs(home)
+    def __init__(self, *, home, session, function_tools, routing, execution=None):
+        if Path(home).resolve() != session._service.app_home:
+            raise ValueError("Pending inputs and their turn owner must share one object home.")
+        selected = session._service._execution
+        if execution is not None and execution is not selected:
+            raise ValueError("Pending inputs and their turn owner must share one selection.")
+        self.service = PendingInputs(home, execution=selected)
         self.session, self.tools, self.routing = session, function_tools, routing
         self._stop = Event()
         self._executor = ThreadPoolExecutor(max_workers=4, thread_name_prefix="pending-input")
@@ -89,6 +98,8 @@ class AppPendingInputEndpoint:
     def _dispatch(self, item):
         try:
             command = self.service.command(item)
+            if not selected_text_command(command):
+                self.service.execution.require_legacy()
             surface = self.require_surface(**command["surface"])
             body = dict(command["submission"])
             body["text_blocks"] = tuple(block["text"] for block in body.pop("goal"))
@@ -113,6 +124,15 @@ class AppPendingInputEndpoint:
                     **body,
                     attachments=attachments,
                     authority_scope=surface["authority_scope"],
+                    _pending_input_admission=(
+                        PersonalPendingInputAdmission(
+                            self.service.execution,
+                            item,
+                            lambda: self.require_surface(**command["surface"]),
+                        )
+                        if selected_text_command(command)
+                        else None
+                    ),
                     **(
                         {
                             "shell_origin": surface["shell_origin"],
@@ -132,7 +152,10 @@ class AppPendingInputEndpoint:
         with self.service.transaction() as store:
             items = store.list(session_id)
             for item in items:
-                if item.state != "dispatching" or self.service.command(item)["family"] != "routing":
+                if (
+                    item.state != "dispatching"
+                    or self.service.command(item, store=store)["family"] != "routing"
+                ):
                     continue
                 digest = (
                     "sha256:"
@@ -140,7 +163,7 @@ class AppPendingInputEndpoint:
                         canonical_json_bytes("pending-input-" + item.input_id)
                     ).hexdigest()
                 )
-                route = SQLiteRoutingAttemptStore(store.db).by_request(digest)
+                route = store.route_by_request(digest)
                 if route is None:
                     continue
                 if route.state == "submitted":

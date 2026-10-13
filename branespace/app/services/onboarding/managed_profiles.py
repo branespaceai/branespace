@@ -25,6 +25,9 @@ from branespace.app.services.agents.sequential_presets import (
     replace_sequential_agent_run_composition_preset_v5,
     set_default_sequential_agent_run_composition_preset,
 )
+from branespace.app.services.agents.sequential_presets.storage import (
+    SEQUENTIAL_PRESET_STORAGE_ERRORS,
+)
 from branespace.app.services.extensions.management.settings import (
     PluginSettingsNotFoundError,
     get_plugin_settings,
@@ -44,6 +47,7 @@ from branespace.app.services.onboarding.command_errors import (
 from branespace.kernel.domain.agents.presets.sequential_composition_presets import (
     SEQUENTIAL_AGENT_RUN_COMPOSITION_PRESET_FAMILY_V4,
     SEQUENTIAL_AGENT_RUN_COMPOSITION_PRESET_FAMILY_V5,
+    SequentialAgentRunFunctionToolPresetDocument,
 )
 from branespace.kernel.domain.computer.resources.resource_selections import (
     ComputerSelectionId,
@@ -80,8 +84,11 @@ def _ensure_inference_preset(
     plan: OnboardingInferencePresetPlanResult,
     command_origin: str | None,
     actor_id: str | None,
+    storage_provider=None,
 ) -> str:
-    listing = list_agent_run_composition_presets(home=home, limit=100)
+    listing = list_agent_run_composition_presets(
+        home=home, storage_provider=storage_provider, limit=100
+    )
     exact = next(
         (
             preset
@@ -99,6 +106,7 @@ def _ensure_inference_preset(
     if preset is None:
         preset = create_agent_run_composition_preset(
             home=home,
+            storage_provider=storage_provider,
             display_name=plan.display_name,
             agent_provider_id=plan.agent_provider_id,
             agent_provider_plugin_id=plan.agent_provider_plugin_id,
@@ -115,6 +123,7 @@ def _ensure_inference_preset(
     ):
         set_default_agent_run_composition_preset(
             home=home,
+            storage_provider=storage_provider,
             preset_id=preset.preset_id,
             expected_revision=preset.revision,
             command_origin=command_origin,
@@ -129,8 +138,11 @@ def _ensure_embedding_preset(
     plan: OnboardingEmbeddingPresetPlanResult,
     command_origin: str | None,
     actor_id: str | None,
+    storage_provider=None,
 ) -> str:
-    listing = list_model_embedding_target_presets(home=home, limit=100)
+    listing = list_model_embedding_target_presets(
+        home=home, storage_provider=storage_provider, limit=100
+    )
     exact = next(
         (
             preset
@@ -146,6 +158,7 @@ def _ensure_embedding_preset(
     if preset is None:
         preset = create_model_embedding_target_preset(
             home=home,
+            storage_provider=storage_provider,
             display_name=plan.display_name,
             embedding_provider_id=plan.embedding_provider_id,
             embedding_provider_plugin_id=plan.embedding_provider_plugin_id,
@@ -156,6 +169,7 @@ def _ensure_embedding_preset(
     if listing.default is None or listing.default.preset_id != preset.preset_id:
         set_default_model_embedding_target_preset(
             home=home,
+            storage_provider=storage_provider,
             preset_id=preset.preset_id,
             expected_revision=preset.revision,
             command_origin=command_origin,
@@ -165,17 +179,22 @@ def _ensure_embedding_preset(
 
 
 def _ensure_relevance_settings(
-    *, home, roots, plan, command_origin, actor_id, mounted_runtime
+    *, home, roots, plan, command_origin, actor_id, mounted_runtime, storage_context
 ) -> None:
     # First-run composition supplies the explicitly selected embedding target.
     # Later provider settings remain an independent user choice.
     try:
-        get_plugin_settings(home=home, plugin_id=LOCAL_RELEVANCE_PLUGIN_ID)
+        get_plugin_settings(
+            home=home,
+            storage_provider=storage_context.provider,
+            plugin_id=LOCAL_RELEVANCE_PLUGIN_ID,
+        )
         return
     except PluginSettingsNotFoundError:
         pass
     replace_plugin_settings(
         home=home,
+        storage_provider=storage_context.provider,
         plugin_source_roots=roots,
         plugin_id=LOCAL_RELEVANCE_PLUGIN_ID,
         settings={
@@ -199,6 +218,7 @@ def _ensure_standard_memory_settings(
     command_origin: str | None,
     actor_id: str | None,
     mounted_runtime: MountedPluginRuntime,
+    storage_context,
 ) -> str:
     desired = build_standard_memory_settings(
         inference_provider_id=plan.inference_preset.model_provider_id,
@@ -208,6 +228,7 @@ def _ensure_standard_memory_settings(
     )
     currentness = inspect_standard_memory_settings_currentness(
         home=home,
+        storage_provider=storage_context.provider,
         plugin_source_roots=roots,
     )
     current = currentness.snapshot
@@ -215,6 +236,7 @@ def _ensure_standard_memory_settings(
         return current.revision
     return replace_plugin_settings(
         home=home,
+        storage_provider=storage_context.provider,
         plugin_source_roots=roots,
         plugin_id=LOCAL_MEMORY_PLUGIN_ID,
         settings=desired,
@@ -234,6 +256,7 @@ def _ensure_standard_sequential_preset(
     command_origin: str | None,
     actor_id: str | None,
     mounted_runtime: MountedPluginRuntime,
+    storage_provider,
 ) -> str:
     result = query_sequential_run_composition_options(
         home=home,
@@ -307,30 +330,36 @@ def _ensure_standard_sequential_preset(
         "computer_selection_id": computer.computer_selection_id,
         **tool_selections,
     }
-    listing = list_sequential_agent_run_composition_presets(home=home, limit=1)
+    listing = list_sequential_agent_run_composition_presets(
+        home=home, storage_provider=storage_provider, limit=1
+    )
     created = False
     try:
         preset = get_sequential_agent_run_composition_preset(
             home=home,
+            storage_provider=storage_provider,
             preset_id=managed_preset_id,
         )
     except SequentialAgentRunCompositionPresetQueryNotFound:
-        from branespace.app.services.agents.sequential_presets.function_tools import (
-            FunctionToolPresetNotFound,
-            FunctionToolPresetService,
-        )
-
         try:
-            FunctionToolPresetService(home=home).get(managed_preset_id)
-        except FunctionToolPresetNotFound:
-            pass
-        else:
+            with storage_provider.session(readonly=True) as session, session.read_snapshot():
+                existing = session.agent_profile_presets.get(managed_preset_id)
+        except SEQUENTIAL_PRESET_STORAGE_ERRORS:
+            raise OnboardingCommandError(
+                "The managed Agent profile could not be inspected.",
+                failure_code="managed_sequential_preset_unavailable",
+            ) from None
+        if (
+            existing is not None
+            and type(existing.document) is SequentialAgentRunFunctionToolPresetDocument
+        ):
             raise OnboardingCommandError(
                 "This Agent profile has been customized with tools. Update it in Settings → Profiles.",
                 failure_code="managed_sequential_preset_unavailable",
             ) from None
         preset = create_sequential_agent_run_composition_preset_v5(
             home=home,
+            storage_provider=storage_provider,
             **desired,
             command_origin=command_origin,
             actor_id=actor_id,
@@ -362,7 +391,7 @@ def _ensure_standard_sequential_preset(
                 legacy_selection_id = computer.computer_selection_id
             else:
                 legacy_selection_id = _resolve_managed_v4_computer_selection_from_lineage(
-                    home=home,
+                    storage_provider=storage_provider,
                     preset_id=preset.preset_id,
                     preset_revision=preset.revision,
                     computer_resource_reference=legacy_resource_reference,
@@ -374,6 +403,7 @@ def _ensure_standard_sequential_preset(
                 )
             preset = replace_sequential_agent_run_composition_preset_family_v5(
                 home=home,
+                storage_provider=storage_provider,
                 preset_id=managed_preset_id,
                 expected_revision=preset.revision,
                 display_name=preset.display_name,
@@ -409,6 +439,7 @@ def _ensure_standard_sequential_preset(
         ):
             preset = replace_sequential_agent_run_composition_preset_v5(
                 home=home,
+                storage_provider=storage_provider,
                 preset_id=managed_preset_id,
                 expected_revision=preset.revision,
                 **desired,
@@ -418,6 +449,7 @@ def _ensure_standard_sequential_preset(
     if created:
         set_default_sequential_agent_run_composition_preset(
             home=home,
+            storage_provider=storage_provider,
             preset_id=preset.preset_id,
             expected_revision=preset.revision,
             command_origin=command_origin,
@@ -428,7 +460,7 @@ def _ensure_standard_sequential_preset(
 
 def _resolve_managed_v4_computer_selection_from_lineage(
     *,
-    home: Path | None,
+    storage_provider,
     preset_id: str,
     preset_revision: str,
     computer_resource_reference: str,
@@ -442,7 +474,7 @@ def _resolve_managed_v4_computer_selection_from_lineage(
 
     try:
         return resolve_legacy_v4_computer_selection_from_managed_lineage(
-            home=home,
+            storage_provider=storage_provider,
             preset_id=preset_id,
             preset_revision=preset_revision,
             computer_resource_reference=computer_resource_reference,

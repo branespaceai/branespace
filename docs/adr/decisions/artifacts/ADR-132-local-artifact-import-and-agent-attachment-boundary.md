@@ -26,6 +26,9 @@ Amended by ADR-145 on 2026-08-26. A locally imported file remains an explicit
 composition action, but artifact-authoring conversations no longer require a
 second recipient checkbox after the new exact context grant is active.
 
+Amended by ADR-174 on 2026-10-11 for its designated service's separately
+authenticated private import and retrieval. Personal local import is unchanged.
+
 ## Context
 
 Human-directed Agent Runs commonly begin with documents, images, source trees,
@@ -156,6 +159,24 @@ defines at least:
   content.
 
 Computer execution authority alone never supplies those semantics.
+
+### Managed Private Material
+
+ADR-174's designated service may admit the same bounded import under an explicit
+managed command descriptor and versioned contract. The human deliberately sends
+the selected bytes to that service; joining a context never uploads local material.
+ADR-173's current principal and private space own the resulting artifact graph.
+Bytes have protected service-volume custody, not implicit custody on every node.
+Graph creation, ownership and the principal/history-scoped import receipt commit
+together. An uncertain acknowledgement requires inspection of the same receipt;
+it is not permission to import again automatically.
+
+Exact-version retrieval proves current service, history, membership, ownership
+and canonical artifact/version/content relations before bounded byte access.
+Neither a content digest nor an earlier response grants access. Conditional
+requests cannot bypass those checks. This operation admits no rendering, search,
+Agent attachment, model egress or computer access. Existing profile-specific
+attachment and effect contracts still govern those separate uses.
 
 ## Alternatives Rejected
 

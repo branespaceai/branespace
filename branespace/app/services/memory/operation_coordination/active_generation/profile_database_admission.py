@@ -867,11 +867,13 @@ class _MemoryProfileDatabaseAdmissionMixin:
             _require_current_memory_recall_authority(
                 app_home=self._VolatileMemoryProfilePlanCoordinationCapsule__app_home,
                 participant=participant,
+                runtime_snapshot=self._VolatileMemoryProfilePlanCoordinationCapsule__runtime,
             )
         elif type(participant) is PreparedMemoryObserveParticipant:
             _require_current_memory_observe_authority(
                 app_home=self._VolatileMemoryProfilePlanCoordinationCapsule__app_home,
                 participant=participant,
+                runtime_snapshot=self._VolatileMemoryProfilePlanCoordinationCapsule__runtime,
             )
         else:
             raise _pin_unavailable()

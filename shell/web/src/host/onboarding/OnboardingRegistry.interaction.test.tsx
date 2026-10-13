@@ -1,5 +1,5 @@
 import { render } from "solid-js/web";
-import { afterEach, expect, test, vi } from "vitest";
+import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import type { PluginRegistryCatalogPage, PluginRegistryOperations, PluginRegistryProbe, PluginRegistrySource } from "../../contracts/plugins/pluginRegistry";
 import { OnboardingWizard } from "./OnboardingWizard";
 import {
@@ -7,8 +7,13 @@ import {
   onboardingSnapshot, registryOperations, waitFor,
 } from "./onboarding.test.fixture";
 
+beforeEach(() => {
+  vi.stubGlobal("ResizeObserver", class { observe() {} unobserve() {} disconnect() {} });
+});
+
 afterEach(() => {
   for (const dispose of activeDisposers.splice(0)) dispose();
+  vi.unstubAllGlobals();
   document.body.replaceChildren();
 });
 

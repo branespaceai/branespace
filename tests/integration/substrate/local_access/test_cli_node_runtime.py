@@ -22,7 +22,6 @@ from branespace.data_layer.sqlite.database.manager import (
 )
 from tests.support.substrate.cli import (
     LocalCliTestCase,
-    expected_migration_status_line,
     lifecycle_records_and_event_types,
     write_manifest,
 )
@@ -41,7 +40,7 @@ class BranespaceCliTests(LocalCliTestCase):
                 self.assertTrue((app_home / relative_dir).is_dir(), relative_dir)
             self.assertTrue((app_home / "data" / DEFAULT_DB_FILENAME).is_file())
             self.assertIn("SQLite database initialized", stdout)
-            self.assertIn(MIGRATION_TABLE, stdout)
+            self.assertIn("Applied migrations:", stdout)
 
     def test_init_is_idempotent(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
@@ -98,7 +97,7 @@ class BranespaceCliTests(LocalCliTestCase):
             self.assertEqual(stderr, "")
             self.assertIn("Kernel status: healthy", stdout)
             self.assertIn("database: pass", stdout)
-            self.assertIn(expected_migration_status_line(), stdout)
+            self.assertIn("migrations: pass (selected schema current)", stdout)
             self.assertIn("event ledger: pass", stdout)
             self.assertIn("brane registry: pass", stdout)
             self.assertIn("runtime tables: pass", stdout)
@@ -197,12 +196,14 @@ class BranespaceCliTests(LocalCliTestCase):
             self.assertTrue((app_home / "data" / DEFAULT_DB_FILENAME).is_file())
             self.assertIn("Branespace development home ready", stdout)
             self.assertIn("Kernel status: healthy", stdout)
-            self.assertIn(expected_migration_status_line(), stdout)
+            self.assertIn("migrations: pass (selected schema current)", stdout)
             self.assertIn("branespace serve --home", stdout)
 
-    def test_serve_command_wires_loopback_server_without_initializing_home(self) -> None:
+    def test_serve_command_wires_bound_loopback_server_without_mutating_store(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             app_home = Path(tmpdir) / ".branespace"
+            self.assertEqual(self.run_cli(["init", "--home", str(app_home)])[0], 0)
+            before = database_path(app_home).read_bytes()
 
             with patch("branespace.app.cli.main.run_server") as run_server:
                 run_server.return_value = 0
@@ -211,7 +212,7 @@ class BranespaceCliTests(LocalCliTestCase):
             self.assertEqual(code, 0)
             self.assertIn("Starting Branespace HTTP server", stdout)
             self.assertEqual(stderr, "")
-            self.assertFalse(app_home.exists())
+            self.assertEqual(database_path(app_home).read_bytes(), before)
             run_server.assert_called_once_with(
                 app_home=resolve_home(app_home),
                 host="127.0.0.1",
@@ -220,28 +221,29 @@ class BranespaceCliTests(LocalCliTestCase):
                 shell_launch_url=None,
             )
 
-    def test_serve_refuses_stale_schema_and_exact_init_recovers_sessions(self) -> None:
+    def test_serve_refuses_partial_staged_schema_and_exact_init_finishes(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             app_home = ensure_home(Path(tmpdir) / ".branespace")
             migrations = load_migrations()
-            latest_version = migrations[-1].version
-            with closing(connect_database(database_path(app_home))) as connection:
-                self.assertEqual(run_migrations(connection, migrations[:-1]), len(migrations) - 1)
+
+            def interrupted(connection, selected_migrations):
+                self.assertEqual(selected_migrations, migrations)
+                run_migrations(connection, migrations[:-1])
+                raise OSError("disposable initialization interruption")
+
+            with patch(
+                "branespace.data_layer.sqlite.runtime.initialization.run_migrations",
+                side_effect=interrupted,
+            ):
+                self.assertEqual(self.run_cli(["init", "--home", str(app_home)])[0], 1)
 
             with patch("branespace.app.cli.main.run_server", return_value=0) as run_server:
                 code, stdout, stderr = self.run_cli(["serve", "--home", str(app_home)])
 
             self.assertEqual(code, 1)
             self.assertEqual(stdout, "")
-            self.assertIn(
-                "Branespace database readiness check failed; server was not started: "
-                f"missing migration {latest_version}",
-                stderr,
-            )
-            self.assertIn(
-                shlex.join(("branespace", "init", "--home", str(app_home.resolve()))),
-                stderr,
-            )
+            self.assertIn("Core storage initialization is incomplete", stderr)
+            self.assertIn("run branespace init", stderr)
             with closing(connect_database(database_path(app_home))) as connection:
                 self.assertEqual(
                     tuple(migration.version for migration in applied_migrations(connection)),
@@ -278,13 +280,8 @@ class BranespaceCliTests(LocalCliTestCase):
 
             self.assertEqual(code, 1)
             self.assertEqual(stdout, "")
-            self.assertIn(
-                "Branespace database readiness check failed; server was not started: "
-                "Migration 0024 checksum mismatch.",
-                stderr,
-            )
+            self.assertIn("Selected Core schema requires explicit maintenance", stderr)
             self.assertNotIn("branespace init", stderr)
-            self.assertIn("restore a separately verified pre-failure snapshot", stderr)
             run_server.assert_not_called()
 
     def test_serve_does_not_offer_init_for_an_unexpected_migration(self) -> None:
@@ -307,9 +304,8 @@ class BranespaceCliTests(LocalCliTestCase):
 
             self.assertEqual(code, 1)
             self.assertEqual(stdout, "")
-            self.assertIn("unexpected migration 9999", stderr)
+            self.assertIn("Selected Core schema requires explicit maintenance", stderr)
             self.assertNotIn("branespace init", stderr)
-            self.assertIn("Do not run migrations against this home", stderr)
             run_server.assert_not_called()
 
     def test_serve_does_not_offer_init_for_an_interior_migration_hole(self) -> None:
@@ -326,9 +322,8 @@ class BranespaceCliTests(LocalCliTestCase):
 
             self.assertEqual(code, 1)
             self.assertEqual(stdout, "")
-            self.assertIn("missing migration 0022", stderr)
+            self.assertIn("Selected Core schema requires explicit maintenance", stderr)
             self.assertNotIn("branespace init", stderr)
-            self.assertIn("diagnose the migration ledger", stderr)
             run_server.assert_not_called()
 
     def test_serve_does_not_initialize_an_unrecognized_database_file(self) -> None:
@@ -345,7 +340,7 @@ class BranespaceCliTests(LocalCliTestCase):
             self.assertEqual(code, 1)
             self.assertEqual(stdout, "")
             self.assertIn(
-                "Existing database has no Branespace migration ledger",
+                "Core storage binding has not been initialized",
                 stderr,
             )
             with closing(connect_database(db_path)) as connection:
@@ -377,7 +372,7 @@ class BranespaceCliTests(LocalCliTestCase):
             self.assertEqual(code, 1)
             self.assertEqual(stdout, "")
             self.assertIn(
-                "Existing database has no Branespace migration ledger",
+                "Core storage binding has not been initialized",
                 stderr,
             )
             self.assertEqual(db_path.stat().st_size, 0)
@@ -388,6 +383,7 @@ class BranespaceCliTests(LocalCliTestCase):
             root = Path(tmpdir)
             app_home = root / ".branespace"
             plugin_source_root = root / "plugin-sources"
+            self.assertEqual(self.run_cli(["init", "--home", str(app_home)])[0], 0)
 
             with patch("branespace.app.cli.main.run_server") as run_server:
                 run_server.return_value = 0
@@ -609,6 +605,7 @@ class BranespaceCliTests(LocalCliTestCase):
     def test_serve_command_forwards_shell_url(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             app_home = Path(tmpdir) / ".branespace"
+            self.assertEqual(self.run_cli(["init", "--home", str(app_home)])[0], 0)
             shell_url = "http://127.0.0.1:5173/?dev=1#old"
 
             with patch("branespace.app.cli.main.run_server") as run_server:
@@ -637,6 +634,7 @@ class BranespaceCliTests(LocalCliTestCase):
     def test_serve_command_reports_invalid_shell_url_without_traceback(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             app_home = Path(tmpdir) / ".branespace"
+            self.assertEqual(self.run_cli(["init", "--home", str(app_home)])[0], 0)
 
             for shell_url in (
                 " ",
@@ -670,11 +668,12 @@ class BranespaceCliTests(LocalCliTestCase):
                         self.assertNotIn(shell_url, stderr)
                     self.assertNotIn("handoff-secret", stdout + stderr)
                     self.assertNotIn("local-secret", stdout + stderr)
-                    self.assertFalse(app_home.exists())
+                    self.assertTrue(app_home.exists())
 
     def test_serve_command_rejects_malformed_shell_url_without_leaks(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             app_home = Path(tmpdir) / ".branespace"
+            self.assertEqual(self.run_cli(["init", "--home", str(app_home)])[0], 0)
 
             for shell_url in (
                 "http://exa mple.com/",
@@ -714,13 +713,14 @@ class BranespaceCliTests(LocalCliTestCase):
                     self.assertNotIn("branespace_handoff", stdout + stderr)
                     self.assertNotIn("handoff-secret", stdout + stderr)
                     self.assertNotIn("local-secret", stdout + stderr)
-                    self.assertFalse(app_home.exists())
+                    self.assertTrue(app_home.exists())
 
     def test_serve_command_rejects_unsafe_shell_url_characters_without_leaks(
         self,
     ) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             app_home = Path(tmpdir) / ".branespace"
+            self.assertEqual(self.run_cli(["init", "--home", str(app_home)])[0], 0)
             cases = (
                 ("nul", "http://127.0.0.1:5173/\x00"),
                 ("escape", "http://127.0.0.1:5173/\x1b[31m"),
@@ -759,13 +759,14 @@ class BranespaceCliTests(LocalCliTestCase):
                     self.assertNotIn("local-secret", stdout + stderr)
                     create_app.assert_not_called()
                     uvicorn_run.assert_not_called()
-                    self.assertFalse(app_home.exists())
+                    self.assertTrue(app_home.exists())
 
     def test_serve_command_reports_supervised_startup_failure_without_traceback(
         self,
     ) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             app_home = Path(tmpdir) / ".branespace"
+            self.assertEqual(self.run_cli(["init", "--home", str(app_home)])[0], 0)
 
             with patch(
                 "branespace.app.runtime.web_shell.development_supervisor.run_development_server",
@@ -790,7 +791,7 @@ class BranespaceCliTests(LocalCliTestCase):
             self.assertNotIn("bad code", stdout + stderr)
             self.assertNotIn("branespace_handoff", stdout + stderr)
             self.assertNotIn("local-secret", stdout + stderr)
-            self.assertFalse(app_home.exists())
+            self.assertTrue(app_home.exists())
 
 
 if __name__ == "__main__":

@@ -144,7 +144,10 @@ class BranespaceCliTests(LocalCliTestCase):
             self.assertIn(f"Branespace home: {resolve_home(app_home)}", stdout)
             self.assertIn("  caller_plugin_id: all", stdout)
             self.assertIn("  capability_name: filesystem.read", stdout)
-            self.assertIn("Permission grant registry: unavailable (database missing)", stdout)
+            self.assertIn(
+                "Permission grant registry: unavailable (Permission persistence is unavailable.)",
+                stdout,
+            )
             self.assertNotIn("Grants:", stdout)
             self.assertFalse(app_home.exists())
 
@@ -305,7 +308,7 @@ class BranespaceCliTests(LocalCliTestCase):
             self.assertEqual(code, 0, stdout + stderr)
             self.assertEqual(stderr, "")
             self.assertIn("Permission grant audit entries: 0 returned", stdout)
-            self.assertIn("database_error: database does not exist.", stdout)
+            self.assertIn("database_error: Permission persistence is unavailable.", stdout)
             self.assertFalse(database_path(app_home).exists())
 
     def test_permission_grants_audit_rejects_invalid_limit_and_plugin_source_root(
@@ -381,7 +384,7 @@ class BranespaceCliTests(LocalCliTestCase):
         self.assertIn("invalid_entry_count: 1", stdout)
         self.assertIn("invalid_entries:", stdout)
         self.assertIn("event_type: kernel.permission.granted", stdout)
-        self.assertIn("permission grant audit payload fields do not match schema", stdout)
+        self.assertIn("Permission audit event is invalid.", stdout)
         self.assertNotIn("never-print-this", stdout)
         self.assertNotIn("note", stdout)
         self.assertNotIn("Traceback", stdout)

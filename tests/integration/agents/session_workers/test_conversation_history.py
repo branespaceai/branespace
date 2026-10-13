@@ -230,7 +230,7 @@ class DurableAgentSessionWorkerTests(unittest.TestCase):
                     service.read_bounded_conversation_history(
                         claimed=claimed,
                         generation_id=generation_id,
-                        authority_revalidator=lambda _connection: None,
+                        authority_revalidator=lambda _connection, _scope: None,
                     )
 
                 with closing(connect_database(database_path(service.app_home))) as connection:
@@ -420,7 +420,7 @@ class DurableAgentSessionWorkerTests(unittest.TestCase):
             first_history = service.read_bounded_conversation_history(
                 claimed=first_claimed,
                 generation_id=first_generation_id,
-                authority_revalidator=lambda _connection: None,
+                authority_revalidator=lambda _connection, _scope: None,
             )
             first_result = finish_canonical_agent_run(
                 first_fixture,
@@ -600,7 +600,7 @@ class DurableAgentSessionWorkerTests(unittest.TestCase):
             history = service.read_bounded_conversation_history(
                 claimed=claimed,
                 generation_id=generation_id,
-                authority_revalidator=lambda _connection: None,
+                authority_revalidator=lambda _connection, _scope: None,
             )
             unrelated_fixture = begin_canonical_agent_run(
                 app_home=service.app_home,
@@ -696,7 +696,7 @@ class DurableAgentSessionWorkerTests(unittest.TestCase):
                 history = service.read_bounded_conversation_history(
                     claimed=claimed,
                     generation_id=generation_id,
-                    authority_revalidator=lambda _connection: None,
+                    authority_revalidator=lambda _connection, _scope: None,
                 )
                 result = finish_canonical_agent_run(fixture, outcome="completed")
                 terminal_event_id = result.model_terminal_event_id

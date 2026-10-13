@@ -71,6 +71,7 @@ def _coordinate_memory_recall_plan(
         authority = _inspect_memory_recall_plan_authority(
             app_home=app_home,
             plan=admitted.plan,
+            runtime_snapshot=mounted_runtime.loading_result,
         )
         if authority is not _MemoryOperationAuthorityInspectionState.READY:
             return _unattempted_recall_result(
@@ -126,6 +127,7 @@ def _coordinate_memory_observe_plan(
         authority = _inspect_memory_observe_plan_authority(
             app_home=app_home,
             plan=admitted.plan,
+            runtime_snapshot=mounted_runtime.loading_result,
         )
         if authority is not _MemoryOperationAuthorityInspectionState.READY:
             return _unattempted_observe_result(

@@ -1,0 +1,51 @@
+"""SQLite implementation of the startup storage factory contract."""
+
+from functools import partial
+from pathlib import Path
+
+from branespace.data_layer.sqlite.agents.conversation_turns.composition import (
+    SQLiteConversationStorageProvider,
+)
+from branespace.data_layer.sqlite.extensions.configuration.composition import (
+    SQLitePluginConfigurationProvider,
+)
+from branespace.data_layer.sqlite.governance.local_shell_browser_bindings import (
+    SQLiteLocalShellBrowserBindingStore,
+)
+from branespace.data_layer.sqlite.runtime.initialization import SQLiteCoreStorageBootstrap
+from branespace.data_layer.sqlite.runtime.provider_selection import (
+    maintain_personal_selection,
+    migration_manifest_digest,
+    require_current_selection,
+    require_personal_maintenance_target,
+)
+from branespace.data_layer.sqlite.substrate.statistics.repository import SQLiteNativeStatsRepository
+from branespace.kernel.domain.substrate.storage import CoreStorageUnavailable
+from branespace.plugin_api.infrastructure.core_storage_v1 import (
+    CoreStorageContext,
+    CoreStorageServices,
+)
+
+
+def compose_core_storage(context: CoreStorageContext) -> CoreStorageServices:
+    path, revision = context.destination, context.revision
+    if not isinstance(path, Path) or not path.is_absolute():
+        raise CoreStorageUnavailable("SQLite requires an explicit absolute database path.")
+    arguments = dict(expected_identity=revision.identity, expected_revision=revision)
+    return CoreStorageServices(
+        bootstrap=SQLiteCoreStorageBootstrap(path),
+        conversations=SQLiteConversationStorageProvider(path, **arguments),
+        configuration=SQLitePluginConfigurationProvider(path, **arguments),
+        statistics=SQLiteNativeStatsRepository(path, **arguments),
+        browser_bindings=SQLiteLocalShellBrowserBindingStore(path, **arguments),
+        probe_initialization=lambda: None,
+        require_revision=partial(require_current_selection, path, revision),
+        migration_digest=migration_manifest_digest,
+        require_maintenance_target=partial(
+            require_personal_maintenance_target, path, revision.identity
+        ),
+        maintain=lambda before, after, digest: maintain_personal_selection(
+            path, before=before, after=after, migration_digest=digest
+        ),
+        location=str(path),
+    )

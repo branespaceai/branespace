@@ -29,10 +29,6 @@ from branespace.app.services.agents.runs.sequential.execution.lifecycle.cancella
 from branespace.app.services.agents.runs.sequential.inspection.inspection import (
     SequentialAgentRunInspector,
 )
-from branespace.app.services.agents.runs.sequential.inspection.sqlite import (
-    _VOCABULARY,
-    SQLiteSequentialInspectionSnapshotReader,
-)
 from branespace.data_layer.sqlite.agents.delegations.computer_operation_approvals import (
     SQLiteSequentialComputerOperationApprovalStore,
 )
@@ -89,6 +85,10 @@ from tests.integration.agents.runs.sequential.computer import (
 )
 from tests.integration.agents.runs.sequential.execution.test_currentness import (
     _currentness_harness,
+)
+from tests.support.agents.storage_inspection.runs import (
+    _VOCABULARY,
+    SQLiteSequentialInspectionSnapshotReader,
 )
 
 _WORKER_GENERATION_ID = "40000000-0000-4000-8000-000000000022"

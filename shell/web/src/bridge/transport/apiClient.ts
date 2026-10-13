@@ -99,11 +99,37 @@ export async function fetchBinary(
   } catch {
     throw requestFailure(options.signal);
   }
+  return parseBinaryResponse(response, options);
+}
+
+/** Origin-bound local reads use POST because browsers omit Origin on same-origin GET. */
+export async function postJsonBinary(
+  path: string,
+  options: JsonPostRequestOptions,
+): Promise<Blob> {
+  let response: Response;
+  try {
+    response = await (options.fetchImpl ?? fetch)(requestUrl(path, options.apiBase), {
+      method: "POST",
+      credentials: "omit",
+      cache: "no-store",
+      headers: { Accept: "*/*", "Content-Type": "application/json", ...options.headers },
+      body: JSON.stringify(options.body),
+      signal: options.signal,
+    });
+  } catch {
+    throw requestFailure(options.signal);
+  }
+  return parseBinaryResponse(response, options);
+}
+
+async function parseBinaryResponse(response: Response, options: JsonRequestOptions): Promise<Blob> {
   if (!response.ok && !(options.acceptedStatuses ?? []).includes(response.status)) {
     throw new ApiClientError(
       `The local branespace node returned HTTP ${response.status}.`,
       "http",
       response.status,
+      await allowedErrorDetail(response, options.errorDetails?.[response.status]),
     );
   }
   const maximum = options.maxResponseBytes ?? DEFAULT_MAX_RESPONSE_BYTES;
@@ -116,27 +142,32 @@ export async function fetchBinary(
     /^[0-9]+$/.test(declaredLength) &&
     Number(declaredLength) > maximum
   ) {
+    void response.body?.cancel().catch(() => undefined);
     throw new ApiClientError(
       "The local branespace node returned an oversized response.",
       "response_too_large",
       response.status,
     );
   }
-  let content: ArrayBuffer;
+  const reader = response.body?.getReader();
+  const chunks: Uint8Array<ArrayBuffer>[] = [];
+  let size = 0;
   try {
-    content = await response.arrayBuffer();
-  } catch {
+    if (reader) while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      size += value.byteLength;
+      if (size > maximum) throw new ApiClientError(
+        "The local branespace node returned an oversized response.", "response_too_large", response.status,
+      );
+      chunks.push(new Uint8Array(value));
+    }
+  } catch (error) {
+    if (error instanceof ApiClientError) throw error;
     throw requestFailure(options.signal);
-  }
-  if (content.byteLength > maximum) {
-    throw new ApiClientError(
-      "The local branespace node returned an oversized response.",
-      "response_too_large",
-      response.status,
-    );
-  }
+  } finally { if (reader) { void reader.cancel().catch(() => undefined); reader.releaseLock(); } }
   const contentType = response.headers.get("Content-Type")?.split(";", 1)[0] ?? "";
-  return new Blob([content], { type: contentType });
+  return new Blob(chunks, { type: contentType });
 }
 
 export async function postJson<T>(

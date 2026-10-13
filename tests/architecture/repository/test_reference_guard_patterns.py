@@ -417,19 +417,13 @@ class TraceArchitectureGuardTests(unittest.TestCase):
             ],
         )
 
-    def test_allows_query_direct_allowed_data_layer_member_imports(self) -> None:
+    def test_allows_query_read_result_type_without_admitting_event_writers(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             trace_root = Path(directory)
             query_path = trace_root / "queries.py"
             query_path.write_text(
                 "\n".join(
-                    (
-                        "from branespace.data_layer.sqlite.database.manager import database_path",
-                        (
-                            "from branespace.data_layer.sqlite.substrate.events.store import "
-                            "EventReadError, EventReadResult, read_event_results_by_type_after"
-                        ),
-                    )
+                    ("from branespace.kernel.ports.substrate.events import EventReadResult",)
                 ),
                 encoding="utf-8",
             )
@@ -438,10 +432,19 @@ class TraceArchitectureGuardTests(unittest.TestCase):
                 (query_path,),
                 trace_root=trace_root,
             )
+            self.assertEqual(offenders, [])
+            query_path.write_text(
+                "from branespace.kernel.ports.substrate.events import EventReadResult, EventAppender as Reader\n",
+                encoding="utf-8",
+            )
+            self.assertTrue(
+                trace_storage_and_mutation_import_offenders(
+                    (query_path,),
+                    trace_root=trace_root,
+                )
+            )
 
-        self.assertEqual(offenders, [])
-
-    def test_allows_command_direct_allowed_data_layer_member_imports(self) -> None:
+    def test_rejects_command_direct_data_layer_member_imports(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             trace_root = Path(directory)
             command_path = trace_root / "commands.py"
@@ -468,7 +471,7 @@ class TraceArchitectureGuardTests(unittest.TestCase):
                 trace_root=trace_root,
             )
 
-        self.assertEqual(offenders, [])
+        self.assertTrue(offenders)
 
     def test_nested_query_basename_does_not_inherit_trace_query_permissions(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
@@ -497,8 +500,8 @@ class TraceArchitectureGuardTests(unittest.TestCase):
 
 
 class OAuthStorageArchitectureGuardTests(unittest.TestCase):
-    def test_oauth_dispatch_storage_is_limited_to_exact_owner_and_members(self) -> None:
-        allowed_imports = "\n".join(
+    def test_oauth_dispatch_requires_ports_instead_of_direct_adapter_imports(self) -> None:
+        adapter_imports = "\n".join(
             (
                 (
                     "from branespace.data_layer.sqlite.governance.authorizations.direct_invocations "
@@ -513,9 +516,14 @@ class OAuthStorageArchitectureGuardTests(unittest.TestCase):
             )
         )
         cases = (
-            ("oauth.py", allowed_imports, False),
-            ("queries.py", allowed_imports, True),
-            ("nested/oauth.py", allowed_imports, True),
+            ("oauth.py", adapter_imports, True),
+            ("queries.py", adapter_imports, True),
+            ("nested/oauth.py", adapter_imports, True),
+            (
+                "oauth.py",
+                "from branespace.kernel.ports.external_authorizations.resources import ExternalResourceInvocationStore",
+                False,
+            ),
             (
                 "oauth.py",
                 "import branespace.data_layer.sqlite.governance.authorizations.direct_invocations as store",
@@ -532,7 +540,7 @@ class OAuthStorageArchitectureGuardTests(unittest.TestCase):
                 "from branespace.data_layer.sqlite.substrate.events.store import SQLiteEventStore",
                 True,
             ),
-            ("oauth.py", allowed_imports + "\nappend_event()", True),
+            ("oauth.py", adapter_imports + "\nappend_event()", True),
             (
                 "oauth.py",
                 "from branespace.app.services.governance.permissions.commands import grant_permission",
@@ -561,7 +569,7 @@ class OAuthStorageArchitectureGuardTests(unittest.TestCase):
             "import SQLiteDirectResourceInvocationStore"
         )
         cases = (
-            ("commands.py", store_import, False),
+            ("commands.py", store_import, True),
             ("queries.py", store_import, True),
             ("nested/commands.py", store_import, True),
             (

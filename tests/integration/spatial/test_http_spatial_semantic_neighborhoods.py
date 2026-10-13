@@ -25,6 +25,7 @@ from branespace.surfaces.http.features.relevance.spatial_semantic_neighborhoods.
     SpatialSemanticNeighborhoodNodeProjection,
     SpatialSemanticNeighborhoodProjection,
 )
+from tests.integration.spatial.spatial_adversarial_fixtures import _spatial_storage
 from tests.support.http.fakes import StaticStatusService
 
 PATH = "/api/v1/spatial-semantic-neighborhoods/query"
@@ -125,6 +126,9 @@ class HttpSpatialSemanticNeighborhoodTests(unittest.TestCase):
         for provider_plugin_id in (None, "ai.example.forged-spatial-provider"):
             with self.subTest(provider_plugin_id=provider_plugin_id):
                 endpoint = AppSpatialSemanticNeighborhoodEndpoint(
+                    storage_provider=_spatial_storage(
+                        Path("/tmp/spatial-provider-provenance-test"), None
+                    ),
                     app_home=Path("/tmp/spatial-provider-provenance-test"),
                     plugin_source_roots=(),
                 )
@@ -145,6 +149,7 @@ class HttpSpatialSemanticNeighborhoodTests(unittest.TestCase):
 
     def test_http_preserves_valid_early_empty_and_sanitizes_provider_deadline(self) -> None:
         endpoint = AppSpatialSemanticNeighborhoodEndpoint(
+            storage_provider=_spatial_storage(Path("/tmp/spatial-empty-and-deadline-test"), None),
             app_home=Path("/tmp/spatial-empty-and-deadline-test"),
             plugin_source_roots=(),
         )

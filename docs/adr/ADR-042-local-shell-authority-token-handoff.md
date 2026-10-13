@@ -6,6 +6,13 @@ Date: 2026-06-24
 
 Accepted
 
+Amended by ADR-175 on 2026-10-05 for a distinct native-authenticated pre-Core
+setup grant. Its closed exchange returns only setup authority; it never returns
+or becomes this ADR's ordinary Core command token or presenter authority. Existing
+handoff and reattachment byte contracts remain unchanged, including the rule that
+their exchange cannot inspect or mutate a home. Setup mutations have their own
+ADR-175 command and custody boundary.
+
 Amended in place on 2026-08-22 to admit one origin-scoped, generation-bound
 Shell reattachment proof. The command bearer and presenter key remain
 memory-only; only a distinct non-extractable reattachment signing key and its

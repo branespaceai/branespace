@@ -41,6 +41,7 @@ from tests.integration.extensions.authorization.discovery.test_discovery_attempt
 from tests.integration.extensions.authorization.lifecycle.test_http_callback import callback_client
 from tests.support.connections.fixtures import last_event_sequence
 from tests.support.http.fakes import FakeAuthorityVerifier
+from tests.support.substrate.home import sqlite_storage_provider
 
 
 class OAuthWebSetupTests(OAuthDiscoveryScenario, unittest.TestCase):
@@ -85,6 +86,7 @@ class OAuthWebSetupTests(OAuthDiscoveryScenario, unittest.TestCase):
             "host_generation_id": self.host_generation,
         }
         self.endpoint = AppOAuthCallbackEndpoint(
+            storage_provider=sqlite_storage_provider(self.home),
             app_home=self.home,
             plugin_source_roots=self.roots,
             mounted_runtime=self.commands._mounted,
@@ -217,6 +219,7 @@ class OAuthWebSetupTests(OAuthDiscoveryScenario, unittest.TestCase):
             )
             self.assertEqual(
                 inspect_oauth_registration_selection(
+                    storage_provider=sqlite_storage_provider(self.home),
                     home=self.home,
                     selection_id=choice.payload["selection_id"],
                 ),

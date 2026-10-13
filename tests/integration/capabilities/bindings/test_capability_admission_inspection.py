@@ -111,7 +111,7 @@ class CapabilityAdmissionInspectionTests(unittest.TestCase):
             self.assertEqual(result.caller_plugin_id, CALLER_PLUGIN_ID)
             self.assertEqual(result.capability_name, CAPABILITY_NAME)
             self.assertIsNone(result.requested_provider_id)
-            self.assertEqual(result.database_error, "database missing")
+            self.assertEqual(result.database_error, "Permission persistence is unavailable.")
             self.assertIsNone(result.grant_read_error)
             self.assertFalse(result.admission_available)
             self.assertEqual(result.admission_state, "unavailable")
@@ -575,7 +575,10 @@ class CapabilityAdmissionInspectionTests(unittest.TestCase):
             self.assertFalse(result.admission_available)
             self.assertEqual(result.admission_state, "unavailable")
             self.assertIsNotNone(result.grant_read_error)
-            self.assertIn("permission_grants", result.grant_read_error or "")
+            self.assertEqual(
+                result.grant_read_error,
+                "Permission grants contradict canonical authority or are unavailable.",
+            )
             self.assertIsNone(result.route_state)
             self.assertIsNone(result.route_reason)
             self.assertIsNone(result.permission_allowed)

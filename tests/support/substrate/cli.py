@@ -128,7 +128,9 @@ def lifecycle_records_and_event_types(
     with closing(connect_database(database_path(app_home))) as connection:
         records = SQLitePluginLifecycleStore(connection).list_records()
         event_types = tuple(
-            event.event_type for event in SQLiteEventStore(connection).list_events()
+            event.event_type
+            for event in SQLiteEventStore(connection).list_events()
+            if event.source == "kernel.plugins"
         )
     return records, event_types
 

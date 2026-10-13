@@ -6,6 +6,11 @@ Date: 2026-06-05
 
 Accepted
 
+Amended by ADR-173 on 2026-10-05 for canonical principals, private security spaces and ownership facts; event actor remains attribution, not resource authority.
+
+
+Amended by ADR-175 on 2026-10-05 for engine-independent canonical ledger semantics and committed-prefix ordering; SQLite trigger enforcement remains its concrete implementation.
+
 ## Context
 
 branespace needs one canonical account of meaningful history from which branes,

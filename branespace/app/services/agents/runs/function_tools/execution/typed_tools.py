@@ -10,6 +10,7 @@ from branespace.app.services.agents.tools.execution.local import (
 )
 from branespace.app.services.agents.tools.execution.oauth_context import TypedToolOAuthContext
 from branespace.app.services.agents.tools.preparation.services import prepare_tool_services
+from branespace.app.services.agents.tools.preparation.storage import runtime_storage_provider
 from branespace.app.services.extensions.views.tool_results import ToolViewResultService
 from branespace.app.services.governance.authorizations.lifecycle.readiness import (
     resolve_oauth_typed_binding_authorization,
@@ -47,6 +48,7 @@ def typed_tool_review(profile, binding, arguments):
             mounted_runtime=profile.mounted_runtime,
             binding=binding,
             maintenance=True,
+            storage_provider=runtime_storage_provider(profile.home, profile.agent.generation),
         ).origin.endpoint
     return destination, resolved.family.request_projection.materialize_request(arguments)
 
@@ -54,6 +56,7 @@ def typed_tool_review(profile, binding, arguments):
 def prepare_typed_tool_executor(*, resources, profile, journal, custody, vault):
     if not profile.projections:
         return None
+    provider = runtime_storage_provider(profile.home, profile.agent.generation)
     scope = resources.enter_context(profile.mounted_runtime.open_operation_scope())
 
     def prepare(binding, deadline):
@@ -64,6 +67,7 @@ def prepare_typed_tool_executor(*, resources, profile, journal, custody, vault):
                 mounted_runtime=profile.mounted_runtime,
                 binding=binding,
                 maintenance=True,
+                storage_provider=provider,
             )
             if authorization.snapshot.lifecycle.state == "refreshing" or (
                 authorization.metadata.payload["refresh_available"]
@@ -79,6 +83,7 @@ def prepare_typed_tool_executor(*, resources, profile, journal, custody, vault):
                     ),
                     operation_deadline_epoch_ms=deadline,
                     vault=vault,
+                    storage_provider=provider,
                 )
                 if refreshed.lifecycle.state == "outcome_unknown" or refreshed.lease.unresolved:
                     raise ToolOAuthPreparationUnavailable("authorization_reconciliation_required")
@@ -99,6 +104,7 @@ def prepare_typed_tool_executor(*, resources, profile, journal, custody, vault):
             plugin_source_roots=profile.source_roots,
             mounted_runtime=profile.mounted_runtime,
             binding=binding,
+            storage_provider=provider,
         )
         return TypedToolOAuthContext(
             journal=journal,
@@ -124,6 +130,7 @@ def prepare_typed_tool_executor(*, resources, profile, journal, custody, vault):
             resolved=resolved,
             binding=binding,
             vault=vault,
+            storage_provider=provider,
         )
 
         def require_current():
@@ -161,11 +168,41 @@ def prepare_typed_tool_executor(*, resources, profile, journal, custody, vault):
         oauth_context_factory=context,
         oauth_preparation=prepare,
         execution_context_factory=execution_context,
-        presentation_capture=ToolViewResultService(
-            home=profile.home,
-            source_roots=profile.source_roots,
-            mounted_runtime=profile.mounted_runtime,
-        ).capture,
+        presentation_capture=(
+            ToolViewResultService(
+                home=profile.home,
+                source_roots=profile.source_roots,
+                mounted_runtime=profile.mounted_runtime,
+                storage_provider=provider,
+            ).capture
+            if _has_result_view(profile)
+            else None
+        ),
     )
     resources.callback(executor.close)
     return executor
+
+
+def _has_result_view(profile):
+    coordinates = {
+        tuple(
+            binding.payload[key]
+            for key in ("provider_id", "capability_name", "contract_id", "contract_digest")
+        )
+        for binding in profile.record.document.function_tool_bindings.bindings
+    }
+    for plugin in profile._manifests:
+        for view in plugin.manifest.view_types:
+            access = view.tool_result_access
+            if (
+                access is not None
+                and (
+                    access.provider_id,
+                    access.capability_name,
+                    access.contract_reference.contract_id,
+                    access.contract_reference.contract_digest,
+                )
+                in coordinates
+            ):
+                return True
+    return False

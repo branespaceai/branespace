@@ -184,6 +184,7 @@ def apply_verified_web_local_http_sequential_run_decision(
             expected_command_origin="local.http",
         )
         receipt = _apply_verified_web_initial_challenge_decision(
+            **initial.live_currentness._storage_inputs(app_home),
             app_home=app_home,
             expected=initial.challenge,
             prepare_result=prepare_result,
@@ -217,6 +218,8 @@ def _apply_verified_web_initial_challenge_decision(
     shell_origin,
     decision,
     presenter_proof,
+    storage_provider=None,
+    expected_history=None,
 ):
     """The two live initial owners share proof verification and the bounded CAS.
 
@@ -255,6 +258,8 @@ def _apply_verified_web_initial_challenge_decision(
         cas_entered = True
         return apply_verified_web_sequential_run_challenge_decision_with_receipt(
             app_home=app_home,
+            storage_provider=storage_provider,
+            expected_history=expected_history,
             expected=expected,
             prepare_result=prepare_result,
             decision=decision,
@@ -307,6 +312,7 @@ def classify_local_http_sequential_run_initial_approval(
             expected_command_origin="local.http",
         )
         current = access_durable_sequential_run_challenge(
+            **initial.live_currentness._storage_inputs(app_home),
             app_home=app_home,
             challenge_id=challenge_id,
             now=_current_utc_timestamp(),
@@ -361,6 +367,7 @@ def preflight_local_http_sequential_run_start(
         expected_command_origin="local.http",
     )
     current = read_durable_sequential_run_challenge(
+        **initial.live_currentness._storage_inputs(app_home),
         app_home=app_home,
         challenge_id=challenge_packet.challenge_id,
     )

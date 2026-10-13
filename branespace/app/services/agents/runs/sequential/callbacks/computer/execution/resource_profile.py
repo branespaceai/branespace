@@ -18,16 +18,11 @@ from pathlib import Path
 from threading import RLock, get_ident
 from typing import Any, NoReturn
 
-from branespace.app.services.computer_executions.direct.queries import (
-    durable_quarantined_computer_resource_lock_ids,
-)
+from branespace.app.runtime.storage.selection import select_core_storage
 from branespace.app.services.extensions.runtime.computer.computer_mounts import (
     ComputerResourceOperationHandoff,
     MountedComputerResourceCatalog,
     PreparedComputerResource,
-)
-from branespace.app.services.governance.computer_delegation_policy import (
-    inspect_computer_delegation_policy,
 )
 from branespace.app.services.governance.local_access.web_shell_presenter import (
     InMemoryWebShellPresenterRegistry,
@@ -136,6 +131,8 @@ class SequentialRunComputerResourcePreparation:
         "_remote_presenter",
         "_channel_grant_review",
         "_used",
+        "_storage_provider",
+        "_storage_history",
     )
 
     def __init__(
@@ -143,6 +140,8 @@ class SequentialRunComputerResourcePreparation:
         *,
         _guard: object,
         app_home: Path,
+        storage_provider,
+        storage_history,
         catalog: MountedComputerResourceCatalog,
         prepared_resource: PreparedComputerResource,
         binding: Mapping[str, Any],
@@ -160,6 +159,8 @@ class SequentialRunComputerResourcePreparation:
             raise TypeError("sequential computer resource preparations must be host-minted.")
         self._owner_thread_id = get_ident()
         self._app_home = app_home
+        self._storage_provider = storage_provider
+        self._storage_history = storage_history
         self._catalog = catalog
         self._prepared_resource = prepared_resource
         self._binding = binding
@@ -278,6 +279,7 @@ class SequentialRunComputerResourcePreparation:
         policy = self._policy.payload
         fresh = prepare_sequential_run_computer_resource(
             app_home=self._app_home,
+            storage_provider=self._storage_provider,
             catalog=self._catalog,
             prepared_resource=prepared_resource,
             presenter_id=policy["presenter_id"],
@@ -292,11 +294,14 @@ class SequentialRunComputerResourcePreparation:
             web_presenter=self._web_presenter,
             remote_presenter=self._remote_presenter,
         )
-        if not sequential_run_computer_resource_matches_profile(
-            fresh,
-            binding=self._binding,
-            policy=self._policy,
-            limits=self._limits,
+        if (
+            fresh._storage_history != self._storage_history
+            or not sequential_run_computer_resource_matches_profile(
+                fresh,
+                binding=self._binding,
+                policy=self._policy,
+                limits=self._limits,
+            )
         ):
             raise RuntimeError("sequential computer resource profile changed.")
         return fresh
@@ -314,9 +319,11 @@ class SequentialRunComputerResourcePreparation:
         with self._lock:
             if self._used or self._operation_id is None:
                 raise RuntimeError("sequential computer resource preparation is unavailable.")
-            quarantine_ids = durable_quarantined_computer_resource_lock_ids(
-                home=self._app_home,
-            )
+            with self._storage_provider.session(readonly=True) as session, session.read_snapshot():
+                session.history.require_current(self._storage_history)
+                quarantine_ids = (
+                    session.computer_quarantine.list_quarantining_physical_resource_lock_ids()
+                )
             self._used = True
             self._catalog.freeze_prepared_resource(
                 preparation=self._prepared_resource,
@@ -544,6 +551,7 @@ def prepare_sequential_run_computer_resource(
     web_presenter: _SequentialRunWebPresenterContext | None = None,
     remote_presenter=None,
     channel_grant_review=None,
+    storage_provider=None,
 ) -> SequentialRunComputerResourcePreparation:
     """Derive exact ADR-123 values from one freshly mounted ADR-122 resource."""
 
@@ -556,10 +564,17 @@ def prepare_sequential_run_computer_resource(
     direct = prepared_resource.binding
     if type(direct) is not ComputerExecutionBinding:
         raise TypeError("mounted computer binding is invalid.")
-    inspect_computer_delegation_policy(home=home).policy.require_permits(
-        computer_allowance=computer_allowance,
-        delegation_lifetime_seconds=delegation_lifetime_seconds,
+    provider = (
+        select_core_storage(home).conversation_storage()
+        if storage_provider is None
+        else storage_provider
     )
+    with provider.session(readonly=True) as session, session.read_snapshot():
+        history = session.history.current()
+        session.computer_delegation_policy.inspect().policy.require_permits(
+            computer_allowance=computer_allowance,
+            delegation_lifetime_seconds=delegation_lifetime_seconds,
+        )
     descriptor = prepared_resource.mounted_resource.descriptor
     platform_family = "windows" if direct.platform_family == "windows" else "posix"
     limits = sequential_run_computer_limits_from_direct(
@@ -637,6 +652,8 @@ def prepare_sequential_run_computer_resource(
     return SequentialRunComputerResourcePreparation(
         _guard=_PROFILE_PREPARATION_GUARD,
         app_home=home,
+        storage_provider=provider,
+        storage_history=history,
         catalog=catalog,
         prepared_resource=prepared_resource,
         binding=binding,

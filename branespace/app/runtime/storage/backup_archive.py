@@ -1,0 +1,201 @@
+"""Protected backup manifests bind native snapshots, content objects and complete review."""
+
+import hashlib
+import json
+from dataclasses import asdict, dataclass
+from pathlib import Path
+from uuid import UUID
+
+from branespace.bootstrap.storage.files import _publish_bytes, _read_bytes
+from branespace.bootstrap.storage.history import RetainedCoreBackup, _admission, _payload
+from branespace.kernel.domain.substrate.storage import (
+    CoreRestoreRetention,
+    CoreStorageFingerprint,
+    CoreStorageRevision,
+    CoreStorageUnavailable,
+    CoreStoreIdentity,
+)
+
+from .backup_objects import ObjectArchiveManifest, private_archive_directory
+
+_MANIFEST = "manifest.json"
+_REVIEW_PART_BYTES = 60_000
+_MAX_REVIEW_BYTES = 8 * 1024 * 1024
+
+
+def _raw(value):
+    return json.dumps(
+        asdict(value), sort_keys=True, separators=(",", ":"), allow_nan=False
+    ).encode()
+
+
+@dataclass(frozen=True, slots=True)
+class RetentionArchiveIndex:
+    size_bytes: int
+    digest: str
+    part_digests: tuple[str, ...]
+
+    def __post_init__(self):
+        if (
+            type(self.size_bytes) is not int
+            or not 1 <= self.size_bytes <= _MAX_REVIEW_BYTES
+            or type(self.part_digests) is not tuple
+            or len(self.part_digests)
+            != (self.size_bytes + _REVIEW_PART_BYTES - 1) // _REVIEW_PART_BYTES
+        ):
+            raise CoreStorageUnavailable("Retained review artifact is incomplete.")
+        for value in (self.digest, *self.part_digests):
+            if (
+                type(value) is not str
+                or len(value) != 64
+                or any(c not in "0123456789abcdef" for c in value)
+            ):
+                raise CoreStorageUnavailable("Retained review artifact digest is invalid.")
+
+
+def write_retention(directory: Path, retention) -> RetentionArchiveIndex:
+    raw = retention.to_bytes()
+    if len(raw) > _MAX_REVIEW_BYTES:
+        raise CoreStorageUnavailable("Retained review exceeds its supported byte limit.")
+    digests = []
+    with private_archive_directory(directory) as descriptor:
+        for index, start in enumerate(range(0, len(raw), _REVIEW_PART_BYTES)):
+            name, part = f"review-{index:06}.part", raw[start : start + _REVIEW_PART_BYTES]
+            if _read_bytes(descriptor, name, max_bytes=65536) is not None:
+                raise CoreStorageUnavailable("Retained review artifact already exists.")
+            _publish_bytes(descriptor, name, part, max_bytes=65536)
+            digests.append(hashlib.sha256(part).hexdigest())
+    return RetentionArchiveIndex(len(raw), hashlib.sha256(raw).hexdigest(), tuple(digests))
+
+
+def read_retention(directory: Path, index: RetentionArchiveIndex):
+    parts = []
+    with private_archive_directory(directory) as descriptor:
+        for number, digest in enumerate(index.part_digests):
+            part = _read_bytes(descriptor, f"review-{number:06}.part", max_bytes=65536)
+            if (
+                part is None
+                or len(part) > _REVIEW_PART_BYTES
+                or hashlib.sha256(part).hexdigest() != digest
+            ):
+                raise CoreStorageUnavailable(
+                    "Retained review part differs from its fixed manifest."
+                )
+            parts.append(part)
+    raw = b"".join(parts)
+    if len(raw) != index.size_bytes or hashlib.sha256(raw).hexdigest() != index.digest:
+        raise CoreStorageUnavailable("Retained review set is incomplete.")
+    return CoreRestoreRetention.from_payload(_payload(raw))
+
+
+@dataclass(frozen=True, slots=True)
+class CoreBackupManifest:
+    backup_id: str
+    revision: CoreStorageRevision
+    fingerprint: CoreStorageFingerprint
+    archive_digest: str
+    tool_version: str
+    objects: ObjectArchiveManifest
+    retention: RetentionArchiveIndex
+    schema: int = 1
+
+    def __post_init__(self):
+        try:
+            if type(self.backup_id) is not str or str(UUID(self.backup_id)) != self.backup_id:
+                raise ValueError
+        except ValueError, TypeError, AttributeError:
+            raise CoreStorageUnavailable("Backup identity is invalid.") from None
+        if (
+            type(self.schema) is not int
+            or self.schema != 1
+            or type(self.revision) is not CoreStorageRevision
+            or type(self.fingerprint) is not CoreStorageFingerprint
+            or type(self.objects) is not ObjectArchiveManifest
+            or type(self.retention) is not RetentionArchiveIndex
+            or self.revision.identity != self.fingerprint.history.identity
+            or type(self.tool_version) is not str
+            or not 1 <= len(self.tool_version) <= 128
+            or any(not 32 <= ord(character) < 127 for character in self.tool_version)
+        ):
+            raise CoreStorageUnavailable(
+                "Backup manifest is outside its supported storage profile."
+            )
+        self.receipt()
+
+    def to_bytes(self):
+        raw = _raw(self)
+        if len(raw) > 65536:
+            raise CoreStorageUnavailable("Backup manifest exceeds its supported metadata size.")
+        return raw
+
+    def receipt(self):
+        return RetainedCoreBackup(
+            self.backup_id,
+            self.fingerprint.history,
+            hashlib.sha256(_raw(self)).hexdigest(),
+            self.archive_digest,
+            self.fingerprint.digest,
+        )
+
+    @classmethod
+    def from_bytes(cls, raw):
+        try:
+            value = _payload(raw)
+            revision, fingerprint = value["revision"], value["fingerprint"]
+            return cls(
+                **{
+                    **value,
+                    "revision": CoreStorageRevision(
+                        **{**revision, "identity": CoreStoreIdentity(**revision["identity"])}
+                    ),
+                    "fingerprint": CoreStorageFingerprint(
+                        **{
+                            **fingerprint,
+                            "history": _admission(fingerprint["history"]),
+                            "table_counts": tuple(map(tuple, fingerprint["table_counts"])),
+                        }
+                    ),
+                    "objects": ObjectArchiveManifest.from_payload(value["objects"]),
+                    "retention": RetentionArchiveIndex(
+                        **{
+                            **value["retention"],
+                            "part_digests": tuple(value["retention"]["part_digests"]),
+                        }
+                    ),
+                }
+            )
+        except KeyError, TypeError, ValueError:
+            raise CoreStorageUnavailable("Backup manifest is invalid.") from None
+
+
+def publish_manifest(directory: Path, manifest: CoreBackupManifest):
+    with private_archive_directory(directory) as descriptor:
+        if _read_bytes(descriptor, _MANIFEST, max_bytes=65536) is not None:
+            raise CoreStorageUnavailable("Backup manifest has already been published.")
+        _publish_bytes(descriptor, _MANIFEST, manifest.to_bytes(), max_bytes=65536)
+
+
+def read_manifest(directory: Path, *, retained: RetainedCoreBackup):
+    with private_archive_directory(directory) as descriptor:
+        raw = _read_bytes(descriptor, _MANIFEST, max_bytes=65536)
+    if raw is None or hashlib.sha256(raw).hexdigest() != retained.manifest_digest:
+        raise CoreStorageUnavailable(
+            "Backup manifest lacks exact independently retained provenance."
+        )
+    manifest = CoreBackupManifest.from_bytes(raw)
+    if manifest.receipt() != retained:
+        raise CoreStorageUnavailable("Backup manifest differs from retained deployment custody.")
+    return manifest
+
+
+def read_retained_manifest(directory: Path, lease):
+    """The archive may name an index key; only independent anchor custody grants provenance."""
+    with private_archive_directory(directory) as descriptor:
+        raw = _read_bytes(descriptor, _MANIFEST, max_bytes=65536)
+    if raw is None:
+        raise CoreStorageUnavailable("Backup manifest is missing.")
+    candidate = CoreBackupManifest.from_bytes(raw)
+    receipt = lease.retained_backup(candidate.backup_id)
+    if receipt is None:
+        raise CoreStorageUnavailable("Backup has no independently retained provenance.")
+    return read_manifest(directory, retained=receipt)

@@ -7,7 +7,10 @@ from pathlib import Path
 from typing import Any
 
 from branespace.app.services.extensions.domain_records.authority import (
+    DomainRecordAuthorityUnavailable,
+    core_local_record_storage,
     require_expected_local_domain_record_authority,
+    resolve_domain_record_authority,
 )
 from branespace.app.services.extensions.domain_records.catalog import (
     ActivatedDomainRecordType,
@@ -24,26 +27,12 @@ from branespace.app.services.extensions.domain_records.dtos import (
     DomainRecordSemanticSnapshot,
 )
 from branespace.bootstrap.adapters.object_store.local.store import LocalObjectStore
-from branespace.data_layer.sqlite.database.manager import (
-    DATABASE_OPERATION_ERRORS,
-    DatabaseConnection,
-    connect_readonly_database,
-    database_path,
-)
-from branespace.data_layer.sqlite.extensions.domain_records.store import (
+from branespace.kernel.domain.capabilities.contract_encoding import canonical_json_bytes
+from branespace.kernel.domain.domain_records.projections import (
     DomainRecordCurrentRow,
     DomainRecordLifecycleState,
     DomainRecordProjectionConflict,
-    SQLiteDomainRecordProjectionStore,
 )
-from branespace.data_layer.sqlite.serialization.json_codec import (
-    JsonCodecError,
-    decode_json,
-    encode_canonical_json,
-)
-from branespace.data_layer.sqlite.substrate.branes.store import SQLiteBraneStore
-from branespace.data_layer.sqlite.substrate.events.store import SQLiteEventStore
-from branespace.data_layer.sqlite.substrate.relations.store import SQLiteRelationStore
 from branespace.kernel.domain.extensions.domain_records import (
     DomainRecordTypeDeclaration,
     DomainRecordValidationError,
@@ -62,6 +51,9 @@ from branespace.kernel.domain.substrate.objects import (
     ObjectNotFoundError,
     ObjectStoreIntegrityError,
 )
+from branespace.kernel.ports.substrate.branes import BraneReadError, BraneStore
+from branespace.kernel.ports.substrate.events import EventReadError
+from branespace.kernel.ports.substrate.relations import RelationReadError, RelationStore
 
 MAX_DOMAIN_RECORD_PAGE_ITEMS = 50
 MAX_DOMAIN_RECORD_CURSOR_BYTES = 1_024
@@ -79,11 +71,15 @@ def list_domain_record_types(
     *,
     app_home: Path,
     plugin_source_roots: Iterable[Path],
+    storage=None,
 ) -> tuple[ActivatedDomainRecordType, ...]:
-    return list_activated_domain_record_types(
-        app_home=app_home,
-        plugin_source_roots=plugin_source_roots,
-    )
+    storage = core_local_record_storage(app_home, storage)
+    with storage.snapshot() as session:
+        return list_activated_domain_record_types(
+            app_home=app_home,
+            plugin_source_roots=plugin_source_roots,
+            storage_session=session,
+        )
 
 
 def read_domain_record(
@@ -95,31 +91,35 @@ def read_domain_record(
     declaration_digest: str,
     record_id: str,
     expected_authority: Mapping[str, Any] | None = None,
+    storage=None,
 ) -> DomainRecordReadResult | None:
     source_roots = tuple(plugin_source_roots)
-    activated = resolve_activated_domain_record_type(
-        app_home=app_home,
-        plugin_source_roots=source_roots,
-        declaring_plugin_id=declaring_plugin_id,
-        record_type_id=record_type_id,
-        declaration_digest=declaration_digest,
-    )
-    require_expected_local_domain_record_authority(
-        app_home=app_home,
-        plugin_source_roots=source_roots,
-        declaring_plugin_id=declaring_plugin_id,
-        expected_authority=expected_authority,
-    )
-    reference_target_types = _reference_target_brane_types(
-        app_home=app_home,
-        plugin_source_roots=source_roots,
-        activated=activated,
-    )
-    validate_domain_record_uuid("record_id", record_id)
-    connection = connect_readonly_database(database_path(app_home))
-    exact_document: Mapping[str, Any] | None = None
-    try:
-        store = SQLiteDomainRecordProjectionStore(connection)
+    storage = core_local_record_storage(app_home, storage)
+    with storage.snapshot() as session:
+        activated = resolve_activated_domain_record_type(
+            storage_session=session,
+            app_home=app_home,
+            plugin_source_roots=source_roots,
+            declaring_plugin_id=declaring_plugin_id,
+            record_type_id=record_type_id,
+            declaration_digest=declaration_digest,
+        )
+        require_expected_local_domain_record_authority(
+            storage_session=session,
+            app_home=app_home,
+            plugin_source_roots=source_roots,
+            declaring_plugin_id=declaring_plugin_id,
+            expected_authority=expected_authority,
+        )
+        reference_target_types = _reference_target_brane_types(
+            storage_session=session,
+            app_home=app_home,
+            plugin_source_roots=source_roots,
+            activated=activated,
+        )
+        validate_domain_record_uuid("record_id", record_id)
+        exact_document: Mapping[str, Any] | None = None
+        store = session.domain_records
         row = store.get(
             declaring_plugin_id=declaring_plugin_id,
             record_type_id=record_type_id,
@@ -134,20 +134,13 @@ def read_domain_record(
                 activated=activated,
             )
             _require_graph_matches_declaration(
-                connection,
+                session,
+                principal=storage.principal,
                 row=row,
                 activated=activated,
                 document=exact_document,
                 reference_target_types=reference_target_types,
             )
-    finally:
-        connection.close()
-    require_expected_local_domain_record_authority(
-        app_home=app_home,
-        plugin_source_roots=source_roots,
-        declaring_plugin_id=declaring_plugin_id,
-        expected_authority=expected_authority,
-    )
     if row is None:
         return None
     if exact_document is None:
@@ -171,6 +164,7 @@ def read_domain_record_relevance_source(
     record_type_id: str,
     declaration_digest: str,
     record_id: str,
+    storage=None,
 ) -> DomainRecordRelevanceSource | None:
     """Read the exact current canonical version for projection maintenance.
 
@@ -180,23 +174,32 @@ def read_domain_record_relevance_source(
     """
 
     source_roots = tuple(plugin_source_roots)
-    activated = resolve_activated_domain_record_type(
-        app_home=app_home,
-        plugin_source_roots=source_roots,
-        declaring_plugin_id=declaring_plugin_id,
-        record_type_id=record_type_id,
-        declaration_digest=declaration_digest,
-    )
-    reference_target_types = _reference_target_brane_types(
-        app_home=app_home,
-        plugin_source_roots=source_roots,
-        activated=activated,
-    )
-    validate_domain_record_uuid("record_id", record_id)
-    connection = connect_readonly_database(database_path(app_home))
-    exact_document: Mapping[str, Any] | None = None
-    try:
-        store = SQLiteDomainRecordProjectionStore(connection)
+    storage = core_local_record_storage(app_home, storage)
+    with storage.snapshot() as session:
+        activated = resolve_activated_domain_record_type(
+            storage_session=session,
+            app_home=app_home,
+            plugin_source_roots=source_roots,
+            declaring_plugin_id=declaring_plugin_id,
+            record_type_id=record_type_id,
+            declaration_digest=declaration_digest,
+        )
+        require_expected_local_domain_record_authority(
+            app_home=app_home,
+            plugin_source_roots=source_roots,
+            declaring_plugin_id=declaring_plugin_id,
+            expected_authority=None,
+            storage_session=session,
+        )
+        reference_target_types = _reference_target_brane_types(
+            storage_session=session,
+            app_home=app_home,
+            plugin_source_roots=source_roots,
+            activated=activated,
+        )
+        validate_domain_record_uuid("record_id", record_id)
+        exact_document: Mapping[str, Any] | None = None
+        store = session.domain_records
         row = store.get(
             declaring_plugin_id=declaring_plugin_id,
             record_type_id=record_type_id,
@@ -211,14 +214,13 @@ def read_domain_record_relevance_source(
                 activated=activated,
             )
             _require_graph_matches_declaration(
-                connection,
+                session,
+                principal=storage.principal,
                 row=row,
                 activated=activated,
                 document=exact_document,
                 reference_target_types=reference_target_types,
             )
-    finally:
-        connection.close()
     if row is None:
         return None
     if exact_document is None:
@@ -250,37 +252,41 @@ def query_domain_records(
     limit: int,
     cursor: str | None,
     expected_authority: Mapping[str, Any] | None = None,
+    storage=None,
 ) -> DomainRecordPageResult:
     if type(limit) is not int or not 1 <= limit <= MAX_DOMAIN_RECORD_PAGE_ITEMS:
         raise DomainRecordQueryRejected("limit must be between one and fifty.")
     source_roots = tuple(plugin_source_roots)
-    activated = resolve_activated_domain_record_type(
-        app_home=app_home,
-        plugin_source_roots=source_roots,
-        declaring_plugin_id=declaring_plugin_id,
-        record_type_id=record_type_id,
-        declaration_digest=declaration_digest,
-    )
-    require_expected_local_domain_record_authority(
-        app_home=app_home,
-        plugin_source_roots=source_roots,
-        declaring_plugin_id=declaring_plugin_id,
-        expected_authority=expected_authority,
-    )
-    reference_target_types = _reference_target_brane_types(
-        app_home=app_home,
-        plugin_source_roots=source_roots,
-        activated=activated,
-    )
-    after_sequence, after_record_id = _decode_cursor(
-        cursor,
-        declaring_plugin_id=declaring_plugin_id,
-        record_type_id=record_type_id,
-        declaration_digest=declaration_digest,
-    )
-    connection = connect_readonly_database(database_path(app_home))
-    try:
-        store = SQLiteDomainRecordProjectionStore(connection)
+    storage = core_local_record_storage(app_home, storage)
+    with storage.snapshot() as session:
+        activated = resolve_activated_domain_record_type(
+            storage_session=session,
+            app_home=app_home,
+            plugin_source_roots=source_roots,
+            declaring_plugin_id=declaring_plugin_id,
+            record_type_id=record_type_id,
+            declaration_digest=declaration_digest,
+        )
+        require_expected_local_domain_record_authority(
+            storage_session=session,
+            app_home=app_home,
+            plugin_source_roots=source_roots,
+            declaring_plugin_id=declaring_plugin_id,
+            expected_authority=expected_authority,
+        )
+        reference_target_types = _reference_target_brane_types(
+            storage_session=session,
+            app_home=app_home,
+            plugin_source_roots=source_roots,
+            activated=activated,
+        )
+        after_sequence, after_record_id = _decode_cursor(
+            cursor,
+            declaring_plugin_id=declaring_plugin_id,
+            record_type_id=record_type_id,
+            declaration_digest=declaration_digest,
+        )
+        store = session.domain_records
         rows = store.list_page(
             declaring_plugin_id=declaring_plugin_id,
             record_type_id=record_type_id,
@@ -294,20 +300,13 @@ def query_domain_records(
             _require_row_matches_declaration(row, activated)
             document = _read_exact_document(app_home, row=row, activated=activated)
             _require_graph_matches_declaration(
-                connection,
+                session,
+                principal=storage.principal,
                 row=row,
                 activated=activated,
                 document=document,
                 reference_target_types=reference_target_types,
             )
-    finally:
-        connection.close()
-    require_expected_local_domain_record_authority(
-        app_home=app_home,
-        plugin_source_roots=source_roots,
-        declaring_plugin_id=declaring_plugin_id,
-        expected_authority=expected_authority,
-    )
     visible = rows[:limit]
     next_cursor = None
     if len(rows) > limit:
@@ -334,18 +333,24 @@ def read_domain_record_semantic_snapshot(
     app_home: Path,
     plugin_source_roots: Iterable[Path],
     limit: int = 257,
+    storage=None,
 ) -> DomainRecordSemanticSnapshot:
     try:
-        activated = list_activated_domain_record_types(
-            app_home=app_home,
-            plugin_source_roots=plugin_source_roots,
-        )
-        active_by_key = {
-            (item.declaring_plugin_id, item.declaration.record_type_id): item for item in activated
-        }
-        connection = connect_readonly_database(database_path(app_home))
-        try:
-            store = SQLiteDomainRecordProjectionStore(connection)
+        storage = core_local_record_storage(app_home, storage)
+        with storage.snapshot() as session:
+            activated = list_activated_domain_record_types(
+                storage_session=session,
+                app_home=app_home,
+                plugin_source_roots=plugin_source_roots,
+            )
+            active_by_key = {
+                (item.declaring_plugin_id, item.declaration.record_type_id): item
+                for item in activated
+                if resolve_domain_record_authority(
+                    app_home=app_home, activated=item, storage_session=session
+                ).is_core_local
+            }
+            store = session.domain_records
             rows = store.list_semantic_snapshot(limit=limit)
             corpus_revision, latest_event_sequence = store.corpus_revision()
             verified_rows: list[tuple[DomainRecordCurrentRow, ActivatedDomainRecordType]] = []
@@ -362,7 +367,8 @@ def read_domain_record_semantic_snapshot(
                     activated=declaration,
                 )
                 _require_graph_matches_declaration(
-                    connection,
+                    session,
+                    principal=storage.principal,
                     row=row,
                     activated=declaration,
                     document=document,
@@ -372,8 +378,6 @@ def read_domain_record_semantic_snapshot(
                     ),
                 )
                 verified_rows.append((row, declaration))
-        finally:
-            connection.close()
         projected: list[DomainRecordSemanticRow] = []
         for row, _declaration in verified_rows:
             projected.append(
@@ -397,9 +401,12 @@ def read_domain_record_semantic_snapshot(
         raise
     except (
         DomainRecordCatalogUnavailable,
+        DomainRecordAuthorityUnavailable,
         DomainRecordValidationError,
         DomainRecordProjectionConflict,
-        *DATABASE_OPERATION_ERRORS,
+        BraneReadError,
+        RelationReadError,
+        EventReadError,
     ) as exc:
         raise DomainRecordQueryUnavailable(
             "The domain-record semantic snapshot is unavailable."
@@ -446,19 +453,20 @@ def _require_row_matches_declaration(
 
 
 def _require_graph_matches_declaration(
-    connection: DatabaseConnection,
+    session,
     *,
     row: DomainRecordCurrentRow,
     activated: ActivatedDomainRecordType,
     document: Mapping[str, Any],
     reference_target_types: Mapping[str, str],
+    principal,
 ) -> None:
     declaration = activated.declaration
     try:
-        branes = SQLiteBraneStore(connection)
+        branes = session.branes
         stable = branes.get_brane(row.record_id)
         version = branes.get_brane(row.current_version_brane_id)
-        relations = SQLiteRelationStore(connection)
+        relations = session.relations
         version_relation = relations.find_relation_by_type_and_participants(
             relation_type=declaration.has_version_relation_type,
             participants=(
@@ -493,10 +501,16 @@ def _require_graph_matches_declaration(
                 ),
             ),
         )
-        events = SQLiteEventStore(connection)
+        events = session.events
         created_event = events.get_event(row.created_event_id)
         changed_event = events.get_event(row.changed_event_id)
-    except (BraneValidationError, ValueError, *DATABASE_OPERATION_ERRORS) as exc:
+    except (
+        BraneValidationError,
+        ValueError,
+        BraneReadError,
+        RelationReadError,
+        EventReadError,
+    ) as exc:
         raise DomainRecordQueryUnavailable(
             "The domain-record graph cannot be proven current and valid."
         ) from exc
@@ -563,6 +577,8 @@ def _require_graph_matches_declaration(
     _require_reference_graph(
         branes=branes,
         relations=relations,
+        ownership=session.ownership,
+        principal=principal,
         declaration=declaration,
         version_id=row.current_version_brane_id,
         document=document,
@@ -572,18 +588,22 @@ def _require_graph_matches_declaration(
 
 def _require_reference_graph(
     *,
-    branes: SQLiteBraneStore,
-    relations: SQLiteRelationStore,
+    branes: BraneStore,
+    relations: RelationStore,
+    ownership,
     declaration: DomainRecordTypeDeclaration,
     version_id: str,
     document: Mapping[str, Any],
     reference_target_types: Mapping[str, str],
+    principal,
 ) -> None:
     try:
         for reference in declaration.record_references:
             target_id = document.get(reference.field)
             if target_id is None:
                 continue
+            if ownership.get_owned(str(target_id), principal) is None:
+                raise DomainRecordQueryUnavailable("The private reference is unavailable.")
             target = branes.get_brane(str(target_id))
             expected_brane_type = reference_target_types.get(reference.field)
             relation = relations.find_relation_by_type_and_participants(
@@ -612,7 +632,13 @@ def _require_reference_graph(
                 raise DomainRecordQueryUnavailable(
                     "The domain-record reference graph does not match canonical content."
                 )
-    except (BraneValidationError, ValueError, *DATABASE_OPERATION_ERRORS) as exc:
+    except (
+        BraneValidationError,
+        ValueError,
+        BraneReadError,
+        RelationReadError,
+        EventReadError,
+    ) as exc:
         raise DomainRecordQueryUnavailable(
             "The domain-record reference graph cannot be proven current and valid."
         ) from exc
@@ -623,10 +649,12 @@ def _reference_target_brane_types(
     app_home: Path,
     plugin_source_roots: Iterable[Path],
     activated: ActivatedDomainRecordType,
+    storage_session=None,
 ) -> Mapping[str, str]:
     if not activated.declaration.record_references:
         return {}
     active = list_activated_domain_record_types(
+        storage_session=storage_session,
         app_home=app_home,
         plugin_source_roots=plugin_source_roots,
     )
@@ -709,8 +737,8 @@ def _require_lifecycle_event(
 
 def _require_version_graph(
     *,
-    branes: SQLiteBraneStore,
-    relations: SQLiteRelationStore,
+    branes: BraneStore,
+    relations: RelationStore,
     declaration: DomainRecordTypeDeclaration,
     record_id: str,
     version_id: str,
@@ -752,7 +780,13 @@ def _require_version_graph(
                 ),
             ),
         )
-    except (BraneValidationError, ValueError, *DATABASE_OPERATION_ERRORS) as exc:
+    except (
+        BraneValidationError,
+        ValueError,
+        BraneReadError,
+        RelationReadError,
+        EventReadError,
+    ) as exc:
         raise DomainRecordQueryUnavailable(
             "The domain-record version graph cannot be proven current and valid."
         ) from exc
@@ -780,8 +814,8 @@ def _read_exact_document(
         )
         if content is None:
             raise DomainRecordQueryUnavailable("The domain-record object exceeds its limit.")
-        decoded = decode_json(content.decode("utf-8", errors="strict"))
-        if encode_canonical_json(decoded).encode("utf-8") != content:
+        decoded = json.loads(content.decode("utf-8", errors="strict"))
+        if canonical_json_bytes(decoded) != content:
             raise DomainRecordQueryUnavailable("The domain-record object is not canonical.")
         if not isinstance(decoded, dict) or set(decoded) != {"record_schema_id", "value"}:
             raise DomainRecordQueryUnavailable("The domain-record object envelope is invalid.")
@@ -794,7 +828,7 @@ def _read_exact_document(
         )
     except (
         UnicodeDecodeError,
-        JsonCodecError,
+        ValueError,
         DomainRecordValidationError,
         ObjectNotFoundError,
         ObjectStoreIntegrityError,
@@ -827,7 +861,7 @@ def _encode_cursor(
         "changed_event_sequence": changed_event_sequence,
         "record_id": record_id,
     }
-    encoded = encode_canonical_json(value).encode("utf-8")
+    encoded = canonical_json_bytes(value)
     return base64.urlsafe_b64encode(encoded).decode("ascii").rstrip("=")
 
 

@@ -17,7 +17,6 @@ from branespace.app.services.memory.operation_contracts.dtos import (
     MemoryLimitsProfile,
     MemoryPolicyProfile,
 )
-from branespace.data_layer.sqlite.database.manager import database_path
 from branespace.kernel.domain.governance.permissions import RiskClass
 from branespace.kernel.domain.governance.scoped_permissions import (
     ScopedPermissionGrant,
@@ -85,7 +84,7 @@ class MemoryOperationPlanAuthorityCheckTests(unittest.TestCase):
             read_snapshot.assert_called_once()
             self.assertEqual(
                 read_snapshot.call_args.args,
-                (database_path(fixture.app_home),),
+                (fixture.app_home,),
             )
             observe_grants = read_snapshot.call_args.kwargs["grants"]
             self.assertEqual(
@@ -125,7 +124,7 @@ class MemoryOperationPlanAuthorityCheckTests(unittest.TestCase):
             read_snapshot.assert_called_once()
             self.assertEqual(
                 read_snapshot.call_args.args,
-                (database_path(fixture.app_home),),
+                (fixture.app_home,),
             )
             recall_grants = read_snapshot.call_args.kwargs["grants"]
             self.assertEqual(
@@ -384,7 +383,7 @@ def _recall_scopes(plan) -> tuple[Mapping[str, object], ...]:
 
 
 def _active_snapshot(scopes: tuple[Mapping[str, object], ...]):
-    def read_snapshot(_path, *, grants):
+    def read_snapshot(_home, *, grants, runtime_snapshot=None):
         return tuple(_record(grant, scope) for grant, scope in zip(grants, scopes, strict=True))
 
     return read_snapshot

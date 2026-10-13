@@ -1,0 +1,94 @@
+"""Independent Core bootstrap and forward maintenance under trusted home custody."""
+
+from branespace.data_layer.postgresql.database.connection import open_connection
+from branespace.data_layer.postgresql.database.migrations import require_migration_history
+from branespace.data_layer.postgresql.database.schema import (
+    _initialization_lock,
+    inspect_core_identity,
+)
+from branespace.data_layer.postgresql.runtime.initialization import PostgreSQLCoreStorageBootstrap
+from branespace.data_layer.postgresql.runtime.privileges import (
+    grant_runtime_access,
+    require_runtime_privileges,
+)
+from branespace.data_layer.postgresql.runtime.provider_selection import (
+    _maintain_selection,
+    require_selected_revision,
+)
+from branespace.data_layer.postgresql.transactions.unit_of_work import postgresql_read_snapshot
+from branespace.kernel.domain.substrate.storage import CoreStorageUnavailable
+
+
+def _require_personal_namespace(connection):
+    if connection.execute("SELECT to_regclass('managed_namespace_history') AS name").fetchone()[
+        "name"
+    ]:
+        raise CoreStorageUnavailable(
+            "Managed Core requires its explicit namespace drain and barrier."
+        )
+
+
+class PostgreSQLPersonalCoreStorageBootstrap:
+    def __init__(self, operator, runtime):
+        self._operator, self._runtime = operator, runtime
+
+    def initialize(self, identity):
+        with open_connection(self._operator, namespace_required=False) as connection:
+            _require_personal_namespace(connection)
+        applied = PostgreSQLCoreStorageBootstrap(self._operator).initialize(identity)
+        self._provision_runtime(identity)
+        return applied
+
+    def _provision_runtime(self, identity):
+        with (
+            open_connection(self._operator) as connection,
+            _initialization_lock(connection, self._operator.namespace),
+            connection.transaction(),
+        ):
+            _require_personal_namespace(connection)
+            if inspect_core_identity(connection, expected_store_id=identity.store_id) != identity:
+                raise CoreStorageUnavailable("PostgreSQL maintenance identity differs.")
+            grant_runtime_access(connection, self._runtime)
+
+    def require_ready(self, identity):
+        PostgreSQLCoreStorageBootstrap(self._runtime).require_ready(identity)
+        with (
+            open_connection(self._runtime, readonly=True) as connection,
+            postgresql_read_snapshot(connection),
+        ):
+            _require_personal_namespace(connection)
+            require_runtime_privileges(connection, self._runtime)
+
+    def require_revision(self, revision):
+        with (
+            open_connection(self._runtime, readonly=True) as connection,
+            postgresql_read_snapshot(connection),
+        ):
+            _require_personal_namespace(connection)
+            require_selected_revision(connection, revision)
+
+    def require_maintenance_target(self, identity):
+        with (
+            open_connection(self._operator, readonly=True) as connection,
+            postgresql_read_snapshot(connection),
+        ):
+            _require_personal_namespace(connection)
+            if inspect_core_identity(connection, expected_store_id=identity.store_id) != identity:
+                raise CoreStorageUnavailable("PostgreSQL maintenance identity differs.")
+            require_migration_history(connection, complete=False)
+
+    def maintain(self, before, after, migration_digest):
+        # Supported personal processes are excluded by their common home owner.
+        # This lock also serializes native initialization/maintenance; it is not
+        # the managed deployment's separate drain and transaction barrier.
+        with (
+            open_connection(self._operator) as connection,
+            _initialization_lock(connection, self._operator.namespace),
+        ):
+            _require_personal_namespace(connection)
+            count = _maintain_selection(
+                connection, before=before, after=after, migration_digest=migration_digest
+            )
+            with connection.transaction():
+                grant_runtime_access(connection, self._runtime)
+        return count

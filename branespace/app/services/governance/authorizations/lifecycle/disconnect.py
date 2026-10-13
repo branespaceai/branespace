@@ -2,7 +2,6 @@
 
 import secrets
 import time
-from contextlib import closing
 from uuid import uuid4
 
 from branespace.app.runtime.oauth.writer_owner import OAuthWriterBusy, OAuthWriterOwner
@@ -10,31 +9,18 @@ from branespace.app.services.governance.authorizations.custody.credentials impor
     OAuthCredentialCustodyUnavailable,
     OAuthCredentialVault,
 )
+from branespace.app.services.governance.connections.lifecycle.storage import connection_storage
 from branespace.bootstrap.home.paths import resolve_home
-from branespace.data_layer.sqlite.database.manager import connect_existing_database, database_path
-from branespace.data_layer.sqlite.governance.authorizations.ceremonies import (
-    SQLiteAuthorizationCeremonyStore,
-)
-from branespace.data_layer.sqlite.governance.authorizations.ceremony_records import (
+from branespace.kernel.ports.external_authorizations.ceremonies import (
     AuthorizationCeremonyConflict,
     AuthorizationCeremonyUnavailable,
 )
-from branespace.data_layer.sqlite.governance.authorizations.custody import (
-    custody_intent_digest,
-    observe_custody,
-)
-from branespace.data_layer.sqlite.governance.authorizations.disconnect import (
-    request_disconnect,
-    reserve_disconnect,
-    settle_disconnect,
-)
-from branespace.data_layer.sqlite.governance.authorizations.refresh import cancel_refresh
-from branespace.data_layer.sqlite.governance.authorizations.resource_use import (
-    OAuthResourceUseUnavailable,
-)
-from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
+from branespace.kernel.ports.substrate.transactions import TransactionOutcomeUnknownError
 from branespace.plugin_api.contracts.connection_authorization_oauth_v1 import (
     OAUTH_AUTHORIZATION_PROFILE_ID,
+)
+from branespace.plugin_api.contracts.connection_authorization_oauth_v1._journals.custody_events import (
+    custody_intent_digest,
 )
 from branespace.plugin_api.contracts.connection_authorization_oauth_v1._operation_records.operations import (
     OAuthAuthorizationOperation,
@@ -49,7 +35,16 @@ class OAuthDisconnectUnavailable(RuntimeError):
         super().__init__("oauth_disconnect_unavailable")
 
 
-def disconnect_oauth_authorization(*, home, connection_id, expected_authorization=None):
+class OAuthDisconnectOutcomeUnknown(OAuthDisconnectUnavailable):
+    """An unacknowledged journal commit never authorizes another cleanup step."""
+
+    def __init__(self):
+        RuntimeError.__init__(self, "oauth_disconnect_outcome_unknown")
+
+
+def disconnect_oauth_authorization(
+    *, home, connection_id, expected_authorization=None, storage_provider
+):
     owner = None
     requested_operation_id = None
     home = resolve_home(home)
@@ -58,16 +53,13 @@ def disconnect_oauth_authorization(*, home, connection_id, expected_authorizatio
         raise OAuthDisconnectUnavailable
 
     def writer(work):
-        with closing(connect_existing_database(database_path(home))) as db:
-            transactions = SQLiteUnitOfWork(db)
-            store = SQLiteAuthorizationCeremonyStore(
-                db,
-                transactions=transactions,
+        with provider.session() as storage:
+            store = storage.authorization_ceremony_store(
                 require_parents_current=prohibited,
                 require_presenter_decision=prohibited,
                 require_coordinator_start=prohibited,
             )
-            with transactions.transaction() as scope, store.coherent_reads(scope):
+            with storage.transaction() as scope, store.coherent_reads(scope):
                 snapshot = store.get_for_connection(connection_id, OAUTH_AUTHORIZATION_PROFILE_ID)
                 if requested_operation_id is not None and (
                     snapshot is None
@@ -92,8 +84,7 @@ def disconnect_oauth_authorization(*, home, connection_id, expected_authorizatio
             raise OAuthDisconnectUnavailable
         if current is None:
             return None
-        return request_disconnect(
-            store,
+        return store.request_disconnect(
             scope=scope,
             expected=current,
             operation_id=str(uuid4()),
@@ -134,8 +125,8 @@ def disconnect_oauth_authorization(*, home, connection_id, expected_authorizatio
                 "deadline_epoch_ms": time.time_ns() // 1_000_000 + 30000,
             }
         )
-        return reserve_disconnect(
-            store, scope=scope, expected=current, operation=operation, require_owner=require_owner
+        return store.reserve_disconnect(
+            scope=scope, expected=current, operation=operation, require_owner=require_owner
         )
 
     def delete_entries(snapshot, entries):
@@ -158,8 +149,7 @@ def disconnect_oauth_authorization(*, home, connection_id, expected_authorizatio
                         ):
                             raise OAuthDisconnectUnavailable
 
-                    return observe_custody(
-                        store,
+                    return store.observe_custody(
                         scope=scope,
                         expected=item,
                         successor="deletion_pending",
@@ -203,8 +193,7 @@ def disconnect_oauth_authorization(*, home, connection_id, expected_authorizatio
                     ):
                         raise OAuthDisconnectUnavailable
 
-                observe_custody(
-                    store,
+                store.observe_custody(
                     scope=scope,
                     expected=item,
                     successor="proven_deleted",
@@ -274,7 +263,7 @@ def disconnect_oauth_authorization(*, home, connection_id, expected_authorizatio
             if published:
                 return store.settle_published(scope=scope, expected_operation=active)
             if active.state.kind == "refresh":
-                return cancel_refresh(store, scope=scope, expected_operation=active)
+                return store.cancel_refresh(scope=scope, expected_operation=active)
             return store.cancel_before_exchange(
                 scope=scope,
                 expected_operation=active,
@@ -284,6 +273,7 @@ def disconnect_oauth_authorization(*, home, connection_id, expected_authorizatio
         writer(settle)
 
     try:
+        provider = connection_storage(storage_provider)
         snapshot = writer(request)
         if snapshot is None or not snapshot.disconnect_requested:
             return snapshot
@@ -302,7 +292,6 @@ def disconnect_oauth_authorization(*, home, connection_id, expected_authorizatio
         except (
             AuthorizationCeremonyConflict,
             AuthorizationCeremonyUnavailable,
-            OAuthResourceUseUnavailable,
             OAuthCredentialCustodyUnavailable,
         ):
             return writer(lambda store, scope, current: current)
@@ -313,13 +302,14 @@ def disconnect_oauth_authorization(*, home, connection_id, expected_authorizatio
         except OAuthCredentialCustodyUnavailable:
             return writer(lambda store, scope, current: current)
         return writer(
-            lambda store, scope, current: settle_disconnect(
-                store,
+            lambda store, scope, current: store.settle_disconnect(
                 scope=scope,
                 expected=current,
                 require_owner=require_owner,
             )
         )
+    except TransactionOutcomeUnknownError:
+        raise OAuthDisconnectOutcomeUnknown from None
     except Exception:
         raise OAuthDisconnectUnavailable from None
     finally:

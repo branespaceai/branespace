@@ -17,6 +17,9 @@ from branespace.app.services.memory.revectorizations.execution.acquisition impor
     _MemoryRevectorizationJobAcquisitionResultState,
 )
 from branespace.bootstrap.home.paths import ensure_home
+from branespace.data_layer.sqlite.agents.conversation_turns.composition import (
+    SQLiteConversationStorageProvider,
+)
 from branespace.data_layer.sqlite.database.manager import (
     connect_existing_database,
     database_path,
@@ -164,6 +167,9 @@ class MemoryRevectorizationJobAcquisitionTests(unittest.TestCase):
             results = tuple(
                 executor.map(
                     lambda _: _acquire_memory_revectorization_job(
+                        storage_provider=SQLiteConversationStorageProvider(
+                            database_path(self.home)
+                        ),
                         app_home=self.home,
                         job_id=job.id,
                         lane=_MemoryRevectorizationJobAcquisitionLane.ACTIVE_BATCH,
@@ -287,6 +293,7 @@ class MemoryRevectorizationJobAcquisitionTests(unittest.TestCase):
             )
         wrong_type_result = self._acquire(wrong_type.id)
         open_lane_result = _acquire_memory_revectorization_job(
+            storage_provider=SQLiteConversationStorageProvider(database_path(self.home)),
             app_home=self.home,
             job_id=job.id,
             lane=MemoryRevectorizeJobAuthorizationState.INVALIDATED,  # type: ignore[arg-type]
@@ -440,6 +447,7 @@ class MemoryRevectorizationJobAcquisitionTests(unittest.TestCase):
         ),
     ):
         return _acquire_memory_revectorization_job(
+            storage_provider=SQLiteConversationStorageProvider(database_path(self.home)),
             app_home=self.home,
             job_id=job_id,
             lane=lane,

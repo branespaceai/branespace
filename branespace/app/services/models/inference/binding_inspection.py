@@ -18,7 +18,13 @@ from branespace.app.services.models.inference.bindings import (
     plan_model_inference_provider_bindings,
 )
 from branespace.bootstrap.home.paths import resolve_home
-from branespace.data_layer.sqlite.database.manager import database_path
+from branespace.kernel.domain.substrate.events import EventValidationError
+from branespace.kernel.domain.substrate.storage import CoreStorageUnavailable
+from branespace.kernel.ports.agents.conversation_storage import ConversationStorageError
+from branespace.kernel.ports.extensions.configuration import PluginConfigurationStorageError
+from branespace.kernel.ports.extensions.runtime_storage import PluginRuntimeStorageProvider
+from branespace.kernel.ports.substrate.events import EventReadError
+from branespace.kernel.ports.substrate.transactions import TransactionError
 
 
 @dataclass(frozen=True)
@@ -69,6 +75,7 @@ class ModelInferenceDownstreamBindingInspectionResult:
 def inspect_model_inference_downstream_binding(
     *,
     home: Path | None,
+    storage_provider: PluginRuntimeStorageProvider,
     primary_provider_id: str | None,
     downstream_provider_id: str | None,
     plugin_source_roots: Iterable[Path] = (),
@@ -77,24 +84,32 @@ def inspect_model_inference_downstream_binding(
     ] = (),
 ) -> ModelInferenceDownstreamBindingInspectionResult:
     app_home = resolve_home(home)
-    db_path = database_path(app_home)
-    if not db_path.is_file():
+    if tuple(downstream_requirement_declarations):
+        return rejected_caller_requirement_result(app_home=app_home)
+
+    try:
+        runtime_result = load_plugin_runtime_providers(
+            home=app_home,
+            plugin_source_roots=plugin_source_roots,
+            storage_provider=storage_provider,
+        )
+    except (
+        CoreStorageUnavailable,
+        ConversationStorageError,
+        PluginConfigurationStorageError,
+        EventReadError,
+        EventValidationError,
+        TransactionError,
+    ):
         return unavailable_result(
             app_home=app_home,
-            database_error="database missing",
+            database_error="Model binding storage is unavailable.",
             runtime_lifecycle_error=None,
             runtime_activation_error=None,
             runtime_failures=ModelInferenceRuntimeFailureDiagnostics.none(),
             source_error_count=0,
             source_conflict_count=0,
         )
-    if tuple(downstream_requirement_declarations):
-        return rejected_caller_requirement_result(app_home=app_home)
-
-    runtime_result = load_plugin_runtime_providers(
-        home=app_home,
-        plugin_source_roots=plugin_source_roots,
-    )
     runtime_failures = runtime_failure_diagnostics(runtime_result.plugin_results)
 
     if runtime_result.source_error_count > 0 or runtime_result.source_conflict_count > 0:

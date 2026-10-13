@@ -10,6 +10,7 @@ from threading import get_ident
 from typing import Any, cast
 from unittest.mock import patch
 
+from branespace.app.runtime.agent_worker import session as worker_module
 from branespace.app.server.features.agents.agent_runs.sequential_composition import (
     AppSequentialAgentRunsHttpEndpoint,
 )
@@ -25,12 +26,12 @@ from branespace.app.services.agents.runs.sequential.http.challenge.custody impor
 from branespace.app.services.agents.runs.sequential.http.commands.idempotency import (
     SequentialHttpIdempotencyCoordinator,
 )
+from branespace.app.services.agents.runs.sequential.http.construction import (
+    idempotency as construction_idempotency,
+)
 from branespace.app.services.agents.runs.sequential.http.construction.commands import (
     SequentialHttpResponseConstructionCommandCoordinator,
     SequentialHttpResponseConstructionCommandUnavailable,
-)
-from branespace.app.services.agents.runs.sequential.http.construction.sqlite_metadata import (
-    SQLiteSequentialHttpResponseConstructionMetadataAdapter,
 )
 from branespace.app.services.agents.runs.sequential.http.construction.transport_destination import (
     _acknowledge_sequential_http_response_construction_handoff,
@@ -40,11 +41,19 @@ from branespace.app.services.agents.runs.sequential.http.construction.transport_
     _SequentialHttpResponseConstructionResponseDestination,
 )
 from branespace.app.services.extensions.runtime import MountedPluginRuntime
+from branespace.kernel.domain.agents.construction.sequential_response_construction_challenge_plans import (
+    parse_sequential_run_response_construction_prepare_result,
+)
 from branespace.kernel.domain.agents.construction.sequential_response_construction_command_results import (
     AgentRunSequentialDisclosureDisposition,
     AgentRunSequentialResponseConstructionCommandResultState,
     parse_agent_run_sequential_response_construction_command_result,
 )
+from branespace.kernel.domain.agents.sequential.admission.sequential_run_challenges import (
+    SequentialRunApprovalDecisionValue,
+    SequentialRunSupervisedChallengeState,
+)
+from branespace.kernel.domain.extensions.runtime import RunState
 from tests.integration.agents.runs.response_construction.http.test_metadata_projection import (
     _BEFORE_EXPIRY,
     _http_fixture,
@@ -52,7 +61,14 @@ from tests.integration.agents.runs.response_construction.http.test_metadata_proj
 from tests.integration.agents.runs.response_construction.preparation.test_app_persistence import (
     _persist,
 )
-from tests.support.substrate.home import initialized_home
+from tests.integration.agents.runs.sequential.admission.test_http_preparation import _proof
+from tests.integration.substrate.persistence import test_conversation_storage as native
+from tests.integration.substrate.persistence import test_runtime_storage as runtime_fixture
+from tests.support.agents.sequential.selected_runtime import SelectedStandardAgentFixture
+from tests.support.agents.storage_inspection.construction import (
+    SQLiteSequentialHttpResponseConstructionMetadataAdapter,
+)
+from tests.support.substrate.home import initialized_home, sqlite_storage_provider
 
 
 class SequentialResponseConstructionHttpCommandTests(unittest.TestCase):
@@ -72,7 +88,9 @@ class SequentialResponseConstructionHttpCommandTests(unittest.TestCase):
                 verified_authority_scope=plan.payload["authority_scope"],
                 idempotency_key=key,
             )
-            idempotency = SequentialHttpIdempotencyCoordinator(home=home)
+            idempotency = SequentialHttpIdempotencyCoordinator(
+                storage_provider=sqlite_storage_provider(home)
+            )
             idempotency.reserve_construction_start(
                 value=value,
                 idempotency_key=key,
@@ -176,7 +194,9 @@ class SequentialResponseConstructionHttpCommandTests(unittest.TestCase):
                     verified_authority_scope=plan.payload["authority_scope"],
                     idempotency_key=key,
                 )
-                idempotency = SequentialHttpIdempotencyCoordinator(home=home)
+                idempotency = SequentialHttpIdempotencyCoordinator(
+                    storage_provider=sqlite_storage_provider(home)
+                )
                 idempotency.reserve_construction_start(
                     value=value,
                     idempotency_key=key,
@@ -191,6 +211,7 @@ class SequentialResponseConstructionHttpCommandTests(unittest.TestCase):
                 )
                 endpoint = AppSequentialAgentRunsHttpEndpoint(
                     app_home=home,
+                    storage_provider=sqlite_storage_provider(home),
                     plugin_source_roots=(),
                     mounted_runtime=cast(MountedPluginRuntime, object()),
                     authority_scope=plan.payload["authority_scope"],
@@ -282,7 +303,9 @@ class SequentialResponseConstructionHttpCommandTests(unittest.TestCase):
                     verified_authority_scope=plan.payload["authority_scope"],
                     idempotency_key=key,
                 )
-                idempotency = SequentialHttpIdempotencyCoordinator(home=home)
+                idempotency = SequentialHttpIdempotencyCoordinator(
+                    storage_provider=sqlite_storage_provider(home)
+                )
                 idempotency.reserve_construction_start(
                     value=value,
                     idempotency_key=key,
@@ -355,7 +378,9 @@ class SequentialResponseConstructionHttpCommandTests(unittest.TestCase):
                 verified_authority_scope=plan.payload["authority_scope"],
                 idempotency_key=key,
             )
-            idempotency = SequentialHttpIdempotencyCoordinator(home=home)
+            idempotency = SequentialHttpIdempotencyCoordinator(
+                storage_provider=sqlite_storage_provider(home)
+            )
             idempotency.reserve_construction_start(
                 value=value,
                 idempotency_key=key,
@@ -408,6 +433,177 @@ class SequentialResponseConstructionHttpCommandTests(unittest.TestCase):
                 handoff=handoff,
             )
             self.assertEqual(handoff.take().status_code, 202)
+
+
+class SelectedResponseConstructionContract(SelectedStandardAgentFixture):
+    def approve_response(self, *, response_operator=False):
+        client, prepared_payload, model, headers = self.prepare_response_construction(
+            response_operator=response_operator
+        )
+        prepared = parse_sequential_run_response_construction_prepare_result(prepared_payload)
+        packet = prepared.challenge_packet
+        with self.reopen().session(readonly=True) as storage, storage.read_snapshot():
+            challenge = storage.sequential_challenges.get(packet.challenge_id)
+        self.assertIs(challenge.state, SequentialRunSupervisedChallengeState.PREPARED)
+        proof = _proof(
+            challenge=challenge,
+            session=self.presenter,
+            decision=SequentialRunApprovalDecisionValue.APPROVE,
+        )
+        approval = client.post(
+            f"/api/v1/agent-runs/sequential/challenges/{packet.challenge_id}/approval-decisions",
+            headers=headers,
+            json={
+                "schema_id": "agent.run.approval_decision.sequential_trusted_host.v2",
+                "schema_version": 2,
+                "challenge_packet": prepared_payload["challenge_packet"],
+                "decision": "approve",
+                "presenter_proof": proof.to_payload(),
+            },
+        )
+        self.assertEqual(approval.status_code, 200, "selected v2 HTTP approval failed")
+        self.assertEqual(approval.json()["state"], "approved")
+        return client, prepared_payload, model, headers, packet
+
+    def test_selected_response_releases_once_and_replay_is_content_free(self):
+        client, prepared_payload, model, headers, packet = self.approve_response()
+        start_headers = {**headers, "Idempotency-Key": "selected-response-construction"}
+        started = client.post(
+            "/api/v1/agent-runs/sequential",
+            headers=start_headers,
+            json=prepared_payload["challenge_packet"],
+        )
+        self.assertEqual(started.status_code, 200, "selected v2 HTTP start failed")
+        result = parse_agent_run_sequential_response_construction_command_result(started.json())
+        self.assertIs(
+            result.state, AgentRunSequentialResponseConstructionCommandResultState.SUCCEEDED
+        )
+        self.assertIs(
+            result.disclosure_disposition, AgentRunSequentialDisclosureDisposition.RELEASED
+        )
+        self.assertEqual(model.server.retention_calls, 1)
+        with self.reopen().session(readonly=True) as storage, storage.read_snapshot():
+            self.assertIs(
+                storage.sequential_challenges.get(packet.challenge_id).state,
+                SequentialRunSupervisedChallengeState.CONSUMED,
+            )
+            before = storage.events.list_events()
+        duplicate = client.post(
+            "/api/v1/agent-runs/sequential",
+            headers=start_headers,
+            json=prepared_payload["challenge_packet"],
+        )
+        replay = parse_agent_run_sequential_response_construction_command_result(duplicate.json())
+        self.assertIs(
+            replay.state,
+            AgentRunSequentialResponseConstructionCommandResultState.DUPLICATE_COMPLETED,
+        )
+        self.assertIsNone(replay.disclosure)
+        self.assertEqual(model.server.retention_calls, 1)
+        with self.reopen().session(readonly=True) as storage, storage.read_snapshot():
+            self.assertEqual(storage.events.list_events(), before)
+
+    def start_response(self, client, payload, headers):
+        return client.post(
+            "/api/v1/agent-runs/sequential",
+            headers={**headers, "Idempotency-Key": "selected-response-construction"},
+            json=payload["challenge_packet"],
+        )
+
+    def test_selected_operator_transforms_only_the_one_time_disclosure(self):
+        client, payload, model, headers, _ = self.approve_response(response_operator=True)
+        model.server.response_text = "Inspect https://response.invalid/private-canary carefully."
+        response = self.start_response(client, payload, headers)
+        self.assertEqual(response.status_code, 200)
+        result = parse_agent_run_sequential_response_construction_command_result(response.json())
+        self.assertIs(
+            result.state, AgentRunSequentialResponseConstructionCommandResultState.SUCCEEDED
+        )
+        self.assertEqual(
+            result.disclosure.payload["blocks"][0]["text"], "Inspect [link removed] carefully."
+        )
+        self.assertNotIn("private-canary", response.text)
+        with self.reopen().session(readonly=True) as storage, storage.read_snapshot():
+            before = storage.events.list_events()
+            self.assertNotIn("private-canary", repr(before))
+            self.assertNotIn("Inspect [link removed]", repr(before))
+        replay = self.start_response(client, payload, headers)
+        self.assertEqual(replay.status_code, 200)
+        self.assertIsNone(replay.json()["disclosure"])
+        self.assertEqual(model.server.retention_calls, 1)
+        with self.reopen().session(readonly=True) as storage, storage.read_snapshot():
+            self.assertEqual(storage.events.list_events(), before)
+
+    def test_selected_known_launch_failure_records_memory_once_without_disclosure(self):
+        client, payload, model, headers, packet = self.approve_response()
+        with patch.object(
+            worker_module, "_seal_launch", side_effect=ValueError("synthetic failure")
+        ):
+            response = self.start_response(client, payload, headers)
+        self.assertEqual(response.status_code, 200)
+        result = parse_agent_run_sequential_response_construction_command_result(response.json())
+        self.assertIs(result.state, AgentRunSequentialResponseConstructionCommandResultState.FAILED)
+        self.assertIsNone(result.disclosure)
+        self.assertEqual(model.server.retention_calls, 1)
+        with self.reopen().session(readonly=True) as storage, storage.read_snapshot():
+            challenge = storage.sequential_challenges.get(packet.challenge_id)
+            run = storage.runtime.get_run(challenge.payload["run_id"])
+            self.assertIs(run.state, RunState.FAILED)
+            self.assertEqual(storage.runtime.list_moves_for_run(run.id), ())
+            before = storage.events.list_events()
+        replay = self.start_response(client, payload, headers)
+        self.assertEqual(replay.status_code, 200)
+        self.assertIsNone(replay.json()["disclosure"])
+        self.assertEqual(model.server.retention_calls, 1)
+        with self.reopen().session(readonly=True) as storage, storage.read_snapshot():
+            self.assertEqual(storage.events.list_events(), before)
+
+    def test_selected_release_readback_loss_never_discloses_or_reexecutes(self):
+        client, payload, model, headers, packet = self.approve_response()
+        model.server.response_text = "withheld-response-canary"
+        with patch.object(
+            construction_idempotency,
+            "read_command_idempotency",
+            side_effect=RuntimeError("synthetic read failure"),
+        ):
+            response = self.start_response(client, payload, headers)
+        self.assertEqual(response.status_code, 503)
+        self.assertNotIn("withheld-response-canary", response.text)
+        self.assertIsNone(response.json().get("disclosure"))
+        with self.reopen().session(readonly=True) as storage, storage.read_snapshot():
+            challenge = storage.sequential_challenges.get(packet.challenge_id)
+            self.assertIs(
+                storage.runtime.get_run(challenge.payload["run_id"]).state, RunState.COMPLETED
+            )
+            before = storage.events.list_events()
+        replay = self.start_response(client, payload, headers)
+        self.assertEqual(replay.status_code, 200)
+        result = parse_agent_run_sequential_response_construction_command_result(replay.json())
+        self.assertIs(
+            result.state,
+            AgentRunSequentialResponseConstructionCommandResultState.DUPLICATE_COMPLETED,
+        )
+        self.assertIsNone(result.disclosure)
+        self.assertEqual(model.server.retention_calls, 1)
+        with self.reopen().session(readonly=True) as storage, storage.read_snapshot():
+            self.assertEqual(storage.events.list_events(), before)
+
+
+class SQLiteSelectedResponseConstructionTests(
+    SelectedResponseConstructionContract, unittest.TestCase
+):
+    setUp = runtime_fixture.SQLiteRuntimeStorageTests.setUp
+    reopen = native.SQLiteConversationStorageTests.reopen
+
+
+@unittest.skipUnless(
+    os.environ.get("BRANESPACE_TEST_POSTGRES_ENV"), "disposable PostgreSQL required"
+)
+class PostgreSQLSelectedResponseConstructionTests(
+    SelectedResponseConstructionContract, unittest.TestCase
+):
+    setUp = native.PostgreSQLConversationStorageTests.setUp
+    reopen = native.PostgreSQLConversationStorageTests.reopen
 
 
 if __name__ == "__main__":

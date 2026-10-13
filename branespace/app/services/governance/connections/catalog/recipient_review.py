@@ -4,23 +4,14 @@ from __future__ import annotations
 
 import json
 import time
-from contextlib import closing
+from contextlib import nullcontext
 from dataclasses import asdict, dataclass
 from uuid import uuid4
 
 from branespace.app.runtime.computer.execution_terminal import (
     open_local_computer_execution_controlling_terminal,
 )
-from branespace.data_layer.sqlite.database.manager import connect_readonly_database, database_path
-from branespace.data_layer.sqlite.governance.connections.recipient_acceptance import (
-    SQLiteRecipientAcceptanceStore,
-)
-from branespace.data_layer.sqlite.governance.connections.store import SQLiteConnectionStore
-from branespace.data_layer.sqlite.governance.permissions.scoped_store import (
-    SQLiteScopedPermissionGrantStore,
-)
-from branespace.data_layer.sqlite.substrate.events.store import SQLiteEventStore
-from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
+from branespace.app.services.governance.connections.lifecycle.storage import connection_storage
 from branespace.kernel.domain.governance.credential_response_policy import (
     BEARER_RESPONSE_GUARD_DIGEST,
 )
@@ -53,19 +44,16 @@ class StaticRecipientCandidate:
     record: StaticMcpRecipientAcceptance
     rendering: str
 
-    def persist(
-        self, *, database, transactions, scope, grant, proof_digest, presenter_origin="web_shell"
-    ):
-        store = SQLiteRecipientAcceptanceStore(database, transactions=transactions)
+    def persist(self, *, storage, scope, grant, proof_digest, presenter_origin="web_shell"):
+        storage.require_participants(scope)
+        store = storage.recipient_acceptance
         if store.get(self.record.payload["acceptance_id"]) != self.expected:
             raise ValueError("recipient_acceptance_revision_conflict")
         if self.expected == self.record:
             store.require_current(self.record)
             return
-        _, revision = SQLiteScopedPermissionGrantStore(database).get_current_with_event_revision(
-            **asdict(grant)
-        )
-        event = SQLiteEventStore(database).get_event_at_sequence(revision)
+        _, revision = storage.scoped_permissions.get_current_with_event_revision(**asdict(grant))
+        event = storage.events.get_event_at_sequence(revision)
         if event is None:
             raise ValueError("recipient_acceptance_grant_unavailable")
         store.accept(
@@ -76,6 +64,7 @@ class StaticRecipientCandidate:
             presenter_decision_proof_digest=proof_digest,
             catalog_grant_event_id=event.id,
         )
+        storage.require_participants(scope)
 
 
 def confirm_static_recipient_on_controlling_terminal(review):
@@ -115,16 +104,27 @@ def confirm_static_recipient_on_controlling_terminal(review):
     return tool_value_digest(schema, decision)
 
 
-def prepare_static_recipient(*, home, selection, effective):
+def prepare_static_recipient(
+    *, home, selection, effective, storage_provider=None, storage_session=None
+):
+    if storage_provider is not None and storage_session is not None:
+        raise ValueError("recipient_storage_ambiguous")
     source_id = selection.source_binding.payload["source_id"]
     identity = static_mcp_recipient_acceptance_id(
         connection_id=selection.connection_id, source_id=source_id
     )
-    with closing(connect_readonly_database(database_path(home))) as database:
-        connection, revision = SQLiteConnectionStore(database).get_active_with_event_revision(
+    with (
+        (
+            connection_storage(storage_provider).session(readonly=True)
+            if storage_session is None
+            else nullcontext(storage_session)
+        ) as storage,
+        storage.read_snapshot() if storage_session is None else nullcontext(),
+    ):
+        connection, revision = storage.connections.get_active_with_event_revision(
             selection.connection_id
         )
-        event = SQLiteEventStore(database).get_event_at_sequence(revision)
+        event = storage.events.get_event_at_sequence(revision)
         if (
             revision != selection.connection_revision
             or event is None
@@ -132,9 +132,7 @@ def prepare_static_recipient(*, home, selection, effective):
             or "bearer_token" not in connection.secret_refs
         ):
             raise ValueError("recipient_connection_stale")
-        expected = SQLiteRecipientAcceptanceStore(
-            database, transactions=SQLiteUnitOfWork(database)
-        ).get(identity)
+        expected = storage.recipient_acceptance.get(identity)
     metadata = {
         "source_id": source_id,
         "source_binding_digest": selection.source_binding.digest,

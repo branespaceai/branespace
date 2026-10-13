@@ -56,7 +56,7 @@ from branespace.kernel.domain.models.model_embedding import (
 )
 from tests.support.models import embedding_provider as embedding_fixtures
 from tests.support.plugins.lifecycle import install_enable_activate_plugin
-from tests.support.substrate.home import initialized_home
+from tests.support.substrate.home import initialized_home, sqlite_storage_provider
 from tools.repository.repository_paths import REPOSITORY_ROOT as PROJECT_ROOT
 
 MEMORY_SETTINGS_PLUGIN_ID = "ai.branespace.fixture.memory_settings"
@@ -232,6 +232,7 @@ def _build_fixture(root: Path) -> _Fixture:
     }:
         raise AssertionError("source-only contract steward acquired lifecycle authority")
     settings_snapshot = replace_plugin_settings(
+        storage_provider=sqlite_storage_provider(app_home),
         home=app_home,
         plugin_source_roots=(source_root,),
         plugin_id=MEMORY_PLUGIN_ID,

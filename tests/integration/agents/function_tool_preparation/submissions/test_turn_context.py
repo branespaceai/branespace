@@ -66,7 +66,9 @@ class FunctionToolTurnContextTests(unittest.TestCase):
     def test_current_function_profile_can_attest_bounded_empty_history(self):
         captured = self.f.owner.states(self.f.owner.grants.inspect())
 
-        def require_actual_grants(grants):
+        def require_actual_grants(session, scope):
+            session.require_participants(scope)
+            grants = session.scoped_permissions
             for expected, _ in captured:
                 if expected.capability_name == "model.infer":
                     current = grants.get(

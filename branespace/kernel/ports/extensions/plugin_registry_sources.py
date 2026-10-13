@@ -5,6 +5,14 @@ from typing import Protocol
 from branespace.kernel.domain.extensions.registry_sources import PluginRegistrySourceRecord
 
 
+class PluginRegistrySourceProjectionError(RuntimeError):
+    """Registry-source projection differs from its canonical durable facts."""
+
+
+class PluginRegistrySourceReadError(RuntimeError):
+    """Registry-source persistence could not be read safely."""
+
+
 class PluginRegistrySourceStoreConflict(RuntimeError):
     """Base error for a projection write rejected by current durable state."""
 

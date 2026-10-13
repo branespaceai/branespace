@@ -6,6 +6,18 @@ Date: 2026-06-24
 
 Accepted
 
+Amended by ADR-175 on 2026-10-05 only for closed native-authenticated pre-Core
+storage commands. Their separate setup authority and bounded bootstrap intent
+custody require no Core database; they neither accept the ordinary local bearer
+nor widen ordinary command admission, capability authority or idempotency rules.
+Authentication still precedes body parsing and private-state access. The existing
+handoff exchange remains an in-memory exchange, not a setup mutation.
+
+Amended by ADR-173 on 2026-10-05 for stable person identity separate from the non-identifying local HTTP bearer and browser binding.
+
+
+Amended by ADR-174 on 2026-10-05 for distinct managed human, enrolled-node and prior-attempt evidence authority; local bearer/idempotency rules do not authenticate remote teammates or executors.
+
 Amended in place on 2026-07-14 to admit the dedicated direct-operator
 `agent.run` HTTP command without widening generic capability invocation.
 

@@ -7,11 +7,11 @@ from pathlib import Path
 
 from fastapi.testclient import TestClient
 
+from branespace.app.runtime.storage.selection import initialize_selected_core, select_core_storage
 from branespace.bootstrap.home.paths import ensure_home
 from branespace.data_layer.sqlite.database.manager import (
     connect_database,
     database_path,
-    initialize_database,
 )
 from branespace.data_layer.sqlite.substrate.branes.store import SQLiteBraneStore
 from branespace.data_layer.sqlite.substrate.events.store import SQLiteEventStore
@@ -27,15 +27,26 @@ class HttpBraneSurfaceTests(unittest.TestCase):
 
         with tempfile.TemporaryDirectory() as tmpdir:
             app_home = ensure_home(Path(tmpdir) / ".branespace")
-            initialize_database(app_home)
+            initialize_selected_core(app_home)
+            with (
+                select_core_storage(app_home)
+                .conversation_storage()
+                .session(readonly=True) as session,
+                session.read_snapshot(),
+            ):
+                initial = tuple(
+                    session.branes.get_brane(event.payload["brane_id"])
+                    for event in session.events.list_events()
+                    if event.event_type == "kernel.brane.created"
+                )
             branes = (
                 create_brane(app_home, brane_type="core.message"),
                 create_brane(app_home, brane_type="core.memory"),
                 create_brane(app_home, brane_type="core.artifact"),
             )
-            expected_branes = tuple(sorted(branes, key=lambda brane: (brane.created_at, brane.id)))[
-                :2
-            ]
+            expected_branes = tuple(
+                sorted(initial + branes, key=lambda brane: (brane.created_at, brane.id))
+            )[:2]
 
             response = TestClient(create_server_app(app_home=app_home)).get(
                 "/api/v1/branes",
@@ -59,7 +70,7 @@ class HttpBraneSurfaceTests(unittest.TestCase):
 
         with tempfile.TemporaryDirectory() as tmpdir:
             app_home = ensure_home(Path(tmpdir) / ".branespace")
-            initialize_database(app_home)
+            initialize_selected_core(app_home)
             with closing(connect_database(database_path(app_home))) as connection:
                 source_event = SQLiteEventStore(connection).append(
                     event_type="kernel.invalid.brane.source",
@@ -87,7 +98,7 @@ class HttpBraneSurfaceTests(unittest.TestCase):
 
         with tempfile.TemporaryDirectory() as tmpdir:
             app_home = ensure_home(Path(tmpdir) / ".branespace")
-            initialize_database(app_home)
+            initialize_selected_core(app_home)
             brane = create_brane(app_home, brane_type="core.message")
             with closing(connect_database(database_path(app_home))) as connection:
                 connection.execute(

@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from pathlib import Path
 from typing import NoReturn
 
 from branespace.app.runtime.agent_worker.session import (
@@ -23,6 +22,9 @@ from branespace.app.services.agents.runs.sequential.execution.coordinator.result
 )
 from branespace.app.services.agents.runs.sequential.execution.terminal.terminalization import (
     SequentialTerminalizationResult,
+)
+from branespace.app.services.agents.runs.sequential.inspection.selected import (
+    SelectedSequentialInspectionReader,
 )
 from branespace.app.services.agents.runs.sequential.memory.execution.observation import (
     SequentialMemoryObservationResult,
@@ -92,24 +94,24 @@ class _SequentialResponseConstructionProductionLaunchResult:
 class _SequentialResponseConstructionLaunchProjectionCustody:
     """Opaque one-use authority to project the consumed challenge after launch."""
 
-    __slots__ = ("_app_home", "_challenge", "_lock", "_state", "_thread_guard")
+    __slots__ = ("_inspection_reader", "_challenge", "_lock", "_state", "_thread_guard")
     __hash__ = None
 
     def __init__(
         self,
         *,
         _guard: object,
-        app_home: Path,
+        inspection_reader,
         challenge: SequentialRunResponseConstructionSupervisedChallenge,
     ) -> None:
         if (
             _guard is not _PROJECTION_GUARD
-            or not isinstance(app_home, Path)
+            or not callable(getattr(inspection_reader, "read_sequential_inspection_snapshot", None))
             or type(challenge) is not SequentialRunResponseConstructionSupervisedChallenge
         ):
-            del _guard, app_home, challenge
+            del _guard, inspection_reader, challenge
             raise TypeError(_LAUNCH_RESULT_UNAVAILABLE) from None
-        self._app_home = app_home
+        self._inspection_reader = inspection_reader
         self._challenge = challenge
         self._thread_guard = _open_sequential_response_construction_production_thread_guard()
         self._lock = _open_sequential_response_construction_production_lock(
@@ -133,7 +135,7 @@ class _SequentialResponseConstructionLaunchProjectionCustody:
             ):
                 raise RuntimeError(_LAUNCH_RESULT_UNAVAILABLE) from None
             challenge = self._challenge
-            app_home = self._app_home
+            inspection_reader = self._inspection_reader
             if launched.state == "prepared":
                 if type(execution) is not SequentialAgentRunExecutionResult:
                     raise RuntimeError(_LAUNCH_RESULT_UNAVAILABLE) from None
@@ -147,12 +149,12 @@ class _SequentialResponseConstructionLaunchProjectionCustody:
                     run_id=challenge.payload["run_id"],
                 )
             result = project_sequential_response_construction_execution_result(
-                app_home=app_home,
+                inspection_reader=inspection_reader,
                 consumed_challenge=challenge,
                 execution=exact_execution,
             )
             self._state = "claimed"
-            self._app_home = None
+            self._inspection_reader = None
             self._challenge = None
             return exact_execution, result
 
@@ -174,12 +176,12 @@ class _SequentialResponseConstructionLaunchProjectionCustody:
 
 def _mint_response_construction_launch_projection_custody(
     *,
-    app_home: Path,
+    inspection_reader,
     challenge: SequentialRunResponseConstructionSupervisedChallenge,
 ) -> _SequentialResponseConstructionLaunchProjectionCustody:
     return _SequentialResponseConstructionLaunchProjectionCustody(
         _guard=_PROJECTION_GUARD,
-        app_home=app_home,
+        inspection_reader=inspection_reader,
         challenge=challenge,
     )
 
@@ -205,7 +207,10 @@ def _claim_response_construction_launch_projection_custody(
             raise RuntimeError(_LAUNCH_OWNER_UNAVAILABLE) from None
         if owner._projection_custody is None:
             owner._projection_custody = _mint_response_construction_launch_projection_custody(
-                app_home=launch.app_home,
+                inspection_reader=SelectedSequentialInspectionReader(
+                    storage_provider=owner._session._storage_provider,
+                    expected_history=owner._session._history,
+                ),
                 challenge=launch.consumed_challenge,
             )
         return owner._projection_custody

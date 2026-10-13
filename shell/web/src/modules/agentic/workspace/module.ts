@@ -496,11 +496,6 @@ class AgenticWorkspaceController implements FrontendViewController {
       },
       { signal: this.#lifecycle.signal },
     );
-    elements.refreshHistory.addEventListener(
-      "click",
-      () => void this.#session.refreshSelectedSession(),
-      { signal: this.#lifecycle.signal },
-    );
     elements.cancelTurn.addEventListener(
       "click",
       () => {

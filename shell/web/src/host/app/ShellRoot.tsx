@@ -275,6 +275,10 @@ function ProductShell(props: ProductShellProps) {
           pluginLifecycle={props.commands}
           recoveryRegion={props.recoveryRegion}
           reconcileManagedRuntime={props.reconcileManagedRuntime}
+          managedContexts={props.commands?.managedContexts}
+          managedConversations={props.commands?.managedConversations}
+          managedQueue={props.commands?.managedQueue}
+          coreStorage={props.commands?.coreStorage}
           nativeStats={props.commands?.nativeStats}
           agentDebugger={props.commands?.agentDebugger}
           pluginSettings={props.commands}

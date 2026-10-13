@@ -5,6 +5,7 @@ from fastapi.responses import JSONResponse
 from starlette.concurrency import run_in_threadpool
 
 from branespace.kernel.domain.substrate.feedback import FeedbackCommand
+from branespace.kernel.ports.substrate.feedback import FeedbackUnavailable
 from branespace.kernel.services.feedback import FeedbackConflict
 from branespace.surfaces.http.application.dependencies import get_http_services
 from branespace.surfaces.http.application.services import HttpServices
@@ -39,9 +40,13 @@ async def inspect_feedback(
     command = await _command(request)
     if services.feedback_endpoint is None:
         raise HTTPException(503, "Feedback is unavailable.", headers=_HEADERS)
-    return JSONResponse(
-        await run_in_threadpool(services.feedback_endpoint.inspect, command), headers=_HEADERS
-    )
+    try:
+        result = await run_in_threadpool(services.feedback_endpoint.inspect, command)
+    except FeedbackUnavailable:
+        raise HTTPException(503, "Feedback is unavailable.", headers=_HEADERS) from None
+    except ValueError:
+        raise HTTPException(422, "Feedback was rejected.", headers=_HEADERS) from None
+    return JSONResponse(result, headers=_HEADERS)
 
 
 @router.post("/assessments")
@@ -56,6 +61,8 @@ async def record_feedback(
         raise HTTPException(503, "Feedback is unavailable.", headers=_HEADERS)
     try:
         result = await run_in_threadpool(services.feedback_endpoint.record, command)
+    except FeedbackUnavailable:
+        raise HTTPException(503, "Feedback is unavailable.", headers=_HEADERS) from None
     except FeedbackConflict:
         raise HTTPException(
             409, "Feedback changed; refresh the particle.", headers=_HEADERS

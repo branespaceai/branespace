@@ -35,6 +35,7 @@ from branespace.kernel.domain.governance.commands import (
     LOCAL_HTTP_COMMAND_ORIGIN,
 )
 from branespace.kernel.domain.relevance.query_v1 import RELEVANCE_QUERY_CAPABILITY_NAME
+from tests.support.substrate.home import sqlite_storage_provider
 
 _CALLER_PLUGIN_ID = "ai.example.relevance_consumer"
 _PROVIDER_ID = "ai.example.relevance_provider"
@@ -121,6 +122,7 @@ class RelevanceQueryGenericExclusionTests(unittest.TestCase):
             "prepare_capability_provider_invocation",
         ) as prepare:
             result = invoke_capability_provider(
+                storage_provider=object(),
                 home=Path("/must/not-be-resolved"),
                 caller_plugin_id=_CALLER_PLUGIN_ID,
                 capability_name=RELEVANCE_QUERY_CAPABILITY_NAME,
@@ -146,6 +148,7 @@ class RelevanceQueryGenericExclusionTests(unittest.TestCase):
                 capability_name=RELEVANCE_QUERY_CAPABILITY_NAME,
                 payload=object(),
                 provider_id=_PROVIDER_ID,
+                storage_provider=None,
             )
 
         self.assertEqual(local_http.result_state, "command_denied")
@@ -160,6 +163,7 @@ class RelevanceQueryGenericExclusionTests(unittest.TestCase):
             ) as trace,
         ):
             traced = invoke_capability_provider_with_trace(
+                storage_provider=sqlite_storage_provider(Path("/must/not-be-resolved")),
                 home=Path("/must/not-be-resolved"),
                 caller_plugin_id=_CALLER_PLUGIN_ID,
                 capability_name=RELEVANCE_QUERY_CAPABILITY_NAME,

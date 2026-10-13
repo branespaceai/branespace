@@ -12,9 +12,6 @@ from branespace.app.services.agents.runs.sequential.construction.session import 
     failure_cleanup as failure_cleanup,
 )
 from branespace.app.services.agents.runs.sequential.construction.session import (
-    initialization as session_service,
-)
-from branespace.app.services.agents.runs.sequential.construction.session import (
     terminal_projection as terminal_projection,
 )
 from branespace.app.services.agents.runs.sequential.construction.session.cleanup import (
@@ -23,6 +20,9 @@ from branespace.app.services.agents.runs.sequential.construction.session.cleanup
 )
 from branespace.app.services.agents.runs.sequential.construction.session.initialization import (
     _initialize_approved_sequential_response_construction_agent_session,
+)
+from branespace.data_layer.sqlite.agents.conversation_turns.composition import (
+    SQLiteConversationSession,
 )
 from tests.integration.agents.runs.response_construction.preparation.test_initial_challenge import (
     _arranged,
@@ -89,8 +89,8 @@ class SequentialResponseConstructionSessionTerminalProjectionTests(unittest.Test
             approved = _approved(arranged)
             handoff = SequentialResponseConstructionSessionInitializationHandoff()
             with patch.object(
-                session_service,
-                "_transaction_utc_timestamp",
+                SQLiteConversationSession,
+                "transaction_utc_timestamp",
                 return_value=arranged.postapproval_at,
             ):
                 result = _initialize_approved_sequential_response_construction_agent_session(
@@ -143,8 +143,8 @@ class SequentialResponseConstructionSessionTerminalProjectionTests(unittest.Test
 
             with (
                 patch.object(
-                    session_service,
-                    "_transaction_utc_timestamp",
+                    SQLiteConversationSession,
+                    "transaction_utc_timestamp",
                     return_value=arranged.postapproval_at,
                 ),
                 patch.object(
@@ -214,8 +214,8 @@ class SequentialResponseConstructionSessionTerminalProjectionTests(unittest.Test
 
             with (
                 patch.object(
-                    session_service,
-                    "_transaction_utc_timestamp",
+                    SQLiteConversationSession,
+                    "transaction_utc_timestamp",
                     return_value=arranged.postapproval_at,
                 ),
                 patch.object(
@@ -246,8 +246,8 @@ class SequentialResponseConstructionSessionTerminalProjectionTests(unittest.Test
             handoff = SequentialResponseConstructionSessionInitializationHandoff()
             with (
                 patch.object(
-                    session_service,
-                    "_transaction_utc_timestamp",
+                    SQLiteConversationSession,
+                    "transaction_utc_timestamp",
                     return_value=arranged.postapproval_at,
                 ),
                 patch.object(
@@ -307,8 +307,8 @@ class SequentialResponseConstructionSessionTerminalProjectionTests(unittest.Test
             handoff = SequentialResponseConstructionSessionInitializationHandoff()
             with (
                 patch.object(
-                    session_service,
-                    "_transaction_utc_timestamp",
+                    SQLiteConversationSession,
+                    "transaction_utc_timestamp",
                     return_value=arranged.approved._challenge.payload["approved_at"],
                 ),
                 patch.object(

@@ -7,6 +7,7 @@ from contextlib import closing
 from pathlib import Path
 from unittest.mock import patch
 
+from branespace.app.runtime.storage.selection import initialize_selected_core
 from branespace.data_layer.sqlite.agents.delegations.tool_operation_approvals import (
     SQLiteToolOperationApprovalStore,
     ToolApprovalCompareAndSetError,
@@ -15,7 +16,6 @@ from branespace.data_layer.sqlite.agents.delegations.tool_operation_approvals im
 from branespace.data_layer.sqlite.database.manager import (
     connect_database,
     database_path,
-    initialize_database,
 )
 from branespace.data_layer.sqlite.extensions.runtime.store import SQLiteRuntimeStore
 from branespace.data_layer.sqlite.substrate.events.store import SQLiteEventStore
@@ -36,6 +36,7 @@ from tests.contract.tools.agent.test_run_approvals import (
     OTHER_IDENTITY,
     approval_payload,
 )
+from tests.support.substrate.home import sqlite_session
 
 
 class ToolOperationApprovalStoreTests(unittest.TestCase):
@@ -44,11 +45,13 @@ class ToolOperationApprovalStoreTests(unittest.TestCase):
         self.addCleanup(temporary.cleanup)
         home = Path(temporary.name).resolve()
         self.home = home
-        initialize_database(home)
+        initialize_selected_core(home)
         self.path = database_path(home)
         self.connection = connect_database(self.path)
         self.addCleanup(self.connection.close)
         self.transactions = SQLiteUnitOfWork(self.connection)
+        self.storage = sqlite_session(self.connection, self.transactions)
+        self.history = self.storage.history.current()
         self.events = SQLiteEventStore(self.connection)
         self.runtime_store = SQLiteRuntimeStore(self.connection)
         self.runtime = RuntimeService(

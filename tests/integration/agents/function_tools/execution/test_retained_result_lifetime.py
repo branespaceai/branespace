@@ -215,8 +215,6 @@ class RetainedRemoteResultLifetimeTests(TestCase):
             expires_at=(now + timedelta(hours=1)).strftime("%Y-%m-%dT%H:%M:%SZ"),
         )
         owner = ComputerArtifactApprovalOwner(
-            connection=self.h.connection,
-            transactions=self.h.transactions,
             job_id=self.h.job.id,
             run_id=self.h.run.id,
             worker_generation=worker,
@@ -234,6 +232,8 @@ class RetainedRemoteResultLifetimeTests(TestCase):
                 "authority_scope_schema_id": self.h.scope.schema_id,
                 "authority_scope_digest": self.h.scope.digest,
             },
+            storage=self.h.storage,
+            expected_history=self.h.history,
         )
         self.addCleanup(owner.close)
         return owner

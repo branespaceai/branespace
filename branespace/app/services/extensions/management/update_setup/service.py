@@ -1,6 +1,5 @@
 """Compose current setup owners without commands, automatic repair or retained workflow state."""
 
-from contextlib import closing
 from dataclasses import replace
 
 from branespace.app.runtime.plugins.sources import discover_source_plugins
@@ -24,8 +23,6 @@ from branespace.app.services.extensions.management.settings.commands import (
     resolve_activated_plugin_settings_schema,
 )
 from branespace.bootstrap.home.paths import resolve_home
-from branespace.data_layer.sqlite.database.manager import connect_readonly_database, database_path
-from branespace.data_layer.sqlite.transactions.snapshots import sqlite_read_snapshot
 from branespace.kernel.domain.agents.presets.routing_presets import ROUTING_PROFILE_FAMILY
 from branespace.kernel.domain.agents.runs.agent_run_primitives import (
     AGENT_RUN_SINGLE_MOVE_CONVERSATION_HISTORY_MODEL_ONLY_EXECUTION_PROFILE,
@@ -49,15 +46,18 @@ class UpdateSetupInspection:
         self,
         *,
         home,
+        storage_provider,
         plugin_source_roots=(),
         mounted_runtime=None,
         function_tool_reviews=None,
         maintenance_authorization=None,
         relevance_query=None,
     ):
+        if storage_provider is None:
+            raise ValueError("Core storage provider is required for update setup.")
+        self.storage_provider = storage_provider
         self.home = resolve_home(home)
         self.roots, self.mounted = tuple(plugin_source_roots), mounted_runtime
-        self.database = database_path(self.home)
         self.reviews = function_tool_reviews
         self.maintenance = maintenance_authorization
         self.relevance = relevance_query
@@ -95,11 +95,13 @@ class UpdateSetupInspection:
         focus_turn_id,
         **surface,
     ):
-        catalog = list_plugins(home=self.home, plugin_source_roots=self.roots)
+        catalog = list_plugins(
+            storage_provider=self.storage_provider, home=self.home, plugin_source_roots=self.roots
+        )
         if catalog.lifecycle_error or catalog.activation_error:
             raise RuntimeError("update_setup_inventory_unavailable")
         plugins = {entry.plugin_id: entry for entry in catalog.entries if entry.installed}
-        saved, profiles, routers = read_inventory(self.database, plugins)
+        saved, profiles, routers = read_inventory(self.storage_provider, plugins)
         manifests = {
             record.manifest.id: record.manifest
             for record in discover_source_plugins(self.roots).records
@@ -174,7 +176,15 @@ class UpdateSetupInspection:
         results = [
             value for value in settings_items.values() if selected(value.dependency_plugin_ids)
         ]
-        results.extend(inspect_connection_setup(self.home, self.roots, plugins, updated_plugin_ids))
+        results.extend(
+            inspect_connection_setup(
+                self.home,
+                self.roots,
+                plugins,
+                updated_plugin_ids,
+                storage_provider=self.storage_provider,
+            )
+        )
         for kind, family, record in profiles:
             identity = (family, record.preset_id)
             deps = dependencies[identity]
@@ -284,7 +294,10 @@ class UpdateSetupInspection:
                 continue
             try:
                 artifact = resolve_activated_plugin_settings_schema(
-                    home=self.home, plugin_source_roots=self.roots, plugin_id=plugin_id
+                    home=self.home,
+                    plugin_source_roots=self.roots,
+                    plugin_id=plugin_id,
+                    storage_provider=self.storage_provider,
                 )
                 if not artifact.schema and snapshot is None:
                     continue
@@ -331,6 +344,7 @@ class UpdateSetupInspection:
         doc = record.document
         try:
             result = inspect_agent_run_model_authority(
+                storage_provider=self.storage_provider,
                 home=self.home,
                 runtime_snapshot=self.mounted,
                 plugin_source_roots=self.roots,
@@ -376,15 +390,21 @@ class UpdateSetupInspection:
     def _router(self, record):
         try:
             profiles = RoutingProfiles(
-                home=self.home, plugin_source_roots=self.roots, mounted_runtime=self.mounted
+                home=self.home,
+                plugin_source_roots=self.roots,
+                mounted_runtime=self.mounted,
+                storage_provider=self.storage_provider,
             )
-            resolve_routing_candidates(self.home, record.document.candidates)
+            with profiles.read() as session:
+                resolve_routing_candidates(record.document.candidates, session=session)
             binding = profiles.binding(record.document.router_provider_id)
             require_binding_matches_record(record, binding)
             requests = routing_profile_grant_requests(record=record, binding=binding)
-            with closing(connect_readonly_database(self.database)) as db, sqlite_read_snapshot(db):
-                binding.require_current(db)
-                states = routing_grant_states(db, requests)
+            binding.require_runtime_current(self.home, self.roots)
+            with profiles.read() as session:
+                resolve_routing_candidates(record.document.candidates, session=session)
+                binding.require_session_current(session)
+                states = routing_grant_states(session.scoped_permissions, requests)
             ready = all(grant is not None and grant.status.value == "active" for grant, _ in states)
             return ("ready", None) if ready else ("permissions", "permissions_required")
         except RoutingProfileConflict:

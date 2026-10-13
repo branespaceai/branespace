@@ -35,9 +35,6 @@ from branespace.app.services.agents.runs.sequential.construction.production.exec
     _execute_local_cli_sequential_response_construction_production_owner,
     _open_local_cli_sequential_response_construction_production_execution_owner,
 )
-from branespace.app.services.agents.runs.sequential.construction.session import (
-    initialization as session_service,
-)
 from branespace.app.services.agents.runs.sequential.construction.session.cleanup import (
     SequentialResponseConstructionSessionInitializationHandoff,
 )
@@ -46,6 +43,9 @@ from branespace.app.services.agents.runs.sequential.construction.session.initial
 )
 from branespace.app.services.agents.runs.sequential.execution.foreground.execution import (
     _open_sequential_agent_foreground_execution_owner,
+)
+from branespace.data_layer.sqlite.agents.conversation_turns.composition import (
+    SQLiteConversationSession,
 )
 from branespace.data_layer.sqlite.database.manager import (
     connect_existing_database,
@@ -612,8 +612,8 @@ def _initialized(arranged):
     approved = _approved(arranged)
     handoff = SequentialResponseConstructionSessionInitializationHandoff()
     with patch.object(
-        session_service,
-        "_transaction_utc_timestamp",
+        SQLiteConversationSession,
+        "transaction_utc_timestamp",
         return_value=arranged.postapproval_at,
     ):
         initialized = _initialize_approved_sequential_response_construction_agent_session(

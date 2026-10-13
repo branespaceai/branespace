@@ -28,6 +28,7 @@ class ProfileRoutingGenericExclusionTests(unittest.TestCase):
             side_effect=AssertionError("must not invoke"),
         ):
             result = invoke_capability_provider_with_trace(
+                storage_provider=object(),
                 home=None,
                 caller_plugin_id="ai.branespace.core.conversations",
                 capability_name="profile.route",

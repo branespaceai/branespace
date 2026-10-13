@@ -13,7 +13,32 @@ from branespace.kernel.domain.extensions.runtime import (
 )
 
 
+class RuntimeReadError(RuntimeError):
+    """Runtime inspection could not return a complete valid page."""
+
+
+RUNTIME_READ_FAILED_REASON = "runtime state could not be read."
+
+
 class RuntimeStore(Protocol):
+    def read_jobs(self, *, limit: int) -> tuple[Job, ...]: ...
+
+    def read_jobs_for_invocation(
+        self, *, job_type: str, invocation_id: str, limit: int
+    ) -> tuple[Job, ...]:
+        """Bounded exact-string correlation, ordered by creation time then ID."""
+        ...
+
+    def read_runs_for_job(self, *, job_id: str, limit: int) -> tuple[Run, ...]: ...
+
+    def read_moves_for_run(
+        self, *, run_id: str, limit: int, after_sequence: int = 0
+    ) -> tuple[Move, ...]: ...
+
+    def count_moves_for_run(self, *, run_id: str) -> int:
+        """Aggregate on this session's snapshot without materializing Move rows."""
+        ...
+
     def create_job(self, *, job_type: str, payload: Mapping[str, Any]) -> Job: ...
 
     def get_job(self, job_id: str) -> Job | None: ...

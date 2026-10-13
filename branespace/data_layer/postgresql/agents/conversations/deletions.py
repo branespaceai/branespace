@@ -1,0 +1,487 @@
+from __future__ import annotations
+
+import json
+
+from branespace.data_layer.postgresql.agents.inputs.managed import PostgreSQLPendingInputStore
+from branespace.data_layer.postgresql.runtime.exclusions import cleanup_cutoff
+from branespace.data_layer.postgresql.substrate.events import PostgreSQLEventStore, _event
+from branespace.kernel.domain.agents.sessions.deletion import (
+    TURN_DELETION_EVENT_TYPES,
+    AgentSessionDeletionProjection,
+    ConversationDeletion,
+    PendingAgentSessionContentDeletion,
+    pending_input_content_inventory,
+    require_deletion_intake_facts,
+    require_deletion_provenance,
+    require_terminal_turn_facts,
+)
+from branespace.kernel.domain.agents.sessions.deletion import (
+    ConversationDeletionError as AgentSessionDeletionProjectionError,
+)
+from branespace.kernel.domain.agents.sessions.deletion import (
+    ConversationDeletionNotFound as AgentSessionDeletionProjectionNotFound,
+)
+from branespace.kernel.domain.agents.sessions.session_turns import validate_uuid
+from branespace.kernel.domain.governance.identity import PrincipalScope
+from branespace.kernel.domain.substrate.objects import ObjectId
+
+
+class PostgreSQLAgentSessionDeletionStore:
+    """Owns physical projection removal and resumable local-object cleanup."""
+
+    def __init__(self, connection, transactions) -> None:
+        self._connection = connection
+        self._transactions = transactions
+
+    def get_owned(self, conversation_id, principal_scope):
+        row = self._connection.execute(
+            "SELECT * FROM private_conversation_deletions WHERE conversation_id = %s "
+            "AND principal_id = %s AND private_space_id = %s",
+            (conversation_id, principal_scope.principal_id, principal_scope.private_space_id),
+        ).fetchone()
+        if row is None:
+            return None
+        record = ConversationDeletion(**dict(row))
+        events = PostgreSQLEventStore(self._connection, self._transactions)
+        deletion_event = events.get_event(record.deletion_event_id)
+        require_deletion_provenance(
+            record,
+            creation=events.get_event(record.conversation_event_id),
+            ownership=events.get_event(record.ownership_event_id),
+            deletion=deletion_event,
+        )
+        if deletion_event.sequence <= cleanup_cutoff(self._connection, self._transactions):
+            return None
+        return record
+
+    def record(self, deletion, *, scope):
+        self._transactions.require_active_for_connection(scope, connection=self._connection)
+        events = PostgreSQLEventStore(self._connection, self._transactions)
+        require_deletion_provenance(
+            deletion,
+            creation=events.get_event(deletion.conversation_event_id),
+            ownership=events.get_event(deletion.ownership_event_id),
+            deletion=events.get_event(deletion.deletion_event_id),
+        )
+        fields = tuple(ConversationDeletion.__dataclass_fields__)
+        self._connection.execute(
+            "INSERT INTO private_conversation_deletions ("
+            + ", ".join(fields)
+            + ") VALUES ("
+            + ", ".join("%s" for _ in fields)
+            + ")",
+            tuple(getattr(deletion, field) for field in fields),
+        )
+
+    def terminal_turn_facts(self, conversation_id, *, scope):
+        self._transactions.require_active_for_connection(scope, connection=self._connection)
+        self._require_intake_facts(conversation_id, scope=scope)
+        rows = self._connection.execute(
+            "SELECT * FROM conversation_agent_turns WHERE conversation_id = %s",
+            (conversation_id,),
+        ).fetchall()
+        events = tuple(
+            _event(row)
+            for row in self._connection.execute(
+                "SELECT * FROM events WHERE payload_json::jsonb->>'conversation_id' COLLATE \"C\" = %s "
+                "AND event_type IN ("
+                + ", ".join("%s" for _ in TURN_DELETION_EVENT_TYPES)
+                + ") ORDER BY sequence",
+                (conversation_id, *TURN_DELETION_EVENT_TYPES),
+            )
+        )
+        return require_terminal_turn_facts(conversation_id, rows, events)
+
+    def delete_archived_session(
+        self,
+        *,
+        session_id: str,
+        deletion_event_id: str,
+        timestamp: str,
+        scope,
+    ) -> AgentSessionDeletionProjection:
+        self._transactions.require_active_for_connection(scope, connection=self._connection)
+        session_id = validate_uuid("session_id", session_id)
+        deletion_event_id = validate_uuid("deletion_event_id", deletion_event_id)
+        session = self._connection.execute(
+            """
+            SELECT archived
+            FROM conversation_agent_sessions
+            WHERE conversation_id = %s
+            """,
+            (session_id,),
+        ).fetchone()
+        if session is None:
+            raise AgentSessionDeletionProjectionNotFound("agent session was not found.")
+        archive_row = self._connection.execute(
+            "SELECT * FROM events WHERE event_type IN "
+            "('kernel.conversation.session.archived', 'kernel.conversation.session.restored') "
+            "AND payload_json::jsonb->>'session_id' COLLATE \"C\" = %s ORDER BY sequence DESC LIMIT 1",
+            (session_id,),
+        ).fetchone()
+        archive = None if archive_row is None else _event(archive_row)
+        if (
+            archive is None
+            or archive.source != "kernel.conversation.runtime"
+            or archive.event_type != "kernel.conversation.session.archived"
+            or archive.payload.get("archived") is not True
+        ):
+            raise AgentSessionDeletionProjectionError("Canonical archive authority is unavailable.")
+        if not bool(session["archived"]):
+            raise AgentSessionDeletionProjectionError(
+                "agent session must be archived before permanent deletion."
+            )
+
+        turns = self._connection.execute(
+            """
+            SELECT
+                turn_id,
+                submitted_message_id,
+                submitted_content_object_id,
+                output_message_id,
+                output_content_object_id,
+                state
+            FROM conversation_agent_turns
+            WHERE conversation_id = %s
+            ORDER BY accepted_event_sequence
+            """,
+            (session_id,),
+        ).fetchall()
+        if any(row["state"] in {"queued", "running", "cancellation_requested"} for row in turns):
+            raise AgentSessionDeletionProjectionError(
+                "agent session has an active turn and cannot be permanently deleted."
+            )
+
+        turn_ids = tuple(row["turn_id"] for row in turns)
+        message_ids = tuple(
+            message_id
+            for row in turns
+            for message_id in (row["submitted_message_id"], row["output_message_id"])
+            if message_id is not None
+        )
+        content_object_ids = tuple(
+            dict.fromkeys(
+                object_id
+                for row in turns
+                for object_id in (
+                    row["submitted_content_object_id"],
+                    row["output_content_object_id"],
+                )
+                if object_id is not None
+            )
+        )
+        input_ids = tuple(
+            row["input_id"]
+            for row in self._connection.execute(
+                "SELECT input_id FROM conversation_pending_inputs WHERE session_id = %s",
+                (session_id,),
+            )
+        )
+        # Canonical revisions retain content even when historical relations need repair.
+        input_objects = self._pending_content_inventory(session_id, scope=scope)
+        content_object_ids = tuple(dict.fromkeys((*content_object_ids, *input_objects)))
+        owned_brane_ids = (session_id, *turn_ids, *message_ids, *input_ids)
+        relation_ids = self._relations_touching_branes(owned_brane_ids)
+
+        self._executemany(
+            """
+            INSERT INTO conversation_agent_session_content_deletions (
+                session_id,
+                content_object_id,
+                deletion_event_id,
+                created_at
+            ) VALUES (%s, %s, %s, %s) ON CONFLICT DO NOTHING
+            """,
+            (
+                (session_id, object_id, deletion_event_id, timestamp)
+                for object_id in content_object_ids
+            ),
+        )
+        self._connection.execute(
+            "DELETE FROM conversation_routing_attempts WHERE conversation_id = %s", (session_id,)
+        )
+        self._connection.execute(
+            "DELETE FROM managed_pending_input_origins WHERE session_id = %s", (session_id,)
+        )
+        self._connection.execute(
+            "DELETE FROM conversation_pending_inputs WHERE session_id = %s", (session_id,)
+        )
+        self._connection.execute(
+            "DELETE FROM conversation_input_controls WHERE session_id = %s", (session_id,)
+        )
+        self._connection.execute(
+            "DELETE FROM conversation_agent_turns WHERE conversation_id = %s",
+            (session_id,),
+        )
+        self._connection.execute(
+            "DELETE FROM conversation_agent_sessions WHERE conversation_id = %s",
+            (session_id,),
+        )
+        self._executemany(
+            "DELETE FROM resource_ownerships WHERE resource_id = %s",
+            ((brane_id,) for brane_id in owned_brane_ids),
+        )
+        self._executemany(
+            "DELETE FROM relations WHERE id = %s",
+            ((relation_id,) for relation_id in relation_ids),
+        )
+        self._executemany(
+            "DELETE FROM branes WHERE id = %s",
+            ((brane_id,) for brane_id in (*input_ids, *message_ids, *turn_ids, session_id)),
+        )
+        return AgentSessionDeletionProjection(
+            session_id=session_id,
+            turn_count=len(turn_ids),
+            message_count=len(message_ids),
+            content_object_count=len(content_object_ids),
+        )
+
+    def pending_cleanup_authorities(self, *, scope, limit=100):
+        self._transactions.require_active_for_connection(scope, connection=self._connection)
+        if type(limit) is not int or not 1 <= limit <= 100:
+            raise AgentSessionDeletionProjectionError("Content cleanup limit is invalid.")
+        rows = self._connection.execute(
+            "SELECT d.conversation_id, d.principal_id, d.private_space_id "
+            "FROM private_conversation_deletions d JOIN events e ON e.id=d.deletion_event_id "
+            "WHERE e.sequence > %s AND EXISTS ("
+            "SELECT 1 FROM conversation_agent_session_content_deletions c "
+            "WHERE c.session_id = d.conversation_id) ORDER BY d.conversation_id LIMIT %s",
+            (cleanup_cutoff(self._connection, self._transactions), limit),
+        ).fetchall()
+        # Canonical ownership/deletion proof precedes candidate object identities.
+        return tuple(
+            self.get_owned(
+                row["conversation_id"], PrincipalScope(row["principal_id"], row["private_space_id"])
+            )
+            for row in rows
+        )
+
+    def pending_cleanup_count(self, *, scope):
+        self._transactions.require_active_for_connection(scope, connection=self._connection)
+        return int(
+            self._connection.execute(
+                "SELECT COUNT(*) AS count FROM conversation_agent_session_content_deletions c "
+                "JOIN events e ON e.id=c.deletion_event_id WHERE e.sequence > %s",
+                (cleanup_cutoff(self._connection, self._transactions),),
+            ).fetchone()["count"]
+        )
+
+    def list_pending_content_deletions(self, *, session_id=None, principal_scope, limit=100):
+        if type(limit) is not int or not 1 <= limit <= 100:
+            raise AgentSessionDeletionProjectionError("Content cleanup limit is invalid.")
+        rows = self._connection.execute(
+            "SELECT c.session_id, c.content_object_id FROM conversation_agent_session_content_deletions c "
+            "JOIN private_conversation_deletions d ON d.conversation_id = c.session_id "
+            "AND d.deletion_event_id = c.deletion_event_id "
+            "JOIN events e ON e.id=d.deletion_event_id "
+            "WHERE e.sequence > %s AND d.principal_id = %s AND d.private_space_id = %s "
+            + ("AND c.session_id = %s " if session_id is not None else "")
+            + "ORDER BY c.created_at, c.session_id, c.content_object_id LIMIT %s",
+            (
+                cleanup_cutoff(self._connection, self._transactions),
+                principal_scope.principal_id,
+                principal_scope.private_space_id,
+                *((session_id,) if session_id is not None else ()),
+                limit,
+            ),
+        ).fetchall()
+        return tuple(PendingAgentSessionContentDeletion(**dict(row)) for row in rows)
+
+    def pending_content_deletion_count(self, *, session_id=None, principal_scope):
+        row = self._connection.execute(
+            "SELECT COUNT(*) AS count FROM conversation_agent_session_content_deletions c "
+            "JOIN private_conversation_deletions d ON d.conversation_id = c.session_id "
+            "JOIN events e ON e.id=d.deletion_event_id "
+            "WHERE e.sequence > %s AND d.principal_id = %s AND d.private_space_id = %s "
+            + ("AND c.session_id = %s" if session_id is not None else ""),
+            (
+                cleanup_cutoff(self._connection, self._transactions),
+                principal_scope.principal_id,
+                principal_scope.private_space_id,
+                *((session_id,) if session_id is not None else ()),
+            ),
+        ).fetchone()
+        return int(row["count"])
+
+    def require_cleanup_candidate(self, session_id, content_object_id, *, scope):
+        self._transactions.require_active_for_connection(scope, connection=self._connection)
+        self._require_current_cleanup(session_id)
+        found = self._connection.execute(
+            "SELECT 1 FROM events WHERE sequence < (SELECT e.sequence FROM events e "
+            "JOIN private_conversation_deletions d ON d.deletion_event_id = e.id "
+            "WHERE d.conversation_id = %s) AND ((source = 'kernel.conversation.runtime' "
+            "AND payload_json::jsonb->>'conversation_id' COLLATE \"C\" = %s "
+            "AND ((event_type = 'kernel.conversation.turn.accepted' "
+            "AND payload_json::jsonb->>'submitted_content_object_id' COLLATE \"C\" = %s) "
+            "OR (event_type = 'kernel.conversation.turn.completed' "
+            "AND payload_json::jsonb->>'output_content_object_id' COLLATE \"C\" = %s))) "
+            "OR (source = 'kernel.conversation_inputs' AND event_type = 'kernel.conversation_inputs.updated' "
+            "AND payload_json::jsonb->>'session_id' COLLATE \"C\" = %s "
+            "AND payload_json::jsonb->>'command_object_id' COLLATE \"C\" = %s)) LIMIT 1",
+            (
+                session_id,
+                session_id,
+                content_object_id,
+                content_object_id,
+                session_id,
+                content_object_id,
+            ),
+        ).fetchone()
+        if found is None:
+            raise AgentSessionDeletionProjectionError("Content cleanup provenance is unavailable.")
+
+    def content_object_is_referenced(self, content_object_id: str, *, scope) -> bool:
+        self._transactions.require_active_for_connection(scope, connection=self._connection)
+        object_id = ObjectId(content_object_id).value
+        row = self._connection.execute(
+            """
+            SELECT
+                EXISTS (
+                    SELECT 1
+                    FROM relation_participants
+                    WHERE target_type = 'object' AND target_id = %s
+                )
+                OR EXISTS (
+                    SELECT 1
+                    FROM conversation_agent_turns
+                    WHERE submitted_content_object_id = %s
+                       OR output_content_object_id = %s
+                )
+ AS referenced
+            """,
+            (object_id, object_id, object_id),
+        ).fetchone()
+        return bool(row["referenced"])
+
+    def finish_content_deletion(self, *, session_id: str, content_object_id: str, scope) -> None:
+        self._transactions.require_active_for_connection(scope, connection=self._connection)
+        self._require_current_cleanup(session_id)
+        session_id = validate_uuid("session_id", session_id)
+        object_id = ObjectId(content_object_id).value
+        self._connection.execute(
+            """
+            DELETE FROM conversation_agent_session_content_deletions
+            WHERE session_id = %s AND content_object_id = %s
+            """,
+            (session_id, object_id),
+        )
+
+    def _require_current_cleanup(self, session_id):
+        row = self._connection.execute(
+            "SELECT e.sequence FROM events e JOIN private_conversation_deletions d "
+            "ON d.deletion_event_id=e.id WHERE d.conversation_id=%s",
+            (session_id,),
+        ).fetchone()
+        if row is None or row["sequence"] <= cleanup_cutoff(self._connection, self._transactions):
+            raise AgentSessionDeletionProjectionError(
+                "Old-history cleanup has no current owner authority."
+            )
+
+    def _relations_touching_branes(self, brane_ids: tuple[str, ...]) -> tuple[str, ...]:
+        relation_ids: list[str] = []
+        seen: set[str] = set()
+        for brane_id in brane_ids:
+            rows = self._connection.execute(
+                """
+                SELECT relation_id
+                FROM relation_participants
+                WHERE target_type = 'brane' AND target_id = %s
+                ORDER BY relation_id
+                """,
+                (brane_id,),
+            ).fetchall()
+            for row in rows:
+                relation_id = row["relation_id"]
+                if relation_id not in seen:
+                    seen.add(relation_id)
+                    relation_ids.append(relation_id)
+        return tuple(relation_ids)
+
+    def _executemany(self, statement, parameters):
+        with self._connection.cursor() as cursor:
+            cursor.executemany(statement, parameters)
+
+    def _require_intake_facts(self, conversation_id, *, scope):
+        records, events = [], []
+        for table, key, session_key, event_type in (
+            (
+                "conversation_pending_inputs",
+                "input_id",
+                "session_id",
+                "kernel.conversation_inputs.updated",
+            ),
+            (
+                "conversation_routing_attempts",
+                "attempt_id",
+                "conversation_id",
+                "kernel.profile_routing.attempt.updated",
+            ),
+        ):
+            latest = f"""WITH latest AS (
+                SELECT DISTINCT ON (payload_json::jsonb->>'{key}') * FROM events
+                WHERE event_type = %s AND payload_json::jsonb->>'session_id' COLLATE "C" = %s
+                ORDER BY payload_json::jsonb->>'{key}', sequence DESC) """
+            events.extend(
+                _event(row)
+                for row in self._connection.execute(
+                    latest + "SELECT * FROM latest ORDER BY sequence", (event_type, conversation_id)
+                )
+            )
+            rows = [
+                dict(row)
+                for row in self._connection.execute(
+                    latest
+                    + f"SELECT projection.* FROM {table} projection WHERE projection.{session_key} = %s "
+                    f"OR EXISTS (SELECT 1 FROM latest WHERE payload_json::jsonb->>'{key}' COLLATE \"C\" "
+                    f"= projection.{key})",
+                    (event_type, conversation_id, conversation_id),
+                )
+            ]
+            if key == "attempt_id":
+                for row in rows:
+                    row["payload_json"] = json.loads(row["payload_json"])
+            records.append(rows)
+        inputs = PostgreSQLPendingInputStore(self._connection, self._transactions)
+        actors = {}
+        for event in events:
+            if event.event_type != "kernel.conversation_inputs.updated":
+                continue
+            input_id = event.payload.get("input_id")
+            capture = inputs.get_capture(conversation_id, input_id, scope=scope)
+            if capture is not None:
+                fact = inputs.get(conversation_id, input_id, scope=scope)
+                if fact is None or fact.event_id != event.id:
+                    raise AgentSessionDeletionProjectionError("Queue deletion facts differ.")
+                actors[input_id] = capture.authority_scope.principal_scope.principal_id
+        require_deletion_intake_facts(
+            conversation_id,
+            pending_rows=records[0],
+            routing_rows=records[1],
+            events=events,
+            pending_actor_ids=actors,
+        )
+
+    def _pending_content_inventory(self, conversation_id, *, scope):
+        rows = self._connection.execute(
+            "SELECT * FROM conversation_pending_inputs WHERE session_id = %s",
+            (conversation_id,),
+        ).fetchall()
+        inputs = PostgreSQLPendingInputStore(self._connection, self._transactions)
+        actors = {}
+        for row in rows:
+            capture = inputs.get_capture(conversation_id, row["input_id"], scope=scope)
+            if capture is not None:
+                actors[row["input_id"]] = capture.authority_scope.principal_scope.principal_id
+        events = tuple(
+            _event(row)
+            for row in self._connection.execute(
+                "SELECT e.* FROM events e JOIN conversation_pending_inputs p "
+                "ON p.input_id = e.payload_json::jsonb->>'input_id' COLLATE \"C\" "
+                "WHERE e.event_type = 'kernel.conversation_inputs.updated' "
+                "AND p.session_id = %s ORDER BY e.sequence",
+                (conversation_id,),
+            )
+        )
+        return pending_input_content_inventory(
+            conversation_id, rows=rows, events=events, actor_ids=actors
+        )

@@ -1,0 +1,549 @@
+"""Scoped personal worker custody on the selected SQLServer persistence session."""
+
+import hashlib
+from contextlib import closing, contextmanager
+from itertools import groupby
+
+from branespace.data_layer.sqlserver.agents.conversations import personal_queries
+from branespace.data_layer.sqlserver.agents.conversations.attachments import (
+    first_appearance_attachment_versions,
+)
+from branespace.data_layer.sqlserver.database.statements import row
+from branespace.data_layer.sqlserver.substrate.events import _event as event_from_row
+from branespace.data_layer.turn_custody.idle_proof import NoWorkWitness
+from branespace.kernel.domain.agents.sessions.personal_turns import (
+    LOCAL_TURN_ORIGINS,
+    require_local_scope,
+    require_profiles,
+    require_terminal_turn_event_facts,
+    require_turn_facts,
+)
+from branespace.kernel.domain.agents.sessions.session_turns import (
+    TERMINAL_AGENT_SESSION_TURN_STATES,
+    AgentSessionTurnValidationError,
+    validate_uuid,
+)
+from branespace.kernel.domain.governance.identity import PrincipalScope
+from branespace.kernel.domain.substrate.storage import (
+    CoreStorageUnavailable,
+    storage_payload_digest,
+)
+from branespace.kernel.ports.substrate.transactions import TransactionScopeError
+
+
+class SQLServerPersonalTurnStore:
+    def __init__(
+        self,
+        connection,
+        transactions,
+        *,
+        turns,
+        identities,
+        ownership,
+        history,
+        expected_history=None,
+        no_work_proof=None,
+    ):
+        self._connection, self._transactions = connection, transactions
+        self._turns, self._identities, self._ownership = turns, identities, ownership
+        self._history, self._expected_history = history, expected_history
+        self._no_work_proof = no_work_proof
+
+    @contextmanager
+    def _snapshot(self, principal_scope, allowed_profiles, scope):
+        # The host selects its worker profiles. Native reads validate canonical
+        # custody for that exact set; new-turn support is enforced at insertion.
+        require_profiles(allowed_profiles)
+        for participant in (self._turns, self._identities, self._ownership, self._history):
+            if (
+                participant._connection is not self._connection
+                or participant._transactions is not self._transactions
+            ):
+                raise TransactionScopeError("Personal turn participant belongs to another session.")
+        if scope is not None:
+            self._transactions.require_active_for_connection(scope, connection=self._connection)
+        with self._transactions.coherent_read():
+            self._transactions.require_readable(self._connection)
+            require_local_scope(self._identities.read(), principal_scope)
+            current = self._history.require_current(self._expected_history, scope=scope)
+            if current.history_id != current.identity.history_id:
+                raise AgentSessionTurnValidationError(
+                    "Personal turns require initial Core history."
+                )
+            yield current
+
+    def _facts(self, turn_id, before_sequence=None):
+        return tuple(
+            event_from_row(value)
+            for value in personal_queries.facts(self._connection, turn_id, before_sequence)
+        )
+
+    def _validate(self, record, events, principal_scope, current):
+        managed = require_turn_facts(record, events)
+        owner = (
+            principal_scope
+            if managed is None
+            else PrincipalScope(managed.principal_id, managed.private_space_id)
+        )
+        self._ownership.require_private_scope(owner)
+        if self._ownership.get_owned(record.conversation_id, owner) is None:
+            raise AgentSessionTurnValidationError("Personal turn has no canonical private owner.")
+        history_id = current.identity.history_id
+        if managed is not None:
+            if managed.store_id != current.identity.store_id:
+                raise AgentSessionTurnValidationError("Managed turn belongs to another store.")
+            history_id = managed.history_id
+        self._history.require_fact_history(
+            history_id, events[0].sequence, last_sequence=events[-1].sequence
+        )
+        projected = row(
+            self._connection,
+            "SELECT history_id FROM conversation_agent_turns WHERE turn_id=%(turn_id)s",
+            {"turn_id": record.turn_id},
+        )
+        if projected is not None and projected["history_id"] != history_id:
+            raise AgentSessionTurnValidationError(
+                "Turn history projection differs from acceptance."
+            )
+        return record
+
+    def _read(self, turn_id, principal_scope, current, *, before_sequence=None):
+        record = self._turns._projection(validate_uuid("turn_id", turn_id))
+        events = self._facts(turn_id, before_sequence)
+        if record is None and not events:
+            return None
+        if record is None or not events:
+            raise AgentSessionTurnValidationError(
+                "Canonical personal turn projection is unavailable."
+            )
+        return self._validate(record, events, principal_scope, current)
+
+    @staticmethod
+    def _require_selected(record, allowed_profiles):
+        if (
+            record is None
+            or record.command_origin not in LOCAL_TURN_ORIGINS
+            or record.execution_profile not in allowed_profiles
+        ):
+            raise AgentSessionTurnValidationError("Turn is outside the personal worker profile.")
+        return record
+
+    def get(self, turn_id, *, principal_scope, allowed_profiles, scope=None):
+        with self._snapshot(principal_scope, allowed_profiles, scope) as current:
+            record = self._read(turn_id, principal_scope, current)
+            return None if record is None else self._require_selected(record, allowed_profiles)
+
+    def require_personal_turn(self, turn_id, *, principal_scope, allowed_profiles, scope=None):
+        record = self.get(
+            turn_id, principal_scope=principal_scope, allowed_profiles=allowed_profiles, scope=scope
+        )
+        return self._require_selected(record, allowed_profiles)
+
+    def _require_terminal_closure(self, events, current):
+        # Only a complete canonical closure can omit a missing projection from
+        # live worker custody, including legitimately deleted terminal history.
+        if not events:
+            raise AgentSessionTurnValidationError("Personal turn has no canonical evidence.")
+        accepted = events[0].payload
+        managed = require_terminal_turn_event_facts(
+            events,
+            preset_id=accepted.get("preset_id"),
+            preset_revision=accepted.get("preset_revision"),
+        )
+        if managed is not None:
+            if managed.store_id != current.identity.store_id:
+                raise AgentSessionTurnValidationError("Managed turn belongs to another store.")
+            if managed.history_id != current.history_id:
+                raise CoreStorageUnavailable("Historical fact belongs to another history.")
+        # _snapshot already requires initial history, with no restore transition.
+        # Facts were read on that same connection/snapshot, proving endpoint
+        # existence; the canonical validator proves their interval and ordering.
+
+    @contextmanager
+    def _active_candidates(self, principal_scope, current):
+        # Stream complete bounded lifecycle groups, retaining malformed identities.
+        with (
+            closing(personal_queries.active_candidates(self._connection)) as cursor,
+            closing(self._candidate_records(cursor, principal_scope, current)) as records,
+        ):
+            yield records
+
+    def _candidate_records(self, cursor, principal_scope, current):
+        for turn_id, group in groupby(cursor, key=lambda value: value["selected_turn_id"]):
+            validate_uuid("turn_id", turn_id)
+            first = next(group)
+            if (
+                first["candidate_projected"]
+                and first["candidate_state"] not in TERMINAL_AGENT_SESSION_TURN_STATES
+            ):
+                yield self._read(turn_id, principal_scope, current)
+            else:
+                if first["id"] is None:
+                    raise AgentSessionTurnValidationError(
+                        "Personal turn has no canonical evidence."
+                    )
+                events = (event_from_row(first), *(event_from_row(row) for row in group))
+                self._require_terminal_closure(events, current)
+                if (
+                    first["candidate_projected"]
+                    and first["candidate_state"] != events[-1].event_type.rsplit(".", 1)[1]
+                ):
+                    raise AgentSessionTurnValidationError(
+                        "Turn projection contradicts canonical terminal closure."
+                    )
+
+                if (
+                    first["candidate_projected"]
+                    and first["candidate_history_id"] != current.history_id
+                ):
+                    raise AgentSessionTurnValidationError(
+                        "Turn history projection differs from terminal closure."
+                    )
+
+    def _idle_selection(self, principal_scope, allowed_profiles, current):
+        # Fingerprint the exact closure inputs. Active custody is validated afresh.
+        head = personal_queries.idle_head(self._connection)
+        digest = hashlib.sha256(b"branespace.personal-idle-candidates.v2\0")
+        count, selected = 0, None
+        with closing(personal_queries.idle_candidates(self._connection)) as candidates:
+            for value in candidates:
+                turn_id = validate_uuid("turn_id", value["turn_id"])
+                digest.update(
+                    bytes.fromhex(
+                        storage_payload_digest(
+                            [turn_id, bool(value["projected"]), value["state"], value["history_id"]]
+                        ).removeprefix("sha256:")
+                    )
+                )
+                count += 1
+                if value["projected"] and value["state"] not in TERMINAL_AGENT_SESSION_TURN_STATES:
+                    record = self._read(turn_id, principal_scope, current)
+                    if (
+                        record.command_origin in LOCAL_TURN_ORIGINS
+                        and record.execution_profile in allowed_profiles
+                        and record.state == "queued"
+                        and (
+                            selected is None
+                            or record.accepted_event_sequence < selected.accepted_event_sequence
+                        )
+                    ):
+                        selected = record
+        witness = NoWorkWitness(
+            history_digest=storage_payload_digest(current.to_payload()),
+            scope_digest=storage_payload_digest(
+                {
+                    "principal_id": principal_scope.principal_id,
+                    "private_space_id": principal_scope.private_space_id,
+                    "profiles": list(allowed_profiles),
+                }
+            ),
+            head_id=None if head is None else head["id"],
+            head_sequence=0 if head is None else head["sequence"],
+            candidate_digest=digest.hexdigest(),
+            candidate_count=count,
+        )
+        return witness, (() if selected is None else (selected,))
+
+    def _select(self, principal_scope, allowed_profiles, scope, *, states, limit, reuse_idle=False):
+        if type(limit) is not int or not 1 <= limit <= 100:
+            raise AgentSessionTurnValidationError("Personal worker selection limit is invalid.")
+        with self._snapshot(principal_scope, allowed_profiles, scope) as current:
+            proof = self._no_work_proof if reuse_idle else None
+            if proof is not None and not proof.eligible(scope):
+                proof = None
+            witness = None
+            if proof is not None and proof.has_witness:
+                witness, selected = self._idle_selection(principal_scope, allowed_profiles, current)
+                if proof.matches(witness):
+                    return selected
+            selected = []
+            with self._active_candidates(principal_scope, current) as records:
+                for record in records:
+                    # Canonical validation precedes exclusion by owner/profile/state.
+                    if (
+                        record is not None
+                        and record.command_origin in LOCAL_TURN_ORIGINS
+                        and record.execution_profile in allowed_profiles
+                        and record.state in states
+                    ):
+                        selected.append(record)
+                        selected.sort(key=lambda item: item.accepted_event_sequence)
+                        del selected[limit:]
+            if not selected and proof is not None and proof.can_stage:
+                if witness is None:
+                    witness, _ = self._idle_selection(principal_scope, allowed_profiles, current)
+                proof.stage(witness)
+            return tuple(selected)
+
+    def next_queued(self, *, principal_scope, allowed_profiles, scope=None):
+        try:
+            records = self._select(
+                principal_scope,
+                allowed_profiles,
+                scope,
+                states={"queued"},
+                limit=1,
+                reuse_idle=True,
+            )
+            return records[0] if records else None
+        except BaseException:
+            if self._no_work_proof is not None:
+                self._no_work_proof.fail()
+            raise
+
+    def list_running(self, *, principal_scope, allowed_profiles, limit, scope=None):
+        return self._select(
+            principal_scope,
+            allowed_profiles,
+            scope,
+            states={"running", "cancellation_requested"},
+            limit=limit,
+        )
+
+    def list_interrupted_remote_turns(self, *, principal_scope, allowed_profiles, limit, scope):
+        self._transactions.require_active_for_connection(scope, connection=self._connection)
+        if type(limit) is not int or not 1 <= limit <= 100:
+            raise AgentSessionTurnValidationError("Remote recovery selection limit is invalid.")
+        with self._snapshot(principal_scope, allowed_profiles, scope) as current:
+            selected = []
+            with self._active_candidates(principal_scope, current) as records:
+                for record in records:
+                    if (
+                        record is not None
+                        and record.command_origin == "remote.channel"
+                        and record.execution_profile in allowed_profiles
+                        and record.state in {"running", "cancellation_requested"}
+                    ):
+                        selected.append(record)
+                        selected.sort(key=lambda item: item.accepted_event_sequence)
+                        del selected[limit:]
+            return tuple(selected)
+
+    def active_for_conversation(
+        self, conversation_id, *, principal_scope, allowed_profiles, scope=None
+    ):
+        with self._snapshot(principal_scope, allowed_profiles, scope) as current:
+            conversation_id = validate_uuid("conversation_id", conversation_id)
+            if self._ownership.get_owned(conversation_id, principal_scope) is None:
+                raise AgentSessionTurnValidationError("Conversation is outside the private scope.")
+            with self._active_candidates(principal_scope, current) as records:
+                active = [
+                    record
+                    for record in records
+                    if record is not None
+                    and record.conversation_id == conversation_id
+                    and record.state in {"queued", "running", "cancellation_requested"}
+                ]
+            if len(active) > 1:
+                raise AgentSessionTurnValidationError("Conversation has conflicting active turns.")
+            return active[0] if active else None
+
+    def _conversation_rows(
+        self, conversation_id, *, after_sequence, before_sequence, limit, terminal
+    ):
+        return personal_queries.conversation_candidates(
+            self._connection,
+            conversation_id,
+            after_sequence=after_sequence,
+            before_sequence=before_sequence,
+            limit=limit,
+            terminal=terminal,
+        )
+
+    def _inventory(
+        self,
+        conversation_id,
+        principal_scope,
+        current,
+        *,
+        after_sequence,
+        before_sequence,
+        limit,
+        terminal,
+    ):
+        from branespace.kernel.domain.agents.sessions.history_contracts import (
+            AGENT_SESSION_HISTORY_CANDIDATE_FETCH_LIMIT,
+        )
+
+        maximum = AGENT_SESSION_HISTORY_CANDIDATE_FETCH_LIMIT if terminal else 101
+        if type(limit) is not int or not 1 <= limit <= maximum:
+            raise AgentSessionTurnValidationError("Personal turn inventory limit is invalid.")
+        for value, minimum in ((after_sequence, 0), (before_sequence, 1)):
+            if value is not None and (type(value) is not int or not minimum <= value < 2**63):
+                raise AgentSessionTurnValidationError("Personal turn inventory cursor is invalid.")
+        conversation_id = validate_uuid("conversation_id", conversation_id)
+        if self._ownership.get_owned(conversation_id, principal_scope) is None:
+            raise AgentSessionTurnValidationError("Conversation is outside the private scope.")
+        records = tuple(
+            self._read(row["turn_id"], principal_scope, current)
+            for row in self._conversation_rows(
+                conversation_id,
+                after_sequence=after_sequence,
+                before_sequence=before_sequence,
+                limit=limit,
+                terminal=terminal,
+            )
+        )
+        if any(
+            record is None
+            or record.conversation_id != conversation_id
+            or (terminal and record.state not in {"completed", "failed", "cancelled"})
+            or (before_sequence is not None and record.accepted_event_sequence >= before_sequence)
+            or (after_sequence is not None and record.accepted_event_sequence <= after_sequence)
+            for record in records
+        ):
+            raise AgentSessionTurnValidationError(
+                "Personal turn inventory contradicts canonical facts."
+            )
+        return records
+
+    def history_before(
+        self,
+        *,
+        conversation_id,
+        before_sequence,
+        limit,
+        principal_scope,
+        allowed_profiles,
+        scope=None,
+    ):
+        with self._snapshot(principal_scope, allowed_profiles, scope) as current:
+            return self._inventory(
+                conversation_id,
+                principal_scope,
+                current,
+                after_sequence=None,
+                before_sequence=before_sequence,
+                limit=limit,
+                terminal=True,
+            )
+
+    def list_for_conversation(
+        self,
+        *,
+        conversation_id,
+        limit,
+        principal_scope,
+        allowed_profiles,
+        after_sequence=None,
+        scope=None,
+    ):
+        with self._snapshot(principal_scope, allowed_profiles, scope) as current:
+            return self._inventory(
+                conversation_id,
+                principal_scope,
+                current,
+                after_sequence=after_sequence,
+                before_sequence=None,
+                limit=limit,
+                terminal=False,
+            )
+
+    def insert_queued(
+        self, record, *, principal_scope, allowed_profiles, scope, attachment_relation_ids=()
+    ):
+        self._transactions.require_active_for_connection(scope, connection=self._connection)
+        with self._snapshot(principal_scope, allowed_profiles, scope) as current:
+            self._require_selected(record, allowed_profiles)
+            self._validate(record, self._facts(record.turn_id), principal_scope, current)
+            return self._turns.insert_queued(
+                record, attachment_relation_ids=attachment_relation_ids
+            )
+
+    def first_appearance_attachment_versions(
+        self, record, *, principal_scope, allowed_profiles, scope=None
+    ):
+        with self._snapshot(principal_scope, allowed_profiles, scope) as current:
+            canonical = self._require_selected(
+                self._read(record.turn_id, principal_scope, current), allowed_profiles
+            )
+            if canonical != record:
+                raise AgentSessionTurnValidationError("Personal turn projection is stale.")
+            return first_appearance_attachment_versions(self._connection, canonical)
+
+    @contextmanager
+    def _atomic_projection(self):
+        with self._transactions.savepoint():
+            yield
+
+    def _mutate(self, method, *, principal_scope, allowed_profiles, scope, **values):
+        self._transactions.require_active_for_connection(scope, connection=self._connection)
+        with self._snapshot(principal_scope, allowed_profiles, scope) as current:
+            previous = self._read(
+                values["turn_id"],
+                principal_scope,
+                current,
+                before_sequence=values["event_sequence"],
+            )
+            self._require_selected(previous, allowed_profiles)
+            with self._atomic_projection():
+                result = getattr(self._turns, method)(**values)
+                return self._validate(result, self._facts(result.turn_id), principal_scope, current)
+
+    def mark_running(
+        self,
+        *,
+        principal_scope,
+        allowed_profiles,
+        scope,
+        turn_id,
+        expected_revision,
+        generation_id,
+        event_id,
+        event_sequence,
+        timestamp,
+    ):
+        return self._mutate(
+            "mark_running",
+            principal_scope=principal_scope,
+            allowed_profiles=allowed_profiles,
+            scope=scope,
+            turn_id=turn_id,
+            expected_revision=expected_revision,
+            generation_id=generation_id,
+            event_id=event_id,
+            event_sequence=event_sequence,
+            timestamp=timestamp,
+        )
+
+    def mark_cancellation_requested(
+        self,
+        *,
+        principal_scope,
+        allowed_profiles,
+        scope,
+        turn_id,
+        expected_revision,
+        event_id,
+        event_sequence,
+        timestamp,
+    ):
+        return self._mutate(
+            "mark_cancellation_requested",
+            principal_scope=principal_scope,
+            allowed_profiles=allowed_profiles,
+            scope=scope,
+            turn_id=turn_id,
+            expected_revision=expected_revision,
+            event_id=event_id,
+            event_sequence=event_sequence,
+            timestamp=timestamp,
+        )
+
+    def mark_cancelled(self, *, principal_scope, allowed_profiles, scope, **transition):
+        return self._mutate(
+            "mark_cancelled",
+            principal_scope=principal_scope,
+            allowed_profiles=allowed_profiles,
+            scope=scope,
+            **transition,
+        )
+
+    def mark_terminal(self, *, principal_scope, allowed_profiles, scope, **transition):
+        return self._mutate(
+            "mark_terminal",
+            principal_scope=principal_scope,
+            allowed_profiles=allowed_profiles,
+            scope=scope,
+            **transition,
+        )

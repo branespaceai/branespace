@@ -1,14 +1,22 @@
 from __future__ import annotations
 
+import asyncio
 import json
+import os
 import shutil
 import tempfile
 import unittest
 from pathlib import Path
 from threading import Thread
 from time import monotonic
+from unittest.mock import patch
 from uuid import uuid4
 
+from branespace.app.services.extensions.management.lifecycle.commands import (
+    activate_plugin,
+    enable_plugin,
+    install_plugin,
+)
 from branespace.app.services.extensions.runtime import load_and_mount_plugin_runtime
 from branespace.app.services.governance.permissions.commands import (
     grant_permission,
@@ -42,8 +50,7 @@ from branespace.kernel.domain.governance.remote_channels import (
     ChannelRouteConfiguration,
     RemoteChannelUnavailable,
 )
-from tests.support.plugins.lifecycle import install_enable_activate_plugin
-from tests.support.substrate.home import initialized_home
+from tests.support.substrate.home import initialized_home, sqlite_storage_provider
 
 _PLUGIN = "ai.example.channel"
 _CONTRACTS = {**CHANNEL_CONTRACT_DIGESTS, **CHANNEL_SETUP_CONTRACT_DIGESTS}
@@ -52,6 +59,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from time import sleep
 from uuid import uuid4
+from unittest.mock import patch
 from branespace.plugin_api.contracts.channels.text_v1 import (
     CHANNEL_CONTRACT_DIGESTS, CHANNEL_CONTRACT_STEWARD,
 )
@@ -101,7 +109,7 @@ class ChannelRuntimeTests(unittest.TestCase):
         cls.folder = tempfile.TemporaryDirectory()
         cls.addClassCleanup(cls.folder.cleanup)
         root = Path(cls.folder.name)
-        cls.home = initialized_home(root)
+        cls.prepare_storage(root)
         cls.sources = root / "plugins"
         cls.sources.mkdir()
         repository = Path(__file__).resolve().parents[4]
@@ -166,10 +174,21 @@ class ChannelRuntimeTests(unittest.TestCase):
                 }
             )
         )
-        install_enable_activate_plugin(cls.home, _PLUGIN, cls.sources)
-        cls.mounted = load_and_mount_plugin_runtime(
-            home=cls.home, plugin_source_roots=(cls.sources,)
+        common = dict(
+            home=cls.home,
+            plugin_id=_PLUGIN,
+            command_origin="local.cli",
+            storage_provider=cls.storage_provider,
         )
+        install_plugin(**common, plugin_source_roots=(cls.sources,))
+        enable_plugin(**common)
+        activated = activate_plugin(**common, plugin_source_roots=(cls.sources,))
+        if not activated.activated:
+            raise AssertionError(activated.failure_code)
+        cls.mounted = load_and_mount_plugin_runtime(
+            home=cls.home, plugin_source_roots=(cls.sources,), storage_provider=cls.storage_provider
+        )
+        cls.addClassCleanup(lambda: asyncio.run(cls.mounted.stop()))
         cls.calls = _ChannelProviderCalls(
             home=cls.home,
             roots=(cls.sources,),
@@ -177,6 +196,11 @@ class ChannelRuntimeTests(unittest.TestCase):
             plugin_id=_PLUGIN,
             _guard=_GUARD,
         )
+
+    @classmethod
+    def prepare_storage(cls, root):
+        cls.home = initialized_home(root)
+        cls.storage_provider = sqlite_storage_provider(cls.home)
 
     @property
     def invocations(self):
@@ -190,6 +214,7 @@ class ChannelRuntimeTests(unittest.TestCase):
         for capability in (CHANNEL_RECEIVE_CAPABILITY, CHANNEL_SEND_CAPABILITY):
             grant_permission(
                 home=self.home,
+                storage_provider=self.storage_provider,
                 caller_plugin_id=_PLUGIN,
                 capability_name=capability,
                 risk_class="high",
@@ -199,7 +224,10 @@ class ChannelRuntimeTests(unittest.TestCase):
         route_id = str(uuid4())
         session_id = str(uuid4())
         with (
-            _channel_records(self.home) as (service, transactions),
+            _channel_records(self.storage_provider, readonly=False) as (
+                service,
+                transactions,
+            ),
             transactions.transaction() as scope,
         ):
             source = service.events.append(
@@ -261,6 +289,7 @@ class ChannelRuntimeTests(unittest.TestCase):
         self.assertEqual(self.invocations, [])
         grant = dict(
             home=self.home,
+            storage_provider=self.storage_provider,
             caller_plugin_id=_PLUGIN,
             capability_name=CHANNEL_INSPECT_CAPABILITY,
             risk_class="high",
@@ -282,31 +311,54 @@ class ChannelRuntimeTests(unittest.TestCase):
 
     def test_native_setup_is_local_only_and_requires_critical_registered_grant(self):
         status = self.calls.invoke(
-            CHANNEL_SETUP_INSPECT_CAPABILITY, {"schema_version": 1},
-            command_origin="local.http", require_authority=lambda: True,
+            CHANNEL_SETUP_INSPECT_CAPABILITY,
+            {"schema_version": 1},
+            command_origin="local.http",
+            require_authority=lambda: True,
         )
         self.assertEqual(status["helper_state"], "missing")
         payload = {"schema_version": 1, "action_id": "open_messages", "settings_json": ""}
         for origin in ("remote.channel", "local.http"):
             with self.assertRaises(RemoteChannelUnavailable):
-                self.calls.invoke(CHANNEL_SETUP_ACTION_CAPABILITY, payload,
-                                  command_origin=origin, require_authority=lambda: True)
+                self.calls.invoke(
+                    CHANNEL_SETUP_ACTION_CAPABILITY,
+                    payload,
+                    command_origin=origin,
+                    require_authority=lambda: True,
+                )
         self.assertEqual(self.invocations, [CHANNEL_SETUP_INSPECT_CAPABILITY])
-        grant = dict(home=self.home, caller_plugin_id=_PLUGIN,
-                     capability_name=CHANNEL_SETUP_ACTION_CAPABILITY,
-                     risk_class="critical", command_origin="local.cli")
+        grant = dict(
+            home=self.home,
+            storage_provider=self.storage_provider,
+            caller_plugin_id=_PLUGIN,
+            capability_name=CHANNEL_SETUP_ACTION_CAPABILITY,
+            risk_class="critical",
+            command_origin="local.cli",
+        )
         grant_permission(**grant)
         self.addCleanup(lambda: revoke_permission(**grant))
-        result = self.calls.invoke(CHANNEL_SETUP_ACTION_CAPABILITY, payload,
-                                   command_origin="local.http", require_authority=lambda: True)
+        result = self.calls.invoke(
+            CHANNEL_SETUP_ACTION_CAPABILITY,
+            payload,
+            command_origin="local.http",
+            require_authority=lambda: True,
+        )
         self.assertEqual(result["state"], "completed")
-        result = self.calls.invoke(CHANNEL_SETUP_ACTION_CAPABILITY,
-                                   {**payload, "action_id": "uncertain"},
-                                   command_origin="local.http", require_authority=lambda: True)
+        result = self.calls.invoke(
+            CHANNEL_SETUP_ACTION_CAPABILITY,
+            {**payload, "action_id": "uncertain"},
+            command_origin="local.http",
+            require_authority=lambda: True,
+        )
         self.assertEqual(result["state"], "outcome_unknown")
-        self.assertEqual(self.invocations, [CHANNEL_SETUP_INSPECT_CAPABILITY,
-                                           CHANNEL_SETUP_ACTION_CAPABILITY,
-                                           CHANNEL_SETUP_ACTION_CAPABILITY])
+        self.assertEqual(
+            self.invocations,
+            [
+                CHANNEL_SETUP_INSPECT_CAPABILITY,
+                CHANNEL_SETUP_ACTION_CAPABILITY,
+                CHANNEL_SETUP_ACTION_CAPABILITY,
+            ],
+        )
 
     def test_canonical_dispatch_is_sent_once_and_survives_reopening(self):
         transport, source = self.paired()
@@ -338,11 +390,40 @@ class ChannelRuntimeTests(unittest.TestCase):
         transport, source = self.paired()
         with self.assertRaises(RemoteChannelUnavailable):
             transport.listen()
-        with _channel_records(self.home) as (service, _):
+        with _channel_records(self.storage_provider, readonly=False) as (service, _):
             self.assertEqual(service.route(transport.binding.route_id).state, "paused")
         with self.assertRaises(RemoteChannelUnavailable):
             transport.send(source_event_id=source.id, purpose="answer", text="[Branespace] blocked")
         self.assertEqual(self.invocations, [CHANNEL_RECEIVE_CAPABILITY])
+
+    def test_receive_observation_allows_authority_check_to_finish_a_writer(self):
+        from branespace.app.services.governance.remote_channels.operational import (
+            ChannelReceiveObservation,
+        )
+
+        transport, _ = self.paired()
+        validate = self.calls.require_current
+        recorded = []
+
+        def validate_with_writer(*args, **kwargs):
+            provider = validate(*args, **kwargs)
+            with self.storage_provider.session() as session, session.transaction():
+                recorded.append(
+                    session.events.append(
+                        event_type="fixture.authority_checked",
+                        source="fixture",
+                        actor_id=CHANNEL_LOCAL_ACTOR,
+                        payload={},
+                    ).id
+                )
+            return provider
+
+        with patch.object(self.calls, "require_current", side_effect=validate_with_writer):
+            observation = ChannelReceiveObservation(transport)
+        self.assertTrue(observation.key.startswith("channel-receive:"))
+        self.assertEqual(len(recorded), 1)
+        with self.storage_provider.session(readonly=True) as session, session.read_snapshot():
+            self.assertIsNotNone(session.events.get_event(recorded[0]))
 
     def test_running_provider_reception_resolves_after_durable_admission_only(self):
         from branespace.app.services.governance.remote_channels.control import record_channel_notice
@@ -352,13 +433,19 @@ class ChannelRuntimeTests(unittest.TestCase):
         with self.assertRaises(RemoteChannelUnavailable):
             failed.listen()
         key = failed.receiver._observation.key
-        original = read_active_failure(self.home, key)
+        original = read_active_failure(key, storage_provider=self.storage_provider)
         self.assertIsNotNone(original)
-        with _channel_records(self.home) as (authority, tx), tx.transaction() as scope:
+        with (
+            _channel_records(self.storage_provider, readonly=False) as (authority, tx),
+            tx.transaction() as scope,
+        ):
             route = authority.route(failed.binding.route_id)
             authority.transition_route(
-                route.configuration.route_id, expected_revision=route.revision,
-                state="enabled", actor_id=CHANNEL_LOCAL_ACTOR, scope=scope,
+                route.configuration.route_id,
+                expected_revision=route.revision,
+                state="enabled",
+                actor_id=CHANNEL_LOCAL_ACTOR,
+                scope=scope,
             )
         recovered = _ChannelRouteTransport(self.calls, failed.binding.route_id)
         self.addCleanup(recovered.close)
@@ -378,15 +465,36 @@ class ChannelRuntimeTests(unittest.TestCase):
             while message is None and monotonic() < deadline:
                 message = recovered.receiver.take(timeout=0.1)
             self.assertIsNotNone(message)
-            self.assertEqual(read_active_failure(self.home, key), original)
+            self.assertEqual(
+                read_active_failure(key, storage_provider=self.storage_provider),
+                original,
+            )
             record_channel_notice(recovered, message)
-            self.assertIsNone(read_active_failure(self.home, key))
+            self.assertIsNone(read_active_failure(key, storage_provider=self.storage_provider))
             self.assertTrue(listener.is_alive())
         finally:
             recovered.close()
             listener.join(timeout=10)
         self.assertFalse(listener.is_alive())
         self.assertEqual(errors, [])
+
+
+@unittest.skipUnless(
+    os.environ.get("BRANESPACE_TEST_POSTGRES_ENV")
+    and os.environ.get("BRANESPACE_TEST_POSTGRES_PORT"),
+    "disposable PostgreSQL was not explicitly supplied",
+)
+class PostgreSQLChannelRuntimeTests(ChannelRuntimeTests):
+    @classmethod
+    def prepare_storage(cls, root):
+        from tests.integration.substrate.persistence.test_conversation_storage import (
+            PostgreSQLConversationStorageTests,
+        )
+
+        fixture = PostgreSQLConversationStorageTests()
+        cls.addClassCleanup(fixture.doCleanups)
+        fixture.setUp()
+        cls.home, cls.storage_provider = fixture.home.resolve(), fixture.provider
 
 
 if __name__ == "__main__":

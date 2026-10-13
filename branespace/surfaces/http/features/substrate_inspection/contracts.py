@@ -234,3 +234,27 @@ class SettingRegistryReader(Protocol):
 
 class StatusReader(Protocol):
     def status(self) -> KernelStatus: ...
+
+
+@dataclass(frozen=True)
+class CoreStorageDetail:
+    label: str
+    value: str
+    help: str = ""
+
+
+@dataclass(frozen=True)
+class CoreStorageProjection:
+    engine: str
+    provider_id: str
+    profile: str
+    available: bool
+    home: str
+    store_id: str
+    history_id: str
+    selection_revision: int
+    details: tuple[CoreStorageDetail, ...]
+
+
+class CoreStorageReader(Protocol):
+    def inspect(self) -> CoreStorageProjection: ...

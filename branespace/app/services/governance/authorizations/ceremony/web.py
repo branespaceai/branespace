@@ -54,13 +54,22 @@ class OAuthWebSetup:
     """
 
     def __init__(
-        self, *, home, plugin_source_roots, mounted_runtime, core_port, presenter_registry
+        self,
+        *,
+        home,
+        plugin_source_roots,
+        mounted_runtime,
+        core_port,
+        presenter_registry,
+        storage_provider,
     ):
+        self._storage_provider = storage_provider
         self._home = resolve_home(home)
         self._roots, self._mounted = tuple(plugin_source_roots), mounted_runtime
         self._port, self._presenters = core_port, presenter_registry
         self._lock, self._handles, self._closed = threading.Lock(), {}, False
         self._client_setup = OAuthClientSetupCommands(
+            storage_provider=self._storage_provider,
             home=self._home,
             plugin_source_roots=self._roots,
             mounted_runtime=self._mounted,
@@ -148,6 +157,7 @@ class OAuthWebSetup:
                     self._port,
                     source_id,
                     expected_source_revision,
+                    storage_provider=self._storage_provider,
                 )
                 attempt._replace_existing = replace_existing
                 attempt._connection_id = connection_id
@@ -156,6 +166,7 @@ class OAuthWebSetup:
                 attempt._require_presenter_current = lambda: self._require_binding(binding)
                 try:
                     prepared = OAuthClientRegistrationSelectionCommands(
+                        storage_provider=self._storage_provider,
                         home=self._home,
                         plugin_source_roots=self._roots,
                         mounted_runtime=self._mounted,

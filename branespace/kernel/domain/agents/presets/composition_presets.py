@@ -12,7 +12,7 @@ from branespace.kernel.domain.governance.commands import (
     LOCAL_CLI_COMMAND_ORIGIN,
     LOCAL_HTTP_COMMAND_ORIGIN,
 )
-from branespace.kernel.domain.substrate.events import validate_payload
+from branespace.kernel.domain.substrate.events import Event, validate_payload
 
 AGENT_RUN_COMPOSITION_PRESET_FAMILY = "agent.run.composition_preset.model_only.v1"
 AGENT_RUN_COMPOSITION_PRESET_EXECUTION_PROFILE = "agent.run.single_move.model_only.v1"
@@ -290,3 +290,27 @@ def _bounded_text(field_name: str, value: Any, maximum_bytes: int) -> str:
             f"{field_name} exceeds {maximum_bytes} UTF-8 bytes."
         )
     return value
+
+
+def require_current_preset(
+    record: AgentRunCompositionPresetRecord | None, event: Event | None
+) -> AgentRunCompositionPresetRecord:
+    """Require the current projection to agree with its canonical mutation fact."""
+    if record is None or event is None or event.source != AGENT_RUN_COMPOSITION_PRESET_EVENT_SOURCE:
+        raise AgentRunCompositionPresetValidationError("Canonical preset is unavailable.")
+    origin = validate_command_origin(event.payload.get("command_origin"))
+    if event.event_type in {
+        AGENT_RUN_COMPOSITION_PRESET_CREATED_EVENT_TYPE,
+        AGENT_RUN_COMPOSITION_PRESET_REPLACED_EVENT_TYPE,
+    }:
+        expected = preset_snapshot_payload(record, command_origin=origin)
+    elif event.event_type == AGENT_RUN_COMPOSITION_PRESET_DELETED_EVENT_TYPE:
+        previous = validate_preset_revision(event.payload.get("previous_revision"))
+        if previous == record.revision:
+            raise AgentRunCompositionPresetValidationError("Deleted preset revision is invalid.")
+        expected = preset_deleted_payload(record, previous_revision=previous, command_origin=origin)
+    else:
+        raise AgentRunCompositionPresetValidationError("Canonical preset event is unavailable.")
+    if dict(event.payload) != dict(expected):
+        raise AgentRunCompositionPresetValidationError("Preset projection differs from its fact.")
+    return record

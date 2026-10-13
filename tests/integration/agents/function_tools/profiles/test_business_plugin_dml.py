@@ -51,6 +51,7 @@ from tests.integration.agents.function_tool_preparation.coordinators import (
 )
 from tests.integration.agents.function_tools.profiles import test_tool_options as fixture
 from tests.support.extensions.contract_sidecars import install_and_activate
+from tests.support.substrate.home import sqlite_storage_provider
 from tools.repository.repository_paths import REPOSITORY_ROOT
 
 SIBLINGS = REPOSITORY_ROOT.parent / "branespace_plugins"
@@ -142,6 +143,7 @@ class BusinessPluginDmlTests(unittest.TestCase):
             mounted_runtime=self.mounted,
             resolved=resolved,
             binding=binding,
+            storage_provider=sqlite_storage_provider(self.home),
         )
         owner = TypedToolExecutionContext(
             service_ids=tuple(identity for identity, _ in services.services),
@@ -224,6 +226,7 @@ class BusinessPluginDmlTests(unittest.TestCase):
                 mounted_runtime=self.mounted,
                 resolved=resolved,
                 binding=stale,
+                storage_provider=sqlite_storage_provider(self.home),
             )
 
     def test_crm_general_reference_query_mutations_conflict_and_tombstone(self):
@@ -422,7 +425,11 @@ class BusinessPluginCoordinatorTests(unittest.TestCase):
         calls = self.f.owner.harness.requests()
         self.assertEqual(len(calls), 2)
         self.assertIn("mutation_result", json.dumps(calls[1]))
-        inspected = inspect_function_tool_run(home=profile.home, job_id=result.job_id)
+        inspected = inspect_function_tool_run(
+            storage_provider=sqlite_storage_provider(profile.home),
+            home=profile.home,
+            job_id=result.job_id,
+        )
         self.assertEqual(inspected["classification"], "completed")
         self.assertEqual(inspected["record"]["known_attempt_count"], 1)
 
@@ -439,7 +446,11 @@ class BusinessPluginCoordinatorTests(unittest.TestCase):
         self.assertEqual(len(calls), 2)
         self.assertIn(result_marker, json.dumps(calls[1]))
         profile = self.f.owner.profile
-        inspected = inspect_function_tool_run(home=profile.home, job_id=result.job_id)
+        inspected = inspect_function_tool_run(
+            storage_provider=sqlite_storage_provider(profile.home),
+            home=profile.home,
+            job_id=result.job_id,
+        )
         self.assertEqual(inspected["classification"], "completed")
         self.assertEqual(inspected["record"]["known_attempt_count"], 1)
         with closing(connect_database(database_path(profile.home))) as connection:
@@ -604,6 +615,7 @@ class BusinessPluginCoordinatorTests(unittest.TestCase):
         revision = None
         for _ in range(2):
             revision = replace_plugin_settings(
+                storage_provider=sqlite_storage_provider(arguments["home"]),
                 home=arguments["home"],
                 plugin_source_roots=arguments["plugin_source_roots"],
                 plugin_id="ai.branespace.crm.simple",
@@ -618,6 +630,7 @@ class BusinessPluginCoordinatorTests(unittest.TestCase):
                 arguments["preset_id"]
             )
         setup = UpdateSetupInspection(
+            storage_provider=sqlite_storage_provider(arguments["home"]),
             **{key: arguments[key] for key in ("home", "plugin_source_roots", "mounted_runtime")},
             function_tool_reviews=endpoint,
         )
@@ -657,7 +670,11 @@ class BusinessPluginCoordinatorTests(unittest.TestCase):
             settings={"storage_mode": "local"},
             command_origin="local.cli",
         )
-        first = replace_plugin_settings(**settings, expected_revision=None)
+        first = replace_plugin_settings(
+            **settings,
+            expected_revision=None,
+            storage_provider=sqlite_storage_provider(original.home),
+        )
 
         def legacy_coordinate(records, *, selected):
             return authority._local_coordinate_digest(
@@ -670,13 +687,19 @@ class BusinessPluginCoordinatorTests(unittest.TestCase):
         ):
             arguments = self._business_profile_arguments()
             old = prepare_function_tool_profile(**arguments)
-        replace_plugin_settings(**settings, expected_revision=first.revision)
+        replace_plugin_settings(
+            **settings,
+            expected_revision=first.revision,
+            storage_provider=sqlite_storage_provider(original.home),
+        )
         current = prepare_function_tool_profile(**arguments)
         self.assertEqual(current.record, old.record)
         self.assertEqual(
             current._host_tool_services[0][1].bindings, old._host_tool_services[0][1].bindings
         )
         current.require_current()
+        with sqlite_storage_provider(original.home).session(readonly=True) as session:
+            settings_store_type = type(session.settings)
         for _, prepared_services in current._host_tool_services:
             for (_, service), binding in zip(
                 prepared_services.services, prepared_services.bindings, strict=True
@@ -685,16 +708,14 @@ class BusinessPluginCoordinatorTests(unittest.TestCase):
                     continue
                 # A legacy match must depend on canonical history, not merely
                 # on its syntax or the current mutable settings projection.
-                with patch.object(
-                    tool_service.SQLitePluginSettingsStore, "history", return_value=iter(())
-                ):
+                with patch.object(settings_store_type, "history", return_value=iter(())):
                     self.assertFalse(
                         service.accepts_binding_fingerprint(binding["binding_fingerprint"])
                     )
                 self.assertFalse(service.accepts_binding_fingerprint("sha256:" + "f" * 64))
         # Equivalence is resolved during preparation, never rescanned under a writer.
         with patch.object(
-            tool_service.SQLitePluginSettingsStore,
+            settings_store_type,
             "history",
             side_effect=AssertionError("History read during dispatch"),
         ):

@@ -1,26 +1,20 @@
 from __future__ import annotations
 
 from collections.abc import Iterable
-from contextlib import closing
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 
 from branespace.app.services.extensions.runtime import (
     ModelInferenceProviderAuthorityDescriptor,
+    PluginRuntimeLoadingResult,
     load_plugin_runtime_providers,
     runtime_admission_unavailable_reason,
 )
+from branespace.app.services.governance.permissions.storage import runtime_authority_transaction
 from branespace.bootstrap.home.paths import resolve_home
-from branespace.data_layer.sqlite.database.manager import (
-    DATABASE_OPERATION_ERRORS,
-    connect_database,
-    database_path,
+from branespace.kernel.domain.extensions.preparation_changes import (
+    ProfilePreparationChangesUnavailable,
 )
-from branespace.data_layer.sqlite.governance.permissions.scoped_store import (
-    SQLiteScopedPermissionGrantStore,
-)
-from branespace.data_layer.sqlite.substrate.events.store import SQLiteEventStore
-from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
 from branespace.kernel.domain.governance.commands import (
     LOCAL_CLI_COMMAND_ORIGIN,
     CommandDescriptor,
@@ -37,6 +31,17 @@ from branespace.kernel.domain.models.model_inference_authority import (
     ModelInferenceAuthorityScope,
     ModelInferenceAuthorityValidationError,
 )
+from branespace.kernel.domain.substrate.storage import CoreHistoryAdmission, CoreStorageUnavailable
+from branespace.kernel.ports.agents.conversation_storage import (
+    ConversationStorageError,
+)
+from branespace.kernel.ports.extensions.configuration import PluginConfigurationStorageError
+from branespace.kernel.ports.extensions.runtime_storage import PluginRuntimeStorageProvider
+from branespace.kernel.ports.governance.permissions import ScopedPermissionGrantReadError
+from branespace.kernel.ports.substrate.transactions import (
+    TransactionError,
+    TransactionOutcomeUnknownError,
+)
 from branespace.kernel.services.capabilities.registry import (
     ActiveCapabilityProviderDescriptor,
 )
@@ -50,7 +55,6 @@ from .dtos import ModelInferenceAuthorityCommandResult
 MODEL_INFERENCE_AUTHORITY_GRANT_COMMAND = "kernel.model_inference.authority.grant"
 MODEL_INFERENCE_AUTHORITY_REVOKE_COMMAND = "kernel.model_inference.authority.revoke"
 
-HOME_NOT_INITIALIZED_REASON = "Branespace home is not initialized; run `branespace init` first."
 CALLER_INACTIVE_REASON = "caller plugin is not active for model inference authority."
 CALLER_CAPABILITY_MISSING_REASON = "caller plugin does not require model.infer."
 PROVIDER_UNAVAILABLE_REASON = "model provider is not active for model.infer."
@@ -74,6 +78,10 @@ class ModelInferenceAuthorityCommandError(RuntimeError):
     """Raised when model authority grant/revoke cannot be attempted."""
 
 
+class ModelInferenceAuthorityOutcomeUnknown(ModelInferenceAuthorityCommandError):
+    """The authority command's durable transaction outcome was not confirmed."""
+
+
 @dataclass(frozen=True)
 class DerivedModelInferenceAuthority:
     app_home: Path
@@ -82,6 +90,8 @@ class DerivedModelInferenceAuthority:
     authority: ModelInferenceProviderAuthorityDescriptor
     model_id: str
     scope: ModelInferenceAuthorityScope
+    runtime: PluginRuntimeLoadingResult = field(repr=False)
+    storage_provider: PluginRuntimeStorageProvider = field(repr=False)
 
 
 def grant_model_inference_authority(
@@ -93,6 +103,8 @@ def grant_model_inference_authority(
     command_origin: str | None,
     plugin_source_roots: Iterable[Path] = (),
     actor_id: str | None = None,
+    storage_provider: PluginRuntimeStorageProvider,
+    expected_history: CoreHistoryAdmission | None = None,
 ) -> ModelInferenceAuthorityCommandResult:
     require_model_authority_command_allowed(
         MODEL_INFERENCE_AUTHORITY_GRANT_COMMAND,
@@ -105,12 +117,19 @@ def grant_model_inference_authority(
         provider_id=provider_id,
         model_id=model_id,
         plugin_source_roots=plugin_source_roots,
+        storage_provider=storage_provider,
+        expected_history=expected_history,
     )
 
     try:
-        with closing(connect_database(database_path(derived.app_home))) as connection:
-            grant_store = SQLiteScopedPermissionGrantStore(connection)
-            existing = grant_store.get(
+        with runtime_authority_transaction(
+            home=derived.app_home,
+            runtime_loading_result=derived.runtime,
+            storage_provider=derived.storage_provider,
+        ) as (session, scope):
+            _require_caller_admitted(derived)
+            grant_store = session.scoped_permissions
+            existing, _ = grant_store.get_current_with_event_revision(
                 caller_plugin_id=derived.caller_plugin_id,
                 capability_name=MODEL_INFER_CAPABILITY_NAME,
                 risk_class=derived.provider_descriptor.risk_class,
@@ -125,9 +144,10 @@ def grant_model_inference_authority(
             )
             record = ScopedPermissionGrantService(
                 grants=grant_store,
-                events=SQLiteEventStore(connection),
-                transactions=SQLiteUnitOfWork(connection),
-            ).grant(
+                events=session.events,
+                transactions=session.transactions,
+            ).grant_in_current_transaction(
+                scope=scope,
                 caller_plugin_id=derived.caller_plugin_id,
                 capability_name=MODEL_INFER_CAPABILITY_NAME,
                 risk_class=derived.provider_descriptor.risk_class,
@@ -136,12 +156,22 @@ def grant_model_inference_authority(
                 authority_scope_digest=derived.scope.digest,
                 actor_id=actor_id,
             )
+    except TransactionOutcomeUnknownError:
+        raise ModelInferenceAuthorityOutcomeUnknown(
+            "model authority command outcome is unknown."
+        ) from None
     except (PermissionValidationError, ScopedPermissionValidationError) as exc:
         raise ModelInferenceAuthorityCommandError(str(exc)) from exc
-    except DATABASE_OPERATION_ERRORS as exc:
+    except (
+        CoreStorageUnavailable,
+        ConversationStorageError,
+        ProfilePreparationChangesUnavailable,
+        ScopedPermissionGrantReadError,
+        TransactionError,
+    ):
         raise ModelInferenceAuthorityCommandError(
-            f"Model inference authority grant failed: {exc}"
-        ) from exc
+            "Model inference authority storage or runtime is unavailable."
+        ) from None
 
     return result_from_derived_authority(
         derived=derived,
@@ -161,6 +191,8 @@ def revoke_model_inference_authority(
     command_origin: str | None,
     plugin_source_roots: Iterable[Path] = (),
     actor_id: str | None = None,
+    storage_provider: PluginRuntimeStorageProvider,
+    expected_history: CoreHistoryAdmission | None = None,
 ) -> ModelInferenceAuthorityCommandResult:
     require_model_authority_command_allowed(
         MODEL_INFERENCE_AUTHORITY_REVOKE_COMMAND,
@@ -173,15 +205,30 @@ def revoke_model_inference_authority(
         provider_id=provider_id,
         model_id=model_id,
         plugin_source_roots=plugin_source_roots,
+        storage_provider=storage_provider,
+        expected_history=expected_history,
     )
 
     try:
-        with closing(connect_database(database_path(derived.app_home))) as connection:
+        with runtime_authority_transaction(
+            home=derived.app_home,
+            runtime_loading_result=derived.runtime,
+            storage_provider=derived.storage_provider,
+        ) as (session, scope):
+            _require_caller_admitted(derived)
+            session.scoped_permissions.get_current_with_event_revision(
+                caller_plugin_id=derived.caller_plugin_id,
+                capability_name=MODEL_INFER_CAPABILITY_NAME,
+                risk_class=derived.provider_descriptor.risk_class,
+                authority_scope_schema_id=derived.scope.schema_id,
+                authority_scope_digest=derived.scope.digest,
+            )
             result = ScopedPermissionGrantService(
-                grants=SQLiteScopedPermissionGrantStore(connection),
-                events=SQLiteEventStore(connection),
-                transactions=SQLiteUnitOfWork(connection),
-            ).revoke(
+                grants=session.scoped_permissions,
+                events=session.events,
+                transactions=session.transactions,
+            ).revoke_in_current_transaction(
+                scope=scope,
                 caller_plugin_id=derived.caller_plugin_id,
                 capability_name=MODEL_INFER_CAPABILITY_NAME,
                 risk_class=derived.provider_descriptor.risk_class,
@@ -189,12 +236,22 @@ def revoke_model_inference_authority(
                 authority_scope_digest=derived.scope.digest,
                 actor_id=actor_id,
             )
+    except TransactionOutcomeUnknownError:
+        raise ModelInferenceAuthorityOutcomeUnknown(
+            "model authority command outcome is unknown."
+        ) from None
     except (PermissionValidationError, ScopedPermissionValidationError) as exc:
         raise ModelInferenceAuthorityCommandError(str(exc)) from exc
-    except DATABASE_OPERATION_ERRORS as exc:
+    except (
+        CoreStorageUnavailable,
+        ConversationStorageError,
+        ProfilePreparationChangesUnavailable,
+        ScopedPermissionGrantReadError,
+        TransactionError,
+    ):
         raise ModelInferenceAuthorityCommandError(
-            f"Model inference authority revoke failed: {exc}"
-        ) from exc
+            "Model inference authority storage or runtime is unavailable."
+        ) from None
 
     status = (
         result.record.status.value
@@ -207,6 +264,32 @@ def revoke_model_inference_authority(
         status=status,
         grant_found=result.grant_found,
         already_revoked=result.already_revoked,
+    )
+
+
+def inspect_model_inference_authority(**arguments):
+    """Inspect one exact derived scope using its selected current runtime."""
+    derived = derive_model_inference_authority(**arguments)
+    with runtime_authority_transaction(
+        home=derived.app_home,
+        runtime_loading_result=derived.runtime,
+        storage_provider=derived.storage_provider,
+    ) as (session, scope):
+        _require_caller_admitted(derived)
+        record, _ = session.scoped_permissions.get_current_with_event_revision(
+            caller_plugin_id=derived.caller_plugin_id,
+            capability_name=MODEL_INFER_CAPABILITY_NAME,
+            risk_class=derived.provider_descriptor.risk_class,
+            authority_scope_schema_id=derived.scope.schema_id,
+            authority_scope_digest=derived.scope.digest,
+        )
+    return result_from_derived_authority(
+        derived=derived,
+        operation="inspect",
+        status="absent" if record is None else record.status.value,
+        already_granted=record is not None and record.status is ScopedPermissionGrantStatus.ACTIVE,
+        reactivated=False,
+        grant_found=record is not None,
     )
 
 
@@ -230,16 +313,24 @@ def derive_model_inference_authority(
     provider_id: str,
     model_id: str,
     plugin_source_roots: Iterable[Path],
+    storage_provider: PluginRuntimeStorageProvider,
+    expected_history: CoreHistoryAdmission | None = None,
 ) -> DerivedModelInferenceAuthority:
+    if storage_provider is None:
+        raise TypeError("Authority commands require startup-supplied storage.")
     app_home = resolve_home(home)
-    db_path = database_path(app_home)
-    if not db_path.is_file():
-        raise ModelInferenceAuthorityCommandError(HOME_NOT_INITIALIZED_REASON)
-
-    runtime = load_plugin_runtime_providers(
-        home=app_home,
-        plugin_source_roots=plugin_source_roots,
-    )
+    provider = storage_provider
+    try:
+        runtime = load_plugin_runtime_providers(
+            home=app_home,
+            plugin_source_roots=plugin_source_roots,
+            storage_provider=provider,
+            expected_history=expected_history,
+        )
+    except CoreStorageUnavailable, ConversationStorageError, PluginConfigurationStorageError:
+        raise ModelInferenceAuthorityCommandError(
+            "selected model authority storage is unavailable."
+        ) from None
     runtime_unavailable_reason = runtime_admission_unavailable_reason(
         runtime,
         caller_plugin_id=caller_plugin_id,
@@ -294,7 +385,19 @@ def derive_model_inference_authority(
         authority=authority,
         model_id=model_id,
         scope=scope,
+        runtime=runtime,
+        storage_provider=provider,
     )
+
+
+def _require_caller_admitted(derived):
+    if (
+        runtime_admission_unavailable_reason(
+            derived.runtime, caller_plugin_id=derived.caller_plugin_id
+        )
+        is not None
+    ):
+        raise ModelInferenceAuthorityCommandError("model authority runtime is no longer current.")
 
 
 def result_from_derived_authority(

@@ -61,6 +61,7 @@ from tests.integration.agents.function_tool_preparation.profiles import (
 from tests.integration.agents.function_tools.profiles import (
     test_business_plugin_dml as business,
 )
+from tests.support.substrate.home import sqlite_storage_provider
 from tests.unit.agents.run_contracts import test_function_tool_initial_challenges as initial
 
 
@@ -173,7 +174,11 @@ class BusinessPluginRememberedConsentTests(unittest.TestCase):
         self.assertIsNotNone(result.output_message_id)
         self.assertEqual(model_calls, len(statements) + 1)
         self.assertEqual(list(decisions), [], "Not all expected approvals were requested")
-        inspected = inspect_function_tool_run(home=self.f.owner.profile.home, job_id=result.job_id)
+        inspected = inspect_function_tool_run(
+            storage_provider=sqlite_storage_provider(self.f.owner.profile.home),
+            home=self.f.owner.profile.home,
+            job_id=result.job_id,
+        )
         self.assertEqual(inspected["classification"], "completed")
         return result, displays
 
@@ -253,7 +258,8 @@ class BusinessPluginRememberedConsentTests(unittest.TestCase):
     def _consents(self):
         profile = self.f.owner.profile
         return list_remembered_tool_consents(
-            home=profile.home, profile_id=profile.record.preset_id
+            storage_provider=sqlite_storage_provider(profile.home),
+            profile_id=profile.record.preset_id,
         )["approvals"]
 
     def test_one_choice_covers_schema_then_distinct_writes_with_fresh_approvals(self):
@@ -347,7 +353,7 @@ class BusinessPluginRememberedConsentTests(unittest.TestCase):
             (record,) = self._consents()
             profile = self.f.owner.profile
             revoked = revoke_remembered_tool_consent(
-                home=profile.home,
+                storage_provider=sqlite_storage_provider(profile.home),
                 profile_id=profile.record.preset_id,
                 consent_id=record["consent_id"],
                 expected_revision=record["revision"],

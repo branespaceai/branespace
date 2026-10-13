@@ -1,4 +1,4 @@
-"""Each catalog bearer callback joins fresh canonical facts without replaying them twice."""
+"""Each bearer callback joins canonical authority through a fresh selected reader."""
 
 from __future__ import annotations
 
@@ -8,12 +8,12 @@ from contextlib import contextmanager
 from unittest.mock import patch
 
 from branespace.app.services.governance.connections.catalog import credentials
-from branespace.data_layer.sqlite.governance.authorizations.ceremonies import (
-    SQLiteAuthorizationCeremonyStore,
-)
+from branespace.data_layer.sqlite.database.manager import connect_readonly_database
+from branespace.data_layer.sqlite.governance.authorizations import ceremonies
 from tests.support.extensions.mcp_gateway import catalog_grant_command, fault_server, reply, tool
 
 from . import test_oauth_mcp as fixture
+from .selected_readers import bearer_readers
 
 
 class CatalogBearerConjunctiveReadTests(unittest.TestCase):
@@ -31,7 +31,7 @@ class CatalogBearerConjunctiveReadTests(unittest.TestCase):
 
     @contextmanager
     def readers(self):
-        original = credentials.connect_readonly_database
+        original = connect_readonly_database
         connections = []
 
         def connect(*args, **kwargs):
@@ -39,7 +39,7 @@ class CatalogBearerConjunctiveReadTests(unittest.TestCase):
             connections.append(database)
             return database
 
-        with patch.object(credentials, "connect_readonly_database", connect):
+        with bearer_readers(self.f.catalog, connect):
             yield connections
 
     def assert_readers_closed(self, connections):
@@ -65,29 +65,29 @@ class CatalogBearerConjunctiveReadTests(unittest.TestCase):
         self.assertNotEqual(revoked.grant_revision, self.f.review.grant_revision)
         self.assertEqual(revoked.grant_status, "revoked")
 
-    def test_each_bearer_callback_replays_authorization_once_without_caching(self):
+    def test_each_bearer_callback_joins_authorization_once_on_a_fresh_reader(self):
         original_guard = credentials.require_catalog_bearer_current
-        original_read = SQLiteAuthorizationCeremonyStore._read
-        callback_replays = []
+        original_read = ceremonies.SQLiteAuthorizationCeremonyStore.get_authorization
+        callback_joins = []
         callback_connections = []
-        active_replays = None
+        active_joins = None
 
-        def replay(store, *args, **kwargs):
-            if active_replays is not None:
-                active_replays.append(args[0])
+        def join(store, *args, **kwargs):
+            if active_joins is not None:
+                active_joins.append(args[0])
             return original_read(store, *args, **kwargs)
 
         def guard(context):
-            nonlocal active_replays
-            self.assertIsNone(active_replays)
-            active_replays = []
+            nonlocal active_joins
+            self.assertIsNone(active_joins)
+            active_joins = []
             start = len(connections)
             try:
                 return original_guard(context)
             finally:
-                callback_replays.append(tuple(active_replays))
+                callback_joins.append(tuple(active_joins))
                 callback_connections.append(tuple(connections[start:]))
-                active_replays = None
+                active_joins = None
                 self.assert_readers_closed(connections)
 
         original_vault_read = self.f.vault.read_secret
@@ -103,7 +103,7 @@ class CatalogBearerConjunctiveReadTests(unittest.TestCase):
         with (
             self.readers() as connections,
             patch.object(credentials, "require_catalog_bearer_current", guard),
-            patch.object(SQLiteAuthorizationCeremonyStore, "_read", replay),
+            patch.object(ceremonies.SQLiteAuthorizationCeremonyStore, "get_authorization", join),
             patch.object(self.f.vault, "read_secret", read_vault),
             fault_server(self.f.http, respond) as requests,
         ):
@@ -111,9 +111,9 @@ class CatalogBearerConjunctiveReadTests(unittest.TestCase):
 
         self.assertEqual(result.status, "observed", result)
         self.assertEqual(len(requests), 1)
-        self.assertEqual(len(callback_replays), 10)
-        self.assertEqual([len(items) for items in callback_replays], [1] * len(callback_replays))
-        self.assertEqual(len({items[0] for items in callback_replays}), 1)
+        self.assertEqual(len(callback_joins), 10)
+        self.assertEqual([len(items) for items in callback_joins], [1] * len(callback_joins))
+        self.assertEqual(len({items[0] for items in callback_joins}), 1)
         self.assertEqual([len(items) for items in callback_connections], [1] * 10)
         self.assertEqual(len({id(items[0]) for items in callback_connections}), 10)
         self.assert_readers_closed(connections)

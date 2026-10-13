@@ -15,6 +15,7 @@ from fastapi.testclient import TestClient
 from pydantic import ValidationError
 from starlette.requests import Request
 
+from branespace.app.runtime.storage.selection import initialize_selected_core
 from branespace.app.server.features.extensions.plugin_management.composition import (
     AppPluginLifecycleCommand,
     AppPluginListReader,
@@ -23,10 +24,12 @@ from branespace.app.services.extensions.management.lifecycle.admission import (
     PluginLifecycleAdmission,
 )
 from branespace.bootstrap.home.paths import ensure_home
+from branespace.data_layer.sqlite.agents.conversation_turns.composition import (
+    SQLiteConversationStorageProvider,
+)
 from branespace.data_layer.sqlite.database.manager import (
     connect_database,
     database_path,
-    initialize_database,
 )
 from branespace.data_layer.sqlite.substrate.events.store import SQLiteEventStore
 from branespace.kernel.domain.governance.http_command_authority import (
@@ -104,11 +107,16 @@ class HttpPluginLifecycleRouteTests(unittest.TestCase):
             gate = PluginLifecycleAdmission()
             rollovers = []
             command = AppPluginLifecycleCommand(
+                storage_provider=SQLiteConversationStorageProvider(database_path(home)),
                 app_home=home,
                 plugin_source_roots=(sources,),
                 lifecycle_admission=gate,
             )
-            reader = AppPluginListReader(app_home=home, plugin_source_roots=(sources,))
+            reader = AppPluginListReader(
+                storage_provider=SQLiteConversationStorageProvider(database_path(home)),
+                app_home=home,
+                plugin_source_roots=(sources,),
+            )
             with TestClient(
                 route_app(
                     command=command,
@@ -139,6 +147,8 @@ class HttpPluginLifecycleRouteTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmpdir:
             root = Path(tmpdir)
             app_home = initialized_home(root)
+            with closing(connect_database(database_path(app_home))) as connection:
+                initial_events = SQLiteEventStore(connection).list_events()
             source_root = root / "plugins"
             write_manifest(source_root / "http-lifecycle" / "plugin.json")
             client = TestClient(real_route_app(app_home=app_home, source_root=source_root))
@@ -185,6 +195,8 @@ class HttpPluginLifecycleRouteTests(unittest.TestCase):
                     "SELECT count(*) FROM command_idempotency"
                 ).fetchone()[0]
 
+        self.assertEqual(events[: len(initial_events)], initial_events)
+        events = events[len(initial_events) :]
         self.assertEqual(
             tuple(event.event_type for event in events),
             (
@@ -440,13 +452,17 @@ class HttpPluginLifecycleRouteTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmpdir:
             root = Path(tmpdir)
             app_home = initialized_home(root)
+            with closing(connect_database(database_path(app_home))) as connection:
+                initial_events = SQLiteEventStore(connection).list_events()
             source_root = root / "plugins"
             write_manifest(source_root / "http-lifecycle" / "plugin.json")
             delegate = AppPluginLifecycleCommand(
+                storage_provider=SQLiteConversationStorageProvider(database_path(app_home)),
                 app_home=app_home,
                 plugin_source_roots=(source_root,),
             )
             reader = AppPluginListReader(
+                storage_provider=SQLiteConversationStorageProvider(database_path(app_home)),
                 app_home=app_home,
                 plugin_source_roots=(source_root,),
             )
@@ -478,8 +494,9 @@ class HttpPluginLifecycleRouteTests(unittest.TestCase):
         self.assertEqual(cancellation.args, ("first cancellation",))
         self.assertTrue(command.completed.is_set())
         self.assertEqual(rollovers, ["requested"])
+        self.assertEqual(events[: len(initial_events)], initial_events)
         self.assertEqual(
-            tuple(event.event_type for event in events),
+            tuple(event.event_type for event in events[len(initial_events) :]),
             ("kernel.plugin.installed", "kernel.plugin.enabled"),
         )
 
@@ -508,6 +525,8 @@ class HttpPluginLifecycleRouteTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmpdir:
             root = Path(tmpdir)
             app_home = initialized_home(root)
+            with closing(connect_database(database_path(app_home))) as connection:
+                initial_events = SQLiteEventStore(connection).list_events()
             source_root = root / "plugins"
             write_manifest(source_root / "http-lifecycle" / "plugin.json")
             client = TestClient(real_route_app(app_home=app_home, source_root=source_root))
@@ -521,7 +540,11 @@ class HttpPluginLifecycleRouteTests(unittest.TestCase):
         self.assertEqual(first.status_code, 200, first.text)
         self.assertEqual(conflict.status_code, 409, conflict.text)
         self.assertEqual(conflict.headers["cache-control"], "no-store")
-        self.assertEqual(tuple(event.event_type for event in events), ("kernel.plugin.installed",))
+        self.assertEqual(events[: len(initial_events)], initial_events)
+        self.assertEqual(
+            tuple(event.event_type for event in events[len(initial_events) :]),
+            ("kernel.plugin.installed",),
+        )
 
     def test_authority_precedes_path_body_and_command_work(self) -> None:
         command = RecordingLifecycleCommand()
@@ -574,7 +597,7 @@ class HttpPluginLifecycleRouteTests(unittest.TestCase):
 
 def initialized_home(root: Path) -> Path:
     app_home = ensure_home(root / ".branespace")
-    initialize_database(app_home)
+    initialize_selected_core(app_home)
     return app_home
 
 
@@ -610,10 +633,12 @@ def real_route_app(
 ) -> object:
     return route_app(
         command=AppPluginLifecycleCommand(
+            storage_provider=SQLiteConversationStorageProvider(database_path(app_home)),
             app_home=app_home,
             plugin_source_roots=(source_root,),
         ),
         reader=AppPluginListReader(
+            storage_provider=SQLiteConversationStorageProvider(database_path(app_home)),
             app_home=app_home,
             plugin_source_roots=(source_root,),
         ),

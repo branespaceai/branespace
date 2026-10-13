@@ -32,9 +32,6 @@ from branespace.app.services.agents.runs.sequential.execution.terminal.terminali
 from branespace.app.services.agents.runs.sequential.inspection.inspection import (
     SequentialAgentRunInspector,
 )
-from branespace.app.services.agents.runs.sequential.inspection.sqlite import (
-    SQLiteSequentialInspectionSnapshotReader,
-)
 from branespace.app.services.agents.runs.sequential.memory.execution.callback_contracts import (
     SEQUENTIAL_MEMORY_RECALL_RELATION_TYPE,
 )
@@ -81,6 +78,10 @@ from tests.support.agents.sequential.runtime import (
     AGENT_PLUGIN_ID,
     sequential_runtime_fixture,
 )
+from tests.support.agents.storage_inspection.runs import (
+    SQLiteSequentialInspectionSnapshotReader,
+)
+from tests.support.substrate.home import sqlite_storage_provider
 
 _PRIVATE_INPUT = "sequential-private-input-c626bb07"
 _PRIVATE_FAILURE = "sequential-private-failure-0361fbc5"
@@ -294,54 +295,58 @@ class SequentialAgentRuntimeSpineTests(unittest.TestCase):
                 (inspection.classification, inspection.reason_code),
             )
             assert inspection.record is not None
-            self.assertEqual(
-                read_agent_session_turn_provider_failure_code(
-                    app_home=arranged.app_home,
-                    turn=AgentSessionTurnView(
-                        turn_id="33333333-3333-4333-8333-333333333333",
-                        session_id="44444444-4444-4444-8444-444444444444",
-                        state="failed",
-                        revision=3,
-                        selection=AgentSessionTurnSelectionView(
-                            preset_id="preset_" + ("a" * 32),
-                            preset_revision="rev_" + ("b" * 32),
-                            preset_display_name="Contextual fixture",
-                            agent_provider_id=arranged.binding.payload["agent_provider_id"],
-                            agent_provider_plugin_id=arranged.binding.payload[
-                                "agent_provider_plugin_id"
-                            ],
-                            model_provider_id=arranged.binding.payload["model_provider_id"],
-                            model_provider_plugin_id=arranged.binding.payload[
-                                "model_provider_plugin_id"
-                            ],
-                            model_id=arranged.binding.payload["model_id"],
+            with (
+                sqlite_storage_provider(arranged.app_home).session(readonly=True) as storage,
+                storage.read_snapshot(),
+            ):
+                self.assertEqual(
+                    read_agent_session_turn_provider_failure_code(
+                        storage_session=storage,
+                        turn=AgentSessionTurnView(
+                            turn_id="33333333-3333-4333-8333-333333333333",
+                            session_id="44444444-4444-4444-8444-444444444444",
+                            state="failed",
+                            revision=3,
+                            selection=AgentSessionTurnSelectionView(
+                                preset_id="preset_" + ("a" * 32),
+                                preset_revision="rev_" + ("b" * 32),
+                                preset_display_name="Contextual fixture",
+                                agent_provider_id=arranged.binding.payload["agent_provider_id"],
+                                agent_provider_plugin_id=arranged.binding.payload[
+                                    "agent_provider_plugin_id"
+                                ],
+                                model_provider_id=arranged.binding.payload["model_provider_id"],
+                                model_provider_plugin_id=arranged.binding.payload[
+                                    "model_provider_plugin_id"
+                                ],
+                                model_id=arranged.binding.payload["model_id"],
+                            ),
+                            submitted_message_id=("55555555-5555-4555-8555-555555555555"),
+                            submitted_text_blocks=("goal",),
+                            submitted_content_error=None,
+                            attachments=(),
+                            attachment_egress_confirmed=True,
+                            output_message_id=None,
+                            output_text_blocks=(),
+                            output_content_error=None,
+                            output_artifacts=(),
+                            output_artifacts_error=None,
+                            agent_run_invocation_id=inspection.record["invocation_id"],
+                            job_id=result.job_id,
+                            run_id=result.run_id,
+                            move_id=None,
+                            reason_code="model_inference_failed",
+                            reason="The sequential Agent Run did not complete this turn.",
+                            accepted_event_sequence=1,
+                            latest_event_sequence=1,
+                            created_at="2026-09-05T10:00:00.000Z",
+                            updated_at="2026-09-05T10:00:00.000Z",
+                            started_at="2026-09-05T10:00:00.000Z",
+                            terminal_at="2026-09-05T10:00:00.000Z",
                         ),
-                        submitted_message_id=("55555555-5555-4555-8555-555555555555"),
-                        submitted_text_blocks=("goal",),
-                        submitted_content_error=None,
-                        attachments=(),
-                        attachment_egress_confirmed=True,
-                        output_message_id=None,
-                        output_text_blocks=(),
-                        output_content_error=None,
-                        output_artifacts=(),
-                        output_artifacts_error=None,
-                        agent_run_invocation_id=inspection.record["invocation_id"],
-                        job_id=result.job_id,
-                        run_id=result.run_id,
-                        move_id=None,
-                        reason_code="model_inference_failed",
-                        reason="The sequential Agent Run did not complete this turn.",
-                        accepted_event_sequence=1,
-                        latest_event_sequence=1,
-                        created_at="2026-09-05T10:00:00.000Z",
-                        updated_at="2026-09-05T10:00:00.000Z",
-                        started_at="2026-09-05T10:00:00.000Z",
-                        terminal_at="2026-09-05T10:00:00.000Z",
                     ),
-                ),
-                "request_rejected",
-            )
+                    "request_rejected",
+                )
 
     def test_private_content_is_absent_from_core_sqlite_inspection_and_logs(self) -> None:
         with self.assertRaises(AgentRunSequentialContractValidationError):
@@ -371,10 +376,12 @@ class SequentialAgentRuntimeSpineTests(unittest.TestCase):
             *,
             behavior: str = "fixed",
             fixed_output_text: str | None = None,
+            **runtime_options,
         ) -> str:
             source = exact_model_runtime_source(
                 model_call_log,
                 behavior=behavior,
+                **runtime_options,
                 fixed_output_text=(
                     _PRIVATE_MODEL_OUTPUT if fixed_output_text is None else fixed_output_text
                 ),

@@ -66,6 +66,9 @@ from branespace.app.services.extensions.runtime import (
     load_plugin_runtime_providers,
     mount_plugin_runtime,
 )
+from branespace.data_layer.sqlite.agents.conversation_turns.composition import (
+    SQLiteConversationSession,
+)
 from branespace.data_layer.sqlite.database.manager import (
     connect_existing_database,
     database_path,
@@ -116,6 +119,7 @@ from tests.support.agents.sequential.runtime import (
 )
 from tests.support.plugins.catalog import conformance_plugin_directory
 from tests.support.secrets.recording_vault import RecordingReadWriteVault
+from tests.support.substrate.home import sqlite_storage_provider
 
 _TOKEN = "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8"
 _PROVIDER_PLUGIN_ID = "ai.branespace.provider.public_text_link_filter"
@@ -349,6 +353,8 @@ class SequentialResponseConstructionInitialChallengeTests(unittest.TestCase):
                 )
             durable = persistence.read_durable_sequential_run_response_construction_challenge(
                 app_home=arranged.base.app_home,
+                storage_provider=sqlite_storage_provider(arranged.base.app_home),
+                expected_history=None,
                 challenge_id=arranged.prepared.challenge.challenge_id,
             )
 
@@ -400,6 +406,8 @@ class SequentialResponseConstructionInitialChallengeTests(unittest.TestCase):
                 )
             durable = persistence.read_durable_sequential_run_response_construction_challenge(
                 app_home=arranged.base.app_home,
+                storage_provider=sqlite_storage_provider(arranged.base.app_home),
+                expected_history=None,
                 challenge_id=arranged.prepared.challenge.challenge_id,
             )
 
@@ -530,7 +538,9 @@ def _arranged(root: Path):
             registration = preparation._claim_for_initial_challenge(
                 surface=_LOCAL_CLI_SURFACE,
             )
-            with patch.object(persistence, "_transaction_utc_timestamp", return_value=issued):
+            with patch.object(
+                SQLiteConversationSession, "transaction_utc_timestamp", return_value=issued
+            ):
                 preparation_result = (
                     _prepare_local_cli_sequential_run_response_construction_initial_challenge(
                         registration_custody=registration,
@@ -744,8 +754,8 @@ def _present(
             return_value=terminal,
         ),
         patch.object(
-            persistence,
-            "_transaction_utc_timestamp",
+            SQLiteConversationSession,
+            "transaction_utc_timestamp",
             return_value=(arranged.approved_at if transaction_time is None else transaction_time),
         ),
     ):

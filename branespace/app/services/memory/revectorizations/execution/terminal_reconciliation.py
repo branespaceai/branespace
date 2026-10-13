@@ -1,22 +1,11 @@
 from __future__ import annotations
 
 from collections.abc import Callable
-from contextlib import closing
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from enum import StrEnum
 from pathlib import Path
 
-from branespace.data_layer.sqlite.database.manager import (
-    connect_existing_database,
-    database_path,
-)
-from branespace.data_layer.sqlite.extensions.runtime.store import SQLiteRuntimeStore
-from branespace.data_layer.sqlite.memory.revectorizations import (
-    SQLiteMemoryRevectorizeJobAuthorizationStore,
-)
-from branespace.data_layer.sqlite.substrate.events.store import SQLiteEventStore
-from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
 from branespace.kernel.domain.extensions.runtime import (
     Job,
     JobState,
@@ -31,6 +20,7 @@ from branespace.kernel.domain.memory.revectorization_primitives import (
     MEMORY_REVECTORIZE_BINDING_SCHEMA_ID,
     MEMORY_REVECTORIZE_JOB_TYPE,
 )
+from branespace.kernel.ports.agents.conversation_storage import ConversationStorageProvider
 from branespace.kernel.ports.memory.memory_revectorizations import (
     MemoryRevectorizeJobAuthorizationRecord,
 )
@@ -112,6 +102,7 @@ def _utc_now() -> datetime:
 
 def _reconcile_memory_revectorization_terminal(
     *,
+    storage_provider: ConversationStorageProvider,
     app_home: Path,
     acquisition: _MemoryRevectorizationJobAcquisition,
     terminal_kind: _MemoryRevectorizationTerminalKind,
@@ -120,7 +111,7 @@ def _reconcile_memory_revectorization_terminal(
     """Invalidate one exact authorization before terminalizing its Job."""
 
     try:
-        exact_home = _require_app_home(app_home)
+        _require_app_home(app_home)
         exact_acquisition = _require_acquisition(acquisition)
         exact_kind = _require_terminal_kind(terminal_kind)
         transition = _TERMINAL_TRANSITIONS[exact_kind]
@@ -129,13 +120,13 @@ def _reconcile_memory_revectorization_terminal(
         now = _timestamp_string(clock())
 
         outcome = _MemoryRevectorizationTerminalReconciliationState.COMMITTED
-        with closing(connect_existing_database(database_path(exact_home))) as connection:
-            transactions = SQLiteUnitOfWork(connection)
-            runtime_store = SQLiteRuntimeStore(connection)
-            authorization_store = SQLiteMemoryRevectorizeJobAuthorizationStore(connection)
+        with storage_provider.session() as session:
+            transactions = session
+            runtime_store = session.runtime
+            authorization_store = session.memory_authorizations
             runtime_service = RuntimeService(
                 runtime=runtime_store,
-                events=SQLiteEventStore(connection),
+                events=session.events,
                 transactions=transactions,
             )
             with transactions.transaction() as scope:

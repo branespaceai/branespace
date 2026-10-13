@@ -42,20 +42,19 @@ from branespace.app.services.agents.runs.sequential.http.owner.live_execution im
 )
 from branespace.app.services.agents.runs.sequential.http.owner.live_inspection import (
     SequentialHttpLiveInspectionProbe,
-    SQLiteSequentialHttpLiveInspector,
+    SequentialHttpLiveInspector,
     _mint_sequential_http_live_inspection_probe,
     _owner_aware_snapshot,
 )
 from branespace.app.services.agents.runs.sequential.http.owner.production_owner import (
     SequentialHttpConsumedRunIdentity,
 )
-from branespace.app.services.agents.runs.sequential.inspection.sqlite import (
-    SEQUENTIAL_SQLITE_INSPECTION_VOCABULARY,
-    SQLiteSequentialInspectionSnapshotReader,
-)
 from branespace.app.services.governance.local_access.web_shell_presenter import (
     InMemoryWebShellPresenterRegistry,
     WebShellPresenterBootstrap,
+)
+from branespace.data_layer.sqlite.agents.conversation_turns.composition import (
+    SQLiteConversationStorageProvider,
 )
 from branespace.data_layer.sqlite.agents.delegations import (
     SQLiteSequentialComputerOperationApprovalStore,
@@ -99,6 +98,11 @@ from tests.integration.agents.runs.sequential.execution import test_currentness 
 from tests.integration.agents.runs.sequential.http import (
     test_sqlite_metadata as http_metadata_cases,
 )
+from tests.support.agents.storage_inspection.runs import (
+    SEQUENTIAL_SQLITE_INSPECTION_VOCABULARY,
+    SQLiteSequentialInspectionSnapshotReader,
+)
+from tests.support.substrate.home import sqlite_storage_provider
 
 _WORKER_GENERATION_ID = "60000000-0000-4000-8000-000000000001"
 
@@ -150,8 +154,8 @@ class SequentialHttpLiveInspectionTests(unittest.TestCase):
                 worker_generation_id=currentness_cases._WORKER_GENERATION_ID,
                 prior_effect_or_commit_uncertainty_recorded=False,
             )
-            candidate = SQLiteSequentialHttpLiveInspector(
-                app_home=harness.app_home
+            candidate = SequentialHttpLiveInspector(
+                storage_provider=sqlite_storage_provider(harness.app_home), expected_history=None
             )._read_live_candidate(
                 probe=probe,
                 job_id=delegation.scope.job_id,
@@ -216,7 +220,9 @@ class SequentialHttpLiveInspectionTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temporary:
             arranged = http_metadata_cases._http_running_lifecycle(Path(temporary))
             slot = _published_slot(_control_for_http_lifecycle(arranged))
-            inspector = SQLiteSequentialHttpLiveInspector(app_home=arranged.app_home)
+            inspector = SequentialHttpLiveInspector(
+                storage_provider=sqlite_storage_provider(arranged.app_home), expected_history=None
+            )
             original_reader = inspector._reader
             entered = Event()
             release = Event()
@@ -278,7 +284,10 @@ class SequentialHttpLiveInspectionTests(unittest.TestCase):
             corrupted = _control_for_http_lifecycle(arranged).inspection_probe()
             object.__setattr__(corrupted, "_guard", object())
             with self.assertRaises(TypeError):
-                SQLiteSequentialHttpLiveInspector(app_home=arranged.app_home)._read_live_candidate(
+                SequentialHttpLiveInspector(
+                    storage_provider=sqlite_storage_provider(arranged.app_home),
+                    expected_history=None,
+                )._read_live_candidate(
                     probe=corrupted,
                     job_id=arranged.job_id,
                     after_sequence=0,
@@ -291,7 +300,9 @@ class SequentialHttpLiveInspectionWebApprovalTests(unittest.TestCase):
         with _WebLiveFixture() as fixture:
             uncertainty = {"recorded": False}
             slot = fixture.composite_slot(uncertainty=uncertainty)
-            inspector = SQLiteSequentialHttpLiveInspector(app_home=fixture.app_home)
+            inspector = SequentialHttpLiveInspector(
+                storage_provider=sqlite_storage_provider(fixture.app_home), expected_history=None
+            )
             results: dict[str, object] = {}
             failures: list[BaseException] = []
             original_wake = web_approval_module._wake_from_approval
@@ -371,7 +382,9 @@ class SequentialHttpLiveInspectionWebApprovalTests(unittest.TestCase):
     ) -> None:
         with _WebLiveFixture() as fixture:
             slot = fixture.composite_slot()
-            inspector = SQLiteSequentialHttpLiveInspector(app_home=fixture.app_home)
+            inspector = SequentialHttpLiveInspector(
+                storage_provider=sqlite_storage_provider(fixture.app_home), expected_history=None
+            )
             results: dict[str, object] = {}
             failures: list[BaseException] = []
 
@@ -439,7 +452,9 @@ class SequentialHttpLiveInspectionWebApprovalTests(unittest.TestCase):
     def _assert_stale_web_presenter(self, stale_kind: str) -> None:
         with _WebLiveFixture() as fixture:
             slot = fixture.composite_slot()
-            inspector = SQLiteSequentialHttpLiveInspector(app_home=fixture.app_home)
+            inspector = SequentialHttpLiveInspector(
+                storage_provider=sqlite_storage_provider(fixture.app_home), expected_history=None
+            )
             observed: list[object] = []
 
             def close_and_inspect() -> None:
@@ -471,7 +486,9 @@ class SequentialHttpLiveInspectionWebApprovalTests(unittest.TestCase):
 class _WebLiveFixture:
     def __enter__(self):
         self._temporary = tempfile.TemporaryDirectory()
-        self.arranged = http_metadata_cases._http_running_lifecycle(Path(self._temporary.name))
+        self.arranged = http_metadata_cases._http_running_lifecycle(
+            Path(self._temporary.name).resolve()
+        )
         self.app_home = self.arranged.app_home
         self.connection = connect_existing_database(database_path(self.app_home))
         self.transactions = SQLiteUnitOfWork(self.connection)
@@ -536,7 +553,8 @@ class _WebLiveFixture:
         )
         self.utc.set("2026-08-01T12:01:00Z")
         self.presenter = SequentialWebComputerOperationApprovalPresenter(
-            app_home=self.app_home,
+            storage_provider=SQLiteConversationStorageProvider(database_path(self.app_home)),
+            expected_history=None,
             challenge_id=self.delegation.scope.challenge_id,
             identity=self.identity,
             context=self.context,
@@ -905,7 +923,9 @@ def _published_slot(control) -> _SequentialHttpLiveControlSlot:
 
 def _inspect_slot(slot, arranged):
     return slot.inspect_current_run(
-        inspector=SQLiteSequentialHttpLiveInspector(app_home=arranged.app_home),
+        inspector=SequentialHttpLiveInspector(
+            storage_provider=sqlite_storage_provider(arranged.app_home), expected_history=None
+        ),
         job_id=arranged.job_id,
         after_sequence=0,
         page_limit=32,

@@ -36,6 +36,7 @@ def resolve_domain_record_relevance_route(
     app_home: Path,
     plugin_source_roots: Iterable[Path],
     activated: ActivatedDomainRecordType,
+    storage_session,
     mounted_runtime: MountedPluginRuntime | None = None,
     provider_selection: RelevanceProviderSelection | None = None,
 ) -> RelevanceRouteResolution:
@@ -43,11 +44,13 @@ def resolve_domain_record_relevance_route(
         app_home=app_home,
         plugin_source_roots=plugin_source_roots,
         activated=activated,
+        storage_session=storage_session,
     )
     selected = _resolve_selected_authority(
         app_home=app_home,
         current_record=current_record,
         source=source,
+        storage_session=storage_session,
     )
     return resolve_relevance_route(
         source=source,
@@ -63,6 +66,7 @@ def revalidate_domain_record_relevance_route(
     app_home: Path,
     plugin_source_roots: Iterable[Path],
     activated: ActivatedDomainRecordType,
+    storage_session,
     mounted_runtime: MountedPluginRuntime | None = None,
 ) -> None:
     try:
@@ -70,11 +74,13 @@ def revalidate_domain_record_relevance_route(
             app_home=app_home,
             plugin_source_roots=plugin_source_roots,
             activated=activated,
+            storage_session=storage_session,
         )
         selected = _resolve_selected_authority(
             app_home=app_home,
             current_record=current_record,
             source=source,
+            storage_session=storage_session,
         )
         revalidate_relevance_route(
             sealed_route,
@@ -103,6 +109,7 @@ def _resolve_current_bindings(
     app_home: Path,
     plugin_source_roots: Iterable[Path],
     activated: ActivatedDomainRecordType,
+    storage_session,
 ) -> tuple[ActivatedDomainRecordType, ActivatedRelevanceSource]:
     if type(activated) is not ActivatedDomainRecordType:
         raise RelevanceRouteUnavailable(
@@ -112,6 +119,7 @@ def _resolve_current_bindings(
     try:
         current_record = resolve_activated_domain_record_type(
             app_home=app_home,
+            storage_session=storage_session,
             plugin_source_roots=source_roots,
             declaring_plugin_id=activated.declaring_plugin_id,
             record_type_id=activated.declaration.record_type_id,
@@ -132,6 +140,7 @@ def _resolve_current_bindings(
     try:
         source = resolve_current_activated_relevance_source(
             app_home=app_home,
+            storage_session=storage_session,
             plugin_source_roots=source_roots,
             source_plugin_id=current_record.declaring_plugin_id,
             source_plugin_version=current_record.plugin_version,
@@ -160,12 +169,14 @@ def _resolve_selected_authority(
     app_home: Path,
     current_record: ActivatedDomainRecordType,
     source: ActivatedRelevanceSource,
+    storage_session,
 ) -> ResolvedDomainRecordAuthority | None:
     if not source.semantic_facets:
         return None
     try:
         return resolve_domain_record_authority(
             app_home=app_home,
+            storage_session=storage_session,
             activated=current_record,
         )
     except DomainRecordAuthorityUnavailable as exc:

@@ -32,8 +32,14 @@ from branespace.app.services.governance.authorizations.lifecycle.readiness impor
     resolve_oauth_typed_binding_authorization,
 )
 from branespace.data_layer.sqlite.database.manager import connect_existing_database, database_path
+from branespace.data_layer.sqlite.governance.connections.oauth_registration_selections import (
+    SQLiteAuthorizationRegistrationSelectionStore,
+)
 from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
 from branespace.kernel.domain.tools.agent.declarations.bindings import SavedToolBinding
+from branespace.kernel.ports.external_authorizations.ceremonies import (
+    AuthorizationCeremonyUnavailable,
+)
 from branespace.plugin_api.contracts.connection_authorization_oauth_v1 import (
     OAUTH_PROTECTED_RESOURCE_COMPATIBILITY_SCHEMA_ID,
     OAUTH_PROTECTED_RESOURCE_CONTEXT_PROTOCOL_DIGEST,
@@ -54,6 +60,7 @@ from tests.integration.extensions.runtime_core.test_function_tool_contributions 
     manifest_data,
     provider_declarations,
 )
+from tests.support.substrate.home import sqlite_storage_provider
 
 from . import test_plugin_source as mcp_fixture
 from .test_discovery_attempt import OAuthDiscoveryScenario
@@ -210,6 +217,7 @@ class TypedOAuthSourceTests(OAuthDiscoveryScenario, unittest.TestCase):
             command_origin="local.cli",
         )
         set_global_default_connection(
+            storage_provider=sqlite_storage_provider(self.home),
             home=self.home,
             connection_type_id=self.connection.connection_type_id,
             connection_id=self.connection.connection_id,
@@ -265,6 +273,7 @@ class TypedOAuthSourceTests(OAuthDiscoveryScenario, unittest.TestCase):
             patch.object(oauth_resource_http, "open_oauth_pinned_connection", return_value=socket),
         ):
             prepared = prepare_capability_provider_invocation(
+                storage_provider=sqlite_storage_provider(self.home),
                 home=self.home,
                 caller_plugin_id=self.source_id.rsplit(".", 1)[0],
                 capability_name="document.read",
@@ -296,7 +305,9 @@ class TypedOAuthSourceTests(OAuthDiscoveryScenario, unittest.TestCase):
             list_capability_invocation_traces,
         )
 
-        result = list_capability_invocation_traces(home=self.home)
+        result = list_capability_invocation_traces(
+            storage_provider=sqlite_storage_provider(self.home), home=self.home
+        )
         self.assertEqual(result.invalid_trace_count, 0)
         return tuple(item for item in result.traces if item.schema_version == 3)
 
@@ -347,8 +358,9 @@ class TypedOAuthSourceTests(OAuthDiscoveryScenario, unittest.TestCase):
             trace.protected_resource_invocation["settlement"]["diagnostic_code"],
             "credential_reflection_blocked",
         )
-        with self.assertRaises(ValueError):
+        with self.assertRaises(AuthorizationCeremonyUnavailable):
             resolve_oauth_typed_authorization(
+                storage_provider=sqlite_storage_provider(self.home),
                 home=self.home,
                 plugin_source_roots=self.roots,
                 mounted_runtime=self.commands._mounted,
@@ -435,7 +447,10 @@ class TypedOAuthSourceTests(OAuthDiscoveryScenario, unittest.TestCase):
 
     def test_typed_provider_uses_both_reviews_and_publishes_a_recoverable_authorization(self):
         options_args = dict(
-            home=self.home, plugin_source_roots=self.roots, mounted_runtime=self.commands._mounted
+            storage_provider=sqlite_storage_provider(self.home),
+            home=self.home,
+            plugin_source_roots=self.roots,
+            mounted_runtime=self.commands._mounted,
         )
         self.assertEqual(ready_oauth_typed_authorizations(**options_args), ())
         result, _ = self._exchange_case(
@@ -448,6 +463,7 @@ class TypedOAuthSourceTests(OAuthDiscoveryScenario, unittest.TestCase):
         self.assertEqual(result.lifecycle.state, "ready")
         with patch("socket.getaddrinfo", side_effect=AssertionError("readiness did DNS")):
             ready = resolve_oauth_typed_authorization(
+                storage_provider=sqlite_storage_provider(self.home),
                 home=self.home,
                 plugin_source_roots=self.roots,
                 mounted_runtime=self.commands._mounted,
@@ -493,7 +509,14 @@ class TypedOAuthSourceTests(OAuthDiscoveryScenario, unittest.TestCase):
             ["metadata_discovery", "browser_ceremony"],
         )
         with closing(connect_existing_database(database_path(self.home))) as db:
-            saved = saved_source(db, SQLiteUnitOfWork(db), result.approvals[-1])
+            saved = saved_source(
+                SQLiteAuthorizationRegistrationSelectionStore(
+                    db,
+                    transactions=SQLiteUnitOfWork(db),
+                    require_choice_current=lambda *_: self.fail("inspection admitted a choice"),
+                ),
+                result.approvals[-1],
+            )
         self.assertEqual(
             saved,
             {

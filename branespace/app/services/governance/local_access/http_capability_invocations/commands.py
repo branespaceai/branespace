@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable, Iterable
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
@@ -22,6 +23,7 @@ from branespace.app.services.governance.capabilities.invocations import (
     prepare_capability_provider_invocation,
 )
 from branespace.app.services.governance.local_access.command_idempotency import (
+    CommandIdempotencyCommandError,
     complete_command_idempotency,
     fail_command_idempotency,
     reserve_command_idempotency,
@@ -39,6 +41,7 @@ from branespace.kernel.domain.governance.command_idempotency import (
 )
 from branespace.kernel.domain.governance.commands import LOCAL_HTTP_COMMAND_ORIGIN
 from branespace.kernel.domain.models.model_inference import MODEL_INFER_CAPABILITY_NAME
+from branespace.kernel.ports.agents.conversation_storage import ConversationStorageProvider
 
 from .dtos import (
     CapabilityInvocationEnvelopeMetadata,
@@ -77,6 +80,7 @@ def invoke_capability_from_local_http(
     plugin_source_roots: Iterable[Path] = (),
     clock: Callable[[], datetime] = utc_now,
     runtime_loading_result: PluginRuntimeLoadingResult | None = None,
+    storage_provider: ConversationStorageProvider,
     invoke: Callable[[PreparedCapabilityProviderInvocation], CapabilityProviderInvocationResult]
     | None = None,
 ) -> LocalHttpCapabilityInvocationResult:
@@ -129,6 +133,8 @@ def invoke_capability_from_local_http(
             trace_event_sequence=None,
         )
 
+    if storage_provider is None:
+        raise TypeError("A composed storage interface is required.")
     prepared = prepare_local_http_capability_provider_invocation(
         home=home,
         caller_plugin_id=caller_plugin_id,
@@ -137,6 +143,7 @@ def invoke_capability_from_local_http(
         provider_id=provider_id,
         plugin_source_roots=plugin_source_roots,
         runtime_loading_result=runtime_loading_result,
+        storage_provider=storage_provider,
     )
     preparation = prepared.preparation
     if preparation.preparation_state != "ready":
@@ -179,9 +186,12 @@ def invoke_capability_from_local_http(
         scope=scope,
         payload=request.payload,
     )
+    publication = getattr(prepared.runtime_loading_result, "_publication_metadata", None)
+    history = getattr(publication, "history", None)
+    if history is None or prepared._storage_provider is not storage_provider:
+        raise CommandIdempotencyCommandError("Prepared command storage is unavailable.")
     now, expires_at = idempotency_timestamps(clock)
     reservation = reserve_command_idempotency(
-        home=preparation.app_home,
         scope=scope,
         idempotency_key=idempotency_key,
         request_digest=request_digest,
@@ -189,6 +199,8 @@ def invoke_capability_from_local_http(
         invocation_id=request.invocation_id,
         now=now,
         expires_at=expires_at,
+        storage_provider=storage_provider,
+        expected_history=history,
     )
 
     if reservation.state is CommandIdempotencyReservationState.RESERVED:
@@ -216,7 +228,10 @@ def prepare_local_http_capability_provider_invocation(
     provider_id: str | None,
     plugin_source_roots: Iterable[Path],
     runtime_loading_result: PluginRuntimeLoadingResult | None = None,
+    storage_provider: ConversationStorageProvider,
 ) -> PreparedCapabilityProviderInvocation:
+    if storage_provider is None:
+        raise TypeError("A composed storage interface is required.")
     if capability_name == MODEL_INFER_CAPABILITY_NAME:
         from branespace.app.services.models.inference import (
             prepare_model_inference_provider_invocation,
@@ -230,6 +245,7 @@ def prepare_local_http_capability_provider_invocation(
             provider_id=provider_id,
             plugin_source_roots=plugin_source_roots,
             runtime_loading_result=runtime_loading_result,
+            storage_provider=storage_provider,
         )
 
     return prepare_capability_provider_invocation(
@@ -241,6 +257,7 @@ def prepare_local_http_capability_provider_invocation(
         provider_id=provider_id,
         plugin_source_roots=plugin_source_roots,
         runtime_loading_result=runtime_loading_result,
+        storage_provider=storage_provider,
     )
 
 
@@ -255,6 +272,12 @@ def invoke_reserved_provider(
     | None = None,
 ) -> LocalHttpCapabilityInvocationResult:
     invocation_result = (invoke or invoke_prepared_capability_provider)(prepared)
+    publication = getattr(prepared.runtime_loading_result, "_publication_metadata", None)
+    invocation_result = replace(
+        invocation_result,
+        _storage_provider=prepared._storage_provider,
+        _storage_history=getattr(publication, "history", None),
+    )
     traced = trace_capability_provider_invocation_result(invocation_result)
     final_record = finalize_idempotency(
         invocation_result=invocation_result,
@@ -310,7 +333,8 @@ def finalize_idempotency(
     )
     if invocation_result.invocation_state == "succeeded":
         return complete_command_idempotency(
-            home=invocation_result.app_home,
+            storage_provider=invocation_result._storage_provider,
+            expected_history=invocation_result._storage_history,
             expected_reservation=expected_reservation,
             scope=scope,
             idempotency_key=idempotency_key,
@@ -322,7 +346,8 @@ def finalize_idempotency(
         )
 
     return fail_command_idempotency(
-        home=invocation_result.app_home,
+        storage_provider=invocation_result._storage_provider,
+        expected_history=invocation_result._storage_history,
         expected_reservation=expected_reservation,
         scope=scope,
         idempotency_key=idempotency_key,

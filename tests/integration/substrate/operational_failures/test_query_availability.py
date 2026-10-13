@@ -7,12 +7,20 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 from branespace.app.server.features.operational_status import AppOperationalEndpoint
-from branespace.app.services.operational_failures.commands import record_observation
-from branespace.app.services.operational_failures.query import capture_query_failure
+from branespace.app.services.operational_failures.commands import (
+    record_observation,
+    service_for_session,
+)
+from branespace.app.services.operational_failures.query import (
+    capture_query_failure,
+    publish_query_settlement,
+)
 from branespace.data_layer.sqlite.operational_failures.store import SQLiteOperationalFailureStore
 from branespace.data_layer.sqlite.relevance.queries.store import SQLiteRelevanceQueryOperationStore
 from branespace.kernel.domain.extensions.relevance_declarations import RelevanceRouteKind
+from branespace.kernel.domain.relevance.query_operations import RelevanceQueryOperationState
 from tests.integration.substrate.operational_failures import test_query_settlement as query_fixture
+from tests.support.substrate.home import sqlite_storage_provider
 
 
 class QueryAvailabilityTests(unittest.TestCase):
@@ -25,8 +33,8 @@ class QueryAvailabilityTests(unittest.TestCase):
 
     def capture(self, record, *, host_local_read_only=True, connection_type_id=None):
         return capture_query_failure(
-            self.home,
             record,
+            storage_provider=sqlite_storage_provider(self.home),
             route=SimpleNamespace(
                 operation_route_digest=record.operation_route_digest,
                 provider=SimpleNamespace(
@@ -84,7 +92,12 @@ class QueryAvailabilityTests(unittest.TestCase):
             self.assertEqual(store.list_active(), (remaining,))
         final = self.operation(conversation=other)
         self.available(final, captured=self.capture(final))
-        self.assertEqual(AppOperationalEndpoint(app_home=self.home).status()["mode"], "normal")
+        self.assertEqual(
+            AppOperationalEndpoint(
+                storage_provider=sqlite_storage_provider(self.home), app_home=self.home
+            ).status()["mode"],
+            "normal",
+        )
 
     def test_opaque_route_or_missing_legacy_identity_supplies_no_proof(self):
         conversation = str(uuid.uuid4())
@@ -98,7 +111,21 @@ class QueryAvailabilityTests(unittest.TestCase):
         for missing in ({"conversation": None}, {"provider": None}):
             with self.subTest(missing=missing):
                 old = self.operation(**{"conversation": conversation, **missing})
-                self.settle(old)
+                # Seed incomplete historical truth through the persistence port;
+                # current query owners cannot settle a receipt with no private focus.
+                with (
+                    self.owner._storage_provider.session() as session,
+                    session.transaction() as scope,
+                ):
+                    terminal = session.relevance_queries.terminalize(
+                        operation_id=old.operation_id,
+                        expected_state=old.state,
+                        terminal_state=RelevanceQueryOperationState.OUTCOME_UNKNOWN,
+                        failure_code="relevance.invocation.deadline_exceeded",
+                        now="2026-09-25T10:00:01.000Z",
+                    )
+                    service, _, _ = service_for_session(session)
+                    publish_query_settlement(service, terminal, "example.relevance", scope=scope)
                 current = self.operation(conversation=conversation)
                 captured = self.capture(current)
                 self.assertNotIn(
@@ -158,6 +185,7 @@ class QueryAvailabilityTests(unittest.TestCase):
                 original.observation,
                 evidence=(replace(original.evidence[0], revision="2"),),
             ),
+            storage_provider=sqlite_storage_provider(self.home),
         )
         before = self.active()
         self.available(record, captured=captured)

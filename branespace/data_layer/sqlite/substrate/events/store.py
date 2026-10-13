@@ -4,7 +4,6 @@ import sqlite3
 import uuid
 from collections.abc import Mapping
 from contextlib import closing, nullcontext
-from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
@@ -23,11 +22,22 @@ from branespace.kernel.domain.substrate.events import (
     validate_event_payload,
     validate_optional_actor_id,
 )
+from branespace.kernel.ports.substrate.events import (
+    EVENT_READ_FAILED_REASON,
+    EventReadError,
+    EventReadResult,
+)
 
 
 class SQLiteEventStore:
     def __init__(self, connection: sqlite3.Connection) -> None:
         self._connection = connection
+
+    def head_sequence(self) -> int:
+        row = self._connection.execute(
+            "SELECT COALESCE(MAX(sequence), 0) AS sequence FROM events"
+        ).fetchone()
+        return int(row["sequence"])
 
     def append(
         self,
@@ -56,6 +66,31 @@ class SQLiteEventStore:
         )
         return self._event_by_id(event_id)
 
+    def read_results_after(
+        self, *, after_sequence: int, limit: int, event_type: str | None = None
+    ) -> tuple[EventReadResult, ...]:
+        if type(after_sequence) is not int or not 0 <= after_sequence < 2**63:
+            raise ValueError("event sequence boundary is invalid.")
+        if type(limit) is not int or not 1 <= limit <= 100:
+            raise ValueError("event read limit is invalid.")
+        if event_type is not None and (type(event_type) is not str or not event_type):
+            raise ValueError("event type filter is invalid.")
+        predicate = " AND event_type = ?" if event_type is not None else ""
+        parameters = (
+            (after_sequence, event_type, limit)
+            if event_type is not None
+            else (after_sequence, limit)
+        )
+        try:
+            rows = self._connection.execute(
+                "SELECT sequence, id, event_type, actor_id, source, payload_json, created_at "
+                "FROM events WHERE sequence > ?" + predicate + " ORDER BY sequence LIMIT ?",
+                parameters,
+            ).fetchall()
+        except sqlite3.Error:
+            raise EventReadError(EVENT_READ_FAILED_REASON) from None
+        return tuple(_event_read_result_from_row(row) for row in rows)
+
     def list_events(self) -> tuple[Event, ...]:
         rows = self._connection.execute(
             """
@@ -66,8 +101,33 @@ class SQLiteEventStore:
         ).fetchall()
         return tuple(event_from_row(row) for row in rows)
 
-    def list_events_by_type(self, *, event_types: tuple[str, ...]) -> tuple[Event, ...]:
-        return _events_by_type_from_connection(self._connection, event_types=event_types)
+    def list_events_by_type(
+        self,
+        *,
+        event_types: tuple[str, ...],
+        limit: int | None = None,
+        move_id: str | None = None,
+        invocation_id: str | None = None,
+        job_id: str | None = None,
+        run_id: str | None = None,
+        operation_id: str | None = None,
+        parent_operation_id: str | None = None,
+        capability_name: str | None = None,
+        after_sequence: int | None = None,
+    ) -> tuple[Event, ...]:
+        return _events_by_type_from_connection(
+            self._connection,
+            event_types=event_types,
+            limit=limit,
+            move_id=move_id,
+            invocation_id=invocation_id,
+            job_id=job_id,
+            run_id=run_id,
+            operation_id=operation_id,
+            parent_operation_id=parent_operation_id,
+            capability_name=capability_name,
+            after_sequence=after_sequence,
+        )
 
     def list_events_for_job_or_run(self, *, job_id: str, run_id: str) -> tuple[Event, ...]:
         """Read complete correlated history in sequence order in the caller's snapshot."""
@@ -140,23 +200,6 @@ class SQLiteEventStore:
         if event is None:
             raise EventValidationError(f"Event was not persisted: {event_id}")
         return event
-
-
-class EventReadError(RuntimeError):
-    """Raised when the event ledger cannot be read from SQLite."""
-
-
-EVENT_READ_FAILED_REASON = "event ledger could not be read."
-
-
-@dataclass(frozen=True)
-class EventReadResult:
-    sequence: int
-    event_id: str
-    event_type: str
-    created_at: str
-    event: Event | None
-    error: str | None
 
 
 def read_latest_event_sequence(path: Path) -> int:
@@ -294,23 +337,13 @@ def read_event_results_after(
     limit: int,
 ) -> tuple[EventReadResult, ...]:
     try:
-        connection = connect_readonly_database(path)
-        try:
-            rows = connection.execute(
-                """
-                SELECT sequence, id, event_type, actor_id, source, payload_json, created_at
-                FROM events
-                WHERE sequence > ?
-                ORDER BY sequence
-                LIMIT ?
-                """,
-                (after_sequence, limit),
-            ).fetchall()
-        finally:
-            connection.close()
-    except sqlite3.Error as exc:
-        raise EventReadError(EVENT_READ_FAILED_REASON) from exc
-    return tuple(_event_read_result_from_row(row) for row in rows)
+        with closing(connect_readonly_database(path)) as connection:
+            results = SQLiteEventStore(connection).read_results_after(
+                after_sequence=after_sequence, limit=limit
+            )
+    except sqlite3.Error:
+        raise EventReadError(EVENT_READ_FAILED_REASON) from None
+    return results
 
 
 def read_event_results_by_type_after(
@@ -757,7 +790,40 @@ def _events_by_type_from_connection(
     connection: sqlite3.Connection,
     *,
     event_types: tuple[str, ...],
+    limit: int | None = None,
+    move_id: str | None = None,
+    invocation_id: str | None = None,
+    job_id: str | None = None,
+    run_id: str | None = None,
+    operation_id: str | None = None,
+    parent_operation_id: str | None = None,
+    capability_name: str | None = None,
+    after_sequence: int | None = None,
 ) -> tuple[Event, ...]:
+    if limit is not None and (type(limit) is not int or not 1 <= limit <= 10001):
+        raise ValueError("event inventory limit is invalid.")
+    predicates, arguments = [], list(event_types)
+    for field, value in (
+        ("move_id", move_id),
+        ("invocation_id", invocation_id),
+        ("job_id", job_id),
+        ("run_id", run_id),
+        ("operation_id", operation_id),
+        ("parent_operation_id", parent_operation_id),
+        ("capability_name", capability_name),
+    ):
+        if value is not None:
+            require_non_empty(field, value)
+            predicates.append(
+                f" AND json_type(payload_json, '$.{field}') = 'text'"
+                f" AND json_extract(payload_json, '$.{field}') = ?"
+            )
+            arguments.append(value)
+    if after_sequence is not None:
+        if type(after_sequence) is not int or not 0 <= after_sequence < 2**63:
+            raise ValueError("event sequence boundary is invalid.")
+        predicates.append(" AND sequence > ?")
+        arguments.append(after_sequence)
     if not event_types:
         return ()
     for event_type in event_types:
@@ -769,9 +835,11 @@ def _events_by_type_from_connection(
         SELECT sequence, id, event_type, actor_id, source, payload_json, created_at
         FROM events
         WHERE event_type IN ({placeholders})
-        ORDER BY sequence
-        """,
-        event_types,
+        """
+        + "".join(predicates)
+        + " ORDER BY sequence"
+        + (" LIMIT ?" if limit is not None else ""),
+        arguments if limit is None else (*arguments, limit),
     ).fetchall()
     return tuple(event_from_row(row) for row in rows)
 

@@ -61,6 +61,7 @@ class HttpAgentRunTests(unittest.TestCase):
     def test_server_command_forwards_its_sealed_startup_runtime_generation(self) -> None:
         runtime_generation = PluginRuntimeLoadingResult.empty()
         command = AppAgentRunCommand(
+            storage_provider=object(),
             app_home=Path("/tmp/agent-run-home"),
             plugin_source_roots=(Path("/tmp/plugins"),),
             runtime_loading_result=runtime_generation,
@@ -92,9 +93,17 @@ class HttpAgentRunTests(unittest.TestCase):
     def test_authority_is_required_before_body_parsing_or_home_work(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             app_home = Path(tmpdir) / ".branespace"
-            app = create_server_app_with_local_secret(
-                app_home=app_home,
-                plugin_source_roots=(Path(tmpdir) / "plugins",),
+            app = create_asgi_app(
+                services=HttpServices(
+                    status_service=StaticStatusService(KernelStatus(checks=())),
+                    local_http_command_authority_verifier=_AllowingVerifier(),
+                    agent_run_command=AppAgentRunCommand(
+                        app_home=app_home,
+                        plugin_source_roots=(),
+                        runtime_loading_result=PluginRuntimeLoadingResult.empty(),
+                        storage_provider=object(),
+                    ),
+                )
             )
 
             response = TestClient(app).post(PATH, content="not-json")
@@ -116,6 +125,16 @@ class HttpAgentRunTests(unittest.TestCase):
                     app_home=app_home,
                     plugin_source_roots=(source_root,),
                 )
+            )
+
+            services = client.app.state.services
+            provider = services.agent_run_command._storage_provider
+            self.assertIs(services.agent_run_model_authority_endpoint._storage_provider, provider)
+            self.assertIs(services.agent_session_endpoint._service._execution.provider, provider)
+            self.assertTrue(services.agent_session_endpoint._service._execution._legacy_allowed)
+            self.assertIs(
+                services.agent_run_command._runtime_loading_result.loading_result._publication_metadata.storage_provider,
+                provider,
             )
 
             first = client.post(
@@ -317,6 +336,7 @@ class HttpAgentRunTests(unittest.TestCase):
         gate = PluginLifecycleAdmission()
         mutation = Mock()
         host_command = AppAgentRunCommand(
+            storage_provider=object(),
             app_home=Path("/tmp/agent-run-home"),
             plugin_source_roots=(),
             runtime_loading_result=PluginRuntimeLoadingResult.empty(),

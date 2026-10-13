@@ -146,14 +146,6 @@ class _FakeGates:
         )
 
 
-class _FakeConnection:
-    def __init__(self, events: list[str]) -> None:
-        self.events = events
-
-    def close(self) -> None:
-        self.events.append("connection.close")
-
-
 class _FakeCancellation:
     def __init__(self, *, accessor_error: BaseException | None = None) -> None:
         self.call_count = 0
@@ -202,20 +194,18 @@ class SequentialAgentRunCliRuntimeTests(unittest.TestCase):
                 "scope.open",
                 "vault.create",
                 "gates.create",
-                "connection.open",
                 "event_store.create",
+                "inspection.reader",
                 "prepare.disabled",
                 "cancellation.create",
                 "present.disabled",
                 "signal.install",
                 "execute",
                 "signal.restore",
-                "inspection.reader",
                 "inspection.inspect",
                 "gates.begin",
                 "gates.finish:5.0",
                 "scope.revoke",
-                "connection.close",
                 "runtime.stop",
             ],
         )
@@ -248,7 +238,7 @@ class SequentialAgentRunCliRuntimeTests(unittest.TestCase):
         self.assertIsInstance(arranged.error, RuntimeError)
         self.assertEqual(str(arranged.error), runtime_module._RUNTIME_CLEANUP_FAILED)
         self.assertEqual(arranged.events[-2:], ["gates.begin", "gates.finish:5.0"])
-        for forbidden in ("scope.revoke", "connection.close", "runtime.stop"):
+        for forbidden in ("scope.revoke", "runtime.stop"):
             self.assertNotIn(forbidden, arranged.events)
 
     def test_binder_cannot_substitute_the_selected_live_resource(self) -> None:
@@ -400,7 +390,7 @@ class SequentialAgentRunCliRuntimeTests(unittest.TestCase):
                 )
 
                 self.assertIsInstance(arranged.error, RuntimeError)
-                for retained in ("scope.revoke", "connection.close", "runtime.stop"):
+                for retained in ("scope.revoke", "runtime.stop"):
                     self.assertNotIn(retained, arranged.events)
 
         arranged = self._run_composition(
@@ -408,7 +398,7 @@ class SequentialAgentRunCliRuntimeTests(unittest.TestCase):
             gate_begin_error=RuntimeError("begin failed"),
         )
         self.assertIsInstance(arranged.error, RuntimeError)
-        for released in ("scope.revoke", "connection.close", "runtime.stop"):
+        for released in ("scope.revoke", "runtime.stop"):
             self.assertIn(released, arranged.events)
 
     def test_pre_live_keyboard_interrupt_uses_no_live_signal_bridge_and_preserves_cleanup(
@@ -425,12 +415,11 @@ class SequentialAgentRunCliRuntimeTests(unittest.TestCase):
         self.assertEqual(arranged.cancellation.call_count, 0)
         self.assertNotIn("execute", arranged.events)
         self.assertEqual(
-            arranged.events[-5:],
+            arranged.events[-4:],
             [
                 "gates.begin",
                 "gates.finish:5.0",
                 "scope.revoke",
-                "connection.close",
                 "runtime.stop",
             ],
         )
@@ -494,7 +483,6 @@ class SequentialAgentRunCliRuntimeTests(unittest.TestCase):
             finish_error=gate_finish_error,
             finish_result=gate_finish_result,
         )
-        connection = _FakeConnection(events)
         cancellation = _FakeCancellation(accessor_error=interrupt_accessor_error)
         event_reader = object()
         previous_signal_handler = object()
@@ -647,13 +635,10 @@ class SequentialAgentRunCliRuntimeTests(unittest.TestCase):
             events.append("gates.create")
             return gates
 
-        def open_connection(_path: Path) -> _FakeConnection:
-            events.append("connection.open")
-            return connection
-
-        def create_event_store(value: object) -> object:
+        def create_event_store(*, storage_provider, expected_history) -> object:
             events.append("event_store.create")
-            self.assertIs(value, connection)
+            self.assertIs(storage_provider, provider)
+            self.assertIs(expected_history, history)
             return event_reader
 
         def create_cancellation() -> _FakeCancellation:
@@ -672,10 +657,14 @@ class SequentialAgentRunCliRuntimeTests(unittest.TestCase):
             return signal.SIG_DFL
 
         class _SnapshotReader:
-            def __init__(nested_self, *, app_home: Path) -> None:
+            def __init__(nested_self, *, storage_provider, expected_history) -> None:
                 del nested_self
                 events.append("inspection.reader")
-                self.assertEqual(app_home, self.app_home.resolve())
+                self.assertIs(storage_provider, provider)
+                self.assertIs(expected_history, history)
+
+            def read_sequential_inspection_snapshot(nested_self, **query):
+                raise AssertionError("the fixture inspector owns this read")
 
         class _Inspector:
             def __init__(nested_self, reader: object) -> None:
@@ -697,6 +686,12 @@ class SequentialAgentRunCliRuntimeTests(unittest.TestCase):
             base = Path(tmpdir)
             self.app_home = base / "home"
             self.source_root = base / "plugins" / ".." / "plugins"
+            provider, history = object(), object()
+            runtime.loading_result = SimpleNamespace(
+                _publication_metadata=SimpleNamespace(
+                    home=self.app_home.resolve(), storage_provider=provider, history=history
+                )
+            )
             with ExitStack() as stack:
                 stack.enter_context(
                     patch.object(runtime_module, "load_and_mount_plugin_runtime", load_runtime)
@@ -725,10 +720,9 @@ class SequentialAgentRunCliRuntimeTests(unittest.TestCase):
                     patch.object(runtime_module, "ComputerExecutionProcessGates", create_gates)
                 )
                 stack.enter_context(
-                    patch.object(runtime_module, "connect_existing_database", open_connection)
-                )
-                stack.enter_context(
-                    patch.object(runtime_module, "SQLiteEventStore", create_event_store)
+                    patch.object(
+                        runtime_module, "SelectedSequentialEventReader", create_event_store
+                    )
                 )
                 stack.enter_context(
                     patch.object(
@@ -778,8 +772,8 @@ class SequentialAgentRunCliRuntimeTests(unittest.TestCase):
                 )
                 stack.enter_context(
                     patch.object(
-                        projection_module,
-                        "SQLiteSequentialInspectionSnapshotReader",
+                        runtime_module,
+                        "SelectedSequentialInspectionReader",
                         _SnapshotReader,
                     )
                 )

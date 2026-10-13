@@ -3,6 +3,9 @@ from __future__ import annotations
 from enum import StrEnum as _StrEnum
 from pathlib import Path as _Path
 
+from branespace.app.services.governance.permissions.storage import (
+    permission_read_session as _permission_read_session,
+)
 from branespace.app.services.memory.operation_contracts.bindings import (
     MemoryDocumentEmbeddingDependency as _MemoryDocumentEmbeddingDependency,
 )
@@ -27,10 +30,6 @@ from branespace.app.services.memory.operation_coordination.plans.models import (
 )
 from branespace.app.services.memory.operation_coordination.plans.models import (
     PreparedMemoryRecallPlan as _PreparedMemoryRecallPlan,
-)
-from branespace.data_layer.sqlite.database.manager import database_path as _database_path
-from branespace.data_layer.sqlite.governance.permissions.scoped_store import (
-    read_scoped_permission_grant_snapshot as _read_scoped_permission_grant_snapshot,
 )
 from branespace.kernel.domain.governance.permissions import RiskClass as _RiskClass
 from branespace.kernel.domain.governance.scoped_permissions import (
@@ -122,21 +121,27 @@ def _memory_plan_grant_expectations(
     return tuple(expectations)
 
 
-def _inspect_memory_plan_snapshot_authority(*, app_home, snapshot, plan):
+def _inspect_memory_plan_snapshot_authority(*, app_home, snapshot, plan, runtime_snapshot=None):
     """Read current grants using this exact published plan's captured scopes."""
     from .prepared_pair_snapshot import _PreparedMemoryPlanSnapshot
 
     try:
         if snapshot is None:
             if type(plan) is _PreparedMemoryRecallPlan:
-                return _inspect_memory_recall_plan_authority(app_home=app_home, plan=plan)
+                return _inspect_memory_recall_plan_authority(
+                    app_home=app_home, runtime_snapshot=runtime_snapshot, plan=plan
+                )
             if type(plan) is _PreparedMemoryObservePlan:
-                return _inspect_memory_observe_plan_authority(app_home=app_home, plan=plan)
+                return _inspect_memory_observe_plan_authority(
+                    app_home=app_home, runtime_snapshot=runtime_snapshot, plan=plan
+                )
             raise ValueError
         if type(snapshot) is not _PreparedMemoryPlanSnapshot or snapshot.plan_token is not plan:
             raise ValueError
         return _inspect_exact_memory_plan_authority(
-            app_home=app_home, expectations=snapshot._expectations()
+            app_home=app_home,
+            runtime_snapshot=runtime_snapshot,
+            expectations=snapshot._expectations(),
         )
     except Exception:
         return _MemoryOperationAuthorityInspectionState.UNAVAILABLE
@@ -145,6 +150,7 @@ def _inspect_memory_plan_snapshot_authority(*, app_home, snapshot, plan):
 def _inspect_memory_observe_plan_authority(
     *,
     app_home: _Path,
+    runtime_snapshot=None,
     plan: _PreparedMemoryObservePlan,
 ) -> _MemoryOperationAuthorityInspectionState:
     """Inspect every semantic Observe and child-model grant in one snapshot."""
@@ -154,6 +160,7 @@ def _inspect_memory_observe_plan_authority(
             raise ValueError
         return _inspect_exact_memory_plan_authority(
             app_home=app_home,
+            runtime_snapshot=runtime_snapshot,
             expectations=_memory_plan_grant_expectations(plan),
         )
     except Exception:
@@ -163,6 +170,7 @@ def _inspect_memory_observe_plan_authority(
 def _inspect_memory_recall_plan_authority(
     *,
     app_home: _Path,
+    runtime_snapshot=None,
     plan: _PreparedMemoryRecallPlan,
 ) -> _MemoryOperationAuthorityInspectionState:
     """Inspect every Recall and child-model grant in one snapshot."""
@@ -172,6 +180,7 @@ def _inspect_memory_recall_plan_authority(
             raise ValueError
         return _inspect_exact_memory_plan_authority(
             app_home=app_home,
+            runtime_snapshot=runtime_snapshot,
             expectations=_memory_plan_grant_expectations(plan),
         )
     except Exception:
@@ -181,6 +190,7 @@ def _inspect_memory_recall_plan_authority(
 def _require_current_memory_observe_authority(
     *,
     app_home: _Path,
+    runtime_snapshot=None,
     participant: _PreparedMemoryObserveParticipant,
 ) -> None:
     """Require one current, exact, active HIGH observe grant."""
@@ -188,6 +198,7 @@ def _require_current_memory_observe_authority(
     try:
         state = _inspect_current_memory_observe_authority(
             app_home=app_home,
+            runtime_snapshot=runtime_snapshot,
             participant=participant,
         )
         if state is not _MemoryOperationAuthorityInspectionState.READY:
@@ -199,6 +210,7 @@ def _require_current_memory_observe_authority(
 def _inspect_current_memory_observe_authority(
     *,
     app_home: _Path,
+    runtime_snapshot=None,
     participant: _PreparedMemoryObserveParticipant,
 ) -> _MemoryOperationAuthorityInspectionState:
     """Inspect one exact observe grant without collapsing denial into read failure."""
@@ -225,6 +237,7 @@ def _inspect_current_memory_observe_authority(
         )
         return _inspect_exact_memory_authority(
             app_home=app_home,
+            runtime_snapshot=runtime_snapshot,
             expected=expected,
             scope=scope.payload,
         )
@@ -235,6 +248,7 @@ def _inspect_current_memory_observe_authority(
 def _require_current_memory_recall_authority(
     *,
     app_home: _Path,
+    runtime_snapshot=None,
     participant: _PreparedMemoryRecallParticipant,
 ) -> None:
     """Require one current, exact, active HIGH recall grant."""
@@ -242,6 +256,7 @@ def _require_current_memory_recall_authority(
     try:
         state = _inspect_current_memory_recall_authority(
             app_home=app_home,
+            runtime_snapshot=runtime_snapshot,
             participant=participant,
         )
         if state is not _MemoryOperationAuthorityInspectionState.READY:
@@ -253,6 +268,7 @@ def _require_current_memory_recall_authority(
 def _inspect_current_memory_recall_authority(
     *,
     app_home: _Path,
+    runtime_snapshot=None,
     participant: _PreparedMemoryRecallParticipant,
 ) -> _MemoryOperationAuthorityInspectionState:
     """Inspect one exact recall grant without collapsing denial into read failure."""
@@ -279,6 +295,7 @@ def _inspect_current_memory_recall_authority(
         )
         return _inspect_exact_memory_authority(
             app_home=app_home,
+            runtime_snapshot=runtime_snapshot,
             expected=expected,
             scope=scope.payload,
         )
@@ -387,6 +404,7 @@ def _embedding_grant_expectation(
 def _inspect_exact_memory_plan_authority(
     *,
     app_home: _Path,
+    runtime_snapshot=None,
     expectations: tuple[tuple[_ScopedPermissionGrant, object], ...],
 ) -> _MemoryOperationAuthorityInspectionState:
     if type(expectations) is not tuple:
@@ -397,7 +415,8 @@ def _inspect_exact_memory_plan_authority(
     if any(type(grant) is not _ScopedPermissionGrant for grant in grants):
         raise ValueError
     records = _read_scoped_permission_grant_snapshot(
-        _database_path(app_home),
+        app_home,
+        runtime_snapshot=runtime_snapshot,
         grants=grants,
     )
     if type(records) is not tuple or len(records) != len(expectations):
@@ -432,11 +451,13 @@ def _inspect_exact_memory_plan_authority(
 def _inspect_exact_memory_authority(
     *,
     app_home: _Path,
+    runtime_snapshot=None,
     expected: _ScopedPermissionGrant,
     scope: object,
 ) -> _MemoryOperationAuthorityInspectionState:
     records = _read_scoped_permission_grant_snapshot(
-        _database_path(app_home),
+        app_home,
+        runtime_snapshot=runtime_snapshot,
         grants=(expected,),
     )
     if type(records) is not tuple or len(records) != 1:
@@ -459,6 +480,25 @@ def _inspect_exact_memory_authority(
     if record.status is _ScopedPermissionGrantStatus.REVOKED:
         return _MemoryOperationAuthorityInspectionState.DENIED
     raise ValueError
+
+
+def _read_scoped_permission_grant_snapshot(app_home, *, grants, runtime_snapshot=None):
+    publication = None if runtime_snapshot is None else runtime_snapshot._publication_metadata
+    with _permission_read_session(
+        app_home,
+        None if publication is None else publication.storage_provider,
+        runtime_loading_result=runtime_snapshot if publication is not None else None,
+    ) as session:
+        return tuple(
+            session.scoped_permissions.get(
+                caller_plugin_id=grant.caller_plugin_id,
+                capability_name=grant.capability_name,
+                risk_class=grant.risk_class,
+                authority_scope_schema_id=grant.authority_scope_schema_id,
+                authority_scope_digest=grant.authority_scope_digest,
+            )
+            for grant in grants
+        )
 
 
 def _memory_authority_unavailable() -> _MemoryOperationAuthorityUnavailable:

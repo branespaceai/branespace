@@ -9,29 +9,17 @@ from branespace.app.services.agents.runs.function_tools.inspection.turn_facts im
 from branespace.app.services.agents.tools.preparation.services import prepare_tool_services
 from branespace.app.services.agents.tools.preparation.tools import resolve_typed_tool_projection
 from branespace.app.services.extensions.runtime import current_runtime_loading_result
+from branespace.app.services.extensions.runtime.loading.storage import runtime_facts_in_snapshot
 from branespace.app.services.extensions.views.catalog import (
     activated_plugin_view_type_value,
-    list_activated_plugin_view_types,
+    project_activated_plugin_view_types,
 )
 from branespace.bootstrap.adapters.object_store.local.store import LocalObjectStore
-from branespace.data_layer.sqlite.agents.delegations.function_tool_turns import (
-    function_tool_turn_for_run,
-)
-from branespace.data_layer.sqlite.agents.delegations.tool_invocations import (
-    SQLiteToolInvocationStore,
-)
-from branespace.data_layer.sqlite.database.manager import (
-    SQLiteDatabaseSessionFactory,
-    database_path,
-)
-from branespace.data_layer.sqlite.extensions.views.results import SQLitePluginViewResultStore
-from branespace.data_layer.sqlite.relevance.projections.message_source import (
-    SQLiteMessageRelevanceSource,
-)
-from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
 from branespace.kernel.domain.capabilities.contract_encoding import canonical_json_bytes
+from branespace.kernel.domain.governance.identity import PrincipalScope
 from branespace.kernel.domain.substrate.json_values import to_json_compatible
 from branespace.kernel.domain.substrate.objects import ObjectId
+from branespace.kernel.domain.substrate.storage import CoreStorageUnavailable
 from branespace.kernel.domain.tools.agent.declarations.bindings import SavedToolBinding
 from branespace.kernel.domain.tools.agent.values.json_values import parse_bounded_json
 from branespace.kernel.domain.tools.agent.values.primitives import require_correlation_id
@@ -40,15 +28,45 @@ MAX_PRESENTATION_BYTES = 32768
 
 
 class ToolViewResultService:
-    def __init__(self, *, home, source_roots, mounted_runtime):
+    def __init__(self, *, home, source_roots, mounted_runtime, storage_provider):
         self.home, self.roots, self.runtime = Path(home), tuple(source_roots), mounted_runtime
-        self.sessions = SQLiteDatabaseSessionFactory(database_path(self.home))
+        self.storage_provider = storage_provider
+        if storage_provider is None:
+            raise TypeError("tool results require a storage provider")
+        self._history, self._principal = None, None
+        if mounted_runtime is not None:
+            publication = current_runtime_loading_result(mounted_runtime)._publication_metadata
+            if publication is None or publication.home != self.home.resolve():
+                raise CoreStorageUnavailable("Tool-result runtime storage is unavailable.")
+            self._history = publication.history
 
-    def _views(self):
+    def _require_current(self, session, scope=None):
+        if scope is not None:
+            session.require_participants(scope)
+        history = session.history.require_current(self._history, scope=scope)
+        identity = session.local_identity.read()
+        if identity is None:
+            raise CoreStorageUnavailable("Tool-result personal authority is unavailable.")
+        principal = PrincipalScope(identity.principal_id, identity.private_space_id)
+        session.ownership.require_private_scope(principal)
+        if self._principal is not None and principal != self._principal:
+            raise CoreStorageUnavailable("Tool-result personal authority changed.")
+        self._history, self._principal = history, principal
+        return principal
+
+    def _require_conversation(self, session, conversation_id):
+        if session.conversations.get_private_session(conversation_id, self._principal) is None:
+            raise CoreStorageUnavailable("Tool-result conversation is unavailable.")
+
+    def _views(self, session):
+        _, records, statuses, _ = runtime_facts_in_snapshot(session, expected_history=self._history)
         return tuple(
             view
-            for view in list_activated_plugin_view_types(
-                app_home=self.home, plugin_source_roots=self.roots
+            for view in project_activated_plugin_view_types(
+                app_home=self.home,
+                plugin_source_roots=self.roots,
+                lifecycle_records=records,
+                activation_statuses=statuses,
             )
             if view.bridge_version == 4
         )
@@ -84,6 +102,7 @@ class ToolViewResultService:
             mounted_runtime=self.runtime,
             resolved=resolved,
             binding=binding,
+            storage_provider=self.storage_provider,
         )
         if any(service.data_egress_class != "none" for _, service in services.services):
             raise ValueError("presentation_result_requires_local_source")
@@ -93,16 +112,18 @@ class ToolViewResultService:
     def capture(self, *, binding, settled, response):
         if settled.settlement is None or settled.settlement["settlement"] != "succeeded":
             return
-        views = [
-            view
-            for view in self._views()
-            if view.tool_result_access.provider_id == binding.payload["provider_id"]
-            and view.tool_result_access.capability_name == binding.payload["capability_name"]
-            and view.tool_result_access.contract_reference.contract_id
-            == binding.payload["contract_id"]
-            and view.tool_result_access.contract_reference.contract_digest
-            == binding.payload["contract_digest"]
-        ]
+        with self.storage_provider.session(readonly=True) as session, session.read_snapshot():
+            self._require_current(session)
+            views = [
+                view
+                for view in self._views(session)
+                if view.tool_result_access.provider_id == binding.payload["provider_id"]
+                and view.tool_result_access.capability_name == binding.payload["capability_name"]
+                and view.tool_result_access.contract_reference.contract_id
+                == binding.payload["contract_id"]
+                and view.tool_result_access.contract_reference.contract_digest
+                == binding.payload["contract_digest"]
+            ]
         for view in views[:3]:
             selected = response.get(view.tool_result_access.response_field)
             if selected == "":
@@ -114,28 +135,30 @@ class ToolViewResultService:
             content = canonical_json_bytes(data)
             if len(content) > MAX_PRESENTATION_BYTES:
                 raise ValueError("presentation_result_too_large")
-            stored = LocalObjectStore(root=self.home / "objects").put(content)
-            with self.sessions.existing() as connection:
-                transactions = SQLiteUnitOfWork(connection)
-                with transactions.transaction() as scope:
-                    turn = function_tool_turn_for_run(
-                        connection,
-                        job_id=settled.reservation.approval.payload["job_id"],
-                        run_id=settled.reservation.approval.payload["run_id"],
-                    )
-                    if turn is None:
-                        continue
-                    require_function_tool_turn(turn)
-                    SQLitePluginViewResultStore(connection, transactions).capture(
-                        scope=scope,
-                        expected=settled,
-                        view=activated_plugin_view_type_value(view),
-                        binding=binding,
-                        stored=stored,
-                    )
+            with self.storage_provider.session() as session, session.transaction() as scope:
+                principal = self._require_current(session, scope)
+                turn = session.function_tool_turns.for_run(
+                    job_id=settled.reservation.approval.payload["job_id"],
+                    run_id=settled.reservation.approval.payload["run_id"],
+                )
+                if turn is None:
+                    continue
+                canonical = require_function_tool_turn(turn)
+                self._require_conversation(session, canonical.conversation_id)
+                stored = LocalObjectStore(root=self.home / "objects").put(content)
+                session.plugin_view_results.capture(
+                    scope=scope,
+                    principal_scope=principal,
+                    expected=settled,
+                    view=activated_plugin_view_type_value(view),
+                    binding=binding,
+                    stored=stored,
+                )
+                self._require_current(session, scope)
 
-    def _eligible(self, connection, event, views):
+    def _eligible(self, session, event, views):
         value = event.payload
+        self._require_conversation(session, value["conversation_id"])
         view = next(
             (
                 item
@@ -151,9 +174,7 @@ class ToolViewResultService:
         # its immutable bytes must not prepare a new invocation against today's
         # settings, connection or tool grants.
         self._require_capture_provenance(binding, view)
-        current = SQLiteToolInvocationStore(
-            connection, transactions=SQLiteUnitOfWork(connection)
-        ).get(value["invocation_id"])
+        current = session.tool_invocations.get(value["invocation_id"])
         if (
             current is None
             or current.settlement is None
@@ -166,9 +187,7 @@ class ToolViewResultService:
             != binding.digest
         ):
             raise ValueError("presentation_result_settlement_changed")
-        turn = function_tool_turn_for_run(
-            connection, job_id=value["job_id"], run_id=value["run_id"]
-        )
+        turn = session.function_tool_turns.for_run(job_id=value["job_id"], run_id=value["run_id"])
         if turn is None:
             raise ValueError("presentation_result_conversation_unavailable")
         canonical = require_function_tool_turn(turn)
@@ -177,9 +196,7 @@ class ToolViewResultService:
             value["turn_id"],
         ):
             raise ValueError("presentation_result_conversation_changed")
-        _, revision = SQLiteMessageRelevanceSource(connection).focus_revision(
-            value["conversation_id"]
-        )
+        _, revision = session.relevance_messages.focus_revision(value["conversation_id"])
         return {
             "focus_version_id": f"{value['conversation_id']}@messages:{revision}",
             "source_binding_digest": binding.digest,
@@ -192,52 +209,71 @@ class ToolViewResultService:
 
     def list(self, *, conversation_id):
         require_correlation_id(conversation_id)
-        views, items = self._views(), []
-        with self.sessions.readonly() as connection:
-            for event in SQLitePluginViewResultStore(connection, SQLiteUnitOfWork(connection)).read(
-                conversation_id=conversation_id
+        items = []
+        with self.storage_provider.session(readonly=True) as session, session.read_snapshot():
+            principal = self._require_current(session)
+            views = self._views(session)
+            for event in session.plugin_view_results.read(
+                principal_scope=principal, conversation_id=conversation_id
             ):
                 try:
-                    items.append(self._eligible(connection, event, views))
+                    items.append(self._eligible(session, event, views))
                 except ValueError, RuntimeError:
                     continue
                 if len(items) == 3:
                     break
+            self._require_current(session)
         return {"schema_version": 1, "items": items}
+
+    def _selected_result(self, session, *, conversation_id, result_id, source_binding_digest, view):
+        principal = self._require_current(session)
+        rows = session.plugin_view_results.read(
+            principal_scope=principal, conversation_id=conversation_id, result_id=result_id
+        )
+        if len(rows) != 1:
+            raise ValueError("presentation_result_unavailable")
+        event = rows[0]
+        offer = self._eligible(session, event, self._views(session))
+        expected = {
+            key: offer["view"][key]
+            for key in (
+                "declaring_plugin_id",
+                "plugin_version",
+                "view_type_id",
+                "declaration_digest",
+                "manifest_digest",
+                "activation_lifecycle_revision",
+                "runtime_artifact_revision",
+            )
+        }
+        if expected != view or offer["source_binding_digest"] != source_binding_digest:
+            raise ValueError("presentation_result_renderer_changed")
+        self._require_current(session)
+        return event, offer
 
     def read(self, *, conversation_id, result_id, source_binding_digest, view):
         require_correlation_id(conversation_id)
         require_correlation_id(result_id)
-        views = self._views()
-        with self.sessions.readonly() as connection:
-            rows = SQLitePluginViewResultStore(connection, SQLiteUnitOfWork(connection)).read(
-                conversation_id=conversation_id, result_id=result_id
-            )
-            if len(rows) != 1:
-                raise ValueError("presentation_result_unavailable")
-            event = rows[0]
-            offer = self._eligible(connection, event, views)
-            expected = {
-                key: offer["view"][key]
-                for key in (
-                    "declaring_plugin_id",
-                    "plugin_version",
-                    "view_type_id",
-                    "declaration_digest",
-                    "manifest_digest",
-                    "activation_lifecycle_revision",
-                    "runtime_artifact_revision",
-                )
-            }
-            if expected != view or offer["source_binding_digest"] != source_binding_digest:
-                raise ValueError("presentation_result_renderer_changed")
-            raw = LocalObjectStore(root=self.home / "objects").get_bounded(
-                ObjectId(event.payload["content_object_id"]), max_bytes=MAX_PRESENTATION_BYTES
-            )
-            if raw is None or len(raw) != event.payload["content_size_bytes"]:
-                raise ValueError("presentation_result_content_unavailable")
-            data = parse_bounded_json(raw.decode("utf-8"), maximum_bytes=MAX_PRESENTATION_BYTES)
-            self._eligible(connection, event, self._views())
+        selector = dict(
+            conversation_id=conversation_id,
+            result_id=result_id,
+            source_binding_digest=source_binding_digest,
+            view=view,
+        )
+        with self.storage_provider.session(readonly=True) as session, session.read_snapshot():
+            event, offer = self._selected_result(session, **selector)
+        raw = LocalObjectStore(root=self.home / "objects").get_bounded(
+            ObjectId(event.payload["content_object_id"]), max_bytes=MAX_PRESENTATION_BYTES
+        )
+        if raw is None or len(raw) != event.payload["content_size_bytes"]:
+            raise ValueError("presentation_result_content_unavailable")
+        data = parse_bounded_json(raw.decode("utf-8"), maximum_bytes=MAX_PRESENTATION_BYTES)
+        # Object I/O must not retain a database snapshot. Recheck the capture,
+        # private scope and renderer together in fresh state before disclosure.
+        with self.storage_provider.session(readonly=True) as session, session.read_snapshot():
+            current, _ = self._selected_result(session, **selector)
+            if current != event:
+                raise ValueError("presentation_result_changed")
         return {
             "schema_version": 1,
             "subject": {

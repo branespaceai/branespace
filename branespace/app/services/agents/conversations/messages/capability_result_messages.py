@@ -6,11 +6,6 @@ from pathlib import Path
 from typing import Any
 
 from branespace.bootstrap.home.paths import resolve_home
-from branespace.data_layer.sqlite.database.manager import database_path
-from branespace.data_layer.sqlite.substrate.events.store import (
-    EventReadError,
-    read_event_result_by_id,
-)
 from branespace.kernel.domain.agents.runs.capability_invocation_traces import (
     CAPABILITY_INVOCATION_TRACE_EVENT_SOURCE,
     CAPABILITY_INVOCATION_TRACED_EVENT_TYPE,
@@ -22,6 +17,12 @@ from branespace.kernel.domain.substrate.events import (
     EventValidationError,
 )
 from branespace.kernel.domain.substrate.message_content import MESSAGE_CONTENT_SCHEMA_ID
+from branespace.kernel.ports.agents.conversation_storage import (
+    ConversationEventStore,
+    ConversationStorageProvider,
+)
+from branespace.kernel.ports.substrate.events import EventReadError
+from branespace.kernel.ports.substrate.transactions import TransactionError
 
 from ..contracts.dtos import CapabilityResultMessageAppendResult
 from ..contracts.identities import CORE_MESSAGE_GENERATED_BY_CAPABILITY_INVOCATION_RELATION_TYPE
@@ -29,14 +30,15 @@ from .commands import (
     CONVERSATION_APPEND_CAPABILITY_RESULT_MESSAGE_COMMAND,
     ConversationCommandError,
     _require_core_conversations_source_contract,
-    _require_existing_conversation,
-    _require_initialized_database,
     require_conversation_command_allowed,
 )
 from .message_graph import (
     MessageGraphWriteError,
+    MessageGraphWriteUnconfirmedError,
     record_text_blocks_message_with_capability_invocation_relation_for_conversation,
 )
+from .queries import QUERY_ERRORS
+from .storage import require_owned_conversation
 
 
 @dataclass(frozen=True)
@@ -48,6 +50,7 @@ class CapabilityTraceForMessage:
 def append_capability_result_message(
     *,
     home: Path | None,
+    storage_provider: ConversationStorageProvider,
     plugin_source_roots: Iterable[Path],
     conversation_id: str,
     trace_event_id: str,
@@ -63,18 +66,21 @@ def append_capability_result_message(
     app_home = resolve_home(home)
     source_roots = tuple(plugin_source_roots)
 
-    _require_initialized_database(app_home)
     _require_core_conversations_source_contract(
         source_roots,
         extra_required_relation_types=(
             CORE_MESSAGE_GENERATED_BY_CAPABILITY_INVOCATION_RELATION_TYPE,
         ),
     )
-    _require_existing_conversation(app_home, conversation_id)
-    trace = read_capability_invocation_trace_for_message(
-        app_home=app_home,
-        trace_event_id=trace_event_id,
-    )
+    try:
+        with storage_provider.session(readonly=True) as session, session.read_snapshot():
+            require_owned_conversation(session, conversation_id)
+            history = session.history.current()
+            trace = read_capability_invocation_trace_for_message(
+                events=session.events, trace_event_id=trace_event_id
+            )
+    except (*QUERY_ERRORS, EventReadError, EventValidationError, TransactionError):
+        raise ConversationCommandError("Private conversation is unavailable.") from None
 
     try:
         (
@@ -82,12 +88,18 @@ def append_capability_result_message(
             capability_result_provenance_relation_id,
         ) = record_text_blocks_message_with_capability_invocation_relation_for_conversation(
             app_home=app_home,
+            storage_provider=storage_provider,
+            expected_history=history,
             conversation_id=conversation_id,
             text_blocks=text_blocks,
-            trace_event_id=trace.event.id,
+            expected_trace=trace.event,
             relation_type=CORE_MESSAGE_GENERATED_BY_CAPABILITY_INVOCATION_RELATION_TYPE,
             actor_id=actor_id,
         )
+    except MessageGraphWriteUnconfirmedError:
+        raise ConversationCommandError(
+            "Conversation change is unconfirmed; inspect before retrying."
+        ) from None
     except MessageGraphWriteError as exc:
         raise ConversationCommandError(str(exc)) from None
 
@@ -115,28 +127,26 @@ def append_capability_result_message(
 
 def read_capability_invocation_trace_for_message(
     *,
-    app_home: Path,
+    events: ConversationEventStore,
     trace_event_id: str,
 ) -> CapabilityTraceForMessage:
     try:
-        result = read_event_result_by_id(database_path(app_home), event_id=trace_event_id)
+        event = events.get_event(trace_event_id)
     except EventReadError, EventValidationError:
         raise ConversationCommandError(
             "capability invocation trace event could not be read."
         ) from None
 
-    if result is None:
+    if event is None:
         raise ConversationCommandError("capability invocation trace event was not found.")
-    if result.event is None:
-        raise ConversationCommandError("capability invocation trace event is invalid.")
-    if result.event.event_type != CAPABILITY_INVOCATION_TRACED_EVENT_TYPE:
+    if event.event_type != CAPABILITY_INVOCATION_TRACED_EVENT_TYPE:
         raise ConversationCommandError("expected kernel.capability.invocation.traced.")
-    if result.event.source != CAPABILITY_INVOCATION_TRACE_EVENT_SOURCE:
+    if event.source != CAPABILITY_INVOCATION_TRACE_EVENT_SOURCE:
         raise ConversationCommandError("capability invocation trace event is invalid.")
 
     try:
-        payload = parse_capability_invocation_trace_payload(result.event.payload)
+        payload = parse_capability_invocation_trace_payload(event.payload)
     except CapabilityInvocationTraceValidationError:
         raise ConversationCommandError("capability invocation trace event is invalid.") from None
 
-    return CapabilityTraceForMessage(event=result.event, payload=payload)
+    return CapabilityTraceForMessage(event=event, payload=payload)

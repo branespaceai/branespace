@@ -144,6 +144,7 @@ def _revalidate_memory_recall_profile_lane(
     grant_state = _inspect_current_memory_recall_authority(
         app_home=app_home,
         participant=metadata,
+        runtime_snapshot=mounted_runtime.loading_result,
     )
     if grant_state is _MemoryOperationAuthorityInspectionState.DENIED:
         return _OUTER_AUTHORITY_DENIED
@@ -167,6 +168,7 @@ def _revalidate_memory_recall_profile_lane(
     final_grant = _inspect_current_memory_recall_authority(
         app_home=app_home,
         participant=metadata,
+        runtime_snapshot=mounted_runtime.loading_result,
     )
     if final_grant is _MemoryOperationAuthorityInspectionState.DENIED:
         return _OUTER_AUTHORITY_DENIED
@@ -254,6 +256,7 @@ def _pre_handler_gate(
     final_grant = _inspect_current_memory_recall_authority(
         app_home=app_home,
         participant=current.participant,
+        runtime_snapshot=mounted_runtime.loading_result,
     )
     if final_grant is _MemoryOperationAuthorityInspectionState.DENIED:
         return "authority_denied"
@@ -293,6 +296,7 @@ def _final_empty_recall_state(
         final_grant = _inspect_current_memory_recall_authority(
             app_home=app_home,
             participant=current.participant,
+            runtime_snapshot=mounted_runtime.loading_result,
         )
         if final_grant is _MemoryOperationAuthorityInspectionState.DENIED:
             return "authority_denied"
@@ -346,6 +350,7 @@ def _final_reveal_state(
         final_grant = _inspect_current_memory_recall_authority(
             app_home=app_home,
             participant=current.participant,
+            runtime_snapshot=mounted_runtime.loading_result,
         )
         if final_grant is _MemoryOperationAuthorityInspectionState.DENIED:
             return "reveal_denied"

@@ -41,6 +41,7 @@ from branespace.kernel.services.feedback import FeedbackConflict
 from tests.integration.agents.function_tools.profiles import (
     test_business_plugin_consent as consent,
 )
+from tests.support.substrate.home import sqlite_storage_provider
 
 REPORT_TYPE = "crm.query_report.v1"
 
@@ -83,7 +84,11 @@ class BusinessPluginReportTests(unittest.TestCase):
         return records
 
     def _settlements(self, result):
-        inspected = inspect_function_tool_run(home=self.f.owner.profile.home, job_id=result.job_id)
+        inspected = inspect_function_tool_run(
+            storage_provider=sqlite_storage_provider(self.f.owner.profile.home),
+            home=self.f.owner.profile.home,
+            job_id=result.job_id,
+        )
         self.assertEqual(inspected["classification"], "completed")
         receipts = inspected["record"]["receipts"]["items"]
         self.assertEqual(inspected["record"]["known_attempt_count"], len(receipts))
@@ -114,6 +119,7 @@ class BusinessPluginReportTests(unittest.TestCase):
                 home=profile.home,
                 source_roots=profile.source_roots,
                 mounted_runtime=self.f.owner.harness.mounted,
+                storage_provider=sqlite_storage_provider(profile.home),
             )
 
         conversation = self.f.turn.conversation_id
@@ -147,7 +153,10 @@ class BusinessPluginReportTests(unittest.TestCase):
         self.assertTrue(payload["data"]["scan_complete"])
         # The captured result participates in the same canonical feedback as
         # related records, without a ranker or a private dismissal table.
-        feedback = LocalFeedbackCommands(profile.home)
+        feedback = LocalFeedbackCommands(
+            profile.home,
+            storage_provider=sqlite_storage_provider(profile.home),
+        )
         command = FeedbackCommand(
             command_id=str(uuid4()),
             actor_id="local.node.operator",
@@ -217,16 +226,13 @@ class BusinessPluginReportTests(unittest.TestCase):
             home=profile.home,
             source_roots=profile.source_roots,
             mounted_runtime=self.f.owner.harness.mounted,
+            storage_provider=sqlite_storage_provider(profile.home),
         )
         self.assertEqual(service.list(conversation_id=self.f.turn.conversation_id)["items"], [])
 
     def test_settings_churn_preserves_empty_and_populated_historical_result_particles(self):
         from branespace.app.services.extensions.management.lifecycle.commands import disable_plugin
         from branespace.app.services.extensions.management.settings import replace_plugin_settings
-        from branespace.data_layer.sqlite.extensions.views.results import (
-            SQLitePluginViewResultStore,
-        )
-        from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
 
         self._seed_contacts()
         result, _ = self._run(
@@ -239,7 +245,10 @@ class BusinessPluginReportTests(unittest.TestCase):
         self.assertEqual(len(self._settlements(result)), 2)
         profile = self.f.owner.profile
         service = ToolViewResultService(
-            home=profile.home, source_roots=profile.source_roots, mounted_runtime=None
+            home=profile.home,
+            source_roots=profile.source_roots,
+            mounted_runtime=None,
+            storage_provider=sqlite_storage_provider(profile.home),
         )
         conversation = self.f.turn.conversation_id
         offers = service.list(conversation_id=conversation)["items"]
@@ -269,6 +278,7 @@ class BusinessPluginReportTests(unittest.TestCase):
         revision = None
         for _ in range(2):
             revision = replace_plugin_settings(
+                storage_provider=sqlite_storage_provider(profile.home),
                 home=profile.home,
                 plugin_source_roots=profile.source_roots,
                 plugin_id="ai.branespace.crm.simple",
@@ -285,9 +295,10 @@ class BusinessPluginReportTests(unittest.TestCase):
             self.assertEqual(service.list(conversation_id=conversation)["items"], offers)
             self._seed_contacts()
             self.assertEqual([service.read(**read) for read in reads], before)
-        with service.sessions.readonly() as connection:
-            events = SQLitePluginViewResultStore(connection, SQLiteUnitOfWork(connection)).read(
-                conversation_id=conversation
+        with service.storage_provider.session(readonly=True) as session, session.read_snapshot():
+            principal = service._require_current(session)
+            events = session.plugin_view_results.read(
+                principal_scope=principal, conversation_id=conversation
             )
             self.assertEqual(len(events), 2)
             event = events[0]
@@ -302,7 +313,7 @@ class BusinessPluginReportTests(unittest.TestCase):
                 replace(event, payload={**event.payload, "turn_id": str(uuid4())}),
             ):
                 with self.subTest(forged=forged.id), self.assertRaises(ValueError):
-                    service._eligible(connection, forged, service._views())
+                    service._eligible(session, forged, service._views())
         disable_plugin(
             home=profile.home,
             plugin_id="ai.branespace.crm.simple",
@@ -440,7 +451,9 @@ class BusinessPluginReportTests(unittest.TestCase):
         (view,) = (
             item
             for item in list_activated_plugin_view_types(
-                app_home=profile.home, plugin_source_roots=profile.source_roots
+                app_home=profile.home,
+                plugin_source_roots=profile.source_roots,
+                storage_provider=sqlite_storage_provider(profile.home),
             )
             if item.declaring_plugin_id == declaration.declaring_plugin_id
             and any(subject.record_type_id == REPORT_TYPE for subject in item.subject_access)
@@ -466,6 +479,7 @@ class BusinessPluginReportTests(unittest.TestCase):
                 path=asset.path,
                 size_bytes=asset.size_bytes,
                 content_digest=asset.content_digest,
+                storage_provider=sqlite_storage_provider(profile.home),
             )
             self.assertEqual(len(read.content), asset.size_bytes)
         return record

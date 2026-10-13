@@ -33,7 +33,7 @@ class ContextSelectionEventSchemaIntegrationTests(unittest.TestCase):
             source = service.read_bounded_conversation_history(
                 claimed=claimed,
                 generation_id=generation_id,
-                authority_revalidator=lambda _connection: None,
+                authority_revalidator=lambda _connection, _scope: None,
             )
             with closing(connect_database(database_path(service.app_home))) as connection:
                 events = SQLiteEventStore(connection).list_events_by_type(

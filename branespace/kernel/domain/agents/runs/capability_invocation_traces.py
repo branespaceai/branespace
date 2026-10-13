@@ -3,6 +3,9 @@ from __future__ import annotations
 from collections.abc import Mapping
 from typing import Any
 
+from branespace.kernel.domain.agents.runs.managed_execution import (
+    MANAGED_AGENT_RUN_INITIATOR_KIND,
+)
 from branespace.kernel.domain.capabilities.provider_failures import (
     normalize_legacy_capability_provider_failure_code,
     provider_failure_code_or_none,
@@ -23,6 +26,7 @@ CAPABILITY_INVOCATION_TRACE_EVENT_SOURCE = "kernel.capabilities.invocation"
 CAPABILITY_INVOCATION_TRACE_SCHEMA_VERSION = 1
 CAPABILITY_INVOCATION_TRACE_INITIATOR_SCHEMA_VERSION = 2
 CAPABILITY_INVOCATION_TRACE_REMOTE_SCHEMA_VERSION = 3
+CAPABILITY_INVOCATION_TRACE_MANAGED_SCHEMA_VERSION = 4
 CAPABILITY_INVOCATION_SUCCEEDED_REASON = "provider handler returned a JSON object."
 CAPABILITY_INVOCATION_PROVIDER_FAILED_REASON = "provider handler raised an exception."
 CAPABILITY_INVOCATION_PROVIDER_ERROR_TYPE = "ProviderError"
@@ -192,7 +196,11 @@ def capability_invocation_trace_payload_with_agent_run_initiator(
         raise CapabilityInvocationTraceValidationError(
             "direct agent run initiator is invalid."
         ) from exc
-    if validated_initiator.kind not in (AGENT_RUN_LOCAL_OPERATOR_INITIATOR_KIND, "remote_channel"):
+    if validated_initiator.kind not in (
+        AGENT_RUN_LOCAL_OPERATOR_INITIATOR_KIND,
+        "remote_channel",
+        MANAGED_AGENT_RUN_INITIATOR_KIND,
+    ):
         raise CapabilityInvocationTraceValidationError(
             "trace schema_version 2 requires a local operator initiator."
         )
@@ -200,6 +208,11 @@ def capability_invocation_trace_payload_with_agent_run_initiator(
         raise CapabilityInvocationTraceValidationError(
             "direct agent run initiator origin does not match trace origin."
         )
+    if (
+        validated_initiator.kind == MANAGED_AGENT_RUN_INITIATOR_KIND
+        and validated_initiator.payload["managed"]["operation_id"] != invocation_id
+    ):
+        raise CapabilityInvocationTraceValidationError("managed trace operation differs.")
     try:
         compatible_initiator = to_json_compatible(validated_initiator.payload)
     except JsonValueValidationError as exc:
@@ -210,7 +223,9 @@ def capability_invocation_trace_payload_with_agent_run_initiator(
         raise CapabilityInvocationTraceValidationError("initiator must be a JSON object.")
 
     payload = {
-        "schema_version": CAPABILITY_INVOCATION_TRACE_REMOTE_SCHEMA_VERSION
+        "schema_version": CAPABILITY_INVOCATION_TRACE_MANAGED_SCHEMA_VERSION
+        if validated_initiator.kind == MANAGED_AGENT_RUN_INITIATOR_KIND
+        else CAPABILITY_INVOCATION_TRACE_REMOTE_SCHEMA_VERSION
         if validated_initiator.kind == "remote_channel"
         else CAPABILITY_INVOCATION_TRACE_INITIATOR_SCHEMA_VERSION,
         "invocation_id": _optional_text("invocation_id", invocation_id),
@@ -264,6 +279,7 @@ def parse_capability_invocation_trace_payload_union(
     if schema_version in (
         CAPABILITY_INVOCATION_TRACE_INITIATOR_SCHEMA_VERSION,
         CAPABILITY_INVOCATION_TRACE_REMOTE_SCHEMA_VERSION,
+        CAPABILITY_INVOCATION_TRACE_MANAGED_SCHEMA_VERSION,
     ):
         if frozenset(payload) != CAPABILITY_INVOCATION_TRACE_INITIATOR_PAYLOAD_FIELDS:
             raise CapabilityInvocationTraceValidationError(

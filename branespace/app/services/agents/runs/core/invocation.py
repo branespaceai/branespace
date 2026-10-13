@@ -9,12 +9,11 @@ from branespace.app.services.extensions.runtime import (
     PluginRuntimeLoadingResult,
     load_plugin_runtime_providers,
 )
-from branespace.bootstrap.home.paths import resolve_home
-from branespace.data_layer.sqlite.database.manager import database_path
-from branespace.data_layer.sqlite.governance.permissions.scoped_store import (
-    ScopedPermissionGrantReadError,
-    read_scoped_permission_grant_snapshot,
+from branespace.app.services.governance.permissions.storage import (
+    permission_read_session,
+    select_permission_storage,
 )
+from branespace.bootstrap.home.paths import resolve_home
 from branespace.kernel.domain.agents.runs.agent_run_contracts import (
     AgentRunContextualRequest,
     AgentRunRequest,
@@ -45,9 +44,14 @@ from branespace.kernel.domain.governance.scoped_permissions import (
 )
 from branespace.kernel.domain.models.model_inference import MODEL_INFER_CAPABILITY_NAME
 from branespace.kernel.domain.substrate.events import Event
+from branespace.kernel.ports.governance.permissions import (
+    PermissionGrantReadError,
+    ScopedPermissionGrantReadError,
+)
 from branespace.kernel.ports.substrate.secrets import SecretVault
 from branespace.kernel.services.commands import CommandPolicy
 
+from .authority_commands import read_current_scoped_grants
 from .bindings import (
     AgentRunBindingError,
     AgentRunHandlerMissingError,
@@ -102,6 +106,7 @@ class _AgentRunAdmissionPreview:
     requested_model_provider_id: str
     selected_agent_provider_id: str
     selected_model_id: str
+    _storage_provider: Any = field(repr=False, compare=False, kw_only=True)
 
 
 @dataclass(frozen=True, slots=True)
@@ -117,6 +122,7 @@ class _PreparedAgentRunInvocation:
     requested_model_provider_id: str
     selected_model_id: str
     execution_profile: str
+    _storage_provider: Any = field(repr=False, compare=False, kw_only=True)
 
 
 class AgentRunAuthorityUnavailable(RuntimeError):
@@ -138,6 +144,7 @@ def _prepare_agent_run_invocation(
     vault: SecretVault | None,
     runtime_loading_result: PluginRuntimeLoadingResult | None,
     execution_profile: str = AGENT_RUN_EXECUTION_PROFILE,
+    storage_provider=None,
 ) -> _PreparedAgentRunInvocation | AgentRunInvocationResult:
     command_policy = (
         AGENT_RUN_DIRECT_COMMAND_POLICY
@@ -193,23 +200,15 @@ def _prepare_agent_run_invocation(
 
     source_roots = tuple(Path(root) for root in plugin_source_roots)
     app_home = resolve_home(home)
-    if not database_path(app_home).is_file():
-        return invocation_result(
-            app_home=app_home,
-            decision=decision,
-            caller_plugin_id=caller_plugin_id,
-            agent_provider_id=agent_provider_id,
-            model_provider_id=model_provider_id,
-            model_id=model_id,
-            state="unavailable",
-            reason=HOME_UNAVAILABLE_REASON,
-        )
-
     try:
-        runtime = runtime_loading_result or load_plugin_runtime_providers(
-            home=app_home,
-            plugin_source_roots=source_roots,
-        )
+        storage_provider = select_permission_storage(app_home, storage_provider)
+        runtime = runtime_loading_result
+        if runtime is None:
+            runtime = load_plugin_runtime_providers(
+                home=app_home,
+                plugin_source_roots=source_roots,
+                storage_provider=storage_provider,
+            )
         if direct_operator:
             prepared = prepare_agent_run_surface_binding(
                 runtime_snapshot=runtime,
@@ -260,12 +259,18 @@ def _prepare_agent_run_invocation(
     )
 
     try:
-        require_exact_agent_run_grants(app_home=app_home, prepared=prepared)
+        require_exact_agent_run_grants(
+            app_home=app_home,
+            prepared=prepared,
+            runtime_loading_result=runtime,
+            storage_provider=storage_provider,
+        )
         if agent_run_execution_profile_uses_conversation_history(execution_profile):
             require_prepared_agent_run_conversation_history_authority(
                 home=app_home,
                 runtime_snapshot=runtime,
                 prepared=prepared,
+                storage_provider=storage_provider,
             )
     except AgentRunAuthorityUnavailable, AgentRunModelAuthorityRejected:
         return invocation_result(
@@ -302,6 +307,7 @@ def _prepare_agent_run_invocation(
         requested_model_provider_id=model_provider_id,
         selected_model_id=model_id,
         execution_profile=execution_profile,
+        _storage_provider=storage_provider,
     )
 
 
@@ -310,13 +316,19 @@ def revalidate_agent_run_operation(
     app_home: Path,
     prepared: PreparedAgentRunBinding,
     runtime_loading_result: PluginRuntimeLoadingResult,
+    storage_provider=None,
 ) -> PreparedAgentRunBinding | None:
     try:
         current = revalidate_prepared_agent_run_binding(
             runtime_snapshot=runtime_loading_result,
             prepared=prepared,
         )
-        require_exact_agent_run_grants(app_home=app_home, prepared=current)
+        require_exact_agent_run_grants(
+            app_home=app_home,
+            prepared=current,
+            runtime_loading_result=runtime_loading_result,
+            storage_provider=storage_provider,
+        )
     except AgentRunBindingError, AgentRunAuthorityUnavailable, OSError, RuntimeError, ValueError:
         return None
     return current
@@ -327,6 +339,7 @@ def revalidate_agent_run_child_authority(
     app_home: Path,
     prepared: PreparedAgentRunBinding,
     runtime_loading_result: PluginRuntimeLoadingResult,
+    storage_provider=None,
 ) -> tuple[str, PreparedAgentRunBinding | None]:
     try:
         current = revalidate_prepared_agent_run_binding(
@@ -336,7 +349,12 @@ def revalidate_agent_run_child_authority(
     except AgentRunBindingError, OSError, RuntimeError, ValueError:
         return "unavailable", None
     try:
-        require_exact_agent_run_grants(app_home=app_home, prepared=current)
+        require_exact_agent_run_grants(
+            app_home=app_home,
+            prepared=current,
+            runtime_loading_result=runtime_loading_result,
+            storage_provider=storage_provider,
+        )
     except AgentRunAuthorityUnavailable:
         return "authority_denied", None
     return "succeeded", current
@@ -345,7 +363,9 @@ def revalidate_agent_run_child_authority(
 def require_exact_agent_run_grants(
     *,
     app_home: Path,
+    runtime_loading_result: PluginRuntimeLoadingResult,
     prepared: PreparedAgentRunBinding,
+    storage_provider=None,
 ) -> None:
     grants = [
         ScopedPermissionGrant(
@@ -368,11 +388,13 @@ def require_exact_agent_run_grants(
             ),
         )
     try:
-        records = read_scoped_permission_grant_snapshot(
-            database_path(app_home),
-            grants=tuple(grants),
-        )
-    except ScopedPermissionGrantReadError as exc:
+        with permission_read_session(
+            app_home,
+            storage_provider,
+            runtime_loading_result=runtime_loading_result,
+        ) as session:
+            records = read_current_scoped_grants(session.scoped_permissions, grants)
+    except (PermissionGrantReadError, ScopedPermissionGrantReadError) as exc:
         raise AgentRunAuthorityUnavailable(ADMISSION_DENIED_REASON) from exc
     if prepared.caller_plugin_id is not None:
         agent_record, model_record = records

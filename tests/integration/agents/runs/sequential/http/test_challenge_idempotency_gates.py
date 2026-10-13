@@ -43,6 +43,7 @@ from tests.support.agents.sequential.http_cancellation import (
     FakeSequentialHttpCancellationPreflightReader,
 )
 from tests.support.substrate.command_idempotency import initialize_home
+from tests.support.substrate.home import sqlite_storage_provider
 
 
 class _OwnerFactory:
@@ -224,7 +225,9 @@ class SequentialHttpChallengeIdempotencyGateTests(unittest.TestCase):
         )
 
         with tempfile.TemporaryDirectory() as tmpdir:
-            coordinator = SequentialHttpIdempotencyCoordinator(home=initialize_home(tmpdir))
+            coordinator = SequentialHttpIdempotencyCoordinator(
+                storage_provider=sqlite_storage_provider(initialize_home(tmpdir))
+            )
             fresh_first = _reserve_start(
                 first.idempotency_input,
                 key="start-gate-first",
@@ -271,7 +274,9 @@ class SequentialHttpChallengeIdempotencyGateTests(unittest.TestCase):
             for ordinal in range(2)
         ]
         with tempfile.TemporaryDirectory() as tmpdir:
-            coordinator = SequentialHttpIdempotencyCoordinator(home=initialize_home(tmpdir))
+            coordinator = SequentialHttpIdempotencyCoordinator(
+                storage_provider=sqlite_storage_provider(initialize_home(tmpdir))
+            )
             reservations = [
                 _reserve_start(
                     preflight.idempotency_input,
@@ -404,7 +409,9 @@ class SequentialHttpChallengeIdempotencyGateTests(unittest.TestCase):
 
         # Database setup must finish before the bounded live-owner interval.
         tmpdir = self.enterContext(tempfile.TemporaryDirectory())
-        coordinator = SequentialHttpIdempotencyCoordinator(home=initialize_home(tmpdir))
+        coordinator = SequentialHttpIdempotencyCoordinator(
+            storage_provider=sqlite_storage_provider(initialize_home(tmpdir))
+        )
         with ThreadPoolExecutor(max_workers=1) as pool:
             start = pool.submit(
                 manager.start_run,
@@ -483,7 +490,9 @@ class SequentialHttpChallengeIdempotencyGateTests(unittest.TestCase):
             reservation = _reserve_cancellation(
                 preflight.idempotency_input,
                 key="terminal-without-owner",
-                coordinator=SequentialHttpIdempotencyCoordinator(home=initialize_home(tmpdir)),
+                coordinator=SequentialHttpIdempotencyCoordinator(
+                    storage_provider=sqlite_storage_provider(initialize_home(tmpdir))
+                ),
             )
 
         with self.assertRaises(SequentialHttpChallengeCancellationError) as raised:
@@ -522,7 +531,9 @@ class SequentialHttpChallengeIdempotencyGateTests(unittest.TestCase):
             reservation = _reserve_cancellation(
                 preflight.idempotency_input,
                 key="lost-owner-cancel",
-                coordinator=SequentialHttpIdempotencyCoordinator(home=initialize_home(tmpdir)),
+                coordinator=SequentialHttpIdempotencyCoordinator(
+                    storage_provider=sqlite_storage_provider(initialize_home(tmpdir))
+                ),
             )
 
         with self.assertRaises(SequentialHttpChallengeCancellationError) as raised:

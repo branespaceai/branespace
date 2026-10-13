@@ -1,8 +1,10 @@
 """Phone control through the real worker, original computer CAS and T1 fence."""
 
+import os
 import re
 import unittest
 from datetime import UTC, datetime
+from types import SimpleNamespace
 from unittest.mock import patch
 from uuid import uuid4
 
@@ -16,8 +18,10 @@ from tests.integration.governance.channels import test_run_start as startup
 
 
 class RemoteComputerDecisionTests(unittest.TestCase):
+    selected_fixture = startup.SQLiteSelectedRemoteTurnTests
+
     def exercise(self, decision, *, revoke=False):
-        setup = startup.RemoteRunStartTests()
+        setup = self.selected_fixture()
         self.addCleanup(setup.doCleanups)
         source = startup.worker_fixture.WORKER_SOURCE.replace(
             "    transcript = None",
@@ -29,7 +33,10 @@ class RemoteComputerDecisionTests(unittest.TestCase):
         raise RuntimeError("unexpected synthetic computer result")""",
         )
         with patch.object(startup.worker_fixture, "WORKER_SOURCE", source):
-            f, remote, _, owner = setup.fixture()
+            setup.setUp()
+        remote, _, owner = setup.prepare_channel_run()
+        f = SimpleNamespace(h=setup.source, transport=setup.transport)
+        provider = setup.provider
         result = owner.consume_remote_without_effect_delegation()
         self.assertEqual(result.state.value, "initialized")
         self.addCleanup(result.custody.close)
@@ -38,7 +45,13 @@ class RemoteComputerDecisionTests(unittest.TestCase):
 
         def send(*, source_event_id, purpose, text):
             texts.append(text)
-            with _channel_records(f.h.home) as (authority, tx), tx.transaction() as scope:
+            with (
+                _channel_records(provider, readonly=False) as (
+                    authority,
+                    tx,
+                ),
+                tx.transaction() as scope,
+            ):
                 intent = authority.begin_delivery(
                     f.transport.binding.route_id,
                     expected_revision=f.transport.binding.revision,
@@ -48,7 +61,13 @@ class RemoteComputerDecisionTests(unittest.TestCase):
                     content=text,
                     scope=scope,
                 )
-            with _channel_records(f.h.home) as (authority, tx), tx.transaction() as scope:
+            with (
+                _channel_records(provider, readonly=False) as (
+                    authority,
+                    tx,
+                ),
+                tx.transaction() as scope,
+            ):
                 return authority.finish_delivery(
                     intent.delivery.delivery_id,
                     state="accepted",
@@ -72,7 +91,13 @@ class RemoteComputerDecisionTests(unittest.TestCase):
             )
             self.assertTrue(remote.controls.receive_decision(message))
             if revoke:
-                with _channel_records(f.h.home) as (authority, tx), tx.transaction() as scope:
+                with (
+                    _channel_records(provider, readonly=False) as (
+                        authority,
+                        tx,
+                    ),
+                    tx.transaction() as scope,
+                ):
                     authority.transition_route(
                         f.transport.binding.route_id,
                         expected_revision=f.transport.binding.revision,
@@ -106,3 +131,10 @@ class RemoteComputerDecisionTests(unittest.TestCase):
         f, terminal = self.exercise("approve", revoke=True)
         self.assertNotEqual(terminal.state.value, "completed")
         self.assertFalse(f.h.computer_calls.exists())
+
+
+@unittest.skipUnless(
+    os.environ.get("BRANESPACE_TEST_POSTGRES_ENV"), "disposable PostgreSQL required"
+)
+class PostgreSQLRemoteComputerDecisionTests(RemoteComputerDecisionTests):
+    selected_fixture = startup.PostgreSQLSelectedRemoteTurnTests

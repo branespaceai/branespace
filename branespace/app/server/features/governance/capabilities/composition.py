@@ -32,6 +32,7 @@ from branespace.app.services.governance.local_access.http_capability_invocations
     invoke_capability_from_local_http,
 )
 from branespace.kernel.domain.governance.commands import LOCAL_CLI_COMMAND_ORIGIN
+from branespace.kernel.ports.agents.conversation_storage import ConversationStorageProvider
 from branespace.surfaces.http.features.governance.capabilities.contracts import (
     CapabilityCatalogProjection,
     CapabilityDeclarationProjection,
@@ -107,10 +108,12 @@ class AppCapabilityInvocationPreflightReader:
         app_home: Path,
         plugin_source_roots: Iterable[str | Path],
         runtime_loading_result: PluginRuntimeLoadingResult | MountedPluginRuntime | None = None,
+        storage_provider: ConversationStorageProvider,
     ) -> None:
         self._app_home = app_home
         self._plugin_source_roots = tuple(Path(root) for root in plugin_source_roots)
         self._runtime_loading_result = runtime_loading_result
+        self._storage_provider = storage_provider
 
     def inspect_preflight(
         self,
@@ -122,6 +125,7 @@ class AppCapabilityInvocationPreflightReader:
         return capability_invocation_preflight_projection_from_result(
             inspect_capability_invocation_preflight(
                 home=self._app_home,
+                storage_provider=self._storage_provider,
                 caller_plugin_id=caller_plugin_id,
                 capability_name=capability_name,
                 command_origin=LOCAL_CLI_COMMAND_ORIGIN,
@@ -143,10 +147,12 @@ class AppLocalHttpCapabilityInvocationPreflightReader:
         app_home: Path,
         plugin_source_roots: Iterable[str | Path],
         runtime_loading_result: PluginRuntimeLoadingResult | MountedPluginRuntime | None = None,
+        storage_provider: ConversationStorageProvider,
     ) -> None:
         self._app_home = app_home
         self._plugin_source_roots = tuple(Path(root) for root in plugin_source_roots)
         self._runtime_loading_result = runtime_loading_result
+        self._storage_provider = storage_provider
 
     def inspect_preflight(
         self,
@@ -158,6 +164,7 @@ class AppLocalHttpCapabilityInvocationPreflightReader:
         return capability_invocation_preflight_projection_from_result(
             inspect_local_http_capability_invocation_preflight(
                 home=self._app_home,
+                storage_provider=self._storage_provider,
                 caller_plugin_id=caller_plugin_id,
                 capability_name=capability_name,
                 provider_id=provider_id,
@@ -231,8 +238,9 @@ def capability_invocation_preflight_provider_projection(
 
 
 class AppCapabilityInvocationTraceReader:
-    def __init__(self, *, app_home: Path) -> None:
+    def __init__(self, *, app_home: Path, storage_provider: ConversationStorageProvider) -> None:
         self._app_home = app_home
+        self._storage_provider = storage_provider
 
     def list_traces(
         self,
@@ -243,6 +251,7 @@ class AppCapabilityInvocationTraceReader:
         return capability_invocation_trace_list_projection_from_result(
             list_capability_invocation_traces(
                 home=self._app_home,
+                storage_provider=self._storage_provider,
                 after_sequence=after_sequence,
                 limit=limit,
             )
@@ -319,10 +328,12 @@ class AppCapabilityInvocationCommand:
         app_home: Path,
         plugin_source_roots: Iterable[str | Path],
         runtime_loading_result: PluginRuntimeLoadingResult | MountedPluginRuntime,
+        storage_provider: ConversationStorageProvider,
     ) -> None:
         self._app_home = app_home
         self._plugin_source_roots = tuple(Path(root) for root in plugin_source_roots)
         self._runtime_loading_result = runtime_loading_result
+        self._storage_provider = storage_provider
 
     def invoke(
         self,
@@ -337,6 +348,7 @@ class AppCapabilityInvocationCommand:
         return capability_invocation_command_projection_from_result(
             invoke_capability_from_local_http(
                 home=self._app_home,
+                storage_provider=self._storage_provider,
                 authority_scope=authority_scope,
                 idempotency_key=idempotency_key,
                 caller_plugin_id=caller_plugin_id,
@@ -403,4 +415,28 @@ def capability_invocation_response_data_projection(
         provider_plugin_id=response.provider_plugin_id,
         capability_name=response.capability_name,
         data=response.data,
+    )
+
+
+def compose_capability_endpoints(
+    *, app_home, plugin_source_roots, mounted_runtime, storage_provider
+):
+    """Compose all local capability HTTP consumers over the server's selected store."""
+    roots = tuple(plugin_source_roots)
+    arguments = dict(
+        app_home=app_home,
+        plugin_source_roots=roots,
+        runtime_loading_result=mounted_runtime,
+        storage_provider=storage_provider,
+    )
+    return dict(
+        capability_catalog_reader=AppCapabilityCatalogReader(plugin_source_roots=roots),
+        capability_invocation_command=AppCapabilityInvocationCommand(**arguments),
+        capability_invocation_preflight_reader=AppCapabilityInvocationPreflightReader(**arguments),
+        local_http_capability_invocation_preflight_reader=(
+            AppLocalHttpCapabilityInvocationPreflightReader(**arguments)
+        ),
+        capability_invocation_trace_reader=AppCapabilityInvocationTraceReader(
+            app_home=app_home, storage_provider=storage_provider
+        ),
     )

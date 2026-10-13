@@ -648,7 +648,8 @@ class CatalogReadMemoTests(unittest.TestCase):
 
         with closing(sqlite3.connect(":memory:", isolation_level=None)) as database:
             database.row_factory = sqlite3.Row
-            migrations = load_migrations()
+            # Exercise this index's upgrade independently of later schema changes.
+            migrations = tuple(item for item in load_migrations() if int(item.version) <= 56)
             before = tuple(item for item in migrations if int(item.version) < 56)
             self.assertEqual(run_migrations(database, before), len(before))
             events = SQLiteEventStore(database)

@@ -8,11 +8,13 @@ from __future__ import annotations
 
 import asyncio
 import json
+import os
 import shutil
 import tempfile
 import unittest
 from concurrent.futures import ThreadPoolExecutor
-from contextlib import closing
+from contextlib import contextmanager
+from dataclasses import replace
 from pathlib import Path
 from threading import Event
 from time import monotonic
@@ -21,6 +23,7 @@ from uuid import uuid4
 
 from fastapi.testclient import TestClient
 
+from branespace.app.runtime.storage.selection import initialize_selected_core
 from branespace.app.server.features.onboarding.composition import AppOnboardingReader
 from branespace.app.services.agents.runs.sequential.callbacks.native.preparation import (
     NativeToolCompatibilityReviewRequired,
@@ -55,16 +58,13 @@ from branespace.app.services.governance.connections.lifecycle.queries import (
     resolve_global_default_connection,
 )
 from branespace.bootstrap.home.paths import ensure_home
-from branespace.data_layer.sqlite.agents.native_tools.checks import SQLiteNativeToolCheckStore
-from branespace.data_layer.sqlite.database.manager import (
-    connect_existing_database,
-    connect_readonly_database,
-    database_path,
-    initialize_database,
-)
 from branespace.kernel.domain.governance.commands import LOCAL_CLI_COMMAND_ORIGIN
-from branespace.kernel.domain.governance.scoped_permissions import scoped_authority_scope_digest
+from branespace.kernel.domain.governance.scoped_permissions import (
+    SCOPED_PERMISSION_GRANTED_EVENT_TYPE,
+    scoped_authority_scope_digest,
+)
 from branespace.kernel.domain.models.model_inference import MODEL_INFER_CONTRACT_DIGEST
+from branespace.kernel.domain.substrate.json_values import to_json_compatible
 from branespace.kernel.domain.tools.capabilities.image_generation_v2 import (
     IMAGE_GENERATE_CONTRACT_DIGEST,
     IMAGE_GENERATE_CONTRACT_ID,
@@ -73,10 +73,9 @@ from branespace.kernel.domain.tools.capabilities.web_search import (
     WEB_SEARCH_CONTRACT_DIGEST,
     WEB_SEARCH_CONTRACT_ID,
 )
-from tests.integration.agents.function_tools.profiles.test_tool_options import _install
 from tests.integration.onboarding.test_http_onboarding import _app
 from tests.support.extensions.contract_sidecars import base_manifest_data
-from tests.support.plugins.lifecycle import install_enable_activate_plugin
+from tests.support.substrate.home import sqlite_storage_provider
 from tools.repository.repository_paths import REPOSITORY_ROOT
 
 PLUGIN = "ai.fixture.native_checks"
@@ -94,11 +93,20 @@ class NativeToolCompatibilityHttpTests(unittest.TestCase):
         self.addCleanup(directory.cleanup)
         self.directory = Path(directory.name).resolve()
         self.home = ensure_home(self.directory / "home")
-        initialize_database(self.home)
+        self.initialize_storage()
         self.root = self.directory / "plugins"
         for plugin in ("core.models", "core.tools"):
             shutil.copytree(REPOSITORY_ROOT / "plugins" / plugin, self.root / plugin)
-            install_enable_activate_plugin(self.home, "ai.branespace." + plugin, self.root)
+            # These fixture catalogs declare contract packages and have no runtime entrypoint.
+            values = dict(
+                home=self.home,
+                plugin_id="ai.branespace." + plugin,
+                plugin_source_roots=(self.root,),
+                command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+                storage_provider=self.provider,
+            )
+            install_plugin(**values)
+            enable_plugin(**values)
         self.control = self.directory / "provider-control.json"
         self.calls = self.directory / "paid-calls.jsonl"
         self.catalog_calls = self.directory / "catalog-calls"
@@ -107,6 +115,7 @@ class NativeToolCompatibilityHttpTests(unittest.TestCase):
         self.configure()
         self.install_provider()
         created = create_connection(
+            storage_provider=self.provider,
             home=self.home,
             plugin_source_roots=(self.root,),
             connection_type_id=CONNECTION,
@@ -117,6 +126,7 @@ class NativeToolCompatibilityHttpTests(unittest.TestCase):
         )
         self.connection_id = created.connection_id
         set_global_default_connection(
+            storage_provider=self.provider,
             home=self.home,
             connection_type_id=CONNECTION,
             connection_id=self.connection_id,
@@ -126,6 +136,33 @@ class NativeToolCompatibilityHttpTests(unittest.TestCase):
         self.client = None
         self.addCleanup(self.close)
         self.restart()
+
+    def initialize_storage(self):
+        initialize_selected_core(self.home)
+        self.provider = sqlite_storage_provider(self.home)
+
+    def onboarding_context(self):
+        return None
+
+    def activate(self, plugin_id):
+        values = dict(
+            home=self.home,
+            plugin_id=plugin_id,
+            plugin_source_roots=(self.root,),
+            command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+            storage_provider=self.provider,
+        )
+        install_plugin(**values)
+        enable_plugin(**values)
+        result = activate_plugin(**values)
+        self.assertTrue(result.activated, result)
+
+    def install(self, root, home, plugin_id, manifest, source):
+        folder = root / plugin_id
+        folder.mkdir(parents=True)
+        (folder / "plugin.json").write_text(json.dumps(manifest))
+        (folder / "runtime.py").write_text(source)
+        self.activate(plugin_id)
 
     def configure(self, mode="supported", *, models=(MODEL,)):
         self.control.write_text(json.dumps({"mode": mode, "models": list(models)}))
@@ -177,7 +214,7 @@ class NativeToolCompatibilityHttpTests(unittest.TestCase):
                 "default_recommended": True,
             }
         ]
-        _install(
+        self.install(
             self.root,
             self.home,
             PLUGIN,
@@ -281,7 +318,9 @@ def register(context):
 
     def restart(self):
         self.close()
-        runtime = load_plugin_runtime_providers(home=self.home, plugin_source_roots=(self.root,))
+        runtime = load_plugin_runtime_providers(
+            home=self.home, plugin_source_roots=(self.root,), storage_provider=self.provider
+        )
         self.assertEqual(
             {item.plugin_id: item.state for item in runtime.plugin_results}[PLUGIN], "loaded"
         )
@@ -289,7 +328,10 @@ def register(context):
             home=self.home, source_roots=(self.root,), loading_result=runtime
         )
         self.reader = AppOnboardingReader(
-            app_home=self.home, plugin_source_roots=(self.root,), mounted_runtime=self.mounted
+            app_home=self.home,
+            plugin_source_roots=(self.root,),
+            mounted_runtime=self.mounted,
+            storage_context=self.onboarding_context(),
         )
         self.client = TestClient(_app(self.reader))
 
@@ -358,6 +400,7 @@ def register(context):
         for command in (disable_plugin, install_plugin, enable_plugin, activate_plugin):
             result = command(
                 home=self.home,
+                storage_provider=self.provider,
                 plugin_id=PLUGIN,
                 plugin_source_roots=(self.root,),
                 command_origin=LOCAL_CLI_COMMAND_ORIGIN,
@@ -394,6 +437,7 @@ def register(context):
                 self.assertIsNone(self.prepare_native())
         self.configure()
         disable_connection(
+            storage_provider=self.provider,
             home=self.home,
             connection_id=self.connection_id,
             command_origin=LOCAL_CLI_COMMAND_ORIGIN,
@@ -438,14 +482,109 @@ def register(context):
             self.assertEqual({item["compatibility"] for item in self.candidates()}, {"supported"})
             self.assertIsNotNone(self.resolve())
             self.assertEqual(len(self.paid_calls()), 2)
-        with closing(connect_readonly_database(database_path(self.home))) as database:
-            self.assertEqual(
-                database.execute("SELECT count(*) FROM scoped_permission_grants").fetchone()[0], 0
-            )
+        with self.provider.session(readonly=True) as session, session.read_snapshot():
+            events = session.events.list_events()
+            self.assertNotIn(SCOPED_PERMISSION_GRANTED_EVENT_TYPE, {e.event_type for e in events})
             self.assertNotIn(
-                PRIVATE_OUTPUT,
-                " ".join(row[0] for row in database.execute("SELECT payload_json FROM events")),
+                PRIVATE_OUTPUT, " ".join(json.dumps(to_json_compatible(e.payload)) for e in events)
             )
+
+    @contextmanager
+    def receipt_transaction_fault(self, *, operation="reserve", after_commit=False):
+        """Interrupt one receipt transition around the real native transaction."""
+        provider_type = type(self.provider)
+        original_session = provider_type.session
+
+        @contextmanager
+        def faulty_session(provider, **arguments):
+            with original_session(provider, **arguments) as session:
+                if arguments.get("readonly"):
+                    yield session
+                    return
+                original_transaction = session.transaction
+                original_operation = getattr(session.native_tool_checks, operation)
+                attempted = False
+
+                def write(*args, **kwargs):
+                    nonlocal attempted
+                    result = original_operation(*args, **kwargs)
+                    attempted = True
+                    if not after_commit:
+                        raise RuntimeError("synthetic interruption before commit")
+                    return result
+
+                @contextmanager
+                def transaction():
+                    with original_transaction() as scope:
+                        yield scope
+                    if attempted:
+                        raise RuntimeError("synthetic lost commit acknowledgement")
+
+                with (
+                    patch.object(session.native_tool_checks, operation, side_effect=write),
+                    patch.object(session, "transaction", transaction),
+                ):
+                    yield session
+
+        with patch.object(provider_type, "session", faulty_session):
+            yield
+
+    def test_lost_reservation_acknowledgement_never_dispatches_or_replays(self):
+        request = self.request()
+        with self.receipt_transaction_fault(after_commit=True):
+            self.assertEqual(self.check(request), "outcome_unknown")
+        self.assertEqual(self.check(request), "outcome_unknown")
+        self.assertEqual(self.paid_calls(), [])
+        with self.provider.session(readonly=True) as session, session.read_snapshot():
+            record = session.native_tool_checks.get(request["operation_id"])
+            self.assertEqual(record["state"], "outcome_unknown")
+
+    def test_failed_reservation_transaction_leaves_no_partial_receipt_or_effect(self):
+        request = self.request()
+        with self.receipt_transaction_fault():
+            self.assertEqual(self.check(request), "outcome_unknown")
+        self.assertEqual(self.paid_calls(), [])
+        with self.provider.session(readonly=True) as session, session.read_snapshot():
+            self.assertIsNone(session.native_tool_checks.get(request["operation_id"]))
+            self.assertIsNone(session.branes.get_brane(request["operation_id"]))
+
+    def test_lost_settlement_acknowledgement_can_be_inspected_without_repeating_effect(self):
+        request = self.request()
+        with self.receipt_transaction_fault(operation="settle", after_commit=True):
+            self.assertEqual(self.check(request), "outcome_unknown")
+        self.assertEqual(len(self.paid_calls()), 1)
+        self.assertEqual(self.check(request), "supported")
+        self.assertEqual(len(self.paid_calls()), 1)
+
+    def test_foreign_runtime_history_cannot_disclose_a_completed_check_or_discover(self):
+        request = self.request()
+        self.assertEqual(self.check(request), "supported")
+        runtime = self.mounted.loading_result
+        publication = runtime._publication_metadata
+        foreign_history = replace(
+            publication.history,
+            identity=replace(publication.history.identity, store_id=str(uuid4())),
+        )
+        foreign_runtime = replace(
+            runtime, _publication_metadata=replace(publication, history=foreign_history)
+        )
+        before = self.catalog_calls.read_text()
+        with patch.object(self.mounted, "loading_result_for_host", return_value=foreign_runtime):
+            self.assertEqual(self.check(request), "unavailable")
+            response = self.client.post(API + "/query", headers=HEADERS, json={})
+            self.assertEqual(response.status_code, 503)
+        self.assertEqual(self.catalog_calls.read_text(), before)
+        self.assertEqual(len(self.paid_calls()), 1)
+
+    def test_receipt_participant_must_belong_to_the_exact_native_session(self):
+        from branespace.kernel.ports.substrate.transactions import TransactionScopeError
+
+        with self.provider.session() as first, self.provider.session() as second:
+            first.native_tool_checks = second.native_tool_checks
+            with self.assertRaises(TransactionScopeError), first.transaction():
+                self.fail("foreign participant was admitted")
+            with self.assertRaises(TransactionScopeError), first.read_snapshot():
+                self.fail("foreign participant was disclosed")
 
     def test_no_explicit_consent_never_reserves_or_dispatches(self):
         request = self.request()
@@ -456,8 +595,8 @@ def register(context):
             self.reader.check_native_tool_compatibility(**denied).state, "access_denied"
         )
         self.assertEqual(self.paid_calls(), [])
-        with closing(connect_readonly_database(database_path(self.home))) as database:
-            self.assertIsNone(SQLiteNativeToolCheckStore(database).get(request["operation_id"]))
+        with self.provider.session(readonly=True) as session, session.read_snapshot():
+            self.assertIsNone(session.native_tool_checks.get(request["operation_id"]))
 
     def test_concurrent_duplicate_and_restart_pending_never_repeat_paid_handler(self):
         request = self.request()
@@ -487,6 +626,7 @@ def register(context):
         )
         scope = native_tool_check_scope(
             native_tool_check_route(
+                storage_provider=self.provider,
                 app_home=self.home,
                 plugin_source_roots=(self.root,),
                 resolved=route,
@@ -494,9 +634,9 @@ def register(context):
             MODEL,
         )
         self.assertEqual(scoped_authority_scope_digest(scope), pending["expected_scope_digest"])
-        with closing(connect_existing_database(database_path(self.home))) as database:
-            consumed, _ = SQLiteNativeToolCheckStore(database).reserve(
-                pending["operation_id"], scope
+        with self.provider.session() as session, session.transaction() as transaction_scope:
+            consumed, _ = session.native_tool_checks.reserve(
+                pending["operation_id"], scope, transaction_scope=transaction_scope
             )
         self.assertTrue(consumed)
         self.restart()
@@ -509,6 +649,7 @@ def register(context):
         self.assertIsNotNone(self.resolve())
         request = self.request()
         update_connection(
+            storage_provider=self.provider,
             home=self.home,
             plugin_source_roots=(self.root,),
             connection_id=self.connection_id,
@@ -523,6 +664,7 @@ def register(context):
         self.assertIsNone(self.resolve())
         disable_plugin(
             home=self.home,
+            storage_provider=self.provider,
             plugin_id=PLUGIN,
             plugin_source_roots=(self.root,),
             command_origin=LOCAL_CLI_COMMAND_ORIGIN,
@@ -561,6 +703,7 @@ def register(context):
 
     def test_captured_foreign_default_is_rejected_for_catalog_and_paid_handler(self):
         foreign = create_connection(
+            storage_provider=self.provider,
             home=self.home,
             plugin_source_roots=(self.root,),
             connection_type_id=CONNECTION,
@@ -572,6 +715,7 @@ def register(context):
         defaults = []
         for connection_id in (foreign.connection_id, self.connection_id):
             set_global_default_connection(
+                storage_provider=self.provider,
                 home=self.home,
                 connection_type_id=CONNECTION,
                 connection_id=connection_id,
@@ -579,6 +723,7 @@ def register(context):
             )
             defaults.append(
                 resolve_global_default_connection(
+                    storage_provider=self.provider,
                     home=self.home,
                     plugin_source_roots=(self.root,),
                     connection_type_id=CONNECTION,
@@ -615,6 +760,7 @@ def register(context):
         for command in (disable_plugin, install_plugin, enable_plugin, activate_plugin):
             result = command(
                 home=self.home,
+                storage_provider=self.provider,
                 plugin_id=PLUGIN,
                 plugin_source_roots=(self.root,),
                 command_origin=LOCAL_CLI_COMMAND_ORIGIN,
@@ -643,3 +789,34 @@ def register(context):
             )
         self.assertFalse(self.catalog_calls.exists())
         self.assertEqual(self.paid_calls(), [])
+
+
+@unittest.skipUnless(
+    os.environ.get("BRANESPACE_TEST_POSTGRES_ENV"), "disposable PostgreSQL required"
+)
+class PostgreSQLNativeToolCompatibilityHttpTests(NativeToolCompatibilityHttpTests):
+    def initialize_storage(self):
+        from branespace.app.services.governance.identity.local import (
+            initialize_local_identity_in_session,
+        )
+        from tests.integration.substrate.persistence.test_conversation_storage import (
+            PostgreSQLConversationStorageTests,
+        )
+
+        home = self.home
+        PostgreSQLConversationStorageTests.setUp(self)
+        self.home = home
+        with self.provider.session() as session, session.transaction() as scope:
+            initialize_local_identity_in_session(session, scope=scope)
+
+    from tests.integration.substrate.persistence.test_conversation_storage import (
+        PostgreSQLConversationStorageTests as _native,
+    )
+
+    reopen = _native.reopen
+
+    def onboarding_context(self):
+        from branespace.app.services.onboarding.storage import OnboardingStorage
+
+        # Explicit R&D composition; normal startup eligibility is unchanged.
+        return OnboardingStorage(self.provider, _full_apply_allowed=True)

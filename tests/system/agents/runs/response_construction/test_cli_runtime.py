@@ -260,11 +260,14 @@ class SequentialResponseConstructionCliRealRuntimeTests(unittest.TestCase):
                 handler_source=failing_handler,
             )
 
-            exit_code, result, stdout, stderr, settle_calls = _invoke_with_control_failure(
-                app_home,
-                source_root,
-                presenter_approved=True,
-            )
+            with self.assertLogs(
+                "branespace.app.runtime.agent_worker.diagnostics", level="WARNING"
+            ) as diagnostics:
+                exit_code, result, stdout, stderr, settle_calls = _invoke_with_control_failure(
+                    app_home,
+                    source_root,
+                    presenter_approved=True,
+                )
 
             self.assertEqual(exit_code, 1)
             self.assertEqual(result["state"], "failed")
@@ -273,6 +276,14 @@ class SequentialResponseConstructionCliRealRuntimeTests(unittest.TestCase):
             self.assertEqual(settle_calls, 1)
             self.assertEqual(stderr.getvalue(), "")
             self.assertNotIn(b"PRIVATE", stdout.buffer.getvalue())
+            self.assertEqual(len(diagnostics.records), 1)
+            diagnostic = diagnostics.records[0].getMessage()
+            self.assertRegex(
+                diagnostic,
+                rf"^agent_worker_failure run={result['run_id']} reason=worker_failed "
+                r"exception_families=RuntimeError worker_sites=plugin\[\d+\]:2$",
+            )
+            self.assertNotIn("PRIVATE", diagnostic)
             with closing(connect_existing_database(database_path(app_home))) as connection:
                 jobs = SQLiteRuntimeStore(connection).list_jobs()
                 self.assertEqual(len(jobs), 1)

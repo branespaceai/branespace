@@ -385,6 +385,7 @@ def _run_memory_recall_profile_participant(
                 parent_operation_id=parent_operation_id,
                 participant=participant,
                 participant_snapshot=participant_snapshot,
+                runtime_snapshot=mounted_runtime.loading_result,
             )
         except TransactionOutcomeUnknownError:
             return _result("outcome_unknown")
@@ -419,6 +420,7 @@ def _run_memory_recall_profile_participant(
             parent_operation_id=parent_operation_id,
             participant=participant,
             participant_snapshot=participant_snapshot,
+            runtime_snapshot=mounted_runtime.loading_result,
         )
     except TransactionOutcomeUnknownError:
         return _result("outcome_unknown")
@@ -524,6 +526,7 @@ def _profile_effect_intent(
     parent_operation_id: str,
     participant: PreparedMemoryRecallParticipant,
     participant_snapshot: _PreparedMemoryParticipantSnapshot | None = None,
+    runtime_snapshot=None,
 ) -> _ProvenMemoryOperationIntent:
     if proven_intent is not None:
         return _require_caller_owned_memory_operation_intent(
@@ -540,6 +543,7 @@ def _profile_effect_intent(
         parent_operation_id=parent_operation_id,
         participant=participant,
         participant_snapshot=participant_snapshot,
+        runtime_snapshot=runtime_snapshot,
     )
 
 
@@ -623,6 +627,7 @@ def _run_memory_recall_participant(
                 operation_id=operation_id,
                 parent_operation_id=parent_operation_id,
                 participant=current_participant,
+                runtime_snapshot=mounted_runtime.loading_result,
             )
         except TransactionOutcomeUnknownError:
             return _result("outcome_unknown")
@@ -671,6 +676,7 @@ def _run_memory_recall_participant(
             operation_id=operation_id,
             parent_operation_id=parent_operation_id,
             participant=current_participant,
+            runtime_snapshot=mounted_runtime.loading_result,
         )
     except TransactionOutcomeUnknownError:
         return _result("outcome_unknown")

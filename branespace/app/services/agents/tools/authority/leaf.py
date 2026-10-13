@@ -1,5 +1,6 @@
 """Resolve the saved ordered tools to their independently granted leaf authority."""
 
+from branespace.app.services.agents.tools.preparation.storage import runtime_storage_provider
 from branespace.app.services.governance.capabilities.invocation_preflights import (
     generic_capability_invocation_unsupported_reason,
 )
@@ -63,6 +64,9 @@ def prepared_function_tool_leaves(profile):
                     mounted_runtime=profile.mounted_runtime,
                     binding=binding,
                     maintenance=True,
+                    storage_provider=runtime_storage_provider(
+                        profile.home, profile.agent.generation
+                    ),
                 )
                 destination = authorization.origin.endpoint
             yield (

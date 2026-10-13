@@ -33,6 +33,7 @@ from branespace.plugin_api.contracts.connection_authorization_oauth_v1._protocol
     value_digest,
 )
 from tests.integration.extensions.authorization.discovery import test_discovery_attempt as fixture
+from tests.support.substrate.home import sqlite_storage_provider
 
 
 class OAuthRefreshTests(fixture.OAuthDiscoveryScenario, unittest.TestCase):
@@ -65,6 +66,7 @@ class OAuthRefreshTests(fixture.OAuthDiscoveryScenario, unittest.TestCase):
             ),
         ):
             result = reconciliation.reconcile_oauth_operation(
+                storage_provider=sqlite_storage_provider(self.home),
                 home=self.home,
                 plugin_source_roots=self.roots,
                 mounted_runtime=self.commands._mounted,
@@ -128,6 +130,7 @@ class OAuthRefreshTests(fixture.OAuthDiscoveryScenario, unittest.TestCase):
             ),
         ):
             result = reconciliation.reconcile_oauth_operation(
+                storage_provider=sqlite_storage_provider(self.home),
                 home=self.home,
                 plugin_source_roots=self.roots,
                 mounted_runtime=self.commands._mounted,
@@ -142,9 +145,7 @@ class OAuthRefreshTests(fixture.OAuthDiscoveryScenario, unittest.TestCase):
         self.assertEqual(len(self.sockets), 1)
 
     def test_known_cancellation_uses_committed_time_to_avoid_reviving_an_expired_credential(self):
-        from branespace.data_layer.sqlite.governance.authorizations.refresh import (
-            refresh_no_effect_target,
-        )
+        from branespace.data_layer.authorization_journal.refresh import refresh_no_effect_target
 
         validation = SimpleNamespace(
             digest="candidate",
@@ -308,6 +309,7 @@ class OAuthRefreshTests(fixture.OAuthDiscoveryScenario, unittest.TestCase):
             refresh_attempt, "OAuthCredentialVault", side_effect=lambda: OAuthCredentialVault(vault)
         ):
             return refresh_attempt.refresh_oauth_authorization(
+                storage_provider=sqlite_storage_provider(self.home),
                 home=self.home,
                 plugin_source_roots=self.roots,
                 mounted_runtime=self.commands._mounted,
@@ -400,7 +402,11 @@ class OAuthRefreshTests(fixture.OAuthDiscoveryScenario, unittest.TestCase):
         )
 
         previous, vault = self.initial()
-        query = dict(home=self.home, connection_id=previous.binding["connection_id"])
+        query = dict(
+            storage_provider=sqlite_storage_provider(self.home),
+            home=self.home,
+            connection_id=previous.binding["connection_id"],
+        )
         self.assertTrue(inspect_oauth_authorization(**query)["refresh_available"])
         authority = maintenance_scope(binding=previous.binding, approval=previous.approvals[-1])
         with closing(connect_existing_database(database_path(self.home))) as db:
@@ -434,7 +440,9 @@ class OAuthRefreshTests(fixture.OAuthDiscoveryScenario, unittest.TestCase):
         previous, _ = self.initial(consent=False)
         with patch("socket.getaddrinfo", side_effect=AssertionError("Status inspection used DNS")):
             status = inspect_oauth_authorization(
-                home=self.home, connection_id=previous.binding["connection_id"]
+                storage_provider=sqlite_storage_provider(self.home),
+                home=self.home,
+                connection_id=previous.binding["connection_id"],
             )
         self.assertEqual(status["lifecycle_state"], "ready")
         self.assertFalse(status["refresh_available"])

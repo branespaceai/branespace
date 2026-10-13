@@ -8,21 +8,21 @@ from branespace.app.runtime.plugins.sources import (
     discover_activation_manifest_candidates,
     discover_source_plugins,
 )
-from branespace.bootstrap.home.paths import resolve_home
-from branespace.data_layer.sqlite.database.manager import database_path
-from branespace.data_layer.sqlite.extensions.plugins.store import (
-    PluginLifecycleReadError,
-    read_plugin_lifecycle_records,
+from branespace.app.services.extensions.management.persistence.storage import (
+    plugin_configuration_storage,
 )
-from branespace.data_layer.sqlite.substrate.events.store import EventReadError, read_events_by_type
+from branespace.bootstrap.home.paths import resolve_home
 from branespace.kernel.domain.extensions.plugins import (
     PLUGIN_ACTIVATION_FAILED_EVENT_TYPE,
     PLUGIN_ACTIVATION_SUCCEEDED_EVENT_TYPE,
     PluginLifecycleRecord,
     PluginLifecycleState,
-    PluginLifecycleValidationError,
 )
-from branespace.kernel.domain.substrate.events import EventValidationError
+from branespace.kernel.ports.agents.conversation_storage import ConversationStorageError
+from branespace.kernel.ports.extensions.configuration import (
+    PluginConfigurationProvider,
+    PluginConfigurationStorageError,
+)
 from branespace.kernel.services.extensions.plugins.activation import (
     PluginActivationStatus,
     activation_statuses_from_events,
@@ -56,13 +56,15 @@ def list_plugins(
     home: Path | None,
     plugin_source_roots: Iterable[Path],
     runtime_loaded_plugin_ids: Iterable[str] = (),
+    storage_provider: PluginConfigurationProvider | None = None,
 ) -> PluginListResult:
     app_home = resolve_home(home)
     source_roots = tuple(plugin_source_roots)
     runtime_loaded_plugin_ids = frozenset(runtime_loaded_plugin_ids)
     discovery = discover_source_plugins(source_roots)
-    lifecycle_records, lifecycle_error = lifecycle_records_for_home(app_home)
-    activation_statuses, activation_error = activation_statuses_for_home(app_home)
+    (lifecycle_records, lifecycle_error), (activation_statuses, activation_error) = (
+        configuration_facts_for_home(app_home, storage_provider=storage_provider)
+    )
 
     source_by_id = {record.manifest.id: record for record in discovery.records}
     lifecycle_by_id = {record.plugin_id: record for record in lifecycle_records}
@@ -97,11 +99,20 @@ def preflight_plugins(
     *,
     home: Path | None,
     plugin_source_roots: Iterable[Path],
+    storage_provider: PluginConfigurationProvider | None = None,
 ) -> PluginPreflightResult:
+    if storage_provider is not None and not callable(
+        getattr(storage_provider, "runtime_session", None)
+    ):
+        raise PluginConfigurationStorageError(
+            "Plugin activation preflight is unavailable through the configuration-only storage profile."
+        )
     app_home = resolve_home(home)
     source_roots = tuple(plugin_source_roots)
     discovery = discover_source_plugins(source_roots)
-    lifecycle_records, lifecycle_error = lifecycle_records_for_home(app_home)
+    (lifecycle_records, lifecycle_error), _ = configuration_facts_for_home(
+        app_home, storage_provider=storage_provider
+    )
 
     if lifecycle_error is None:
         activation_candidates = discover_activation_manifest_candidates(discovery)
@@ -118,9 +129,17 @@ def preflight_plugins(
             )
             for record in report.records
         )
-        eligible_count = report.eligible_count
-        blocked_count = report.blocked_count
-        skipped_count = report.skipped_count
+        if storage_provider is not None:
+            from .selected_activation import registration_preflight_entries
+
+            entries = registration_preflight_entries(entries, activation_candidates)
+            eligible_count = sum(entry.preflight_state == "eligible" for entry in entries)
+            blocked_count = sum(entry.preflight_state == "blocked" for entry in entries)
+            skipped_count = len(entries) - eligible_count - blocked_count
+        else:
+            eligible_count = report.eligible_count
+            blocked_count = report.blocked_count
+            skipped_count = report.skipped_count
     else:
         entries = ()
         eligible_count = 0
@@ -144,47 +163,61 @@ def preflight_plugins(
     )
 
 
-def lifecycle_records_for_home(
-    app_home: Path,
-    *,
-    database=None,
-) -> tuple[tuple[PluginLifecycleRecord, ...], str | None]:
-    db_path = database_path(app_home)
-    if not db_path.exists():
-        return (), "database missing"
-    try:
-        return read_plugin_lifecycle_records(db_path, connection=database), None
-    except PluginLifecycleReadError as exc:
-        return (), str(exc)
-
-
-def activation_statuses_for_home(
-    app_home: Path,
-    *,
-    database=None,
-) -> tuple[Mapping[str, PluginActivationStatus], str | None]:
-    db_path = database_path(app_home)
-    if not db_path.exists():
-        return {}, "database missing"
-    try:
-        return activation_statuses_from_events(
-            read_events_by_type(
-                db_path,
-                connection=database,
-                event_types=(
-                    PLUGIN_ACTIVATION_SUCCEEDED_EVENT_TYPE,
-                    PLUGIN_ACTIVATION_FAILED_EVENT_TYPE,
-                ),
+def configuration_facts_for_session(session):
+    """Read activation facts in the caller's selected snapshot or transaction."""
+    records = session.lifecycle.list_records()
+    statuses = activation_statuses_from_events(
+        session.events.list_events_by_type(
+            event_types=(
+                PLUGIN_ACTIVATION_SUCCEEDED_EVENT_TYPE,
+                PLUGIN_ACTIVATION_FAILED_EVENT_TYPE,
             )
-        ), None
+        )
+    )
+    return records, statuses
+
+
+def configuration_facts_for_home(app_home, *, storage_provider=None):
+    """One selected snapshot for lifecycle and activation facts."""
+    try:
+        with (
+            plugin_configuration_storage(app_home, storage_provider).session(
+                readonly=True
+            ) as session,
+            session.read_snapshot(),
+        ):
+            lifecycle = session.lifecycle.list_records()
+            try:
+                statuses = activation_statuses_from_events(
+                    session.events.list_events_by_type(
+                        event_types=(
+                            PLUGIN_ACTIVATION_SUCCEEDED_EVENT_TYPE,
+                            PLUGIN_ACTIVATION_FAILED_EVENT_TYPE,
+                        ),
+                    )
+                )
+            except (ValueError, KeyError, TypeError) as exc:
+                return (lifecycle, None), ({}, activation_error_detail(exc))
+        return (lifecycle, None), (statuses, None)
     except (
-        EventReadError,
-        EventValidationError,
-        PluginLifecycleValidationError,
+        PluginConfigurationStorageError,
+        ConversationStorageError,
+        ValueError,
         KeyError,
         TypeError,
-    ) as exc:
-        return {}, activation_error_detail(exc)
+    ):
+        return ((), "plugin configuration storage unavailable"), (
+            {},
+            "plugin configuration storage unavailable",
+        )
+
+
+def lifecycle_records_for_home(app_home: Path, *, storage_provider=None):
+    return configuration_facts_for_home(app_home, storage_provider=storage_provider)[0]
+
+
+def activation_statuses_for_home(app_home: Path, *, storage_provider=None):
+    return configuration_facts_for_home(app_home, storage_provider=storage_provider)[1]
 
 
 def activation_error_detail(exc: Exception) -> str:

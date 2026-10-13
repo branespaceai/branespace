@@ -19,9 +19,6 @@ from branespace.app.services.agents.runs.sequential.http.challenge.contracts imp
     SequentialHttpResponseConstructionInitialApprovalCommand,
     SequentialHttpResponseConstructionStartCommand,
 )
-from branespace.app.services.agents.runs.sequential.http.commands.sqlite_metadata import (
-    SQLiteSequentialHttpDurableMetadataAdapter,
-)
 from branespace.app.services.agents.runs.sequential.http.construction import (
     production_owner as owner_module,
 )
@@ -55,6 +52,9 @@ from tests.support.agents.sequential.runtime import (
     AGENT_PROVIDER_ID,
     RESPONSE_CONSTRUCTION_PROVIDER_ID,
     sequential_runtime_fixture,
+)
+from tests.support.agents.storage_inspection.commands import (
+    SQLiteSequentialHttpDurableMetadataAdapter,
 )
 from tests.support.memory.operations.operation_plan_dependencies import (
     MODEL_INFER_PROVIDER_ID,

@@ -8,8 +8,7 @@ from branespace.app.services.extensions.runtime.loading.queries import (
 from branespace.app.services.governance.capabilities.invocation_preflights.queries import (
     decide_capability_invocation_command,
 )
-from branespace.data_layer.sqlite.database.manager import database_path
-from branespace.data_layer.sqlite.extensions.plugin_settings.store import read_plugin_settings
+from branespace.app.services.governance.permissions.storage import runtime_authority_snapshot
 from branespace.kernel.domain.agents.scheduling.contract import (
     CAPABILITY,
     CONTRACT_DIGEST,
@@ -24,8 +23,9 @@ from branespace.kernel.services.capabilities.routing import CapabilityRoutePolic
 
 
 class CalendarPlanner:
-    def __init__(self, *, home, roots, mounted):
+    def __init__(self, *, home, roots, mounted, storage_provider):
         self.home, self.roots, self.mounted = home, tuple(roots), mounted
+        self.storage_provider = storage_provider
 
     def _runtime(self):
         runtime = self.mounted.loading_result_for_host(app_home=self.home, source_roots=self.roots)
@@ -65,9 +65,12 @@ class CalendarPlanner:
                 self._route(runtime, descriptor.provider_id)
             except ValueError, _ExactProviderRuntimeRouteUnavailable:
                 continue
-            settings = read_plugin_settings(
-                database_path(self.home), plugin_id=descriptor.provider_plugin_id
-            )
+            with runtime_authority_snapshot(
+                home=self.home,
+                runtime_loading_result=runtime,
+                storage_provider=self.storage_provider,
+            ) as session:
+                settings = session.settings.get(plugin_id=descriptor.provider_plugin_id)
             mode = "new" if settings is None else settings.settings.get("conversation_mode", "new")
             values.append(
                 dict(
@@ -82,8 +85,17 @@ class CalendarPlanner:
         request = ScheduleNextRequest(rule, after)
         runtime = self._runtime()
         route = self._route(runtime, provider_id)
+        with runtime_authority_snapshot(
+            home=self.home, runtime_loading_result=runtime, storage_provider=self.storage_provider
+        ):
+            pass
         with self.mounted.open_operation_scope() as scope:
             _revalidate_exact_provider_runtime_route(runtime_snapshot=runtime, seal=route)
             raw = scope._run_while_active(lambda: route._handler_callable(request))
             _revalidate_exact_provider_runtime_route(runtime_snapshot=runtime, seal=route)
-            return next_result(raw, request)
+            with runtime_authority_snapshot(
+                home=self.home,
+                runtime_loading_result=runtime,
+                storage_provider=self.storage_provider,
+            ):
+                return next_result(raw, request)

@@ -34,6 +34,9 @@ from branespace.app.services.agents.runs.sequential.construction.session.cleanup
 from branespace.app.services.agents.runs.sequential.construction.session.initialization import (
     _initialize_approved_sequential_response_construction_agent_session,
 )
+from branespace.data_layer.sqlite.agents.conversation_turns.composition import (
+    SQLiteConversationSession,
+)
 from tests.integration.agents.runs.response_construction.preparation.test_initial_challenge import (
     _arranged,
     _lifecycle_counts,
@@ -114,8 +117,8 @@ class SequentialResponseConstructionSessionRecoveryTests(unittest.TestCase):
             before = _lifecycle_counts(arranged.base.app_home)
             with (
                 patch.object(
-                    session_service,
-                    "_transaction_utc_timestamp",
+                    SQLiteConversationSession,
+                    "transaction_utc_timestamp",
                     return_value=arranged.postapproval_at,
                 ),
                 patch.object(
@@ -159,8 +162,8 @@ class SequentialResponseConstructionSessionRecoveryTests(unittest.TestCase):
             handoff = SequentialResponseConstructionSessionInitializationHandoff()
             with (
                 patch.object(
-                    session_service,
-                    "_transaction_utc_timestamp",
+                    SQLiteConversationSession,
+                    "transaction_utc_timestamp",
                     return_value=arranged.postapproval_at,
                 ),
                 patch.object(
@@ -221,8 +224,8 @@ class SequentialResponseConstructionSessionRecoveryTests(unittest.TestCase):
 
             with (
                 patch.object(
-                    session_service,
-                    "_transaction_utc_timestamp",
+                    SQLiteConversationSession,
+                    "transaction_utc_timestamp",
                     return_value=arranged.postapproval_at,
                 ),
                 patch.object(
@@ -273,8 +276,8 @@ class SequentialResponseConstructionSessionRecoveryTests(unittest.TestCase):
 
             with (
                 patch.object(
-                    session_service,
-                    "_transaction_utc_timestamp",
+                    SQLiteConversationSession,
+                    "transaction_utc_timestamp",
                     return_value=arranged.postapproval_at,
                 ),
                 patch.object(
@@ -309,8 +312,8 @@ class SequentialResponseConstructionSessionRecoveryTests(unittest.TestCase):
 
             with (
                 patch.object(
-                    session_service,
-                    "_transaction_utc_timestamp",
+                    SQLiteConversationSession,
+                    "transaction_utc_timestamp",
                     return_value=arranged.postapproval_at,
                 ),
                 patch.object(
@@ -348,8 +351,8 @@ class SequentialResponseConstructionSessionRecoveryTests(unittest.TestCase):
 
             with (
                 patch.object(
-                    session_service,
-                    "_transaction_utc_timestamp",
+                    SQLiteConversationSession,
+                    "transaction_utc_timestamp",
                     return_value=arranged.postapproval_at,
                 ),
                 patch.object(
@@ -416,8 +419,8 @@ class SequentialResponseConstructionSessionRecoveryTests(unittest.TestCase):
                 )
                 with (
                     patch.object(
-                        session_service,
-                        "_transaction_utc_timestamp",
+                        SQLiteConversationSession,
+                        "transaction_utc_timestamp",
                         return_value=arranged.postapproval_at,
                     ),
                     patcher,
@@ -466,8 +469,8 @@ class SequentialResponseConstructionSessionRecoveryTests(unittest.TestCase):
 
                 patches = [
                     patch.object(
-                        session_service,
-                        "_transaction_utc_timestamp",
+                        SQLiteConversationSession,
+                        "transaction_utc_timestamp",
                         return_value=arranged.postapproval_at,
                     ),
                     patch.object(
@@ -510,8 +513,8 @@ class SequentialResponseConstructionSessionRecoveryTests(unittest.TestCase):
             handoff = SequentialResponseConstructionSessionInitializationHandoff()
             with (
                 patch.object(
-                    session_service,
-                    "_transaction_utc_timestamp",
+                    SQLiteConversationSession,
+                    "transaction_utc_timestamp",
                     return_value=arranged.postapproval_at,
                 ),
                 patch.object(
@@ -577,8 +580,8 @@ class SequentialResponseConstructionSessionRecoveryTests(unittest.TestCase):
 
             with (
                 patch.object(
-                    session_service,
-                    "_transaction_utc_timestamp",
+                    SQLiteConversationSession,
+                    "transaction_utc_timestamp",
                     return_value=arranged.postapproval_at,
                 ),
                 patch.object(
@@ -600,8 +603,8 @@ class SequentialResponseConstructionSessionRecoveryTests(unittest.TestCase):
             handoff = SequentialResponseConstructionSessionInitializationHandoff()
             with (
                 patch.object(
-                    session_service,
-                    "_transaction_utc_timestamp",
+                    SQLiteConversationSession,
+                    "transaction_utc_timestamp",
                     return_value=arranged.postapproval_at,
                 ),
                 patch.object(
@@ -631,6 +634,8 @@ class SequentialResponseConstructionSessionRecoveryTests(unittest.TestCase):
                     initiator=record[6],
                     binding=record[7],
                     authority_scope=record[8],
+                    storage_provider=record[9],
+                    expected_history=record[10],
                 )
             handoff.acknowledge_cleanup_required(cleanup)
             self.assertTrue(_settle_sequential_response_construction_session_cleanup(cleanup))
@@ -641,8 +646,8 @@ class SequentialResponseConstructionSessionRecoveryTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temporary, _arranged(Path(temporary)) as arranged:
             handoff = SequentialResponseConstructionSessionInitializationHandoff()
             with patch.object(
-                session_service,
-                "_transaction_utc_timestamp",
+                SQLiteConversationSession,
+                "transaction_utc_timestamp",
                 return_value=arranged.postapproval_at,
             ):
                 result = _initialize_approved_sequential_response_construction_agent_session(
@@ -679,8 +684,8 @@ class SequentialResponseConstructionSessionRecoveryTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temporary, _arranged(Path(temporary)) as arranged:
             handoff = SequentialResponseConstructionSessionInitializationHandoff()
             with patch.object(
-                session_service,
-                "_transaction_utc_timestamp",
+                SQLiteConversationSession,
+                "transaction_utc_timestamp",
                 return_value=arranged.postapproval_at,
             ):
                 result = _initialize_approved_sequential_response_construction_agent_session(

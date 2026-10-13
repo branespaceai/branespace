@@ -7,6 +7,7 @@ import unittest
 from contextlib import closing
 from pathlib import Path
 
+from branespace.app.runtime.storage.selection import initialize_selected_core
 from branespace.app.services.extensions.management.lifecycle.commands import activate_plugin
 from branespace.app.services.extensions.management.lifecycle.queries import list_plugins
 from branespace.app.services.extensions.runtime import (
@@ -23,7 +24,6 @@ from branespace.kernel.domain.substrate.notifications import PUBLISHED, Notifica
 from tests.support.extensions.runtime_artifacts import (
     PLUGIN_ID,
     all_events,
-    initialized_home,
     install_enable,
     write_plugin_release,
 )
@@ -33,7 +33,8 @@ class PluginRuntimeNotificationTests(unittest.TestCase):
     def test_loaded_lifecycle_publishes_one_durable_notice_with_pinned_attribution(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             root = Path(tmpdir)
-            home = initialized_home(root)
+            home = root / ".branespace"
+            initialize_selected_core(home)
             source_root = root / "plugins"
             manifest_path = write_plugin_release(
                 source_root,

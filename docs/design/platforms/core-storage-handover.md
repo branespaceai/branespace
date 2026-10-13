@@ -6,7 +6,8 @@ identity and protected resource ownership. Start with the
 [braneID and shared Core review plan](identity-shared-core-plan.md).
 It integrates this handover with the ID service brief and records decisions
 still awaiting owner review. The earlier one-runtime assumption is no longer
-the enterprise product scope. Work remains planning-only until authorized.
+the enterprise product scope. The owner subsequently authorized implementation;
+follow the [implementation ledger](core-storage-execution.md) and Accepted ADRs.
 The owner subsequently selected trusted workspace service access and private-only
 user data for the first enterprise slice. Core storage stays engine-independent;
 braneID stays optional, including fully offline personal SQLite onboarding.

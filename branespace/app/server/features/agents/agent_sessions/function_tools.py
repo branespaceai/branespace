@@ -26,8 +26,7 @@ from branespace.app.services.agents.tools.artifact_approvals.owner import (
 from branespace.app.services.agents.tools.authority.consent_management import (
     RememberedConsentManagementOutcomeUnknown,
     RememberedConsentManagementUnavailable,
-    list_remembered_tool_consents,
-    revoke_remembered_tool_consent,
+    RememberedToolConsentService,
 )
 from branespace.app.services.extensions.management.lifecycle.admission import (
     PluginLifecycleAdmission,
@@ -83,6 +82,8 @@ class AppFunctionToolWebEndpoint:
         presenter_registry,
         shell_origin,
         computer_process_gates,
+        storage_provider,
+        expected_history=None,
         activity_hub=None,
         lifecycle_admission=None,
         model_input_capture=None,
@@ -91,6 +92,9 @@ class AppFunctionToolWebEndpoint:
         self._home = resolve_home(app_home)
         self._mounted, self._presenters = mounted_runtime, presenter_registry
         self._origin = shell_origin
+        self._consents = RememberedToolConsentService(
+            storage_provider=storage_provider, expected_history=expected_history
+        )
         self._configuration = dict(
             home=self._home,
             plugin_source_roots=tuple(plugin_source_roots),
@@ -550,15 +554,12 @@ class AppFunctionToolWebEndpoint:
     def remembered_consents(self, *, profile_id, after_id=None, **surface):
         with _errors():
             self.require_surface(**surface)
-            return list_remembered_tool_consents(
-                home=self._home, profile_id=profile_id, after_id=after_id
-            )
+            return self._consents.list(profile_id=profile_id, after_id=after_id)
 
     def revoke_remembered_consent(self, *, profile_id, consent_id, expected_revision, **surface):
         with _errors():
             self.require_surface(**surface)
-            return revoke_remembered_tool_consent(
-                home=self._home,
+            return self._consents.revoke(
                 profile_id=profile_id,
                 consent_id=consent_id,
                 expected_revision=expected_revision,

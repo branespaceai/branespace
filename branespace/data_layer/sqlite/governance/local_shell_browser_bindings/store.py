@@ -3,15 +3,29 @@
 from __future__ import annotations
 
 import sqlite3
-from contextlib import closing
-from dataclasses import asdict, dataclass
+from contextlib import closing, contextmanager
+from dataclasses import replace
 from datetime import UTC, datetime
 from pathlib import Path
 
 from branespace.data_layer.sqlite.database.manager import connect_existing_database
+from branespace.data_layer.sqlite.runtime.history import SQLiteHistoryReader
+from branespace.data_layer.sqlite.runtime.initialization import require_core_store_identity
+from branespace.data_layer.sqlite.runtime.provider_selection import require_selected_revision
 from branespace.data_layer.sqlite.substrate.branes.store import SQLiteBraneStore
-from branespace.data_layer.sqlite.substrate.events.store import SQLiteEventStore
+from branespace.data_layer.sqlite.substrate.events.store import SQLiteEventStore, event_from_row
+from branespace.data_layer.sqlite.transactions.snapshots import sqlite_read_snapshot
 from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
+from branespace.kernel.domain.governance.http_command_authority import replay_browser_binding_events
+from branespace.kernel.domain.substrate.storage import CoreStorageUnavailable
+from branespace.kernel.ports.governance.browser_bindings import (
+    BindingConflictError,
+    BindingNotFoundError,
+    BindingProjectionError,
+    BindingQuotaExceededError,
+    BindingStoreError,
+    LocalShellBrowserBindingMutation,
+)
 
 from .records import (
     BINDING_BRANE_TYPE,
@@ -36,47 +50,41 @@ _COLUMNS = """
 """
 
 
-class BindingStoreError(RuntimeError):
-    """Raised when browser-binding durable state cannot be established safely."""
-
-
-class BindingConflictError(BindingStoreError):
-    """A durable idempotency or lifecycle identity was reused incompatibly."""
-
-
-class BindingQuotaExceededError(BindingStoreError):
-    """The transactionally enforced active-binding quota was reached."""
-
-
-class BindingNotFoundError(BindingStoreError):
-    """The target binding does not exist."""
-
-
-class BindingProjectionError(BindingStoreError):
-    """Canonical binding events cannot rebuild one valid projection."""
-
-
-@dataclass(frozen=True, slots=True)
-class LocalShellBrowserBindingMutation:
-    binding: LocalShellBrowserBinding
-    created: bool
-
-
 class SQLiteLocalShellBrowserBindingStore:
-    def __init__(self, database_file: Path) -> None:
+    def __init__(
+        self, database_file: Path, *, expected_identity=None, expected_revision=None
+    ) -> None:
         if not isinstance(database_file, Path):
             raise TypeError("database_file must be a Path.")
         self._database_file = database_file.expanduser().resolve()
+        self._expected_identity = expected_identity
+        self._expected_revision = expected_revision
+
+    @contextmanager
+    def _session(self, *, readonly=False):
+        try:
+            with closing(connect_existing_database(self._database_file)) as connection:
+                transactions = SQLiteUnitOfWork(connection)
+                with sqlite_read_snapshot(connection) if readonly else transactions.transaction():
+                    if self._expected_identity is not None:
+                        require_core_store_identity(connection, self._expected_identity)
+                    if self._expected_revision is not None:
+                        require_selected_revision(connection, self._expected_revision)
+                    if self._expected_identity is not None or self._expected_revision is not None:
+                        SQLiteHistoryReader(connection, transactions).require_current(None)
+                    yield connection
+        except sqlite3.Error, ValueError, CoreStorageUnavailable:
+            raise BindingStoreError("browser-binding persistence is unavailable.") from None
 
     def get(self, binding_id: str) -> LocalShellBrowserBinding | None:
-        with closing(connect_existing_database(self._database_file)) as connection:
-            return _binding_by_column(connection, "binding_id", binding_id)
+        with self._session(readonly=True) as connection:
+            return _verified_binding_by_column(connection, "binding_id", binding_id)
 
     def get_by_registration_request(
         self, registration_request_id: str
     ) -> LocalShellBrowserBinding | None:
-        with closing(connect_existing_database(self._database_file)) as connection:
-            return _binding_by_column(
+        with self._session(readonly=True) as connection:
+            return _verified_binding_by_column(
                 connection, "registration_request_id", registration_request_id
             )
 
@@ -94,24 +102,8 @@ class SQLiteLocalShellBrowserBindingStore:
     ) -> tuple[LocalShellBrowserBinding, ...]:
         if type(limit) is not int or not 1 <= limit <= 16:
             raise ValueError("binding inventory limit is invalid.")
-        with closing(connect_existing_database(self._database_file)) as connection:
-            active_count = connection.execute(
-                "SELECT COUNT(*) FROM local_shell_browser_bindings "
-                "WHERE installation_id = ? AND lifecycle_state = 'active'",
-                (installation_id,),
-            ).fetchone()[0]
-            if active_count > 16:
-                raise BindingStoreError(
-                    "active browser-binding projection exceeds its closed limit."
-                )
-            rows = connection.execute(
-                f"SELECT {_COLUMNS} FROM local_shell_browser_bindings "
-                "WHERE installation_id = ? "
-                "ORDER BY (lifecycle_state = 'active') DESC, registered_at DESC, "
-                "binding_id LIMIT ?",
-                (installation_id, limit),
-            ).fetchall()
-        return tuple(_binding(row) for row in rows)
+        with self._session(readonly=True) as connection:
+            return _inventory(connection, installation_id, limit)
 
     def register(
         self,
@@ -124,34 +116,30 @@ class SQLiteLocalShellBrowserBindingStore:
         if type(active_binding_limit) is not int or not 1 <= active_binding_limit <= 1024:
             raise ValueError("active binding limit is invalid.")
         try:
-            with closing(connect_existing_database(self._database_file)) as connection:
-                unit_of_work = SQLiteUnitOfWork(connection)
-                with unit_of_work.transaction():
-                    existing = _registration_collision(connection, registration)
-                    if existing is not None:
-                        if _same_registration(existing, registration):
-                            return LocalShellBrowserBindingMutation(existing, created=False)
-                        raise BindingConflictError("browser-binding registration conflicts.")
-                    active_count = connection.execute(
-                        "SELECT COUNT(*) FROM local_shell_browser_bindings "
-                        "WHERE installation_id = ? AND lifecycle_state = 'active'",
-                        (registration.installation_id,),
-                    ).fetchone()[0]
-                    if active_count >= active_binding_limit:
-                        raise BindingQuotaExceededError("active browser-binding quota exceeded.")
-                    event = SQLiteEventStore(connection).append(
-                        event_type=BINDING_REGISTERED_EVENT_TYPE,
-                        actor_id=registration.actor_id,
-                        source=BINDING_EVENT_SOURCE,
-                        payload=registration_payload(registration),
-                    )
-                    SQLiteBraneStore(connection).create_brane(
-                        brane_id=registration.binding_brane_id,
-                        brane_type=BINDING_BRANE_TYPE,
-                        source_event_id=event.id,
-                    )
-                    _insert_registration(connection, registration, event.id, event.created_at)
-                    binding = _require_binding(connection, registration.binding_id)
+            with self._session() as connection:
+                existing = _registration_collision(connection, registration)
+                if existing is not None:
+                    if _same_registration(existing, registration):
+                        return LocalShellBrowserBindingMutation(existing, created=False)
+                    raise BindingConflictError("browser-binding registration conflicts.")
+                active_count = _active_bindings(
+                    connection, registration.installation_id, maximum=1024
+                )
+                if active_count >= active_binding_limit:
+                    raise BindingQuotaExceededError("active browser-binding quota exceeded.")
+                event = SQLiteEventStore(connection).append(
+                    event_type=BINDING_REGISTERED_EVENT_TYPE,
+                    actor_id=registration.actor_id,
+                    source=BINDING_EVENT_SOURCE,
+                    payload=registration_payload(registration),
+                )
+                SQLiteBraneStore(connection).create_brane(
+                    brane_id=registration.binding_brane_id,
+                    brane_type=BINDING_BRANE_TYPE,
+                    source_event_id=event.id,
+                )
+                _insert_registration(connection, registration, event.id, event.created_at)
+                binding = _require_binding(connection, registration.binding_id)
                 return LocalShellBrowserBindingMutation(binding=binding, created=True)
         except BindingStoreError:
             raise
@@ -164,52 +152,56 @@ class SQLiteLocalShellBrowserBindingStore:
         if type(revocation) is not LocalShellBrowserBindingRevocation:
             raise TypeError("revocation must be exact.")
         try:
-            with closing(connect_existing_database(self._database_file)) as connection:
-                unit_of_work = SQLiteUnitOfWork(connection)
-                with unit_of_work.transaction():
-                    binding = _binding_by_column(connection, "binding_id", revocation.binding_id)
-                    if binding is None:
-                        raise BindingNotFoundError("browser binding was not found.")
-                    if not binding.active:
-                        if (
-                            binding.revocation_request_id == revocation.revocation_request_id
-                            and binding.revocation_reason_code == revocation.reason_code
-                        ):
-                            return LocalShellBrowserBindingMutation(binding, created=False)
-                        raise BindingConflictError("browser-binding revocation conflicts.")
-                    event = SQLiteEventStore(connection).append(
-                        event_type=BINDING_REVOKED_EVENT_TYPE,
-                        actor_id=binding.actor_id,
-                        source=BINDING_EVENT_SOURCE,
-                        payload=revocation_payload(
-                            revocation,
-                            binding_brane_id=binding.binding_brane_id,
-                            prior_lifecycle_event_id=binding.latest_lifecycle_event_id,
-                        ),
-                    )
-                    connection.execute(
-                        """
-                        UPDATE local_shell_browser_bindings
-                        SET lifecycle_state = 'revoked',
-                            latest_lifecycle_event_id = ?,
-                            revocation_request_id = ?,
-                            revoked_event_id = ?,
-                            revocation_reason_code = ?,
-                            revoked_at = ?
-                        WHERE binding_id = ? AND lifecycle_state = 'active'
-                        """,
-                        (
-                            event.id,
-                            revocation.revocation_request_id,
-                            event.id,
-                            revocation.reason_code,
-                            event.created_at,
-                            revocation.binding_id,
-                        ),
-                    )
-                    updated = _require_binding(connection, revocation.binding_id)
-                    if updated.active:
-                        raise BindingConflictError("browser-binding revocation lost its race.")
+            with self._session() as connection:
+                binding = _verified_binding_by_column(
+                    connection, "binding_id", revocation.binding_id
+                )
+                if binding is None:
+                    raise BindingNotFoundError("browser binding was not found.")
+                if not binding.active:
+                    if (
+                        binding.revocation_request_id == revocation.revocation_request_id
+                        and binding.revocation_reason_code == revocation.reason_code
+                    ):
+                        return LocalShellBrowserBindingMutation(binding, created=False)
+                    raise BindingConflictError("browser-binding revocation conflicts.")
+                event = SQLiteEventStore(connection).append(
+                    event_type=BINDING_REVOKED_EVENT_TYPE,
+                    actor_id=binding.actor_id,
+                    source=BINDING_EVENT_SOURCE,
+                    payload=revocation_payload(
+                        revocation,
+                        binding_brane_id=binding.binding_brane_id,
+                        prior_lifecycle_event_id=binding.latest_lifecycle_event_id,
+                    ),
+                )
+                result = connection.execute(
+                    """
+                    UPDATE local_shell_browser_bindings
+                    SET lifecycle_state = 'revoked',
+                        latest_lifecycle_event_id = ?,
+                        revocation_request_id = ?,
+                        revoked_event_id = ?,
+                        revocation_reason_code = ?,
+                        revoked_at = ?
+                    WHERE binding_id = ? AND lifecycle_state = 'active'
+                        AND latest_lifecycle_event_id = ?
+                    """,
+                    (
+                        event.id,
+                        revocation.revocation_request_id,
+                        event.id,
+                        revocation.reason_code,
+                        event.created_at,
+                        revocation.binding_id,
+                        binding.latest_lifecycle_event_id,
+                    ),
+                )
+                if result.rowcount != 1:
+                    raise BindingConflictError("browser-binding revocation lost its race.")
+                updated = _require_binding(connection, revocation.binding_id)
+                if updated.active:
+                    raise BindingConflictError("browser-binding revocation lost its race.")
                 return LocalShellBrowserBindingMutation(updated, created=True)
         except BindingStoreError:
             raise
@@ -218,40 +210,35 @@ class SQLiteLocalShellBrowserBindingStore:
 
     def record_last_used(self, *, binding_id: str) -> None:
         try:
-            with closing(connect_existing_database(self._database_file)) as connection:
+            with self._session() as connection:
+                _verified_binding_by_column(connection, "binding_id", binding_id)
                 connection.execute(
                     "UPDATE local_shell_browser_bindings SET last_used_at = ? "
                     "WHERE binding_id = ? AND lifecycle_state = 'active'",
                     (_current_event_timestamp(), binding_id),
                 )
-        except sqlite3.Error:
+        except BindingStoreError:
             # Observational freshness can never decide authentication.
             return
 
     def rebuild_projection(self) -> int:
         try:
-            with closing(connect_existing_database(self._database_file)) as connection:
-                unit_of_work = SQLiteUnitOfWork(connection)
-                with unit_of_work.transaction():
-                    events = connection.execute(
-                        "SELECT sequence, id, event_type, actor_id, source, payload_json, "
-                        "created_at FROM events WHERE event_type IN (?, ?) ORDER BY sequence",
-                        (BINDING_REGISTERED_EVENT_TYPE, BINDING_REVOKED_EVENT_TYPE),
+            with self._session() as connection:
+                rebuilt = _canonical_bindings(connection)
+                connection.execute("DELETE FROM local_shell_browser_bindings")
+                for binding in rebuilt.values():
+                    _insert_rebuilt(connection, binding)
+                rows = connection.execute(
+                    "SELECT COUNT(*) FROM local_shell_browser_bindings"
+                ).fetchone()[0]
+                if (
+                    rows != len(rebuilt)
+                    or connection.execute(
+                        "PRAGMA foreign_key_check(local_shell_browser_bindings)"
                     ).fetchall()
-                    rebuilt = _replay_events(connection, events)
-                    connection.execute("DELETE FROM local_shell_browser_bindings")
-                    for binding in rebuilt.values():
-                        _insert_rebuilt(connection, binding)
-                    rows = connection.execute(
-                        "SELECT COUNT(*) FROM local_shell_browser_bindings"
-                    ).fetchone()[0]
-                    if (
-                        rows != len(rebuilt)
-                        or connection.execute(
-                            "PRAGMA foreign_key_check(local_shell_browser_bindings)"
-                        ).fetchall()
-                    ):
-                        raise BindingProjectionError("browser-binding projection check failed.")
+                ):
+                    raise BindingProjectionError("browser-binding projection check failed.")
+                _verified_bindings(connection)
                 return len(rebuilt)
         except BindingStoreError:
             raise
@@ -261,22 +248,175 @@ class SQLiteLocalShellBrowserBindingStore:
             ) from exc
 
 
-def _registration_collision(
-    connection: sqlite3.Connection,
-    value: LocalShellBrowserBindingRegistration,
-) -> LocalShellBrowserBinding | None:
-    row = connection.execute(
-        f"SELECT {_COLUMNS} FROM local_shell_browser_bindings "
-        "WHERE binding_id = ? OR binding_brane_id = ? OR registration_request_id = ? "
-        "OR registration_grant_id = ? LIMIT 1",
-        (
-            value.binding_id,
-            value.binding_brane_id,
-            value.registration_request_id,
-            value.registration_grant_id,
-        ),
-    ).fetchone()
-    return None if row is None else _binding(row)
+def _registered_candidates(connection, column, value):
+    if column not in {
+        "binding_id",
+        "binding_brane_id",
+        "registration_request_id",
+        "registration_grant_id",
+    }:
+        raise ValueError("binding lookup column is unsupported.")
+    rows = connection.execute(
+        "SELECT * FROM events WHERE event_type = ? "
+        f"AND json_extract(payload_json, '$.{column}') = ? ORDER BY sequence LIMIT 2",
+        (BINDING_REGISTERED_EVENT_TYPE, value),
+    ).fetchall()
+    return tuple(event_from_row(row) for row in rows)
+
+
+def _verified_binding_by_column(connection, column, value):
+    projected = _binding_by_column(connection, column, value)
+    facts = _registered_candidates(connection, column, value)
+    if not facts and projected is None:
+        return None
+    if len(facts) != 1:
+        raise BindingProjectionError("browser-binding registration provenance is ambiguous.")
+    binding_id = facts[0].payload.get("binding_id")
+    if type(binding_id) is not str:
+        raise BindingProjectionError("browser-binding registration identity is invalid.")
+    for identity_column in (
+        "binding_id",
+        "binding_brane_id",
+        "registration_request_id",
+        "registration_grant_id",
+    ):
+        identity_value = facts[0].payload.get(identity_column)
+        if type(identity_value) is not str:
+            raise BindingProjectionError("browser-binding registration identity is invalid.")
+        canonical = _registered_candidates(connection, identity_column, identity_value)
+        if len(canonical) != 1 or canonical[0] != facts[0]:
+            raise BindingProjectionError("browser-binding registration provenance is ambiguous.")
+    revoked = connection.execute(
+        "SELECT * FROM events WHERE event_type = ? "
+        "AND json_extract(payload_json, '$.binding_id') = ? ORDER BY sequence LIMIT 2",
+        (BINDING_REVOKED_EVENT_TYPE, binding_id),
+    ).fetchall()
+    if len(revoked) > 1:
+        raise BindingProjectionError("browser-binding revocation provenance is ambiguous.")
+    if revoked:
+        revocation = event_from_row(revoked[0])
+        request_id = revocation.payload.get("revocation_request_id")
+        if type(request_id) is not str:
+            raise BindingProjectionError("browser-binding revocation identity is invalid.")
+        matching = connection.execute(
+            "SELECT id FROM events WHERE event_type = ? "
+            "AND json_extract(payload_json, '$.revocation_request_id') = ? LIMIT 2",
+            (BINDING_REVOKED_EVENT_TYPE, request_id),
+        ).fetchall()
+        if len(matching) != 1 or matching[0]["id"] != revocation.id:
+            raise BindingProjectionError("browser-binding revocation provenance is ambiguous.")
+    events = facts + tuple(event_from_row(row) for row in revoked)
+    brane_id = facts[0].payload.get("binding_brane_id")
+    brane = SQLiteBraneStore(connection).get_brane(brane_id) if type(brane_id) is str else None
+    try:
+        canonical = replay_browser_binding_events(
+            events, {} if brane is None else {brane.id: brane}
+        )
+    except ValueError, TypeError, KeyError:
+        raise BindingProjectionError("browser-binding canonical history is invalid.") from None
+    binding = _binding_by_column(connection, "binding_id", binding_id)
+    if (
+        binding is None
+        or projected != binding
+        or replace(binding, last_used_at=None) != canonical.get(binding_id)
+    ):
+        raise BindingProjectionError("browser-binding projection contradicts canonical history.")
+    return binding
+
+
+def _registration_collision(connection, value):
+    identities = (
+        "binding_id",
+        "binding_brane_id",
+        "registration_request_id",
+        "registration_grant_id",
+    )
+    parameters = tuple(getattr(value, name) for name in identities)
+    projected = connection.execute(
+        "SELECT binding_id FROM local_shell_browser_bindings WHERE "
+        + " OR ".join(name + " = ?" for name in identities)
+        + " LIMIT 5",
+        parameters,
+    ).fetchall()
+    facts = connection.execute(
+        "SELECT * FROM events WHERE event_type = ? AND ("
+        + " OR ".join("json_extract(payload_json, '$." + name + "') = ?" for name in identities)
+        + ") ORDER BY sequence LIMIT 5",
+        (BINDING_REGISTERED_EVENT_TYPE, *parameters),
+    ).fetchall()
+    ids = {row["binding_id"] for row in projected}
+    for row in facts:
+        binding_id = event_from_row(row).payload.get("binding_id")
+        if type(binding_id) is not str:
+            raise BindingProjectionError("browser-binding registration identity is invalid.")
+        ids.add(binding_id)
+    if len(facts) > 4 or len(projected) > 4:
+        raise BindingProjectionError("browser-binding registration provenance is ambiguous.")
+    bindings = tuple(_verified_binding_by_column(connection, "binding_id", key) for key in ids)
+    if any(binding is None for binding in bindings):
+        raise BindingProjectionError("browser-binding registration projection is missing.")
+    if len(bindings) > 1:
+        raise BindingConflictError("browser-binding registration conflicts.")
+    return bindings[0] if bindings else None
+
+
+_CANONICAL_REVOKED = """EXISTS (
+    SELECT 1 FROM events v WHERE v.event_type = 'kernel.local_shell_browser_binding.revoked.v1'
+    AND json_extract(v.payload_json, '$.binding_id') = json_extract(r.payload_json, '$.binding_id')
+)"""
+
+
+def _active_bindings(connection, installation_id, *, maximum):
+    # Candidate selection uses canonical lifecycle heads, including missing rows.
+    canonical = connection.execute(
+        "SELECT json_extract(r.payload_json, '$.binding_id') AS binding_id FROM events r "
+        "WHERE r.event_type = ? AND json_extract(r.payload_json, '$.installation_id') = ? "
+        "AND NOT " + _CANONICAL_REVOKED + " LIMIT ?",
+        (BINDING_REGISTERED_EVENT_TYPE, installation_id, maximum + 1),
+    ).fetchall()
+    projected = connection.execute(
+        "SELECT binding_id FROM local_shell_browser_bindings "
+        "WHERE installation_id = ? AND lifecycle_state = 'active' LIMIT ?",
+        (installation_id, maximum + 1),
+    ).fetchall()
+    if len(canonical) > maximum or len(projected) > maximum:
+        raise BindingStoreError("active browser-binding projection exceeds its closed limit.")
+    canonical_ids = tuple(row["binding_id"] for row in canonical)
+    projected_ids = tuple(row["binding_id"] for row in projected)
+    if len(set(canonical_ids)) != len(canonical_ids) or set(canonical_ids) != set(projected_ids):
+        raise BindingProjectionError(
+            "active browser-binding projection contradicts canonical history."
+        )
+    for binding_id in canonical_ids:
+        binding = _verified_binding_by_column(connection, "binding_id", binding_id)
+        if binding is None or not binding.active or binding.installation_id != installation_id:
+            raise BindingProjectionError("active browser-binding provenance is invalid.")
+    return len(canonical_ids)
+
+
+def _inventory(connection, installation_id, limit):
+    _active_bindings(connection, installation_id, maximum=1024)
+    canonical = connection.execute(
+        "SELECT json_extract(r.payload_json, '$.binding_id') AS binding_id FROM events r "
+        "WHERE r.event_type = ? AND json_extract(r.payload_json, '$.installation_id') = ? "
+        "ORDER BY " + _CANONICAL_REVOKED + " ASC, r.created_at DESC, binding_id LIMIT ?",
+        (BINDING_REGISTERED_EVENT_TYPE, installation_id, limit),
+    ).fetchall()
+    projected = connection.execute(
+        "SELECT binding_id FROM local_shell_browser_bindings WHERE installation_id = ? "
+        "ORDER BY (lifecycle_state = 'active') DESC, registered_at DESC, binding_id LIMIT ?",
+        (installation_id, limit),
+    ).fetchall()
+    canonical_ids = tuple(row["binding_id"] for row in canonical)
+    projected_ids = tuple(row["binding_id"] for row in projected)
+    if len(set(canonical_ids)) != len(canonical_ids) or canonical_ids != projected_ids:
+        raise BindingProjectionError("browser-binding inventory contradicts canonical history.")
+    bindings = tuple(
+        _verified_binding_by_column(connection, "binding_id", key) for key in canonical_ids
+    )
+    if any(binding is None or binding.installation_id != installation_id for binding in bindings):
+        raise BindingProjectionError("browser-binding inventory provenance is invalid.")
+    return bindings
 
 
 def _same_registration(
@@ -341,7 +481,7 @@ def _binding_by_column(
 
 
 def _require_binding(connection: sqlite3.Connection, binding_id: str) -> LocalShellBrowserBinding:
-    binding = _binding_by_column(connection, "binding_id", binding_id)
+    binding = _verified_binding_by_column(connection, "binding_id", binding_id)
     if binding is None:
         raise BindingStoreError("browser-binding projection write was not confirmed.")
     return binding
@@ -351,109 +491,34 @@ def _binding(row: sqlite3.Row) -> LocalShellBrowserBinding:
     return binding_from_row(row)
 
 
-def _replay_events(
-    connection: sqlite3.Connection, events: list[sqlite3.Row]
-) -> dict[str, LocalShellBrowserBinding]:
-    import json
+def _canonical_bindings(connection):
+    from branespace.kernel.domain.governance.http_command_authority import (
+        replay_browser_binding_events,
+    )
 
-    rebuilt: dict[str, LocalShellBrowserBinding] = {}
+    events = SQLiteEventStore(connection).list_events_by_type(
+        event_types=(BINDING_REGISTERED_EVENT_TYPE, BINDING_REVOKED_EVENT_TYPE)
+    )
+    branes = {}
     for event in events:
-        if event["source"] != BINDING_EVENT_SOURCE:
-            raise BindingProjectionError("browser-binding event source is invalid.")
-        payload = json.loads(event["payload_json"])
-        if event["event_type"] == BINDING_REGISTERED_EVENT_TYPE:
-            expected = {
-                "schema_version",
-                "binding_id",
-                "binding_brane_id",
-                "installation_id",
-                "actor_id",
-                "shell_origin",
-                "credential_schema",
-                "public_spki_base64url",
-                "registration_request_id",
-                "registration_grant_id",
-            }
-            if (
-                type(payload) is not dict
-                or set(payload) != expected
-                or payload["schema_version"] != 1
-            ):
-                raise BindingProjectionError("browser-binding registration event is invalid.")
-            registration = LocalShellBrowserBindingRegistration(
-                **{key: payload[key] for key in expected if key != "schema_version"}
-            )
-            if registration.binding_id in rebuilt:
-                raise BindingProjectionError("browser binding was registered twice.")
-            brane = connection.execute(
-                "SELECT brane_type, source_event_id FROM branes WHERE id = ?",
-                (registration.binding_brane_id,),
-            ).fetchone()
-            if (
-                brane is None
-                or brane["brane_type"] != BINDING_BRANE_TYPE
-                or brane["source_event_id"] != event["id"]
-                or event["actor_id"] != registration.actor_id
-            ):
-                raise BindingProjectionError("browser-binding brane is invalid.")
-            rebuilt[registration.binding_id] = LocalShellBrowserBinding(
-                **asdict(registration),
-                registered_event_id=event["id"],
-                registered_at=event["created_at"],
-                lifecycle_state="active",
-                latest_lifecycle_event_id=event["id"],
-                revocation_request_id=None,
-                revoked_event_id=None,
-                revocation_reason_code=None,
-                revoked_at=None,
-                last_used_at=None,
-            )
-            continue
-        expected = {
-            "schema_version",
-            "binding_id",
-            "binding_brane_id",
-            "prior_lifecycle_event_id",
-            "revocation_request_id",
-            "reason_code",
-        }
-        if type(payload) is not dict or set(payload) != expected or payload["schema_version"] != 1:
-            raise BindingProjectionError("browser-binding revocation event is invalid.")
-        current = rebuilt.get(payload["binding_id"])
-        revocation = LocalShellBrowserBindingRevocation(
-            binding_id=payload["binding_id"],
-            revocation_request_id=payload["revocation_request_id"],
-            reason_code=payload["reason_code"],
-        )
-        if (
-            current is None
-            or not current.active
-            or payload["binding_brane_id"] != current.binding_brane_id
-            or payload["prior_lifecycle_event_id"] != current.latest_lifecycle_event_id
-            or event["actor_id"] != current.actor_id
-        ):
-            raise BindingProjectionError("browser-binding revocation transition is invalid.")
-        rebuilt[current.binding_id] = LocalShellBrowserBinding(
-            binding_id=current.binding_id,
-            binding_brane_id=current.binding_brane_id,
-            installation_id=current.installation_id,
-            actor_id=current.actor_id,
-            shell_origin=current.shell_origin,
-            credential_schema=current.credential_schema,
-            public_spki_base64url=current.public_spki_base64url,
-            registration_request_id=current.registration_request_id,
-            registration_grant_id=current.registration_grant_id,
-            registered_event_id=current.registered_event_id,
-            registered_at=current.registered_at,
-            lifecycle_state="revoked",
-            latest_lifecycle_event_id=event["id"],
-            revocation_request_id=revocation.revocation_request_id,
-            revoked_event_id=event["id"],
-            revocation_reason_code=revocation.reason_code,
-            revoked_at=event["created_at"],
-            last_used_at=None,
-        )
-    return rebuilt
+        brane_id = event.payload.get("binding_brane_id")
+        if type(brane_id) is str:
+            brane = SQLiteBraneStore(connection).get_brane(brane_id)
+            if brane is not None:
+                branes[brane_id] = brane
+    try:
+        return replay_browser_binding_events(events, branes)
+    except ValueError, TypeError, KeyError:
+        raise BindingProjectionError("browser-binding canonical history is invalid.") from None
+
+
+def _verified_bindings(connection):
+    canonical = _canonical_bindings(connection)
+    rows = connection.execute(f"SELECT {_COLUMNS} FROM local_shell_browser_bindings").fetchall()
+    projected = {row["binding_id"]: _binding(row) for row in rows}
+    if {key: replace(value, last_used_at=None) for key, value in projected.items()} != canonical:
+        raise BindingProjectionError("browser-binding projection contradicts canonical history.")
+    return projected
 
 
 def _insert_rebuilt(connection: sqlite3.Connection, binding: LocalShellBrowserBinding) -> None:

@@ -1,5 +1,6 @@
 """Durable future inputs: real SQLite, canonical replay and concurrent admission."""
 
+import os
 import tempfile
 import unittest
 from concurrent.futures import ThreadPoolExecutor
@@ -26,7 +27,12 @@ class ScheduledTaskTests(unittest.TestCase):
         self.addCleanup(self.tmp.cleanup)
         self.sessions, self.profile, self.revision = configured_service(Path(self.tmp.name))
         self.now = datetime(2026, 10, 4, 9, tzinfo=UTC)
-        self.service = ScheduledTasks(self.sessions.app_home, Calendar(), clock=lambda: self.now)
+        self.service = ScheduledTasks(
+            self.sessions.app_home,
+            Calendar(),
+            execution=self.sessions._execution,
+            clock=lambda: self.now,
+        )
         self.schedule = str(uuid4())
 
     def save(self, *, once=False):
@@ -143,7 +149,7 @@ class ScheduledTaskTests(unittest.TestCase):
     def test_projection_tampering_is_not_authority(self):
         self.save()
         with self.service.transaction() as store:
-            store.db.execute("UPDATE scheduled_tasks SET state = 'paused'")
+            store.context.session._connection.execute("UPDATE scheduled_tasks SET state = 'paused'")
         with self.assertRaises(ScheduleConflict):
             self.service.snapshot()
 
@@ -170,16 +176,186 @@ class ScheduledTaskTests(unittest.TestCase):
     def test_rewinding_projection_to_a_valid_old_event_is_rejected(self):
         saved = self.save()
         with self.service.transaction() as store:
-            old_event = store.db.execute("SELECT latest_event_id FROM scheduled_tasks").fetchone()[
-                0
-            ]
+            old_event = store.context.session._connection.execute(
+                "SELECT latest_event_id FROM scheduled_tasks"
+            ).fetchone()[0]
         self.service.control(
             schedule_id=self.schedule, expected_revision=saved["revision"], action="pause"
         )
         with self.service.transaction() as store:
-            store.db.execute(
+            store.context.session._connection.execute(
                 "UPDATE scheduled_tasks SET state = 'active', revision = 1, latest_event_id = ?",
                 (old_event,),
             )
         with self.assertRaises(ScheduleConflict):
             self.service.claim_due()
+
+
+class SelectedSchedulingContract:
+    save = ScheduledTaskTests.save
+    due = ScheduledTaskTests.due
+    test_concurrent_tick_reserves_exactly_one_occurrence = (
+        ScheduledTaskTests.test_concurrent_tick_reserves_exactly_one_occurrence
+    )
+    test_restart_skips_missed_times_and_never_replays_claims = (
+        ScheduledTaskTests.test_restart_skips_missed_times_and_never_replays_claims
+    )
+    test_one_shot_becomes_visibly_missed = ScheduledTaskTests.test_one_shot_becomes_visibly_missed
+    test_overlapping_occurrence_is_skipped = (
+        ScheduledTaskTests.test_overlapping_occurrence_is_skipped
+    )
+    test_projection_rebuild_restores_definition_and_occurrences = (
+        ScheduledTaskTests.test_projection_rebuild_restores_definition_and_occurrences
+    )
+    test_stale_revision_cannot_resume_or_delete = (
+        ScheduledTaskTests.test_stale_revision_cannot_resume_or_delete
+    )
+    test_full_capacity_skips_instead_of_running_late = (
+        ScheduledTaskTests.test_full_capacity_skips_instead_of_running_late
+    )
+    test_unavailable_provider_at_restart_pauses_its_task = (
+        ScheduledTaskTests.test_unavailable_provider_at_restart_pauses_its_task
+    )
+
+    def prepare_schedule(self):
+        from branespace.app.services.agents.sessions.personal.storage import (
+            PersonalExecutionStorage,
+        )
+        from branespace.app.services.governance.identity.local import (
+            initialize_local_identity_in_session,
+        )
+
+        with self.provider.session() as session, session.transaction() as scope:
+            initialize_local_identity_in_session(session, scope=scope)
+        self.now = datetime(2026, 10, 4, 9, tzinfo=UTC)
+        (self.home / "objects").mkdir(exist_ok=True)
+        self.profile, self.revision = "preset_" + "a" * 32, "rev_" + "b" * 32
+        self.schedule = str(uuid4())
+        self.service = ScheduledTasks(
+            self.home,
+            Calendar(),
+            execution=PersonalExecutionStorage(self.provider),
+            clock=lambda: self.now,
+        )
+
+    def test_selected_schedule_claim_and_restart_do_not_replay(self):
+        self.save()
+        (claim,) = self.due()
+        self.assertEqual(claim.state, "claimed")
+        self.service.recover()
+        (task,) = self.service.snapshot()
+        self.assertEqual(task["state"], "paused")
+        self.assertEqual(task["occurrences"][0]["state"], "outcome_unknown")
+        self.assertEqual(self.service.claim_due(), [])
+
+    def test_capacity_comes_from_existing_occurrences(self):
+        for _ in range(4):
+            self.schedule = str(uuid4())
+            self.save()
+        self.assertEqual(len(self.due()), 4)
+        self.schedule = str(uuid4())
+        self.save()
+        self.assertEqual(self.due(), [])
+        with self.service.transaction() as store:
+            self.assertEqual(len(store.occurrences(active=True)), 4)
+
+    def test_exact_transaction_scope_is_required(self):
+        from branespace.kernel.ports.substrate.transactions import TransactionScopeError
+
+        with self.provider.session() as first, self.provider.session() as second:
+            with first.transaction() as scope, self.assertRaises(TransactionScopeError):
+                second.schedules.define(self.schedule, "sha256:" + "a" * 64, scope=scope)
+            with self.assertRaises(TransactionScopeError):
+                first.schedules.define(self.schedule, "sha256:" + "a" * 64, scope=scope)
+
+    def test_missing_active_projection_cannot_release_capacity(self):
+        self.save()
+        self.due()
+        with self.provider.session() as session, session.transaction():
+            session._connection.execute("DELETE FROM scheduled_occurrences")
+        self.now += timedelta(hours=1)
+        self.assertEqual(self.service.claim_due(), [])
+        with self.assertRaises(ScheduleConflict):
+            self.service.snapshot()
+
+    def test_rebuild_rejects_invalid_canonical_revision(self):
+        from branespace.kernel.domain.agents.scheduling.records import SOURCE
+
+        self.save()
+        with self.provider.session() as session, session.transaction():
+            value = session.schedules.get(self.schedule)
+            session.events.append(
+                event_type=SOURCE + ".schedule",
+                source=SOURCE,
+                actor_id="local.node.operator",
+                payload=value.payload() | {"revision": value.revision + 2},
+            )
+        with self.assertRaises(ScheduleConflict), self.service.transaction() as store:
+            store.rebuild()
+
+    def test_missing_occurrence_relation_is_rejected(self):
+        from uuid import UUID, uuid5
+
+        self.save()
+        (claim,) = self.due()
+        relation_id = str(uuid5(UUID(claim.occurrence_id), "schedule"))
+        with self.provider.session() as session, session.transaction():
+            # Explicit disposable corruption, not an application mutation seam.
+            marker = "%s" if hasattr(self, "destination") else "?"
+            session._connection.execute(
+                f"DELETE FROM relation_participants WHERE relation_id = {marker}", (relation_id,)
+            )
+            session._connection.execute(
+                f"DELETE FROM relations WHERE id = {marker}", (relation_id,)
+            )
+        with self.assertRaises(ScheduleConflict):
+            self.service.snapshot()
+
+    def test_foreign_schedule_is_not_disclosed_or_recovered(self):
+        from unittest.mock import patch
+
+        self.save()
+        with self.provider.session(readonly=True) as session, session.read_snapshot():
+            store_type = type(session.ownership)
+        with patch.object(store_type, "get_owned", return_value=None):
+            with self.assertRaises(ScheduleConflict):
+                self.service.snapshot()
+            with self.assertRaises(ScheduleConflict):
+                self.service.recover()
+
+
+class SelectedSQLiteScheduledTasks(SelectedSchedulingContract, unittest.TestCase):
+    def setUp(self):
+        from tests.integration.substrate.persistence.test_conversation_storage import (
+            SQLiteConversationStorageTests,
+        )
+
+        SQLiteConversationStorageTests.setUp(self)
+        self.prepare_schedule()
+
+    def reopen(self):
+        from tests.integration.substrate.persistence.test_conversation_storage import (
+            SQLiteConversationStorageTests,
+        )
+
+        return SQLiteConversationStorageTests.reopen(self)
+
+
+@unittest.skipUnless(
+    os.environ.get("BRANESPACE_TEST_POSTGRES_ENV"), "disposable PostgreSQL required"
+)
+class SelectedPostgreSQLScheduledTasks(SelectedSchedulingContract, unittest.TestCase):
+    def setUp(self):
+        from tests.integration.substrate.persistence.test_conversation_storage import (
+            PostgreSQLConversationStorageTests,
+        )
+
+        PostgreSQLConversationStorageTests.setUp(self)
+        self.prepare_schedule()
+
+    def reopen(self):
+        from tests.integration.substrate.persistence.test_conversation_storage import (
+            PostgreSQLConversationStorageTests,
+        )
+
+        return PostgreSQLConversationStorageTests.reopen(self)

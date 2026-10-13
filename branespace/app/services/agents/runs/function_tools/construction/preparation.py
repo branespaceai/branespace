@@ -12,6 +12,9 @@ from branespace.app.services.agents.runs.sequential.construction.preparation.pre
     _resolve_sequential_response_construction_preflight,
     _revalidate_sequential_response_construction_preflight,
 )
+from branespace.app.services.extensions.runtime.mounted.mounted_currentness import (
+    _require_mounted_runtime_current,
+)
 from branespace.kernel.domain.agents.construction.sequential_response_construction import (
     AGENT_RUN_SEQUENTIAL_PUBLIC_TEXT_SUBJECT_SCHEMA_ID,
     AGENT_RUN_SEQUENTIAL_RESPONSE_TRANSFORM_CONTRACT_ID,
@@ -49,6 +52,21 @@ class PreparedFunctionToolConstruction:
             stages=[stage.payload for stage in self.preflight.operator_runtime_identities],
         ):
             raise ValueError("function_tool_construction_unavailable")
+        selected = tuple(
+            dict.fromkeys(stage["provider_plugin_id"] for stage in self.display["stages"])
+        )
+        if selected:
+            fence = self.preflight._runtime_fence
+            if (
+                _require_mounted_runtime_current(
+                    home=fence.app_home,
+                    plugin_source_roots=fence.source_roots,
+                    mounted_runtime=fence.mounted_runtime,
+                    selected_plugin_ids=selected,
+                )
+                is not fence.runtime_snapshot
+            ):
+                raise ValueError("function_tool_construction_unavailable")
 
     def __copy__(self):
         raise TypeError("function_tool_construction_custody_is_private")

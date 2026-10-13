@@ -44,6 +44,7 @@ from tests.integration.agents.runs.sequential.admission import (
     test_http_preparation as proof_fixture,
 )
 from tests.support.http.fakes import FakeAuthorityVerifier
+from tests.support.substrate.home import sqlite_storage_provider
 
 
 class FunctionToolSubmissionReceiptTests(unittest.TestCase):
@@ -255,6 +256,7 @@ class FunctionToolSubmissionReceiptTests(unittest.TestCase):
         submitted = self.client.post(self.path, headers=self.headers, json=self.body)
         self.assertEqual(submitted.status_code, 202, submitted.text)
         restarted = AppFunctionToolWebEndpoint(
+            storage_provider=sqlite_storage_provider(self.h.home),
             app_home=self.h.home,
             plugin_source_roots=self.f.f.roles.profile.source_roots,
             mounted_runtime=self.f.f.roles.profile.mounted_runtime,

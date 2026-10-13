@@ -9,19 +9,21 @@ import base64
 import hashlib
 import io
 import warnings
+from collections.abc import Sequence
 from pathlib import Path
 
-from branespace.app.services.agents.sessions.context.artifact_graph import (
-    _require_output_artifact_graph,
+from branespace.app.services.artifacts.graph import (
+    require_owned_generated_artifact,
 )
 from branespace.bootstrap.adapters.object_store.local.store import LocalObjectStore
-from branespace.data_layer.sqlite.database.manager import (
-    SQLiteDatabaseSessionFactory,
-    database_path,
+from branespace.kernel.domain.agents.sessions.session_turns import (
+    AgentSessionTurnOutputArtifact,
 )
-from branespace.data_layer.sqlite.substrate.events.store import SQLiteEventStore
-from branespace.kernel.domain.agents.sessions.session_turns import AgentSessionTurnOutputArtifact
-from branespace.kernel.domain.extensions.relevance_declarations import SemanticMaterialKind
+from branespace.kernel.domain.capabilities.contract_encoding import canonical_json_bytes
+from branespace.kernel.domain.extensions.relevance_declarations import (
+    SemanticMaterialKind,
+    semantic_facet_declaration_digest,
+)
 from branespace.kernel.domain.models.model_embedding_multimodal import (
     MODEL_EMBED_MULTIMODAL_MAX_RASTER_AREA_PIXELS,
     MODEL_EMBED_MULTIMODAL_MAX_RASTER_CONTENT_BYTES,
@@ -29,6 +31,8 @@ from branespace.kernel.domain.models.model_embedding_multimodal import (
     MODEL_EMBED_MULTIMODAL_MAX_RASTER_EDGE_PIXELS,
 )
 from branespace.kernel.domain.substrate.objects import ObjectId
+
+from ..persistence.projections import projection_storage_snapshot
 
 GENERATED_IMAGE_RECIPE = "message.generated_image.original_static.v1"
 
@@ -46,30 +50,12 @@ def generated_image_position(facet) -> int | None:
     return selectors.index(facet.material_selector) + 1
 
 
-def read_message_image(*, app_home: Path, source, position: int):
+def read_message_image(*, app_home: Path, source, position: int, storage):
     if not source.eligible or source.role != "assistant":
         return None
-    sessions = SQLiteDatabaseSessionFactory(database_path(app_home))
-    with sessions.readonly() as connection:
-        event = SQLiteEventStore(connection).get_event_at_sequence(source.source_event_sequence)
-        if (
-            event is None
-            or event.event_type != "kernel.conversation.turn.completed"
-            or event.payload.get("output_message_id") != source.message_id
-            or event.payload.get("conversation_id") != source.conversation_id
-            or event.payload.get("turn_id") != source.turn_id
-        ):
-            raise ValueError("message image source changed")
-        artifacts = event.payload.get("output_artifacts", ())
-        if len(artifacts) > 4:
-            raise ValueError("message image source exceeds its bound")
-        if position > len(artifacts):
-            return None
-        artifact = AgentSessionTurnOutputArtifact(**dict(artifacts[position - 1]))
-        if artifact.position != position:
-            raise ValueError("message image position changed")
-        _require_output_artifact_graph(connection, turn_id=source.turn_id, artifact=artifact)
-    if not artifact.media_type.startswith("image/"):
+    with projection_storage_snapshot(storage=storage) as snapshot:
+        artifact = _message_image_artifact(snapshot.source, source=source, position=position)
+    if artifact is None or not artifact.media_type.startswith("image/"):
         return None
     raw = LocalObjectStore(root=app_home / "objects").get_bounded(
         ObjectId(artifact.content_object_id),
@@ -78,13 +64,110 @@ def read_message_image(*, app_home: Path, source, position: int):
     if raw is None or len(raw) != artifact.size_bytes:
         raise ValueError("message image content is unavailable")
     block = raster_block(raw, artifact.media_type)
-    return block, {
+    # File I/O and decoding happen outside the database snapshot. Recheck the
+    # captured history, private owner and exact graph before releasing material.
+    with projection_storage_snapshot(storage=storage) as snapshot:
+        if _message_image_artifact(snapshot.source, source=source, position=position) != artifact:
+            raise ValueError("message image source changed")
+    return block, _provenance(artifact)
+
+
+def _provenance(artifact):
+    return {
         "artifact_id": artifact.artifact_id,
         "artifact_version_id": artifact.artifact_version_id,
         "content_object_id": artifact.content_object_id,
-        "content_digest": block["sha256"],
+        "content_digest": "sha256:" + artifact.content_object_id,
         "representation_recipe_id": GENERATED_IMAGE_RECIPE,
     }
+
+
+def _message_image_artifact(storage, *, source, position):
+    if type(position) is not int or not 1 <= position <= 4:
+        raise ValueError("message image position is unavailable")
+    if not source.eligible or source.role != "assistant":
+        raise ValueError("message image source is unavailable")
+    storage.require_message_material_authority(source)
+    if storage.messages.get(source.message_id) != source or not source.eligible:
+        raise ValueError("message image source changed")
+    event = storage.events.get_event_at_sequence(source.source_event_sequence)
+    if (
+        event is None
+        or event.source != "kernel.conversation.runtime"
+        or event.event_type != "kernel.conversation.turn.completed"
+        or event.payload.get("output_message_id") != source.message_id
+        or event.payload.get("output_content_object_id") != source.content_object_id
+        or event.payload.get("conversation_id") != source.conversation_id
+        or event.payload.get("turn_id") != source.turn_id
+    ):
+        raise ValueError("message image source changed")
+    artifacts = event.payload.get("output_artifacts", ())
+    if (
+        not isinstance(artifacts, Sequence)
+        or isinstance(artifacts, (str, bytes))
+        or len(artifacts) > 4
+    ):
+        raise ValueError("message image source exceeds its bound")
+    if position > len(artifacts):
+        return None
+    artifact = AgentSessionTurnOutputArtifact(**dict(artifacts[position - 1]))
+    if artifact.position != position:
+        raise ValueError("message image position changed")
+    require_owned_generated_artifact(
+        storage.session,
+        storage.principal,
+        artifact=artifact,
+        turn_id=source.turn_id,
+        completion_sequence=event.sequence,
+    )
+    return artifact
+
+
+def require_message_image_material_authority(storage, *, source, item, declaration):
+    """Recheck a sealed raster at each existing provider/model disclosure fence."""
+    block = item.get("document_material")
+    if block is None:
+        return
+    candidates = tuple(
+        facet
+        for facet in declaration.semantic_facets
+        if facet.facet_id == item["facet"]["facet_id"]
+    )
+    if len(candidates) != 1 or (position := generated_image_position(candidates[0])) is None:
+        raise ValueError("message image facet is unavailable")
+    facet = {
+        "source_plugin_id": declaration.source_plugin_id,
+        "facet_id": candidates[0].facet_id,
+        "facet_declaration_digest": semantic_facet_declaration_digest(
+            declaration.source_plugin_id, candidates[0]
+        ),
+    }
+    if (
+        item["target"] != source.reference
+        or item["presentable_parent"] != source.reference
+        or item["facet"] != facet
+    ):
+        raise ValueError("message image coordinate changed")
+    artifact = _message_image_artifact(storage, source=source, position=position)
+    if artifact is None:
+        raise ValueError("message image source is unavailable")
+    evidence = (
+        "sha256:"
+        + hashlib.sha256(
+            canonical_json_bytes(
+                {"target": source.reference, "facet": item["facet"], **_provenance(artifact)}
+            )
+        ).hexdigest()
+    )
+    if (
+        block.get("type") != "raster_image"
+        or block.get("sha256") != "sha256:" + artifact.content_object_id
+        or block.get("media_type") != artifact.media_type
+        or block.get("size_bytes") != artifact.size_bytes
+        or item["evidence"]["evidence_type_id"] != "relevance.material.raster_image.v1"
+        or item["evidence"]["evidence_digest"] != evidence
+    ):
+        raise ValueError("message image material changed")
 
 
 def raster_block(raw: bytes, media_type: str) -> dict:

@@ -4,19 +4,23 @@ from collections.abc import Iterable
 from dataclasses import dataclass
 from pathlib import Path
 
+from branespace.app.runtime.storage.selection import select_core_storage
 from branespace.app.services.extensions.runtime import (
     PluginRuntimeLoadResult,
     PluginRuntimeLoadState,
     load_plugin_runtime_providers,
 )
 from branespace.bootstrap.home.paths import resolve_home
-from branespace.data_layer.sqlite.database.manager import database_path
 from branespace.kernel.domain.capabilities.capability_binding import (
     CapabilityBindingPlan,
     CapabilityRoleBinding,
     CapabilityRoleBindingProvider,
     CapabilityRoleBindingRequirement,
 )
+from branespace.kernel.domain.substrate.storage import CoreStorageUnavailable
+from branespace.kernel.ports.agents.conversation_storage import ConversationStorageError
+from branespace.kernel.ports.extensions.configuration import PluginConfigurationStorageError
+from branespace.kernel.ports.substrate.transactions import TransactionError
 from branespace.kernel.services.capabilities.binding import CapabilityBindingPolicy
 
 from .dtos import (
@@ -59,11 +63,27 @@ def inspect_capability_bindings(
 ) -> CapabilityBindingInspectionResult:
     normalized_requirements = tuple(requirements)
     app_home = resolve_home(home)
-    db_path = database_path(app_home)
-    if not db_path.is_file():
+    try:
+        storage_provider = select_core_storage(app_home).conversation_storage()
+        with storage_provider.session(readonly=True) as session, session.read_snapshot():
+            session.require_coherent_read()
+            history = session.history.require_current(None)
+        runtime_result = load_plugin_runtime_providers(
+            home=app_home,
+            plugin_source_roots=plugin_source_roots,
+            storage_provider=storage_provider,
+            expected_history=history,
+        )
+    except (
+        CoreStorageUnavailable,
+        ConversationStorageError,
+        PluginConfigurationStorageError,
+        TransactionError,
+        OSError,
+    ):
         return unavailable_result(
             app_home=app_home,
-            database_error="database missing",
+            database_error="Core storage unavailable",
             runtime_lifecycle_error=None,
             runtime_activation_error=None,
             runtime_failures=RuntimeFailureDiagnostics.none(),
@@ -71,10 +91,6 @@ def inspect_capability_bindings(
             source_conflict_count=0,
         )
 
-    runtime_result = load_plugin_runtime_providers(
-        home=app_home,
-        plugin_source_roots=plugin_source_roots,
-    )
     runtime_failures = runtime_failure_diagnostics(runtime_result.plugin_results)
 
     if runtime_result.source_error_count > 0 or runtime_result.source_conflict_count > 0:

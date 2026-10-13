@@ -2,23 +2,19 @@
 
 import json
 import sys
-
-from branespace.app.services.agents.tools.authority.consent_management import (
-    list_remembered_tool_consents,
-    revoke_remembered_tool_consent,
-)
+from functools import partial
 
 
-def register_consent_parsers(groups, *, add_home_argument):
+def register_consent_parsers(groups, *, add_home_argument, service_factory):
     commands = groups.add_parser(
-        "remembered-approvals", help="Inspect or revoke remembered MCP approvals."
+        "remembered-approvals", help="Inspect or revoke remembered tool approvals."
     )
     actions = commands.add_subparsers(dest="consent_action", required=True)
     for action in ("list", "revoke"):
         parser = actions.add_parser(action)
         add_home_argument(parser)
         parser.add_argument("--profile", required=True)
-        parser.set_defaults(func=run_consents)
+        parser.set_defaults(func=partial(run_consents, service_factory=service_factory))
         if action == "list":
             parser.add_argument("--after-id")
         else:
@@ -26,13 +22,14 @@ def register_consent_parsers(groups, *, add_home_argument):
             parser.add_argument("--expected-revision", type=int, required=True)
 
 
-def run_consents(args):
+def run_consents(args, *, service_factory):
     try:
-        values = {"home": args.home, "profile_id": args.profile}
+        service = service_factory(args.home)
+        values = {"profile_id": args.profile}
         result = (
-            list_remembered_tool_consents(**values, after_id=args.after_id)
+            service.list(**values, after_id=args.after_id)
             if args.consent_action == "list"
-            else revoke_remembered_tool_consent(
+            else service.revoke(
                 **values,
                 consent_id=args.consent_id,
                 expected_revision=args.expected_revision,

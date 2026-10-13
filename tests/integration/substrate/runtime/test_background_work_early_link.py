@@ -13,6 +13,9 @@ from branespace.app.services.agents.sequential_presets import (
     create_sequential_agent_run_composition_preset_v5,
 )
 from branespace.app.services.substrate_inspection.work.queries import read_background_work
+from branespace.data_layer.sqlite.agents.conversation_turns.composition import (
+    SQLiteConversationStorageProvider,
+)
 from branespace.data_layer.sqlite.agents.delegations.store import (
     SQLiteSequentialInitializationRuntimeStore,
     SQLiteSequentialRunDelegationStore,
@@ -110,9 +113,15 @@ class BackgroundWorkEarlyLinkTests(unittest.TestCase):
             ).turn
             service.claim_next_turn(generation_id=new_worker_generation_id())
             home = service.app_home
-            (before,) = read_background_work(home).items
+            (before,) = read_background_work(
+                home, storage_provider=SQLiteConversationStorageProvider(database_path(home))
+            ).items
             job_id, run_id = self._early_run(home, turn.turn_id)
-            page = read_background_work(home, limit=1)
+            page = read_background_work(
+                home,
+                storage_provider=SQLiteConversationStorageProvider(database_path(home)),
+                limit=1,
+            )
             (item,) = page.items
             self.assertEqual(page.total_count, 1)
             self.assertFalse(page.has_more)
@@ -127,7 +136,9 @@ class BackgroundWorkEarlyLinkTests(unittest.TestCase):
                 connection.execute(
                     "UPDATE command_idempotency SET profile_namespace='fixture.other' WHERE invocation_id != ''"
                 )
-            page = read_background_work(home)
+            page = read_background_work(
+                home, storage_provider=SQLiteConversationStorageProvider(database_path(home))
+            )
             self.assertEqual(page.total_count, 2)
             self.assertEqual({item.kind for item in page.items}, {"agent_turn", "job"})
 
@@ -141,7 +152,9 @@ class BackgroundWorkEarlyLinkTests(unittest.TestCase):
                     "terminal_at='2099-01-01T00:00:00.000Z' WHERE turn_id=?",
                     (turn.turn_id,),
                 )
-            (item,) = read_background_work(home).items
+            (item,) = read_background_work(
+                home, storage_provider=SQLiteConversationStorageProvider(database_path(home))
+            ).items
             self.assertEqual((item.owner_state, item.job_state), ("outcome_unknown", "running"))
             self.assertEqual(item.key, before.key)
 

@@ -36,6 +36,7 @@ describe("Agentic workspace interaction boundary", () => {
     expect(functionTools.inspectFunctionToolGrants).toHaveBeenCalledTimes(1);
     expect(operations.submitAgentSessionTurn).not.toHaveBeenCalled();
     expect(functionTools.submit).not.toHaveBeenCalled();
+    expect(queryButton(host, "Refresh")).toBeUndefined();
   });
 
   test("recovers a cancelled profile read through the standard warning without reloading the page", async () => {

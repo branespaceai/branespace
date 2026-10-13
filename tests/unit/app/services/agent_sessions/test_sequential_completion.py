@@ -25,6 +25,16 @@ from branespace.kernel.domain.agents.sessions.session_turns import (
 
 
 class ProvenSequentialCompletionTests(unittest.TestCase):
+    def test_completion_rejects_missing_storage_before_selecting_a_profile(self):
+        with self.assertRaisesRegex(TypeError, "requires selected storage"):
+            _require_proven_sequential_completion(
+                app_home=Path("/unused"),
+                response=None,
+                invocation_id="unused",
+                execution_profile="unused",
+                storage_provider=None,
+            )
+
     def test_publication_admits_both_v1_and_additive_v2_sequential_profiles(self) -> None:
         for execution_profile in (
             AGENT_SESSION_SEQUENTIAL_EXECUTION_PROFILE,
@@ -85,11 +95,12 @@ class ProvenSequentialCompletionTests(unittest.TestCase):
         )
 
         with patch(
-            "branespace.app.services.agents.sessions.lifecycle.sequential_completion.inspect_agent_run_by_profile",
-            return_value=inspection,
+            "branespace.app.services.agents.sessions.lifecycle.sequential_completion.SequentialAgentRunInspector.inspect",
+            return_value=inspection.sequential_inspection,
         ):
             _require_proven_sequential_completion(
                 app_home=Path("/unused"),
+                storage_provider=object(),
                 response=response,
                 invocation_id=invocation_id,
                 execution_profile="agent.run.sequential.trusted_host.v1",

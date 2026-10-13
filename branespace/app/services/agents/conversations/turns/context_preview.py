@@ -5,19 +5,8 @@ from pathlib import Path
 
 from branespace.bootstrap.adapters.object_store.local.store import LocalObjectStore
 from branespace.bootstrap.home.paths import resolve_home
-from branespace.data_layer.sqlite.database.manager import (
-    DATABASE_OPERATION_ERRORS,
-    database_path,
-)
-from branespace.data_layer.sqlite.substrate.branes.store import BraneReadError, read_brane
-from branespace.data_layer.sqlite.substrate.relations.store import (
-    RelationAdjacencyEntry,
-    RelationReadError,
-    read_relation_adjacency_latest_window,
-)
 from branespace.kernel.domain.substrate.branes import (
     Brane,
-    BraneValidationError,
     RelationTargetType,
 )
 from branespace.kernel.domain.substrate.message_content import (
@@ -31,6 +20,11 @@ from branespace.kernel.domain.substrate.objects import (
     ObjectStoreIntegrityError,
     StoredObject,
 )
+from branespace.kernel.ports.agents.conversation_storage import (
+    ConversationStorageProvider,
+    ConversationStorageSession,
+)
+from branespace.kernel.ports.substrate.relations import RelationAdjacencyEntry, RelationReadError
 
 from ..contracts.dtos import (
     ContextPreviewContentResult,
@@ -46,7 +40,13 @@ from ..messages.commands import (
     CONVERSATION_CONTEXT_PREVIEW_COMMAND,
     require_conversation_command_allowed,
 )
-from ..messages.queries import conversation_window_message, text_blocks, validate_limit
+from ..messages.queries import (
+    QUERY_ERRORS,
+    conversation_window_message,
+    text_blocks,
+    validate_limit,
+)
+from ..messages.storage import owned_conversation
 
 CONTEXT_PREVIEW_MODE_LATEST = "latest"
 DEFAULT_CONTEXT_MESSAGE_LIMIT = 20
@@ -88,6 +88,7 @@ class _MetadataOnlyContextObjectStore:
 def preview_context_for_conversation(
     *,
     home: Path | None,
+    storage_provider: ConversationStorageProvider,
     conversation_id: str,
     message_limit: int = DEFAULT_CONTEXT_MESSAGE_LIMIT,
     text_character_budget: int = DEFAULT_CONTEXT_TEXT_CHARACTER_BUDGET,
@@ -104,27 +105,133 @@ def preview_context_for_conversation(
     normalized_text_budget = validate_text_character_budget(text_character_budget)
 
     app_home = resolve_home(home)
-    db_path = database_path(app_home)
-    if not db_path.is_file():
-        return empty_context_preview(
-            app_home=app_home,
-            command_origin=command_origin,
-            database_error="database missing",
-            conversation_id=conversation_id,
-            requested_message_limit=message_limit,
-            effective_message_limit=normalized_message_limit,
-            requested_text_character_budget=text_character_budget,
-            effective_text_character_budget=normalized_text_budget,
-            reveal_selected_text=reveal_selected_text,
-        )
-
     try:
-        conversation = read_brane(db_path, conversation_id)
-    except (BraneReadError, BraneValidationError, *DATABASE_OPERATION_ERRORS) as exc:
+        with storage_provider.session(readonly=True) as session, session.read_snapshot():
+            try:
+                conversation = owned_conversation(session, conversation_id)
+            except QUERY_ERRORS:
+                return empty_context_preview(
+                    app_home=app_home,
+                    command_origin=command_origin,
+                    database_error="Conversation storage is unavailable.",
+                    conversation_id=conversation_id,
+                    requested_message_limit=message_limit,
+                    effective_message_limit=normalized_message_limit,
+                    requested_text_character_budget=text_character_budget,
+                    effective_text_character_budget=normalized_text_budget,
+                    reveal_selected_text=reveal_selected_text,
+                )
+
+            if conversation is None:
+                return empty_context_preview(
+                    app_home=app_home,
+                    command_origin=command_origin,
+                    database_error=None,
+                    conversation_id=conversation_id,
+                    requested_message_limit=message_limit,
+                    effective_message_limit=normalized_message_limit,
+                    requested_text_character_budget=text_character_budget,
+                    effective_text_character_budget=normalized_text_budget,
+                    reveal_selected_text=reveal_selected_text,
+                )
+
+            if conversation.brane_type != CORE_CONVERSATION_BRANE_TYPE:
+                return empty_context_preview(
+                    app_home=app_home,
+                    command_origin=command_origin,
+                    database_error=None,
+                    conversation_id=conversation_id,
+                    requested_message_limit=message_limit,
+                    effective_message_limit=normalized_message_limit,
+                    requested_text_character_budget=text_character_budget,
+                    effective_text_character_budget=normalized_text_budget,
+                    reveal_selected_text=reveal_selected_text,
+                    brane=conversation,
+                    type_error=f"expected {CORE_CONVERSATION_BRANE_TYPE}",
+                )
+
+            try:
+                entries = session.relations.read_adjacency_window(
+                    anchor_target_type=RelationTargetType.BRANE.value,
+                    anchor_target_id=conversation_id,
+                    relation_type=CORE_CONVERSATION_HAS_MESSAGE_RELATION_TYPE,
+                    limit=normalized_message_limit + 1,
+                )
+            except RelationReadError:
+                return empty_context_preview(
+                    app_home=app_home,
+                    command_origin=command_origin,
+                    database_error="Conversation storage is unavailable.",
+                    conversation_id=conversation_id,
+                    requested_message_limit=message_limit,
+                    effective_message_limit=normalized_message_limit,
+                    requested_text_character_budget=text_character_budget,
+                    effective_text_character_budget=normalized_text_budget,
+                    reveal_selected_text=reveal_selected_text,
+                    brane=conversation,
+                )
+
+            candidate_entries = entries[:normalized_message_limit]
+            object_store = LocalObjectStore(root=app_home / "objects")
+            metadata_object_store = _MetadataOnlyContextObjectStore(object_store)
+            object_byte_budget = _ContextObjectByteBudget(
+                remaining_bytes=min(
+                    MAX_CONTEXT_CANDIDATE_OBJECT_BYTES,
+                    normalized_message_limit * MAX_CONTEXT_CONTENT_OBJECT_BYTES,
+                )
+            )
+            candidates = tuple(
+                context_candidate_from_entry(
+                    entry,
+                    session=session,
+                    conversation_id=conversation_id,
+                    object_store=object_store,
+                    metadata_object_store=metadata_object_store,
+                    object_byte_budget=object_byte_budget,
+                )
+                for entry in candidate_entries
+            )
+            selected_newest_first = select_candidates_newest_first(
+                candidates,
+                text_character_budget=normalized_text_budget,
+                reveal_selected_text=reveal_selected_text,
+            )
+            messages = tuple(reversed(selected_newest_first))
+            included_cursors = tuple(
+                message.source_event_sequence for message in messages if message.included
+            )
+            return ContextPreviewResult(
+                app_home=app_home,
+                command_name=CONVERSATION_CONTEXT_PREVIEW_COMMAND,
+                command_origin=command_origin or "",
+                database_error=None,
+                conversation_id=conversation_id,
+                found=True,
+                brane_type=conversation.brane_type,
+                source_event_id=conversation.source_event_id,
+                created_at=conversation.created_at,
+                type_error=None,
+                mode=CONTEXT_PREVIEW_MODE_LATEST,
+                requested_message_limit=message_limit,
+                effective_message_limit=normalized_message_limit,
+                requested_text_character_budget=text_character_budget,
+                effective_text_character_budget=normalized_text_budget,
+                fetched_count=len(entries),
+                candidate_count=len(candidate_entries),
+                included_count=sum(1 for message in messages if message.included),
+                omitted_count=sum(1 for message in messages if not message.included),
+                oldest_cursor=min(included_cursors) if included_cursors else None,
+                newest_cursor=max(included_cursors) if included_cursors else None,
+                has_older=len(entries) > normalized_message_limit,
+                reveal_selected_text=reveal_selected_text,
+                messages=messages,
+            )
+
+    except QUERY_ERRORS:
         return empty_context_preview(
             app_home=app_home,
             command_origin=command_origin,
-            database_error=str(exc),
+            database_error="Conversation storage is unavailable.",
             conversation_id=conversation_id,
             requested_message_limit=message_limit,
             effective_message_limit=normalized_message_limit,
@@ -132,112 +239,6 @@ def preview_context_for_conversation(
             effective_text_character_budget=normalized_text_budget,
             reveal_selected_text=reveal_selected_text,
         )
-
-    if conversation is None:
-        return empty_context_preview(
-            app_home=app_home,
-            command_origin=command_origin,
-            database_error=None,
-            conversation_id=conversation_id,
-            requested_message_limit=message_limit,
-            effective_message_limit=normalized_message_limit,
-            requested_text_character_budget=text_character_budget,
-            effective_text_character_budget=normalized_text_budget,
-            reveal_selected_text=reveal_selected_text,
-        )
-
-    if conversation.brane_type != CORE_CONVERSATION_BRANE_TYPE:
-        return empty_context_preview(
-            app_home=app_home,
-            command_origin=command_origin,
-            database_error=None,
-            conversation_id=conversation_id,
-            requested_message_limit=message_limit,
-            effective_message_limit=normalized_message_limit,
-            requested_text_character_budget=text_character_budget,
-            effective_text_character_budget=normalized_text_budget,
-            reveal_selected_text=reveal_selected_text,
-            brane=conversation,
-            type_error=f"expected {CORE_CONVERSATION_BRANE_TYPE}",
-        )
-
-    try:
-        entries = read_relation_adjacency_latest_window(
-            db_path,
-            anchor_target_type=RelationTargetType.BRANE.value,
-            anchor_target_id=conversation_id,
-            relation_type=CORE_CONVERSATION_HAS_MESSAGE_RELATION_TYPE,
-            limit=normalized_message_limit + 1,
-        )
-    except RelationReadError as exc:
-        return empty_context_preview(
-            app_home=app_home,
-            command_origin=command_origin,
-            database_error=str(exc),
-            conversation_id=conversation_id,
-            requested_message_limit=message_limit,
-            effective_message_limit=normalized_message_limit,
-            requested_text_character_budget=text_character_budget,
-            effective_text_character_budget=normalized_text_budget,
-            reveal_selected_text=reveal_selected_text,
-            brane=conversation,
-        )
-
-    candidate_entries = entries[:normalized_message_limit]
-    object_store = LocalObjectStore(root=app_home / "objects")
-    metadata_object_store = _MetadataOnlyContextObjectStore(object_store)
-    object_byte_budget = _ContextObjectByteBudget(
-        remaining_bytes=min(
-            MAX_CONTEXT_CANDIDATE_OBJECT_BYTES,
-            normalized_message_limit * MAX_CONTEXT_CONTENT_OBJECT_BYTES,
-        )
-    )
-    candidates = tuple(
-        context_candidate_from_entry(
-            entry,
-            db_path=db_path,
-            conversation_id=conversation_id,
-            object_store=object_store,
-            metadata_object_store=metadata_object_store,
-            object_byte_budget=object_byte_budget,
-        )
-        for entry in candidate_entries
-    )
-    selected_newest_first = select_candidates_newest_first(
-        candidates,
-        text_character_budget=normalized_text_budget,
-        reveal_selected_text=reveal_selected_text,
-    )
-    messages = tuple(reversed(selected_newest_first))
-    included_cursors = tuple(
-        message.source_event_sequence for message in messages if message.included
-    )
-    return ContextPreviewResult(
-        app_home=app_home,
-        command_name=CONVERSATION_CONTEXT_PREVIEW_COMMAND,
-        command_origin=command_origin or "",
-        database_error=None,
-        conversation_id=conversation_id,
-        found=True,
-        brane_type=conversation.brane_type,
-        source_event_id=conversation.source_event_id,
-        created_at=conversation.created_at,
-        type_error=None,
-        mode=CONTEXT_PREVIEW_MODE_LATEST,
-        requested_message_limit=message_limit,
-        effective_message_limit=normalized_message_limit,
-        requested_text_character_budget=text_character_budget,
-        effective_text_character_budget=normalized_text_budget,
-        fetched_count=len(entries),
-        candidate_count=len(candidate_entries),
-        included_count=sum(1 for message in messages if message.included),
-        omitted_count=sum(1 for message in messages if not message.included),
-        oldest_cursor=min(included_cursors) if included_cursors else None,
-        newest_cursor=max(included_cursors) if included_cursors else None,
-        has_older=len(entries) > normalized_message_limit,
-        reveal_selected_text=reveal_selected_text,
-        messages=messages,
-    )
 
 
 def validate_context_message_limit(value: int) -> int:
@@ -262,7 +263,7 @@ def validate_text_character_budget(value: int) -> int:
 def context_candidate_from_entry(
     entry: RelationAdjacencyEntry,
     *,
-    db_path: Path,
+    session: ConversationStorageSession,
     conversation_id: str,
     object_store: LocalObjectStore,
     metadata_object_store: _MetadataOnlyContextObjectStore,
@@ -270,7 +271,7 @@ def context_candidate_from_entry(
 ) -> ContextPreviewMessageResult:
     message = conversation_window_message(
         entry,
-        db_path=db_path,
+        session=session,
         conversation_id=conversation_id,
         object_store=metadata_object_store,  # type: ignore[arg-type]
         include_content=False,

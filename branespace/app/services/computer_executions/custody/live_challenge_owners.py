@@ -1,15 +1,15 @@
 """Process-local custody coordination for active computer challenges.
 
-SQLite serializes direct and sequential challenge replacement. This registry
+Selected storage serializes direct and sequential challenge replacement. This registry
 mirrors that exact tuple transition for the live mounted-resource owners which
-cannot be represented in SQLite.
+cannot be represented by durable metadata.
 """
 
 from __future__ import annotations
 
 import os
 from collections.abc import Callable, Iterator
-from contextlib import closing, contextmanager, suppress
+from contextlib import contextmanager, suppress
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from threading import RLock, Timer, current_thread, get_ident
@@ -17,18 +17,12 @@ from typing import Any, NoReturn
 from uuid import RFC_4122, UUID
 from weakref import WeakValueDictionary
 
+from branespace.app.runtime.storage.selection import select_core_storage
 from branespace.app.services.extensions.runtime.computer.computer_mounts import (
     MountedComputerResourceCatalog,
     PreparedComputerResource,
 )
 from branespace.bootstrap.home.paths import resolve_home
-from branespace.data_layer.sqlite.computer_executions.challenge_coordination import (
-    active_supervised_challenge_identity_for_tuple,
-)
-from branespace.data_layer.sqlite.database.manager import (
-    connect_existing_database,
-    database_path,
-)
 from branespace.kernel.domain.computer.executions.supervised_challenges import (
     ComputerSupervisedChallenge,
 )
@@ -310,6 +304,7 @@ class _DirectComputerChallengeOwner:
 def register_direct_live_computer_challenge_owner(
     *,
     app_home: Path,
+    storage_provider,
     authority_scope: str,
     physical_resource_lock_id: str,
     challenge_id: str,
@@ -326,6 +321,7 @@ def register_direct_live_computer_challenge_owner(
     )
     _register(
         app_home=app_home,
+        storage_provider=storage_provider,
         authority_scope=authority_scope,
         physical_resource_lock_id=physical_resource_lock_id,
         challenge_id=challenge_id,
@@ -345,6 +341,8 @@ def register_sequential_live_computer_challenge_owner(
     expires_at: str,
     owner: object,
     utc_clock: Callable[[], datetime],
+    storage_provider=None,
+    expected_history=None,
 ) -> None:
     """Mirror one strictly confirmed sequential preparation into live custody."""
 
@@ -357,6 +355,8 @@ def register_sequential_live_computer_challenge_owner(
         profile="sequential",
         owner=owner,
         utc_clock=utc_clock,
+        storage_provider=storage_provider,
+        expected_history=expected_history,
     )
 
 
@@ -445,6 +445,8 @@ def reconcile_live_computer_challenge_owner(
     app_home: Path,
     authority_scope: str,
     physical_resource_lock_id: str,
+    storage_provider=None,
+    expected_history=None,
 ) -> None:
     """Revoke a live owner no longer named by the durable active tuple."""
 
@@ -455,7 +457,9 @@ def reconcile_live_computer_challenge_owner(
         physical_resource_lock_id=physical_resource_lock_id,
     )
     with _transition_gate(key):
-        durable_identity = _durable_active_identity(key)
+        durable_identity = _durable_active_identity(
+            key, storage_provider=storage_provider, expected_history=expected_history
+        )
         with _REGISTRY_LOCK:
             current = _REGISTRY.get(key)
         if current is None:
@@ -569,6 +573,8 @@ def _register(
     profile: str,
     owner: object,
     utc_clock: Callable[[], datetime],
+    storage_provider=None,
+    expected_history=None,
 ) -> None:
     _require_registry_process()
     key = _key(
@@ -585,7 +591,12 @@ def _register(
         _guard=_OWNER_GUARD,
     )
     with _transition_gate(key):
-        if _durable_active_identity(key) != replacement.identity:
+        if (
+            _durable_active_identity(
+                key, storage_provider=storage_provider, expected_history=expected_history
+            )
+            != replacement.identity
+        ):
             replacement.revoke()
             raise RuntimeError("durable live computer challenge identity drifted.")
         with _REGISTRY_LOCK:
@@ -790,11 +801,19 @@ def _transition_gate(
         return gate
 
 
-def _durable_active_identity(key: tuple[Path, str, str]) -> tuple[str, str] | None:
+def _durable_active_identity(
+    key: tuple[Path, str, str], *, storage_provider=None, expected_history=None
+) -> tuple[str, str] | None:
     home, authority_scope, physical_resource_lock_id = key
-    with closing(connect_existing_database(database_path(home))) as connection:
-        return active_supervised_challenge_identity_for_tuple(
-            connection,
+    provider = (
+        select_core_storage(home).conversation_storage()
+        if storage_provider is None
+        else storage_provider
+    )
+    with provider.session(readonly=True) as session, session.read_snapshot():
+        if expected_history is not None:
+            session.history.require_current(expected_history)
+        return session.sequential_challenges.active_identity_for_tuple(
             authority_scope=authority_scope,
             physical_resource_lock_id=physical_resource_lock_id,
         )

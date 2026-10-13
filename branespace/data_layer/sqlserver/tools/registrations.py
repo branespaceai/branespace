@@ -1,0 +1,513 @@
+"""Registration events, branes and exact slot CAS in one caller-owned transaction.
+
+The caller supplies trusted origin/currentness admission for publication. This
+store neither accepts operator consent nor registers client identity from an
+HTTP request. Reads and rebuilds never rerun that admission or grant authority.
+"""
+
+from __future__ import annotations
+
+import uuid
+from contextlib import closing, contextmanager
+
+from branespace.data_layer.sqlserver.database.records import project
+from branespace.data_layer.sqlserver.database.snapshots import authority_snapshot
+from branespace.data_layer.sqlserver.database.statements import execute as native_execute
+from branespace.data_layer.sqlserver.database.statements import iter_rows
+from branespace.data_layer.sqlserver.database.statements import row as native_row
+from branespace.data_layer.sqlserver.database.statements import rows as native_rows
+from branespace.data_layer.sqlserver.substrate.branes import SQLServerBraneStore
+from branespace.data_layer.sqlserver.substrate.events import SQLServerEventStore, _event
+from branespace.data_layer.sqlserver.substrate.relations import SQLServerRelationStore
+from branespace.data_layer.sqlserver.transactions.unit_of_work import SQLServerUnitOfWork
+from branespace.kernel.domain.external_authorizations.registrations import (
+    ExternalRegistrationConflict,
+    ExternalRegistrationSlot,
+)
+from branespace.kernel.domain.substrate.branes import RelationParticipant, RelationTargetType
+from branespace.kernel.domain.tools.remote.sources import CUSTOM_REMOTE_SOURCE_SCHEMA_ID
+from branespace.kernel.ports.external_authorizations.registrations import (
+    RegistrationPersistenceUnavailable as RegistrationPersistenceUnavailable,
+)
+from branespace.kernel.ports.external_authorizations.registrations import (
+    RegistrationPublicationConflict as RegistrationPublicationConflict,
+)
+from branespace.kernel.ports.substrate.transactions import (
+    TransactionOutcomeUnknownError,
+)
+from branespace.plugin_api.contracts.connection_authorization_oauth_v1 import (
+    OAUTH_CLIENT_REGISTRATION_SCHEMA_ID,
+    OAUTH_CLIENT_REGISTRATION_SOURCE_RELATION,
+)
+from branespace.plugin_api.contracts.connection_authorization_oauth_v1._authorization.client_setup import (
+    SETUP_EVENT,
+    SETUP_SCHEMA,
+    SETUP_SOURCE,
+    OAuthClientSetup,
+)
+from branespace.plugin_api.contracts.connection_authorization_oauth_v1._journals.registration_events import (
+    REGISTRATION_EVENT_SOURCE,
+    REGISTRATION_EVENTS,
+    REGISTRATION_PUBLISHED_EVENT,
+    REGISTRATION_RETIRED_EVENT,
+    publication_event,
+    replay_registration_event,
+    retirement_event,
+)
+from branespace.plugin_api.contracts.connection_authorization_oauth_v1._protocol.values import (
+    identity,
+    parse_protocol_json,
+)
+
+
+class SQLServerAuthorizationRegistrationStore:
+    def __init__(self, connection, *, transactions, require_origin_current):
+        if (
+            type(transactions) is not SQLServerUnitOfWork
+            or transactions._connection is not connection
+        ):
+            raise TypeError("registration_transaction_invalid")
+        self._connection, self._transactions = (connection, transactions)
+        self._require_origin_current = require_origin_current
+        self._events, self._branes = (
+            SQLServerEventStore(connection, transactions),
+            SQLServerBraneStore(connection, transactions),
+        )
+        self._relations = SQLServerRelationStore(connection, transactions)
+
+    def get_slot(self, slot_digest):
+        with self._snapshot():
+            return self._checked_slot(slot_digest)[0]
+
+    def get_current(self, slot_digest):
+        """Current in the canonical slot; eligibility still requires live origin/profile checks."""
+        with self._snapshot():
+            slot, records, _ = self._checked_slot(slot_digest)
+            return None if slot.current is None else records[slot.current.registration_id][0]
+
+    def get_registration(self, registration_id):
+        identity(registration_id)
+        with self._snapshot():
+            event = self._publication(registration_id)
+            if event is None:
+                return None
+            _, records, _ = self._checked_slot(event.payload["slot_digest"])
+            return records[registration_id][0]
+
+    def publish(self, *, scope, expected, registration, actor_id):
+        """Idempotency returns historical metadata; it never makes a retired record current."""
+        with self._mutation(scope):
+            payload = publication_event(expected, registration)
+            self._require_actor(registration, actor_id)
+            original = self._publication(registration.payload["registration_id"])
+            if original is not None:
+                if original.payload != payload or original.actor_id != actor_id:
+                    raise RegistrationPublicationConflict
+                if self.get_registration(registration.payload["registration_id"]) != registration:
+                    raise RegistrationPersistenceUnavailable
+                return registration
+            if self.get_slot(expected.slot_digest) != expected:
+                raise RegistrationPublicationConflict
+            if self._require_origin_current(registration, scope) is not None:
+                raise RegistrationPublicationConflict
+            event = self._events.append(
+                event_type=REGISTRATION_PUBLISHED_EVENT,
+                source=REGISTRATION_EVENT_SOURCE,
+                actor_id=actor_id,
+                payload=payload,
+            )
+            self._ensure_graph(registration, event, rebuild=False)
+            replacement, _ = replay_registration_event(expected, event.event_type, payload)
+            self._write_pointer(replacement, event.id)
+            if self.get_registration(registration.payload["registration_id"]) != registration:
+                raise RegistrationPersistenceUnavailable
+            return registration
+
+    def retire(self, *, scope, expected, actor_id):
+        with self._mutation(scope):
+            if actor_id != "local.node.operator":
+                raise RegistrationPublicationConflict
+            payload = retirement_event(expected)
+            if self.get_slot(expected.slot_digest) != expected:
+                raise RegistrationPublicationConflict
+            event = self._events.append(
+                event_type=REGISTRATION_RETIRED_EVENT,
+                source=REGISTRATION_EVENT_SOURCE,
+                actor_id=actor_id,
+                payload=payload,
+            )
+            retired, _ = replay_registration_event(expected, event.event_type, payload)
+            self._write_pointer(retired, event.id)
+            if self.get_slot(retired.slot_digest) != retired:
+                raise RegistrationPersistenceUnavailable
+            return retired
+
+    def rebuild(self, *, scope, slot_digest):
+        with self._mutation(scope):
+            slot, records, last = self._lineage(slot_digest)
+            if last is None:
+                raise RegistrationPublicationConflict
+            for registration, event in records.values():
+                self._ensure_graph(registration, event, rebuild=True)
+            self._write_pointer(slot, last.id)
+            if self.get_slot(slot_digest) != slot:
+                raise RegistrationPersistenceUnavailable
+            return slot
+
+    def _checked_slot(self, slot_digest):
+        slot, records, last = self._lineage(slot_digest)
+        row = native_row(
+            self._connection,
+            (
+                "SELECT slot_digest, revision, registration_id, record_digest, last_event_id "
+                "FROM external_authorization_registration_slots WHERE slot_digest = %(1)s"
+            ),
+            (slot_digest,),
+        )
+        if last is None:
+            if row is not None:
+                raise RegistrationPersistenceUnavailable
+        elif row is None or tuple(row.values()) != self._pointer(slot, last.id):
+            raise RegistrationPersistenceUnavailable
+        for registration, event in records.values():
+            self._require_graph(registration, event)
+        return (slot, records, last)
+
+    def _lineage(self, slot_digest):
+        current = ExternalRegistrationSlot(slot_digest)
+        records, last = ({}, None)
+        rows = iter_rows(
+            self._connection,
+            (
+                "SELECT * FROM events WHERE event_type IN (%(1)s, %(2)s) AND (CASE WHEN "
+                "(LEN((([__core__].core_json_scalar(payload_json,N'$',N'slot_digest',N'1') "
+                "COLLATE Latin1_General_100_BIN2_UTF8))+N'#')-1)<=4000 THEN "
+                "([__core__].core_json_scalar(payload_json,N'$',N'slot_digest',N'1') COLLATE "
+                "Latin1_General_100_BIN2_UTF8) END) = %(3)s ORDER BY sequence"
+            ),
+            (*REGISTRATION_EVENTS, slot_digest),
+        )
+        with closing(rows):
+            for row in rows:
+                event = _event(row)
+                if event.source != REGISTRATION_EVENT_SOURCE:
+                    raise RegistrationPersistenceUnavailable
+                payload = parse_protocol_json(
+                    row["payload_json"].encode("utf-8"), maximum_bytes=65536
+                )
+                current, registration = replay_registration_event(
+                    current, event.event_type, payload
+                )
+                if registration is not None:
+                    self._require_actor(registration, event.actor_id)
+                    identity = registration.payload["registration_id"]
+                    if identity in records or self._publication(identity) != event:
+                        raise RegistrationPersistenceUnavailable
+                    records[identity] = (registration, event)
+                elif event.actor_id != "local.node.operator":
+                    raise RegistrationPersistenceUnavailable
+                last = event
+        return (current, records, last)
+
+    def _publication(self, registration_id):
+        rows = native_rows(
+            self._connection,
+            (
+                "SELECT * FROM events WHERE event_type = %(1)s AND (CASE WHEN "
+                "(LEN((([__core__].core_json_scalar(payload_json,N'$',N'registration_id',N'1') "
+                "COLLATE Latin1_General_100_BIN2_UTF8))+N'#')-1)<=4000 THEN "
+                "([__core__].core_json_scalar(payload_json,N'$',N'registration_id',N'1') "
+                "COLLATE Latin1_General_100_BIN2_UTF8) END) = %(2)s ORDER BY sequence OFFSET 0 "
+                "ROWS FETCH NEXT 2 ROWS ONLY"
+            ),
+            (REGISTRATION_PUBLISHED_EVENT, registration_id),
+        )
+        if len(rows) > 1:
+            raise RegistrationPersistenceUnavailable
+        if not rows:
+            return None
+        event = _event(rows[0])
+        if event.source != REGISTRATION_EVENT_SOURCE:
+            raise RegistrationPersistenceUnavailable
+        return event
+
+    @staticmethod
+    def _require_actor(registration, actor_id):
+        allowed = (
+            ("local.node.operator",)
+            if registration.payload["origin"]["origin_class"] == "local_operator"
+            else (None, "local.node.operator")
+        )
+        if actor_id not in allowed:
+            raise RegistrationPublicationConflict
+
+    def _ensure_graph(self, registration, event, *, rebuild):
+        identity = registration.payload["registration_id"]
+        brane = self._branes.get_brane(identity)
+        if brane is None:
+            self._branes.create_brane(
+                brane_id=identity,
+                brane_type=OAUTH_CLIENT_REGISTRATION_SCHEMA_ID,
+                source_event_id=event.id,
+            )
+        elif not rebuild or (brane.brane_type, brane.source_event_id) != (
+            OAUTH_CLIENT_REGISTRATION_SCHEMA_ID,
+            event.id,
+        ):
+            raise RegistrationPublicationConflict
+        relation_id, participants = self._relation(registration)
+        if participants is None:
+            self._require_graph(registration, event)
+            return
+        source = self._branes.get_brane(participants[1].target_id)
+        if source is None or source.brane_type != CUSTOM_REMOTE_SOURCE_SCHEMA_ID:
+            raise RegistrationPublicationConflict
+        old = self._relations.get_relation(relation_id)
+        if old is not None:
+            if not rebuild or (old.relation_type, old.source_event_id) != (
+                OAUTH_CLIENT_REGISTRATION_SOURCE_RELATION,
+                event.id,
+            ):
+                raise RegistrationPublicationConflict
+            native_execute(
+                self._connection, "DELETE FROM relations WHERE id = %(1)s", (relation_id,)
+            )
+        self._relations.create_relation(
+            relation_id=relation_id,
+            relation_type=OAUTH_CLIENT_REGISTRATION_SOURCE_RELATION,
+            participants=participants,
+            source_event_id=event.id,
+        )
+        self._require_graph(registration, event)
+
+    def _require_graph(self, registration, event):
+        identity = registration.payload["registration_id"]
+        brane = self._branes.get_brane(identity)
+        if brane is None or (brane.brane_type, brane.source_event_id) != (
+            OAUTH_CLIENT_REGISTRATION_SCHEMA_ID,
+            event.id,
+        ):
+            raise RegistrationPersistenceUnavailable
+        relation_id, participants = self._relation(registration)
+        related = tuple(
+            item
+            for item in self._relations.list_relations_for_brane(identity)
+            if item.relation_type == OAUTH_CLIENT_REGISTRATION_SOURCE_RELATION
+        )
+        if participants is None:
+            if related:
+                raise RegistrationPersistenceUnavailable
+            return
+        source = self._branes.get_brane(participants[1].target_id)
+        if source is None or source.brane_type != CUSTOM_REMOTE_SOURCE_SCHEMA_ID:
+            raise RegistrationPersistenceUnavailable
+        relation = self._relations.get_relation(relation_id)
+        if (
+            relation is None
+            or related != (relation,)
+            or (
+                relation.relation_type,
+                relation.participants,
+                relation.source_event_id,
+                relation.schema_version,
+                relation.weight,
+            )
+            != (OAUTH_CLIENT_REGISTRATION_SOURCE_RELATION, participants, event.id, 1, 1.0)
+        ):
+            raise RegistrationPersistenceUnavailable
+
+    @staticmethod
+    def _relation(registration):
+        identity, origin = (registration.payload["registration_id"], registration.payload["origin"])
+        if origin["origin_class"] != "local_operator":
+            return (None, None)
+        relation_id = str(
+            uuid.uuid5(uuid.UUID(identity), OAUTH_CLIENT_REGISTRATION_SOURCE_RELATION)
+        )
+        return (
+            relation_id,
+            (
+                RelationParticipant("registration", RelationTargetType.BRANE, identity, 1),
+                RelationParticipant(
+                    "source", RelationTargetType.BRANE, origin["remote_source_brane_id"], 2
+                ),
+            ),
+        )
+
+    @staticmethod
+    def _pointer(slot, event_id):
+        return (
+            slot.slot_digest,
+            slot.revision,
+            None if slot.current is None else slot.current.registration_id,
+            None if slot.current is None else slot.current.record_digest,
+            event_id,
+        )
+
+    def _write_pointer(self, slot, event_id):
+        project(
+            self._connection,
+            self._transactions,
+            "external_authorization_registration_slots",
+            dict(
+                zip(
+                    (
+                        "slot_digest",
+                        "revision",
+                        "registration_id",
+                        "record_digest",
+                        "last_event_id",
+                    ),
+                    self._pointer(slot, event_id),
+                    strict=True,
+                )
+            ),
+            keys=("slot_digest",),
+        )
+
+    @contextmanager
+    def _boundary(self):
+        try:
+            yield
+        except (
+            TransactionOutcomeUnknownError,
+            RegistrationPersistenceUnavailable,
+            RegistrationPublicationConflict,
+        ):
+            raise
+        except ExternalRegistrationConflict:
+            raise RegistrationPublicationConflict from None
+        except Exception:
+            raise RegistrationPersistenceUnavailable from None
+
+    @contextmanager
+    def _snapshot(self):
+        with self._boundary(), authority_snapshot(self._connection, self._transactions):
+            yield
+
+    @contextmanager
+    def _mutation(self, scope):
+        self._transactions.require_active_for_connection(scope, connection=self._connection)
+        with self._boundary(), self._transactions.savepoint():
+            yield
+
+
+class SQLServerOAuthClientSetupStore:
+    def __init__(self, database, transactions):
+        self._db, self._transactions = (database, transactions)
+
+    def current(self, connection_id):
+        row = native_row(
+            self._db,
+            (
+                "SELECT (CASE WHEN (LEN((([__core__].core_json_scalar(payload_json,N'$.record',"
+                "N'id',N'1') COLLATE Latin1_General_100_BIN2_UTF8))+N'#')-1)<=4000 THEN "
+                "([__core__].core_json_scalar(payload_json,N'$.record',N'id',N'1') COLLATE "
+                "Latin1_General_100_BIN2_UTF8) END) AS id FROM events WHERE event_type = %(1)s "
+                "AND (CASE WHEN (LEN((([__core__].core_json_scalar(payload_json,N'$.record.pare"
+                "nts',N'connection_id',N'1') COLLATE Latin1_General_100_BIN2_UTF8))+N'#')-1)<=4"
+                "000 THEN ([__core__].core_json_scalar(payload_json,N'$.record.parents',N'conne"
+                "ction_id',N'1') COLLATE Latin1_General_100_BIN2_UTF8) END) = %(2)s ORDER BY "
+                "sequence DESC OFFSET 0 ROWS FETCH NEXT 1 ROWS ONLY"
+            ),
+            (SETUP_EVENT, connection_id),
+        )
+        return self.get(row["id"]) if row else None
+
+    def get(self, operation_id):
+        identity(operation_id)
+        previous = None
+        first = None
+        for row in native_rows(
+            self._db,
+            (
+                "SELECT * FROM events WHERE event_type = %(1)s AND (CASE WHEN "
+                "(LEN((([__core__].core_json_scalar(payload_json,N'$.record',N'id',N'1') "
+                "COLLATE Latin1_General_100_BIN2_UTF8))+N'#')-1)<=4000 THEN "
+                "([__core__].core_json_scalar(payload_json,N'$.record',N'id',N'1') COLLATE "
+                "Latin1_General_100_BIN2_UTF8) END) = %(2)s ORDER BY sequence"
+            ),
+            (SETUP_EVENT, operation_id),
+        ):
+            event = _event(row)
+            if (
+                event.source != SETUP_SOURCE
+                or event.actor_id != "local.node.operator"
+                or set(event.payload) != {"record", "record_digest"}
+            ):
+                raise ValueError("client_setup_journal_invalid")
+            value = OAuthClientSetup(event.payload["record"])
+            if value.digest != event.payload["record_digest"]:
+                raise ValueError("client_setup_journal_invalid")
+            if previous:
+                previous.require_successor(value)
+            elif value.payload["revision"] != 1 or value.payload["state"] != "metadata_review":
+                raise ValueError("client_setup_journal_invalid")
+            previous, first = (value, first or event)
+        if previous:
+            brane = SQLServerBraneStore(self._db, self._transactions).get_brane(operation_id)
+            if brane is None or (brane.brane_type, brane.source_event_id) != (
+                SETUP_SCHEMA,
+                first.id,
+            ):
+                raise ValueError("client_setup_journal_invalid")
+            relation = SQLServerRelationStore(self._db, self._transactions).get_relation(
+                operation_id + "%(source_id)s"
+            )
+            expected = (
+                RelationParticipant("setup", RelationTargetType.BRANE, operation_id, 1),
+                RelationParticipant(
+                    "source_id",
+                    RelationTargetType.BRANE,
+                    previous.payload["parents"]["source_id"],
+                    2,
+                ),
+            )
+            if relation is None or (
+                relation.relation_type,
+                relation.source_event_id,
+                relation.participants,
+            ) != (SETUP_SCHEMA + ".source_id", first.id, expected):
+                raise ValueError("client_setup_journal_invalid")
+        return previous
+
+    def publish(self, scope, expected, value):
+        self._transactions.require_active_for_connection(scope, connection=self._db)
+        if self.current(value.payload["parents"]["connection_id"]) != expected:
+            raise ValueError("client_setup_conflict")
+        if expected and value.payload["id"] == expected.payload["id"]:
+            expected.require_successor(value)
+        elif (
+            value.payload["revision"] != 1
+            or value.payload["state"] != "metadata_review"
+            or (
+                expected
+                and expected.payload["state"] not in ("ready", "declined", "failed_no_effect")
+            )
+        ):
+            raise ValueError("client_setup_conflict")
+        event = SQLServerEventStore(self._db, self._transactions).append(
+            event_type=SETUP_EVENT,
+            source=SETUP_SOURCE,
+            actor_id="local.node.operator",
+            payload={"record": value.payload, "record_digest": value.digest},
+        )
+        if value.payload["revision"] == 1:
+            SQLServerBraneStore(self._db, self._transactions).create_brane(
+                brane_id=value.payload["id"], brane_type=SETUP_SCHEMA, source_event_id=event.id
+            )
+            for name in ("source_id",):
+                SQLServerRelationStore(self._db, self._transactions).create_relation(
+                    relation_id=value.payload["id"] + "%(" + name + ")s",
+                    relation_type=SETUP_SCHEMA + "." + name,
+                    participants=(
+                        RelationParticipant(
+                            "setup", RelationTargetType.BRANE, value.payload["id"], 1
+                        ),
+                        RelationParticipant(
+                            name, RelationTargetType.BRANE, value.payload["parents"][name], 2
+                        ),
+                    ),
+                    source_event_id=event.id,
+                )
+        return self.get(value.payload["id"])

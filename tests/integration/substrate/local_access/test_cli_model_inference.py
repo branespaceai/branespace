@@ -46,6 +46,14 @@ class BranespaceCliTests(LocalCliTestCase):
         with tempfile.TemporaryDirectory() as tmpdir:
             root = Path(tmpdir)
             app_home, plugin_source_root, call_log_path = scoped_fixture(root)
+            module = plugin_source_root / "scoped_model_provider" / "scoped_model_provider.py"
+            module.write_text(
+                module.read_text().replace(
+                    "def handle(request):",
+                    "def handle(request, context):\n"
+                    "    context.record_native_stats({'ai.tokens.input': 3, 'ai.tokens.output': 2})",
+                )
+            )
 
             grant_code, grant_stdout, grant_stderr = self.run_cli(
                 [
@@ -127,6 +135,18 @@ class BranespaceCliTests(LocalCliTestCase):
             self.assertIn("Model inference: succeeded", stdout)
             self.assertIn("scoped: authorized by cli authority", stdout)
             self.assertEqual(call_log_path.read_text(encoding="utf-8"), "called\n")
+            from datetime import UTC, datetime
+
+            from branespace.app.runtime.storage.selection import select_core_storage
+            from branespace.kernel.services.events.token_usage import token_usage_summary
+
+            summary = token_usage_summary(
+                select_core_storage(app_home).native_statistics_repository(),
+                days=30,
+                today=datetime.now(UTC).date(),
+            )
+            self.assertEqual(summary.total_tokens, 5)
+            self.assertEqual(summary.reported_calls, 1)
 
     def test_model_inference_authority_regrant_reports_already_granted(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
@@ -564,7 +584,7 @@ class BranespaceCliTests(LocalCliTestCase):
                     "--model-id",
                     "deterministic.echo",
                     "--input-text",
-                    " ",
+                    "",
                 ]
             )
 
@@ -597,9 +617,7 @@ class BranespaceCliTests(LocalCliTestCase):
                 text_outputs=("scoped: trace failed",),
             )
 
-            with patch(
-                "branespace.app.cli.commands.agentic.agents.invoke_local_model_inference"
-            ) as invoke:
+            with patch("branespace.app.cli.main.invoke_local_model_inference") as invoke:
                 invoke.return_value = result
                 code, stdout, stderr = self.run_cli(
                     [

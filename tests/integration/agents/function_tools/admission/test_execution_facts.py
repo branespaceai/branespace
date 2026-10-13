@@ -41,12 +41,14 @@ from branespace.kernel.domain.tools.agent.authority.scopes import (
     FUNCTION_TOOLS_PROFILE,
     ModelToolsAuthorityScope,
 )
+from branespace.kernel.services.permissions.scoped_grants import ScopedPermissionGrantService
 from tests.contract.tools.agent.test_worker_session_v2 import function_session_binding
 from tests.integration.agents.function_tools.admission import test_run_admission as fixture
 from tests.integration.agents.runs.sequential.execution.test_session_initialization import (
     _initialize,
     _initialized_home,
 )
+from tests.support.substrate.home import sqlite_session_arguments
 
 
 class FunctionToolExecutionFactsTests(unittest.TestCase):
@@ -157,8 +159,6 @@ class FunctionToolExecutionFactsAdmissionTests(unittest.TestCase):
 
     def new_gate(self, execution_facts=None):
         return FunctionToolRunAdmission(
-            connection=self.connection,
-            transactions=self.transactions,
             binding=self.outer,
             job_id=self.prepared.payload["job_id"],
             run_id=self.prepared.payload["run_id"],
@@ -166,6 +166,7 @@ class FunctionToolExecutionFactsAdmissionTests(unittest.TestCase):
             leaf_scopes=(self.leaf,),
             read_current_boundary=self.current_boundary,
             execution_facts=execution_facts,
+            **sqlite_session_arguments(self.connection, self.transactions),
         )
 
     def use_admitted_facts(self):
@@ -189,7 +190,7 @@ class FunctionToolExecutionFactsAdmissionTests(unittest.TestCase):
             self.grant()
             self.derive()
             fresh_payloads = []
-            grant_store = admission_module.SQLiteScopedPermissionGrantStore
+            grant_store = type(self.gate._storage.scoped_permissions)
             read_grant = grant_store.get
 
             def read(store, **key):
@@ -244,14 +245,17 @@ class FunctionToolExecutionFactsAdmissionTests(unittest.TestCase):
         self.derive()
         self.release()
         authority = self.gate.context_egress_scope
-        with self.transactions.transaction():
-            self.grants.revoke(
+        with self.transactions.transaction() as scope:
+            ScopedPermissionGrantService(
+                grants=self.grants, events=self.storage.events, transactions=self.transactions
+            ).revoke_in_current_transaction(
+                scope=scope,
                 caller_plugin_id=self.outer.payload["agent_provider_plugin_id"],
                 capability_name="model.infer",
                 risk_class=RiskClass.HIGH,
                 authority_scope_schema_id=authority.schema_id,
                 authority_scope_digest=authority.digest,
-                revoked_by="fixture.operator",
+                actor_id="fixture.operator",
             )
         with self.assertRaisesRegex(FunctionToolAdmissionError, "tool_scoped_grant_required"):
             self.release()
@@ -273,8 +277,8 @@ class FunctionToolExecutionFactsAdmissionTests(unittest.TestCase):
     def test_admitted_digest_does_not_replace_live_binding_or_owner_custody_check(self):
         facts = self.use_admitted_facts()
         arguments = dict(
-            connection=self.connection,
-            transactions=self.transactions,
+            storage=self.gate._storage,
+            expected_history=self.gate._history,
             binding_digest=facts.binding_digest,
             job_id=self.prepared.payload["job_id"],
             run_id=self.prepared.payload["run_id"],

@@ -13,10 +13,13 @@ from branespace.app.services.extensions.domain_records.authority_ceremony import
     DomainRecordAuthorityInspection,
 )
 from branespace.bootstrap.adapters.secrets.registry import default_secret_vault_registry
+from branespace.kernel.ports.agents.conversation_storage import ConversationStorageProvider
 from branespace.kernel.ports.substrate.secrets import SecretVault
+from branespace.kernel.ports.substrate.transactions import TransactionOutcomeUnknownError
 from branespace.surfaces.http.features.extensions.domain_record_authorities.contracts import (
     DomainRecordAuthorityEndpointConflict,
     DomainRecordAuthorityEndpointNotFound,
+    DomainRecordAuthorityEndpointOutcomeUnknown,
     DomainRecordAuthorityEndpointRejected,
     DomainRecordAuthorityEndpointUnavailable,
     DomainRecordAuthorityListProjection,
@@ -32,6 +35,7 @@ class AppDomainRecordAuthorityEndpoint:
         app_home: Path,
         plugin_source_roots: Iterable[Path],
         mounted_runtime: Any,
+        storage_provider: ConversationStorageProvider,
         vault: SecretVault | None = None,
         route_inspector: Any | None = None,
     ) -> None:
@@ -45,6 +49,7 @@ class AppDomainRecordAuthorityEndpoint:
             app_home=app_home,
             plugin_source_roots=plugin_source_roots,
             mounted_runtime=mounted_runtime,
+            storage_provider=storage_provider,
             vault=vault if vault is not None else default_secret_vault_registry(),
             route_inspector=route_inspector,
         )
@@ -94,6 +99,8 @@ class AppDomainRecordAuthorityEndpoint:
     def _call(self, operation) -> DomainRecordAuthorityProjection:
         try:
             return _projection(operation())
+        except TransactionOutcomeUnknownError:
+            raise DomainRecordAuthorityEndpointOutcomeUnknown from None
         except DomainRecordAuthorityCeremonyNotFound as exc:
             raise DomainRecordAuthorityEndpointNotFound(str(exc)) from None
         except DomainRecordAuthorityCeremonyRejected as exc:

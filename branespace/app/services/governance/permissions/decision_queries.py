@@ -10,17 +10,19 @@ from branespace.app.services.extensions.runtime import (
     PluginRuntimeLoadState,
     load_plugin_runtime_providers,
 )
-from branespace.bootstrap.home.paths import resolve_home
-from branespace.data_layer.sqlite.database.manager import database_path
-from branespace.data_layer.sqlite.governance.permissions.store import (
-    PermissionGrantReadError,
+from branespace.app.services.governance.permissions.storage import (
     read_permission_grants,
+    select_permission_storage,
 )
+from branespace.bootstrap.home.paths import resolve_home
 from branespace.kernel.domain.governance.permissions import (
     PermissionGrantStatus,
     PermissionRequest,
     require_non_empty,
 )
+from branespace.kernel.ports.agents.conversation_storage import ConversationStorageProvider
+from branespace.kernel.ports.extensions.configuration import PluginConfigurationStorageError
+from branespace.kernel.ports.governance.permissions import PermissionGrantReadError
 from branespace.kernel.services.capabilities.registry import ActiveCapabilityRegistry
 from branespace.kernel.services.permissions.broker import PermissionBroker
 
@@ -76,18 +78,28 @@ def inspect_permission_decision(
     capability_name: str,
     plugin_source_roots: Iterable[Path] = (),
     runtime_loading_result: PluginRuntimeLoadingResult | None = None,
+    storage_provider: ConversationStorageProvider | None = None,
 ) -> PermissionDecisionInspectionResult:
     require_non_empty("caller_plugin_id", caller_plugin_id)
     require_non_empty("capability_name", capability_name)
 
     app_home = resolve_home(home)
-    db_path = database_path(app_home)
-    if not db_path.is_file():
+    runtime_source_roots = tuple(plugin_source_roots)
+    try:
+        provider = select_permission_storage(app_home, storage_provider)
+        runtime_result = runtime_loading_result
+        if runtime_result is None:
+            runtime_result = load_plugin_runtime_providers(
+                home=app_home,
+                plugin_source_roots=runtime_source_roots,
+                storage_provider=provider,
+            )
+    except (PermissionGrantReadError, PluginConfigurationStorageError) as exc:
         return unavailable_result(
             app_home=app_home,
             caller_plugin_id=caller_plugin_id,
             capability_name=capability_name,
-            database_error="database missing",
+            database_error=str(exc),
             runtime_lifecycle_error=None,
             runtime_activation_error=None,
             runtime_failures=RuntimeFailureDiagnostics.none(),
@@ -98,12 +110,6 @@ def inspect_permission_decision(
             caller_declares_capability=False,
         )
 
-    runtime_result = runtime_loading_result
-    if runtime_result is None:
-        runtime_result = load_plugin_runtime_providers(
-            home=app_home,
-            plugin_source_roots=plugin_source_roots,
-        )
     diagnostics = provider_diagnostics(
         runtime_result.active_capabilities,
         capability_name=capability_name,
@@ -139,7 +145,11 @@ def inspect_permission_decision(
         grants = tuple(
             record.to_grant()
             for record in read_permission_grants(
-                db_path,
+                app_home,
+                storage_provider=provider,
+                runtime_loading_result=runtime_result,
+                caller_plugin_id=caller_plugin_id,
+                capability_name=capability_name,
                 status=PermissionGrantStatus.ACTIVE,
             )
         )

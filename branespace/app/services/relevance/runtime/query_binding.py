@@ -59,10 +59,15 @@ def resolve_query_binding(
                 else maintenance_scope.digest
             ),
         )
-        require_relevance_host_projection_maintenance_authorization(
-            app_home=resolver._app_home,
-            authority_scope=maintenance_scope,
-        )
+
+        def revalidate_operation_authority() -> None:
+            with resolver._storage.open(readonly=True) as storage, storage.snapshot():
+                require_relevance_host_projection_maintenance_authorization(
+                    authority_scope=maintenance_scope,
+                    storage=storage,
+                )
+
+        revalidate_operation_authority()
         query_child = _PresealedModelEmbeddingChild(
             binding=selected.binding,
             authority_scope=selected.authority_scope,
@@ -77,12 +82,6 @@ def resolve_query_binding(
         if revalidate_local_dependencies is None:
             raise RelevanceHostLocalExecutionUnavailable(
                 "host-local relevance query dependencies are unavailable."
-            )
-
-        def revalidate_operation_authority() -> None:
-            require_relevance_host_projection_maintenance_authorization(
-                app_home=resolver._app_home,
-                authority_scope=maintenance_scope,
             )
 
         def revalidate_release_currentness() -> None:

@@ -1,0 +1,74 @@
+"""Profile reads belong to the mounted generation's captured Core provider.
+
+The preparation index separately checks all configuration changes around
+compilation. These snapshots also reject a changed runtime/history before
+reading a Profile, settings or connection dependencies from that provider.
+"""
+
+from contextlib import contextmanager
+
+from branespace.bootstrap.home.paths import resolve_home
+from branespace.kernel.domain.agents.presets.composition_presets import (
+    AgentRunCompositionPresetStatus,
+)
+from branespace.kernel.domain.agents.presets.sequential_composition_presets import (
+    SequentialAgentRunCompositionPresetRecord,
+    SequentialAgentRunFunctionToolPresetDocument,
+)
+from branespace.kernel.domain.agents.sequential.contracts.sequential_worker_contracts import (
+    AgentRunSequentialWorkerSettings,
+)
+
+
+def runtime_storage_provider(home, generation):
+    publication = generation._publication_metadata
+    if publication is None or publication.home != resolve_home(home):
+        raise ValueError("profile_runtime_publication_unavailable")
+    return publication.storage_provider
+
+
+@contextmanager
+def profile_read_session(home, generation):
+    provider = runtime_storage_provider(home, generation)
+    with provider.session(readonly=True) as session, session.read_snapshot():
+        changes = session.preparation_changes.read(
+            cursor=generation._publication_metadata.cursor, runtime_only=True
+        )
+        if changes.invalidate_all or changes.changed_keys:
+            raise ValueError("profile_runtime_publication_changed")
+        yield session
+
+
+def read_active_profile(home, generation, preset_id, revision):
+    with profile_read_session(home, generation) as session:
+        record = session.agent_profile_presets.get(preset_id)
+    if (
+        type(record) is not SequentialAgentRunCompositionPresetRecord
+        or record.revision != revision
+        or record.status is not AgentRunCompositionPresetStatus.ACTIVE
+        or type(record.document) is not SequentialAgentRunFunctionToolPresetDocument
+    ):
+        raise ValueError("profile_revision_unavailable")
+    return record
+
+
+def read_worker_settings(home, generation, agent):
+    activation = agent.caller_activation
+    with profile_read_session(home, generation) as session:
+        snapshot = session.settings.get(plugin_id=activation.plugin_id)
+    if snapshot is not None and (
+        snapshot.plugin_version != activation.version
+        or snapshot.manifest_digest != activation.manifest_digest
+    ):
+        raise ValueError("profile_settings_activation_changed")
+    return AgentRunSequentialWorkerSettings(
+        {
+            "schema_id": "agent.run.sequential.worker_settings.v1",
+            "schema_version": 1,
+            "plugin_id": activation.plugin_id,
+            "plugin_version": activation.version,
+            "manifest_digest": activation.manifest_digest,
+            "revision": None if snapshot is None else snapshot.revision,
+            "settings": {} if snapshot is None else snapshot.settings,
+        }
+    )

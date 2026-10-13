@@ -14,6 +14,7 @@ from branespace.app.services.models.provider_options import (
     list_model_provider_options_from_mounted_runtime,
 )
 from branespace.app.services.substrate_inspection.statistics.queries import read_token_usage
+from branespace.kernel.ports.substrate.native_stats import NativeStatsRepository
 from branespace.surfaces.http.features.models.contracts import (
     DailyTokenUsageProjection,
     ModelProviderAccountCatalogProjection,
@@ -25,11 +26,13 @@ from branespace.surfaces.http.features.models.contracts import (
 
 
 class AppModelTokenUsageReader:
-    def __init__(self, *, app_home: Path) -> None:
-        self._app_home = app_home
+    def __init__(self, *, repository: NativeStatsRepository) -> None:
+        if repository is None:
+            raise TypeError("Token usage requires a supplied statistics repository.")
+        self._repository = repository
 
     def read_usage(self, *, days: int) -> TokenUsageProjection:
-        result = read_token_usage(self._app_home, days=days)
+        result = read_token_usage(self._repository, days=days)
         fields = asdict(result)
         fields["daily"] = tuple(DailyTokenUsageProjection(**row) for row in fields["daily"])
         return TokenUsageProjection(**fields)

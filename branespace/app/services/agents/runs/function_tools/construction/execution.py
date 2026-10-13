@@ -8,11 +8,15 @@ ordinary conversation generation/revision fence.
 from __future__ import annotations
 
 import json
+from dataclasses import dataclass
 from hashlib import sha256
 from threading import current_thread
 
 from branespace.app.services.agents.runs.function_tools.construction.preparation import (
     seal_function_tool_construction,
+)
+from branespace.app.services.agents.runs.function_tools.inspection.runs import (
+    inspect_function_tool_run_in_storage,
 )
 from branespace.app.services.agents.runs.function_tools.preparation.launch_custody import (
     FunctionToolInitialLaunchCustody,
@@ -23,15 +27,27 @@ from branespace.app.services.agents.runs.sequential.construction.operation.opera
 from branespace.app.services.agents.runs.sequential.construction.operation.source import (
     _SequentialPublicTextSubjectCodec,
 )
-from branespace.app.services.agents.runs.sequential.inspection.sqlite import (
-    SEQUENTIAL_SQLITE_INSPECTION_VOCABULARY,
+from branespace.app.services.agents.runs.sequential.inspection.snapshot import (
     _observation,
 )
-from branespace.app.services.agents.runs.sequential.preparation.initial.persistence import (
-    read_durable_sequential_run_challenge,
+from branespace.app.services.agents.runs.sequential.memory.execution.observation import (
+    SEQUENTIAL_OBSERVATION_CLAIM_EVENT_TYPE,
+    SEQUENTIAL_OBSERVATION_TERMINAL_EVENT_TYPE,
+)
+from branespace.app.services.agents.sessions.lifecycle.command_support import (
+    _require_current_claim,
+)
+from branespace.app.services.agents.sessions.lifecycle.personal_storage import (
+    require_personal_scope,
 )
 from branespace.app.services.agents.sessions.lifecycle.sequential_completion import (
-    require_proven_sequential_completion,
+    require_function_tool_completion_record,
+)
+from branespace.app.services.agents.sessions.personal.sequential_completion import (
+    sequential_turn_session,
+)
+from branespace.app.services.agents.tools.preparation.storage import (
+    runtime_storage_provider,
 )
 from branespace.app.services.construction_flows.claims import _ConstructionFlowClaimRegistry
 from branespace.app.services.construction_flows.contracts import (
@@ -44,10 +60,6 @@ from branespace.app.services.construction_flows.contracts import (
     _ConstructionSubjectSnapshot,
 )
 from branespace.app.services.construction_flows.coordinator import _prepare_construction_flow
-from branespace.data_layer.sqlite.agents.delegations.function_tool_inspection import (
-    read_function_tool_observation,
-)
-from branespace.data_layer.sqlite.database.manager import database_path
 from branespace.kernel.domain.agents.construction.sequential_response_construction import (
     agent_run_sequential_response_construction_authority_binding,
 )
@@ -62,6 +74,8 @@ from branespace.kernel.domain.construction_flows.primitives import (
     ConstructionSinkState,
     Sha256Digest,
 )
+from branespace.kernel.domain.extensions.runtime import Job, Run
+from branespace.kernel.domain.substrate.events import Event
 from branespace.kernel.domain.substrate.json_values import freeze_json_like
 from branespace.kernel.domain.substrate.message_content import (
     message_content_bytes_from_text_blocks,
@@ -72,6 +86,51 @@ from branespace.kernel.domain.tools.agent.authority.response_construction import
 
 _GUARD = object()
 _UNAVAILABLE = "function_tool_response_construction_unavailable"
+
+
+@dataclass(frozen=True, slots=True, repr=False)
+class _ObservationFacts:
+    job: Job
+    run: Run
+    observation_claim_events: tuple[Event, ...]
+    observation_terminal_events: tuple[Event, ...]
+    observation_memory_events: tuple[Event, ...]
+
+
+def _read_observation(storage, turn):
+    """Read bounded facts through the same selected snapshot as consent and Run proof."""
+    job, run = storage.runtime.get_job(turn.job_id), storage.runtime.get_run(turn.run_id)
+    if (
+        job is None
+        or run is None
+        or run.job_id != job.id
+        or job.payload.get("invocation_id") != turn.agent_run_invocation_id
+    ):
+        raise ValueError(_UNAVAILABLE)
+
+    def events(kind):
+        return storage.events.list_events_by_type(
+            event_types=(kind,), invocation_id=turn.agent_run_invocation_id, limit=2
+        )
+
+    claims = events(SEQUENTIAL_OBSERVATION_CLAIM_EVENT_TYPE)
+    terminals = events(SEQUENTIAL_OBSERVATION_TERMINAL_EVENT_TYPE)
+    references = {
+        event_id
+        for terminal in terminals
+        for event_id in (
+            terminal.payload.get("memory_intent_event_id"),
+            terminal.payload.get("memory_outcome_event_id"),
+        )
+        if type(event_id) is str
+    }
+    memory = tuple(
+        sorted(
+            (event for ref in references if (event := storage.events.get_event(ref)) is not None),
+            key=lambda event: event.sequence,
+        )
+    )
+    return _ObservationFacts(job, run, claims, terminals, memory)
 
 
 class _PrivateConstructionCustody:
@@ -94,6 +153,7 @@ class ConstructedFunctionToolOutput(_PrivateConstructionCustody):
     def __init__(self, *, guard, owner, blocks):
         if guard is not _GUARD or not owner.sink_opened:
             raise ValueError(_UNAVAILABLE)
+        self._owner = owner
         self._turn = owner.turn
         self._response = sha256(canonical_json_bytes(owner.response.payload)).digest()
         self._blocks = freeze_json_like(blocks)
@@ -112,15 +172,21 @@ class ConstructedFunctionToolOutput(_PrivateConstructionCustody):
             }
         )
 
-    def claim(self, *, response, turn):
+    def claim(self, *, response, turn, context):
         if (
             self._blocks is None
             or turn != self._turn
             or (sha256(canonical_json_bytes(response.payload)).digest() != self._response)
         ):
             raise ValueError(_UNAVAILABLE)
+        try:
+            # The writer rechecks the same authority and facts before publishing.
+            # No operator is invoked or candidate reconstructed in this transaction.
+            self._owner.require_current_in_session(context)
+        except Exception:
+            raise ValueError(_UNAVAILABLE) from None
         blocks, provenance = self._blocks, self._provenance
-        self._blocks = self._provenance = self._response = self._turn = None
+        self._blocks = self._provenance = self._response = self._turn = self._owner = None
         return blocks, provenance
 
 
@@ -135,6 +201,10 @@ class FunctionToolTurnConstruction(_PrivateConstructionCustody):
         ):
             raise ValueError(_UNAVAILABLE)
         self.prepared, self.turn = custody._prepared, custody._turn
+        self.provider = runtime_storage_provider(
+            self.prepared.profile.home, self.prepared.profile.agent.generation
+        )
+        self.history = self.prepared.computer._storage_history
         self.challenge = custody._token.challenge
         self.custody = custody
         self.thread = current_thread()
@@ -152,56 +222,81 @@ class FunctionToolTurnConstruction(_PrivateConstructionCustody):
         try:
             if plan is not self.plan or current_thread() is not self.thread:
                 raise ValueError
-            self.prepared.construction.require_current()
-            persisted = read_durable_sequential_run_challenge(
-                app_home=self.prepared.profile.home,
-                challenge_id=self.challenge.challenge_id,
-            )
-            if (
-                persisted != self.challenge
-                or persisted.state.value != "consumed"
-                or (
-                    persisted.payload["plan_commitment"]
-                    != self.prepared.prepare_result.plan_commitment
-                    or self.prepared.prepare_result.plan.payload["response_construction"]
-                    != self.prepared.construction.display
-                )
-            ):
-                raise ValueError
-            if self.response is not None:
-                require_proven_sequential_completion(
-                    app_home=self.prepared.profile.home,
-                    response=self.response,
-                    invocation_id=self.turn.agent_run_invocation_id,
-                    execution_profile=self.turn.execution_profile,
-                    bound_turn_id=self.turn.turn_id,
-                )
-                rows = read_function_tool_observation(
-                    database_path=database_path(self.prepared.profile.home),
-                    job_id=self.turn.job_id,
-                    run_id=self.turn.run_id,
-                    invocation_id=self.turn.agent_run_invocation_id,
-                    vocabulary=SEQUENTIAL_SQLITE_INSPECTION_VOCABULARY,
-                )
-                lane, _ = _observation(rows, metadata=rows.job.payload)
-                if lane != self.observation.observation_lane_state or (
-                    tuple(event.id for event in rows.observation_claim_events)
-                    != (
-                        ()
-                        if self.observation.claim_event_id is None
-                        else (self.observation.claim_event_id,)
-                    )
-                    or tuple(event.id for event in rows.observation_terminal_events)
-                    != (
-                        ()
-                        if self.observation.terminal_event_id is None
-                        else (self.observation.terminal_event_id,)
-                    )
-                ):
-                    raise ValueError
+            with sequential_turn_session(
+                self.provider, claimed=self.turn, expected_history=self.history, readonly=True
+            ) as context:
+                self.require_current_in_session(context)
             return ConstructionAdmissionReason.CURRENT
         except Exception:
             return ConstructionAdmissionReason.UNAVAILABLE
+
+    def require_current_in_session(self, context):
+        if (
+            current_thread() is not self.thread
+            or not self.started
+            or self.response is None
+            or self.observation is None
+        ):
+            raise ValueError(_UNAVAILABLE)
+        self.prepared.construction.require_current()
+        storage = context.session
+        storage.history.require_current(self.history)
+        selected = tuple(
+            ("plugin_runtime", stage["provider_plugin_id"])
+            for stage in self.prepared.construction.display["stages"]
+        )
+        if selected:
+            publication = self.prepared.profile.agent.generation._publication_metadata
+            if storage.preparation_changes.read(
+                cursor=publication.cursor, runtime_only=True, scope=context.scope
+            ).affects(selected):
+                raise ValueError(_UNAVAILABLE)
+        principal = require_personal_scope(storage)
+        if storage.conversations.get_private_session(self.turn.conversation_id, principal) is None:
+            raise ValueError(_UNAVAILABLE)
+        _require_current_claim(
+            context.turns.get(self.turn.turn_id),
+            claimed=self.turn,
+            generation_id=self.turn.claimed_generation_id,
+        )
+        persisted = storage.sequential_challenges.get(self.challenge.challenge_id)
+        if (
+            persisted != self.challenge
+            or persisted.state.value != "consumed"
+            or persisted.payload["plan_commitment"] != self.prepared.prepare_result.plan_commitment
+            or self.prepared.prepare_result.plan.payload["response_construction"]
+            != self.prepared.construction.display
+        ):
+            raise ValueError(_UNAVAILABLE)
+        require_function_tool_completion_record(
+            inspect_function_tool_run_in_storage(
+                storage,
+                home=self.prepared.profile.home,
+                job_id=self.turn.job_id,
+                expected_history=self.history,
+            ),
+            payload=self.response.payload,
+            invocation_id=self.turn.agent_run_invocation_id,
+            profile=self.turn.execution_profile,
+            turn_id=self.turn.turn_id,
+        )
+        rows = _read_observation(storage, self.turn)
+        lane, _ = _observation(rows, metadata=rows.job.payload)
+        if lane != self.observation.observation_lane_state or (
+            tuple(event.id for event in rows.observation_claim_events)
+            != (
+                ()
+                if self.observation.claim_event_id is None
+                else (self.observation.claim_event_id,)
+            )
+            or tuple(event.id for event in rows.observation_terminal_events)
+            != (
+                ()
+                if self.observation.terminal_event_id is None
+                else (self.observation.terminal_event_id,)
+            )
+        ):
+            raise ValueError(_UNAVAILABLE)
 
     def revalidate(self, check):
         if check.stage not in self.plan.stages:
@@ -335,5 +430,6 @@ class _Sink(_Adapter):
             agent_run_invocation_id=owner.turn.agent_run_invocation_id,
             artifacts=owner.artifacts,
             _constructed_output=output,
+            expected_history=owner.prepared.computer._storage_history,
         )
         return _ConstructionSinkResult(ConstructionSinkState.SUCCEEDED)

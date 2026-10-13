@@ -2,7 +2,7 @@
 
 import hashlib
 import time
-from contextlib import ExitStack, closing
+from contextlib import ExitStack, nullcontext
 from dataclasses import replace
 from threading import get_ident
 
@@ -16,15 +16,6 @@ from branespace.app.services.governance.authorizations.lifecycle.readiness impor
     resolve_oauth_typed_authorization,
 )
 from branespace.app.services.governance.connections import resolve_global_default_connection
-from branespace.data_layer.sqlite.database.manager import connect_existing_database, database_path
-from branespace.data_layer.sqlite.governance.authorizations.direct_invocations import (
-    SQLiteDirectResourceInvocationStore,
-)
-from branespace.data_layer.sqlite.governance.authorizations.resource_use import (
-    prepare_resource_fences,
-    require_resource_reservation,
-)
-from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
 from branespace.kernel.domain.agents.runs.capability_invocation_traces import (
     capability_invocation_trace_payload,
 )
@@ -32,8 +23,10 @@ from branespace.kernel.domain.capabilities.capability_invocations import (
     CapabilityInvocationResponseEnvelope,
 )
 from branespace.kernel.domain.capabilities.contract_encoding import canonical_json_bytes
+from branespace.kernel.domain.substrate.storage import CoreHistoryAdmission
 from branespace.kernel.domain.tools.agent.declarations.projections import _validate_instance
 from branespace.kernel.domain.tools.agent.values.json_values import bounded_json_value
+from branespace.kernel.ports.substrate.transactions import TransactionOutcomeUnknownError
 
 from .oauth_admission import DirectOAuthAdmission
 from .results import result_from_provider_return
@@ -62,11 +55,12 @@ class _DirectOAuthContext(ProtectedResourceOAuthContext):
 
     def _mark_dispatch(self, record):
         owner = self._owner
-        owner.record = owner.store.mark_dispatch(
+        owner.record = owner.write(
+            owner.store.mark_dispatch,
             expected=owner.record,
             base=owner.base,
             protected_resource_dispatch=record,
-            require_current=owner.require_current,
+            require_current=lambda: owner.require_current(coherent=True),
         )
         return owner.record.dispatch
 
@@ -80,6 +74,7 @@ class _DirectInvocation:
     def __init__(self, prepared, runtime, facet, handler, resources, pre_handler_check):
         self.prepared, self.envelope, self.handler = prepared, prepared.request_envelope, handler
         self._thread, self._open, self.record = get_ident(), True, None
+        self._writer_unknown = False
         self._pre_handler_check = pre_handler_check
         self.deadline_ns = time.monotonic_ns() + 60_000_000_000
         self.deadline_epoch_ms = time.time_ns() // 1_000_000 + 60_000
@@ -89,6 +84,29 @@ class _DirectInvocation:
             source_roots=prepared.plugin_source_roots,
         )
         self.scope = resources.enter_context(self.mounted.open_operation_scope())
+        publication = runtime._publication_metadata
+        self.provider = prepared._storage_provider
+        if (
+            self.provider is None
+            or publication is None
+            or publication.home != prepared.preparation.app_home
+            or type(publication.history) is not CoreHistoryAdmission
+        ):
+            raise ValueError("oauth_direct_storage_unavailable")
+        self.storage = resources.enter_context(self.provider.session())
+        self.transactions = self.storage.transactions
+        self.store = self.storage.direct_resource_invocations
+        self._history_reader = self.storage.history
+        self.history = publication.history
+        with self.storage.read_snapshot():
+            if (publication.cursor.store_id, publication.cursor.history_id) != (
+                self.history.identity.store_id,
+                self.history.history_id,
+            ):
+                raise ValueError("oauth_direct_storage_history_changed")
+            self._require_storage()
+            if self.store.get(self.envelope.invocation_id) is not None:
+                raise ValueError("oauth_direct_invocation_already_used")
         self.connection_type_id = facet.descriptor.payload["connection_type_id"]
         self.authorization = self._authorization(maintenance=True)
         parent = self.authorization.origin.consumer_binding
@@ -111,15 +129,6 @@ class _DirectInvocation:
         _validate_instance(
             self.family.request_projection.package.request_schema, self.envelope.payload
         )
-        self.database = resources.enter_context(
-            closing(connect_existing_database(database_path(prepared.preparation.app_home)))
-        )
-        self.transactions = SQLiteUnitOfWork(self.database)
-        self.store = SQLiteDirectResourceInvocationStore(
-            self.database, transactions=self.transactions
-        )
-        if self.store.get(self.envelope.invocation_id) is not None:
-            raise ValueError("oauth_direct_invocation_already_used")
         self.base = capability_invocation_trace_payload(
             **{
                 key: getattr(self.envelope, key)
@@ -148,6 +157,7 @@ class _DirectInvocation:
             home=self.prepared.preparation.app_home,
             plugin_source_roots=self.prepared.plugin_source_roots,
             connection_type_id=self.connection_type_id,
+            storage_provider=self.provider,
         )
         if not default.available:
             raise ValueError("oauth_direct_default_unavailable")
@@ -158,9 +168,37 @@ class _DirectInvocation:
             provider_id=self.envelope.selected_provider_id,
             connection_id=default.default_connection_id,
             maintenance=maintenance,
+            storage_provider=self.provider,
         )
 
-    def require_current(self, *, maintenance=False):
+    def _require_storage(self):
+        if (
+            self._writer_unknown
+            or self.storage.transactions is not self.transactions
+            or self.storage.direct_resource_invocations is not self.store
+            or self.storage.history is not self._history_reader
+        ):
+            raise ValueError("oauth_direct_storage_participants_changed")
+        self.storage.require_coherent_read()
+        self.storage.history.require_current(self.history)
+
+    def write(self, operation, **values):
+        if self._writer_unknown:
+            raise ValueError("oauth_direct_writer_unavailable")
+        try:
+            return operation(**values)
+        except TransactionOutcomeUnknownError:
+            # Provider-facing contexts sanitize exceptions. Retain uncertainty
+            # at its owner before that sanitization can erase the writer state.
+            self._writer_unknown = True
+            raise
+
+    def inspect(self):
+        with self.storage.read_snapshot():
+            self._require_storage()
+            return self.store.get(self.envelope.invocation_id)
+
+    def require_current(self, *, maintenance=False, coherent=False):
         from .queries import revalidate_prepared_invocation
 
         if not self._open or get_ident() != self._thread or time.monotonic_ns() >= self.deadline_ns:
@@ -180,13 +218,13 @@ class _DirectInvocation:
             or current.metadata != self.authorization.metadata
         ):
             raise ValueError("oauth_direct_authorization_stale")
-        if self.record is not None:
-            observed = self.store.get(self.envelope.invocation_id)
-            if observed != self.record or observed.settlement is not None:
-                raise ValueError("oauth_direct_invocation_stale")
-            require_resource_reservation(
-                self.database, self.transactions, self.record.reservation, kind="capability"
-            )
+        with nullcontext() if coherent else self.storage.read_snapshot():
+            self._require_storage()
+            if self.record is not None:
+                observed = self.store.get(self.envelope.invocation_id)
+                if observed != self.record or observed.settlement is not None:
+                    raise ValueError("oauth_direct_invocation_stale")
+                self.store.require_oauth_fence(self.record.reservation)
 
     def reserve(self):
         self._refresh_before_reservation()
@@ -198,12 +236,17 @@ class _DirectInvocation:
             "request_digest": "sha256:"
             + hashlib.sha256(canonical_json_bytes(self.envelope.payload)).hexdigest(),
         }
-        value["oauth_fences"] = prepare_resource_fences(
-            self.database, self.transactions, value, kind="capability"
+        with self.storage.read_snapshot():
+            self._require_storage()
+            value["oauth_fences"] = self.store.prepare_oauth_fences(value)
+        self.record = self.write(
+            self.store.reserve,
+            base=self.base,
+            reservation=value,
+            require_current=lambda: self.require_current(coherent=True),
         )
-        self.record = self.store.reserve(
-            base=self.base, reservation=value, require_current=self.require_current
-        )
+        if self.inspect() != self.record:
+            raise ValueError("oauth_direct_acknowledgement_unknown")
 
     def _refresh_before_reservation(self):
         from branespace.app.services.governance.authorizations.lifecycle.refresh import (
@@ -232,6 +275,7 @@ class _DirectInvocation:
                 expected_pointer_digest=value_digest(POINTER_SCHEMA_ID, before.snapshot.pointer),
                 operation_deadline_epoch_ms=self.deadline_epoch_ms,
                 vault=self.prepared.vault,
+                storage_provider=self.provider,
             )
             after = self._authorization()
             if (
@@ -245,7 +289,7 @@ class _DirectInvocation:
     def settle(self, *, state, diagnostic=None, admission=None):
         # Read the actual marker after any uncertain acknowledgement. A caller's
         # old in-memory stage never proves that dispatch did not happen.
-        current = self.store.get(self.envelope.invocation_id)
+        current = self.inspect()
         if current is None:
             raise ValueError("oauth_direct_invocation_unavailable")
         if current.settlement is not None:
@@ -261,7 +305,8 @@ class _DirectInvocation:
         if current.dispatch is not None and state != "succeeded":
             state = "outcome_unknown"
         self.record = current
-        self.record = self.store.settle(
+        self.record = self.write(
+            self.store.settle,
             expected=current,
             base=self.base,
             settlement={
@@ -269,8 +314,16 @@ class _DirectInvocation:
                 "diagnostic_code": diagnostic,
                 "response_admission_digest": admission,
             },
-            require_evidence=self.require_current if state == "succeeded" else lambda: None,
+            require_evidence=(
+                lambda: (
+                    self.require_current(coherent=True)
+                    if state == "succeeded"
+                    else self._require_storage()
+                )
+            ),
         )
+        if self.inspect() != self.record:
+            raise ValueError("oauth_direct_acknowledgement_unknown")
         return self.record
 
     def close(self):
@@ -297,6 +350,9 @@ def invoke_oauth_provider_if_selected(*, prepared, runtime, handler, pre_handler
         )
         return replace(
             result,
+            _storage_provider=prepared._storage_provider,
+            _storage_history=None if owner is None else owner.history,
+            _direct_resource_invocation=True,
             invocation_reason="Protected-resource invocation unavailable.",
             provider_error_type=None if state == "unavailable" else result.provider_error_type,
             provider_error_reason=None if state == "unavailable" else result.provider_error_reason,
@@ -346,12 +402,23 @@ def invoke_oauth_provider_if_selected(*, prepared, runtime, handler, pre_handler
             if result.invocation_state != "succeeded":
                 raise ValueError("oauth_direct_response_invalid")
             owner.settle(state="succeeded", admission=admission)
-            return result
+            return replace(
+                result,
+                _storage_provider=owner.provider,
+                _storage_history=owner.history,
+                _direct_resource_invocation=True,
+            )
         except BaseException as exc:
             state = "provider_failed"
-            if owner is not None:
+            if isinstance(exc, TransactionOutcomeUnknownError) or (
+                owner is not None and owner._writer_unknown
+            ):
+                # Exclude the original writer before any recovery write. A new
+                # connection or an absent read is not proof of its outcome.
+                state = "outcome_unknown"
+            elif owner is not None:
                 try:
-                    current = owner.store.get(owner.envelope.invocation_id)
+                    current = owner.inspect()
                     if current is not None:
                         settled = (
                             current if current.settlement is not None else owner.settle(state=state)

@@ -11,6 +11,7 @@ from typing import Any
 from branespace.app.runtime.computer.execution_terminal import (
     open_local_computer_execution_controlling_terminal,
 )
+from branespace.app.runtime.storage.selection import select_core_storage
 from branespace.app.services.computer_executions.approvals.presenter import (
     LocalComputerExecutionPresenterState,
     approve_prepared_supervised_computer_execution_from_local_controlling_terminal,
@@ -166,13 +167,16 @@ def run_computer_resources_list(args: argparse.Namespace) -> int:
     exit_code = 1
     try:
         app_home = resolve_home(args.home)
+        storage_provider = select_core_storage(app_home).conversation_storage()
         mounted_runtime = load_and_mount_plugin_runtime(
             home=app_home,
+            storage_provider=storage_provider,
             plugin_source_roots=_plugin_source_roots(args),
         )
         asyncio.run(mounted_runtime.start())
         records = list_mounted_computer_resources(
             home=app_home,
+            storage_provider=storage_provider,
             catalog=mounted_runtime.computer_resources,
         )
         _print_canonical_json(_resource_record_payloads(records))
@@ -201,15 +205,18 @@ def run_computer_executions_execute(args: argparse.Namespace) -> int:
     exit_code = 1
     try:
         app_home = resolve_home(args.home)
+        storage_provider = select_core_storage(app_home).conversation_storage()
         source_roots = _plugin_source_roots(args)
         mounted_runtime = load_and_mount_plugin_runtime(
             home=app_home,
+            storage_provider=storage_provider,
             plugin_source_roots=source_roots,
         )
         asyncio.run(mounted_runtime.start())
 
         records = list_mounted_computer_resources(
             home=app_home,
+            storage_provider=storage_provider,
             catalog=mounted_runtime.computer_resources,
         )
         record_payloads = _resource_record_payloads(records)
@@ -221,6 +228,7 @@ def run_computer_executions_execute(args: argparse.Namespace) -> int:
         gates = ComputerExecutionProcessGates()
         service = DirectSupervisedComputerExecutionService(
             app_home=app_home,
+            storage_provider=storage_provider,
             catalog=mounted_runtime.computer_resources,
             process_gates=gates,
         )
@@ -241,6 +249,7 @@ def run_computer_executions_execute(args: argparse.Namespace) -> int:
         presenter_state = (
             approve_prepared_supervised_computer_execution_from_local_controlling_terminal(
                 app_home=app_home,
+                storage_provider=storage_provider,
                 packet_payload=packet_payload,
             )
         )
@@ -294,6 +303,7 @@ def run_computer_executions_approve(args: argparse.Namespace) -> int:
     try:
         state = approve_supervised_computer_execution_from_local_controlling_terminal(
             app_home=resolve_home(args.home),
+            storage_provider=select_core_storage(resolve_home(args.home)).conversation_storage(),
         )
     except Exception, KeyboardInterrupt:
         _print_fixed_error("Computer execution approval failed.")
@@ -306,6 +316,7 @@ def run_computer_executions_show(args: argparse.Namespace) -> int:
     try:
         inspection = inspect_computer_execution_operation(
             home=resolve_home(args.home),
+            storage_provider=select_core_storage(resolve_home(args.home)).conversation_storage(),
             operation_id=args.operation_id,
         )
     except Exception:

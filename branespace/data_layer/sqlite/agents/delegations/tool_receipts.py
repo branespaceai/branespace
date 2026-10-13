@@ -2,19 +2,17 @@
 
 from __future__ import annotations
 
+import sqlite3
 from contextlib import closing
-from dataclasses import dataclass
 
 from branespace.data_layer.sqlite.agents.delegations.inspection import (
     SQLiteSequentialInspectionReader,
-    SQLiteSequentialMoveFactRows,
 )
 from branespace.data_layer.sqlite.agents.delegations.store import (
     SQLiteSequentialRunDelegationStore,
 )
 from branespace.data_layer.sqlite.agents.delegations.tool_invocations import (
     SQLiteToolInvocationStore,
-    ToolInvocationRecord,
 )
 from branespace.data_layer.sqlite.agents.delegations.tool_operation_approvals import (
     SQLiteToolOperationApprovalStore,
@@ -27,9 +25,6 @@ from branespace.data_layer.sqlite.extensions.runtime.store import SQLiteRuntimeS
 from branespace.data_layer.sqlite.substrate.events.store import SQLiteEventStore
 from branespace.data_layer.sqlite.transactions.snapshots import sqlite_read_snapshot
 from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
-from branespace.kernel.domain.agents.sequential.admission.sequential_run_delegations import (
-    SequentialRunDelegation,
-)
 from branespace.kernel.domain.agents.sequential.contracts.sequential_recorded_job_metadata import (
     validate_recorded_sequential_agent_run_job_metadata,
 )
@@ -42,34 +37,20 @@ from branespace.kernel.domain.agents.sequential.contracts.sequential_session_met
 from branespace.kernel.domain.extensions.runtime import (
     JOB_CREATED_EVENT_TYPE,
     RUN_CREATED_EVENT_TYPE,
-    Job,
-    Run,
 )
-from branespace.kernel.domain.substrate.events import Event
-from branespace.kernel.domain.tools.agent.authority.approvals import ToolOperationApproval
 from branespace.kernel.domain.tools.agent.execution.operations import TOOL_INVOCATION_MOVE_TYPE
 from branespace.kernel.domain.tools.agent.values.primitives import (
     MAX_PROPOSALS,
     MAX_TOOL_CALLS,
     require_correlation_id,
 )
+from branespace.kernel.ports.tools.inspection import (
+    FunctionToolReceiptRows as FunctionToolReceiptRows,
+)
 
 
 class FunctionToolReceiptReadError(RuntimeError):
     """No provider data or raw persistence exception crosses this read boundary."""
-
-
-@dataclass(frozen=True, slots=True, repr=False)
-class FunctionToolReceiptRows:
-    job: Job
-    run: Run
-    delegation: SequentialRunDelegation
-    root_events: tuple[Event, ...]
-    invocations: tuple[ToolInvocationRecord, ...]
-    approvals: tuple[ToolOperationApproval, ...]
-    rejections: tuple[Event, ...]
-    source_models: tuple[SQLiteSequentialMoveFactRows, ...]
-    invocation_events: tuple[Event, ...]
 
 
 class SQLiteFunctionToolReceiptReader:
@@ -187,3 +168,10 @@ class SQLiteFunctionToolReceiptReader:
             tuple(sources),
             invocation_events,
         )
+
+    def read_in_transaction(self, connection, job_id):
+        """Retain the complete SQLite reader inside a selected session snapshot."""
+        require_correlation_id(job_id)
+        if not isinstance(connection, sqlite3.Connection) or not connection.in_transaction:
+            raise FunctionToolReceiptReadError("function_tool_receipt_snapshot_required")
+        return self._read(connection, job_id)

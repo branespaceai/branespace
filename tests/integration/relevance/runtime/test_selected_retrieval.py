@@ -1,0 +1,243 @@
+"""Real Local Vector retrieval through selected Core storage and the HTTP surface."""
+
+import tempfile
+import unittest
+from dataclasses import replace
+from pathlib import Path
+from unittest.mock import patch
+from uuid import uuid4
+
+from fastapi.testclient import TestClient
+
+from branespace.app.server.features.relevance_federation.composition import (
+    AppRelevanceFederationEndpoint,
+)
+from branespace.kernel.domain.relevance.query_history import QUERY_OPERATION_EVENT
+from tests.integration.relevance.custody import test_selected_sources as sources
+from tests.integration.relevance.federation.test_http import AUTHORIZATION, _route_app
+from tests.integration.relevance.runtime import test_selected_planner as planner
+from tests.integration.relevance.runtime import test_selected_reindex as reindex
+from tests.integration.relevance.runtime import test_selected_worker as worker
+from tests.integration.substrate.restore.native.fixture import PostgreSQLRestoreFixture
+
+
+class SelectedRetrievalContract:
+    arrange = worker.SelectedWorkerContract.arrange
+    message = worker.SelectedWorkerContract.message
+    prepare = worker.SelectedWorkerContract.prepare
+    route = worker.SelectedWorkerContract.route
+    authorize = worker.SelectedWorkerContract.authorize
+    finish = worker.SelectedWorkerContract.finish
+    conversation = sources.SelectedSourcesContract.conversation
+    revoke = worker.SelectedWorkerContract.revoke
+    inspect_index = reindex.SelectedReindexContract.inspect
+    confirm_reindex = reindex.SelectedReindexContract.confirm
+    upgrade_model = reindex.SelectedReindexContract.upgrade_model
+    upgrade_participant = reindex.SelectedReindexContract.upgrade_participant
+    authorize_current = reindex.SelectedReindexContract.authorize_current
+
+    def prepare_index(self):
+        self.prepare()
+        self.target_conversation = self.conversation()
+        self.target, _ = self.message(
+            self.target_conversation, text="Synthetic related private retrieval material"
+        )
+        self.maintenance_authorization = self.authorize()
+        service = self.composition.maintenance_runtime.service
+        result = service.reconcile()
+        self.assertEqual((result.created, result.unavailable), (1, 0), result)
+        self.finish(service, self.maintenance_authorization)
+        self.bind_client()
+
+    def bind_client(self):
+        endpoint = AppRelevanceFederationEndpoint(
+            query_service=self.composition.query_service,
+            authorization_ceremony=self.composition.authorization_ceremony,
+            maintenance_runtime=self.composition.maintenance_runtime,
+            maintenance_authorization_ceremony=self.composition.maintenance_authorization_ceremony,
+        )
+        self.client = self.enterContext(TestClient(_route_app(endpoint)))
+
+    def authorize_query(self):
+        response = self.client.get(
+            planner.API + "/authorizations",
+            headers=AUTHORIZATION,
+            params={"focus_session_id": self.focus},
+        )
+        self.assertEqual(response.status_code, 200, response.text)
+        (route,) = response.json()["routes"]
+        self.assertIn(route["state"], ("permission_needed", "authorized"), route)
+        if route["state"] == "permission_needed":
+            response = self.client.post(
+                planner.API + "/authorizations/grant",
+                headers=AUTHORIZATION,
+                json={
+                    "focus_session_id": self.focus,
+                    "source_plugin_id": route["source_plugin_id"],
+                    "authority_scope_digest": route["authority_scope_digest"],
+                    "authorize_exact_scope": True,
+                },
+            )
+            self.assertEqual(response.status_code, 200, response.text)
+
+    def query_facts(self):
+        with self.storage.session(readonly=True) as session, session.read_snapshot():
+            return tuple(session.events.list_events_by_type(event_types=(QUERY_OPERATION_EVENT,)))
+
+    def query(self):
+        return self.client.post(
+            planner.API + "/query",
+            headers=AUTHORIZATION,
+            json={"focus_session_id": self.focus, "max_results": 8},
+        )
+
+    def test_real_query_returns_indexed_private_target(self):
+        self.prepare_index()
+        self.authorize_query()
+        result = self.query()
+        self.assertEqual(result.status_code, 200, result.text)
+        self.assertEqual(result.headers["cache-control"], "no-store")
+        self.assertTrue(result.json()["results"], result.text)
+        self.assertIn(self.target, result.text)
+        self.assertEqual(self.call_log.read_text().splitlines(), ["called"])
+        facts = self.query_facts()
+        self.assertEqual(
+            [event.payload["record"]["state"] for event in facts],
+            ["prepared", "prepared", "in_flight", "succeeded"],
+        )
+        record = facts[-1].payload["record"]
+        self.assertEqual(record["focus_session_id"], self.focus)
+        with self.storage.session(readonly=True) as session, session.read_snapshot():
+            operation = session.relevance_queries.get(record["operation_id"])
+            self.assertEqual(operation.state.value, "succeeded")
+
+    def reject_after_provider_response(self, intervene):
+        owner = self.composition.query_service
+        response_is_current = owner._response_is_current
+        observations = []
+
+        def change_before_release(*args, **values):
+            observations.append(values["response"])
+            self.assertTrue(values["response"].payload["claims"])
+            if len(observations) == 1:
+                intervene()
+            return response_is_current(*args, **values)
+
+        with patch.object(owner, "_response_is_current", change_before_release):
+            result = self.query()
+        self.assertTrue(observations)
+        self.assertEqual(result.status_code, 503, result.text)
+        self.assertNotIn(self.target, result.text)
+        self.assertNotIn("results", result.json())
+        self.assertEqual(self.call_log.read_text().splitlines(), ["called"])
+        self.assertNotEqual(self.query_facts()[-1].payload["record"]["state"], "succeeded")
+
+    def test_maintenance_revocation_after_provider_response_withholds_results(self):
+        self.prepare_index()
+        self.authorize_query()
+        self.reject_after_provider_response(lambda: self.revoke(self.maintenance_authorization))
+
+    def test_corpus_commit_after_provider_response_withholds_results_without_indexing(self):
+        self.prepare_index()
+        self.authorize_query()
+        service = self.composition.maintenance_runtime.service
+        original = service.read_recovery_record(self.inspect_index(self.client)["job_id"])
+        self.reject_after_provider_response(
+            lambda: self.message(
+                self.target_conversation, text="Synthetic newly committed material"
+            )
+        )
+        self.assertEqual(service.read_recovery_record(original.job_id), original)
+
+    def test_fresh_promotion_rejects_retained_generation_and_new_query_uses_replacement(self):
+        self.prepare_index()
+        self.authorize_query()
+        owner = self.composition.query_service
+        lane_is_current = owner._lane_is_current
+        retained = []
+
+        def capture_lane(*args, **values):
+            if values["host_projection"] is not None:
+                retained.append((args, values))
+            return lane_is_current(*args, **values)
+
+        with patch.object(owner, "_lane_is_current", capture_lane):
+            result = self.query()
+        self.assertEqual(result.status_code, 200, result.text)
+        self.assertTrue(retained)
+        prior = self.inspect_index(self.client)
+        response = self.confirm_reindex(self.client, prior)
+        self.assertEqual(response.status_code, 200, response.text)
+        self.finish(
+            self.composition.maintenance_runtime.service, self.maintenance_authorization, calls=2
+        )
+        args, values = retained[-1]
+        self.assertFalse(lane_is_current(*args, **values))
+        self.authorize_query()
+        result = self.query()
+        self.assertEqual(result.status_code, 200, result.text)
+        self.assertIn(self.target, result.text)
+        self.assertNotEqual(self.inspect_index(self.client)["job_id"], prior["job_id"])
+        self.assertEqual(self.call_log.read_text().splitlines(), ["called", "called"])
+
+    def test_foreign_projection_history_denies_before_query_custody(self):
+        self.prepare_index()
+        self.authorize_query()
+        before = self.query_facts()
+        selected = self.composition.query_service._projection_storage
+        foreign_history = str(uuid4())
+        foreign = replace(
+            selected.history,
+            history_id=foreign_history,
+            identity=replace(selected.history.identity, history_id=foreign_history),
+        )
+        with patch.object(selected, "_history", foreign):
+            result = self.query()
+        self.assertEqual(result.status_code, 503, result.text)
+        self.assertEqual(self.query_facts(), before)
+        self.assertEqual(self.call_log.read_text().splitlines(), ["called"])
+
+    def test_query_owner_restart_retains_index_and_old_terminal_receipt(self):
+        self.prepare_index()
+        self.authorize_query()
+        self.assertEqual(self.query().status_code, 200)
+        before = self.query_facts()
+        self.composition.query_service._settlement_recovery.stop()
+        self.composition = planner.create_production_relevance_composition(
+            app_home=self.home, plugin_source_roots=(self.catalog,), mounted_runtime=self.mounted
+        )
+        self.addCleanup(self.composition.query_service._settlement_recovery.stop)
+        self.bind_client()
+        result = self.query()
+        self.assertEqual(result.status_code, 200, result.text)
+        self.assertIn(self.target, result.text)
+        self.assertEqual(self.query_facts()[: len(before)], before)
+        self.assertNotEqual(
+            self.query_facts()[-1].payload["record"]["operation_id"],
+            before[-1].payload["record"]["operation_id"],
+        )
+        self.assertEqual(self.call_log.read_text().splitlines(), ["called"])
+
+    def test_compatible_model_upgrade_queries_retained_vectors_without_embedding(self):
+        self.prepare_index()
+        self.upgrade_model()
+        self.authorize_current()
+        self.bind_client()
+        self.authorize_query()
+        result = self.query()
+        self.assertEqual(result.status_code, 200, result.text)
+        self.assertIn(self.target, result.text)
+        self.assertEqual(self.call_log.read_text().splitlines(), ["called"])
+
+
+class SQLiteSelectedRetrievalTests(SelectedRetrievalContract, unittest.TestCase):
+    setUp = reindex.SQLiteSelectedReindexTests.setUp
+
+
+class PostgreSQLSelectedRetrievalTests(SelectedRetrievalContract, PostgreSQLRestoreFixture):
+    def setUp(self):
+        super().setUp()
+        self.home = Path(self.enterContext(tempfile.TemporaryDirectory())) / "home"
+        with self.provider().session(readonly=True) as session, session.read_snapshot():
+            self.history = session.history.current()
+        self.storage = self.provider(self.history)

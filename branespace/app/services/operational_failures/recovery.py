@@ -1,9 +1,11 @@
 """Explicit recovery admission; operation owners retain every effect fence."""
 
+from contextlib import nullcontext
+
 from branespace.app.services.governance.permissions.decision_queries import (
     decide_registered_permission,
 )
-from branespace.data_layer.sqlite.extensions.plugins.store import SQLitePluginLifecycleStore
+from branespace.bootstrap.home.paths import resolve_home
 from branespace.kernel.domain.governance.permissions import (
     PermissionGrant,
     PermissionRequest,
@@ -19,8 +21,8 @@ from branespace.kernel.services.capabilities.registry import (
     ActivePluginDescriptor,
 )
 
-from .commands import operational_connection, service_for_connection
 from .dtos import RecoveryOutcome
+from .storage import operational_storage
 
 _CALLER = "kernel.operational.operator"
 _OWNER = "kernel.operational.recovery"
@@ -35,11 +37,22 @@ _ACTIONS = {
 
 
 class OperationalRecovery:
-    def __init__(self, *, home, mounted_runtime, plugin_source_roots=(), maintenance_service=None):
-        self.home = home
+    def __init__(
+        self,
+        *,
+        home,
+        mounted_runtime,
+        plugin_source_roots=(),
+        maintenance_service=None,
+        storage_provider,
+        expected_history=None,
+    ):
+        self.home = resolve_home(home)
         self.mounted = mounted_runtime
         self.roots = tuple(plugin_source_roots)
         self.maintenance = maintenance_service
+        self.provider = storage_provider
+        self.history = expected_history
         self.registry = ActiveCapabilityRegistry.from_descriptors(
             active_plugins=(
                 ActivePluginDescriptor(_CALLER, (_INSPECT, _INDEX)),
@@ -56,14 +69,15 @@ class OperationalRecovery:
         )
         self.registry.seal()
 
-    def require_current_plugin(self, connection, plugin_id):
+    def require_current_plugin(self, owner, plugin_id):
         from branespace.app.services.extensions.runtime.mounted.mounted_currentness import (
             _require_mounted_runtime_current,
         )
 
-        lifecycle = SQLitePluginLifecycleStore(connection).get(plugin_id)
+        lifecycle = owner.lifecycle.get(plugin_id)
         if lifecycle is None or lifecycle.state.value != "enabled" or self.mounted is None:
             raise OperationalStatusUnavailable("recovery plugin is unavailable")
+        owner.require_runtime_history(self.mounted)
         return _require_mounted_runtime_current(
             home=self.home,
             plugin_source_roots=self.roots,
@@ -71,16 +85,25 @@ class OperationalRecovery:
             selected_plugin_ids=(plugin_id,),
         )
 
-    def _admit(self, connection, action):
+    def _require_maintenance_owner(self, owner):
+        maintenance = self.maintenance
+        if (
+            maintenance is None
+            or resolve_home(maintenance.app_home) != self.home
+            or maintenance._storage.history != owner.history
+            or (maintenance._storage.provider is None) != (owner.session is None)
+        ):
+            raise OperationalStatusUnavailable("indexing recovery owner changed")
+
+    def _admit(self, owner, action):
         self._require_registered_action(action)
-        runtime = self.require_current_plugin(connection, action.plugin_id)
+        runtime = self.require_current_plugin(owner, action.plugin_id)
         descriptor = self.registry.descriptor_for(action.capability_id)
         grants = ()
         if action.action_id in ("retry_indexing", "check_indexing_outcome", "rebuild_index"):
             from .relevance import preflight_indexing_action
 
-            if self.maintenance is None:
-                raise OperationalStatusUnavailable("indexing recovery is unavailable")
+            self._require_maintenance_owner(owner)
             # The owner proves exact target custody. Rebuild authority permits only
             # retiring the unfinished index; successor work needs normal grants.
             # The owner rechecks currentness before every effect.
@@ -90,7 +113,7 @@ class OperationalRecovery:
         elif action.action_id == "check_request_outcome" and action.capability_id == _INSPECT:
             from .uncertainty import tool_recovery_binding
 
-            binding = tool_recovery_binding(connection=connection, action=action)
+            binding = tool_recovery_binding(journal=owner.tools, action=action)
             identities = tuple(
                 (item.plugin_id, item.manifest_digest, item.runtime_artifact_revision)
                 for item in runtime.activated_manifest_digests
@@ -112,40 +135,54 @@ class OperationalRecovery:
         if _ACTIONS.get(action.action_id) != (action.capability_id, action.mode):
             raise OperationalStatusUnavailable("recovery action is not registered")
 
-    def _inspect(self, connection, failure, action):
-        self._require_registered_action(action)
-        self.require_current_plugin(connection, action.plugin_id)
-        decision = decide_registered_permission(
-            active_capabilities=self.registry, request=PermissionRequest(_CALLER, _INSPECT)
-        )
-        if not decision.allowed:
-            raise OperationalStatusUnavailable("recovery inspection is unavailable")
-        if action.action_id in ("retry_indexing", "check_indexing_outcome", "rebuild_index"):
-            from .relevance import inspect_indexing_recovery
+    def _inspect(self, owner, failure, action, *, scope=None):
+        indexing = action.action_id in ("retry_indexing", "check_indexing_outcome", "rebuild_index")
+        if scope is not None:
+            # Only local tool-ledger inspection may borrow the result writer.
+            # Index inspection can import a private receipt through its owner.
+            if indexing:
+                raise OperationalStatusUnavailable("indexing inspection requires detached custody")
+            owner.transactions.require_active(scope)
+        with owner.snapshot() if scope is None else nullcontext():
+            self._require_registered_action(action)
+            self.require_current_plugin(owner, action.plugin_id)
+            decision = decide_registered_permission(
+                active_capabilities=self.registry, request=PermissionRequest(_CALLER, _INSPECT)
+            )
+            if not decision.allowed:
+                raise OperationalStatusUnavailable("recovery inspection is unavailable")
+            if indexing:
+                self._require_maintenance_owner(owner)
+            else:
+                self._admit(owner, action)
+                from .uncertainty import inspect_tool_outcome
 
-            if self.maintenance is None:
-                raise OperationalStatusUnavailable("indexing recovery is unavailable")
-            return inspect_indexing_recovery(self.maintenance, failure, action)
-        self._admit(connection, action)
-        from .uncertainty import inspect_tool_outcome
+                return inspect_tool_outcome(journal=owner.tools, failure=failure, action=action)
+        from .relevance import inspect_indexing_recovery
 
-        return inspect_tool_outcome(connection=connection, failure=failure, action=action)
+        return inspect_indexing_recovery(self.maintenance, failure, action)
 
-    def _execute(self, connection, failure, action):
+    def _execute(self, owner, failure, action):
         if action.action_id in ("retry_indexing", "check_indexing_outcome", "rebuild_index"):
             from .relevance import execute_indexing_action
 
+            self._require_maintenance_owner(owner)
             return execute_indexing_action(self.maintenance, failure, action)
         from .uncertainty import inspect_tool_outcome
 
-        resolved, evidence = inspect_tool_outcome(
-            connection=connection, failure=failure, action=action
-        )
+        with owner.snapshot():
+            resolved, evidence = inspect_tool_outcome(
+                journal=owner.tools, failure=failure, action=action
+            )
         return ("succeeded" if resolved else "inconclusive", resolved, evidence)
 
     def recover(self, *, failure_id, action_id, expected_revision, request_id):
-        with operational_connection(self.home) as connection:
-            service, transactions, store = service_for_connection(connection)
+        with operational_storage(provider=self.provider, expected_history=self.history) as owner:
+            service, transactions, store = (
+                owner.service,
+                owner.transactions,
+                owner.store,
+            )
             with transactions.transaction() as scope:
                 failure = service.get_failure(failure_id)
                 if failure is None:
@@ -158,6 +195,13 @@ class OperationalRecovery:
                 )
                 if action is None:
                     raise OperationalFailureConflict("recovery action is no longer available")
+                if action.action_id in (
+                    "retry_indexing",
+                    "check_indexing_outcome",
+                    "rebuild_index",
+                ):
+                    self._require_maintenance_owner(owner)
+                    owner.relevance_storage(scope=scope)
                 claim = service.request_recovery(
                     failure_id=failure_id,
                     expected_revision=expected_revision,
@@ -168,17 +212,19 @@ class OperationalRecovery:
                 )
             if not claim.claimed:
                 if claim.request.status not in ("pending", "outcome_unknown"):
-                    return _outcome(store.get(failure_id))
+                    with owner.snapshot():
+                        return _outcome(store.get(failure_id))
                 try:
-                    resolves, evidence = self._inspect(connection, failure, claim.request.action)
+                    resolves, evidence = self._inspect(owner, failure, claim.request.action)
                 except Exception:
                     resolves = False
                 if not resolves:
-                    return _outcome(store.get(failure_id))
+                    with owner.snapshot():
+                        return _outcome(store.get(failure_id))
                 # A repeated command only reads the original owner's proof. It
                 # never repeats a dispatch, even after a crash or lost response.
                 return self._record_result(
-                    connection,
+                    owner,
                     service,
                     transactions,
                     store,
@@ -190,16 +236,17 @@ class OperationalRecovery:
                 )
             dispatched = False
             try:
-                self._admit(connection, action)
+                with owner.snapshot():
+                    self._admit(owner, action)
                 dispatched = True
-                status, resolves, evidence = self._execute(connection, failure, action)
+                status, resolves, evidence = self._execute(owner, failure, action)
             except Exception:
                 # Never invent no-effect after entering an owner. A failed
                 # admission, however, performed no recovery dispatch.
                 status = "outcome_unknown" if dispatched else "failed"
                 resolves, evidence = False, failure.evidence
             return self._record_result(
-                connection,
+                owner,
                 service,
                 transactions,
                 store,
@@ -211,7 +258,7 @@ class OperationalRecovery:
 
     def _record_result(
         self,
-        connection,
+        owner,
         service,
         transactions,
         store,
@@ -236,7 +283,19 @@ class OperationalRecovery:
             ):
                 from .relevance import indexing_resolution_is_current
 
-                resolves = indexing_resolution_is_current(connection, request.action, evidence)
+                resolves = indexing_resolution_is_current(
+                    request.action, evidence, storage=owner.relevance_storage(scope=scope)
+                )
+            elif resolves and request.action.action_id == "check_request_outcome":
+                try:
+                    current_proof, current_evidence = self._inspect(
+                        owner, failure, request.action, scope=scope
+                    )
+                    resolves = current_proof and current_evidence == evidence
+                except Exception:
+                    # Settlement is retained, but disabled/replaced authority
+                    # cannot clear the incident using an earlier inspection.
+                    resolves = False
             current = service.record_recovery_result(
                 request_id=request.request_id,
                 status=status,

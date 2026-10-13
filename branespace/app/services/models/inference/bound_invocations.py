@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import inspect
 from collections.abc import Callable
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from enum import StrEnum
 from pathlib import Path
 from uuid import UUID, uuid4
@@ -31,9 +31,6 @@ from branespace.app.services.governance.capabilities.invocation_envelopes.dtos i
 from branespace.app.services.governance.capabilities.invocation_preflights import (
     CAPABILITY_INVOCATION_COMMAND,
 )
-from branespace.app.services.governance.capabilities.invocation_traces import (
-    trace_capability_provider_invocation_result,
-)
 from branespace.app.services.governance.capabilities.invocations.dtos import (
     CapabilityProviderInvocationResult,
     PreparedCapabilityProviderInvocation,
@@ -42,10 +39,6 @@ from branespace.app.services.governance.capabilities.invocations.queries import 
     _invoke_typed_model_inference_provider,
 )
 from branespace.bootstrap.home.paths import resolve_home
-from branespace.data_layer.sqlite.database.manager import database_path
-from branespace.data_layer.sqlite.governance.permissions.scoped_store import (
-    read_scoped_permission_grant_snapshot,
-)
 from branespace.kernel.domain.agents.runs.capability_invocation_traces import (
     CAPABILITY_INVOCATION_PROVIDER_ERROR_TYPE,
     CAPABILITY_INVOCATION_PROVIDER_FAILED_REASON,
@@ -78,6 +71,7 @@ from branespace.kernel.domain.models.model_inference_authority import (
 from branespace.kernel.domain.models.model_inference_contextual import (
     ContextualModelInferenceRequest,
 )
+from branespace.kernel.ports.extensions.runtime_storage import PluginRuntimeStorageProvider
 from branespace.kernel.ports.substrate.secrets import SecretVault
 from branespace.kernel.ports.substrate.transactions import TransactionOutcomeUnknownError
 from branespace.kernel.services.capabilities.registry import (
@@ -92,6 +86,7 @@ from ._bound_contracts import (
     _validate_child_evidence,
     _validated_provider_response,
 )
+from .authority_queries import read_exact_model_inference_grant
 from .bindings import (
     ModelInferenceProviderBindingContext,
     model_inference_provider_binding_context_from_plan,
@@ -145,6 +140,9 @@ class _PresealedModelInferenceChild:
     _publication: _PublishedRuntimeParticipant | None = field(
         default=None, repr=False, compare=False
     )
+    _storage_provider: PluginRuntimeStorageProvider | None = field(
+        default=None, repr=False, compare=False
+    )
 
     def __post_init__(self) -> None:
         try:
@@ -154,6 +152,7 @@ class _PresealedModelInferenceChild:
             if self._publication is not None and (
                 type(self._publication) is not _PublishedRuntimeParticipant
                 or type(self._runtime_snapshot) is not PluginRuntimeLoadingResult
+                or self._storage_provider is None
                 or self._publication._selected
                 != tuple(
                     dict.fromkeys(
@@ -177,6 +176,7 @@ def _preseal_model_inference_child(
     app_home: Path,
     plugin_source_roots: tuple[Path, ...],
     mounted_runtime: MountedPluginRuntime,
+    storage_provider: PluginRuntimeStorageProvider,
 ) -> _PresealedModelInferenceChild:
     """Keep provider binding context construction inside the model service boundary."""
 
@@ -208,6 +208,7 @@ def _preseal_model_inference_child(
         binding_context=binding_context,
         _runtime_snapshot=loading_result if publication is not None else None,
         _publication=publication,
+        _storage_provider=storage_provider,
     )
 
 
@@ -400,6 +401,7 @@ def _invoke_presealed_child(
         model_invocation_events.record_model_invocation_started_event(
             app_home=resolved_home,
             context=event_context,
+            runtime_snapshot=prepared.runtime_loading_result,
         )
     except TransactionOutcomeUnknownError:
         return _bound_result("outcome_unknown")
@@ -443,6 +445,7 @@ def _invoke_presealed_child(
     final_grant_state = _exact_grant_state(
         app_home=resolved_home,
         child=child,
+        runtime_snapshot=current.runtime,
     )
     if final_grant_state is not _CurrentInferenceChildState.READY:
         return _bound_result(
@@ -478,6 +481,7 @@ def _invoke_presealed_child(
         model_invocation_events.record_model_invocation_terminal_event(
             app_home=resolved_home,
             context=event_context,
+            runtime_snapshot=prepared.runtime_loading_result,
             **_terminal_metadata(
                 result_state,
                 provider_failure_code=provider_failure_code,
@@ -522,6 +526,8 @@ def _inspect_current_inference_child(
             raise ValueError
         publication = child._publication if _previous is None else _previous._publication
         if publication is None:
+            if child._storage_provider is not None:
+                raise ValueError
             runtime = load_plugin_runtime_providers(
                 home=app_home, plugin_source_roots=plugin_source_roots
             )
@@ -677,7 +683,7 @@ def _inspect_current_inference_child(
         or current_binding != child.binding_context
     ):
         return _CurrentInferenceChild(_CurrentInferenceChildState.DENIED)
-    grant_state = _exact_grant_state(app_home=app_home, child=child)
+    grant_state = _exact_grant_state(app_home=app_home, child=child, runtime_snapshot=runtime)
     if grant_state is not _CurrentInferenceChildState.READY:
         return _CurrentInferenceChild(grant_state)
     if publication is None:
@@ -709,6 +715,7 @@ def _exact_grant_state(
     *,
     app_home: Path,
     child: _PresealedModelInferenceChild,
+    runtime_snapshot: PluginRuntimeLoadingResult,
 ) -> _CurrentInferenceChildState:
     try:
         expected = ScopedPermissionGrant(
@@ -718,9 +725,11 @@ def _exact_grant_state(
             authority_scope_schema_id=child.authority_scope.schema_id,
             authority_scope_digest=child.authority_scope.digest,
         )
-        records = read_scoped_permission_grant_snapshot(
-            database_path(app_home),
-            grants=(expected,),
+        records = read_exact_model_inference_grant(
+            app_home=app_home,
+            expected=expected,
+            storage_provider=runtime_snapshot._publication_metadata.storage_provider,
+            runtime_loading_result=runtime_snapshot,
         )
     except Exception:
         return _CurrentInferenceChildState.UNAVAILABLE
@@ -795,6 +804,8 @@ def _prepared_child_invocation(
         vault=vault,
         operation_binding_context=child.binding_context,
         runtime_loading_result=runtime,
+        _storage_provider=runtime._publication_metadata.storage_provider,
+        _native_stats_repository=runtime._publication_metadata.native_stats_repository,
     )
 
 
@@ -814,15 +825,7 @@ def _replace_runtime(
     *,
     runtime: PluginRuntimeLoadingResult | None,
 ) -> PreparedCapabilityProviderInvocation:
-    return PreparedCapabilityProviderInvocation(
-        preparation=prepared.preparation,
-        request_envelope=prepared.request_envelope,
-        response_envelope=None,
-        plugin_source_roots=prepared.plugin_source_roots,
-        vault=prepared.vault,
-        operation_binding_context=prepared.operation_binding_context,
-        runtime_loading_result=runtime,
-    )
+    return replace(prepared, runtime_loading_result=runtime)
 
 
 def _event_context(
@@ -949,7 +952,7 @@ def _attempt_generic_trace(
             provider_error_reason=provider_error_reason,
             response_error=response_error,
         )
-        trace_capability_provider_invocation_result(result)
+        model_invocation_events.record_bound_inference_trace(prepared, result)
     except Exception:
         return
 

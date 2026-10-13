@@ -1,0 +1,27 @@
+@layer br.layout {
+  .managed-hosts { max-width: 800px; width: 100%; margin-inline: auto; }
+  .managed-hosts__section { display: grid; gap: 1.25rem; padding-top: .25rem; min-width: 0; }
+  .managed-hosts__heading, .managed-hosts__group, .managed-hosts__copy, .managed-hosts__footer { display: grid; gap: .65rem; min-width: 0; }
+  .managed-hosts :is(h3, h4, p) { margin: 0; }
+  .managed-hosts h3 { font-size: .9rem; font-weight: 550; }
+  .managed-hosts h4 { font-size: .825rem; font-weight: 550; }
+  .managed-hosts p { font-size: .8rem; line-height: 1.65; color: var(--br-text-secondary); }
+  .managed-hosts .br-caption { font-size: .75rem; color: var(--br-text-muted); }
+  .managed-hosts__actions, .managed-hosts__status { display: flex; align-items: center; gap: .75rem; flex-wrap: wrap; }
+  .managed-hosts__status { font-size: .9rem; }
+  .managed-hosts__group + .managed-hosts__group, .managed-hosts__footer { padding-top: 1.25rem; border-top: 1px solid var(--br-border); }
+  .managed-hosts__group > .br-button, .managed-hosts__footer > .br-button { justify-self: start; }
+  .managed-hosts__identity { display: grid; justify-items: start; gap: .5rem; padding-block: .5rem; font-size: .8rem; overflow-wrap: anywhere; }
+  .managed-hosts__field-label { display: flex; align-items: center; gap: .25rem; }
+  .managed-hosts .ui-key-value-table { table-layout: fixed; width: 100%; }
+  .managed-hosts :is(td, code) { overflow-wrap: anywhere; }
+  .managed-hosts__command { padding: .75rem; border-radius: var(--br-radius-control); background: var(--br-inset); white-space: pre-wrap; font-size: .75rem; }
+  .managed-hosts__maintenance { display: grid; gap: 1rem; padding-bottom: 1rem; min-width: 0; }
+  .managed-hosts__maintenance .br-segmented { justify-self: start; max-width: 100%; flex-wrap: wrap; }
+  .managed-hosts__maintenance p { padding: 0; }
+  .managed-hosts__maintenance-steps { display: grid; gap: 1.5rem; margin: 0; padding-left: 1.5rem; font-size: .825rem; }
+  .managed-hosts__maintenance-steps li { padding-left: .25rem; min-width: 0; }
+  .managed-hosts__maintenance-steps li::marker { color: var(--br-text-secondary); font-weight: 550; }
+  .managed-hosts__maintenance-steps li > * + *, .managed-hosts__maintenance .ui-alert p + p { margin-top: .65rem; }
+  .managed-hosts__maintenance .managed-hosts__command { margin: 0; }
+}

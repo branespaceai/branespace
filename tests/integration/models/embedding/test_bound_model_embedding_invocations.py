@@ -355,7 +355,7 @@ class BoundModelEmbeddingInvocationTests(unittest.TestCase):
             grant_embedding_authority(fixture)
             with patch.object(
                 bound_invocations,
-                "trace_capability_provider_invocation_result",
+                "record_bound_embedding_trace",
                 side_effect=RuntimeError("injected trace failure"),
             ) as trace:
                 result = _invoke(

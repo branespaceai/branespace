@@ -44,8 +44,11 @@ class SequentialAgentRunCompositionPresetReadError(RuntimeError):
 
 
 class SQLiteSequentialAgentRunCompositionPresetStore:
-    def __init__(self, connection: sqlite3.Connection, *, legacy_only: bool = False) -> None:
+    def __init__(
+        self, connection: sqlite3.Connection, *, legacy_only: bool = False, transactions=None
+    ) -> None:
         self._connection = connection
+        self._transactions = transactions
         self._legacy_only = legacy_only
 
     @atomic_preset_write
@@ -287,46 +290,13 @@ class SQLiteSequentialAgentRunCompositionPresetStore:
             )
         return self._required_record(preset_id)
 
-    def get(self, preset_id: str) -> SequentialAgentRunCompositionPresetRecord | None:
+    def _get_projection(self, preset_id: str) -> SequentialAgentRunCompositionPresetRecord | None:
         preset_id = validate_preset_id(preset_id)
         row = self._connection.execute(
-            _PRESET_SELECT + " WHERE preset_id = ? AND (? = 0 OR family != ?)",
-            (preset_id, self._legacy_only, SEQUENTIAL_AGENT_RUN_FUNCTION_TOOL_PRESET_FAMILY),
+            _PRESET_SELECT + " WHERE preset_id = ?",
+            (preset_id,),
         ).fetchone()
         return None if row is None else _record_from_row(row, connection=self._connection)
-
-    def list_records(
-        self,
-        *,
-        limit: int,
-        after_preset_id: str | None,
-        include_deleted: bool,
-        function_tools_only: bool = False,
-    ) -> tuple[SequentialAgentRunCompositionPresetRecord, ...]:
-        if type(limit) is not int or not 1 <= limit <= 101:
-            raise SequentialAgentRunCompositionPresetValidationError(
-                "limit must be between 1 and 101."
-            )
-        after = None if after_preset_id is None else validate_preset_id(after_preset_id)
-        clauses = []
-        values: list[object] = []
-        if self._legacy_only:
-            clauses.append("family != ?")
-            values.append(SEQUENTIAL_AGENT_RUN_FUNCTION_TOOL_PRESET_FAMILY)
-        if function_tools_only:
-            clauses.append("family = ?")
-            values.append(SEQUENTIAL_AGENT_RUN_FUNCTION_TOOL_PRESET_FAMILY)
-        if not include_deleted:
-            clauses.append("status = 'active'")
-        if after is not None:
-            clauses.append("preset_id > ?")
-            values.append(after)
-        where = "" if not clauses else " WHERE " + " AND ".join(clauses)
-        rows = self._connection.execute(
-            _PRESET_SELECT + where + " ORDER BY preset_id LIMIT ?",
-            (*values, limit),
-        ).fetchall()
-        return tuple(_record_from_row(row, connection=self._connection) for row in rows)
 
     def set_default(
         self,
@@ -361,14 +331,14 @@ class SQLiteSequentialAgentRunCompositionPresetStore:
             """,
             (default.preset_id, default.preset_revision, default.set_at),
         )
-        stored = self.get_default()
+        stored = self._get_default_projection()
         if stored is None:
             raise SequentialAgentRunCompositionPresetValidationError(
                 "sequential composition preset default was not persisted."
             )
         return stored
 
-    def get_default(self) -> AgentRunCompositionPresetDefault | None:
+    def _get_default_projection(self) -> AgentRunCompositionPresetDefault | None:
         row = self._connection.execute(
             """
             SELECT preset_id, preset_revision, set_at
@@ -398,11 +368,36 @@ class SQLiteSequentialAgentRunCompositionPresetStore:
             "DELETE FROM agent_run_sequential_composition_preset_default WHERE singleton = 1"
         )
 
+    def get(self, preset_id):
+        from .current import get_current
+
+        return get_current(self, preset_id)
+
+    def list_records(self, *, limit, after_preset_id, include_deleted, function_tools_only=False):
+        from .current import list_current
+
+        return list_current(
+            self,
+            limit=limit,
+            after_preset_id=after_preset_id,
+            include_deleted=include_deleted,
+            function_tools_only=function_tools_only,
+        )
+
+    def get_default(self):
+        from .current import get_current_default
+
+        return get_current_default(self)
+
     def _required_record(self, preset_id: str) -> SequentialAgentRunCompositionPresetRecord:
-        record = self.get(preset_id)
-        if record is None:
+        record = self._get_projection(preset_id)
+        if record is None or (
+            self._legacy_only
+            and sequential_preset_family(record.document)
+            == SEQUENTIAL_AGENT_RUN_FUNCTION_TOOL_PRESET_FAMILY
+        ):
             raise SequentialAgentRunCompositionPresetValidationError(
-                "sequential composition preset was not persisted."
+                "sequential composition preset was not persisted in this view."
             )
         return record
 

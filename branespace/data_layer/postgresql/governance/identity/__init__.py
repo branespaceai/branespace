@@ -1,0 +1,1 @@
+"""Native PostgreSQL identity persistence."""

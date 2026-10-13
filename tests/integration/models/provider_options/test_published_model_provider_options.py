@@ -43,6 +43,7 @@ from tests.support.models.provider_options import (
     _resolver_body,
     _write_json,
 )
+from tests.support.substrate.home import sqlite_storage_provider
 
 
 class PublishedModelProviderOptionsTests(unittest.TestCase):
@@ -103,6 +104,7 @@ class PublishedModelProviderOptionsTests(unittest.TestCase):
             "model_id": MODEL_ID,
         }
         self.command = {
+            "storage_provider": sqlite_storage_provider(self.fixture.app_home),
             "home": self.fixture.app_home,
             "command_origin": LOCAL_CLI_COMMAND_ORIGIN,
         }
@@ -178,6 +180,7 @@ class PublishedModelProviderOptionsTests(unittest.TestCase):
 
     def test_cold_resolutions_read_current_settings_default_disable_and_delete(self) -> None:
         default = resolve_global_default_connection(
+            storage_provider=sqlite_storage_provider(self.fixture.app_home),
             home=self.fixture.app_home,
             plugin_source_roots=(self.fixture.plugin_source_root,),
             connection_type_id=CONNECTION_TYPE_ID,

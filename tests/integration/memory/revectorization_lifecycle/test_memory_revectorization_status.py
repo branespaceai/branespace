@@ -16,6 +16,9 @@ from branespace.app.services.memory.revectorizations.operator.queries import (
     get_memory_revectorization_status,
 )
 from branespace.bootstrap.home.paths import ensure_home
+from branespace.data_layer.sqlite.agents.conversation_turns.composition import (
+    SQLiteConversationStorageProvider,
+)
 from branespace.data_layer.sqlite.database.manager import (
     connect_existing_database,
     database_path,
@@ -190,6 +193,7 @@ class MemoryRevectorizationStatusTests(unittest.TestCase):
         malformed = self._status(self.home, "not-a-job-id")
         noncanonical = self._status(self.home, MISSING_JOB_ID.upper())
         invalid_home = get_memory_revectorization_status(
+            storage_provider=SQLiteConversationStorageProvider(database_path(self.home)),
             app_home="not-a-path",  # type: ignore[arg-type]
             job_id=MISSING_JOB_ID,
         )
@@ -447,7 +451,11 @@ class MemoryRevectorizationStatusTests(unittest.TestCase):
 
     @staticmethod
     def _status(home: Path, job_id: str) -> MemoryRevectorizationStatusResult:
-        return get_memory_revectorization_status(app_home=home, job_id=job_id)
+        return get_memory_revectorization_status(
+            storage_provider=SQLiteConversationStorageProvider(database_path(home)),
+            app_home=home,
+            job_id=job_id,
+        )
 
     @staticmethod
     def _durable_counts(home: Path) -> tuple[int, ...]:

@@ -10,9 +10,6 @@ from __future__ import annotations
 from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING
 
-from branespace.data_layer.sqlite.relevance.projections.store import (
-    SQLiteRelevanceHostProjectionCoordinationStore,
-)
 from branespace.kernel.domain.extensions.relevance_declarations import RelevanceRouteKind
 from branespace.kernel.domain.relevance.host_projection_jobs import (
     RelevanceHostProjectionLifecycleState as Lifecycle,
@@ -92,8 +89,8 @@ def inspect_indexes(
 def _inspect_source(service, source, records):
     value = RelevanceIndexInspection(source_plugin_id=source.source_plugin_id)
     # Even if the current route loses permission, retain the exact saved Job status.
-    with service._database_sessions.readonly() as connection:
-        latest = SQLiteRelevanceHostProjectionCoordinationStore(connection).get_latest_for_source(
+    with service._read_storage() as storage:
+        latest = storage.projections.get_latest_for_source(
             source_plugin_id=source.source_plugin_id,
         )
     if latest is not None:
@@ -105,8 +102,8 @@ def _inspect_source(service, source, records):
             generation=None,
         )
         coordinate = authorization.source_coordinate
-        with service._database_sessions.readonly() as connection:
-            store = SQLiteRelevanceHostProjectionCoordinationStore(connection)
+        with service._read_storage() as storage:
+            store = storage.projections
             identity = dict(
                 source_plugin_id=source.source_plugin_id,
                 source_authority_id=coordinate.source_authority_id,
@@ -187,10 +184,8 @@ def _inspect_source(service, source, records):
         retained = permission.compatible_promoted_generation
         compatible_index = False
         if retained is not None:
-            with service._database_sessions.readonly() as connection:
-                previous = SQLiteRelevanceHostProjectionCoordinationStore(connection).get(
-                    retained.job_id
-                )
+            with service._read_storage() as storage:
+                previous = storage.projections.get(retained.job_id)
             compatible_index = (
                 matches_promoted_vector_generation(
                     previous,
@@ -218,10 +213,8 @@ def _inspect_source(service, source, records):
         pass
     # A frozen attempt must never be mistaken for a simple missing permission.
     if latest is not None and latest.lifecycle_state is Lifecycle.OUTCOME_UNKNOWN:
-        with service._database_sessions.readonly() as connection:
-            frozen = SQLiteRelevanceHostProjectionCoordinationStore(
-                connection
-            ).get_outcome_unknown_for_source(
+        with service._read_storage() as storage:
+            frozen = storage.projections.get_outcome_unknown_for_source(
                 source_plugin_id=source.source_plugin_id,
                 source_authority_id=latest.authorization.payload["source_authority_id"],
                 source_corpus_id=latest.authorization.payload["source_corpus_id"],

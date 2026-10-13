@@ -32,14 +32,12 @@ from branespace.kernel.ports.substrate.transactions import (
     TransactionRollbackOutcomeUnknownError,
     TransactionScope,
 )
-
-
-class RemoteSourcePersistenceError(RuntimeError):
-    """No database or source content crosses this diagnostic boundary."""
-
-
-class RemoteSourceCompareAndSetError(RemoteSourcePersistenceError):
-    """A source identity or expected canonical revision no longer matches."""
+from branespace.kernel.ports.tools.remote_sources import (
+    RemoteSourceCompareAndSetError as RemoteSourceCompareAndSetError,
+)
+from branespace.kernel.ports.tools.remote_sources import (
+    RemoteSourcePersistenceError as RemoteSourcePersistenceError,
+)
 
 
 class SQLiteRemoteSourceStore:

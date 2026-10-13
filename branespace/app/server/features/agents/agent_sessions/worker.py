@@ -32,6 +32,7 @@ from branespace.kernel.domain.agents.runs.agent_run_primitives import (
     agent_run_execution_profile_is_sequential,
 )
 from branespace.kernel.domain.agents.sessions.session_turns import (
+    AGENT_SESSION_CONVERSATION_HISTORY_CONTEXTUAL_EXECUTION_PROFILE,
     AGENT_SESSION_SEQUENTIAL_CONTEXTUAL_TOOLS_EXECUTION_PROFILE,
     AGENT_SESSION_SEQUENTIAL_TOOLS_EXECUTION_PROFILE,
     AgentSessionTurnRecord,
@@ -245,10 +246,20 @@ class AgentSessionWorker:
         )
         core_activity_sink("status", {"message": "Core started the Agent run."})
         try:
+            materialization_authority = None
+            if (
+                claimed.execution_profile
+                == AGENT_SESSION_CONVERSATION_HISTORY_CONTEXTUAL_EXECUTION_PROFILE
+            ):
+                factory = getattr(self._command, "contextual_materialization_authority", None)
+                if not callable(factory):
+                    raise AgentSessionUnavailable("Contextual input authority is unavailable.")
+                materialization_authority = factory(claimed=claimed)
             request_blocks = await asyncio.to_thread(
                 self._service.read_submitted_request_blocks,
                 claimed=claimed,
                 generation_id=self._generation_id,
+                authority_revalidator=materialization_authority,
             )
         except AgentSessionConflict, AgentSessionUnavailable:
             await self._terminalize_known_failure(
@@ -454,10 +465,10 @@ class AgentSessionWorker:
                 self._service.read_bounded_conversation_history,
                 claimed=claimed,
                 generation_id=self._generation_id,
-                authority_revalidator=lambda grants: (
+                authority_revalidator=lambda session, _scope: (
                     runner.revalidate_conversation_history_authority(
                         claimed=claimed,
-                        grants=grants,
+                        grants=session.scoped_permissions,
                     )
                 ),
             )

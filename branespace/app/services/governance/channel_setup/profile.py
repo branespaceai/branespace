@@ -9,6 +9,7 @@ from branespace.app.services.agents.sessions.runtime.function_tool_preparation i
     prepare_function_tool_channel_grants,
 )
 from branespace.app.services.agents.tools.preparation.profile import prepare_function_tool_profile
+from branespace.app.services.agents.tools.preparation.storage import runtime_storage_provider
 from branespace.app.services.computer_executions.direct.queries import (
     durable_quarantined_computer_resource_lock_ids,
 )
@@ -28,7 +29,10 @@ from .reviews import ChannelSetupUnavailable, value
 def catalog(calls):
     with ExitStack() as resources:
         authority = RemoteCatalogAuthority(
-            home=calls.home, plugin_source_roots=calls.roots, mounted_runtime=calls.mounted
+            storage_provider=runtime_storage_provider(calls.home, calls.runtime),
+            home=calls.home,
+            plugin_source_roots=calls.roots,
+            mounted_runtime=calls.mounted,
         )
         resources.callback(authority.close)
         discovery = RemoteCatalogDiscovery(
@@ -49,7 +53,10 @@ def derive_policy(calls, profile_id, revision, remote_catalog):
     )
     records = calls.mounted.computer_resources.inspection_records(
         durable_quarantined_physical_resource_lock_ids=(
-            durable_quarantined_computer_resource_lock_ids(home=calls.home)
+            durable_quarantined_computer_resource_lock_ids(
+                home=calls.home,
+                storage_provider=runtime_storage_provider(calls.home, calls.runtime),
+            )
         )
     )
     selected = [
@@ -62,7 +69,9 @@ def derive_policy(calls, profile_id, revision, remote_catalog):
         raise ChannelSetupUnavailable("channel_profile_advertised_shell_unavailable")
     # The descriptor order is the provider's declared choice order, not a path guess.
     shell = selected[0].descriptor.shell_profiles[0]
-    ceiling = inspect_computer_delegation_policy(home=calls.home).policy
+    ceiling = inspect_computer_delegation_policy(
+        storage_provider=runtime_storage_provider(calls.home, calls.runtime)
+    ).policy
     policy = ChannelHostPolicy(
         (
             {

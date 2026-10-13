@@ -3,13 +3,12 @@
 import logging
 from contextlib import suppress
 
-from branespace.app.services.operational_failures.commands import service_for_connection
 from branespace.app.services.operational_failures.query import publish_query_settlement
 from branespace.app.services.relevance.maintenance.diagnostics import failure_evidence
+from branespace.app.services.relevance.persistence.operations import query_storage
 from branespace.data_layer.sqlite.operational_failures.reporting_health import (
     mark_reporting_unavailable,
 )
-from branespace.data_layer.sqlite.relevance.queries.store import SQLiteRelevanceQueryOperationStore
 from branespace.kernel.domain.relevance.query_operations import (
     RelevanceQueryOperationKind,
     RelevanceQueryOperationState,
@@ -46,14 +45,14 @@ def recover_prior_runtime(owner) -> None:
         if owner._recovered:
             return
         while True:
-            with owner._database_sessions.existing() as connection:
-                service, transactions, _ = service_for_connection(connection)
-                with transactions.transaction() as scope:
-                    store = SQLiteRelevanceQueryOperationStore(connection)
+            with query_storage(owner) as storage:
+                service, store = storage.service, storage.queries
+                with storage.transaction() as scope:
                     records = store.list_prior_runtime_pending(
                         runtime_generation=owner._runtime_generation, limit=100
                     )
                     for record in records:
+                        storage.require_operation(record)
                         prepared = record.state is RelevanceQueryOperationState.PREPARED
                         if (
                             not prepared

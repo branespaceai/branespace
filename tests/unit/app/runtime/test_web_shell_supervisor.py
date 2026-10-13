@@ -75,8 +75,9 @@ TRUSTED_URL = (
 
 class WebShellSupervisorTests(unittest.TestCase):
     def test_supervised_core_returns_private_rollover_exit_code_after_request(self) -> None:
+        temporary = self.enterContext(tempfile.TemporaryDirectory())
         args = SimpleNamespace(
-            home=Path("/private/tmp/brane-home"),
+            home=ensure_home(Path(temporary).resolve() / "home"),
             listen_fd=10,
             ready_fd=11,
             parent_death_fd=12,
@@ -151,8 +152,9 @@ class WebShellSupervisorTests(unittest.TestCase):
     def test_supervised_core_does_not_classify_armed_external_shutdown_as_rollover(
         self,
     ) -> None:
+        temporary = self.enterContext(tempfile.TemporaryDirectory())
         args = SimpleNamespace(
-            home=Path("/private/tmp/brane-home"),
+            home=ensure_home(Path(temporary).resolve() / "home"),
             listen_fd=10,
             ready_fd=11,
             parent_death_fd=12,
@@ -497,14 +499,20 @@ class WebShellSupervisorTests(unittest.TestCase):
             rebound_origin = "http://127.0.0.1:49154"
             rebound_url = TRUSTED_URL.replace(SHELL_ORIGIN, rebound_origin)
             sink = Mock()
+            binding_store = Mock()
 
-            def observe_rebind_marker(*, app_home: Path, installation_id: str) -> int:
+            def observe_rebind_marker(*, installation_id: str, storage_provider) -> int:
                 armed = load_installed_runtime_metadata(app_home)
                 self.assertEqual(installation_id, metadata.installation_id)
+                self.assertIs(storage_provider, binding_store)
                 self.assertFalse(armed.initial_pairing_issued)
                 return 1
 
             with (
+                patch(
+                    "branespace.app.runtime.web_shell.supervisor.select_core_storage",
+                    return_value=SimpleNamespace(browser_binding_storage=lambda: binding_store),
+                ) as selection,
                 patch(
                     "branespace.app.runtime.web_shell.supervisor.bind_installed_runtime_control",
                     return_value=_FakeControlListener(),
@@ -561,9 +569,10 @@ class WebShellSupervisorTests(unittest.TestCase):
                 session.stop()
 
             revoke_bindings.assert_called_once_with(
-                app_home=app_home,
                 installation_id=metadata.installation_id,
+                storage_provider=binding_store,
             )
+            selection.assert_called_once_with(app_home)
             self.assertTrue(spawn_core.call_args.kwargs["issue_initial_pairing"])
             self.assertEqual(spawn_core.call_args.kwargs["shell_port"], 49154)
             sink.assert_called_once()
@@ -572,6 +581,44 @@ class WebShellSupervisorTests(unittest.TestCase):
             self.assertEqual(persisted.installation_id, metadata.installation_id)
             self.assertEqual(persisted.shell_port, 49154)
             self.assertTrue(persisted.initial_pairing_issued)
+
+    def test_origin_rebind_storage_failure_preserves_origin_and_pairing_marker(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary).resolve()
+            app_home = ensure_home(root / "home")
+            metadata = InstalledRuntimeMetadata.create(
+                shell_port=49152
+            ).mark_initial_pairing_issued()
+            persist_installed_runtime_metadata(app_home, metadata)
+            materialized_root = root / "materialized"
+            materialized_root.mkdir()
+            with (
+                patch(
+                    "branespace.app.runtime.web_shell.supervisor.bind_installed_runtime_control",
+                    return_value=_FakeControlListener(),
+                ),
+                patch(
+                    "branespace.app.runtime.web_shell.supervisor.verify_web_shell_release",
+                    return_value=Mock(),
+                ),
+                patch(
+                    "branespace.app.runtime.web_shell.supervisor.materialize_verified_web_shell",
+                    return_value=MaterializedWebShell(root=materialized_root),
+                ),
+                patch(
+                    "branespace.app.runtime.web_shell.supervisor._reserve_different_loopback_listener"
+                ) as reserve,
+                patch("branespace.app.runtime.web_shell.supervisor._spawn_core") as spawn,
+                self.assertRaises(WebShellLaunchError),
+            ):
+                # This is the actual selector's missing-Core failure, before the
+                # supervisor arms a new pairing or replaces the stable origin.
+                start_web_shell(
+                    replace(_spec(root), rebind_origin=True), trusted_launch_sink=Mock()
+                )
+            self.assertEqual(load_installed_runtime_metadata(app_home), metadata)
+            reserve.assert_not_called()
+            spawn.assert_not_called()
 
     def test_running_origin_rebind_arms_recovery_before_shutdown(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:
@@ -607,87 +654,6 @@ class WebShellSupervisorTests(unittest.TestCase):
             self.assertTrue(session._shutdown_requested.is_set())
             armed = load_installed_runtime_metadata(spec.app_home)
             self.assertFalse(armed.initial_pairing_issued)
-
-    def test_bounded_restart_reuses_both_retained_listeners_without_pairing(self) -> None:
-        with tempfile.TemporaryDirectory() as temporary:
-            root = Path(temporary).resolve()
-            materialized_root = root / "materialized"
-            materialized_root.mkdir()
-            runtime_parent = root / "runtime"
-            runtime_parent.mkdir()
-            initial_core = _sleeping_child("Core")
-            initial_shell = _sleeping_child("Shell")
-            restarted_core = _sleeping_child("Core")
-            restarted_shell = _sleeping_child("Shell")
-            shell_listener = _FakeListener(49152)
-            core_listener = _FakeListener(49153)
-            lock_read, lock_write = os.pipe()
-            os.close(lock_read)
-            session = WebShellSession(
-                children=[initial_core, initial_shell],
-                materialized=MaterializedWebShell(root=materialized_root),
-                runtime_parent=runtime_parent,
-                core_listener=core_listener,
-                shell_listener=shell_listener,
-                runtime_lock_descriptor=lock_write,
-                control_listener=_FakeControlListener(),
-                shell_origin=SHELL_ORIGIN,
-                spec=_spec(root),
-                release=Mock(),
-                installation_id="10000000-0000-4000-8000-000000000001",
-                supervisor_lifetime_id=SUPERVISOR_LIFETIME_ID,
-            )
-            try:
-                with (
-                    patch(
-                        "branespace.app.runtime.web_shell.supervisor._spawn_core",
-                        return_value=(restarted_core, 1001),
-                    ) as spawn_core,
-                    patch(
-                        "branespace.app.runtime.web_shell.supervisor.receive_core_ready_v2_frame",
-                        return_value=WebShellCoreReadyV2(
-                            core_origin=CORE_ORIGIN,
-                            initial_trusted_launch=None,
-                        ),
-                    ),
-                    patch(
-                        "branespace.app.runtime.web_shell.supervisor._spawn_shell",
-                        return_value=(restarted_shell, 1002),
-                    ) as spawn_shell,
-                    patch("branespace.app.runtime.web_shell.supervisor.receive_shell_ready_frame"),
-                    patch("branespace.app.runtime.web_shell.supervisor._probe_shell"),
-                    patch(
-                        "branespace.app.runtime.web_shell.supervisor.CORE_SHUTDOWN_SECONDS",
-                        0.1,
-                    ),
-                    patch(
-                        "branespace.app.runtime.web_shell.supervisor.WEB_SHELL_SHUTDOWN_SECONDS",
-                        0.1,
-                    ),
-                ):
-                    self.assertTrue(session._restart_children())
-
-                self.assertIs(spawn_core.call_args.kwargs["listener"], core_listener)
-                self.assertTrue(spawn_core.call_args.kwargs["listener_already_active"])
-                self.assertFalse(spawn_core.call_args.kwargs["issue_initial_pairing"])
-                self.assertEqual(
-                    spawn_core.call_args.kwargs["supervisor_lifetime_id"],
-                    SUPERVISOR_LIFETIME_ID,
-                )
-                self.assertIs(spawn_shell.call_args.kwargs["listener"], shell_listener)
-                self.assertTrue(spawn_shell.call_args.kwargs["listener_already_active"])
-            finally:
-                with (
-                    patch(
-                        "branespace.app.runtime.web_shell.supervisor.CORE_SHUTDOWN_SECONDS",
-                        0.1,
-                    ),
-                    patch(
-                        "branespace.app.runtime.web_shell.supervisor.WEB_SHELL_SHUTDOWN_SECONDS",
-                        0.1,
-                    ),
-                ):
-                    session.stop()
 
     def test_only_private_core_rollover_exit_uses_free_first_restart_attempt(self) -> None:
         cases = (

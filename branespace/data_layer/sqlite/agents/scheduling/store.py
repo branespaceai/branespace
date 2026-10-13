@@ -1,30 +1,50 @@
-"""Normalized projections; canonical events fence every current read and write."""
+"""SQLite schedule projections validated against canonical occurrence facts."""
 
 import hashlib
-import json
+from contextlib import nullcontext
 from uuid import UUID, uuid5
 
 from branespace.data_layer.sqlite.agents.routing.attempts import SQLiteRoutingAttemptStore
 from branespace.data_layer.sqlite.substrate.branes.store import SQLiteBraneStore
 from branespace.data_layer.sqlite.substrate.events.store import SQLiteEventStore
 from branespace.data_layer.sqlite.substrate.relations.store import SQLiteRelationStore
+from branespace.data_layer.sqlite.transactions.snapshots import sqlite_read_snapshot
 from branespace.kernel.domain.agents.scheduling.records import (
+    MAX_SCHEDULES,
     SOURCE,
     Occurrence,
     Schedule,
     ScheduleConflict,
+    identity,
+    require_schedule_transition,
 )
 from branespace.kernel.domain.capabilities.contract_encoding import canonical_json_bytes
-from branespace.kernel.domain.substrate.branes import RelationParticipant, RelationTargetType
+from branespace.kernel.domain.substrate.branes import (
+    BRANE_CREATED_EVENT_TYPE,
+    BRANE_EVENT_SOURCE,
+    RelationParticipant,
+    RelationTargetType,
+)
+from branespace.kernel.domain.substrate.objects import ObjectId
+from branespace.kernel.services.branes.identity_facts import require_brane_fact
 
 
 class SQLiteScheduleStore:
-    def __init__(self, connection):
-        self.db = connection
+    def __init__(self, connection, transactions=None):
+        self._connection = self.db = connection
+        self._transactions = transactions
         self.events = SQLiteEventStore(connection)
+        self._branes = SQLiteBraneStore(connection)
+        self._relations = SQLiteRelationStore(connection)
+        self._routing = SQLiteRoutingAttemptStore(connection, transactions)
 
-    def _writer(self):
-        if not self.db.in_transaction:
+    def _snapshot(self):
+        return nullcontext() if self.db.in_transaction else sqlite_read_snapshot(self.db)
+
+    def _writer(self, scope):
+        if self._transactions is not None:
+            self._transactions.require_active_for_connection(scope, connection=self._connection)
+        elif scope is not None or not self.db.in_transaction:
             raise ScheduleConflict("A schedule writer transaction is required.")
 
     def _event(self, event_id, kind):
@@ -35,22 +55,29 @@ class SQLiteScheduleStore:
             or event.event_type != SOURCE + "." + kind
             or event.actor_id != "local.node.operator"
         ):
-            raise ScheduleConflict("Schedule projection does not match canonical state.")
+            raise ScheduleConflict("Schedule canonical authority is invalid.")
         return event
 
     def definition(self, definition_id):
-        row = self.db.execute(
-            "SELECT * FROM scheduled_task_definitions WHERE definition_id = ?", (definition_id,)
-        ).fetchone()
-        if row is None:
-            raise ScheduleConflict("Schedule definition is unavailable.")
-        value = dict(schedule_id=row["schedule_id"], content_object_id=row["content_object_id"])
-        if self._event(definition_id, "definition").payload != value:
-            raise ScheduleConflict("Schedule definition does not match canonical state.")
-        return value
+        identity(definition_id)
+        with self._snapshot():
+            row = self.db.execute(
+                "SELECT * FROM scheduled_task_definitions WHERE definition_id = ?", (definition_id,)
+            ).fetchone()
+            event = self._event(definition_id, "definition")
+            if row is None:
+                raise ScheduleConflict("Schedule definition is unavailable.")
+            value = dict(schedule_id=row["schedule_id"], content_object_id=row["content_object_id"])
+            identity(value["schedule_id"])
+            ObjectId(value["content_object_id"])
+            if event.payload != value:
+                raise ScheduleConflict("Schedule definition does not match canonical state.")
+            return value
 
-    def define(self, schedule_id, content_object_id):
-        self._writer()
+    def define(self, schedule_id, content_object_id, *, scope=None):
+        self._writer(scope)
+        identity(schedule_id)
+        ObjectId(content_object_id)
         value = dict(schedule_id=schedule_id, content_object_id=content_object_id)
         event = self.events.append(
             event_type=SOURCE + ".definition",
@@ -64,22 +91,52 @@ class SQLiteScheduleStore:
         )
         return event.id
 
-    def _get(self, identity, cls, table, key, kind):
-        row = self.db.execute(f"SELECT * FROM {table} WHERE {key} = ?", (identity,)).fetchone()
-        if row is None:
-            return None
-        latest = self.db.execute(
-            f"SELECT id FROM events WHERE source = 'kernel.scheduling' AND event_type = ? "
-            f"AND json_extract(payload_json, '$.{key}') = ? ORDER BY sequence DESC LIMIT 1",
-            (SOURCE + "." + kind, identity),
-        ).fetchone()
-        if latest is None or latest[0] != row["latest_event_id"]:
-            raise ScheduleConflict("Schedule projection does not match the latest canonical event.")
-        value = cls(**{field: row[field] for field in cls.__dataclass_fields__})
-        if self._event(row["latest_event_id"], kind).payload != value.payload():
-            raise ScheduleConflict("Schedule projection does not match canonical state.")
-        self.definition(value.definition_id)
-        return value
+    def _get(self, value_id, cls, table, key, kind):
+        identity(value_id)
+        with self._snapshot():
+            row = self.db.execute(f"SELECT * FROM {table} WHERE {key} = ?", (value_id,)).fetchone()
+            latest = self.db.execute(
+                f"""SELECT id FROM events WHERE event_type = ?
+                AND json_extract(payload_json, '$.{key}') = ?
+                ORDER BY sequence DESC LIMIT 1""",
+                (SOURCE + "." + kind, value_id),
+            ).fetchone()
+            brane = self._branes.get_brane(value_id)
+            if row is None and latest is None and brane is None:
+                return None
+            if (
+                row is None
+                or latest is None
+                or brane is None
+                or latest["id"] != row["latest_event_id"]
+            ):
+                raise ScheduleConflict("Schedule projection does not match canonical state.")
+            value = cls(**{field: row[field] for field in cls.__dataclass_fields__})
+            if self._event(row["latest_event_id"], kind).payload != value.payload():
+                raise ScheduleConflict("Schedule projection does not match canonical state.")
+            require_brane_fact(
+                brane,
+                self.events.get_event(brane.source_event_id),
+                brane_type="core.scheduled." + kind + ".v1",
+            )
+            definition = self.definition(value.definition_id)
+            if cls is Schedule:
+                if definition["schedule_id"] != value.schedule_id:
+                    raise ScheduleConflict("Schedule definition belongs to another task.")
+                self._require_relation(
+                    value,
+                    "definition:" + value.definition_id,
+                    "content",
+                    definition["content_object_id"],
+                    object_target=True,
+                )
+            else:
+                self._require_relation(value, "schedule", "schedule", definition["schedule_id"])
+                for role in ("session_id", "turn_id"):
+                    target = getattr(value, role)
+                    if target is not None:
+                        self._require_relation(value, role, role.removesuffix("_id"), target)
+            return value
 
     def get(self, schedule_id):
         return self._get(schedule_id, Schedule, "scheduled_tasks", "schedule_id", "schedule")
@@ -89,60 +146,131 @@ class SQLiteScheduleStore:
             occurrence_id, Occurrence, "scheduled_occurrences", "occurrence_id", "occurrence"
         )
 
-    def list(self):
-        return tuple(
-            self.get(row[0])
-            for row in self.db.execute(
-                "SELECT schedule_id FROM scheduled_tasks WHERE state != 'deleted' ORDER BY next_at, schedule_id"
-            ).fetchall()
+    def _inventory(self, *, kind, key, table, order_key, predicate, args, limit, descending=False):
+        # Native canonical/projected union precedes selection and LIMIT. A missing
+        # projection cannot release an active task or conceal its latest claim.
+        direction = "DESC" if descending else "ASC"
+        fields = (
+            (key, order_key, "state", "definition_id", "turn_id")
+            if kind == "occurrence"
+            else (key, order_key, "state")
         )
+        columns = ", ".join(
+            f"json_extract(payload_json, '$.{field}') AS {field}" for field in fields
+        )
+        query = f"""WITH ranked AS (
+            SELECT {columns},
+                ROW_NUMBER() OVER (PARTITION BY json_extract(payload_json, '$.{key}')
+                    ORDER BY sequence DESC) AS rank
+            FROM events WHERE event_type = ?
+        ), candidates AS (
+            SELECT {", ".join(fields)} FROM ranked WHERE rank = 1
+            UNION SELECT {", ".join(fields)} FROM {table}
+        ) SELECT {key} AS identity, MIN({order_key}) AS ordering FROM candidates
+        WHERE {predicate} GROUP BY {key}
+        ORDER BY ordering {direction} NULLS FIRST, {key}  LIMIT ?"""
+        return self.db.execute(query, (SOURCE + "." + kind, *args, limit)).fetchall()
 
-    def occurrences(self, schedule_id=None, *, active=False, limit=100):
+    def list(self):
+        with self._snapshot():
+            rows = self._inventory(
+                kind="schedule",
+                key="schedule_id",
+                table="scheduled_tasks",
+                order_key="next_at",
+                predicate="state != 'deleted'",
+                args=(),
+                limit=MAX_SCHEDULES + 1,
+            )
+            if len(rows) > MAX_SCHEDULES:
+                raise ScheduleConflict("Schedule inventory exceeds its bound.")
+            values = tuple(self.get(row["identity"]) for row in rows)
+            if any(value is None or value.state == "deleted" for value in values):
+                raise ScheduleConflict("Schedule inventory is inconsistent.")
+            return values
+
+    def occurrences(self, schedule_id=None, *, active=False, limit=100, turn_id=None):
+        if type(active) is not bool or type(limit) is not int or not 1 <= limit <= 100:
+            raise ScheduleConflict("Invalid occurrence inventory bound.")
         where, args = [], []
         if schedule_id is not None:
-            where.append("d.schedule_id = ?")
-            args.append(schedule_id)
+            identity(schedule_id)
+            where.append(
+                """definition_id IN (SELECT definition_id FROM scheduled_task_definitions
+                WHERE schedule_id = ?
+                UNION SELECT id FROM events
+                WHERE event_type = 'kernel.scheduling.definition'
+                AND json_extract(payload_json, '$.schedule_id') = ?)"""
+            )
+            args.extend((schedule_id, schedule_id))
         if active:
-            where.append("o.state IN ('claimed', 'running')")
-        query = (
-            "SELECT o.occurrence_id FROM scheduled_occurrences o "
-            "JOIN scheduled_task_definitions d ON d.definition_id = o.definition_id"
-        )
-        if where:
-            query += " WHERE " + " AND ".join(where)
-        query += " ORDER BY o.due_at DESC, o.occurrence_id LIMIT ?"
-        args.append(limit)
-        return tuple(self.occurrence(row[0]) for row in self.db.execute(query, args).fetchall())
+            where.append("state IN ('claimed','running')")
+        if turn_id is not None:
+            identity(turn_id)
+            where.append("turn_id = ?")
+            args.append(turn_id)
+        with self._snapshot():
+            rows = self._inventory(
+                kind="occurrence",
+                key="occurrence_id",
+                table="scheduled_occurrences",
+                order_key="due_at",
+                predicate=" AND ".join(where) or "1 = 1",
+                args=args,
+                limit=limit + 1 if active else limit,
+                descending=True,
+            )
+            if active and len(rows) > limit:
+                raise ScheduleConflict("Active occurrence inventory exceeds its bound.")
+            values = tuple(self.occurrence(row["identity"]) for row in rows)
+            for value in values:
+                if (
+                    value is None
+                    or (active and value.state not in {"claimed", "running"})
+                    or (turn_id is not None and value.turn_id != turn_id)
+                    or (
+                        schedule_id is not None
+                        and self.definition(value.definition_id)["schedule_id"] != schedule_id
+                    )
+                ):
+                    raise ScheduleConflict("Occurrence inventory is inconsistent.")
+            return values
 
-    def put(self, value, *, previous=None):
-        self._writer()
+    def put(self, value, *, previous=None, scope=None):
+        self._writer(scope)
+        if type(value) not in (Schedule, Occurrence):
+            raise ScheduleConflict("Invalid schedule record.")
         is_schedule = type(value) is Schedule
         kind = "schedule" if is_schedule else "occurrence"
         key = "schedule_id" if is_schedule else "occurrence_id"
-        identity = getattr(value, key)
-        current = self.get(identity) if is_schedule else self.occurrence(identity)
-        if current != previous or value.revision != (
-            1 if previous is None else previous.revision + 1
-        ):
+        value_id = getattr(value, key)
+        current = self.get(value_id) if is_schedule else self.occurrence(value_id)
+        if current != previous:
             raise ScheduleConflict("This task changed. Refresh before editing.")
+        require_schedule_transition(value, previous)
         definition = self.definition(value.definition_id)
-        if is_schedule and definition["schedule_id"] != identity:
+        if is_schedule and definition["schedule_id"] != value_id:
             raise ScheduleConflict("Schedule definition belongs to another task.")
+        if previous is None:
+            brane_type = "core.scheduled." + kind + ".v1"
+            creation = self.events.append(
+                event_type=BRANE_CREATED_EVENT_TYPE,
+                source=BRANE_EVENT_SOURCE,
+                actor_id="local.node.operator",
+                payload={"brane_id": value_id, "brane_type": brane_type},
+            )
+            self._branes.create_brane(
+                brane_id=value_id, brane_type=brane_type, source_event_id=creation.id
+            )
         event = self.events.append(
             event_type=SOURCE + "." + kind,
             actor_id="local.node.operator",
             source=SOURCE,
             payload=value.payload(),
         )
-        if previous is None:
-            SQLiteBraneStore(self.db).create_brane(
-                brane_id=identity,
-                brane_type="core.scheduled." + kind + ".v1",
-                source_event_id=event.id,
-            )
         if is_schedule and (previous is None or value.definition_id != previous.definition_id):
             self._relate(
-                identity,
+                value_id,
                 "definition:" + value.definition_id,
                 "content",
                 definition["content_object_id"],
@@ -151,21 +279,51 @@ class SQLiteScheduleStore:
             )
         if not is_schedule:
             if previous is None:
-                self._relate(identity, "schedule", "schedule", definition["schedule_id"], event.id)
+                self._relate(value_id, "schedule", "schedule", definition["schedule_id"], event.id)
             for role in ("session_id", "turn_id"):
                 target = getattr(value, role)
                 if target is not None and (previous is None or getattr(previous, role) != target):
-                    self._relate(identity, role, role.removesuffix("_id"), target, event.id)
+                    self._relate(value_id, role, role.removesuffix("_id"), target, event.id)
         self._project(value, event.id)
         return value
 
-    def _relate(self, identity, name, role, target, event_id, *, object_target=False):
-        SQLiteRelationStore(self.db).create_relation(
-            relation_id=str(uuid5(UUID(identity), name)),
+    def _require_relation(self, value, name, role, target, *, object_target=False):
+        is_schedule = type(value) is Schedule
+        key = "schedule_id" if is_schedule else "occurrence_id"
+        value_id = getattr(value, key)
+        relation = self._relations.get_relation(str(uuid5(UUID(value_id), name)))
+        participants = (
+            RelationParticipant("source", RelationTargetType.BRANE, value_id, 1),
+            RelationParticipant(
+                role,
+                RelationTargetType.OBJECT if object_target else RelationTargetType.BRANE,
+                target,
+                2,
+            ),
+        )
+        if (
+            relation is None
+            or relation.relation_type != "core.scheduled." + role
+            or relation.participants != participants
+            or relation.schema_version != 1
+            or relation.weight != 1.0
+        ):
+            raise ScheduleConflict("Schedule relation does not match canonical state.")
+        event = self._event(relation.source_event_id, "schedule" if is_schedule else "occurrence")
+        if (
+            event.payload.get(key) != value_id
+            or event.payload.get("definition_id") != value.definition_id
+            or (name in {"session_id", "turn_id"} and event.payload.get(name) != target)
+        ):
+            raise ScheduleConflict("Schedule relation provenance is invalid.")
+
+    def _relate(self, value_id, name, role, target, event_id, *, object_target=False):
+        self._relations.create_relation(
+            relation_id=str(uuid5(UUID(value_id), name)),
             relation_type="core.scheduled." + role,
             source_event_id=event_id,
             participants=(
-                RelationParticipant("source", RelationTargetType.BRANE, identity, 1),
+                RelationParticipant("source", RelationTargetType.BRANE, value_id, 1),
                 RelationParticipant(
                     role,
                     RelationTargetType.OBJECT if object_target else RelationTargetType.BRANE,
@@ -179,14 +337,17 @@ class SQLiteScheduleStore:
         table = "scheduled_tasks" if type(value) is Schedule else "scheduled_occurrences"
         fields = (*value.__dataclass_fields__, "latest_event_id")
         self.db.execute(
-            f"INSERT OR REPLACE INTO {table} ({', '.join(fields)}) "
-            f"VALUES ({', '.join('?' for _ in fields)})",
+            f"INSERT INTO {table} ({', '.join(fields)}) "
+            f"VALUES ({', '.join('?' for _ in fields)}) "
+            f"ON CONFLICT ({fields[0]}) DO UPDATE SET "
+            + ", ".join(f"{field} = excluded.{field}" for field in fields[1:]),
             (*value.payload().values(), event_id),
         )
 
-    def link_submission(self, session_id, key, turn_id):
+    def link_submission(self, session_id, key, turn_id, *, scope=None):
+        self._writer(scope)
         if key.startswith("routed-turn-"):
-            routing = SQLiteRoutingAttemptStore(self.db).get(key.removeprefix("routed-turn-"))
+            routing = self._routing.get(key.removeprefix("routed-turn-"))
             if routing is None:
                 return
             matches = [
@@ -200,6 +361,8 @@ class SQLiteScheduleStore:
             ]
             if not matches:
                 return
+            if len(matches) != 1:
+                raise ScheduleConflict("Scheduled routing custody is ambiguous.")
             (value,) = matches
         elif key.startswith("scheduled-"):
             value = self.occurrence(key.removeprefix("scheduled-"))
@@ -207,22 +370,44 @@ class SQLiteScheduleStore:
             return
         if value is None or value.state != "claimed" or value.session_id != session_id:
             raise ScheduleConflict("Scheduled admission is no longer current.")
-        self.put(value.advance(state="running", turn_id=turn_id), previous=value)
+        self.put(value.advance(state="running", turn_id=turn_id), previous=value, scope=scope)
 
-    def rebuild(self):
-        self._writer()
+    def rebuild(self, *, scope=None):
+        self._writer(scope)
         for table in ("scheduled_occurrences", "scheduled_tasks", "scheduled_task_definitions"):
             self.db.execute(f"DELETE FROM {table}")
         for row in self.db.execute(
-            "SELECT id, event_type, payload_json FROM events WHERE source = ? ORDER BY sequence",
-            (SOURCE,),
-        ).fetchall():
-            value = json.loads(row["payload_json"])
+            "SELECT id, event_type FROM events WHERE event_type IN (?, ?, ?) ORDER BY sequence",
+            tuple(SOURCE + "." + kind for kind in ("definition", "schedule", "occurrence")),
+        ):
             kind = row["event_type"].removeprefix(SOURCE + ".")
+            event = self._event(row["id"], kind)
+            value = dict(event.payload)
             if kind == "definition":
+                identity(value["schedule_id"])
+                ObjectId(value["content_object_id"])
                 self.db.execute(
                     "INSERT INTO scheduled_task_definitions VALUES (?, ?, ?)",
                     (row["id"], value["schedule_id"], value["content_object_id"]),
                 )
-            elif kind in {"schedule", "occurrence"}:
-                self._project((Schedule if kind == "schedule" else Occurrence)(**value), row["id"])
+            else:
+                cls = Schedule if kind == "schedule" else Occurrence
+                current = cls(**value)
+                table = "scheduled_tasks" if kind == "schedule" else "scheduled_occurrences"
+                key = "schedule_id" if kind == "schedule" else "occurrence_id"
+                previous = self.db.execute(
+                    f"SELECT * FROM {table} WHERE {key} = ?", (getattr(current, key),)
+                ).fetchone()
+                previous = (
+                    None
+                    if previous is None
+                    else cls(**{field: previous[field] for field in cls.__dataclass_fields__})
+                )
+                require_schedule_transition(current, previous)
+                self._project(current, row["id"])
+        for table, key, read in (
+            ("scheduled_tasks", "schedule_id", self.get),
+            ("scheduled_occurrences", "occurrence_id", self.occurrence),
+        ):
+            for row in self.db.execute(f"SELECT {key} FROM {table}").fetchall():
+                read(row[key])

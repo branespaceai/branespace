@@ -50,6 +50,7 @@ from tests.integration.extensions.mcp_gateway.catalog.test_catalog_parent_reads 
 )
 from tests.support.connections.fixtures import last_event_sequence
 from tests.support.extensions.contract_sidecars import base_manifest_data, install_and_activate
+from tests.support.substrate.home import sqlite_session, sqlite_storage_provider
 
 from . import test_discovery_sources as custom_fixture
 from . import test_plugin_source as declared_fixture
@@ -112,8 +113,6 @@ class _DiscoveryInspection:
                 transactions = SQLiteUnitOfWork(database)
                 with transactions.transaction():
                     return inspect_oauth_discovery_source(
-                        database=database,
-                        transactions=transactions,
                         home=self.home,
                         plugin_source_roots=self.roots,
                         runtime=generation,
@@ -123,6 +122,7 @@ class _DiscoveryInspection:
                         consumer_class=getattr(self, "consumer_class", "remote_mcp"),
                         callback_uri="http://127.0.0.1:8765/api/v1/oauth/callback",
                         _source_inputs=source_inputs,
+                        storage_session=sqlite_session(database, transactions),
                     )
 
         with self.commands._mounted.open_operation_scope() as scope:
@@ -244,6 +244,7 @@ class CustomDiscoveryObservationTests(_DiscoveryInspection, unittest.TestCase):
                 )
                 if parent == "connection":
                     update_connection(
+                        storage_provider=sqlite_storage_provider(self.home),
                         home=self.home,
                         plugin_source_roots=self.roots,
                         connection_id=self.connection.connection_id,

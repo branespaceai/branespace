@@ -26,6 +26,7 @@ from branespace.kernel.domain.extensions.registry_sources import (
     PLUGIN_REGISTRY_PROTOCOL_VERSION,
     PLUGIN_REGISTRY_SOURCE_CREATED_EVENT_TYPE,
     PLUGIN_REGISTRY_SOURCE_DELETED_EVENT_TYPE,
+    PLUGIN_REGISTRY_SOURCE_EVENT_SOURCE,
     PLUGIN_REGISTRY_SOURCE_REPLACED_EVENT_TYPE,
     PluginRegistrySourceDocument,
     PluginRegistrySourceKind,
@@ -34,6 +35,7 @@ from branespace.kernel.domain.extensions.registry_sources import (
     PluginRegistrySourceValidationError,
     PluginRegistryTrustedKey,
     PluginRegistryTrustedKeyStatus,
+    plugin_registry_source_event_payload,
     plugin_registry_source_identity_digest,
     validate_plugin_registry_display_name,
     validate_plugin_registry_enabled,
@@ -187,6 +189,18 @@ class PluginRegistrySourcePersistenceTests(unittest.TestCase):
         self.events = SQLiteEventStore(self.connection)
         self.transactions = SQLiteUnitOfWork(self.connection)
 
+    def project(self, record):
+        with self.transactions.transaction():
+            self.events.append(
+                event_type=PLUGIN_REGISTRY_SOURCE_CREATED_EVENT_TYPE,
+                source=PLUGIN_REGISTRY_SOURCE_EVENT_SOURCE,
+                actor_id=None,
+                payload=plugin_registry_source_event_payload(
+                    record, previous_revision=None, command_origin="local.cli"
+                ),
+            )
+            return self.store.create(record=record)
+
     def service(self, *revisions: str) -> PluginRegistrySourceService:
         revision_iterator = iter(revisions)
         return PluginRegistrySourceService(
@@ -208,7 +222,7 @@ class PluginRegistrySourcePersistenceTests(unittest.TestCase):
     def test_store_round_trips_metadata_only_source_with_empty_key_set(self) -> None:
         record = active_record(source_document(trusted_keys=()))
 
-        stored = self.store.create(record=record)
+        stored = self.project(record)
 
         self.assertEqual(stored, record)
         self.assertFalse(stored.acquisition_ready)
@@ -405,7 +419,7 @@ class PluginRegistrySourcePersistenceTests(unittest.TestCase):
                 created_at=CREATED_AT,
                 updated_at=CREATED_AT,
             )
-            self.store.create(record=record)
+            self.project(record)
         service = self.service(REVISION_1)
 
         with self.assertRaises(PluginRegistrySourceCapacityExceeded):
@@ -420,11 +434,11 @@ class PluginRegistrySourcePersistenceTests(unittest.TestCase):
                 actor_id=None,
             )
 
-        self.assertEqual(self.events.list_events(), ())
+        self.assertEqual(len(self.events.list_events()), 100)
 
     def test_read_recomputes_identity_digest_and_rejects_tampered_projection(self) -> None:
         record = active_record(source_document())
-        self.store.create(record=record)
+        self.project(record)
         self.connection.execute(
             "UPDATE plugin_registry_sources SET identity_digest = ? WHERE source_id = ?",
             ("sha256:" + "f" * 64, SOURCE_ID),

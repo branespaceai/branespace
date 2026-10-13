@@ -30,6 +30,7 @@ from branespace.app.services.governance.local_access.http_connections import (
     update_connection_from_local_http,
 )
 from branespace.bootstrap.home.paths import resolve_home
+from branespace.kernel.ports.agents.conversation_storage import ConversationStorageProvider
 from branespace.surfaces.http.features.governance.connections.contracts import (
     ConnectionCommandProjection,
     ConnectionCommandRejected,
@@ -49,6 +50,7 @@ def _resolve_mounted_global_default_connection(
     plugin_source_roots: Iterable[Path],
     connection_type_id: str,
     mounted_runtime,
+    storage_provider: ConversationStorageProvider,
 ) -> ConnectionDefaultResolutionResult:
     """Compose runtime currentness with the inert default-connection query."""
     app_home = resolve_home(home)
@@ -68,14 +70,18 @@ def _resolve_mounted_global_default_connection(
                     app_home,
                     roots,
                     connection_type_id,
+                    storage_provider=storage_provider,
                     _source_discovery=published[0],
                     _activation_candidates=published[1],
                 )
             return resolve_global_default_connection(
+                storage_provider=storage_provider,
                 home=app_home,
                 plugin_source_roots=roots,
                 connection_type_id=connection_type_id,
                 _resolved_connection_type=resolved,
+                _source_discovery=None if published is None else published[0],
+                _activation_candidates=None if published is None else published[1],
             )
 
     try:
@@ -90,16 +96,20 @@ class AppConnectionReader:
         self,
         *,
         app_home: Path | None,
+        storage_provider: ConversationStorageProvider,
         plugin_source_roots: Iterable[Path],
         mounted_runtime=None,
     ) -> None:
+        if storage_provider is None:
+            raise TypeError("HTTP commands require a storage provider.")
+        self._storage_provider = storage_provider
         self._app_home = app_home
         self._plugin_source_roots = tuple(Path(root) for root in plugin_source_roots)
         self._mounted_runtime = mounted_runtime
 
     def list_connections(self) -> ConnectionListProjection:
         try:
-            result = list_connections(home=self._app_home)
+            result = list_connections(storage_provider=self._storage_provider, home=self._app_home)
         except ConnectionQueryError:
             raise ConnectionReaderUnavailable("connection records are unavailable.") from None
 
@@ -132,6 +142,7 @@ class AppConnectionReader:
                 else _resolve_mounted_global_default_connection
             )
             result = resolver(
+                storage_provider=self._storage_provider,
                 home=self._app_home,
                 plugin_source_roots=self._plugin_source_roots,
                 connection_type_id=connection_type_id,
@@ -161,8 +172,12 @@ class AppConnectionCommand:
         self,
         *,
         app_home: Path | None,
+        storage_provider: ConversationStorageProvider,
         plugin_source_roots: Iterable[Path],
     ) -> None:
+        if storage_provider is None:
+            raise TypeError("HTTP commands require a storage provider.")
+        self._storage_provider = storage_provider
         self._app_home = app_home
         self._plugin_source_roots = tuple(Path(root) for root in plugin_source_roots)
 
@@ -178,6 +193,7 @@ class AppConnectionCommand:
     ) -> ConnectionCommandProjection:
         try:
             result = create_connection_from_local_http(
+                storage_provider=self._storage_provider,
                 home=self._app_home,
                 authority_scope=authority_scope,
                 idempotency_key=idempotency_key,
@@ -204,6 +220,7 @@ class AppConnectionCommand:
     ) -> ConnectionCommandProjection:
         try:
             result = update_connection_from_local_http(
+                storage_provider=self._storage_provider,
                 home=self._app_home,
                 authority_scope=authority_scope,
                 idempotency_key=idempotency_key,
@@ -227,6 +244,7 @@ class AppConnectionCommand:
     ) -> ConnectionCommandProjection:
         try:
             result = disable_connection_from_local_http(
+                storage_provider=self._storage_provider,
                 home=self._app_home,
                 authority_scope=authority_scope,
                 idempotency_key=idempotency_key,
@@ -246,6 +264,7 @@ class AppConnectionCommand:
     ) -> ConnectionCommandProjection:
         try:
             result = delete_connection_from_local_http(
+                storage_provider=self._storage_provider,
                 home=self._app_home,
                 authority_scope=authority_scope,
                 idempotency_key=idempotency_key,
@@ -266,6 +285,7 @@ class AppConnectionCommand:
     ) -> ConnectionDefaultCommandProjection:
         try:
             result = set_global_default_connection_from_local_http(
+                storage_provider=self._storage_provider,
                 home=self._app_home,
                 authority_scope=authority_scope,
                 idempotency_key=idempotency_key,

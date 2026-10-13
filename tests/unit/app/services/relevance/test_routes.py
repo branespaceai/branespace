@@ -683,6 +683,7 @@ class RelevanceRouteResolutionTests(unittest.TestCase):
         ):
             resolved = resolve_domain_record_relevance_route(
                 app_home=Path("/fixture/home"),
+                storage_session=None,
                 plugin_source_roots=(Path("/fixture/plugins"),),
                 activated=activated,
                 mounted_runtime=mounted,
@@ -692,6 +693,7 @@ class RelevanceRouteResolutionTests(unittest.TestCase):
         self.assertIs(resolved.state, RelevanceRouteResolutionState.RESOLVED)
         resolve_record.assert_called_once_with(
             app_home=Path("/fixture/home"),
+            storage_session=None,
             plugin_source_roots=(Path("/fixture/plugins"),),
             declaring_plugin_id="example.records",
             record_type_id="example.record",
@@ -699,6 +701,7 @@ class RelevanceRouteResolutionTests(unittest.TestCase):
         )
         resolve_source.assert_called_once_with(
             app_home=Path("/fixture/home"),
+            storage_session=None,
             plugin_source_roots=(Path("/fixture/plugins"),),
             source_plugin_id="example.records",
             source_plugin_version="1.2.3",
@@ -707,6 +710,7 @@ class RelevanceRouteResolutionTests(unittest.TestCase):
         )
         resolve_authority.assert_called_once_with(
             app_home=Path("/fixture/home"),
+            storage_session=None,
             activated=activated,
         )
 
@@ -731,6 +735,7 @@ class RelevanceRouteResolutionTests(unittest.TestCase):
         ):
             resolve_domain_record_relevance_route(
                 app_home=Path("/fixture/home"),
+                storage_session=None,
                 plugin_source_roots=(Path("/fixture/plugins"),),
                 activated=activated,
             )
@@ -758,6 +763,7 @@ class RelevanceRouteResolutionTests(unittest.TestCase):
         ):
             resolve_domain_record_relevance_route(
                 app_home=Path("/fixture/home"),
+                storage_session=None,
                 plugin_source_roots=(Path("/fixture/plugins"),),
                 activated=activated,
             )

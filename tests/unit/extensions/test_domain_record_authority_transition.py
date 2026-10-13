@@ -168,9 +168,7 @@ class GenericPluginSettingsAuthorityFenceTests(unittest.TestCase):
             domain_record_types=(_record_declaration("record_a"),),
         )
         with TemporaryDirectory() as directory:
-            database = Path(directory) / "branespace.sqlite3"
-            database.touch()
-            connection = MagicMock()
+            storage_provider = MagicMock()
             service = MagicMock()
             service.replace.return_value = replacement_snapshot
             current = (
@@ -191,10 +189,6 @@ class GenericPluginSettingsAuthorityFenceTests(unittest.TestCase):
                     "branespace.app.services.extensions.management.settings.commands.resolve_home",
                     return_value=Path(directory),
                 ),
-                patch(
-                    "branespace.app.services.extensions.management.settings.commands.database_path",
-                    return_value=database,
-                ),
                 current,
                 patch(
                     "branespace.app.services.extensions.management.settings.commands."
@@ -208,16 +202,12 @@ class GenericPluginSettingsAuthorityFenceTests(unittest.TestCase):
                 ),
                 patch(
                     "branespace.app.services.extensions.management.settings.commands."
-                    "connect_existing_database",
-                    return_value=connection,
-                ),
-                patch(
-                    "branespace.app.services.extensions.management.settings.commands."
                     "PluginSettingsService",
                     return_value=service,
                 ),
             ):
                 return replace_plugin_settings(
+                    storage_provider=storage_provider,
                     home=Path(directory),
                     plugin_source_roots=(Path(directory),),
                     plugin_id=PLUGIN_ID,

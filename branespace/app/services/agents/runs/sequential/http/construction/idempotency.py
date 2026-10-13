@@ -4,7 +4,6 @@ from __future__ import annotations
 
 from dataclasses import InitVar, dataclass, field
 from datetime import UTC, datetime
-from pathlib import Path
 from threading import Lock
 from typing import NoReturn
 
@@ -45,6 +44,7 @@ from branespace.kernel.domain.governance.command_idempotency import (
     CommandIdempotencyValidationError,
 )
 from branespace.kernel.domain.governance.commands import LOCAL_HTTP_COMMAND_ORIGIN
+from branespace.kernel.ports.agents.conversation_storage import ConversationStorageProvider
 
 _CANONICAL_TIMESTAMP_FORMAT = "%Y-%m-%dT%H:%M:%SZ"
 _START_FAILURE_CATEGORY = "agent_run_sequential_start"
@@ -278,7 +278,7 @@ class SequentialHttpConstructionIdempotencyTerminalEvidence:
 
 def reserve_construction_start(
     *,
-    home: Path | None,
+    storage_provider: ConversationStorageProvider,
     coordinator_identity: object,
     value: SequentialHttpConstructionStartIdempotencyInput,
     idempotency_key: str,
@@ -293,7 +293,7 @@ def reserve_construction_start(
     reservation_failed = False
     try:
         reservation = reserve_command_idempotency(
-            home=home,
+            storage_provider=storage_provider,
             scope=scope,
             idempotency_key=exact_key,
             request_digest=request_digest,
@@ -305,7 +305,7 @@ def reserve_construction_start(
     except CommandIdempotencyCommandError:
         reservation_failed = True
     if reservation_failed or reservation is None:
-        del home, value, exact, scope, reservation
+        del storage_provider, value, exact, scope, reservation
         raise SequentialHttpIdempotencyUnavailableError
     evidence: SequentialHttpConstructionIdempotencyReservationEvidence | None = None
     evidence_failed = False
@@ -324,20 +324,20 @@ def reserve_construction_start(
     except Exception:
         evidence_failed = True
     if evidence_failed or evidence is None:
-        del home, value, exact, scope, reservation
+        del storage_provider, value, exact, scope, reservation
         raise SequentialHttpIdempotencyUnavailableError
     return evidence
 
 
 def claim_construction_start_release(
     *,
-    home: Path | None,
+    storage_provider: ConversationStorageProvider,
     coordinator_identity: object,
     reservation: SequentialHttpConstructionIdempotencyReservationEvidence,
     now: str,
 ) -> SequentialHttpConstructionIdempotencyTerminalEvidence:
     return _terminalize(
-        home=home,
+        storage_provider=storage_provider,
         coordinator_identity=coordinator_identity,
         reservation=reservation,
         disposition=SequentialHttpFreshRowDisposition.COMPLETED,
@@ -348,7 +348,7 @@ def claim_construction_start_release(
 
 def fail_construction_start(
     *,
-    home: Path | None,
+    storage_provider: ConversationStorageProvider,
     coordinator_identity: object,
     reservation: SequentialHttpConstructionIdempotencyReservationEvidence,
     failure_state: AgentRunSequentialResponseConstructionCommandResultState,
@@ -362,7 +362,7 @@ def fail_construction_start(
             "construction start failure state is not a known pre-claim failure."
         )
     return _terminalize(
-        home=home,
+        storage_provider=storage_provider,
         coordinator_identity=coordinator_identity,
         reservation=reservation,
         disposition=SequentialHttpFreshRowDisposition.FAILED,
@@ -388,7 +388,7 @@ def sequential_http_construction_start_idempotency_scope(
 
 def _terminalize(
     *,
-    home: Path | None,
+    storage_provider: ConversationStorageProvider,
     coordinator_identity: object,
     reservation: SequentialHttpConstructionIdempotencyReservationEvidence,
     disposition: SequentialHttpFreshRowDisposition,
@@ -415,7 +415,7 @@ def _terminalize(
     try:
         if disposition is SequentialHttpFreshRowDisposition.COMPLETED:
             returned = complete_command_idempotency(
-                home=home,
+                storage_provider=storage_provider,
                 expected_reservation=reservation.record,
                 scope=reservation.scope,
                 idempotency_key=reservation.record.idempotency_key,
@@ -428,7 +428,7 @@ def _terminalize(
         else:
             assert failure_state is not None
             returned = fail_command_idempotency(
-                home=home,
+                storage_provider=storage_provider,
                 expected_reservation=reservation.record,
                 scope=reservation.scope,
                 idempotency_key=reservation.record.idempotency_key,
@@ -446,7 +446,7 @@ def _terminalize(
     returned_exact = type(returned) is CommandIdempotencyRecord and returned == expected
     try:
         readback = read_command_idempotency(
-            home=home,
+            storage_provider=storage_provider,
             scope=reservation.scope,
             idempotency_key=reservation.record.idempotency_key,
         )

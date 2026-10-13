@@ -84,7 +84,7 @@ from branespace.kernel.domain.models.model_invocations import MODEL_INVOCATION_S
 from branespace.kernel.domain.substrate.events import Event
 from branespace.kernel.domain.tools.agent.execution.operations import TOOL_INVOCATION_MOVE_TYPE
 from branespace.kernel.ports.agents.sequential_computer_operation_approvals import (
-    SequentialComputerOperationApprovalStore,
+    SequentialComputerOperationApprovalReader,
 )
 from branespace.kernel.ports.substrate.transactions import TransactionScope
 
@@ -93,7 +93,6 @@ from .delegation_integrity import (
     final_sequential_delegation_revision_is_consistent,
 )
 from .fact_integrity import (
-    _FACT_EVENT_TYPES,
     _NATIVE_TOOL_SPECS,
     SequentialMoveFactEvidence,
     SequentialTerminalIntegrityComputerOperations,
@@ -106,6 +105,7 @@ from .fact_integrity import (
     _require_move_metadata,
     _require_native_tool_facts,
 )
+from .fact_inventory import terminal_fact_inventory
 
 _WORKER_TERMINATION_PROOF_SEAL = object()
 
@@ -392,7 +392,7 @@ class SequentialAgentRunTerminalIntegrityFence:
         events: SequentialTerminalIntegrityEvents,
         relations: SequentialTerminalIntegrityRelations,
         computer_operations: SequentialTerminalIntegrityComputerOperations,
-        computer_approvals: SequentialComputerOperationApprovalStore,
+        computer_approvals: SequentialComputerOperationApprovalReader,
         currentness: (
             SequentialAgentExecutionCurrentnessCustody
             | SequentialAgentPrelaunchFailureCurrentnessCustody
@@ -486,6 +486,7 @@ class SequentialAgentRunTerminalIntegrityFence:
     def require_terminal_readback(
         self,
         *,
+        scope: TransactionScope,
         job: Job,
         run: Run,
         delegation: SequentialRunDelegation,
@@ -495,6 +496,7 @@ class SequentialAgentRunTerminalIntegrityFence:
         reason_code: str,
         terminal_event: Event,
     ) -> None:
+        self._transactions.require_active(scope)
         metadata = _require_root(job, run, delegation, terminal_kind, before_close=False)
         if (
             type(terminal_event) is not Event
@@ -503,7 +505,7 @@ class SequentialAgentRunTerminalIntegrityFence:
             raise SequentialTerminalIntegrityError("terminal event readback changed.")
         _require_currentness(
             self._currentness,
-            scope=None,
+            scope=scope,
             phase=SequentialExecutionLifecycleCurrentnessPhase.TERMINAL_READBACK,
             job=job,
             run=run,
@@ -539,7 +541,7 @@ class SequentialAgentRunTerminalIntegrityFence:
 
 
 def _require_no_pending_computer_approval(
-    approvals: SequentialComputerOperationApprovalStore,
+    approvals: SequentialComputerOperationApprovalReader,
     *,
     run_id: str,
 ) -> None:
@@ -570,7 +572,6 @@ def _require_currentness(
         FunctionToolRunCurrentness,
     )
 
-    del scope
     if reason_code == WORKER_LAUNCH_FAILED_REASON_CODE:
         if type(currentness) is not SequentialAgentPrelaunchFailureCurrentnessCustody:
             raise SequentialTerminalIntegrityError(
@@ -596,6 +597,12 @@ def _require_currentness(
             job=job,
             run=run,
             delegation=delegation,
+            **(
+                {"transaction_scope": scope}
+                if type(currentness) is FunctionToolRunCurrentness
+                and currentness._selected is not None
+                else {}
+            ),
         )
     if type(result) is not SequentialExecutionCurrentnessResult:
         raise SequentialTerminalIntegrityError("terminal currentness result is malformed.")
@@ -694,7 +701,9 @@ def _require_lifecycle_facts(
 ) -> None:
     if len(moves) != len(lifecycle.records):
         raise SequentialTerminalIntegrityError("Move prefix cardinality changed.")
-    all_events = events.list_events_by_type(event_types=_FACT_EVENT_TYPES)
+    all_events = terminal_fact_inventory(
+        events, records=lifecycle.records, invocation_id=metadata["invocation_id"]
+    )
     by_id = {event.id: event for event in all_events}
     if len(by_id) != len(all_events):
         raise SequentialTerminalIntegrityError("fact event identifiers are not unique.")

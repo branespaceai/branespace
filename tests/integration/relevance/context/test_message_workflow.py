@@ -6,17 +6,27 @@ import tempfile
 import unittest
 import uuid
 from dataclasses import replace
+from datetime import UTC, datetime
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
 from fastapi.testclient import TestClient
 
+from branespace.app.runtime.storage.selection import initialize_selected_core
 from branespace.app.server.features.spatial_semantic_neighborhoods.relevance import (
     AppRelevanceMessageNeighborhoodEndpoint,
 )
-from branespace.app.services.extensions.management.lifecycle.commands import activate_plugin
+from branespace.app.services.agents.sessions.lifecycle.private_storage import (
+    create_private_conversation_in_transaction,
+)
+from branespace.app.services.extensions.management.lifecycle.commands import (
+    activate_plugin,
+    enable_plugin,
+    install_plugin,
+)
 from branespace.app.services.feedback import LocalFeedbackCommands
+from branespace.app.services.relevance.persistence.projections import RelevanceProjectionStorage
 from branespace.app.services.relevance.query.coordinator import RelevanceCoordinationLaneState
 from branespace.app.services.relevance.query.focus import read_completed_relevance_focus
 from branespace.app.services.relevance.query.preparation import (
@@ -28,8 +38,9 @@ from branespace.bootstrap.adapters.object_store.local.store import LocalObjectSt
 from branespace.data_layer.sqlite.database.manager import (
     connect_database,
     database_path,
-    load_migrations,
-    run_migrations,
+)
+from branespace.data_layer.sqlite.extensions.configuration.composition import (
+    SQLitePluginConfigurationProvider,
 )
 from branespace.data_layer.sqlite.relevance.projections.message_source import (
     MESSAGE_SOURCE_AUTHORITY_ID,
@@ -37,6 +48,7 @@ from branespace.data_layer.sqlite.relevance.projections.message_source import (
     SQLiteMessageRelevanceSource,
 )
 from branespace.kernel.domain.governance.commands import LOCAL_CLI_COMMAND_ORIGIN
+from branespace.kernel.domain.governance.identity import PrincipalScope
 from branespace.kernel.domain.substrate.feedback import FeedbackCommand, FeedbackReference
 from branespace.kernel.domain.substrate.message_content import message_content_bytes_from_text
 from branespace.surfaces.http.application.asgi import create_asgi_app
@@ -45,7 +57,7 @@ from branespace.surfaces.http.features.relevance.spatial_semantic_neighborhoods.
     SpatialSemanticNeighborhoodEndpointUnavailable,
 )
 from tests.integration.relevance.federation.test_http import _route_app
-from tests.support.plugins.lifecycle import install_enable_activate_plugin
+from tests.support.substrate.home import sqlite_storage_provider
 
 
 def identity() -> str:
@@ -53,29 +65,30 @@ def identity() -> str:
 
 
 class MessageRelevanceWorkflowTests(unittest.TestCase):
-    @classmethod
-    def setUpClass(cls):
-        cls.directory = tempfile.TemporaryDirectory()
-        cls.baseline = connect_database(Path(cls.directory.name) / "baseline.sqlite3")
-        run_migrations(cls.baseline, load_migrations())
-
-    @classmethod
-    def tearDownClass(cls):
-        cls.baseline.close()
-        cls.directory.cleanup()
-
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)
         self.home = Path(self.temp.name)
-        database_path(self.home).parent.mkdir(parents=True, exist_ok=True)
+        initialize_selected_core(self.home)
         self.connection = connect_database(database_path(self.home))
-        self.baseline.backup(self.connection)
         self.addCleanup(self.connection.close)
-        (self.home / "objects").mkdir()
+        (self.home / "objects").mkdir(exist_ok=True)
         self.objects = LocalObjectStore(root=self.home / "objects")
-        self.focus = identity()
-        self.other = identity()
+        provider = sqlite_storage_provider(self.home)
+        with provider.session() as session, session.transaction() as scope:
+            owner = session.local_identity.read()
+            principal = PrincipalScope(owner.principal_id, owner.private_space_id)
+            self.focus, self.other = (
+                create_private_conversation_in_transaction(
+                    session=session,
+                    transaction_scope=scope,
+                    principal_scope=principal,
+                    clock=lambda: datetime(2026, 9, 4, 12, tzinfo=UTC),
+                    authority_scope="message-workflow",
+                    idempotency_key=key,
+                )[0].conversation_id
+                for key in ("focus", "other")
+            )
 
     def event(self, kind, payload):
         return self.connection.execute(
@@ -100,7 +113,9 @@ class MessageRelevanceWorkflowTests(unittest.TestCase):
 
     def source_access(self):
         focus = read_completed_relevance_focus(
-            app_home=self.home, focus_session_id=self.focus, focus_turn_id=None
+            focus_session_id=self.focus,
+            focus_turn_id=None,
+            storage_provider=sqlite_storage_provider(self.home),
         )
         return RelevanceQuerySourceAccess(
             app_home=self.home,
@@ -108,6 +123,7 @@ class MessageRelevanceWorkflowTests(unittest.TestCase):
             query=focus.authority_query,
             require_authority=lambda: True,
             target_authority_id=MESSAGE_SOURCE_AUTHORITY_ID,
+            storage_provider=sqlite_storage_provider(self.home),
         )
 
     def test_paged_focus_preserves_every_pending_message_and_obeys_embedding_byte_bound(self):
@@ -136,7 +152,9 @@ class MessageRelevanceWorkflowTests(unittest.TestCase):
 
     def command(self, target, **changes):
         focus = read_completed_relevance_focus(
-            app_home=self.home, focus_session_id=self.focus, focus_turn_id=None
+            focus_session_id=self.focus,
+            focus_turn_id=None,
+            storage_provider=sqlite_storage_provider(self.home),
         )
         values = dict(
             command_id=identity(),
@@ -162,7 +180,13 @@ class MessageRelevanceWorkflowTests(unittest.TestCase):
         source = self.source_access()
         command = self.command(target)
         base = _route_app(None).state.services
-        services = replace(base, feedback_endpoint=LocalFeedbackCommands(self.home))
+        services = replace(
+            base,
+            feedback_endpoint=LocalFeedbackCommands(
+                self.home,
+                storage_provider=sqlite_storage_provider(self.home),
+            ),
+        )
         client = TestClient(create_asgi_app(services=services))
         payload = command.payload()
         del payload["actor_id"]
@@ -211,27 +235,35 @@ class MessageRelevanceWorkflowTests(unittest.TestCase):
                 "target": target.reference,
                 "context_match": anchor.reference,
                 "score": {
-                    "value": "0.5", "metric": "cosine_similarity",
-                    "ranking_space_id": "example.space", "ranking_space_digest": "sha256:" + "e" * 64,
-                    "score_semantics_id": "example.cosine", "score_semantics_digest": "sha256:" + "f" * 64,
+                    "value": "0.5",
+                    "metric": "cosine_similarity",
+                    "ranking_space_id": "example.space",
+                    "ranking_space_digest": "sha256:" + "e" * 64,
+                    "score_semantics_id": "example.cosine",
+                    "score_semantics_digest": "sha256:" + "f" * 64,
                 },
                 "rank": index + 1,
             }
             for index, target in enumerate(targets)
         ]
         query = SimpleNamespace(
+            _projection_storage=RelevanceProjectionStorage(
+                self.home,
+                storage_provider=sqlite_storage_provider(self.home),
+            ),
             inspect_source=lambda _: SimpleNamespace(
                 active_grant=object(), resolution=SimpleNamespace(sealed_route=sealed)
             ),
             presentation_coordinate=lambda _: "sha256:" + "d" * 64,
             query=lambda **_: SimpleNamespace(
+                source_refresh_pending=False,
                 lanes=(
                     SimpleNamespace(
                         source_plugin_id=MESSAGE_SOURCE_PLUGIN_ID,
                         state=RelevanceCoordinationLaneState.RESPONSE_ACCEPTED,
                         response=SimpleNamespace(claims=claims),
                     ),
-                )
+                ),
             ),
         )
         endpoint = AppRelevanceMessageNeighborhoodEndpoint(app_home=self.home, query_service=query)
@@ -295,7 +327,18 @@ class MessageRelevanceWorkflowTests(unittest.TestCase):
         catalog = self.home / "plugins"
         plugin = catalog / "core.conversations"
         shutil.copytree(Path(__file__).resolve().parents[4] / "plugins/core.conversations", plugin)
-        install_enable_activate_plugin(self.home, MESSAGE_SOURCE_PLUGIN_ID, catalog)
+        # This fixture deliberately owns an unbound concrete SQLite database.
+        # Lifecycle configuration must use that owner, not select another home.
+        configuration = SQLitePluginConfigurationProvider(database_path(self.home))
+        arguments = dict(
+            home=self.home,
+            plugin_id=MESSAGE_SOURCE_PLUGIN_ID,
+            plugin_source_roots=(catalog,),
+            command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+        )
+        install_plugin(**arguments, storage_provider=configuration)
+        enable_plugin(**arguments, storage_provider=configuration)
+        self.assertTrue(activate_plugin(**arguments).activated)
 
         # Keep lifecycle/source discovery real. The ready provider response is
         # deterministic so this guard cannot perform model or indexing effects.
@@ -311,6 +354,12 @@ class MessageRelevanceWorkflowTests(unittest.TestCase):
         )
         service = object.__new__(ProductionRelevanceQueryService)
         service._app_home = self.home
+        service._projection_storage = RelevanceProjectionStorage(
+            self.home,
+            storage_provider=sqlite_storage_provider(self.home),
+        )
+        service._storage_provider = service._projection_storage.provider
+        service._storage_history = service._projection_storage.history
         service._plugin_source_roots = (catalog,)
         service._discover_source_route = lambda source, **_: SimpleNamespace(
             source=source, active_grant=object(), resolution=SimpleNamespace(sealed_route=route)
@@ -318,16 +367,19 @@ class MessageRelevanceWorkflowTests(unittest.TestCase):
         service.presentation_coordinate = Mock(return_value="sha256:" + "d" * 64)
         service.query = Mock(
             return_value=SimpleNamespace(
+                source_refresh_pending=False,
                 lanes=(
                     SimpleNamespace(
                         source_plugin_id=MESSAGE_SOURCE_PLUGIN_ID,
                         state=RelevanceCoordinationLaneState.RESPONSE_ACCEPTED,
                         response=SimpleNamespace(claims=()),
                     ),
-                )
+                ),
             )
         )
-        endpoint = AppRelevanceMessageNeighborhoodEndpoint(app_home=self.home, query_service=service)
+        endpoint = AppRelevanceMessageNeighborhoodEndpoint(
+            app_home=self.home, query_service=service
+        )
         services = replace(
             _route_app(None).state.services, spatial_semantic_neighborhood_endpoint=endpoint
         )
@@ -373,8 +425,9 @@ class MessageRelevanceWorkflowTests(unittest.TestCase):
                 {"side_effect": RelevancePreparationUnavailable("catalog unavailable")},
                 {"return_value": SimpleNamespace(resolution=None)},
             ):
-                with self.subTest(inspection=tuple(inspection)), patch.object(
-                    service, "inspect_source", **inspection
+                with (
+                    self.subTest(inspection=tuple(inspection)),
+                    patch.object(service, "inspect_source", **inspection),
                 ):
                     response = client.post(path, **request)
                     self.assertEqual(response.status_code, 503)

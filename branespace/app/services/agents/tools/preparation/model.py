@@ -9,6 +9,7 @@ from __future__ import annotations
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 
+from branespace.app.services.agents.tools.preparation.storage import runtime_storage_provider
 from branespace.app.services.agents.tools.preparation.tools import (
     resolve_model_tool_contract_compatibility,
 )
@@ -221,6 +222,7 @@ def _prepare_current(
         home=home,
         plugin_source_roots=roots,
         runtime_snapshot=fresh_runtime,
+        storage_provider=runtime_storage_provider(home, generation),
         provider_id=document.model_provider_id,
         model_id=document.model_id,
         _source_discovery=source_discovery,

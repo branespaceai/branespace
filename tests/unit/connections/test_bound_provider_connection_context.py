@@ -392,7 +392,7 @@ class CapturedConnectionValidationTests(unittest.TestCase):
         self.addCleanup(context._invalidate_operation_scope)
         connection = context.require_default_connection(BOUND_CONNECTION_TYPE_ID)
         self.assertEqual(connection.require_secret("api_key").reveal(), "synthetic-secret")
-        self.assertEqual(checks, [approved, approved])
+        self.assertEqual(checks, [approved, approved, approved])
         self.assertEqual(len(reads), 1)
         for result in (False, True, 1):
             with self.subTest(result=result):
@@ -400,6 +400,27 @@ class CapturedConnectionValidationTests(unittest.TestCase):
                 self.addCleanup(context._invalidate_operation_scope)
                 with self.assertRaises(RuntimeConnectionResolutionError):
                     context.require_default_connection(BOUND_CONNECTION_TYPE_ID)
+
+    def test_authority_change_during_vault_read_withholds_returned_secret(self):
+        approved = self.record()
+        self.resolve(approved)
+        allowed, reads = [True], []
+
+        def validate(record):
+            if not allowed[0] or record != approved:
+                raise ValueError("private authority changed")
+
+        def read(reference):
+            reads.append(reference)
+            allowed[0] = False
+            return SecretValue("synthetic-secret")
+
+        context = self.context(validate, SimpleNamespace(read_secret=read))
+        self.addCleanup(context._invalidate_operation_scope)
+        connection = context.require_default_connection(BOUND_CONNECTION_TYPE_ID)
+        with self.assertRaisesRegex(RuntimeConnectionResolutionError, "^connection unavailable$"):
+            connection.require_secret("api_key")
+        self.assertEqual(len(reads), 1)
 
 
 class FailOnAccessVault:

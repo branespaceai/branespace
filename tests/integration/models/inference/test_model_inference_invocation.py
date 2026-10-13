@@ -31,7 +31,10 @@ from branespace.app.services.models.inference import (
     delegation_runtime as model_inference_delegation_runtime,
 )
 from branespace.data_layer.sqlite.database.manager import database_path
-from branespace.data_layer.sqlite.substrate.relations.store import read_relations_for_target
+from branespace.data_layer.sqlite.substrate.relations.store import (
+    SQLiteRelationStore,
+    read_relations_for_target,
+)
 from branespace.kernel.domain.governance.commands import LOCAL_CLI_COMMAND_ORIGIN
 from branespace.kernel.domain.models.model_inference import (
     MODEL_INFER_CAPABILITY_NAME,
@@ -58,7 +61,7 @@ from tests.support.models.inference_provider import (
     write_model_provider_fixture,
 )
 from tests.support.plugins.lifecycle import install_enable_activate_plugin
-from tests.support.substrate.home import initialized_home
+from tests.support.substrate.home import initialized_home, sqlite_storage_provider
 
 DELEGATED_MODEL_INFERENCE_RELATION_TYPE = "core.model_invocation.delegated_model_inference"
 
@@ -306,7 +309,9 @@ class ModelInferenceInvocationTests(unittest.TestCase):
             )
             self.assertEqual(call_log_path.read_text(encoding="utf-8"), "called\n")
 
-            traces = list_capability_invocation_traces(home=app_home)
+            traces = list_capability_invocation_traces(
+                storage_provider=sqlite_storage_provider(app_home), home=app_home
+            )
             self.assertEqual(traces.database_error, None)
             self.assertEqual(traces.invalid_trace_count, 0)
             trace = traces.traces[-1]
@@ -472,7 +477,9 @@ class ModelInferenceInvocationTests(unittest.TestCase):
                     plugin_source_roots=(plugin_source_root,),
                     runtime_loading_result=runtime_generation,
                 )
-            traces = list_capability_invocation_traces(home=app_home).traces
+            traces = list_capability_invocation_traces(
+                storage_provider=sqlite_storage_provider(app_home), home=app_home
+            ).traces
             primary_call_log_text = primary_call_log_path.read_text(encoding="utf-8")
             downstream_call_log_text = downstream_call_log_path.read_text(encoding="utf-8")
 
@@ -701,7 +708,7 @@ class ModelInferenceInvocationTests(unittest.TestCase):
                     )
                 else:
                     persistence_failure = patch.object(
-                        model_inference_delegation_runtime.SQLiteRelationStore,
+                        SQLiteRelationStore,
                         "find_relation_by_type_and_participants",
                         side_effect=RuntimeError("relation persistence unavailable"),
                     )
@@ -789,7 +796,7 @@ class ModelInferenceInvocationTests(unittest.TestCase):
                 request = traced.invocation_result.request_envelope
                 assert request is not None
                 terminal = read_model_invocation_terminal_event_after(
-                    database_path(app_home),
+                    storage_provider=sqlite_storage_provider(app_home),
                     invocation_id=request.invocation_id,
                     after_sequence=0,
                 )

@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 import time
 import unittest
-from contextlib import closing, nullcontext
+from contextlib import closing
 from unittest.mock import patch
 
 from branespace.app.services.governance.authorizations.ceremony import discovery
@@ -17,6 +17,7 @@ from branespace.data_layer.sqlite.governance.authorizations.ceremonies import (
 from branespace.data_layer.sqlite.substrate.events.store import SQLiteEventStore
 from branespace.kernel.domain.substrate.json_values import to_json_compatible
 from tests.integration.extensions.authorization.discovery import test_discovery_attempt as fixture
+from tests.support.substrate.home import sqlite_storage_provider
 
 PendingVault = fixture.PendingVault
 
@@ -173,6 +174,7 @@ class OAuthCallbackExchangeTests(fixture.OAuthDiscoveryScenario, unittest.TestCa
             patch.object(callback_attempt.time, "time_ns", return_value=callback_time),
             patch("socket.getaddrinfo", side_effect=AssertionError("callback did DNS")),
             callback_attempt.open_oauth_callback(
+                storage_provider=sqlite_storage_provider(self.home),
                 home=self.home,
                 plugin_source_roots=self.roots,
                 mounted_runtime=self.commands._mounted,
@@ -219,13 +221,16 @@ class OAuthCallbackExchangeTests(fixture.OAuthDiscoveryScenario, unittest.TestCa
         vault, urls = PendingVault(), []
         token = {"access_token": "http.fixture.private", "token_type": "Bearer", "expires_in": 3600}
         context = dict(
+            storage_provider=sqlite_storage_provider(self.home),
             home=self.home,
             plugin_source_roots=self.roots,
             mounted_runtime=self.commands._mounted,
             core_port=8765,
         )
         endpoint = AppOAuthCallbackEndpoint(
-            app_home=self.home, **{k: v for k, v in context.items() if k != "home"}
+            storage_provider=sqlite_storage_provider(self.home),
+            app_home=self.home,
+            **{k: v for k, v in context.items() if k not in {"home", "storage_provider"}},
         )
         with (
             self.presenter(),
@@ -252,7 +257,11 @@ class OAuthCallbackExchangeTests(fixture.OAuthDiscoveryScenario, unittest.TestCa
                 source_id=source.source_brane_id,
                 expected_source_revision=source.revision,
             )
-            before = inspect_oauth_operation(home=self.home, operation_id=operation_id)
+            before = inspect_oauth_operation(
+                storage_provider=sqlite_storage_provider(self.home),
+                home=self.home,
+                operation_id=operation_id,
+            )
             self.assertEqual(before["operation_stage"], "pending_callback")
             params = parse_qs(urlsplit(urls[0]).query)
             query = {
@@ -267,7 +276,11 @@ class OAuthCallbackExchangeTests(fixture.OAuthDiscoveryScenario, unittest.TestCa
             self.assertEqual(self.inspect().callbacks, ())
             self.assertEqual(len(self.sockets), 2)
             accepted = client.get(path)
-            after = inspect_oauth_operation(home=self.home, operation_id=operation_id)
+            after = inspect_oauth_operation(
+                storage_provider=sqlite_storage_provider(self.home),
+                home=self.home,
+                operation_id=operation_id,
+            )
             self.assertEqual(after["lifecycle_state"], "ready")
             self.assertEqual(after["outcome"], "succeeded")
             replayed = client.get(path)
@@ -513,6 +526,7 @@ class OAuthCallbackExchangeTests(fixture.OAuthDiscoveryScenario, unittest.TestCa
             connection_revision=origin.connection_revision,
         )
         args = dict(
+            storage_provider=sqlite_storage_provider(self.home),
             home=self.home,
             plugin_source_roots=self.roots,
             mounted_runtime=self.commands._mounted,
@@ -627,119 +641,6 @@ class OAuthCallbackExchangeTests(fixture.OAuthDiscoveryScenario, unittest.TestCa
     def test_eligible_local_recovery_can_finish_after_the_closed_exchange_deadline(self):
         self.assert_recovery(after_deadline=True)
 
-    def assert_recovery(self, *, replace_existing=False, after_deadline=False):
-        from branespace.app.services.governance.authorizations.ceremony import (
-            callback as callback_attempt,
-        )
-        from branespace.app.services.governance.authorizations.custody.credentials import (
-            OAuthCredentialVault,
-        )
-        from branespace.app.services.governance.authorizations.lifecycle import reconciliation
-
-        class SimulatedProcessExit(BaseException):
-            pass
-
-        vault = PendingVault()
-        prior = source = None
-        if replace_existing:
-            prior, _ = self._exchange_case(
-                {
-                    "access_token": "private.predecessor",
-                    "token_type": "Bearer",
-                    "expires_in": 3600,
-                },
-                vault=vault,
-            )
-            source = self.exchange_source
-
-        def interrupt_publication(**kwargs):
-            with (
-                patch.object(
-                    OAuthCredentialVault,
-                    "read_candidate",
-                    side_effect=AssertionError("live recovery opened vault"),
-                ) as read,
-                self.assertRaises(discovery.OAuthDiscoveryUnavailable),
-            ):
-                reconciliation.reconcile_oauth_operation(
-                    home=self.home,
-                    plugin_source_roots=self.roots,
-                    mounted_runtime=self.commands._mounted,
-                    core_port=8765,
-                    operation_id=kwargs["validation"].payload["operation_id"],
-                )
-            read.assert_not_called()
-            raise SimulatedProcessExit
-
-        with (
-            patch.object(
-                SQLiteAuthorizationCeremonyStore,
-                "publish_candidate",
-                side_effect=interrupt_publication,
-            ),
-            self.assertRaises(SimulatedProcessExit),
-        ):
-            self._exchange_case(
-                {
-                    "access_token": "private.recovery",
-                    "refresh_token": "private.refresh",
-                    "token_type": "Bearer",
-                    "expires_in": 3600,
-                },
-                vault=vault,
-                source=source,
-                replace_existing=replace_existing,
-            )
-        interrupted = self.inspect()
-        self.assertEqual(interrupted.operations[-1].state.stage, "exchanging")
-        self.assertEqual(len(interrupted.validations), 2 if replace_existing else 1)
-        self.assertEqual(interrupted.pointer, None if prior is None else prior.pointer)
-        self.assertEqual(interrupted.custody[-1].state.status, "written")
-        operation_id = interrupted.operations[-1].record.payload["operation_id"]
-        with (
-            patch.object(
-                time,
-                "time_ns",
-                return_value=(interrupted.operations[-1].record.payload["deadline_epoch_ms"] + 1)
-                * 1_000_000,
-            )
-            if after_deadline
-            else nullcontext(),
-            patch.object(
-                callback_attempt, "OAuthPrivateVault", side_effect=lambda: OAuthPrivateVault(vault)
-            ),
-            patch.object(
-                reconciliation,
-                "OAuthCredentialVault",
-                side_effect=lambda: OAuthCredentialVault(vault),
-            ),
-            patch("socket.getaddrinfo", side_effect=AssertionError("reconciliation did DNS")),
-        ):
-            result = reconciliation.reconcile_oauth_operation(
-                home=self.home,
-                plugin_source_roots=self.roots,
-                mounted_runtime=self.commands._mounted,
-                core_port=8765,
-                operation_id=operation_id,
-            )
-            self.assertEqual(result.lifecycle.state, "ready")
-            self.assertEqual(result.validations, interrupted.validations)
-            self.assertEqual(result.effects, interrupted.effects)
-            self.assertEqual(len(vault.values), 2 if replace_existing else 1)
-            with patch.object(
-                OAuthCredentialVault,
-                "read_candidate",
-                side_effect=AssertionError("settled read opened vault"),
-            ):
-                again = reconciliation.reconcile_oauth_operation(
-                    home=self.home,
-                    plugin_source_roots=self.roots,
-                    mounted_runtime=self.commands._mounted,
-                    core_port=8765,
-                    operation_id=operation_id,
-                )
-            self.assertEqual(again, result)
-
     def test_recovery_settles_an_already_published_bundle_without_provider_or_credential_read(self):
         from branespace.app.services.governance.authorizations.custody.credentials import (
             OAuthCredentialVault,
@@ -785,6 +686,7 @@ class OAuthCallbackExchangeTests(fixture.OAuthDiscoveryScenario, unittest.TestCa
             ),
         ):
             result = reconciliation.reconcile_oauth_operation(
+                storage_provider=sqlite_storage_provider(self.home),
                 home=self.home,
                 plugin_source_roots=self.roots,
                 mounted_runtime=self.commands._mounted,
@@ -833,6 +735,7 @@ class OAuthCallbackExchangeTests(fixture.OAuthDiscoveryScenario, unittest.TestCa
             ),
         ):
             result = reconciliation.reconcile_oauth_operation(
+                storage_provider=sqlite_storage_provider(self.home),
                 home=self.home,
                 plugin_source_roots=self.roots,
                 mounted_runtime=self.commands._mounted,
@@ -870,6 +773,7 @@ class OAuthCallbackExchangeTests(fixture.OAuthDiscoveryScenario, unittest.TestCa
             "socket.getaddrinfo", side_effect=AssertionError("unknown recovery retried network")
         ):
             result = reconciliation.reconcile_oauth_operation(
+                storage_provider=sqlite_storage_provider(self.home),
                 home=self.home,
                 plugin_source_roots=self.roots,
                 mounted_runtime=self.commands._mounted,

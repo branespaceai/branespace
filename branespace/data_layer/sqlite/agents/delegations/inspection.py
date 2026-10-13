@@ -5,7 +5,7 @@ from __future__ import annotations
 import sqlite3
 from collections.abc import Callable
 from contextlib import suppress
-from dataclasses import dataclass
+from dataclasses import asdict
 from pathlib import Path
 from typing import Any
 
@@ -23,7 +23,6 @@ from branespace.data_layer.sqlite.agents.delegations.store import (
     SQLiteSequentialRunDelegationStore,
 )
 from branespace.data_layer.sqlite.computer_executions.sequential_inspection_integrity import (
-    pending_computer_approval_matches_root,
     sequential_resource_is_quarantined,
 )
 from branespace.data_layer.sqlite.computer_executions.sequential_operations import (
@@ -37,20 +36,23 @@ from branespace.data_layer.sqlite.extensions.runtime.store import (
 )
 from branespace.data_layer.sqlite.substrate.events.store import event_from_row
 from branespace.data_layer.sqlite.substrate.relations.store import SQLiteRelationStore
-from branespace.kernel.domain.agents.sequential.admission.sequential_run_delegations import (
-    SequentialRunDelegation,
+from branespace.kernel.domain.agents.sequential.computer.sequential_computer_operation_approvals import (
+    pending_computer_approval_matches_root,
 )
-from branespace.kernel.domain.agents.sequential.computer.sequential_computer_executions import (
-    SequentialRunComputerOperationRecord,
-)
-from branespace.kernel.domain.extensions.runtime import Job, Move, MoveState, Run
-from branespace.kernel.domain.substrate.branes import Relation
+from branespace.kernel.domain.extensions.runtime import Move, MoveState, Run
 from branespace.kernel.domain.substrate.events import Event
 from branespace.kernel.domain.tools.agent.execution.artifact_acquisition_facts import (
     ACQUISITION_INTENT_EVENT_TYPE,
     ACQUISITION_RELATION_TYPE,
     ACQUISITION_TERMINAL_EVENT_TYPE,
     COMPUTER_ARTIFACT_ACQUISITION_MOVE_TYPE,
+)
+from branespace.kernel.ports.tools.inspection import (
+    SequentialInspectionRows as SQLiteSequentialInspectionRows,
+)
+from branespace.kernel.ports.tools.inspection import SequentialInspectionVocabulary
+from branespace.kernel.ports.tools.inspection import (
+    SequentialMoveFactRows as SQLiteSequentialMoveFactRows,
 )
 
 SQLITE_SEQUENTIAL_INSPECTION_MAX_PAGE_SIZE = 256
@@ -66,105 +68,11 @@ class SQLiteSequentialInspectionStructuralError(RuntimeError):
     """Readable durable rows contradict the sequential lifecycle grammar."""
 
 
-@dataclass(frozen=True, slots=True)
-class SQLiteSequentialMoveFactRows:
-    move: Move
-    events: tuple[Event, ...]
-    relations: tuple[Relation, ...]
-    prior_recall_move: Move | None
-    prior_computer_move_count: int
-    computer_operation: SequentialRunComputerOperationRecord | None = None
-    computer_reservation_identity: tuple[str, str] | None = None
+class _SQLiteSequentialInspectionRowsReader:
+    __slots__ = ("_vocabulary",)
 
-
-@dataclass(frozen=True, slots=True)
-class SQLiteSequentialInspectionRows:
-    job: Job
-    run: Run
-    delegation: SequentialRunDelegation
-    observed_total: int
-    completed_prefix_count: int
-    completed_computer_count: int
-    running_computer_count: int
-    page: tuple[SQLiteSequentialMoveFactRows, ...]
-    tail: SQLiteSequentialMoveFactRows | None
-    next_after_sequence: int | None
-    success_events: tuple[Event, ...]
-    closure_events: tuple[Event, ...]
-    observation_claim_events: tuple[Event, ...]
-    observation_terminal_events: tuple[Event, ...]
-    observation_memory_events: tuple[Event, ...]
-    outer_shape_valid: bool
-    resource_quarantined: bool
-    pending_computer_approval_id: str | None
-    pending_computer_approval_state: str | None
-    pending_computer_approval_worker_generation_id: str | None
-    pending_computer_approval_presenter_session_id: str | None
-
-
-class SQLiteSequentialInspectionReader:
-    """Open an existing database afresh and return one coherent bounded read."""
-
-    __slots__ = ("_database_path", "_vocabulary")
-
-    def __init__(
-        self,
-        database_path: Path,
-        *,
-        vocabulary: SQLiteSequentialInspectionVocabulary,
-    ) -> None:
-        if not isinstance(database_path, Path):
-            raise TypeError("database_path must be a path.")
-        if type(vocabulary) is not SQLiteSequentialInspectionVocabulary:
-            raise TypeError("vocabulary must be exact SQLite inspection vocabulary.")
-        self._database_path = database_path.expanduser().resolve()
+    def __init__(self, vocabulary):
         self._vocabulary = vocabulary
-
-    def read(
-        self,
-        *,
-        job_id: str,
-        after_sequence: int,
-        page_limit: int,
-        move_chunk_validator: Callable[..., None] | None = None,
-    ) -> SQLiteSequentialInspectionRows | None:
-        _require_bounds(after_sequence=after_sequence, page_limit=page_limit)
-        connection: sqlite3.Connection | None = None
-        try:
-            connection = connect_readonly_database(self._database_path)
-            connection.execute("BEGIN")
-            rows = self.read_in_transaction(
-                connection,
-                job_id=job_id,
-                after_sequence=after_sequence,
-                page_limit=page_limit,
-                move_chunk_validator=move_chunk_validator,
-            )
-            connection.execute("ROLLBACK")
-            return rows
-        except SQLiteSequentialInspectionStructuralError:
-            _rollback_no_raise(connection)
-            raise
-        except SQLiteSequentialInspectionReadError:
-            _rollback_no_raise(connection)
-            raise
-        except (TypeError, ValueError, RuntimeError) as exc:
-            _rollback_no_raise(connection)
-            if _caused_by_read_failure(exc):
-                raise SQLiteSequentialInspectionReadError(
-                    "sequential inspection snapshot could not be read."
-                ) from exc
-            raise SQLiteSequentialInspectionStructuralError(
-                "sequential inspection rows are malformed."
-            ) from exc
-        except (OSError, sqlite3.Error, OverflowError) as exc:
-            _rollback_no_raise(connection)
-            raise SQLiteSequentialInspectionReadError(
-                "sequential inspection snapshot could not be read."
-            ) from exc
-        finally:
-            if connection is not None:
-                connection.close()
 
     def read_in_transaction(
         self,
@@ -509,6 +417,96 @@ class SQLiteSequentialInspectionReader:
         )
         cache[move.id] = result
         return result
+
+
+class SQLiteSequentialInspectionReader(_SQLiteSequentialInspectionRowsReader):
+    """Open an existing database afresh and return one coherent bounded read."""
+
+    __slots__ = ("_database_path",)
+
+    def __init__(
+        self,
+        database_path: Path,
+        *,
+        vocabulary: SQLiteSequentialInspectionVocabulary,
+    ) -> None:
+        if not isinstance(database_path, Path):
+            raise TypeError("database_path must be a path.")
+        if type(vocabulary) is not SQLiteSequentialInspectionVocabulary:
+            raise TypeError("vocabulary must be exact SQLite inspection vocabulary.")
+        self._database_path = database_path.expanduser().resolve()
+        self._vocabulary = vocabulary
+
+    def read(
+        self,
+        *,
+        job_id: str,
+        after_sequence: int,
+        page_limit: int,
+        move_chunk_validator: Callable[..., None] | None = None,
+    ) -> SQLiteSequentialInspectionRows | None:
+        _require_bounds(after_sequence=after_sequence, page_limit=page_limit)
+        connection: sqlite3.Connection | None = None
+        try:
+            connection = connect_readonly_database(self._database_path)
+            connection.execute("BEGIN")
+            rows = self.read_in_transaction(
+                connection,
+                job_id=job_id,
+                after_sequence=after_sequence,
+                page_limit=page_limit,
+                move_chunk_validator=move_chunk_validator,
+            )
+            connection.execute("ROLLBACK")
+            return rows
+        except SQLiteSequentialInspectionStructuralError:
+            _rollback_no_raise(connection)
+            raise
+        except SQLiteSequentialInspectionReadError:
+            _rollback_no_raise(connection)
+            raise
+        except (TypeError, ValueError, RuntimeError) as exc:
+            _rollback_no_raise(connection)
+            if _caused_by_read_failure(exc):
+                raise SQLiteSequentialInspectionReadError(
+                    "sequential inspection snapshot could not be read."
+                ) from exc
+            raise SQLiteSequentialInspectionStructuralError(
+                "sequential inspection rows are malformed."
+            ) from exc
+        except (OSError, sqlite3.Error, OverflowError) as exc:
+            _rollback_no_raise(connection)
+            raise SQLiteSequentialInspectionReadError(
+                "sequential inspection snapshot could not be read."
+            ) from exc
+        finally:
+            if connection is not None:
+                connection.close()
+
+
+class SQLiteSequentialDiagnosticReader:
+    """Reuse native bounded queries on the selected session's exact connection."""
+
+    def __init__(self, database, transactions):
+        self._db, self._transactions = database, transactions
+
+    def read_failed_model_tail(self, *, job_id, vocabulary):
+        if type(vocabulary) is not SequentialInspectionVocabulary:
+            raise TypeError("sequential inspection vocabulary must be exact.")
+        native = SQLiteSequentialInspectionVocabulary(**asdict(vocabulary))
+        rows = _SQLiteSequentialInspectionRowsReader(native).read_in_transaction(
+            self._db, job_id=job_id, after_sequence=_SIGNED_64_MAX, page_limit=1
+        )
+        if (
+            rows is None
+            or rows.tail is None
+            or (
+                rows.tail.move.move_type != vocabulary.model_move_type
+                or rows.tail.move.state is not MoveState.FAILED
+            )
+        ):
+            return None
+        return rows
 
 
 def _require_bounds(*, after_sequence: int, page_limit: int) -> None:

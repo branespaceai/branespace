@@ -1,7 +1,6 @@
 """Current OAuth resource metadata; inspecting readiness never opens the vault or a network."""
 
 import time
-from contextlib import closing
 from dataclasses import dataclass
 
 from branespace.app.services.extensions.runtime.loading.queries import (
@@ -25,23 +24,8 @@ from branespace.app.services.governance.authorizations.registration.sources impo
     resolve_oauth_source_origin,
 )
 from branespace.app.services.governance.connections.lifecycle.queries import list_connections
+from branespace.app.services.governance.connections.lifecycle.storage import connection_storage
 from branespace.bootstrap.home.paths import resolve_home
-from branespace.data_layer.sqlite.database.manager import connect_readonly_database, database_path
-from branespace.data_layer.sqlite.governance.authorizations.ceremonies import (
-    SQLiteAuthorizationCeremonyStore,
-)
-from branespace.data_layer.sqlite.governance.authorizations.resource_use import (
-    require_recipient_current,
-)
-from branespace.data_layer.sqlite.governance.connections.remote_catalog import (
-    SQLiteCatalogOperationStore,
-)
-from branespace.data_layer.sqlite.governance.connections.remote_sources import (
-    SQLiteRemoteSourceStore,
-)
-from branespace.data_layer.sqlite.governance.connections.store import SQLiteConnectionStore
-from branespace.data_layer.sqlite.transactions.snapshots import sqlite_read_snapshot
-from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
 from branespace.kernel.domain.governance.permissions import RiskClass
 from branespace.kernel.domain.tools.agent.declarations.bindings import SavedToolBinding
 from branespace.plugin_api.contracts.connection_authorization_oauth_v1 import (
@@ -108,8 +92,16 @@ class OAuthResourceAuthorization:
 
 
 def resolve_oauth_mcp_authorization(
-    *, home, plugin_source_roots, mounted_runtime, selection, admission=True, maintenance=False
+    *,
+    home,
+    plugin_source_roots,
+    mounted_runtime,
+    selection,
+    admission=True,
+    maintenance=False,
+    storage_provider,
 ):
+    provider = connection_storage(storage_provider)
     with mounted_runtime.open_operation_scope() as runtime_scope:
 
         def read():
@@ -125,31 +117,32 @@ def resolve_oauth_mcp_authorization(
                     mounted_runtime=mounted_runtime,
                     runtime=runtime,
                 ) as source_inputs,
-                closing(connect_readonly_database(database_path(resolve_home(home)))) as db,
+                provider.session(readonly=True) as storage,
+                storage.read_snapshot(),
             ):
-                transactions = SQLiteUnitOfWork(db)
-                with sqlite_read_snapshot(db):
-                    return _resolve(
-                        database=db,
-                        transactions=transactions,
-                        home=home,
-                        roots=plugin_source_roots,
-                        mounted=mounted_runtime,
-                        selection=selection,
-                        admission=admission,
-                        maintenance=maintenance,
-                        source_inputs=source_inputs,
-                    )
+                return _resolve(
+                    storage=storage,
+                    home=home,
+                    roots=plugin_source_roots,
+                    mounted=mounted_runtime,
+                    selection=selection,
+                    admission=admission,
+                    maintenance=maintenance,
+                    source_inputs=source_inputs,
+                )
 
         return runtime_scope._run_while_active(read)
 
 
-def ready_oauth_typed_authorizations(*, home, plugin_source_roots, mounted_runtime, maximum=256):
+def ready_oauth_typed_authorizations(
+    *, home, plugin_source_roots, mounted_runtime, maximum=256, storage_provider
+):
     """Bounded metadata choices; each already has an explicit client and recipient approval.
 
     No readiness failure selects an alternative connection. This function opens
     neither a credential nor a network connection and grants no invocation authority.
     """
+    provider = connection_storage(storage_provider)
     if type(maximum) is not int or not 1 <= maximum <= 256:
         raise ValueError("oauth_typed_options_limit_invalid")
     with mounted_runtime.open_operation_scope() as operation:
@@ -160,7 +153,7 @@ def ready_oauth_typed_authorizations(*, home, plugin_source_roots, mounted_runti
             )
             if not runtime.authorization_resources:
                 return ()
-            connections = list_connections(home=home).connections
+            connections = list_connections(home=home, storage_provider=provider).connections
             candidates = set()
             for facet in runtime.authorization_resources:
                 for connection in connections:
@@ -185,6 +178,7 @@ def ready_oauth_typed_authorizations(*, home, plugin_source_roots, mounted_runti
                         mounted_runtime=mounted_runtime,
                         provider_id=provider_id,
                         connection_id=connection_id,
+                        storage_provider=provider,
                     )
                 except Exception:
                     # An unready, revoked, or stale exact pair is not a usable choice.
@@ -196,7 +190,7 @@ def ready_oauth_typed_authorizations(*, home, plugin_source_roots, mounted_runti
 
 
 def resolve_oauth_typed_binding_authorization(
-    *, home, plugin_source_roots, mounted_runtime, binding, maintenance=False
+    *, home, plugin_source_roots, mounted_runtime, binding, maintenance=False, storage_provider
 ):
     """Resolve a saved digest through canonical publication; never guess its connection."""
     if type(binding) is not SavedToolBinding or (
@@ -204,14 +198,11 @@ def resolve_oauth_typed_binding_authorization(
         or binding.payload["authentication_class"] != "oauth_bearer"
     ):
         raise ValueError("oauth_typed_binding_unavailable")
-    with closing(connect_readonly_database(database_path(resolve_home(home)))) as db:
-        snapshot = SQLiteAuthorizationCeremonyStore(
-            db,
-            transactions=SQLiteUnitOfWork(db),
-            require_parents_current=_inspection_only,
-            require_presenter_decision=_inspection_only,
-            require_coordinator_start=_inspection_only,
-        ).get_for_binding_digest(binding.payload["authorization_binding_digest"])
+    provider = connection_storage(storage_provider)
+    with provider.session(readonly=True) as storage, storage.read_snapshot():
+        snapshot = _journal(storage).get_for_binding_digest(
+            binding.payload["authorization_binding_digest"]
+        )
     if snapshot is None:
         raise ValueError("oauth_typed_binding_stale")
     authorization = resolve_oauth_typed_authorization(
@@ -221,6 +212,7 @@ def resolve_oauth_typed_binding_authorization(
         provider_id=binding.payload["provider_id"],
         connection_id=snapshot.binding["connection_id"],
         maintenance=maintenance,
+        storage_provider=provider,
     )
     authorization.require_typed_binding(binding)
     return authorization
@@ -235,8 +227,10 @@ def resolve_oauth_typed_authorization(
     connection_id,
     admission=True,
     maintenance=False,
+    storage_provider,
 ):
     """Read exact typed readiness; neither a token nor a resource invocation grant."""
+    provider = connection_storage(storage_provider)
     with mounted_runtime.open_operation_scope() as runtime_scope:
 
         def read():
@@ -250,40 +244,37 @@ def resolve_oauth_typed_authorization(
                     mounted_runtime=mounted_runtime,
                     runtime=runtime,
                 ) as source_inputs,
-                closing(connect_readonly_database(database_path(resolve_home(home)))) as db,
+                provider.session(readonly=True) as storage,
+                storage.read_snapshot(),
             ):
-                transactions = SQLiteUnitOfWork(db)
-                with sqlite_read_snapshot(db):
-                    origin = resolve_oauth_source_origin(
-                        database=db,
-                        home=home,
-                        plugin_source_roots=plugin_source_roots,
-                        runtime=runtime,
-                        source_id=provider_id,
-                        revision=None,
-                        connection_id=connection_id,
-                        consumer_class="typed_capability",
-                    )
-                    return _resolve(
-                        database=db,
-                        transactions=transactions,
-                        home=home,
-                        roots=plugin_source_roots,
-                        mounted=mounted_runtime,
-                        selection=None,
-                        typed_origin=origin,
-                        admission=admission,
-                        maintenance=maintenance,
-                        source_inputs=source_inputs,
-                    )
+                origin = resolve_oauth_source_origin(
+                    storage_session=storage,
+                    home=home,
+                    plugin_source_roots=plugin_source_roots,
+                    runtime=runtime,
+                    source_id=provider_id,
+                    revision=None,
+                    connection_id=connection_id,
+                    consumer_class="typed_capability",
+                )
+                return _resolve(
+                    storage=storage,
+                    home=home,
+                    roots=plugin_source_roots,
+                    mounted=mounted_runtime,
+                    selection=None,
+                    typed_origin=origin,
+                    admission=admission,
+                    maintenance=maintenance,
+                    source_inputs=source_inputs,
+                )
 
         return runtime_scope._run_while_active(read)
 
 
 def _resolve(
     *,
-    database,
-    transactions,
+    storage,
     home,
     roots,
     mounted,
@@ -293,13 +284,7 @@ def _resolve(
     maintenance=False,
     typed_origin=None,
 ):
-    store = SQLiteAuthorizationCeremonyStore(
-        database,
-        transactions=transactions,
-        require_parents_current=_inspection_only,
-        require_presenter_decision=_inspection_only,
-        require_coordinator_start=_inspection_only,
-    )
+    store = _journal(storage)
     if typed_origin is None and (
         selection is None
         or selection.endpoint_projection.payload["authentication_class"] != "oauth_bearer"
@@ -308,8 +293,7 @@ def _resolve(
     connection_id = (selection if typed_origin is None else typed_origin).connection_id
     snapshot = store.get_for_connection(connection_id, OAUTH_AUTHORIZATION_PROFILE_ID)
     return _resolve_snapshot(
-        database=database,
-        transactions=transactions,
+        storage=storage,
         home=home,
         roots=roots,
         mounted=mounted,
@@ -323,16 +307,15 @@ def _resolve(
 
 
 def _resolve_catalog_dispatch_snapshot(
-    *, database, transactions, home, roots, mounted, selection, expected, source_inputs
+    *, storage, home, roots, mounted, selection, expected, source_inputs
 ):
-    """Own dispatch and recipient validation in the caller's final SQLite read."""
-    _require_catalog_read(database, selection)
-    current, snapshot, metadata = SQLiteCatalogOperationStore(
-        database, transactions=transactions
-    ).require_oauth_dispatch_current(expected)
+    """Own dispatch and recipient validation in the caller's selected coherent read."""
+    _require_catalog_read(storage, selection)
+    current, snapshot, metadata = storage.catalog_operations.require_oauth_dispatch_current(
+        expected
+    )
     resource = _resolve_catalog_authorization(
-        database=database,
-        transactions=transactions,
+        storage=storage,
         home=home,
         roots=roots,
         mounted=mounted,
@@ -347,8 +330,7 @@ def _resolve_catalog_dispatch_snapshot(
 
 def _resolve_saved_catalog_snapshot(
     *,
-    database,
-    transactions,
+    storage,
     home,
     roots,
     mounted,
@@ -358,17 +340,16 @@ def _resolve_saved_catalog_snapshot(
     readiness_revision=None,
     maintenance=False,
 ):
-    """Own saved lineage and recipient validation in one final SQLite read."""
-    _require_catalog_read(database, selection)
-    journal, current_revision, readiness, authorization = SQLiteCatalogOperationStore(
-        database, transactions=transactions
-    ).saved_observation_with_readiness_and_authorization(
-        revision, readiness_revision=readiness_revision
+    """Own saved lineage and recipient validation in one selected coherent read."""
+    _require_catalog_read(storage, selection)
+    journal, current_revision, readiness, authorization = (
+        storage.catalog_operations.saved_observation_with_readiness_and_authorization(
+            revision, readiness_revision=readiness_revision
+        )
     )
     snapshot, metadata = authorization
     resource = _resolve_catalog_authorization(
-        database=database,
-        transactions=transactions,
+        storage=storage,
         home=home,
         roots=roots,
         mounted=mounted,
@@ -381,18 +362,15 @@ def _resolve_saved_catalog_snapshot(
     return journal, current_revision, readiness, resource
 
 
-def _require_catalog_read(database, selection):
-    if (
-        not database.in_transaction
-        or selection.endpoint_projection.payload["authentication_class"] != "oauth_bearer"
-    ):
+def _require_catalog_read(storage, selection):
+    storage.require_coherent_read()
+    if selection.endpoint_projection.payload["authentication_class"] != "oauth_bearer":
         raise ValueError("oauth_resource_authorization_unavailable")
 
 
 def _resolve_catalog_authorization(
     *,
-    database,
-    transactions,
+    storage,
     home,
     roots,
     mounted,
@@ -406,13 +384,7 @@ def _resolve_catalog_authorization(
     # catalog reader, which also checks every recipient resource lineage. No
     # intervening transaction or provider callback can replace that read. Only
     # the remaining application joins belong here; no authority is cached.
-    store = SQLiteAuthorizationCeremonyStore(
-        database,
-        transactions=transactions,
-        require_parents_current=_inspection_only,
-        require_presenter_decision=_inspection_only,
-        require_coordinator_start=_inspection_only,
-    )
+    store = _journal(storage)
     if (
         store.authorization_id_for_connection(
             selection.connection_id, OAUTH_AUTHORIZATION_PROFILE_ID
@@ -421,8 +393,7 @@ def _resolve_catalog_authorization(
     ):
         raise ValueError("oauth_resource_authorization_unavailable")
     authorization = _resolve_resource_inputs(
-        database=database,
-        transactions=transactions,
+        storage=storage,
         home=home,
         roots=roots,
         mounted=mounted,
@@ -439,8 +410,7 @@ def _resolve_catalog_authorization(
 
 def _resolve_snapshot(
     *,
-    database,
-    transactions,
+    storage,
     home,
     roots,
     mounted,
@@ -453,8 +423,7 @@ def _resolve_snapshot(
 ):
     """Apply the complete resource joins to a canonical read owned by this call."""
     resource = _resolve_resource_inputs(
-        database=database,
-        transactions=transactions,
+        storage=storage,
         home=home,
         roots=roots,
         mounted=mounted,
@@ -465,14 +434,13 @@ def _resolve_snapshot(
         typed_origin=typed_origin,
         source_inputs=source_inputs,
     )
-    require_recipient_current(database, transactions, snapshot.pointer["binding_digest"])
+    _journal(storage).require_recipient_current(snapshot.pointer["binding_digest"])
     return resource
 
 
 def _resolve_resource_inputs(
     *,
-    database,
-    transactions,
+    storage,
     home,
     roots,
     mounted,
@@ -484,6 +452,7 @@ def _resolve_resource_inputs(
     typed_origin=None,
 ):
     """Join source/runtime/credential inputs; the owning reader checks recipient history."""
+    storage.require_coherent_read()
     if (
         snapshot is None
         or snapshot.lifecycle.state not in (("ready", "refreshing") if maintenance else ("ready",))
@@ -556,11 +525,13 @@ def _resolve_resource_inputs(
     ):
         raise ValueError("oauth_resource_provider_stale")
     _revalidate_exact_provider_runtime_route(runtime_snapshot=runtime, seal=route)
-    source = saved_source(database, transactions, approval)
-    _require_consumed_source_current(database, transactions, approval, source)
+    source = saved_source(
+        storage.registration_selection_store(require_choice_current=_inspection_only),
+        approval,
+    )
+    _require_consumed_source_current(storage, approval, source)
     inputs = inspect_oauth_discovery_source(
-        database=database,
-        transactions=transactions,
+        storage_session=storage,
         home=home,
         plugin_source_roots=roots,
         runtime=runtime,
@@ -597,7 +568,7 @@ def _resolve_resource_inputs(
     return OAuthResourceAuthorization(snapshot, metadata, commitments, recipient, inputs.origin)
 
 
-def _require_consumed_source_current(database, transactions, approval, source):
+def _require_consumed_source_current(storage, approval, source):
     """Classify only proven MCP parent drift within the caller's canonical snapshot.
 
     Expired credentials, unresolved uses, disabled/missing parents, and unexpected
@@ -608,16 +579,20 @@ def _require_consumed_source_current(database, transactions, approval, source):
         return
     current = None
     if source["origin_class"] == "custom_brane":
-        current = SQLiteRemoteSourceStore(database, transactions=transactions).get(
-            source["source_id"]
-        )
+        current = storage.remote_sources.get(source["source_id"])
         if current is None or current.state != "active":
             return
     parents = approval.payload["parents"]
-    _, revision = SQLiteConnectionStore(database).get_active_with_event_revision(
-        parents["connection_id"]
-    )
+    _, revision = storage.connections.get_active_with_event_revision(parents["connection_id"])
     if revision != parents["connection_revision"]:
         raise OAuthResourceReauthorizationRequired("oauth_resource_reauthorization_required")
     if current is not None and current.revision != source["source_revision"]:
         raise OAuthResourceReauthorizationRequired("oauth_resource_reauthorization_required")
+
+
+def _journal(storage):
+    return storage.authorization_ceremony_store(
+        require_parents_current=_inspection_only,
+        require_presenter_decision=_inspection_only,
+        require_coordinator_start=_inspection_only,
+    )

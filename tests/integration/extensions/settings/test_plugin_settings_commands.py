@@ -7,6 +7,7 @@ from contextlib import closing
 from pathlib import Path
 from unittest.mock import patch
 
+from branespace.app.runtime.storage.selection import initialize_selected_core
 from branespace.app.services.extensions.management.lifecycle.commands import disable_plugin
 from branespace.app.services.extensions.management.settings import (
     PluginSettingsCommandValidationError,
@@ -32,7 +33,6 @@ from branespace.bootstrap.home.paths import ensure_home
 from branespace.data_layer.sqlite.database.manager import (
     connect_database,
     database_path,
-    initialize_database,
 )
 from branespace.data_layer.sqlite.substrate.events.store import SQLiteEventStore
 from branespace.kernel.domain.extensions.plugin_settings import (
@@ -51,9 +51,10 @@ from tests.support.memory.providers.plugin import (
     memory_settings_schema,
     write_memory_settings_fixture,
 )
-from tools.repository.repository_paths import REPOSITORY_ROOT as PROJECT_ROOT
+from tests.support.plugins.catalog import CONFORMANCE_PLUGIN_SOURCE_ROOT
+from tests.support.substrate.home import sqlite_storage_provider
 
-REPOSITORY_PLUGIN_ROOT = PROJECT_ROOT / "plugins"
+REPOSITORY_PLUGIN_ROOT = CONFORMANCE_PLUGIN_SOURCE_ROOT
 OPENAI_PLUGIN_ID = "ai.branespace.provider.openai"
 
 MANUAL_SETTINGS = {
@@ -84,7 +85,7 @@ class PluginSettingsCommandTests(unittest.TestCase):
         self.addCleanup(self._temporary_directory.cleanup)
         root = Path(self._temporary_directory.name)
         self.app_home = ensure_home(root / ".branespace")
-        initialize_database(self.app_home)
+        initialize_selected_core(self.app_home)
         self.source_root = root / "plugins"
         write_memory_settings_fixture(self.source_root)
         self.source_roots = (self.source_root,)
@@ -99,10 +100,13 @@ class PluginSettingsCommandTests(unittest.TestCase):
 
         result = self._replace(settings={**MANUAL_SETTINGS, "label": "first"})
         inspected = get_plugin_settings(
+            storage_provider=sqlite_storage_provider(self.app_home),
             home=self.app_home,
             plugin_id=MEMORY_SETTINGS_PLUGIN_ID,
         )
-        listed = list_plugin_settings(home=self.app_home)
+        listed = list_plugin_settings(
+            storage_provider=sqlite_storage_provider(self.app_home), home=self.app_home
+        )
 
         self.assertEqual(dict(result.settings), {**MANUAL_SETTINGS, "label": "first"})
         self.assertEqual(inspected.snapshot, result_without_event(result))
@@ -153,7 +157,12 @@ class PluginSettingsCommandTests(unittest.TestCase):
             self._replace(settings=MANUAL_SETTINGS)
 
         self.assertNotIn("private runtime defect", str(raised.exception))
-        self.assertEqual(list_plugin_settings(home=self.app_home).snapshots, ())
+        self.assertEqual(
+            list_plugin_settings(
+                storage_provider=sqlite_storage_provider(self.app_home), home=self.app_home
+            ).snapshots,
+            (),
+        )
 
     def test_unexpected_option_inspection_defect_fails_settings_write_closed(self) -> None:
         with (
@@ -169,7 +178,12 @@ class PluginSettingsCommandTests(unittest.TestCase):
             )
 
         self.assertNotIn("private options defect", str(raised.exception))
-        self.assertEqual(list_plugin_settings(home=self.app_home).snapshots, ())
+        self.assertEqual(
+            list_plugin_settings(
+                storage_provider=sqlite_storage_provider(self.app_home), home=self.app_home
+            ).snapshots,
+            (),
+        )
 
     def test_schema_and_secret_rejections_do_not_persist(self) -> None:
         invalid_documents = (
@@ -181,7 +195,12 @@ class PluginSettingsCommandTests(unittest.TestCase):
                 with self.assertRaises(PluginSettingsCommandValidationError) as raised:
                     self._replace(settings=document)
                 self.assertNotIn("PRIVATE_RAW_SECRET", str(raised.exception))
-        self.assertEqual(list_plugin_settings(home=self.app_home).snapshots, ())
+        self.assertEqual(
+            list_plugin_settings(
+                storage_provider=sqlite_storage_provider(self.app_home), home=self.app_home
+            ).snapshots,
+            (),
+        )
 
     def test_trusted_negative_inspects_each_exact_selector_and_rejects(self) -> None:
         runtime = PluginRuntimeLoadingResult.empty()
@@ -197,6 +216,7 @@ class PluginSettingsCommandTests(unittest.TestCase):
             self.assertRaises(PluginSettingsCommandValidationError),
         ):
             replace_plugin_settings(
+                storage_provider=sqlite_storage_provider(self.app_home),
                 home=self.app_home,
                 plugin_source_roots=self.source_roots,
                 plugin_id=MEMORY_SETTINGS_PLUGIN_ID,
@@ -226,7 +246,12 @@ class PluginSettingsCommandTests(unittest.TestCase):
                 ),
             },
         )
-        self.assertEqual(list_plugin_settings(home=self.app_home).snapshots, ())
+        self.assertEqual(
+            list_plugin_settings(
+                storage_provider=sqlite_storage_provider(self.app_home), home=self.app_home
+            ).snapshots,
+            (),
+        )
 
     def test_exact_openai_targets_save_through_trusted_static_options_without_network(self) -> None:
         self.source_roots = (self.source_root, REPOSITORY_PLUGIN_ROOT)
@@ -280,7 +305,12 @@ class PluginSettingsCommandTests(unittest.TestCase):
                 runtime_snapshot=PluginRuntimeLoadingResult.empty(),
             )
 
-        self.assertEqual(list_plugin_settings(home=self.app_home).snapshots, ())
+        self.assertEqual(
+            list_plugin_settings(
+                storage_provider=sqlite_storage_provider(self.app_home), home=self.app_home
+            ).snapshots,
+            (),
+        )
 
     def test_disable_during_metadata_is_rechecked_inside_settings_transaction(self) -> None:
         inspection_count = 0
@@ -309,7 +339,12 @@ class PluginSettingsCommandTests(unittest.TestCase):
             )
 
         self.assertEqual(inspection_count, 2)
-        self.assertEqual(list_plugin_settings(home=self.app_home).snapshots, ())
+        self.assertEqual(
+            list_plugin_settings(
+                storage_provider=sqlite_storage_provider(self.app_home), home=self.app_home
+            ).snapshots,
+            (),
+        )
         self.assertFalse(
             any(event.event_type == PLUGIN_SETTINGS_REPLACED_EVENT_TYPE for event in self._events())
         )
@@ -327,6 +362,7 @@ class PluginSettingsCommandTests(unittest.TestCase):
             )
 
         inspected = get_plugin_settings(
+            storage_provider=sqlite_storage_provider(self.app_home),
             home=self.app_home,
             plugin_id=MEMORY_SETTINGS_PLUGIN_ID,
         )
@@ -340,6 +376,7 @@ class PluginSettingsCommandTests(unittest.TestCase):
         runtime_snapshot=None,
     ):
         return replace_plugin_settings(
+            storage_provider=sqlite_storage_provider(self.app_home),
             home=self.app_home,
             plugin_source_roots=self.source_roots,
             plugin_id=MEMORY_SETTINGS_PLUGIN_ID,
@@ -420,6 +457,14 @@ class ModelProviderOptionInspectionTests(unittest.TestCase):
             with (
                 self.subTest(options=options),
                 patch(
+                    "branespace.app.services.models.provider_options.queries._published_model_inputs",
+                    return_value={},
+                ),
+                patch(
+                    "branespace.app.services.models.provider_options.queries.model_options_storage",
+                    return_value=(object(), lambda: None),
+                ),
+                patch(
                     "branespace.app.services.models.provider_options.queries._select_model_provider",
                     return_value=object(),
                 ),
@@ -450,6 +495,14 @@ class ModelProviderOptionInspectionTests(unittest.TestCase):
         runtime = runtime_with_provider(provider_id=provider_id, capability_name="model.infer")
         with (
             patch(
+                "branespace.app.services.models.provider_options.queries._published_model_inputs",
+                return_value={},
+            ),
+            patch(
+                "branespace.app.services.models.provider_options.queries.model_options_storage",
+                return_value=(object(), lambda: None),
+            ),
+            patch(
                 "branespace.app.services.models.provider_options.queries._select_model_provider",
                 return_value=object(),
             ),
@@ -475,6 +528,14 @@ class ModelProviderOptionInspectionTests(unittest.TestCase):
         provider_id = "ai.branespace.fixture.options.default"
         runtime = runtime_with_provider(provider_id=provider_id, capability_name="model.infer")
         with (
+            patch(
+                "branespace.app.services.models.provider_options.queries._published_model_inputs",
+                return_value={},
+            ),
+            patch(
+                "branespace.app.services.models.provider_options.queries.model_options_storage",
+                return_value=(object(), lambda: None),
+            ),
             patch(
                 "branespace.app.services.models.provider_options.queries._select_model_provider",
                 return_value=object(),

@@ -34,6 +34,7 @@ from branespace.app.server.application.web_shell_core_child import (
 from branespace.app.server.application.web_shell_core_child import (
     serve_web_shell_core_child as _serve_core_child,
 )
+from branespace.bootstrap.storage.runtime import personal_storage_runtime
 
 from .processes import (
     _close_quietly,
@@ -47,6 +48,11 @@ _CORE_OPERATOR_RESTART_EXIT_CODE = 76
 
 def _core_child_main(argv: list[str] | None = None) -> int:
     args = _parse_core_child_args(argv)
+    with personal_storage_runtime(args.home):
+        return _run_admitted_core_child(args)
+
+
+def _run_admitted_core_child(args: argparse.Namespace) -> int:
     listener = _adopt_bound_loopback_listener(
         args.listen_fd,
         allow_accepting=args.listener_already_active,
@@ -114,7 +120,8 @@ def _core_child_main(argv: list[str] | None = None) -> int:
             return 0
         return (
             _CORE_OPERATOR_RESTART_EXIT_CODE
-            if runtime_rollover_latch.operator_restart else _CORE_RUNTIME_ROLLOVER_EXIT_CODE
+            if runtime_rollover_latch.operator_restart
+            else _CORE_RUNTIME_ROLLOVER_EXIT_CODE
         )
     finally:
         listener.close()

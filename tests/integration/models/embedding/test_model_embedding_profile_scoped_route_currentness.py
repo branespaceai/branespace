@@ -1,9 +1,6 @@
 from __future__ import annotations
 
 import asyncio
-import hashlib
-import inspect
-import json
 import tempfile
 import unittest
 from dataclasses import replace
@@ -41,15 +38,6 @@ from tests.support.models.embedding_routes import (
     _selected_provider,
     _with_unrelated_route_noise,
 )
-
-_GENERIC_SOURCE_HASHES = {
-    "resolve_model_embedding_binding": (
-        "dea1ab6cbaeda5def80fe1aeba22723eee720cad897c6a7e82d76da6d7221ef7"
-    ),
-    "resolve_model_embedding_operation_binding": (
-        "717976a8b38de61aba14c55ab31eff957c63122cd455353d18810856e84074b6"
-    ),
-}
 
 
 class _LoggedPropertyNoise:
@@ -335,32 +323,31 @@ class ProfileScopedModelEmbeddingRouteCurrentnessTests(unittest.TestCase):
 
                 _assert_revalidation_denied(self, fixture, runtime, seal)
 
-    def test_legacy_unpublished_manifest_source_drift_fails(self) -> None:
+    def test_unpublished_runtime_cannot_resolve_profile_options(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             fixture = _build_profile_embedding_fixture(Path(tmpdir))
             runtime = replace(_runtime(fixture), _publication_metadata=None)
-            _, seal = _resolve_profile(fixture, runtime)
-            manifest = json.loads(fixture.provider_manifest_path.read_text(encoding="utf-8"))
-            manifest["name"] = "drifted provider source"
-            fixture.provider_manifest_path.write_text(
-                json.dumps(manifest, indent=2, sort_keys=True) + "\n",
-                encoding="utf-8",
+            calls = []
+            runtime = _with_options_resolver(
+                runtime, resolver=lambda _query, _context: calls.append("options")
             )
-
-            _assert_revalidation_denied(self, fixture, runtime, seal)
+            with self.assertRaises(bindings.ModelEmbeddingBindingError):
+                _resolve_profile(fixture, runtime)
+            self.assertEqual(calls, [])
 
     def test_unrelated_valid_and_hostile_runtime_entries_do_not_deny(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             fixture = _build_profile_embedding_fixture(Path(tmpdir))
             runtime = _runtime(fixture)
-            _, seal = _resolve_profile(fixture, runtime)
             noisy_runtime = _with_unrelated_route_noise(runtime)
+            _, seal = _resolve_profile(fixture, noisy_runtime)
 
             bindings._revalidate_profile_scoped_model_embedding_operation_binding(
                 plugin_source_roots=(fixture.plugin_source_root,),
                 runtime_snapshot=noisy_runtime,
                 seal=seal,
             )
+            _assert_revalidation_denied(self, fixture, replace(noisy_runtime), seal)
 
     def test_wrong_type_runtime_noise_is_only_inspected_statically(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
@@ -480,11 +467,25 @@ class ProfileScopedModelEmbeddingRouteCurrentnessTests(unittest.TestCase):
 
             self.assertEqual(calls, [])
 
-    def test_generic_binding_functions_remain_source_byte_exact(self) -> None:
-        for name, expected_hash in _GENERIC_SOURCE_HASHES.items():
-            with self.subTest(name=name):
-                source = inspect.getsource(getattr(bindings, name)).encode("utf-8")
-                self.assertEqual(hashlib.sha256(source).hexdigest(), expected_hash)
+    def test_generic_bindings_preserve_the_selected_profile_target_without_effects(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            fixture = _build_profile_embedding_fixture(Path(tmpdir))
+            runtime = _runtime(fixture)
+            expected, _ = _resolve_profile(fixture, runtime)
+            arguments = dict(
+                home=fixture.app_home,
+                plugin_source_roots=(fixture.plugin_source_root,),
+                runtime_snapshot=runtime,
+                caller_plugin_id=FIXTURE_CALLER_PLUGIN_ID,
+                provider_id=FIXTURE_PROVIDER_ID,
+                model_id=FIXTURE_MODEL_ID,
+                storage_provider=runtime._publication_metadata.storage_provider,
+            )
+            resolved = bindings.resolve_model_embedding_binding(**arguments)
+            operation = bindings.resolve_model_embedding_operation_binding(**arguments)
+            self.assertEqual(resolved.binding.digest, expected.digest)
+            self.assertEqual(operation.digest, expected.digest)
+            self.assertEqual(fixture.provider_call_count, 0)
 
 
 def _resolve_profile(fixture: ModelEmbeddingProviderFixture, runtime: Any):

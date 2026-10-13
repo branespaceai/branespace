@@ -1,23 +1,17 @@
 from __future__ import annotations
 
-from contextlib import closing
 from pathlib import Path
 
 from branespace.bootstrap.home.paths import resolve_home
-from branespace.data_layer.sqlite.database.manager import (
-    connect_readonly_database,
-    database_path,
-    inspect_database,
-)
-from branespace.data_layer.sqlite.extensions.runtime.store import SQLiteRuntimeStore
-from branespace.data_layer.sqlite.substrate.events.store import SQLiteEventStore
-from branespace.data_layer.sqlite.substrate.relations.store import SQLiteRelationStore
 from branespace.kernel.domain.extensions.runtime import (
     Job,
     Move,
     Run,
 )
 from branespace.kernel.domain.substrate.events import require_non_empty
+from branespace.kernel.domain.substrate.storage import CoreHistoryAdmission
+from branespace.kernel.ports.agents.conversation_storage import ConversationStorageProvider
+from branespace.kernel.ports.extensions.runtime import RuntimeStore
 from branespace.kernel.services.agent_runs import (
     AGENT_RUN_FACTS_UNAVAILABLE_REASON,
     AgentRunFactValidationResult,
@@ -27,60 +21,34 @@ from branespace.kernel.services.agent_runs import (
 from .dtos import AgentRunInspectionResult
 
 
-def inspect_agent_run(home: Path | None, job_id: str) -> AgentRunInspectionResult:
-    """Inspect ADR-116 durable facts from a fresh, read-only database connection."""
+def inspect_agent_run(
+    home: Path | None,
+    job_id: str,
+    *,
+    storage_provider: ConversationStorageProvider,
+    expected_history: CoreHistoryAdmission | None = None,
+) -> AgentRunInspectionResult:
+    """Inspect ADR-116 durable facts in one selected, read-only snapshot."""
 
+    if storage_provider is None:
+        raise TypeError("Agent Run inspection requires selected storage.")
     app_home = resolve_home(home)
     normalized_job_id = require_non_empty("job_id", job_id)
-    db_path = database_path(app_home)
-    try:
-        database = inspect_database(db_path)
-    except Exception:
-        return _empty_inspection(
-            app_home=app_home,
-            job_id=normalized_job_id,
-            state="unavailable",
-            reason="database_unavailable",
-            errors=("database is unavailable.",),
-        )
-    if not database.exists:
-        return _empty_inspection(
-            app_home=app_home,
-            job_id=normalized_job_id,
-            state="unavailable",
-            reason="database_missing",
-            errors=("database is missing.",),
-        )
-    if not database.reachable:
-        return _empty_inspection(
-            app_home=app_home,
-            job_id=normalized_job_id,
-            state="unavailable",
-            reason="database_unavailable",
-            errors=("database is unavailable.",),
-        )
-    if database.migration_problem is not None:
-        return _empty_inspection(
-            app_home=app_home,
-            job_id=normalized_job_id,
-            state="unavailable",
-            reason="database_incompatible",
-            errors=("database migration state is incompatible.",),
-        )
 
     try:
-        with closing(connect_readonly_database(db_path)) as connection:
-            runtime = SQLiteRuntimeStore(connection)
+        with storage_provider.session(readonly=True) as storage, storage.read_snapshot():
+            history = storage.history.require_current(expected_history)
             fallback_job, fallback_run, fallback_move = _fallback_runtime_identity(
-                runtime,
+                storage.runtime,
                 normalized_job_id,
             )
             validation = validate_agent_run_facts(
-                runtime=runtime,
-                events=SQLiteEventStore(connection),
-                relations=SQLiteRelationStore(connection),
+                runtime=storage.runtime,
+                events=storage.events,
+                relations=storage.relations,
                 job_id=normalized_job_id,
             )
+            storage.history.require_current(history)
     except Exception:
         return _empty_inspection(
             app_home=app_home,
@@ -119,7 +87,7 @@ def inspect_agent_run(home: Path | None, job_id: str) -> AgentRunInspectionResul
 
 
 def _fallback_runtime_identity(
-    runtime: SQLiteRuntimeStore,
+    runtime: RuntimeStore,
     job_id: str,
 ) -> tuple[Job | None, Run | None, Move | None]:
     try:

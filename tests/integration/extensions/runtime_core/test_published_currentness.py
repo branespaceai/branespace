@@ -14,6 +14,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 from branespace.app.runtime.plugins.artifacts import stage_plugin_runtime_artifacts
+from branespace.app.runtime.storage.selection import initialize_selected_core
 from branespace.app.services.extensions.management.lifecycle.commands import (
     disable_plugin,
     enable_plugin,
@@ -31,7 +32,6 @@ from branespace.bootstrap.home.paths import ensure_home
 from branespace.data_layer.sqlite.database.manager import (
     connect_database,
     database_path,
-    initialize_database,
 )
 from branespace.data_layer.sqlite.extensions.plugins.store import SQLitePluginLifecycleStore
 from branespace.data_layer.sqlite.substrate.events import profile_preparation_changes as changes
@@ -64,14 +64,21 @@ class PublishedCurrentnessTests(unittest.TestCase):
         # a separate initialized database without replaying every migration.
         with tempfile.TemporaryDirectory() as directory:
             home = ensure_home(Path(directory) / "template")
-            initialize_database(home)
+            initialize_selected_core(home)
             cls._blank_database = database_path(home).read_bytes()
+            cls._blank_bindings = {
+                path.name: path.read_bytes() for path in (home / "config").iterdir()
+            }
 
     def setUp(self):
         root = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
         self.home = ensure_home(root / "home")
         self.roots = (root / "plugins",)
         database_path(self.home).write_bytes(self._blank_database)
+        for name, content in self._blank_bindings.items():
+            target = self.home / "config" / name
+            target.write_bytes(content)
+            target.chmod(0o600)
         self.paths = {}
         self.stages = {}
         for plugin_id in (_SELECTED, _OTHER):
@@ -405,7 +412,7 @@ class PublishedCurrentnessTests(unittest.TestCase):
                 self.require_proof(proof)
 
     def test_prepared_release_proof_rejects_missing_canonical_cursor(self):
-        self.broken_revision("DELETE FROM events")
+        self.broken_revision("DELETE FROM events WHERE sequence=(SELECT max(sequence) FROM events)")
 
     def test_prepared_release_proof_rejects_corrupt_canonical_cursor(self):
         self.broken_revision(

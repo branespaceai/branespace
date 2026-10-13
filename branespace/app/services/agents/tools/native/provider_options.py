@@ -2,10 +2,14 @@
 
 from __future__ import annotations
 
-from contextlib import closing
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 
+from branespace.app.runtime.plugins.sources import discover_source_plugins
+from branespace.app.services.agents.tools.preparation.storage import (
+    profile_read_session,
+    runtime_storage_provider,
+)
 from branespace.app.services.extensions.runtime.facets.agent_tool_facets import (
     AGENT_TOOL_CAPABILITIES,
     AGENT_TOOL_PROVIDER_OPTIONS_MAX_OPTIONS,
@@ -173,17 +177,15 @@ def _resolve_agent_tool_provider_options(
             route=route,
             model_ids=(requested_model_id,),
             max_options=max_options,
+            storage_provider=(
+                runtime_storage_provider(app_home, runtime)
+                if runtime._publication_metadata is not None
+                else None
+            ),
             _source_discovery=_source_discovery,
             _activation_candidates=_activation_candidates,
         )
         if any(item.availability == "unverified" for item in options):
-            from branespace.data_layer.sqlite.agents.native_tools.checks import (
-                SQLiteNativeToolCheckStore,
-            )
-            from branespace.data_layer.sqlite.database.manager import (
-                connect_readonly_database,
-                database_path,
-            )
             from branespace.kernel.domain.governance.scoped_permissions import (
                 scoped_authority_scope_digest,
             )
@@ -191,12 +193,13 @@ def _resolve_agent_tool_provider_options(
             from .check_scope import native_tool_check_route
 
             fingerprint = native_tool_check_route(
+                storage_provider=runtime_storage_provider(app_home, runtime),
                 app_home=app_home,
                 plugin_source_roots=source_roots,
                 resolved=route,
             )
-            with closing(connect_readonly_database(database_path(app_home))) as database:
-                supported = SQLiteNativeToolCheckStore(database).supported_models(
+            with profile_read_session(app_home, runtime) as session:
+                supported = session.native_tool_checks.supported_models(
                     scoped_authority_scope_digest(fingerprint)
                 )
             options = tuple(
@@ -242,6 +245,7 @@ def read_agent_tool_candidates(
     route,
     model_ids,
     max_options=256,
+    storage_provider=None,
     _source_discovery=None,
     _activation_candidates=None,
 ):
@@ -251,6 +255,7 @@ def read_agent_tool_candidates(
     version = 2 if route.resolver.catalog_provider_id is not None else 1
     context = ModelProviderOptionsContext(
         app_home=app_home,
+        storage_provider=storage_provider,
         plugin_source_roots=source_roots,
         selected_provider_plugin_id=route.provider.provider_plugin_id,
         bound_connection_type_id=route.authority.connection_type_id,
@@ -352,6 +357,11 @@ def select_agent_tool_provider_route(
         plugin_source_roots=source_roots,
         authority=authority,
         vault=vault,
+        storage_provider=(
+            runtime_storage_provider(app_home, runtime)
+            if runtime._publication_metadata is not None
+            else None
+        ),
         _source_discovery=_source_discovery,
         _activation_candidates=_activation_candidates,
     ):
@@ -365,23 +375,30 @@ def _connection_is_ready(
     plugin_source_roots: tuple[Path, ...],
     authority: AgentToolProviderAuthorityDescriptor,
     vault: SecretVault | None,
+    storage_provider=None,
     _source_discovery: SourcePluginDiscovery | None = None,
     _activation_candidates: tuple[ActivationManifestCandidate, ...] | None = None,
 ) -> bool:
     connection_type_id = authority.connection_type_id
     if connection_type_id is None:
         return True
+    if _source_discovery is None:
+        _source_discovery = discover_source_plugins(plugin_source_roots)
     connection_type = resolve_activated_connection_type(
         app_home,
         plugin_source_roots,
         connection_type_id,
+        storage_provider=storage_provider,
         _source_discovery=_source_discovery,
         _activation_candidates=_activation_candidates,
     )
     if connection_type.plugin_id != authority.provider_plugin_id:
         return False
     default = resolve_global_default_connection(
+        _activation_candidates=_activation_candidates,
+        _source_discovery=_source_discovery,
         home=app_home,
+        storage_provider=storage_provider,
         plugin_source_roots=plugin_source_roots,
         connection_type_id=connection_type_id,
         _resolved_connection_type=connection_type,

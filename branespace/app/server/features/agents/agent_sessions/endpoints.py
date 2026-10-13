@@ -14,6 +14,7 @@ def compose_session_endpoints(
     *,
     app_home,
     source_roots,
+    storage_provider,
     mounted_runtime,
     database_is_current,
     service,
@@ -40,6 +41,8 @@ def compose_session_endpoints(
         if database_is_current
         else None
     )
+    runtime = mounted_runtime.loading_result
+    publication = None if runtime is None else runtime._publication_metadata
     session = AppAgentSessionEndpoint(
         service=service,
         worker=worker,
@@ -47,7 +50,8 @@ def compose_session_endpoints(
         function_tool_control=function_tool_endpoint,
         activity_hub=activity_hub,
         provider_failure_code_reader=agent_sessions.AgentSessionProviderFailureCodeReader(
-            app_home=app_home
+            storage_provider=storage_provider,
+            expected_history=None if publication is None else publication.history,
         ),
         lifecycle_admission=lifecycle_admission,
     )
@@ -57,6 +61,7 @@ def compose_session_endpoints(
         mounted_runtime=mounted_runtime,
         presenter_registry=presenter_registry,
         shell_origin=shell_origin,
+        storage_provider=storage_provider,
     )
     routing = (
         AppRoutingSessionEndpoint(
@@ -66,6 +71,7 @@ def compose_session_endpoints(
             session_endpoint=session,
             function_tool_endpoint=function_tool_endpoint,
             remote_catalog=None if remote_tools is None else remote_tools.catalog,
+            execution=service._execution,
         )
         if database_is_current
         else None
@@ -73,7 +79,11 @@ def compose_session_endpoints(
 
     pending_inputs = (
         AppPendingInputEndpoint(
-            home=app_home, session=session, function_tools=function_tool_endpoint, routing=routing
+            home=app_home,
+            session=session,
+            function_tools=function_tool_endpoint,
+            routing=routing,
+            execution=service._execution,
         )
         if database_is_current
         else None

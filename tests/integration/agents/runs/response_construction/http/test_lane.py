@@ -53,7 +53,7 @@ from tests.integration.agents.runs.response_construction.http.test_metadata_proj
 from tests.integration.agents.runs.response_construction.http.test_routes import (
     _selected_decision_payload,
 )
-from tests.support.substrate.home import initialized_home
+from tests.support.substrate.home import initialized_home, sqlite_storage_provider
 
 
 class _UnusedCancellationReader:
@@ -197,7 +197,9 @@ class SequentialResponseConstructionHttpLaneTests(unittest.TestCase):
         factory = _SelectedFactory()
         with tempfile.TemporaryDirectory() as temporary:
             home = initialized_home(Path(temporary))
-            idempotency = SequentialHttpIdempotencyCoordinator(home=home)
+            idempotency = SequentialHttpIdempotencyCoordinator(
+                storage_provider=sqlite_storage_provider(home)
+            )
             manager = SequentialHttpChallengeCustodyManager(
                 owner_factory=factory,
                 response_construction_owner_factory=factory,

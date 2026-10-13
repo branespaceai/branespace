@@ -424,6 +424,7 @@ def _inspect_current_participant(
     grant_state = _inspect_current_memory_observe_authority(
         app_home=app_home,
         participant=current,
+        runtime_snapshot=mounted_runtime.loading_result,
     )
     if grant_state is _MemoryOperationAuthorityInspectionState.DENIED:
         return _CurrentMemoryObserveParticipant(_CurrentMemoryObserveState.DENIED)

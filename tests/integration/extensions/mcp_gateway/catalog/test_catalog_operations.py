@@ -37,6 +37,7 @@ from tests.support.extensions.mcp_gateway import (
     load_gateway,
     save_client_selection,
 )
+from tests.support.substrate.home import sqlite_storage_provider
 
 OWNER = "ai.branespace.integration.mcp"
 
@@ -58,11 +59,15 @@ class CatalogOperationPersistenceTests(unittest.TestCase):
             home=self.home, loading_result=self.runtime, source_roots=self.roots
         )
         self.authority = RemoteCatalogAuthority(
-            home=self.home, plugin_source_roots=self.roots, mounted_runtime=self.mounted
+            storage_provider=sqlite_storage_provider(self.home),
+            home=self.home,
+            plugin_source_roots=self.roots,
+            mounted_runtime=self.mounted,
         )
         self.addCleanup(lambda: asyncio.run(self.mounted.stop()))
         self.addCleanup(self.authority.close)
         self.connection = create_connection(
+            storage_provider=sqlite_storage_provider(self.home),
             home=self.home,
             plugin_source_roots=self.roots,
             connection_type_id=OWNER + ".public",
@@ -248,6 +253,7 @@ class CatalogOperationPersistenceTests(unittest.TestCase):
     def test_connection_change_after_reservation_blocks_dispatch_without_consuming_prefix(self):
         reserved = self.reserve()
         update_connection(
+            storage_provider=sqlite_storage_provider(self.home),
             home=self.home,
             plugin_source_roots=self.roots,
             connection_id=self.connection.connection_id,

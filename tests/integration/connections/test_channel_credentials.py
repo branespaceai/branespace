@@ -47,7 +47,7 @@ from branespace.kernel.domain.governance.remote_channels import (
 from branespace.kernel.domain.substrate.secrets import SecretRef, SecretValue
 from tests.support.plugins.lifecycle import install_enable_activate_plugin
 from tests.support.secrets.recording_vault import RecordingReadWriteVault
-from tests.support.substrate.home import initialized_home
+from tests.support.substrate.home import initialized_home, sqlite_storage_provider
 
 _PLUGIN = "ai.example.credentialchannel"
 _TYPE = _PLUGIN + ".connection.account"
@@ -91,18 +91,25 @@ def register(context):
 
 def _manifest():
     reference = lambda name, digest: {  # noqa: E731
-        "steward_plugin_id": CHANNEL_CONTRACT_STEWARD, "contract_id": name + ".v1",
+        "steward_plugin_id": CHANNEL_CONTRACT_STEWARD,
+        "contract_id": name + ".v1",
         "contract_digest": digest,
     }
     return {
-        "id": _PLUGIN, "name": "Credential fixture channel", "version": "0.1.0",
-        "type": "channel", "entrypoints": {"python": "credential_channel:register"},
+        "id": _PLUGIN,
+        "name": "Credential fixture channel",
+        "version": "0.1.0",
+        "type": "channel",
+        "entrypoints": {"python": "credential_channel:register"},
         "runtime_artifacts": ["credential_channel.py"],
         "capabilities": {
             "requires": list(_CONTRACTS),
             "provides": [
-                {"name": name, "risk_class": CHANNEL_SETUP_RISKS.get(name, "high"),
-                 "contract_references": [reference(name, digest)]}
+                {
+                    "name": name,
+                    "risk_class": CHANNEL_SETUP_RISKS.get(name, "high"),
+                    "contract_references": [reference(name, digest)],
+                }
                 for name, digest in _CONTRACTS.items()
             ],
             "contract_requirements": [
@@ -110,17 +117,31 @@ def _manifest():
                 for name, digest in _CONTRACTS.items()
             ],
         },
-        "brane_types": [], "relation_types": [], "event_types": [], "projections": [],
-        "streams": [], "migrations": [], "settings_schema": {},
-        "connection_types": [{
-            "id": _TYPE, "display_name": "Fixture account", "aliases": ["fixture"],
-            "settings_schema": {"type": "object", "additionalProperties": False,
-                                "properties": {}, "required": []},
-            "secret_requirements": {
-                "token": {"kind": "bearer_token", "required": True, "display_name": "Token"},
-            },
-            "advertised_roles": ["channel.send_message"], "default_recommended": False,
-        }],
+        "brane_types": [],
+        "relation_types": [],
+        "event_types": [],
+        "projections": [],
+        "streams": [],
+        "migrations": [],
+        "settings_schema": {},
+        "connection_types": [
+            {
+                "id": _TYPE,
+                "display_name": "Fixture account",
+                "aliases": ["fixture"],
+                "settings_schema": {
+                    "type": "object",
+                    "additionalProperties": False,
+                    "properties": {},
+                    "required": [],
+                },
+                "secret_requirements": {
+                    "token": {"kind": "bearer_token", "required": True, "display_name": "Token"},
+                },
+                "advertised_roles": ["channel.send_message"],
+                "default_recommended": False,
+            }
+        ],
     }
 
 
@@ -142,7 +163,8 @@ class ChannelTransportCredentialTests(unittest.TestCase):
         cls.log = root / "probes.jsonl"
         (provider / "credential_channel.py").write_text(
             _RUNTIME.replace("PROBE_LOG", repr(str(cls.log)))
-            .replace("OWN_TYPE", repr(_TYPE)).replace("FOREIGN_TYPE", repr(_FOREIGN))
+            .replace("OWN_TYPE", repr(_TYPE))
+            .replace("FOREIGN_TYPE", repr(_FOREIGN))
             .replace("PLUGIN", repr(_PLUGIN))
         )
         (provider / "plugin.json").write_text(json.dumps(_manifest()))
@@ -152,24 +174,42 @@ class ChannelTransportCredentialTests(unittest.TestCase):
         )
         cls.addClassCleanup(lambda: asyncio.run(cls.mounted.stop()))
         cls.calls = _ChannelProviderCalls(
-            home=cls.home, roots=(cls.sources,), mounted=cls.mounted, plugin_id=_PLUGIN,
+            home=cls.home,
+            roots=(cls.sources,),
+            mounted=cls.mounted,
+            plugin_id=_PLUGIN,
             _guard=_GUARD,
         )
         connection = create_connection(
-            home=cls.home, plugin_source_roots=(cls.sources,), connection_type_id=_TYPE,
-            display_name="Fixture", settings={}, secret_refs={"token": "env:FIXTURE_CHANNEL"},
+            storage_provider=sqlite_storage_provider(cls.home),
+            home=cls.home,
+            plugin_source_roots=(cls.sources,),
+            connection_type_id=_TYPE,
+            display_name="Fixture",
+            settings={},
+            secret_refs={"token": "env:FIXTURE_CHANNEL"},
             command_origin=LOCAL_CLI_COMMAND_ORIGIN,
         )
         set_global_default_connection(
-            home=cls.home, connection_type_id=_TYPE,
+            storage_provider=sqlite_storage_provider(cls.home),
+            home=cls.home,
+            connection_type_id=_TYPE,
             connection_id=connection.connection_id,
             command_origin=LOCAL_CLI_COMMAND_ORIGIN,
         )
-        for name in (CHANNEL_INSPECT_CAPABILITY, CHANNEL_SEND_CAPABILITY,
-                     CHANNEL_RECEIVE_CAPABILITY, CHANNEL_SETUP_INSPECT_CAPABILITY):
-            grant_permission(home=cls.home, caller_plugin_id=_PLUGIN, capability_name=name,
-                             risk_class=CHANNEL_SETUP_RISKS.get(name, "high"),
-                             command_origin="local.cli")
+        for name in (
+            CHANNEL_INSPECT_CAPABILITY,
+            CHANNEL_SEND_CAPABILITY,
+            CHANNEL_RECEIVE_CAPABILITY,
+            CHANNEL_SETUP_INSPECT_CAPABILITY,
+        ):
+            grant_permission(
+                home=cls.home,
+                caller_plugin_id=_PLUGIN,
+                capability_name=name,
+                risk_class=CHANNEL_SETUP_RISKS.get(name, "high"),
+                command_origin="local.cli",
+            )
 
     def setUp(self):
         self.log.unlink(missing_ok=True)
@@ -191,15 +231,20 @@ class ChannelTransportCredentialTests(unittest.TestCase):
         self.calls.invoke(
             CHANNEL_INSPECT_CAPABILITY,
             {"schema_version": 1, "settings_json": "{}", "direction": "incoming"},
-            command_origin="local.cli", require_authority=lambda: True,
+            command_origin="local.cli",
+            require_authority=lambda: True,
         )
         [(capability, own, foreign)] = self.probes()
         self.assertEqual((capability, own), (CHANNEL_INSPECT_CAPABILITY, _SECRET))
         self.assertEqual(foreign, "RuntimeConnectionResolutionError")
 
     def test_setup_calls_receive_no_credentials(self):
-        self.calls.invoke(CHANNEL_SETUP_INSPECT_CAPABILITY, {"schema_version": 1},
-                          command_origin="local.http", require_authority=lambda: True)
+        self.calls.invoke(
+            CHANNEL_SETUP_INSPECT_CAPABILITY,
+            {"schema_version": 1},
+            command_origin="local.http",
+            require_authority=lambda: True,
+        )
         [(capability, own, foreign)] = self.probes()
         self.assertEqual(capability, CHANNEL_SETUP_INSPECT_CAPABILITY)
         self.assertEqual((own, foreign), ("RuntimeConnectionResolutionError",) * 2)
@@ -208,27 +253,54 @@ class ChannelTransportCredentialTests(unittest.TestCase):
         provider = self.calls.require_current(CHANNEL_RECEIVE_CAPABILITY)
         route_id, session_id = str(uuid4()), str(uuid4())
         with _channel_records(self.home) as (service, tx), tx.transaction() as scope:
-            source = service.events.append(event_type="fixture.output", source="fixture",
-                                           payload={}, actor_id=CHANNEL_LOCAL_ACTOR)
-            service.branes.create_brane(brane_id=session_id, brane_type="core.conversation",
-                                        source_event_id=source.id)
+            source = service.events.append(
+                event_type="fixture.output",
+                source="fixture",
+                payload={},
+                actor_id=CHANNEL_LOCAL_ACTOR,
+            )
+            service.branes.create_brane(
+                brane_id=session_id, brane_type="core.conversation", source_event_id=source.id
+            )
             service.events.append(
                 event_type=SEQUENTIAL_AGENT_RUN_COMPOSITION_PRESET_CREATED_EVENT_TYPE,
                 source=SEQUENTIAL_AGENT_RUN_COMPOSITION_PRESET_EVENT_SOURCE,
                 actor_id=CHANNEL_LOCAL_ACTOR,
                 payload={"preset_id": route_id, "revision": "revision", "status": "active"},
             )
-            service.create_route(ChannelRouteConfiguration(
-                route_id, provider.provider_id, _PLUGIN, provider.runtime_artifact_revision,
-                route_id, "chat", "person", session_id, route_id, "revision", {},
-                True, True, True, direction="incoming",
-            ), actor_id=CHANNEL_LOCAL_ACTOR, scope=scope)
-            service.transition_route(route_id, expected_revision=1, state="enabled",
-                                     actor_id=CHANNEL_LOCAL_ACTOR, scope=scope)
+            service.create_route(
+                ChannelRouteConfiguration(
+                    route_id,
+                    provider.provider_id,
+                    _PLUGIN,
+                    provider.runtime_artifact_revision,
+                    route_id,
+                    "chat",
+                    "person",
+                    session_id,
+                    route_id,
+                    "revision",
+                    {},
+                    True,
+                    True,
+                    True,
+                    direction="incoming",
+                ),
+                actor_id=CHANNEL_LOCAL_ACTOR,
+                scope=scope,
+            )
+            service.transition_route(
+                route_id,
+                expected_revision=1,
+                state="enabled",
+                actor_id=CHANNEL_LOCAL_ACTOR,
+                scope=scope,
+            )
         transport = _ChannelRouteTransport(self.calls, route_id)
         self.addCleanup(transport.close)
-        delivery = transport.send(source_event_id=source.id, purpose="answer",
-                                  text="[Branespace] fixture")
+        delivery = transport.send(
+            source_event_id=source.id, purpose="answer", text="[Branespace] fixture"
+        )
         self.assertEqual(delivery.state, "accepted")
         [(capability, own, _)] = self.probes()
         self.assertEqual((capability, own), (CHANNEL_SEND_CAPABILITY, _SECRET))

@@ -57,6 +57,7 @@ from tests.support.extensions.mcp_gateway import (
     tool,
 )
 from tests.support.extensions.runtime_loading import write_manifest, write_runtime_module
+from tests.support.substrate.home import sqlite_storage_provider
 
 from . import test_catalog_discovery as fixture
 
@@ -367,7 +368,11 @@ class CatalogRuntimeObservationTests(unittest.TestCase):
                     "manifest_digest": manifest_contract_digest(manifest),
                 },
             )
-        self.assertIsNone(observed._inert_fingerprint(self.f.home, self.f.roots))
+        self.assertIsNone(
+            observed._inert_fingerprint(
+                self.f.home, self.f.roots, storage_provider=sqlite_storage_provider(self.f.home)
+            )
+        )
         fallback = new_token()
         with patch.object(
             observed, "load_plugin_runtime_providers", wraps=load_plugin_runtime_providers
@@ -397,6 +402,7 @@ class CatalogRuntimeObservationTests(unittest.TestCase):
             home=self.f.home,
             plugin_source_roots=self.f.roots,
             included_plugin_ids=(authority_module.CATALOG_CALLER,),
+            storage_provider=self.f.authority._provider,
         )
         fallback.close()
         fallback.close()
@@ -463,6 +469,7 @@ class CatalogRuntimeObservationTests(unittest.TestCase):
     def test_connection_revision_still_rederives_with_one_retained_runtime(self):
         token = self.token()
         update_connection(
+            storage_provider=sqlite_storage_provider(self.f.home),
             home=self.f.home,
             plugin_source_roots=self.f.roots,
             connection_id=self.f.connection.connection_id,

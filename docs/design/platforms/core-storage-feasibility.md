@@ -11,7 +11,8 @@ and protected ownership. Read the [braneID and shared Core review plan](identity
 before using this proposal. It adds identity, access topology and multi-runtime
 custody decisions and replaces the earlier single-runtime assumption as product
 scope. The technical storage analysis below remains useful, not sufficient for
-the complete enterprise feature. No implementation has been authorized yet.
+the complete enterprise feature. The owner subsequently authorized implementation;
+current evidence is tracked in the [implementation ledger](core-storage-execution.md).
 The owner has since selected the trusted workspace service direction, with
 private-only initial user data and optional braneID. PostgreSQL remains an initial
 proof backend, not an architectural requirement. See the linked plan for the

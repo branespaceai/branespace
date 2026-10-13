@@ -14,6 +14,7 @@ from cryptography.hazmat.primitives.asymmetric import ec
 from cryptography.hazmat.primitives.asymmetric.utils import decode_dss_signature
 from fastapi.testclient import TestClient
 
+from branespace.app.runtime.storage.selection import initialize_selected_core
 from branespace.app.runtime.web_shell.development_binding import prepare_development_shell_binding
 from branespace.app.server.application import main
 from branespace.app.services.governance.local_access.browser_bindings import (
@@ -21,7 +22,6 @@ from branespace.app.services.governance.local_access.browser_bindings import (
     encode_canonical_base64url,
 )
 from branespace.bootstrap.home.paths import ensure_home
-from branespace.data_layer.sqlite.database.manager import initialize_database
 
 ORIGIN = "http://127.0.0.1:5173"
 CONTEXT = {"Origin": ORIGIN, "Branespace-Shell-Host": "127.0.0.1:5173"}
@@ -32,10 +32,13 @@ class DevelopmentShellRecoveryTests(unittest.TestCase):
         temporary = tempfile.TemporaryDirectory()
         self.addCleanup(temporary.cleanup)
         self.home = ensure_home(Path(temporary.name) / "home")
-        initialize_database(self.home)
+        self.initialize_storage(self.home)
         self.now = datetime.now(UTC).replace(microsecond=0)
         self.key = ec.generate_private_key(ec.SECP256R1())
         self.binding_id = str(uuid4())
+
+    def initialize_storage(self, home):
+        initialize_selected_core(home)
 
     def start_generation(self):
         presenter_factory = main.InMemoryWebShellPresenterRegistry

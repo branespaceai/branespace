@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import logging
 import traceback
-from contextlib import closing, suppress
+from contextlib import suppress
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from threading import RLock, get_ident
@@ -51,7 +51,7 @@ from branespace.app.services.agents.runs.sequential.memory.execution.observation
     SequentialMemoryObservationResult,
 )
 from branespace.app.services.agents.runs.sequential.memory.execution.observation_adapter import (
-    SequentialSQLiteMemoryObservationLedger,
+    SequentialMemoryObservationLedger,
 )
 from branespace.app.services.agents.runs.sequential.memory.preparation.initial_owner import (
     SequentialBoundMemoryRunCustody,
@@ -67,13 +67,6 @@ from branespace.app.services.agents.runs.sequential.preparation.session.initiali
 from branespace.app.services.computer_executions.custody.gates import (
     ComputerExecutionProcessGates,
 )
-from branespace.data_layer.sqlite.database.manager import (
-    connect_existing_database,
-    database_path,
-)
-from branespace.data_layer.sqlite.extensions.runtime.store import SQLiteRuntimeStore
-from branespace.data_layer.sqlite.substrate.events.store import SQLiteEventStore
-from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
 from branespace.kernel.domain.agents.sequential.admission.sequential_run_challenges import (
     SequentialRunConsumedChallengeClaim,
     SequentialRunSupervisedChallengeState,
@@ -375,6 +368,7 @@ def _launch_and_prepare_claimed_sequential_run(
         if terminal.state == "failed":
             observation = _observe_known_launch_failure(
                 composition=composition,
+                session=session,
                 memory_runtime=memory_runtime,
             )
             result_state = _launch_failure_state_after_observation(
@@ -521,6 +515,7 @@ def _launch_and_prepare_sequential_response_construction_execution(
         if terminal.state == "failed":
             observation = _observe_known_response_construction_launch_failure(
                 launch=launch,
+                session=session,
                 memory_runtime=memory_runtime,
                 clock=_now,
             )
@@ -733,6 +728,7 @@ def _require_exact_launched_worker(
 def _observe_known_launch_failure(
     *,
     composition: _SequentialRunLiveComposition,
+    session: InitializedSequentialAgentSessionClaim,
     memory_runtime: _SequentialBoundMemoryRuntimeTransfer | None,
 ) -> SequentialMemoryObservationResult:
     recall = None if memory_runtime is None else memory_runtime.recall_owner
@@ -740,9 +736,9 @@ def _observe_known_launch_failure(
         with suppress(BaseException):
             recall.revoke()
     try:
-        with closing(connect_existing_database(database_path(composition.app_home))) as connection:
-            runtime = SQLiteRuntimeStore(connection)
-            events = SQLiteEventStore(connection)
+        with session._storage_provider.session() as storage:
+            with storage.read_snapshot():
+                history = storage.history.require_current(session._history)
             observation = SequentialMemoryObservation(
                 memory_mode=composition.binding.payload["memory_mode"],
                 identity=(
@@ -753,10 +749,8 @@ def _observe_known_launch_failure(
                 ledger=(
                     None
                     if memory_runtime is None
-                    else SequentialSQLiteMemoryObservationLedger(
-                        transactions=SQLiteUnitOfWork(connection),
-                        runtime=runtime,
-                        events=events,
+                    else SequentialMemoryObservationLedger(
+                        storage=storage, expected_history=history
                     )
                 ),
                 clock=_now,

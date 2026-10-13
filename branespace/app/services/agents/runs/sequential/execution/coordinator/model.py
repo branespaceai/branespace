@@ -18,9 +18,9 @@ from branespace.app.services.agents.runs.sequential.callbacks.model.ledger impor
 from branespace.app.services.agents.runs.sequential.execution.lifecycle.lifecycle import (
     SequentialAgentMoveLifecycleOwner,
 )
-from branespace.data_layer.sqlite.substrate.events.store import SQLiteEventStore
-from branespace.data_layer.sqlite.substrate.relations.store import SQLiteRelationStore
-from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
+from branespace.kernel.ports.agents.conversation_storage import ConversationEventStore
+from branespace.kernel.ports.substrate.relations import RelationStore
+from branespace.kernel.ports.substrate.transactions import ScopedTransactionManager
 from branespace.kernel.services.branes.service import BraneRegistryService
 
 from .preparation import (
@@ -32,26 +32,27 @@ def _compose_sequential_model_callback(
     *,
     prepared: _SequentialPreparedExecution,
     metadata: Mapping[str, Any],
-    transactions: SQLiteUnitOfWork,
-    events: SQLiteEventStore,
-    relations: SQLiteRelationStore,
+    transactions: ScopedTransactionManager,
+    events: ConversationEventStore,
+    relations: RelationStore,
     branes: BraneRegistryService,
     lifecycle: SequentialAgentMoveLifecycleOwner,
     model_input_capture=None,
-    connection=None,
+    storage,
 ) -> SequentialAgentModelCallback:
     capture_profile = None
-    if model_input_capture is not None and connection is not None:
+    if model_input_capture is not None:
         try:
             turn = prepared.semantic_input.request.get("metadata", {}).get(
                 "branespace.conversation_turn.v1", {}
             )
             capture_profile = capture_profile_coordinates(
-                connection,
                 job=prepared.session.job,
-                authority_scope=prepared.session.authority_scope,
+                authority_scope=prepared.session.delegation.scope.payload["authority_scope"],
                 run_id=prepared.session.run.id,
                 turn_id=turn.get("turn_id"),
+                storage=storage,
+                expected_history=prepared.session._history,
             )
         except Exception:
             pass  # Missing diagnostic attribution cannot fail execution.

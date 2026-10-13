@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import ast
+import inspect
 import json
 import sqlite3
 import tempfile
@@ -10,8 +12,10 @@ from contextlib import closing
 from pathlib import Path
 from unittest.mock import patch
 
+from branespace.app.runtime.storage.selection import initialize_selected_core
 from branespace.app.services.governance.secrets import (
     SecretCommandError,
+    SecretCommandOutcomeUnknown,
     SecretCommandResult,
     delete_secret,
     store_secret,
@@ -21,7 +25,6 @@ from branespace.bootstrap.home.paths import ensure_home
 from branespace.data_layer.sqlite.database.manager import (
     connect_database,
     database_path,
-    initialize_database,
 )
 from branespace.data_layer.sqlite.substrate.events.store import SQLiteEventStore
 from branespace.kernel.domain.governance.commands import (
@@ -38,6 +41,7 @@ from branespace.kernel.domain.substrate.secrets import (
 )
 from branespace.kernel.ports.substrate.secrets import SecretBackendUnavailable
 from tests.support.connections.fixtures import LOCAL_HTTP_EVENT_ORIGIN
+from tests.support.substrate.home import sqlite_storage_provider
 
 UNTRUSTED_ORIGIN = "plugin.runtime"
 SECRET_REF = "os:shared.openai.team"
@@ -46,12 +50,44 @@ ROTATED_SECRET = "rotated-secret-value"
 
 
 class SecretCommandTests(unittest.TestCase):
+    def test_secret_commands_require_storage_and_vault_interfaces(self):
+        from branespace.app.services.governance.secrets import commands
+
+        for command in (store_secret, update_secret, delete_secret):
+            for dependency in ("storage_provider", "vault"):
+                self.assertIs(
+                    inspect.signature(command).parameters[dependency].default,
+                    inspect.Parameter.empty,
+                )
+        for node in ast.walk(ast.parse(inspect.getsource(commands))):
+            imports = (
+                (node.module,)
+                if isinstance(node, ast.ImportFrom)
+                else tuple(alias.name for alias in node.names)
+                if isinstance(node, ast.Import)
+                else ()
+            )
+            self.assertFalse(
+                any(
+                    name
+                    and name.startswith(
+                        (
+                            "branespace.data_layer",
+                            "branespace.app.runtime.storage",
+                            "branespace.bootstrap.adapters",
+                        )
+                    )
+                    for name in imports
+                )
+            )
+
     def test_store_secret_accepts_local_http_and_records_local_http_origin(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             app_home = initialized_home(Path(tmpdir))
             vault = RecordingSecretVault()
 
             result = store_secret(
+                storage_provider=sqlite_storage_provider(app_home),
                 home=app_home,
                 secret_ref="os:shared.openai.personal",
                 secret_value=SecretValue("raw-http-secret"),
@@ -68,7 +104,9 @@ class SecretCommandTests(unittest.TestCase):
             app_home = initialized_home(Path(tmpdir))
             vault = RecordingSecretVault()
 
+            initial_events = read_events(app_home)
             stored = store_secret(
+                storage_provider=sqlite_storage_provider(app_home),
                 home=app_home,
                 secret_ref=SECRET_REF,
                 secret_value=INITIAL_SECRET,
@@ -77,6 +115,7 @@ class SecretCommandTests(unittest.TestCase):
                 actor_id="local-user",
             )
             updated = update_secret(
+                storage_provider=sqlite_storage_provider(app_home),
                 home=app_home,
                 secret_ref=SECRET_REF,
                 secret_value=SecretValue(ROTATED_SECRET),
@@ -85,13 +124,14 @@ class SecretCommandTests(unittest.TestCase):
                 actor_id="local-user",
             )
             deleted = delete_secret(
+                storage_provider=sqlite_storage_provider(app_home),
                 home=app_home,
                 secret_ref=SECRET_REF,
                 command_origin=LOCAL_CLI_COMMAND_ORIGIN,
                 vault=vault,
                 actor_id="local-user",
             )
-            events = read_events(app_home)
+            events = read_events(app_home)[len(initial_events) :]
 
         self.assertEqual(
             vault.revealed_calls(),
@@ -170,6 +210,7 @@ class SecretCommandTests(unittest.TestCase):
                 with self.assertRaises(SecretCommandError) as context:
                     if command is delete_secret:
                         command(
+                            storage_provider=sqlite_storage_provider(app_home),
                             home=app_home,
                             secret_ref=SECRET_REF,
                             command_origin=origin,
@@ -177,6 +218,7 @@ class SecretCommandTests(unittest.TestCase):
                         )
                     else:
                         command(
+                            storage_provider=sqlite_storage_provider(app_home),
                             home=app_home,
                             secret_ref=SECRET_REF,
                             secret_value=INITIAL_SECRET,
@@ -201,9 +243,10 @@ class SecretCommandTests(unittest.TestCase):
 
             with self.assertRaisesRegex(
                 SecretCommandError,
-                "Branespace home is not initialized; run `branespace init` first.",
+                "selected secret metadata storage is unavailable",
             ):
                 store_secret(
+                    storage_provider=sqlite_storage_provider(app_home),
                     home=app_home,
                     secret_ref=SECRET_REF,
                     secret_value=INITIAL_SECRET,
@@ -218,6 +261,7 @@ class SecretCommandTests(unittest.TestCase):
         raw_value = "vault-error-secret"
         with tempfile.TemporaryDirectory() as tmpdir:
             app_home = initialized_home(Path(tmpdir))
+            initial_events = read_events(app_home)
             vault = FailingSecretVault(
                 SecretBackendUnavailable(
                     f"backend failed with {raw_value} from /tmp/raw-secrets.env"
@@ -226,6 +270,7 @@ class SecretCommandTests(unittest.TestCase):
 
             with self.assertRaises(SecretCommandError) as context:
                 store_secret(
+                    storage_provider=sqlite_storage_provider(app_home),
                     home=app_home,
                     secret_ref=SECRET_REF,
                     secret_value=raw_value,
@@ -233,10 +278,10 @@ class SecretCommandTests(unittest.TestCase):
                     vault=vault,
                 )
 
-            self.assertEqual(read_events(app_home), ())
+            self.assertEqual(read_events(app_home), initial_events)
 
         message = str(context.exception)
-        self.assertIn("secret vault operation failed", message)
+        self.assertIn("outcome is unknown", message)
         self.assertNotIn(raw_value, message)
         self.assertNotIn("/tmp/raw-secrets.env", message)
         self.assert_sanitized_exception(
@@ -249,22 +294,18 @@ class SecretCommandTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmpdir:
             app_home = initialized_home(Path(tmpdir))
             vault = RecordingSecretVault()
-
-            class FailingEventStore:
-                def __init__(self, connection: object) -> None:
-                    self.connection = connection
-
-                def append(self, **kwargs: object) -> object:
-                    raise sqlite3.OperationalError(f"append failed with {raw_value}")
+            initial_events = read_events(app_home)
 
             with (
-                patch(
-                    "branespace.app.services.governance.secrets.commands.SQLiteEventStore",
-                    FailingEventStore,
+                patch.object(
+                    SQLiteEventStore,
+                    "append",
+                    side_effect=sqlite3.OperationalError(f"append failed with {raw_value}"),
                 ),
-                self.assertRaises(SecretCommandError) as context,
+                self.assertRaises(SecretCommandOutcomeUnknown) as context,
             ):
                 store_secret(
+                    storage_provider=sqlite_storage_provider(app_home),
                     home=app_home,
                     secret_ref=SECRET_REF,
                     secret_value=raw_value,
@@ -273,10 +314,10 @@ class SecretCommandTests(unittest.TestCase):
                 )
 
             self.assertEqual(vault.revealed_calls(), (("store", SECRET_REF, raw_value),))
-            self.assertEqual(read_events(app_home), ())
+            self.assertEqual(read_events(app_home), initial_events)
 
         message = str(context.exception)
-        self.assertIn("secret metadata event could not be recorded", message)
+        self.assertIn("outcome is unknown", message)
         self.assertNotIn(raw_value, message)
         self.assert_sanitized_exception(context.exception, disallowed=(raw_value,))
 
@@ -340,7 +381,7 @@ class FailingSecretVault:
 
 def initialized_home(root: Path) -> Path:
     app_home = ensure_home(root / ".branespace")
-    initialize_database(app_home)
+    initialize_selected_core(app_home)
     return app_home
 
 

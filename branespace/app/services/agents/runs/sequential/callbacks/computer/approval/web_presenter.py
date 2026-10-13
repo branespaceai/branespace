@@ -2,12 +2,10 @@
 
 from __future__ import annotations
 
-from contextlib import closing
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from enum import StrEnum
 from functools import partial
-from pathlib import Path
 from threading import Condition, get_ident
 from typing import Any, NoReturn
 
@@ -32,17 +30,12 @@ from branespace.app.services.governance.local_access.web_shell_presenter import 
     WebShellPresenterUnavailableError,
     WebShellPresenterValidationError,
 )
-from branespace.bootstrap.home.paths import resolve_home
-from branespace.data_layer.sqlite.agents.delegations import (
-    SQLiteSequentialComputerOperationApprovalStore,
-)
-from branespace.data_layer.sqlite.database.manager import (
-    connect_existing_database,
-    database_path,
-)
-from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
 from branespace.kernel.domain.agents.sequential.admission.sequential_run_challenges import (
     SequentialRunApprovalDecisionValue,
+)
+from branespace.kernel.domain.agents.sequential.admission.sequential_run_delegations import (
+    SequentialRunDelegation,
+    SequentialRunDelegationState,
 )
 from branespace.kernel.domain.agents.sequential.computer.sequential_computer_operation_approvals import (
     SequentialComputerOperationApproval,
@@ -53,6 +46,8 @@ from branespace.kernel.domain.agents.sequential.computer.sequential_computer_ope
     deny_sequential_computer_operation_approval,
     validate_sequential_computer_operation_approval_packet_record,
 )
+from branespace.kernel.domain.substrate.storage import CoreHistoryAdmission
+from branespace.kernel.ports.agents.conversation_storage import ConversationStorageProvider
 
 from .approval import (
     SequentialComputerOperationApprovalOutcomeUnknown,
@@ -219,7 +214,8 @@ class SequentialWebComputerOperationApprovalPresenter:
     """Own one Run's transient Web packets and proof-gated decision bridge."""
 
     __slots__ = (
-        "_app_home",
+        "_storage_provider",
+        "_history",
         "_challenge_id",
         "_closed",
         "_condition",
@@ -237,7 +233,8 @@ class SequentialWebComputerOperationApprovalPresenter:
     def __init__(
         self,
         *,
-        app_home: Path,
+        storage_provider: ConversationStorageProvider,
+        expected_history: CoreHistoryAdmission | None,
         challenge_id: str,
         identity: SequentialComputerOperationApprovalOwnerIdentity,
         context: _SequentialRunWebPresenterContext,
@@ -247,9 +244,13 @@ class SequentialWebComputerOperationApprovalPresenter:
         if (
             type(identity) is not SequentialComputerOperationApprovalOwnerIdentity
             or type(context) is not _SequentialRunWebPresenterContext
+            or not callable(getattr(storage_provider, "session", None))
+            or expected_history is not None
+            and type(expected_history) is not CoreHistoryAdmission
         ):
             raise TypeError("Web computer operation presenter affinity is invalid.")
-        self._app_home = resolve_home(app_home)
+        self._storage_provider = storage_provider
+        self._history = expected_history
         self._challenge_id = _require_uuid("challenge_id", challenge_id)
         self._identity = identity
         self._context = context
@@ -522,25 +523,37 @@ class SequentialWebComputerOperationApprovalPresenter:
 
     def notify_durable_run_cancellation(
         self,
-        approval: SequentialComputerOperationApproval,
+        *,
+        expected_delegation_revision: int,
     ) -> None:
         """Wake after, and only after, exact cancellation invalidation readback."""
 
-        exact = _revalidate_approval(approval)
+        query = self.get_computer_operation_approval(presenter_session_id=self.presenter_session_id)
+        if query.state is SequentialHttpOperationApprovalQueryState.NONE:
+            return
         if (
-            exact.state is not SequentialComputerOperationApprovalState.INVALIDATED
-            or exact.invalidation_code
-            is not SequentialComputerOperationApprovalInvalidationCode.RUN_CANCELLED
+            query.state is not SequentialHttpOperationApprovalQueryState.PENDING
+            or query.approval_id is None
+            or type(expected_delegation_revision) is not int
         ):
-            raise ValueError("Web computer operation cancellation is invalid.")
-        with closing(connect_existing_database(database_path(self._app_home))) as connection:
-            readback = SQLiteSequentialComputerOperationApprovalStore(connection).get_by_id(
-                exact.approval_id
+            raise SequentialComputerOperationApprovalOutcomeUnknown(
+                "Web computer operation cancellation is uncertain."
             )
-        if readback != exact:
+        with self._storage_provider.session(readonly=True) as storage, storage.read_snapshot():
+            self._require_history(storage)
+            exact = storage.sequential_computer_approvals.get_by_id(query.approval_id)
+            delegation = storage.sequential_delegations.get(self.delegation_id)
+            self._require_history(storage)
+        if not _exact_run_cancellation(
+            approval=exact,
+            delegation=delegation,
+            identity=self._identity,
+            expected_revision=expected_delegation_revision,
+        ):
             raise SequentialComputerOperationApprovalOutcomeUnknown(
                 "Web computer operation cancellation readback is uncertain."
             )
+        assert exact is not None
         with self._condition:
             pending = self._pending
             if pending is None:
@@ -577,15 +590,12 @@ class SequentialWebComputerOperationApprovalPresenter:
         packet: SequentialComputerOperationApprovalPacket,
         command: SequentialHttpOperationApprovalDecisionCommand,
     ) -> _DurableDecision:
-        with closing(connect_existing_database(database_path(self._app_home))) as connection:
-            transactions = SQLiteUnitOfWork(connection)
-            approvals = SQLiteSequentialComputerOperationApprovalStore(
-                connection,
-                transactions=transactions,
-            )
+        with self._storage_provider.session() as storage:
+            approvals = storage.sequential_computer_approvals
             replacement: SequentialComputerOperationApproval | None = None
             transitioned = False
-            with runtime_currentness_transaction(transactions) as scope:
+            with runtime_currentness_transaction(storage) as scope:
+                self._require_history(storage, scope=scope)
                 transitioned_at = _require_timestamp("transitioned_at", self._timestamp_now())
                 current = approvals.access_by_id(
                     scope=scope,
@@ -628,8 +638,12 @@ class SequentialWebComputerOperationApprovalPresenter:
                     transitioned = True
                 else:
                     replacement = current
-            if replacement is None or approvals.get_by_id(command.approval_id) != replacement:
-                raise RuntimeError("operation approval decision readback is uncertain.")
+                self._require_history(storage, scope=scope)
+            with storage.read_snapshot():
+                self._require_history(storage)
+                if replacement is None or approvals.get_by_id(command.approval_id) != replacement:
+                    raise RuntimeError("operation approval decision readback is uncertain.")
+                self._require_history(storage)
             return _DurableDecision(
                 result_state=_decision_state(replacement, transitioned=transitioned),
                 approval=replacement,
@@ -637,10 +651,12 @@ class SequentialWebComputerOperationApprovalPresenter:
 
     def _classify_replay(self, settled: _SettledApproval) -> _DurableDecision:
         expected = settled.approval
-        with closing(connect_existing_database(database_path(self._app_home))) as connection:
-            approvals = SQLiteSequentialComputerOperationApprovalStore(connection)
+        with self._storage_provider.session(readonly=True) as storage, storage.read_snapshot():
+            self._require_history(storage)
+            approvals = storage.sequential_computer_approvals
             current = approvals.get_by_id(expected.approval_id)
             readback = approvals.get_by_id(expected.approval_id)
+            self._require_history(storage)
         if (
             current is None
             or readback != current
@@ -651,6 +667,10 @@ class SequentialWebComputerOperationApprovalPresenter:
             result_state=_decision_state(current, transitioned=False),
             approval=current,
         )
+
+    def _require_history(self, storage, *, scope=None) -> None:
+        if self._history is not None:
+            storage.history.require_current(self._history, scope=scope)
 
     def _require_packet_owner(
         self,
@@ -701,7 +721,6 @@ class SequentialWebComputerOperationApprovalPresenter:
 
 def build_sequential_web_computer_operation_approval_presenter(
     *,
-    app_home: Path,
     challenge_id: str,
     identity: SequentialComputerOperationApprovalOwnerIdentity,
     computer: SequentialRunComputerResourcePreparation,
@@ -718,12 +737,37 @@ def build_sequential_web_computer_operation_approval_presenter(
             "Web computer operation presenter session is unavailable."
         )
     return SequentialWebComputerOperationApprovalPresenter(
-        app_home=app_home,
+        storage_provider=computer._storage_provider,
+        expected_history=computer._storage_history,
         challenge_id=challenge_id,
         identity=identity,
         context=context,
         timestamp_now=timestamp_now,
         utc_now=utc_now,
+    )
+
+
+def _exact_run_cancellation(*, approval, delegation, identity, expected_revision) -> bool:
+    if (
+        type(approval) is not SequentialComputerOperationApproval
+        or type(delegation) is not SequentialRunDelegation
+        or approval.state is not SequentialComputerOperationApprovalState.INVALIDATED
+        or approval.invalidation_code
+        is not SequentialComputerOperationApprovalInvalidationCode.RUN_CANCELLED
+        or delegation.state is not SequentialRunDelegationState.REVOKED
+        or delegation.revision != expected_revision
+    ):
+        return False
+    record = approval.payload
+    return (
+        record["invocation_id"] == identity.invocation_id
+        and record["job_id"] == identity.job_id
+        and record["run_id"] == identity.run_id
+        and record["delegation_id"] == identity.delegation_id
+        and delegation.scope.invocation_id == identity.invocation_id
+        and delegation.scope.job_id == identity.job_id
+        and delegation.scope.run_id == identity.run_id
+        and delegation.delegation_id == identity.delegation_id
     )
 
 
@@ -827,15 +871,6 @@ def _revalidate_packet(value: object) -> SequentialComputerOperationApprovalPack
     )
     if snapshot != value:
         raise ValueError("Web computer operation packet is invalid.")
-    return value
-
-
-def _revalidate_approval(value: object) -> SequentialComputerOperationApproval:
-    if type(value) is not SequentialComputerOperationApproval:
-        raise TypeError("Web computer operation approval is not exact.")
-    snapshot = SequentialComputerOperationApproval.from_payload(value.payload)
-    if snapshot != value:
-        raise ValueError("Web computer operation approval is invalid.")
     return value
 
 

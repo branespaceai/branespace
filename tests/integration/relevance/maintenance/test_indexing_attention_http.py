@@ -55,7 +55,6 @@ from branespace.app.services.relevance.sources.coordinates import (
 )
 from branespace.app.services.relevance.sources.routes import resolve_relevance_route
 from branespace.data_layer.sqlite.database.manager import (
-    SQLiteDatabaseSessionFactory,
     connect_existing_database,
     database_path,
 )
@@ -94,6 +93,7 @@ from branespace.surfaces.http.application.asgi import create_asgi_app
 from tests.integration.relevance.context import test_message_workflow as message_fixture
 from tests.integration.relevance.federation.test_http import _route_app
 from tests.integration.relevance.maintenance._fixtures import NOW, digest, metadata
+from tests.support.substrate.home import sqlite_storage_provider
 from tests.unit.app.server.test_relevance_federation_composition import _accepted_result
 from tests.unit.app.services.relevance._route_fixtures import (
     authority_declaration,
@@ -141,6 +141,7 @@ class IndexingAttentionHttpTests(unittest.TestCase):
         self.vector_space = _vector_space(_target(), dimensions=1536)
         mounted = mounted_runtime(
             app_home=self.home,
+            storage_provider=sqlite_storage_provider(self.home),
             handler=provider_handler,
             supports=(
                 runtime_support(
@@ -198,7 +199,6 @@ class IndexingAttentionHttpTests(unittest.TestCase):
             app_home=self.home,
             plugin_source_roots=(),
             mounted_runtime=mounted,
-            database_sessions=SQLiteDatabaseSessionFactory(database_path(self.home)),
             resolve_host_local_execution_binding=self.binding_resolver,
         )
         discovery = patch.object(
@@ -550,7 +550,6 @@ class IndexingAttentionHttpTests(unittest.TestCase):
             app_home=self.home,
             plugin_source_roots=(),
             mounted_runtime=self.service._mounted_runtime,
-            database_sessions=self.service._database_sessions,
             resolve_embedding_preplan=preplan,
             complete_provider_plan=complete_plan,
         )
@@ -843,6 +842,7 @@ class IndexingAttentionHttpTests(unittest.TestCase):
             kind=RelevanceQueryOperationKind.QUERY,
             sealed_route=self.sealed,
             focus_digest=focus.focus_digest,
+            focus_session_id=self.focus,
         )
         operations = SQLiteRelevanceQueryOperationStore(self.connection)
         for consumed in (False, True):

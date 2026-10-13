@@ -85,6 +85,8 @@ from branespace.kernel.domain.memory.memory_operations import (
 from branespace.kernel.domain.models.model_inference_authority import (
     MODEL_INFER_AUTHORITY_SCOPE_SCHEMA_ID,
 )
+from branespace.kernel.ports.agents.conversation_storage import ConversationStorageProvider
+from branespace.kernel.ports.substrate.native_stats import NativeStatsRepository
 from branespace.kernel.ports.substrate.secrets import SecretVault
 from branespace.kernel.services.agent_runs import (
     AGENT_RUN_COMPLETED_REASON as DURABLE_AGENT_RUN_COMPLETED_REASON,
@@ -145,6 +147,7 @@ def utc_now() -> datetime:
 def invoke_memory_aware_agent_run_from_local_http(
     *,
     home: Path | None,
+    storage_provider: ConversationStorageProvider,
     authority_scope: str,
     idempotency_key: str,
     request_payload: Any,
@@ -156,6 +159,7 @@ def invoke_memory_aware_agent_run_from_local_http(
     plugin_source_roots: Iterable[Path],
     vault: SecretVault | None = None,
     clock: Callable[[], datetime] = utc_now,
+    native_stats_repository: NativeStatsRepository | None = None,
 ) -> LocalHttpMemoryAwareAgentRunResult:
     """Reserve by selectors, then invoke one exact mounted Memory-aware profile.
 
@@ -215,7 +219,7 @@ def invoke_memory_aware_agent_run_from_local_http(
     try:
         now, expires_at = idempotency_timestamps(clock)
         reservation = reserve_command_idempotency(
-            home=app_home,
+            storage_provider=storage_provider,
             scope=scope,
             idempotency_key=idempotency_key,
             request_digest=request_digest,
@@ -245,6 +249,7 @@ def invoke_memory_aware_agent_run_from_local_http(
 
     try:
         invocation = _invoke_memory_aware_agent_run_from_local_http_with_id(
+            native_stats_repository=native_stats_repository,
             home=app_home,
             request_payload=request.payload,
             profile_plan=profile_plan,
@@ -290,7 +295,7 @@ def invoke_memory_aware_agent_run_from_local_http(
     try:
         final_record = finalize_idempotency(
             invocation=invocation,
-            home=app_home,
+            storage_provider=storage_provider,
             expected_reservation=reservation.record,
             scope=scope,
             idempotency_key=idempotency_key,
@@ -755,7 +760,7 @@ def timestamp_string(value: datetime) -> str:
 def finalize_idempotency(
     *,
     invocation: AgentRunInvocationResult,
-    home: Path,
+    storage_provider: ConversationStorageProvider,
     expected_reservation: CommandIdempotencyRecord,
     scope: CommandIdempotencyScope,
     idempotency_key: str,
@@ -763,7 +768,7 @@ def finalize_idempotency(
     now: str,
 ) -> CommandIdempotencyRecord:
     arguments = {
-        "home": home,
+        "storage_provider": storage_provider,
         "expected_reservation": expected_reservation,
         "scope": scope,
         "idempotency_key": idempotency_key,

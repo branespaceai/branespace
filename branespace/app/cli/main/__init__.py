@@ -3,6 +3,8 @@ from __future__ import annotations
 import argparse
 import sys
 from collections.abc import Sequence
+from contextlib import suppress
+from functools import partial
 from pathlib import Path
 
 from branespace import __version__
@@ -25,15 +27,69 @@ from branespace.app.cli.commands.agentic.computer_executions import (
 from branespace.app.cli.commands.common import (
     administration,
     channels,
+    identity,
+    managed_contexts,
+    managed_service,
+    oauth_authorizations,
+    oauth_clients,
     onboarding,
     plugin_registries,
     spatial,
     web_shell,
 )
-from branespace.app.cli.main import backups, node
-from branespace.app.cli.sequential import sequential_agent_runs
+from branespace.app.cli.main import backups, inspection, node, plugin_commands
+from branespace.app.cli.main.storage import conversation_storage
+from branespace.app.cli.sequential import function_tool_presets, sequential_agent_runs
 from branespace.app.runtime.inspection.environment import tls_trust_store_status
+from branespace.app.runtime.storage.selection import SelectedCoreStorage, select_core_storage
 from branespace.app.server.application.main import run_server
+from branespace.app.services.agents.conversations.turns.context_model_turns import (
+    run_context_bound_conversation_model_turn,
+)
+from branespace.app.services.agents.conversations.turns.model_turns import (
+    run_conversation_model_turn,
+)
+from branespace.app.services.agents.runs.core.authority_commands import (
+    grant_agent_run_authority,
+    revoke_agent_run_authority,
+)
+from branespace.app.services.agents.runs.memory_aware import foreground as memory_authority
+from branespace.app.services.agents.runs.memory_aware.foreground import (
+    invoke_memory_aware_agent_run_in_foreground_from_local_operator,
+)
+from branespace.app.services.agents.sequential_presets.function_tools import (
+    FunctionToolPresetService,
+)
+from branespace.app.services.governance.authorizations.lifecycle.composition import (
+    LocalOAuthCommandService,
+)
+from branespace.app.services.governance.capabilities.invocation_traces import (
+    invoke_capability_provider_with_trace,
+    list_capability_invocation_traces,
+)
+from branespace.app.services.governance.connections.lifecycle.composition import (
+    ConnectionCommandService,
+)
+from branespace.app.services.governance.identity.managed import (
+    inspect_local_managed_identity,
+    run_local_managed_identity_command,
+)
+from branespace.app.services.governance.secrets.composition import compose_local_secret_commands
+from branespace.app.services.models.embedding.authority_commands import (
+    grant_model_embedding_authority,
+    revoke_model_embedding_authority,
+)
+from branespace.app.services.models.inference import invoke_local_model_inference
+from branespace.app.services.models.inference.authority_commands import (
+    grant_model_inference_authority,
+    revoke_model_inference_authority,
+)
+from branespace.app.services.onboarding import apply_onboarding, prepare_onboarding_provider
+from branespace.app.services.onboarding.storage import (
+    OnboardingStorage,
+    onboarding_storage_from_selection,
+)
+from branespace.kernel.domain.substrate.storage import CoreStorageUnavailable
 
 
 def register_backup_parsers(
@@ -72,9 +128,19 @@ def build_parser() -> argparse.ArgumentParser:
     )
 
     register_backup_parsers(subcommands)
+    identity.register_identity_parsers(subcommands, add_home_argument=add_home_argument)
+    managed_contexts.register_managed_context_parsers(
+        subcommands, add_home_argument=add_home_argument
+    )
+    managed_service.register_managed_service_parsers(
+        subcommands,
+        add_home_argument=add_home_argument,
+        add_plugin_source_roots_argument=add_plugin_source_roots_argument,
+    )
 
     channels.register_channel_parsers(
-        subcommands, add_home_argument=add_home_argument,
+        subcommands,
+        add_home_argument=add_home_argument,
         add_plugin_source_roots_argument=add_plugin_source_roots_argument,
     )
 
@@ -547,6 +613,8 @@ def has_malformed_agent_runs_leaf(argv: Sequence[str]) -> bool:
     if argv[1] in {"presets", "sequential-presets"}:
         if len(argv) < 3:
             return False
+        if argv[1] == "presets" and argv[2] in {"create", "replace"}:
+            return False
         return argv[2] not in {
             "list",
             "show",
@@ -725,7 +793,6 @@ def parse_args(argv: Sequence[str]) -> argparse.Namespace:
 run_init = node.run_init
 run_dev = node.run_dev
 validate_existing_database_before_serve = node.validate_existing_database_before_serve
-has_recognized_missing_migration_tail = node.has_recognized_missing_migration_tail
 warn_pending_plugin_release_replacements = node.warn_pending_plugin_release_replacements
 plugin_release_replacement_command = node.plugin_release_replacement_command
 
@@ -748,4 +815,177 @@ def run_serve(args: argparse.Namespace) -> int:
 def main(argv: Sequence[str] | None = None) -> int:
     resolved_argv = tuple(sys.argv[1:] if argv is None else argv)
     args = parse_args(resolved_argv)
+    try:
+        if getattr(args, "oauth_action", None) == "recover-tool-use":
+            from branespace.bootstrap.home.paths import resolve_home
+            from branespace.bootstrap.storage.runtime import personal_storage_runtime
+
+            selected_home = resolve_home(args.home)
+            with personal_storage_runtime(selected_home, require_existing=True):
+                selected_storage = select_core_storage(selected_home)
+            # Recovery later requires exclusive custody; release startup custody first.
+            return _dispatch(args, selected_storage=selected_storage)
+        if (
+            hasattr(args, "home")
+            and args.command
+            not in {"storage-maintain", "storage-provider", "managed-service", "backup"}
+            and not node.owns_native_runtime_admission(args)
+        ):
+            from branespace.bootstrap.home.paths import resolve_home
+            from branespace.bootstrap.storage.runtime import personal_storage_runtime
+
+            selected_home = resolve_home(args.home)
+            if selected_home.exists():
+                with personal_storage_runtime(selected_home):
+                    selected_storage = (
+                        None
+                        if args.command in {"init", "dev", "doctor"}
+                        else select_core_storage(selected_home)
+                    )
+                    return _dispatch(args, selected_storage=selected_storage)
+        return _dispatch(args, selected_storage=None)
+    except CoreStorageUnavailable as exc:
+        print(f"Branespace storage recovery required: {exc}", file=sys.stderr)
+        return 1
+
+
+def _dispatch(args: argparse.Namespace, *, selected_storage: SelectedCoreStorage | None) -> int:
+    from . import conversation_commands
+
+    if args.func in conversation_commands.COMMANDS:
+        return conversation_commands.dispatch(args, selected_storage=selected_storage)
+    if args.func in plugin_commands.COMMANDS:
+        return plugin_commands.dispatch(args, selected_storage=selected_storage)
+    if args.func is identity.run_identity:
+        provider = conversation_storage(selected_storage)
+        return args.func(
+            args,
+            command=partial(run_local_managed_identity_command, provider=provider),
+            inspector=partial(inspect_local_managed_identity, provider=provider),
+        )
+    if args.func is function_tool_presets.run:
+        service = FunctionToolPresetService(
+            home=args.home, storage_provider=conversation_storage(selected_storage)
+        )
+        return args.func(args, service=service)
+    if args.func in inspection.COMMANDS:
+        provider = conversation_storage(selected_storage)
+        return args.func(
+            args, inspector=partial(inspection.COMMANDS[args.func], storage_provider=provider)
+        )
+    if args.func in (
+        administration.run_secrets_store,
+        administration.run_secrets_update,
+        administration.run_secrets_delete,
+        administration.run_connections_onboard,
+    ):
+        if selected_storage is None:
+            raise CoreStorageUnavailable("Core storage binding has not been initialized.")
+        return args.func(
+            args,
+            secrets=compose_local_secret_commands(
+                storage_provider=selected_storage.conversation_storage(),
+            ),
+        )
+    if args.func in (
+        administration.run_connections_create,
+        administration.run_connections_update,
+        administration.run_connections_disable,
+        administration.run_connections_delete,
+        administration.run_connections_default_set,
+        administration.run_connections_list,
+        administration.run_connections_inspect,
+    ):
+        if selected_storage is None:
+            raise CoreStorageUnavailable("Core storage binding has not been initialized.")
+        return args.func(
+            args,
+            connections=ConnectionCommandService(
+                storage_provider=selected_storage.conversation_storage(),
+            ),
+        )
+    if args.func in (
+        oauth_clients.run_show,
+        oauth_clients.run_register,
+        oauth_clients.run_selection_show,
+        oauth_clients.run_select,
+        oauth_authorizations.run_show,
+        oauth_authorizations.run_disconnect,
+        oauth_authorizations.run_with_runtime,
+        oauth_authorizations.run_recover_tool_use,
+    ):
+        if selected_storage is None:
+            raise CoreStorageUnavailable("Core storage binding has not been initialized.")
+        return args.func(
+            args,
+            oauth=LocalOAuthCommandService(
+                storage_provider=selected_storage.conversation_storage(),
+            ),
+        )
+    authority_commands = {
+        agents.run_agent_runs_authority_grant: grant_agent_run_authority,
+        agents.run_agent_runs_authority_revoke: revoke_agent_run_authority,
+        agents.run_model_embedding_authority_grant: grant_model_embedding_authority,
+        agents.run_model_embedding_authority_revoke: revoke_model_embedding_authority,
+        agents.run_model_inference_authority_grant: grant_model_inference_authority,
+        agents.run_model_inference_authority_revoke: revoke_model_inference_authority,
+        agents.run_memory_aware_agent_run_authority_grant: {
+            "recall": memory_authority.grant_memory_aware_agent_run_recall_authority_in_foreground,
+            "observe": memory_authority.grant_memory_aware_agent_run_observe_authority_in_foreground,
+        },
+        agents.run_memory_aware_agent_run_authority_revoke: {
+            "recall": memory_authority.revoke_memory_aware_agent_run_recall_authority_in_foreground,
+            "observe": memory_authority.revoke_memory_aware_agent_run_observe_authority_in_foreground,
+        },
+    }
+    if args.func in authority_commands:
+        provider = conversation_storage(selected_storage)
+        command = authority_commands[args.func]
+        if isinstance(command, dict):
+            command = command[args.memory_role]
+        return args.func(args, command=partial(command, storage_provider=provider))
+    onboarding_commands = {
+        onboarding.run_onboarding_apply: apply_onboarding,
+        onboarding.run_onboarding_prepare_provider: prepare_onboarding_provider,
+    }
+    if args.func in onboarding_commands:
+        storage = (
+            OnboardingStorage(conversation_storage(None))
+            if selected_storage is None
+            else onboarding_storage_from_selection(selected_storage)
+        )
+        return args.func(
+            args, command=partial(onboarding_commands[args.func], storage_context=storage)
+        )
+    invocation_commands = {
+        agents.run_memory_aware_agent_run_invoke: invoke_memory_aware_agent_run_in_foreground_from_local_operator,
+        capabilities.run_capability_invocations_invoke: invoke_capability_provider_with_trace,
+        agents.run_model_inference_invoke: invoke_local_model_inference,
+        conversations.run_conversations_model_turn: run_conversation_model_turn,
+        conversations.run_conversations_context_model_turn: run_context_bound_conversation_model_turn,
+    }
+    if args.func in invocation_commands:
+        provider = conversation_storage(selected_storage)
+        statistics = None
+        if selected_storage is not None:
+            with suppress(Exception):
+                statistics = selected_storage.native_statistics_repository()
+        return args.func(
+            args,
+            invoker=partial(
+                invocation_commands[args.func],
+                storage_provider=provider,
+                native_stats_repository=statistics,
+            ),
+        )
+    if args.func is capabilities.run_capability_invocations_traces:
+        if selected_storage is None:
+            raise CoreStorageUnavailable("Core storage binding has not been initialized.")
+        return args.func(
+            args,
+            trace_reader=partial(
+                list_capability_invocation_traces,
+                storage_provider=selected_storage.conversation_storage(),
+            ),
+        )
     return args.func(args)

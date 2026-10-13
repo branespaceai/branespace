@@ -57,6 +57,9 @@ from branespace.app.services.agents.runs.sequential.execution.foreground.command
 from branespace.app.services.agents.runs.sequential.execution.foreground.execution import (
     _open_sequential_agent_foreground_execution_owner,
 )
+from branespace.app.services.agents.runs.sequential.inspection.selected import (
+    SelectedSequentialInspectionReader,
+)
 from branespace.app.services.computer_executions.custody.gates import (
     ComputerExecutionProcessGates,
 )
@@ -73,8 +76,6 @@ from branespace.app.services.extensions.runtime import (
     load_plugin_runtime_providers,
     mount_plugin_runtime,
 )
-from branespace.bootstrap.home.paths import ensure_home
-from branespace.data_layer.sqlite.database.manager import initialize_database
 from branespace.kernel.domain.agents.construction import (
     sequential_response_construction as contract,
 )
@@ -122,6 +123,7 @@ from tests.integration.agents.runs.sequential.execution.test_session_initializat
 )
 from tests.support.computer.resources.descriptors import _descriptor
 from tests.support.plugins.catalog import PLUGIN_SOURCE_ROOTS
+from tests.support.substrate.home import initialized_home, sqlite_storage_provider
 from tests.unit.agents.run_contracts.test_sequential_response_construction_challenge_plans import (
     _TOKEN,
     _plan_payload,
@@ -402,6 +404,9 @@ class _OperationFixture:
             display_digest=self.preflight.display_digest,
         )
         operation_facts = _SequentialRunResponseConstructionOperationFacts(
+            inspection_reader=SelectedSequentialInspectionReader(
+                storage_provider=sqlite_storage_provider(self.runtime.app_home)
+            ),
             app_home=self.runtime.app_home,
             preflight=self.preflight,
             binding=self.binding,
@@ -600,12 +605,12 @@ class SequentialResponseConstructionOperationTests(unittest.TestCase):
 class _PreflightRuntimeFixture:
     def __init__(self, *, with_provider: bool) -> None:
         self._temporary = tempfile.TemporaryDirectory()
-        self.app_home = ensure_home(Path(self._temporary.name) / ".branespace")
+        self.app_home = initialized_home(Path(self._temporary.name))
         self.source_roots = PLUGIN_SOURCE_ROOTS
         if with_provider:
-            initialize_database(self.app_home)
             install_plugin(
                 home=self.app_home,
+                storage_provider=sqlite_storage_provider(self.app_home),
                 plugin_id=PLUGIN_ID,
                 plugin_source_roots=self.source_roots,
                 command_origin="local.cli",
@@ -613,12 +618,14 @@ class _PreflightRuntimeFixture:
             )
             enable_plugin(
                 home=self.app_home,
+                storage_provider=sqlite_storage_provider(self.app_home),
                 plugin_id=PLUGIN_ID,
                 command_origin="local.cli",
                 actor_id="test-user",
             )
             activation = activate_plugin(
                 home=self.app_home,
+                storage_provider=sqlite_storage_provider(self.app_home),
                 plugin_id=PLUGIN_ID,
                 plugin_source_roots=self.source_roots,
                 command_origin="local.cli",
@@ -628,6 +635,7 @@ class _PreflightRuntimeFixture:
                 raise AssertionError("response-construction provider activation failed")
             self.runtime_snapshot = load_plugin_runtime_providers(
                 home=self.app_home,
+                storage_provider=sqlite_storage_provider(self.app_home),
                 plugin_source_roots=self.source_roots,
             )
         else:

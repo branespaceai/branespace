@@ -8,6 +8,10 @@ from branespace.app.services.computer_executions.approvals.presenter import (
     LocalComputerExecutionPresenterState,
     approve_supervised_computer_execution_from_local_controlling_terminal,
 )
+from branespace.data_layer.sqlite.agents.conversation_turns.composition import (
+    SQLiteConversationStorageProvider,
+)
+from branespace.data_layer.sqlite.database.manager import database_path
 from branespace.kernel.domain.capabilities.contract_encoding import canonical_json_bytes
 from tests.support.computer.surfaces.presenter import (
     APP_HOME,
@@ -74,7 +78,8 @@ class ComputerExecutionPresenterCanonicalPacketTests(unittest.TestCase):
                 patch.object(presenter, "read_durable_challenge") as durable_read,
             ):
                 state = approve_supervised_computer_execution_from_local_controlling_terminal(
-                    app_home=APP_HOME
+                    storage_provider=SQLiteConversationStorageProvider(database_path(APP_HOME)),
+                    app_home=APP_HOME,
                 )
             self.assertIs(
                 state,

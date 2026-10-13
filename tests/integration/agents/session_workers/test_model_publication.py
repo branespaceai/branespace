@@ -62,7 +62,7 @@ class ModelTurnPublicationTests(unittest.TestCase):
             def completion(**kwargs):
                 if failure == "store_failure":
                     with patch(
-                        "branespace.app.services.agents.sessions.lifecycle.completion.store_text_blocks_content",
+                        "branespace.app.services.agents.sessions.personal.completion.store_text_blocks_content",
                         side_effect=MessageGraphWriteError("injected object publication failure"),
                     ):
                         return complete(**kwargs)

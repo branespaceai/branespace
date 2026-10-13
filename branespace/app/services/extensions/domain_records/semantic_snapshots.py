@@ -5,28 +5,22 @@ from pathlib import Path
 from typing import Any, Protocol
 
 from branespace.app.services.extensions.runtime import MountedPluginRuntime
-from branespace.data_layer.sqlite.database.manager import (
-    DATABASE_OPERATION_ERRORS,
-    connect_readonly_database,
-    database_path,
-)
-from branespace.data_layer.sqlite.extensions.domain_records.store import (
-    DomainRecordProjectionConflict,
-    SQLiteDomainRecordProjectionStore,
-)
 from branespace.kernel.domain.domain_records.external_authority import (
     DOMAIN_RECORD_EXTERNAL_AUTHORITY_SCHEMA_VERSION,
     DomainRecordExternalAuthorityRequest,
 )
+from branespace.kernel.domain.domain_records.projections import DomainRecordProjectionConflict
 from branespace.kernel.domain.extensions.domain_record_authorities import (
     DomainRecordAuthorityKind,
 )
 from branespace.kernel.domain.extensions.domain_records import DomainRecordValidationError
+from branespace.kernel.domain.substrate.storage import CoreStorageUnavailable
 from branespace.kernel.ports.substrate.secrets import SecretVault
 
 from .authority import (
     DomainRecordAuthorityUnavailable,
     ResolvedDomainRecordAuthority,
+    core_local_record_storage,
     local_domain_record_authority_coordinate_digest,
     resolve_domain_record_authority,
 )
@@ -105,23 +99,51 @@ def read_domain_record_semantic_authority_snapshot(
     if isinstance(plugin_source_roots, str | bytes | Path):
         raise DomainRecordQueryUnavailable("The domain-record semantic snapshot is unavailable.")
     source_roots = tuple(Path(root) for root in plugin_source_roots)
-    read_local = local_partition_reader or _read_local_partition
     try:
-        catalog = catalog_reader(
-            app_home=app_home,
-            plugin_source_roots=source_roots,
-        )
+        storage = None
+        if catalog_reader is list_activated_domain_record_types:
+            storage = core_local_record_storage(
+                app_home, mounted_runtime=mounted_runtime, source_roots=source_roots
+            )
+        if catalog_reader is list_activated_domain_record_types:
+            with storage.snapshot() as session:
+                catalog = catalog_reader(
+                    app_home=app_home, plugin_source_roots=source_roots, storage_session=session
+                )
+        else:
+            catalog = catalog_reader(app_home=app_home, plugin_source_roots=source_roots)
         groups = _group_catalog(catalog)
         partitions: list[DomainRecordSemanticAuthorityPartition] = []
         for plugin_id in sorted(groups):
             records = groups[plugin_id]
             _validate_group(records)
-            selected = authority_resolver(
-                app_home=app_home,
-                activated=records[0],
-            )
+            if authority_resolver is resolve_domain_record_authority:
+                storage = storage or core_local_record_storage(
+                    app_home,
+                    mounted_runtime=mounted_runtime,
+                    source_roots=source_roots,
+                )
+                with storage.snapshot() as session:
+                    selected = authority_resolver(
+                        app_home=app_home, activated=records[0], storage_session=session
+                    )
+            else:
+                selected = authority_resolver(app_home=app_home, activated=records[0])
             if selected.mode.kind is DomainRecordAuthorityKind.CORE_LOCAL:
+                if local_partition_reader is None:
+                    storage = storage or core_local_record_storage(
+                        app_home,
+                        mounted_runtime=mounted_runtime,
+                        source_roots=source_roots,
+                    )
+                read_local = local_partition_reader or _read_local_partition
+                extra = (
+                    {}
+                    if local_partition_reader is not None
+                    else {"storage": storage, "source_roots": source_roots}
+                )
                 partition = read_local(
+                    **extra,
                     app_home=app_home,
                     catalog=catalog,
                     records=records,
@@ -171,7 +193,8 @@ def read_domain_record_semantic_authority_snapshot(
         KeyError,
         TypeError,
         ValueError,
-        *DATABASE_OPERATION_ERRORS,
+        OSError,
+        CoreStorageUnavailable,
     ) as exc:
         raise DomainRecordQueryUnavailable(
             "The domain-record semantic snapshot is unavailable."
@@ -185,6 +208,8 @@ def _read_local_partition(
     records: tuple[ActivatedDomainRecordType, ...],
     selected: ResolvedDomainRecordAuthority,
     limit: int,
+    storage=None,
+    source_roots=(),
 ) -> DomainRecordSemanticAuthorityPartition:
     plugin_id = records[0].declaring_plugin_id
     active_by_key = {
@@ -193,10 +218,24 @@ def _read_local_partition(
     selected_by_key = {
         (item.declaring_plugin_id, item.declaration.record_type_id): item for item in records
     }
-    connection = connect_readonly_database(database_path(app_home))
+    storage = core_local_record_storage(app_home, storage)
     verified: list[tuple[Any, ActivatedDomainRecordType]] = []
-    try:
-        store = SQLiteDomainRecordProjectionStore(connection)
+    with storage.snapshot() as session:
+        current = tuple(
+            item
+            for item in list_activated_domain_record_types(
+                app_home=app_home,
+                plugin_source_roots=source_roots,
+                storage_session=session,
+            )
+            if item.declaring_plugin_id == plugin_id
+        )
+        authority = resolve_domain_record_authority(
+            app_home=app_home, activated=records[0], storage_session=session
+        )
+        if current != records or authority != selected or not authority.is_core_local:
+            raise DomainRecordQueryUnavailable("The private record authority changed.")
+        store = session.domain_records
         rows = store.list_semantic_snapshot_for_plugin(
             declaring_plugin_id=plugin_id,
             declaration_identities=tuple(
@@ -216,7 +255,8 @@ def _read_local_partition(
                 activated=declaration,
             )
             _require_graph_matches_declaration(
-                connection,
+                session,
+                principal=storage.principal,
                 row=row,
                 activated=declaration,
                 document=document,
@@ -226,8 +266,6 @@ def _read_local_partition(
                 ),
             )
             verified.append((row, declaration))
-    finally:
-        connection.close()
     coordinate = local_domain_record_authority_coordinate_digest(records, selected=selected)
     return DomainRecordSemanticAuthorityPartition(
         authority_id=_authority_id(plugin_id, selected.mode.id),

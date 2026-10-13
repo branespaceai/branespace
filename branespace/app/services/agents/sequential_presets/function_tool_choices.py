@@ -15,6 +15,7 @@ from branespace.app.services.agents.runs.sequential.inspection.options import (
     _computer_options,
 )
 from branespace.app.services.agents.tools.preparation.options import FunctionToolOptionsUnavailable
+from branespace.app.services.agents.tools.preparation.storage import runtime_storage_provider
 from branespace.app.services.agents.tools.preparation.tools import (
     _current_contributions,
     resolve_model_tool_contract_compatibility,
@@ -84,6 +85,7 @@ def _capture(home, roots, mounted, profile, contract):
     runtime = mounted.loading_result_for_host(app_home=home, source_roots=roots)
     if runtime is None:
         raise ValueError("function_tool_choices_unavailable")
+    storage = runtime_storage_provider(home, runtime)
     contributions = _current_contributions(runtime)
     selected = tuple(
         sorted(
@@ -104,7 +106,9 @@ def _capture(home, roots, mounted, profile, contract):
         )
         observations = (runtime,)
     else:
-        fresh = load_plugin_runtime_providers(home=home, plugin_source_roots=roots)
+        fresh = load_plugin_runtime_providers(
+            home=home, plugin_source_roots=roots, storage_provider=storage
+        )
         _current_contributions(fresh)
         observations = (runtime, fresh)
     providers = runtime.active_capabilities.descriptors_for("agent.run")
@@ -154,6 +158,7 @@ def _capture(home, roots, mounted, profile, contract):
                 home=home,
                 plugin_source_roots=roots,
                 runtime_snapshot=observations[-1],
+                storage_provider=storage,
                 _mounted_runtime=mounted if published else None,
                 provider_id=provider_id,
                 model_id=model_id,
@@ -171,7 +176,9 @@ def _capture(home, roots, mounted, profile, contract):
                 option.data_egress_class,
             )
         )
-    generation, computers = _computer_options(app_home=home, mounted_runtime=mounted)
+    generation, computers = _computer_options(
+        app_home=home, mounted_runtime=mounted, storage_provider=storage
+    )
     if published:
         _require_mounted_runtime_current(
             home=home,

@@ -23,6 +23,7 @@ from branespace.surfaces.http.application.asgi import create_asgi_app
 from tests.integration.agents.function_tools.profiles import test_http_presets as fixture
 from tests.support.extensions.mcp_gateway import fault_server, reply, tool
 from tests.support.http.fakes import FakeAuthorityVerifier
+from tests.support.substrate.home import sqlite_storage_provider
 
 
 class SavedCatalogHttpRecoveryTests(unittest.TestCase):
@@ -35,6 +36,7 @@ class SavedCatalogHttpRecoveryTests(unittest.TestCase):
         self.addCleanup(f.doCleanups)
         f.setUp()
         endpoint = AppFunctionToolPresetEndpoint(
+            storage_provider=sqlite_storage_provider(f.f.profile.home),
             app_home=f.f.profile.home,
             plugin_source_roots=f.f.profile.source_roots,
             mounted_runtime=f.f.profile.mounted_runtime,

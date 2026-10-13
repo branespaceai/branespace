@@ -78,6 +78,11 @@ from branespace.kernel.domain.agents.runs.agent_run_contracts import (
 
 __all__: tuple[str, ...] = ()
 _WORKER_MODULE = "branespace.app.runtime.agent_worker.process"
+_SHUTDOWN_SETTLEMENT_WAIT_SECONDS = (
+    _HANDSHAKE_MAX_WAIT_NS / 1_000_000_000
+    + _GRACEFUL_CLOSE_SECONDS
+    + 2 * _TERMINATION_GRACE_SECONDS
+)
 
 
 class AgentRunSequentialWorkerUnavailableError(RuntimeError):
@@ -161,6 +166,7 @@ class AgentRunSequentialWorkerBootstrapSession:
         "_lock",
         "_process",
         "_semantic_affinity",
+        "_shutdown_condition",
         "_state",
         "_termination_evidence",
     )
@@ -184,6 +190,7 @@ class AgentRunSequentialWorkerBootstrapSession:
         object.__setattr__(self, "_process", process)
         object.__setattr__(self, "_identity", identity)
         object.__setattr__(self, "_lock", threading.RLock())
+        object.__setattr__(self, "_shutdown_condition", threading.Condition(self._lock))
         object.__setattr__(self, "_semantic_affinity", None)
         object.__setattr__(self, "_clean_termination_evidence", None)
         object.__setattr__(self, "_termination_evidence", None)
@@ -410,6 +417,7 @@ class AgentRunSequentialWorkerBootstrapSession:
                     ),
                 )
             object.__setattr__(self, "_state", "closed")
+            self._shutdown_condition.notify_all()
         if not clean_protocol or not termination.normal_exit:
             raise AgentRunSequentialWorkerUnavailableError from None
 
@@ -420,6 +428,15 @@ class AgentRunSequentialWorkerBootstrapSession:
             if self._state == "closed":
                 return
             if self._state in ("aborting", "closing"):
+                # Another caller already owns this exact child's shutdown.
+                # Join its bounded settlement instead of returning before its
+                # proof exists or issuing another signal/reap attempt.
+                settled = self._shutdown_condition.wait_for(
+                    lambda: self._state == "closed",
+                    timeout=_SHUTDOWN_SETTLEMENT_WAIT_SECONDS,
+                )
+                if not settled or self._termination_evidence is None:
+                    raise AgentRunSequentialWorkerUnavailableError from None
                 return
             object.__setattr__(self, "_state", "aborting")
         with suppress(OSError):
@@ -442,6 +459,7 @@ class AgentRunSequentialWorkerBootstrapSession:
                     ),
                 )
             object.__setattr__(self, "_state", "closed")
+            self._shutdown_condition.notify_all()
         if not termination.reaped:
             raise AgentRunSequentialWorkerUnavailableError from None
 

@@ -6,6 +6,8 @@ Date: 2026-09-05
 
 Accepted
 
+Amended by ADR-174 on 2026-10-05 for separate managed namespace/maintenance authority; local supervisor rollover cannot elect a service or run enterprise DDL.
+
 Accepted on 2026-09-05 to remove manual restarts after plugin replacement.
 Owner-approved amendment, 2026-09-06: durable Shell holds across reloads/tabs,
 supervisor-lifetime restart proof, and nullable artifact identity for non-Python plugins.
@@ -26,12 +28,10 @@ Builds on ADR-008, ADR-123, ADR-126, ADR-147, and ADR-162.
 
 ## Context
 
-ADR-008 separates durable lifecycle from runtime availability; ADR-016 makes
-mounted generations immutable. Successful changes can leave valid Profiles
-unavailable until restart. ADR-162 supplies retained listeners and binding
-renewal; ADR-123 and ADR-147 govern effect settlement. The admission gate is met:
-this observed defect changes supervisor ownership, exit meaning, and Shell
-trust. Operator recovery adds a confirmed consumer of that same mechanism.
+ADR-008 separates durable lifecycle from availability; ADR-016 freezes generations.
+Valid Profiles may need restart. ADR-162 owns listeners/renewal; ADR-123/147 own
+effect settlement. This defect changes supervisor ownership, exit meaning and Shell
+trust, meeting the admission gate; operator recovery is a second consumer.
 
 ## Decision
 

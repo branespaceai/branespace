@@ -2,11 +2,9 @@
 
 from __future__ import annotations
 
-import http.client
 import os
 import signal
 import socket
-import stat
 import subprocess
 import sys
 import tempfile
@@ -14,10 +12,11 @@ import threading
 import time
 from collections import deque
 from collections.abc import Callable
-from contextlib import suppress
+from contextlib import AbstractContextManager, suppress
 from pathlib import Path
 from uuid import uuid4
 
+from branespace.app.runtime.storage.selection import select_core_storage
 from branespace.app.runtime.web_shell.control import (
     InstalledRuntimeControlListener,
     WebShellControlError,
@@ -53,12 +52,20 @@ from branespace.bootstrap.home.installed_runtime import (
     persist_installed_runtime_metadata,
     replace_installed_runtime_metadata,
 )
-from branespace.bootstrap.home.paths import ensure_home
+from branespace.bootstrap.storage.runtime import personal_storage_runtime
+from branespace.kernel.domain.substrate.storage import CoreStorageUnavailable
 
 from .core_child import (
     _CORE_OPERATOR_RESTART_EXIT_CODE,
     _CORE_RUNTIME_ROLLOVER_EXIT_CODE,
     _core_child_main,
+)
+from .installed_endpoints import (
+    WEB_SHELL_STARTUP_TIMEOUT_SECONDS,
+    _acquire_installed_runtime_lock,
+    _probe_shell,
+    _reserve_different_loopback_listener,
+    _reserve_loopback_listener,
 )
 from .processes import (
     WEB_SHELL_PROCESS_POLL_SECONDS,
@@ -81,12 +88,6 @@ from .processes import (
     WebShellRuntimeAlreadyActiveError as WebShellRuntimeAlreadyActiveError,
 )
 
-WEB_SHELL_STARTUP_TIMEOUT_SECONDS = 30.0
-
-
-WEB_SHELL_PROBE_TIMEOUT_SECONDS = 5.0
-
-
 WEB_SHELL_SHUTDOWN_SECONDS = 3.0
 
 
@@ -94,12 +95,6 @@ CORE_SHUTDOWN_SECONDS = 210.0
 
 
 FORCED_PROCESS_EXIT_SECONDS = 2.0
-
-
-MAX_PROBE_BODY_BYTES = 1024 * 1024
-
-
-WEB_SHELL_RUNTIME_LOCK_FILENAME = "installed-runtime.lock"
 
 
 WEB_SHELL_CHILD_RESTART_LIMIT = 3
@@ -138,6 +133,7 @@ class WebShellSession:
         "_spec",
         "_supervisor_lifetime_id",
         "_shutdown_requested",
+        "_storage_runtime_gate",
     )
 
     def __init__(
@@ -155,6 +151,7 @@ class WebShellSession:
         release: VerifiedWebShellRelease,
         installation_id: str,
         supervisor_lifetime_id: str,
+        storage_runtime_gate: AbstractContextManager[None],
     ) -> None:
         self._children = children
         self._materialized = materialized
@@ -168,6 +165,7 @@ class WebShellSession:
         self._release = release
         self._installation_id = installation_id
         self._supervisor_lifetime_id = supervisor_lifetime_id
+        self._storage_runtime_gate = storage_runtime_gate
         self._restart_history: deque[float] = deque()
         self._shutdown_requested = threading.Event()
         self._closed = False
@@ -199,11 +197,10 @@ class WebShellSession:
                 for child in children:
                     status = child.process.poll()
                     if status is not None:
-                        planned_rollover = (
-                            child.role == "Core" and status in {
-                                _CORE_RUNTIME_ROLLOVER_EXIT_CODE, _CORE_OPERATOR_RESTART_EXIT_CODE,
-                            }
-                        )
+                        planned_rollover = child.role == "Core" and status in {
+                            _CORE_RUNTIME_ROLLOVER_EXIT_CODE,
+                            _CORE_OPERATOR_RESTART_EXIT_CODE,
+                        }
                         if planned_rollover and status == _CORE_OPERATOR_RESTART_EXIT_CODE:
                             # The Core has already completed graceful settlement. The
                             # replacement path also settles the old Shell before spawn.
@@ -376,6 +373,7 @@ class WebShellSession:
                 core_listener.close()
                 shell_listener.close()
                 _close_quietly(runtime_lock_descriptor)
+                self._storage_runtime_gate.__exit__(None, None, None)
                 with suppress(OSError):
                     materialized.close()
                 with suppress(OSError):
@@ -496,10 +494,16 @@ def launch_web_shell(
     spec: WebShellLaunchSpec,
     *,
     trusted_launch_sink: Callable[[TrustedWebShellLaunch], None],
+    setup_launch_sink: Callable[[str], None] | None = None,
 ) -> int:
     """Verify, start, disclose once, and supervise one exact Core/Shell pair."""
 
-    with start_web_shell(spec, trusted_launch_sink=trusted_launch_sink) as session:
+    session = start_web_shell(
+        spec, trusted_launch_sink=trusted_launch_sink, setup_launch_sink=setup_launch_sink
+    )
+    if session is None:
+        return 0
+    with session:
         return session.wait()
 
 
@@ -531,7 +535,8 @@ def start_web_shell(
     spec: WebShellLaunchSpec,
     *,
     trusted_launch_sink: Callable[[TrustedWebShellLaunch], None],
-) -> WebShellSession:
+    setup_launch_sink: Callable[[str], None] | None = None,
+) -> WebShellSession | None:
     """Start one verified pair and return explicit, idempotent stop custody."""
 
     if type(spec) is not WebShellLaunchSpec or not callable(trusted_launch_sink):
@@ -549,6 +554,12 @@ def start_web_shell(
     except WebShellReleaseError as exc:
         raise WebShellLaunchError("Web Shell release verification failed.") from exc
 
+    from branespace.app.runtime.storage_setup.admission import is_storage_setup_launch
+
+    setup_requested = is_storage_setup_launch(spec.app_home, explicit=spec.storage_setup)
+    if setup_requested and (not callable(setup_launch_sink) or spec.rebind_origin):
+        raise WebShellLaunchError("Web Shell storage setup launch configuration is invalid.")
+
     runtime_parent = Path(tempfile.mkdtemp(prefix="branespace-web-shell-"))
     os.chmod(runtime_parent, 0o700)
     materialized: MaterializedWebShell | None = None
@@ -558,7 +569,11 @@ def start_web_shell(
     control_listener: InstalledRuntimeControlListener | None = None
     children: list[_Child] = []
     supervisor_lifetime_id = str(uuid4())
+    storage_runtime_gate = None
     try:
+        if not setup_requested:
+            storage_runtime_gate = personal_storage_runtime(spec.app_home)
+            storage_runtime_gate.__enter__()
         runtime_lock_descriptor = _acquire_installed_runtime_lock(spec.app_home)
         control_listener = bind_installed_runtime_control(spec.app_home)
         materialized = materialize_verified_web_shell(release, parent=runtime_parent)
@@ -566,6 +581,7 @@ def start_web_shell(
         if spec.rebind_origin:
             if installed_runtime is None:
                 raise WebShellLaunchError("installed Shell origin is unavailable for rebind.")
+            binding_store = select_core_storage(spec.app_home).browser_binding_storage()
             if installed_runtime.initial_pairing_issued:
                 installed_runtime = replace_installed_runtime_metadata(
                     spec.app_home,
@@ -573,8 +589,8 @@ def start_web_shell(
                     replacement=installed_runtime.require_initial_pairing(),
                 )
             revoke_browser_bindings_for_origin_rebind(
-                app_home=spec.app_home,
                 installation_id=installed_runtime.installation_id,
+                storage_provider=binding_store,
             )
             shell_listener = _reserve_different_loopback_listener(installed_runtime.shell_port)
             rebound_runtime = installed_runtime.rebind_shell_port(shell_listener.getsockname()[1])
@@ -598,6 +614,37 @@ def start_web_shell(
         if shell_port != installed_runtime.shell_port:
             raise WebShellLaunchError("Shell listener differs from installed runtime metadata.")
         shell_origin = installed_runtime.shell_origin
+        expected_core_origin = f"http://127.0.0.1:{core_port}"
+
+        if setup_requested:
+            from branespace.app.server.application.storage_setup import run_storage_setup_server
+
+            shell, shell_ready_read = _spawn_shell(
+                release=release,
+                materialized=materialized,
+                listener=shell_listener,
+                core_origin=expected_core_origin,
+            )
+            children.append(shell)
+            receive_shell_ready_frame(
+                shell_ready_read,
+                expected_shell_origin=shell_origin,
+                timeout_seconds=WEB_SHELL_STARTUP_TIMEOUT_SECONDS,
+            )
+            try:
+                continued = run_storage_setup_server(
+                    home=spec.app_home,
+                    listener=core_listener,
+                    shell_origin=shell_origin,
+                    launch_sink=setup_launch_sink,
+                    is_alive=lambda: shell.process.poll() is None,
+                )
+            except RuntimeError:
+                raise WebShellLaunchError("Web Shell storage setup failed.") from None
+            if not continued:
+                return None
+            storage_runtime_gate = personal_storage_runtime(spec.app_home)
+            storage_runtime_gate.__enter__()
 
         core, core_ready_read = _spawn_core(
             spec=spec,
@@ -606,6 +653,7 @@ def start_web_shell(
             installation_id=installed_runtime.installation_id,
             supervisor_lifetime_id=supervisor_lifetime_id,
             issue_initial_pairing=not installed_runtime.initial_pairing_issued,
+            listener_already_active=setup_requested,
         )
         children.append(core)
         ready = receive_core_ready_v2_frame(
@@ -613,22 +661,22 @@ def start_web_shell(
             shell_origin=shell_origin,
             timeout_seconds=WEB_SHELL_STARTUP_TIMEOUT_SECONDS,
         )
-        expected_core_origin = f"http://127.0.0.1:{core_port}"
         if ready.core_origin != expected_core_origin:
             raise WebShellLaunchError("Core ready origin differs from its reserved listener.")
 
-        shell, shell_ready_read = _spawn_shell(
-            release=release,
-            materialized=materialized,
-            listener=shell_listener,
-            core_origin=ready.core_origin,
-        )
-        children.append(shell)
-        receive_shell_ready_frame(
-            shell_ready_read,
-            expected_shell_origin=shell_origin,
-            timeout_seconds=WEB_SHELL_STARTUP_TIMEOUT_SECONDS,
-        )
+        if not setup_requested:
+            shell, shell_ready_read = _spawn_shell(
+                release=release,
+                materialized=materialized,
+                listener=shell_listener,
+                core_origin=ready.core_origin,
+            )
+            children.append(shell)
+            receive_shell_ready_frame(
+                shell_ready_read,
+                expected_shell_origin=shell_origin,
+                timeout_seconds=WEB_SHELL_STARTUP_TIMEOUT_SECONDS,
+            )
         _probe_shell(shell_port)
         initial_launch = ready.initial_trusted_launch
         if installed_runtime.initial_pairing_issued:
@@ -659,6 +707,7 @@ def start_web_shell(
             release=release,
             installation_id=installed_runtime.installation_id,
             supervisor_lifetime_id=supervisor_lifetime_id,
+            storage_runtime_gate=storage_runtime_gate,
         )
         children = []
         materialized = None
@@ -666,10 +715,12 @@ def start_web_shell(
         shell_listener = None
         runtime_lock_descriptor = None
         control_listener = None
+        storage_runtime_gate = None
         return session
     except (
         OSError,
         BrowserBindingOriginRebindError,
+        CoreStorageUnavailable,
         InstalledRuntimeMetadataError,
         WebShellProtocolError,
         WebShellReleaseError,
@@ -685,6 +736,8 @@ def start_web_shell(
         if control_listener is not None:
             control_listener.close()
         _shutdown_children(children)
+        if storage_runtime_gate is not None:
+            storage_runtime_gate.__exit__(None, None, None)
         if materialized is not None:
             with suppress(OSError):
                 materialized.close()
@@ -817,62 +870,6 @@ def _spawn_shell(
     return _child("Shell", process, parent_death_write), ready_read
 
 
-def _reserve_loopback_listener(port: int = 0, *, reuse_address: bool = False) -> socket.socket:
-    if type(port) is not int or not 0 <= port <= 65535:
-        raise WebShellLaunchError("reserved loopback port is invalid.")
-    listener = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
-    try:
-        listener.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, int(reuse_address))
-        listener.bind(("127.0.0.1", port))
-        listener.set_inheritable(False)
-        address = listener.getsockname()
-        if address[0] != "127.0.0.1" or not 1 <= address[1] <= 65535:
-            raise WebShellLaunchError("reserved loopback listener is invalid.")
-        return listener
-    except BaseException:
-        listener.close()
-        raise
-
-
-def _reserve_different_loopback_listener(prior_port: int) -> socket.socket:
-    if type(prior_port) is not int or not 1 <= prior_port <= 65535:
-        raise WebShellLaunchError("prior Shell port is invalid.")
-    for _attempt in range(8):
-        listener = _reserve_loopback_listener()
-        if listener.getsockname()[1] != prior_port:
-            return listener
-        listener.close()
-    raise WebShellLaunchError("a different Shell origin could not be reserved.")
-
-
-def _probe_shell(port: int) -> None:
-    deadline = time.monotonic() + WEB_SHELL_STARTUP_TIMEOUT_SECONDS
-    for target in ("/", "/api/v1/status"):
-        while True:
-            connection = http.client.HTTPConnection(
-                "127.0.0.1",
-                port,
-                timeout=WEB_SHELL_PROBE_TIMEOUT_SECONDS,
-            )
-            try:
-                connection.request(
-                    "GET",
-                    target,
-                    headers={"Host": f"127.0.0.1:{port}"},
-                )
-                response = connection.getresponse()
-                body = response.read(MAX_PROBE_BODY_BYTES + 1)
-                if response.status == 200 and len(body) <= MAX_PROBE_BODY_BYTES:
-                    break
-            except ConnectionError, OSError, TimeoutError, http.client.HTTPException:
-                pass
-            finally:
-                connection.close()
-            if time.monotonic() >= deadline:
-                raise WebShellLaunchError("Web Shell readiness probe failed.")
-            time.sleep(WEB_SHELL_PROCESS_POLL_SECONDS)
-
-
 def _shutdown_children(children: list[_Child]) -> None:
     by_role = {child.role: child for child in children}
     ordered = [by_role[role] for role in ("Shell", "Core") if role in by_role]
@@ -935,47 +932,8 @@ def _validate_launch_spec(spec: WebShellLaunchSpec) -> None:
         for path in path_values
     ):
         raise WebShellLaunchError("Web Shell launch paths must be absolute.")
-    if type(spec.rebind_origin) is not bool:
+    if type(spec.rebind_origin) is not bool or type(spec.storage_setup) is not bool:
         raise WebShellLaunchError("Web Shell origin-rebind policy is invalid.")
-
-
-def _acquire_installed_runtime_lock(home: Path) -> int:
-    if os.name != "posix":
-        raise WebShellLaunchError("installed Web Shell runtime locking is unsupported.")
-    try:
-        import fcntl
-    except ImportError:
-        raise WebShellLaunchError("installed Web Shell runtime locking is unsupported.") from None
-    app_home = ensure_home(home)
-    config = app_home / "config"
-    flags = os.O_RDWR | os.O_CREAT | os.O_CLOEXEC | os.O_NOFOLLOW
-    try:
-        descriptor = os.open(
-            config / WEB_SHELL_RUNTIME_LOCK_FILENAME,
-            flags,
-            0o600,
-        )
-        os.fchmod(descriptor, 0o600)
-        status = os.fstat(descriptor)
-        if (
-            not stat.S_ISREG(status.st_mode)
-            or stat.S_IMODE(status.st_mode) != 0o600
-            or status.st_nlink != 1
-            or hasattr(os, "getuid")
-            and status.st_uid != os.getuid()
-        ):
-            raise WebShellLaunchError("installed Web Shell runtime lock is invalid.")
-        try:
-            fcntl.flock(descriptor, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        except BlockingIOError:
-            raise WebShellRuntimeAlreadyActiveError(
-                "installed Web Shell runtime is already active."
-            ) from None
-        return descriptor
-    except BaseException:
-        if "descriptor" in locals():
-            _close_quietly(descriptor)
-        raise
 
 
 if __name__ == "__main__":

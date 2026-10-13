@@ -102,6 +102,7 @@ class RoutingSubmissionTests(unittest.TestCase):
             mounted_runtime=None,
             session_endpoint=self.sessions,
             function_tool_endpoint=self.tools,
+            execution=self.service._execution,
         )
 
     def invoke(self, **kwargs):
@@ -244,7 +245,10 @@ class RoutingSubmissionTests(unittest.TestCase):
             return connection
 
         with (
-            patch(_OWNER + ".connect_database", side_effect=open_existing),
+            patch(
+                "branespace.data_layer.sqlite.database.manager.connect_existing_database",
+                side_effect=open_existing,
+            ),
             self.assertRaises(RoutingSubmissionUnavailable),
         ):
             self.owner.submit(**self.command)
@@ -333,8 +337,6 @@ class RoutingSubmissionTests(unittest.TestCase):
             "Selected Agent",
         )
         self.profile.document.candidates = (self.candidate,)
-        self.owner.submit(**self.command)
-        self.assertTrue(self.started.wait(5))
         with (
             patch(
                 "branespace.app.services.agents.routing_profiles.candidates.resolve_routing_candidates",
@@ -347,6 +349,8 @@ class RoutingSubmissionTests(unittest.TestCase):
             ) as preflight,
             patch.object(self.owner, "_dispatch") as dispatch,
         ):
+            self.owner.submit(**self.command)
+            self.assertTrue(self.started.wait(5))
             final = self.wait()
             again = self.owner.submit(**self.command)
         self.assertEqual(final["state"], "outcome_unknown")
@@ -366,7 +370,11 @@ class RoutingSubmissionTests(unittest.TestCase):
             resolve_routing_candidates,
         )
 
-        selected = resolve_routing_candidates(self.service.app_home, (self.candidate,))[0]
+        with (
+            self.service._execution.provider.session(readonly=True) as session,
+            session.read_snapshot(),
+        ):
+            selected = resolve_routing_candidates((self.candidate,), session=session)[0]
         record = SimpleNamespace(
             attempt_id="guarded-attempt",
             state="dispatching",

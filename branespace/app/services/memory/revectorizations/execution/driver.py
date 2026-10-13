@@ -1,25 +1,14 @@
 from __future__ import annotations
 
 from collections.abc import Callable, Iterable
-from contextlib import closing
 from dataclasses import dataclass, field
 from enum import StrEnum
 from pathlib import Path
 from uuid import UUID
 
+from branespace.app.services.agents.tools.preparation.storage import runtime_storage_provider
 from branespace.app.services.extensions.runtime import MountedPluginRuntime
 from branespace.bootstrap.home.paths import resolve_home
-from branespace.data_layer.sqlite.database.manager import (
-    connect_existing_database,
-    connect_readonly_database,
-    database_path,
-)
-from branespace.data_layer.sqlite.extensions.runtime.store import SQLiteRuntimeStore
-from branespace.data_layer.sqlite.memory.revectorizations.store import (
-    MEMORY_REVECTORIZATION_LIVE_SCAN_MAX_LIMIT,
-    SQLiteMemoryRevectorizeJobAuthorizationStore,
-)
-from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
 from branespace.kernel.domain.extensions.runtime import (
     Job,
     JobState,
@@ -32,7 +21,9 @@ from branespace.kernel.domain.memory.revectorization_jobs import (
 from branespace.kernel.domain.memory.revectorization_primitives import (
     MEMORY_REVECTORIZE_JOB_TYPE,
 )
+from branespace.kernel.ports.agents.conversation_storage import ConversationStorageProvider
 from branespace.kernel.ports.memory.memory_revectorizations import (
+    MEMORY_REVECTORIZATION_LIVE_SCAN_MAX_LIMIT,
     MemoryRevectorizeJobAuthorizationRecord,
 )
 
@@ -207,6 +198,7 @@ class _MemoryRevectorizationDriver:
     __slots__ = (
         "_app_home",
         "_mounted_runtime",
+        "_storage_provider",
         "_plugin_source_roots",
         "_runner",
     )
@@ -229,6 +221,9 @@ class _MemoryRevectorizationDriver:
         self._app_home = exact_home
         self._plugin_source_roots = exact_roots
         self._mounted_runtime = mounted_runtime
+        self._storage_provider = runtime_storage_provider(
+            exact_home, mounted_runtime.loading_result
+        )
         self._runner = _runner
 
     def __repr__(self) -> str:
@@ -285,10 +280,8 @@ class _MemoryRevectorizationDriver:
         ):
             return _unavailable_discovery_result()
         try:
-            with closing(connect_readonly_database(database_path(self._app_home))) as connection:
-                candidates = SQLiteMemoryRevectorizeJobAuthorizationStore(connection).list_live(
-                    limit=limit
-                )
+            with self._storage_provider.session(readonly=True) as session, session.read_snapshot():
+                candidates = session.memory_authorizations.list_live(limit=limit)
             return _MemoryRevectorizationStartupDiscoveryResult(
                 state=_MemoryRevectorizationStartupDiscoveryState.COMPLETED,
                 job_ids=tuple(candidate.job.id for candidate in candidates),
@@ -303,6 +296,7 @@ class _MemoryRevectorizationDriver:
         if exact_job_id is None:
             return _drive_result(_MemoryRevectorizationJobDriveState.UNAVAILABLE)
         decision = _read_memory_revectorization_core_decision(
+            storage_provider=self._storage_provider,
             app_home=self._app_home,
             job_id=exact_job_id,
         )
@@ -343,6 +337,7 @@ class _MemoryRevectorizationDriver:
 
             if result.state is _MemoryRevectorizationRunnerResultState.TERMINAL_COMMITTED:
                 terminal = _read_memory_revectorization_core_decision(
+                    storage_provider=self._storage_provider,
                     app_home=self._app_home,
                     job_id=exact_job_id,
                 )
@@ -362,6 +357,7 @@ class _MemoryRevectorizationDriver:
 
             if result.state is _MemoryRevectorizationRunnerResultState.LIVE_UNAVAILABLE:
                 reread = _read_memory_revectorization_core_decision(
+                    storage_provider=self._storage_provider,
                     app_home=self._app_home,
                     job_id=exact_job_id,
                 )
@@ -385,6 +381,7 @@ class _MemoryRevectorizationDriver:
                         runner_attempt_count=attempts,
                     )
                 reread = _read_memory_revectorization_core_decision(
+                    storage_provider=self._storage_provider,
                     app_home=self._app_home,
                     job_id=exact_job_id,
                 )
@@ -407,6 +404,7 @@ class _MemoryRevectorizationDriver:
 
             if result.state is _MemoryRevectorizationRunnerResultState.OUTCOME_UNKNOWN:
                 reread = _read_memory_revectorization_core_decision(
+                    storage_provider=self._storage_provider,
                     app_home=self._app_home,
                     job_id=exact_job_id,
                 )
@@ -456,16 +454,17 @@ class _MemoryRevectorizationDriver:
 
 def _read_memory_revectorization_core_decision(
     *,
+    storage_provider: ConversationStorageProvider,
     app_home: Path,
     job_id: str,
 ) -> _MemoryRevectorizationCoreDecision:
     try:
         with (
-            closing(connect_existing_database(database_path(app_home))) as connection,
-            SQLiteUnitOfWork(connection).transaction(),
+            storage_provider.session(readonly=True) as session,
+            session.read_snapshot(),
         ):
-            job = SQLiteRuntimeStore(connection).get_job(job_id)
-            record = SQLiteMemoryRevectorizeJobAuthorizationStore(connection).get(job_id)
+            job = session.runtime.get_job(job_id)
+            record = session.memory_authorizations.get(job_id)
             return _decision_from_records(job=job, record=record)
     except Exception:
         return _MemoryRevectorizationCoreDecision(

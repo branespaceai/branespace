@@ -1,5 +1,6 @@
 """Read one immutable Run budget from its canonical Job creation metadata."""
 
+import json
 from contextlib import nullcontext
 
 from branespace.data_layer.sqlite.extensions.runtime.store import SQLiteRuntimeStore
@@ -22,10 +23,8 @@ from branespace.kernel.domain.governance.agent_run_policy import (
     AgentRunPolicySnapshot,
     agent_run_policy_snapshot_from_value,
 )
-
-
-class AgentRunPolicyCaptureError(ValueError):
-    """Missing or inconsistent Run custody cannot supply an execution budget."""
+from branespace.kernel.domain.substrate.json_values import to_json_compatible
+from branespace.kernel.ports.governance.agent_run_policy import AgentRunPolicyCaptureError
 
 
 def read_captured_agent_run_policy(connection, *, run_id, require_capture=False):
@@ -45,14 +44,17 @@ def read_captured_agent_run_policy(connection, *, run_id, require_capture=False)
         run_event = _creation_event(connection, RUN_CREATED_EVENT_TYPE, "run_id", run.id)
         job_event = _creation_event(connection, JOB_CREATED_EVENT_TYPE, "job_id", job.id)
         if (
-            run_event.payload != {"run_id": run.id, "job_id": job.id, "state": "queued"}
-            or job_event.payload
-            != {
-                "job_id": job.id,
-                "job_type": job.job_type,
-                "state": "queued",
-                "payload": job.payload,
-            }
+            _encoded(run_event.payload)
+            != _encoded({"run_id": run.id, "job_id": job.id, "state": "queued"})
+            or _encoded(job_event.payload)
+            != _encoded(
+                {
+                    "job_id": job.id,
+                    "job_type": job.job_type,
+                    "state": "queued",
+                    "payload": job.payload,
+                }
+            )
             or job_event.sequence >= run_event.sequence
         ):
             raise AgentRunPolicyCaptureError("agent_run_policy_parent_inconsistent")
@@ -62,6 +64,11 @@ def read_captured_agent_run_policy(connection, *, run_id, require_capture=False)
         if require_capture:
             raise AgentRunPolicyCaptureError("agent_run_policy_capture_missing")
         return AgentRunPolicySnapshot(None, AgentRunPolicy(HISTORICAL_MAXIMUM_MODEL_ROUNDS))
+
+
+def _encoded(value):
+    # JSON truth and numeric 1 must not compare equal as Python mapping values.
+    return json.dumps(to_json_compatible(value), sort_keys=True, allow_nan=False)
 
 
 def _creation_event(connection, event_type, field, identity):

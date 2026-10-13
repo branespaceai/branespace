@@ -152,7 +152,9 @@ class SQLitePluginLifecycleStore:
         )
         return self._record_by_plugin_id(normalized_plugin_id)
 
-    def list_records(self) -> tuple[PluginLifecycleRecord, ...]:
+    def list_records(self, *, limit: int | None = None) -> tuple[PluginLifecycleRecord, ...]:
+        if limit is not None and (type(limit) is not int or not 1 <= limit <= 10001):
+            raise ValueError("lifecycle inventory limit is invalid.")
         rows = self._connection.execute(
             """
             SELECT
@@ -167,6 +169,8 @@ class SQLitePluginLifecycleStore:
             FROM plugin_lifecycle
             ORDER BY plugin_id
             """
+            + (" LIMIT ?" if limit is not None else ""),
+            () if limit is None else (limit,),
         ).fetchall()
         return tuple(record_from_row(row) for row in rows)
 

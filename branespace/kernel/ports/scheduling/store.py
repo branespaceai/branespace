@@ -1,0 +1,37 @@
+"""Canonical recurring intent and occurrence persistence (ADR-172/175)."""
+
+from typing import Protocol
+
+from branespace.kernel.domain.agents.scheduling.records import Occurrence, Schedule
+from branespace.kernel.ports.substrate.transactions import TransactionScope
+
+
+class ScheduleStore(Protocol):
+    def definition(self, definition_id: str) -> dict[str, str]: ...
+    def define(
+        self, schedule_id: str, content_object_id: str, *, scope: TransactionScope
+    ) -> str: ...
+    def get(self, schedule_id: str) -> Schedule | None: ...
+    def occurrence(self, occurrence_id: str) -> Occurrence | None: ...
+    def list(self) -> tuple[Schedule, ...]: ...
+    def occurrences(
+        self,
+        schedule_id: str | None = None,
+        *,
+        active: bool = False,
+        limit: int = 100,
+        turn_id: str | None = None,
+    ) -> tuple[Occurrence, ...]: ...
+    def put(
+        self,
+        value: Schedule | Occurrence,
+        *,
+        previous: Schedule | Occurrence | None = None,
+        scope: TransactionScope,
+    ) -> Schedule | Occurrence: ...
+    def link_submission(
+        self, session_id: str, key: str, turn_id: str, *, scope: TransactionScope
+    ) -> None: ...
+    def rebuild(self, *, scope: TransactionScope) -> None:
+        """Rebuild only projections from validated canonical facts in the exact writer."""
+        ...

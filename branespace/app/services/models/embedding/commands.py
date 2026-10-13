@@ -25,11 +25,7 @@ from branespace.app.services.governance.capabilities.invocations import (
 )
 from branespace.app.services.governance.capabilities.invocations.queries import (
     _invoke_typed_model_embedding_provider,
-)
-from branespace.data_layer.sqlite.database.manager import database_path
-from branespace.data_layer.sqlite.governance.permissions.scoped_store import (
-    ScopedPermissionGrantReadError,
-    read_scoped_permission_grants,
+    with_prepared_storage,
 )
 from branespace.kernel.domain.capabilities.capability_invocations import (
     CapabilityInvocationRequestEnvelope,
@@ -41,6 +37,7 @@ from branespace.kernel.domain.governance.commands import (
     CommandValidationError,
 )
 from branespace.kernel.domain.governance.scoped_permissions import (
+    ScopedPermissionGrantRecord,
     ScopedPermissionGrantStatus,
 )
 from branespace.kernel.domain.models.model_embedding import (
@@ -78,6 +75,7 @@ from .bindings import (
     ModelEmbeddingOperationBindingContext,
     resolve_model_embedding_operation_binding,
 )
+from .bound_storage import embedding_storage_binding, read_exact_embedding_grant
 from .dtos import ModelEmbeddingInvocationResult, ModelEmbeddingTracedInvocationResult
 from .invocation_events import (
     ModelEmbeddingInvocationEventContext,
@@ -125,6 +123,7 @@ def invoke_model_embedding_with_trace(
     provider_id: str,
     plugin_source_roots: Iterable[Path] = (),
     vault: SecretVault | None = None,
+    storage_provider=None,
 ) -> ModelEmbeddingTracedInvocationResult:
     result = _invoke_model_embedding(
         home=home,
@@ -134,6 +133,7 @@ def invoke_model_embedding_with_trace(
         provider_id=provider_id,
         plugin_source_roots=plugin_source_roots,
         vault=vault,
+        storage_provider=storage_provider,
     )
     traced = trace_capability_provider_invocation_result(result)
     return ModelEmbeddingTracedInvocationResult(
@@ -154,6 +154,7 @@ def invoke_model_embedding(
     provider_id: str,
     plugin_source_roots: Iterable[Path] = (),
     vault: SecretVault | None = None,
+    storage_provider=None,
 ) -> ModelEmbeddingInvocationResult:
     return _public_invocation_result(
         _invoke_model_embedding(
@@ -164,6 +165,7 @@ def invoke_model_embedding(
             provider_id=provider_id,
             plugin_source_roots=plugin_source_roots,
             vault=vault,
+            storage_provider=storage_provider,
         )
     )
 
@@ -222,6 +224,7 @@ def _invoke_model_embedding(
     provider_id: str,
     plugin_source_roots: Iterable[Path] = (),
     vault: SecretVault | None = None,
+    storage_provider=None,
 ) -> CapabilityProviderInvocationResult:
     decision = _model_embedding_command_decision(command_origin)
     if decision is None or not decision.allowed:
@@ -261,6 +264,7 @@ def _invoke_model_embedding(
         )
 
     admission = inspect_capability_admission(
+        storage_provider=storage_provider,
         home=home,
         caller_plugin_id=caller_plugin_id,
         capability_name=MODEL_EMBED_CAPABILITY_NAME,
@@ -280,7 +284,11 @@ def _invoke_model_embedding(
 
     runtime = getattr(admission, "runtime_loading_result", None)
     selected_provider_id = admission.selected_provider_id
-    if not isinstance(runtime, PluginRuntimeLoadingResult) or selected_provider_id is None:
+    try:
+        if not isinstance(runtime, PluginRuntimeLoadingResult) or selected_provider_id is None:
+            raise ValueError
+        storage_provider, _history = embedding_storage_binding(admission.app_home, runtime)
+    except AttributeError, OSError, RuntimeError, TypeError, ValueError:
         return _invocation_result(
             app_home=admission.app_home,
             command_origin=decision.origin,
@@ -292,6 +300,7 @@ def _invoke_model_embedding(
 
     try:
         binding = resolve_model_embedding_operation_binding(
+            storage_provider=storage_provider,
             home=admission.app_home,
             plugin_source_roots=source_roots,
             runtime_snapshot=runtime,
@@ -311,6 +320,7 @@ def _invoke_model_embedding(
         )
 
     grant_state = _exact_embedding_grant_state(
+        runtime_snapshot=runtime,
         app_home=admission.app_home,
         caller_plugin_id=caller_plugin_id,
         scope=scope,
@@ -386,6 +396,8 @@ def _invoke_model_embedding(
         vault=vault,
         operation_binding_context=binding,
         runtime_loading_result=runtime,
+        _storage_provider=storage_provider,
+        _native_stats_repository=runtime._publication_metadata.native_stats_repository,
     )
     event_context = _event_context(
         request_envelope=request_envelope,
@@ -395,6 +407,7 @@ def _invoke_model_embedding(
 
     try:
         record_model_embedding_started_event(
+            runtime_snapshot=runtime,
             app_home=admission.app_home,
             context=event_context,
         )
@@ -428,6 +441,7 @@ def _invoke_model_embedding(
             ),
         )
         return _record_terminal_or_outcome_unknown(
+            prepared=prepared,
             result=revalidation_failure,
             context=event_context,
             terminal_state="failed",
@@ -448,6 +462,7 @@ def _invoke_model_embedding(
         or type(current_runtime) is not PluginRuntimeLoadingResult
     ):
         return _record_terminal_or_outcome_unknown(
+            prepared=prepared,
             result=_result_from_prepared(
                 prepared,
                 state="unavailable",
@@ -488,6 +503,7 @@ def _invoke_model_embedding(
     )
     terminal = _terminal_metadata(provider_result)
     result = _record_terminal_or_outcome_unknown(
+        prepared=prepared,
         result=provider_result,
         context=event_context,
         **terminal,
@@ -524,6 +540,8 @@ def _revalidate_before_provider(
         return _ModelEmbeddingRevalidationResult(_ModelEmbeddingRevalidationState.UNAVAILABLE)
     try:
         runtime = load_plugin_runtime_providers(
+            storage_provider=prepared._storage_provider,
+            native_stats_repository=prepared._native_stats_repository,
             home=app_home,
             plugin_source_roots=prepared.plugin_source_roots,
         )
@@ -536,6 +554,7 @@ def _revalidate_before_provider(
         ):
             return _ModelEmbeddingRevalidationResult(_ModelEmbeddingRevalidationState.UNAVAILABLE)
         current_binding = resolve_model_embedding_operation_binding(
+            storage_provider=prepared._storage_provider,
             home=app_home,
             plugin_source_roots=prepared.plugin_source_roots,
             runtime_snapshot=runtime,
@@ -549,6 +568,7 @@ def _revalidate_before_provider(
     if current_binding != original_binding or current_scope != original_scope:
         return _ModelEmbeddingRevalidationResult(_ModelEmbeddingRevalidationState.DENIED)
     grant_state = _exact_embedding_grant_state(
+        runtime_snapshot=runtime,
         app_home=app_home,
         caller_plugin_id=request_envelope.caller_plugin_id,
         scope=current_scope,
@@ -641,6 +661,7 @@ def _terminal_metadata(result: CapabilityProviderInvocationResult) -> dict[str, 
 
 def _record_terminal_or_outcome_unknown(
     *,
+    prepared: PreparedCapabilityProviderInvocation,
     result: CapabilityProviderInvocationResult,
     context: ModelEmbeddingInvocationEventContext,
     terminal_state: str,
@@ -649,6 +670,7 @@ def _record_terminal_or_outcome_unknown(
     provider_error_reason: str | None,
     response_error: str | None,
 ) -> CapabilityProviderInvocationResult:
+    result = with_prepared_storage(prepared, result)
     if result.app_home is None:
         return replace(
             result,
@@ -661,6 +683,7 @@ def _record_terminal_or_outcome_unknown(
         )
     try:
         embedding_invocation_events.record_model_embedding_terminal_event(
+            runtime_snapshot=prepared.runtime_loading_result,
             app_home=result.app_home,
             context=context,
             terminal_state=terminal_state,
@@ -704,21 +727,34 @@ def _exact_embedding_grant_state(
     app_home: Path,
     caller_plugin_id: str,
     scope: ModelEmbeddingAuthorityScope,
+    runtime_snapshot: PluginRuntimeLoadingResult,
 ) -> str:
     try:
-        records = read_scoped_permission_grants(
-            database_path(app_home),
+        record = read_exact_embedding_grant(
+            app_home=app_home,
             caller_plugin_id=caller_plugin_id,
-            capability_name=MODEL_EMBED_CAPABILITY_NAME,
-            authority_scope_schema_id=scope.schema_id,
-            authority_scope_digest=scope.digest,
-            status=ScopedPermissionGrantStatus.ACTIVE,
+            scope=scope,
+            runtime_snapshot=runtime_snapshot,
         )
-    except ScopedPermissionGrantReadError:
+    except Exception:
         return "unavailable"
-    if any(record.risk_class is MODEL_EMBED_REQUIRED_RISK_CLASS for record in records):
-        return "matched"
-    return "missing"
+    if record is None or (
+        type(record) is ScopedPermissionGrantRecord
+        and record.status is ScopedPermissionGrantStatus.REVOKED
+    ):
+        return "missing"
+    if (
+        type(record) is not ScopedPermissionGrantRecord
+        or record.caller_plugin_id != caller_plugin_id
+        or record.capability_name != MODEL_EMBED_CAPABILITY_NAME
+        or record.risk_class is not MODEL_EMBED_REQUIRED_RISK_CLASS
+        or record.authority_scope_schema_id != scope.schema_id
+        or record.authority_scope_digest != scope.digest
+        or record.authority_scope != scope.payload
+        or record.status is not ScopedPermissionGrantStatus.ACTIVE
+    ):
+        return "unavailable"
+    return "matched"
 
 
 def _event_context(
@@ -828,23 +864,26 @@ def _result_from_prepared(
     response_error: str | None = None,
 ) -> CapabilityProviderInvocationResult:
     preparation = prepared.preparation
-    return CapabilityProviderInvocationResult(
-        app_home=preparation.app_home,
-        command_name=preparation.command_name,
-        command_origin=preparation.command_origin,
-        command_allowed=preparation.command_allowed,
-        command_reason=preparation.command_reason,
-        caller_plugin_id=preparation.caller_plugin_id,
-        capability_name=MODEL_EMBED_CAPABILITY_NAME,
-        requested_provider_id=preparation.requested_provider_id,
-        invocation_state=state,
-        invocation_reason=reason,
-        preparation=preparation,
-        request_envelope=prepared.request_envelope,
-        response_envelope=None,
-        provider_error_type=provider_error_type,
-        provider_error_reason=provider_error_reason,
-        response_error=response_error,
+    return with_prepared_storage(
+        prepared,
+        CapabilityProviderInvocationResult(
+            app_home=preparation.app_home,
+            command_name=preparation.command_name,
+            command_origin=preparation.command_origin,
+            command_allowed=preparation.command_allowed,
+            command_reason=preparation.command_reason,
+            caller_plugin_id=preparation.caller_plugin_id,
+            capability_name=MODEL_EMBED_CAPABILITY_NAME,
+            requested_provider_id=preparation.requested_provider_id,
+            invocation_state=state,
+            invocation_reason=reason,
+            preparation=preparation,
+            request_envelope=prepared.request_envelope,
+            response_envelope=None,
+            provider_error_type=provider_error_type,
+            provider_error_reason=provider_error_reason,
+            response_error=response_error,
+        ),
     )
 
 

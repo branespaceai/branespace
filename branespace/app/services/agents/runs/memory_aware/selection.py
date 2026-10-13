@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
-from contextlib import closing
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -12,14 +11,6 @@ from branespace.app.services.agents.runs.memory_aware.context import (
     _AgentRunMemorySelectionSlotEvidence,
 )
 from branespace.bootstrap.home.paths import resolve_home
-from branespace.data_layer.sqlite.database.manager import (
-    connect_existing_database,
-    database_path,
-)
-from branespace.data_layer.sqlite.extensions.runtime.store import SQLiteRuntimeStore
-from branespace.data_layer.sqlite.substrate.events.store import SQLiteEventStore
-from branespace.data_layer.sqlite.substrate.relations.store import SQLiteRelationStore
-from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
 from branespace.kernel.domain.agents.memory_aware.memory_aware_authority import (
     AgentRunMemoryAwareAuthorityScope,
 )
@@ -35,6 +26,7 @@ from branespace.kernel.domain.agents.memory_aware.memory_aware_primitives import
 from branespace.kernel.domain.agents.runs.agent_run_primitives import AGENT_RUN_EVENT_SOURCE
 from branespace.kernel.domain.substrate.events import Event
 from branespace.kernel.ports.substrate.transactions import (
+    RollbackVerifyingTransactionManager,
     TransactionCommitOutcomeUnknownError,
     TransactionOutcomeUnknownError,
     TransactionRollbackOutcomeUnknownError,
@@ -76,12 +68,13 @@ def _write_agent_run_memory_selection(
     binding: AgentRunMemoryAwareBinding,
     authority_scope: AgentRunMemoryAwareAuthorityScope,
     evidence: _AgentRunMemorySelectionEvidence,
+    storage_provider,
 ) -> _AgentRunMemorySelectionWriteResult:
     """Commit and prove one metadata-only Memory selection before model effects."""
 
     try:
         (
-            resolved_home,
+            _resolved_home,
             identity,
             actor_id,
             payload,
@@ -97,7 +90,7 @@ def _write_agent_run_memory_selection(
         return _result("unavailable")
 
     commit_confirmed = False
-    transactions: SQLiteUnitOfWork | None = None
+    transactions: RollbackVerifyingTransactionManager | None = None
     scope: TransactionScope | None = None
     body_error: Exception | None = None
     preserved_fatal: BaseException | None = None
@@ -106,16 +99,17 @@ def _write_agent_run_memory_selection(
     outcome_unknown_seen = False
     append_attempted = False
     try:
-        with closing(connect_existing_database(database_path(resolved_home))) as connection:
-            events = SQLiteEventStore(connection)
-            relations = SQLiteRelationStore(connection)
-            runtime = SQLiteRuntimeStore(connection)
-            transactions = SQLiteUnitOfWork(connection)
+        with storage_provider.session() as session:
+            events = session.events
+            relations = session.relations
+            runtime = session.runtime
+            transactions = session.transactions
             try:
-                with transactions.transaction() as active_scope:
+                with session.transaction() as active_scope:
                     scope = active_scope
                     try:
                         transactions.require_active(active_scope)
+                        history = session.history.require_current(None, scope=active_scope)
                         before = validate_agent_run_running_prefix(
                             runtime=runtime,
                             events=events,
@@ -178,21 +172,23 @@ def _write_agent_run_memory_selection(
 
             if early_state is None:
                 commit_confirmed = True
-                readback = validate_agent_run_running_prefix(
-                    runtime=runtime,
-                    events=events,
-                    relations=relations,
-                    job_id=lifecycle.job_id,
-                )
-                if not agent_run_memory_selection_prefix_matches(
-                    readback,
-                    identity=identity,
-                    expected_selection_event=written,
-                ):
-                    outcome_unknown_seen = True
-                    early_state = "outcome_unknown"
-                else:
-                    canonical_selection = readback.memory_selection_event
+                with session.read_snapshot():
+                    session.history.require_current(history)
+                    readback = validate_agent_run_running_prefix(
+                        runtime=runtime,
+                        events=events,
+                        relations=relations,
+                        job_id=lifecycle.job_id,
+                    )
+                    if not agent_run_memory_selection_prefix_matches(
+                        readback,
+                        identity=identity,
+                        expected_selection_event=written,
+                    ):
+                        outcome_unknown_seen = True
+                        early_state = "outcome_unknown"
+                    else:
+                        canonical_selection = readback.memory_selection_event
     except Exception:
         if preserved_fatal is not None:
             raise preserved_fatal from None
@@ -318,7 +314,7 @@ def _require_selection_prefix(
 
 def _rollback_confirmed(
     *,
-    transactions: SQLiteUnitOfWork | None,
+    transactions: RollbackVerifyingTransactionManager | None,
     scope: TransactionScope | None,
 ) -> bool:
     if transactions is None or scope is None:
@@ -332,6 +328,7 @@ def _rollback_confirmed(
 
 def _uow_control_flow(error: TransactionOutcomeUnknownError) -> BaseException | None:
     if type(error) not in {
+        RollbackVerifyingTransactionManager,
         TransactionCommitOutcomeUnknownError,
         TransactionRollbackOutcomeUnknownError,
     }:

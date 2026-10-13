@@ -21,14 +21,14 @@ from branespace.app.services.agents.runs.sequential.construction.production.laun
 from branespace.app.services.agents.runs.sequential.construction.session import (
     consumed_live as consumed_live_module,
 )
-from branespace.app.services.agents.runs.sequential.construction.session import (
-    initialization as session_service,
-)
 from branespace.app.services.agents.runs.sequential.construction.session.consumed_live import (
     SequentialRunResponseConstructionConsumedLiveCustody,
     _SequentialRunResponseConstructionConsumedLiveIdentityFacts,
     _SequentialRunResponseConstructionOperationFacts,
     _SequentialRunResponseConstructionOperationSeal,
+)
+from branespace.data_layer.sqlite.agents.conversation_turns.composition import (
+    SQLiteConversationSession,
 )
 from branespace.kernel.domain.agents.construction.sequential_response_construction_challenge_plans import (
     SequentialRunResponseConstructionPrepareResult,
@@ -52,7 +52,7 @@ _FIXED_LIVE_ERROR = "selected v2 consumed live Run custody is unavailable."
 
 
 def _initialized_live(approved: object, *, now: str):
-    with patch.object(session_service, "_transaction_utc_timestamp", return_value=now):
+    with patch.object(SQLiteConversationSession, "transaction_utc_timestamp", return_value=now):
         result, handoff = _initialize(approved)
     if result.state != "initialized":
         raise AssertionError("selected-v2 session was not initialized")

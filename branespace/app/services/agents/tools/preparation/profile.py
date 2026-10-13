@@ -7,7 +7,6 @@ must come from the existing paired preparation owner.
 
 from __future__ import annotations
 
-from contextlib import closing
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 from threading import get_ident
@@ -57,6 +56,12 @@ from branespace.app.services.agents.tools.preparation.snapshot import (
     _ProfileMetadataSnapshot,
     capture_profile_metadata,
 )
+from branespace.app.services.agents.tools.preparation.storage import (
+    profile_read_session,
+    read_active_profile,
+    read_worker_settings,
+    runtime_storage_provider,
+)
 from branespace.app.services.agents.tools.preparation.tools import (
     ResolvedTypedToolProjection,
     _current_contributions,
@@ -75,26 +80,17 @@ from branespace.app.services.governance.connections.catalog.bindings import (
     PreparedRemoteFunctionTool,
     RemoteFunctionToolCatalogChanged,
     RemoteFunctionToolPreparationExpired,
+    RemoteFunctionToolUnavailable,
     prepare_remote_function_tools,
 )
 from branespace.app.services.governance.connections.catalog.discovery import RemoteCatalogDiscovery
 from branespace.bootstrap.home.paths import resolve_home
-from branespace.data_layer.sqlite.agents.sequential_presets.store import (
-    SQLiteSequentialAgentRunCompositionPresetStore,
-)
-from branespace.data_layer.sqlite.database.manager import (
-    connect_readonly_database,
-    database_path,
-)
-from branespace.data_layer.sqlite.extensions.plugin_settings.store import read_plugin_settings
 from branespace.kernel.domain.agents.presets.composition_presets import (
-    AgentRunCompositionPresetStatus,
     validate_preset_id,
     validate_preset_revision,
 )
 from branespace.kernel.domain.agents.presets.sequential_composition_presets import (
     SequentialAgentRunCompositionPresetRecord,
-    SequentialAgentRunFunctionToolPresetDocument,
     SequentialAgentRunMemoryMode,
 )
 from branespace.kernel.domain.agents.sequential.contracts.sequential_session_metadata import (
@@ -190,9 +186,14 @@ class PreparedFunctionToolProfile:
     _host_tool_services: tuple = field(default=(), repr=False, compare=False)
 
     def _require_configuration_current(self) -> None:
+        if self.owner_thread != get_ident():
+            raise FunctionToolProfileUnavailable("function_tool_profile_stale")
+        self._require_configuration_metadata_current()
+
+    def _require_configuration_metadata_current(self) -> None:
+        """Inspect immutable metadata/lease for cancellation; never admit execution."""
         if (
-            self.owner_thread != get_ident()
-            or type(self._configuration) is not _PreparedFunctionToolConfiguration
+            type(self._configuration) is not _PreparedFunctionToolConfiguration
             or self.mounted_runtime is not self.agent.mounted_runtime
             or self.mounted_runtime.loading_result_for_host(
                 app_home=self.home, source_roots=self.source_roots
@@ -214,8 +215,11 @@ class PreparedFunctionToolProfile:
         self._require_configuration_current()
         _require_typed_authorizations(self)
         observations = {}
-        for tool in self.remote_tools:
-            tool._require_current_with_observations(observations)
+        try:
+            for tool in self.remote_tools:
+                tool._require_current_with_observations(observations)
+        except RemoteFunctionToolUnavailable:
+            raise FunctionToolProfileUnavailable("function_tool_profile_unavailable") from None
         self._require_configuration_current()
 
     def bind_memory_disabled(
@@ -343,19 +347,6 @@ def prepare_function_tool_profile(
         raise FunctionToolProfileUnavailable("function_tool_profile_unavailable") from None
 
 
-def _record(home, preset_id, revision):
-    with closing(connect_readonly_database(database_path(home))) as connection:
-        record = SQLiteSequentialAgentRunCompositionPresetStore(connection).get(preset_id)
-    if (
-        type(record) is not SequentialAgentRunCompositionPresetRecord
-        or record.revision != revision
-        or record.status is not AgentRunCompositionPresetStatus.ACTIVE
-        or type(record.document) is not SequentialAgentRunFunctionToolPresetDocument
-    ):
-        raise ValueError
-    return record
-
-
 def warm_function_tool_profile_configuration(
     *, home, plugin_source_roots, mounted_runtime, preset_id, expected_revision
 ):
@@ -401,7 +392,10 @@ def _prepare(
     current_computer = mounted.computer_resources.resolve_current_resource_reference_for_selection(
         selection_id=record.document.computer_selection_id,
         durable_quarantined_physical_resource_lock_ids=(
-            durable_quarantined_computer_resource_lock_ids(home=home)
+            durable_quarantined_computer_resource_lock_ids(
+                home=home,
+                storage_provider=runtime_storage_provider(home, agent.generation),
+            )
         ),
     )
     if current_computer != computer:
@@ -501,9 +495,9 @@ class _UncachedProfileMetadata(NamedTuple):
 
 
 def _configuration_values(home, roots, mounted, preset_id, revision):
-    record = _record(home, preset_id, revision)
-    document = record.document
     generation = mounted.loading_result_for_host(app_home=home, source_roots=roots)
+    record = read_active_profile(home, generation, preset_id, revision)
+    document = record.document
     discovery = generation._published_source_discovery
     activation_candidates = generation._published_activation_candidates
     model = prepare_function_tool_model(
@@ -523,11 +517,14 @@ def _configuration_values(home, roots, mounted, preset_id, revision):
         _configured_model=True,
         _source_discovery=discovery,
     )
-    settings = _settings(home, agent)
+    settings = read_worker_settings(home, generation, agent)
     computer = mounted.computer_resources.resolve_current_resource_reference_for_selection(
         selection_id=document.computer_selection_id,
         durable_quarantined_physical_resource_lock_ids=(
-            durable_quarantined_computer_resource_lock_ids(home=home)
+            durable_quarantined_computer_resource_lock_ids(
+                home=home,
+                storage_provider=runtime_storage_provider(home, generation),
+            )
         ),
     )
     image = _native(
@@ -573,8 +570,8 @@ def _configuration_values(home, roots, mounted, preset_id, revision):
         discovery,
     )
     if (
-        _record(home, preset_id, revision) != record
-        or _settings(home, agent) != settings
+        read_active_profile(home, generation, preset_id, revision) != record
+        or read_worker_settings(home, generation, agent) != settings
         or mounted.loading_result_for_host(app_home=home, source_roots=roots) is not generation
     ):
         raise ValueError
@@ -590,7 +587,6 @@ def _configuration_dependencies(
     from branespace.app.services.agents.tools.preparation.selection import (
         saved_tool_connection_ids,
     )
-    from branespace.data_layer.sqlite.governance.connections.store import SQLiteConnectionStore
 
     document = record.document
     plugin_ids = {
@@ -632,10 +628,11 @@ def _configuration_dependencies(
         saved_tool_connection_ids(
             home=home,
             bindings=tuple(item.payload for item in document.function_tool_bindings.bindings),
+            storage_provider=runtime_storage_provider(home, generation),
         ).values()
     )
-    with closing(connect_readonly_database(database_path(home))) as db:
-        store = SQLiteConnectionStore(db)
+    with profile_read_session(home, generation) as session:
+        store = session.connections
         for connection_type in connection_types:
             default = store.get_global_default(connection_type)
             if default is not None:
@@ -694,28 +691,8 @@ def _require_typed_authorizations(profile, *, selected=None):
                 mounted_runtime=profile.mounted_runtime,
                 binding=binding,
                 maintenance=True,
+                storage_provider=runtime_storage_provider(profile.home, profile.agent.generation),
             )
-
-
-def _settings(home, agent):
-    activation = agent.caller_activation
-    snapshot = read_plugin_settings(database_path(home), plugin_id=activation.plugin_id)
-    if snapshot is not None and (
-        snapshot.plugin_version != activation.version
-        or snapshot.manifest_digest != activation.manifest_digest
-    ):
-        raise ValueError
-    return AgentRunSequentialWorkerSettings(
-        {
-            "schema_id": "agent.run.sequential.worker_settings.v1",
-            "schema_version": 1,
-            "plugin_id": activation.plugin_id,
-            "plugin_version": activation.version,
-            "manifest_digest": activation.manifest_digest,
-            "revision": None if snapshot is None else snapshot.revision,
-            "settings": {} if snapshot is None else snapshot.settings,
-        }
-    )
 
 
 def _native(
@@ -834,6 +811,14 @@ def _require_computer_source(profile, computer):
         raise ValueError
     runtime = profile.agent.generation
     published = runtime._publication_metadata is not None
+    if published and (
+        computer._storage_history.identity.store_id,
+        computer._storage_history.history_id,
+    ) != (
+        runtime._publication_metadata.cursor.store_id,
+        runtime._publication_metadata.cursor.history_id,
+    ):
+        raise ValueError("computer_storage_history_changed")
     discovery = None if published else discover_source_plugins(profile.source_roots)
     fresh = _require_mounted_runtime_current(
         home=profile.home,
@@ -958,6 +943,7 @@ def _projections(
                 mounted_runtime=mounted,
                 resolved=current,
                 binding=binding,
+                storage_provider=runtime_storage_provider(home, runtime),
             )
             services.require_current()
             if _dependencies is not None:
@@ -979,6 +965,7 @@ def _projections(
                 mounted_runtime=mounted,
                 binding=binding,
                 maintenance=True,
+                storage_provider=runtime_storage_provider(home, runtime),
             )
             if _dependencies is not None:
                 _dependencies.add(("connection", authorization.snapshot.binding["connection_id"]))

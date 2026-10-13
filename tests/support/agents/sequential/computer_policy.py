@@ -2,6 +2,7 @@
 
 from datetime import UTC, datetime, timedelta
 
+from branespace.app.runtime.storage.selection import select_core_storage
 from branespace.app.services.governance.computer_delegation_policy import (
     replace_computer_delegation_policy,
 )
@@ -17,7 +18,7 @@ def configure_computer_policy(home, selected_policy, allowance, lifetime):
             raise ValueError("sequential runtime fixture computer limits are invalid")
     if selected_policy is not None:
         replace_computer_delegation_policy(
-            home=home,
+            storage_provider=select_core_storage(home).conversation_storage(),
             expected_revision=None,
             policy=selected_policy,
             command_origin="local.http",

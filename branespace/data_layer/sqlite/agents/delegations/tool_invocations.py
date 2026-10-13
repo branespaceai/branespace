@@ -5,7 +5,7 @@ from __future__ import annotations
 import sqlite3
 from collections.abc import Iterator, Mapping
 from contextlib import contextmanager, nullcontext
-from dataclasses import dataclass, replace
+from dataclasses import replace
 from typing import Any
 
 from branespace.data_layer.sqlite.agents.delegations.remembered_approvals import (
@@ -24,7 +24,7 @@ from branespace.data_layer.sqlite.substrate.events.store import SQLiteEventStore
 from branespace.data_layer.sqlite.substrate.relations.store import SQLiteRelationStore
 from branespace.data_layer.sqlite.transactions.snapshots import sqlite_read_snapshot
 from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
-from branespace.kernel.domain.extensions.runtime import JobState, Move, MoveState, RunState
+from branespace.kernel.domain.extensions.runtime import JobState, MoveState, RunState
 from branespace.kernel.domain.substrate.branes import RelationParticipant, RelationTargetType
 from branespace.kernel.domain.tools.agent.execution.operations import (
     TOOL_INVOCATION_DISPATCH_EVENT,
@@ -53,6 +53,12 @@ from branespace.kernel.domain.tools.agent.values.primitives import (
     require_digest,
 )
 from branespace.kernel.ports.substrate.transactions import TransactionScope
+from branespace.kernel.ports.tools.invocations import (
+    ToolInvocationPersistenceError as ToolInvocationPersistenceError,
+)
+from branespace.kernel.ports.tools.invocations import (
+    ToolInvocationRecord as ToolInvocationRecord,
+)
 
 _EVENTS = (
     TOOL_INVOCATION_RESERVED_EVENT,
@@ -67,25 +73,6 @@ _tool_get_memo = _DependencyMemo(
     maximum_total_bytes=32 * 1024 * 1024,
     maximum_entries=128,
 )
-
-
-class ToolInvocationPersistenceError(RuntimeError):
-    """A fixed reason, never a database exception or tool payload."""
-
-
-@dataclass(frozen=True, slots=True, repr=False)
-class ToolInvocationRecord:
-    reservation: ToolInvocationReservation
-    dispatch: Mapping[str, Any] | None
-    settlement: Mapping[str, Any] | None
-    move: Move
-    reservation_event_id: str
-    dispatch_event_id: str | None
-    settlement_event_id: str | None
-
-    @property
-    def revision(self) -> int:
-        return 1 + int(self.dispatch is not None) + int(self.settlement is not None)
 
 
 class SQLiteToolInvocationStore:
@@ -357,7 +344,7 @@ class SQLiteToolInvocationStore:
     ) -> ToolInvocationRecord:
         with self._mutation(scope):
             exact = ToolInvocationReservation(reservation.payload)
-            self._require_oauth_fence(exact)
+            self.require_oauth_fence(exact)
             if self._read(exact.payload["invocation_id"]) is not None:
                 raise ToolInvocationPersistenceError("tool_invocation_identity_reused")
             approved = exact.approval
@@ -416,7 +403,7 @@ class SQLiteToolInvocationStore:
             if current.revision != 1:
                 raise ToolInvocationPersistenceError("tool_dispatch_already_consumed")
             self._require_live(current.reservation)
-            self._require_oauth_fence(current.reservation)
+            self.require_oauth_fence(current.reservation)
             fact = tool_invocation_dispatch_fact(
                 current.reservation,
                 dispatched_at=dispatched_at,
@@ -433,14 +420,84 @@ class SQLiteToolInvocationStore:
                 raise ToolInvocationPersistenceError("tool_dispatch_readback_uncertain")
             return result
 
-    def _require_oauth_fence(self, reservation):
+    def require_oauth_fence(self, reservation):
         if reservation.approval.payload["authentication_class"] == "oauth_bearer":
             from branespace.data_layer.sqlite.governance.authorizations.resource_use import (
                 require_resource_reservation,
             )
 
-            require_resource_reservation(
-                self._connection, self._transactions, reservation, kind="tool"
+            with (
+                nullcontext()
+                if self._connection.in_transaction
+                else sqlite_read_snapshot(self._connection)
+            ):
+                require_resource_reservation(
+                    self._connection, self._transactions, reservation, kind="tool"
+                )
+
+    def prepare_oauth_fences(self, *, scope, operation_fields):
+        from branespace.data_layer.sqlite.governance.authorizations.resource_use import (
+            prepare_resource_fences,
+        )
+
+        self._transactions.require_active_for_connection(scope, connection=self._connection)
+        return prepare_resource_fences(
+            self._connection, self._transactions, operation_fields, kind="tool"
+        )
+
+    def invalidate_oauth_recipient(self, *, scope, expected, require_evidence):
+        from branespace.data_layer.sqlite.governance.authorizations.resource_use import (
+            invalidate_tool_recipient,
+        )
+
+        return invalidate_tool_recipient(
+            self._connection,
+            self._transactions,
+            scope=scope,
+            expected=expected,
+            require_evidence=require_evidence,
+        )
+
+    def inspect_oauth_recipient_rejection(self, invocation_id):
+        from branespace.data_layer.sqlite.governance.authorizations.resource_use import (
+            inspect_tool_recipient_rejection,
+        )
+
+        with (
+            nullcontext()
+            if self._connection.in_transaction
+            else sqlite_read_snapshot(self._connection)
+        ):
+            return inspect_tool_recipient_rejection(
+                self._connection, self._transactions, invocation_id
+            )
+
+    def close_credential_custody(self, *, scope, expected, closure_method, require_evidence):
+        from branespace.data_layer.sqlite.governance.authorizations.resource_use import (
+            close_tool_credential_custody,
+        )
+
+        return close_tool_credential_custody(
+            self._connection,
+            self._transactions,
+            scope=scope,
+            expected=expected,
+            closure_method=closure_method,
+            require_evidence=require_evidence,
+        )
+
+    def inspect_credential_custody_closure(self, invocation_id, *, required=True):
+        from branespace.data_layer.sqlite.governance.authorizations.resource_use import (
+            inspect_tool_custody_closure,
+        )
+
+        with (
+            nullcontext()
+            if self._connection.in_transaction
+            else sqlite_read_snapshot(self._connection)
+        ):
+            return inspect_tool_custody_closure(
+                self._connection, self._transactions, invocation_id, required=required
             )
 
     def record_settlement(

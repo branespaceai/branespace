@@ -15,6 +15,10 @@ class StatusProbe(Protocol):
 
 
 class OperationalFailureStore(Protocol):
+    def audit(self) -> None:
+        """Explicit startup projection audit; never part of a status read."""
+        ...
+
     def require_ready(self) -> None: ...
 
     def get(self, failure_id: str) -> OperationalFailure | None: ...
@@ -32,6 +36,12 @@ class OperationalFailureStore(Protocol):
     def list_active(
         self, *, limit: int = 50, after: str = ""
     ) -> tuple[OperationalFailure, ...]: ...
+
+    def list_active_for_scope(
+        self, *, operation: str, scope_id: str, plugin_id: str, limit: int = 128
+    ) -> tuple[OperationalFailure, ...]: ...
+
+    def history(self, failure_id: str, *, limit: int = 50, after: int = 0) -> tuple[Event, ...]: ...
 
     def put(
         self,

@@ -96,7 +96,7 @@ describe("routing in the existing Composer", () => {
     operations.recover.mockReturnValue(recovered.promise);
     const snapshot: PendingInputSnapshot = { revision: 0, paused: false, steeringTurnId: null, items: [] };
     const queueReady = deferred<PendingInputSnapshot>();
-    const { host, operations: all } = await renderAgentic({ routing: operations, pendingInputs: {
+    const { host, controller, operations: all } = await renderAgentic({ routing: operations, pendingInputs: {
       read: async () => queueReady.promise, enqueue: vi.fn(async () => snapshot),
       edit: async () => snapshot, control: async () => snapshot,
     } });
@@ -111,7 +111,7 @@ describe("routing in the existing Composer", () => {
     Object.defineProperty(paste, "clipboardData", { value: { files: [file] } }); goal.dispatchEvent(paste);
     await waitFor(() => vi.mocked(all.importLocalArtifact).mock.calls.length === 1);
     await waitFor(() => host.querySelector(".agentic-attachment-item") !== null);
-    queryButton(host, "Refresh")!.click();
+    await controller.deactivate?.(); await controller.activate?.();
     await waitFor(() => operations.recover.mock.calls.length > 0);
     recovered.resolve(receipt("submitted"));
     await waitFor(() => !host.textContent?.includes("Choosing a destination Profile…"));
@@ -416,7 +416,7 @@ describe("routing in the existing Composer", () => {
     let visible = emptySession();
     vi.useFakeTimers(); const mounted = renderAgentic({ routing: operations, getAgentSession: async () => visible,
       streamAgentSession: async ({ onSnapshot }) => onSnapshot(visible) });
-    await vi.advanceTimersByTimeAsync(250); const { host } = await mounted;
+    await vi.advanceTimersByTimeAsync(250); const { host, controller } = await mounted;
     selectComposerProfile(host, routingSelectionValue(profile.profileId)); await vi.advanceTimersByTimeAsync(0);
     const goal = writeGoal(host); queryButton(host, "Send")!.click(); await vi.advanceTimersByTimeAsync(0);
     expect(goal.disabled).toBe(true); expect(goal.value).toBe("Please help");
@@ -428,7 +428,7 @@ describe("routing in the existing Composer", () => {
     await vi.advanceTimersByTimeAsync(10_000);
     expect(operations.recover).not.toHaveBeenCalled(); expect(operations.submit).toHaveBeenCalledOnce();
     visible = sessionWithTurn(visible, { ...receipt("submitted").submission!.turn, turnId: "unrelated-refreshed-turn" });
-    queryButton(host, "Refresh")!.click(); await vi.advanceTimersByTimeAsync(0);
+    await controller.deactivate?.(); await controller.activate?.(); await vi.advanceTimersByTimeAsync(0);
     expect(host.textContent).toContain(expectedMessage);
     expect(host.querySelector<HTMLElement>(".agentic-result-card")?.hidden).toBe(false);
     expect(queryButton(host, "Keep draft and stop checking")).toBeDefined();

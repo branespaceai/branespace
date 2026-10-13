@@ -15,6 +15,8 @@ import { type SelectableSequentialProfile, profileSupportsSequentialRun, selecta
 import { savedComposerProfile, saveComposerProfile } from "./preference";
 
 const QUERY_DEADLINE_MS = 8_000;
+// Catalog reads include browser connection queuing and Core availability checks.
+const PROFILE_CATALOG_DEADLINE_MS = 20_000;
 const MODEL_CATALOG_DEADLINE_MS = 12_000;
 
 type ProfileOperations = Pick<AgenticViewOperations,
@@ -199,7 +201,7 @@ export class ProfileSelectionController {
       return;
     }
     const sequence = ++this.#presetSequence;
-    const request = this.options.request(QUERY_DEADLINE_MS);
+    const request = this.options.request(PROFILE_CATALOG_DEADLINE_MS);
     elements.status.textContent = "Connecting";
     try {
       const listSequential = operations.listSequentialCompositionPresets;
@@ -213,6 +215,7 @@ export class ProfileSelectionController {
           : Promise.resolve([] as readonly FunctionToolProfile[]),
         this.routing.load(request.signal),
       ]);
+      request.finish();
       if (sequence !== this.#presetSequence || this.#disposed) {
         return;
       }
@@ -289,6 +292,9 @@ export class ProfileSelectionController {
         defaultPresetId,
         selectedId, this.routing.menuOptions,
       );
+      // A recovered catalog is no longer unavailable while its model/authority
+      // checks run. Partial catalog failures remain visible and retryable.
+      if (failures.length === 0) elements.profileLoadNotice.clear();
       await this.selectProfile(selectedId ?? "", loadingSequence);
       if (
         sequence === this.#presetSequence &&

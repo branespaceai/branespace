@@ -1,0 +1,152 @@
+"""Exact accepted attachment projections on one native turn connection."""
+
+from dataclasses import asdict
+
+from branespace.data_layer.oracle.database.statements import execute
+from branespace.data_layer.oracle.database.statements import rows as query_rows
+from branespace.data_layer.oracle.substrate.events import OracleEventStore
+from branespace.data_layer.oracle.substrate.relations import OracleRelationStore
+from branespace.kernel.domain.agents.sessions.session_turns import (
+    AGENT_SESSION_TURN_ACCEPTED_EVENT_TYPE,
+    AGENT_SESSION_TURN_EVENT_SOURCE,
+    CORE_CONVERSATION_TURN_GENERATED_ARTIFACT_VERSION_RELATION_TYPE,
+    CORE_CONVERSATION_TURN_INPUT_ARTIFACT_VERSION_RELATION_TYPE,
+    AgentSessionTurnAttachment,
+    AgentSessionTurnValidationError,
+    validate_agent_session_turn_attachments,
+)
+from branespace.kernel.domain.governance.identity import ResourceAuthorityError
+from branespace.kernel.domain.substrate.branes import RelationParticipant, RelationTargetType
+from branespace.kernel.domain.substrate.json_values import to_json_compatible
+from branespace.kernel.services.branes.identity_facts import require_relation_fact
+
+_FIELDS = tuple(AgentSessionTurnAttachment.__dataclass_fields__)
+_UNAVAILABLE = "Accepted turn attachment projection is unavailable."
+
+
+def require_attachment_facts(connection, transactions, record, relation_ids):
+    """Rows never authorize selectors absent from their immutable acceptance."""
+    try:
+        if (
+            len(relation_ids) != len(record.attachments)
+            or len(set(relation_ids)) != len(relation_ids)
+            or len({item.artifact_version_id for item in record.attachments})
+            != len(record.attachments)
+        ):
+            raise ValueError
+        events = OracleEventStore(connection, transactions)
+        accepted = events.get_event(record.accepted_event_id)
+        if (
+            accepted is None
+            or accepted.sequence != record.accepted_event_sequence
+            or accepted.event_type != AGENT_SESSION_TURN_ACCEPTED_EVENT_TYPE
+            or accepted.source != AGENT_SESSION_TURN_EVENT_SOURCE
+            or accepted.payload.get("turn_id") != record.turn_id
+            or to_json_compatible(accepted.payload.get("attachments", []))
+            != [asdict(item) for item in record.attachments]
+            or type(accepted.payload.get("attachment_egress_confirmed", False)) is not bool
+            or accepted.payload.get("attachment_egress_confirmed", False)
+            != record.attachment_egress_confirmed
+        ):
+            raise ValueError
+        relations = OracleRelationStore(connection, transactions)
+        current = relations.list_relations_for_target_by_types(
+            target_type="brane",
+            target_id=record.turn_id,
+            relation_types=(CORE_CONVERSATION_TURN_INPUT_ARTIFACT_VERSION_RELATION_TYPE,),
+            limit=9,
+        )
+        if len(current) != len(relation_ids) or {item.id for item in current} != set(relation_ids):
+            raise ValueError
+        indexed = {item.id: item for item in current}
+        for attachment, relation_id in zip(record.attachments, relation_ids, strict=True):
+            relation = indexed[relation_id]
+            event = events.get_event(relation.source_event_id)
+            require_relation_fact(
+                relation,
+                event,
+                relation_type=CORE_CONVERSATION_TURN_INPUT_ARTIFACT_VERSION_RELATION_TYPE,
+                participants=(
+                    RelationParticipant("turn", RelationTargetType.BRANE, record.turn_id, 1),
+                    RelationParticipant(
+                        "artifact_version",
+                        RelationTargetType.BRANE,
+                        attachment.artifact_version_id,
+                        2,
+                    ),
+                ),
+            )
+            if event.sequence >= accepted.sequence:
+                raise ValueError
+    except KeyError, TypeError, ValueError, RecursionError, ResourceAuthorityError:
+        raise AgentSessionTurnValidationError(_UNAVAILABLE) from None
+
+
+def read_attachments(connection, turn_id):
+    rows = query_rows(
+        connection,
+        "SELECT * FROM conversation_agent_turn_attachments WHERE turn_id=:turn_id "
+        "ORDER BY position FETCH FIRST 9 ROWS ONLY",
+        {"turn_id": turn_id},
+    )
+    try:
+        if any(
+            type(row["egress_confirmed"]) is not int or row["egress_confirmed"] != 1 for row in rows
+        ):
+            raise ValueError
+        attachments = tuple(
+            AgentSessionTurnAttachment(**{field: row[field] for field in _FIELDS}) for row in rows
+        )
+        return (
+            validate_agent_session_turn_attachments(
+                attachments, attachment_egress_confirmed=bool(rows)
+            ),
+            tuple(row["relation_id"] for row in rows),
+        )
+    except KeyError, TypeError, ValueError:
+        raise AgentSessionTurnValidationError(_UNAVAILABLE) from None
+
+
+def insert_attachments(connection, record, relation_ids):
+    for item, relation_id in zip(record.attachments, relation_ids, strict=True):
+        values = asdict(item) | {
+            "turn_id": record.turn_id,
+            "relation_id": relation_id,
+            "egress_confirmed": 1,
+        }
+        execute(
+            connection,
+            "INSERT INTO conversation_agent_turn_attachments ("
+            + ",".join(values)
+            + ") VALUES ("
+            + ",".join(":" + name for name in values)
+            + ")",
+            values,
+        )
+
+
+def first_appearance_attachment_versions(connection, record):
+    values = query_rows(
+        connection,
+        "SELECT a.artifact_version_id FROM conversation_agent_turn_attachments a "
+        "JOIN conversation_agent_turns t ON t.turn_id=a.turn_id "
+        "WHERE t.turn_id=:turn_id AND t.conversation_id=:conversation_id AND "
+        "t.accepted_event_sequence=:accepted_sequence "
+        "AND NOT EXISTS (SELECT 1 FROM relation_participants v JOIN relations r ON r.id=v.relation_id "
+        "JOIN relation_participants origin ON origin.relation_id=r.id AND origin.role='turn' AND "
+        "origin.target_type='brane' "
+        "JOIN conversation_agent_turns earlier ON earlier.turn_id=origin.target_id "
+        "WHERE v.target_type='brane' AND v.target_id=a.artifact_version_id "
+        "AND ((r.relation_type=:input_kind AND v.role='artifact_version') OR "
+        "(r.relation_type=:output_kind AND v.role='version')) "
+        "AND earlier.conversation_id=t.conversation_id AND earlier.accepted_event_sequence<t.accepted_event_sequence) "
+        "ORDER BY a.position FETCH FIRST 8 ROWS ONLY",
+        {
+            "turn_id": record.turn_id,
+            "conversation_id": record.conversation_id,
+            "accepted_sequence": record.accepted_event_sequence,
+            "input_kind": CORE_CONVERSATION_TURN_INPUT_ARTIFACT_VERSION_RELATION_TYPE,
+            "output_kind": CORE_CONVERSATION_TURN_GENERATED_ARTIFACT_VERSION_RELATION_TYPE,
+        },
+    )
+    return frozenset(value["artifact_version_id"] for value in values)

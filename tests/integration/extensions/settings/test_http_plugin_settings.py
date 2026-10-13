@@ -10,6 +10,7 @@ from unittest.mock import AsyncMock, patch
 from fastapi.testclient import TestClient
 from pydantic import ValidationError
 
+from branespace.app.runtime.storage.selection import initialize_selected_core
 from branespace.app.server.application.main import create_server_app
 from branespace.app.server.features.extensions.plugin_management.composition import (
     AppPluginSettingsService,
@@ -24,7 +25,6 @@ from branespace.bootstrap.home.paths import ensure_home
 from branespace.data_layer.sqlite.database.manager import (
     connect_database,
     database_path,
-    initialize_database,
 )
 from branespace.kernel.domain.governance.http_command_authority import (
     LocalHttpCommandAuthorityDecision,
@@ -371,7 +371,9 @@ class AppPluginSettingsServiceTests(unittest.TestCase):
             created_at=snapshot.created_at,
             updated_at=snapshot.updated_at,
         )
+        storage_provider = object()
         service = AppPluginSettingsService(
+            storage_provider=storage_provider,
             app_home=app_home,
             plugin_source_roots=(source_root,),
             runtime_snapshot=runtime_snapshot,
@@ -411,6 +413,7 @@ class AppPluginSettingsServiceTests(unittest.TestCase):
         self.assertEqual(listed.snapshots, (read,))
         replace.assert_called_once_with(
             home=app_home,
+            storage_provider=storage_provider,
             plugin_source_roots=(source_root,),
             plugin_id=PLUGIN_ID,
             settings=SETTINGS,
@@ -419,8 +422,12 @@ class AppPluginSettingsServiceTests(unittest.TestCase):
             actor_id=None,
             runtime_snapshot=runtime_snapshot,
         )
-        get.assert_called_once_with(home=app_home, plugin_id=PLUGIN_ID)
-        list_settings.assert_called_once_with(home=app_home, limit=7)
+        get.assert_called_once_with(
+            home=app_home, plugin_id=PLUGIN_ID, storage_provider=storage_provider
+        )
+        list_settings.assert_called_once_with(
+            home=app_home, limit=7, storage_provider=storage_provider
+        )
 
     def test_real_server_composition_uses_revision_cas_without_idempotency_rows(
         self,
@@ -430,14 +437,14 @@ class AppPluginSettingsServiceTests(unittest.TestCase):
             source_root = root / "plugins"
             write_memory_settings_fixture(source_root)
             app_home = ensure_home(root / ".branespace")
-            initialize_database(app_home)
+            initialize_selected_core(app_home)
             install_enable_activate(
                 app_home,
                 plugin_id=MEMORY_SETTINGS_PLUGIN_ID,
                 source_roots=(source_root,),
             )
             with patch(
-                "branespace.app.server.application.main.generate_local_http_command_authority_token",
+                "branespace.app.server.application.main._generate_http_command_authority_secret",
                 return_value="local-secret",
             ):
                 app = create_server_app(

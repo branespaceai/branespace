@@ -24,9 +24,11 @@ from branespace.app.services.agents.tools.execution.artifact_custody import (
 from branespace.data_layer.sqlite.database.manager import connect_database, database_path
 from branespace.data_layer.sqlite.substrate.branes.store import SQLiteBraneStore
 from branespace.data_layer.sqlite.substrate.events.store import SQLiteEventStore
+from branespace.data_layer.sqlite.substrate.identity.ownership import SQLiteResourceOwnershipStore
 from branespace.data_layer.sqlite.substrate.relations.store import SQLiteRelationStore
 from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
 from branespace.kernel.domain.agents.sessions.session_turns import CORE_CONVERSATION_TURN_BRANE_TYPE
+from branespace.kernel.domain.governance.identity import PrincipalScope, ResourceAuthorityError
 from branespace.kernel.domain.models.model_inference_contextual import (
     MAX_CONTEXTUAL_ARTIFACT_AGGREGATE_BYTES,
 )
@@ -34,8 +36,17 @@ from branespace.kernel.domain.substrate.objects import ObjectId
 from branespace.kernel.ports.substrate.transactions import TransactionCommitOutcomeUnknownError
 from branespace.kernel.services.branes.service import BraneRegistryService
 from tests.support.plugins.lifecycle import initialized_home
+from tests.support.substrate.home import sqlite_session
 
 DIGEST = "sha256:" + "1" * 64
+
+
+def private_artifact_authority(storage):
+    identity = storage.local_identity.read()
+    return (
+        storage.ownership,
+        PrincipalScope(identity.principal_id, identity.private_space_id),
+    )
 
 
 def _block(content=b"initial"):
@@ -60,6 +71,8 @@ class RunArtifactCustodyTests(unittest.TestCase):
         self.connection = connect_database(database_path(self.home))
         self.addCleanup(self.connection.close)
         self.transactions = SQLiteUnitOfWork(self.connection)
+        self.storage = sqlite_session(self.connection, self.transactions)
+        self.history = self.storage.history.current()
         self.events = SQLiteEventStore(self.connection)
         self.registry = BraneRegistryService(
             branes=SQLiteBraneStore(self.connection),
@@ -88,13 +101,14 @@ class RunArtifactCustodyTests(unittest.TestCase):
     def custody(self, *, initial=(), identity=None):
         custody = RunArtifactCustody(
             home=self.home,
-            connection=self.connection,
-            transactions=self.transactions,
             identity=identity or self.identity,
             initial_artifacts=initial,
             require_current=self.require_current,
             require_acquisition=self.require_acquisition,
             require_disclosure=self.require_disclosure,
+            require_artifact_authority=lambda: private_artifact_authority(self.storage),
+            storage=self.storage,
+            expected_history=self.history,
         )
         self.addCleanup(custody.close)
         return custody
@@ -134,6 +148,66 @@ class RunArtifactCustodyTests(unittest.TestCase):
     def materialize(self, custody):
         with self.transactions.transaction() as scope:
             return custody.materialize_for_model(scope=scope)
+
+    def test_acquisition_records_private_ownership_with_its_canonical_graph(self):
+        custody = self.custody()
+        artifact = self.acquire(custody)
+        ownership, principal = private_artifact_authority(self.storage)
+        owned = ownership.get_owned(artifact.artifact_id, principal)
+        self.assertIsNotNone(owned)
+        self.assertLess(
+            self.events.get_event(owned.source_event_id).sequence,
+            self.events.get_event(artifact.acquisition_event_id).sequence,
+        )
+
+    def test_owner_loss_after_disclosure_approval_withholds_model_bytes(self):
+        custody = self.custody()
+        artifact = self.acquire(custody)
+        self.disclose(custody, artifact)
+        self.connection.execute(
+            "DELETE FROM resource_ownerships WHERE resource_id = ?", (artifact.artifact_id,)
+        )
+        self.connection.commit()
+        with self.assertRaises(RunArtifactCustodyUnavailable):
+            self.materialize(custody)
+
+    def test_owner_publication_failure_rolls_back_graph_without_retrying_acquisition(self):
+        custody = self.custody()
+        operation = str(uuid4())
+        before = self.events.list_events()
+        with (
+            patch.object(
+                SQLiteResourceOwnershipStore,
+                "create",
+                side_effect=ResourceAuthorityError("synthetic ownership write failure"),
+            ),
+            self.assertRaises(ResourceAuthorityError),
+        ):
+            self.acquire(custody, operation_id=operation)
+        self.assertEqual(self.events.list_events(), before)
+        with self.assertRaisesRegex(RunArtifactCustodyUnavailable, "already_observed"):
+            self.acquire(custody, operation_id=operation)
+        self.assertEqual(self.materialize(custody), ())
+
+    def test_unowned_origin_conversation_prevents_artifact_publication(self):
+        from branespace.app.services.agents.sessions.lifecycle.completion import (
+            _selected_artifact_authority,
+        )
+        from branespace.bootstrap.adapters.object_store.local.store import LocalObjectStore
+
+        custody = self.custody()
+        custody._require_artifact_authority = lambda: _selected_artifact_authority(
+            self.storage, str(uuid4())
+        )
+        before = self.events.list_events()
+        with (
+            patch.object(
+                LocalObjectStore, "put", side_effect=AssertionError("wrote unowned bytes")
+            ),
+            self.assertRaisesRegex(RunArtifactCustodyUnavailable, "owner_unavailable"),
+        ):
+            self.acquire(custody)
+        self.assertEqual(self.events.list_events(), before)
 
     def test_acquisition_publishes_graph_but_no_model_input_until_distinct_disclosure(self):
         initial = _block()
@@ -293,6 +367,10 @@ class RunArtifactCustodyTests(unittest.TestCase):
             self.acquire(custody)
         events = self.events.list_events_by_type(event_types=(ARTIFACT_ACQUIRED_EVENT,))
         self.assertEqual(len(events), 1)
+        ownership, principal = private_artifact_authority(self.storage)
+        self.assertIsNotNone(
+            ownership.get_owned(events[0].payload["artifact"]["artifact_id"], principal)
+        )
         with self.assertRaisesRegex(RunArtifactCustodyUnavailable, "custody_unavailable"):
             self.materialize(custody)
         with self.assertRaisesRegex(RunArtifactCustodyUnavailable, "cannot_resume"):
@@ -342,9 +420,16 @@ class RunArtifactCustodyTests(unittest.TestCase):
 
 class DynamicArtifactModelTests(unittest.TestCase):
     def test_dynamic_context_reaches_provider_and_late_revocation_blocks_next_release(self):
+        self.exercise_late_revocation(remove_owner=False)
+
+    def test_owner_loss_at_provider_entry_withholds_previously_approved_bytes(self):
+        self.exercise_late_revocation(remove_owner=True)
+
+    def exercise_late_revocation(self, *, remove_owner):
         from branespace.app.services.agents.runs.sequential.callbacks.model.contracts import (
             SequentialAgentModelCallbackUnavailable,
         )
+        from branespace.app.services.agents.sessions.inputs.service import PendingInputs
         from branespace.app.services.agents.tools.execution import model as model_effect
         from branespace.kernel.domain.tools.agent.authority.scopes import (
             OPTIONAL_CONTEXT_FUNCTION_TOOLS_PROFILE,
@@ -354,6 +439,12 @@ class DynamicArtifactModelTests(unittest.TestCase):
         harness = fixture.FunctionToolModelMoveTests()
         self.addCleanup(harness.doCleanups)
         harness.setUp(profile=OPTIONAL_CONTEXT_FUNCTION_TOOLS_PROFILE)
+        # This isolated Move fixture has no accepted conversation turn or
+        # steering intake. Keep that separate owner absent; artifact custody,
+        # model grants, materialization and actual provider dispatch stay real.
+        self.enterContext(
+            patch.object(PendingInputs, "model_updates_in_current_transaction", return_value=())
+        )
         registry = BraneRegistryService(
             branes=SQLiteBraneStore(harness.connection),
             relations=SQLiteRelationStore(harness.connection),
@@ -372,8 +463,6 @@ class DynamicArtifactModelTests(unittest.TestCase):
 
         custody = RunArtifactCustody(
             home=harness.home,
-            connection=harness.connection,
-            transactions=harness.transactions,
             identity=RunArtifactCustodyIdentity(
                 turn_id=turn.id,
                 job_id=identity.job_id,
@@ -388,6 +477,9 @@ class DynamicArtifactModelTests(unittest.TestCase):
             require_current=harness.bound.require_current,
             require_acquisition=lambda *_: None,
             require_disclosure=require_disclosure,
+            require_artifact_authority=lambda: private_artifact_authority(harness.storage),
+            storage=harness.storage,
+            expected_history=harness.history,
         )
         harness.bound.bind_artifact_custody(custody)
         artifact = custody.admit_acquired(
@@ -409,7 +501,14 @@ class DynamicArtifactModelTests(unittest.TestCase):
         invoke = model_effect._invoke_provider_handler_membrane
 
         def revoke_before_provider_entry(**values):
-            approved.clear()
+            if remove_owner:
+                harness.connection.execute(
+                    "DELETE FROM resource_ownerships WHERE resource_id = ?",
+                    (artifact.artifact_id,),
+                )
+                harness.connection.commit()
+            else:
+                approved.clear()
             return invoke(**values)
 
         with (

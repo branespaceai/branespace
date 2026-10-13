@@ -61,6 +61,9 @@ from branespace.app.services.computer_executions.custody.live_challenge_owners i
     reconcile_live_computer_challenge_owner,
     register_sequential_live_computer_challenge_owner,
 )
+from branespace.data_layer.sqlite.agents.conversation_turns.composition import (
+    SQLiteConversationSession,
+)
 from branespace.kernel.domain.agents.construction.sequential_response_construction_challenge_custody import (
     SequentialRunResponseConstructionChallengeTokenCustody,
 )
@@ -91,6 +94,7 @@ from tests.support.agents.sequential.runtime import (
     SequentialRuntimeFixture,
     sequential_runtime_fixture,
 )
+from tests.support.substrate.home import sqlite_storage_provider
 
 _FIXED = "selected v2 initial Run challenge is unavailable."
 _GOAL = "selected-v2-http-source-private-goal-13f682de"
@@ -243,6 +247,8 @@ class SequentialResponseConstructionHttpApprovalSourceTests(unittest.TestCase):
 
             receipt = apply_verified_web_sequential_run_response_construction_challenge_decision_with_receipt(
                 app_home=arranged.fixture.app_home,
+                storage_provider=sqlite_storage_provider(arranged.fixture.app_home),
+                expected_history=None,
                 expected=arranged.prepared.challenge,
                 prepare_result=arranged.prepare_result,
                 decision=SequentialRunApprovalDecisionValue.APPROVE,
@@ -265,8 +271,8 @@ class SequentialResponseConstructionHttpApprovalSourceTests(unittest.TestCase):
 
             handoff = SequentialResponseConstructionSessionInitializationHandoff()
             with patch.object(
-                session_service,
-                "_transaction_utc_timestamp",
+                SQLiteConversationSession,
+                "transaction_utc_timestamp",
                 return_value=_later(approved.payload["approved_at"], 1),
             ):
                 result = _initialize_approved_sequential_response_construction_agent_session(
@@ -376,6 +382,8 @@ def _published_http_approval(
     approved = (
         apply_verified_web_sequential_run_response_construction_challenge_decision_with_receipt(
             app_home=arranged.fixture.app_home,
+            storage_provider=sqlite_storage_provider(arranged.fixture.app_home),
+            expected_history=None,
             expected=arranged.prepared.challenge,
             prepare_result=arranged.prepare_result,
             decision=SequentialRunApprovalDecisionValue.APPROVE,
@@ -516,6 +524,8 @@ def _produce_http_source(
     ):
         persisted = prepare_durable_sequential_run_response_construction_challenge(
             app_home=inputs.app_home,
+            storage_provider=sqlite_storage_provider(inputs.app_home),
+            expected_history=None,
             challenge=challenge,
             now=inputs.issued_at,
         )

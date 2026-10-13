@@ -1,10 +1,12 @@
 from __future__ import annotations
 
+import os
 import sqlite3
 import tempfile
 import unittest
 from contextlib import closing
 from pathlib import Path
+from uuid import uuid4
 
 from branespace.bootstrap.home.paths import ensure_home
 from branespace.data_layer.sqlite.database.manager import (
@@ -33,6 +35,26 @@ from branespace.kernel.services.permissions.grants import PermissionGrantService
 
 
 class PermissionGrantSQLiteIntegrationTests(unittest.TestCase):
+    def test_legacy_status_reader_normalizes_canonical_projection_corruption(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            app_home = ensure_home(Path(tmpdir))
+            initialize_database(app_home)
+            grant_permission(
+                app_home,
+                caller_plugin_id="core.chat",
+                capability_name="filesystem.write",
+                risk_class=RiskClass.HIGH,
+            )
+            with closing(connect_database(database_path(app_home))) as connection:
+                connection.execute("DELETE FROM permission_grants")
+                connection.commit()
+            from branespace.data_layer.sqlite.governance.permissions.store import (
+                PermissionGrantReadError,
+            )
+
+            with self.assertRaisesRegex(PermissionGrantReadError, "contains invalid data"):
+                read_permission_grants(database_path(app_home))
+
     def test_grant_round_trip_appends_event_and_can_feed_permission_broker(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             app_home = ensure_home(Path(tmpdir) / ".branespace")
@@ -496,6 +518,224 @@ def grant_and_revoke_permission(
             risk_class=risk_class,
             actor_id="system",
         )
+
+
+class _CurrentPermissionReaderContract:
+    key = dict(
+        caller_plugin_id="core.chat", capability_name="filesystem.write", risk_class=RiskClass.HIGH
+    )
+
+    def grant(self, **changes):
+        values = dict(self.key, actor_id="grant-user")
+        values.update(changes)
+        return self.service.grant(**values)
+
+    def append_fact(
+        self,
+        *,
+        event_type="kernel.permission.granted",
+        actor_id="grant-user",
+        source="kernel.permissions",
+        payload=None,
+    ):
+        with self.transactions.transaction():
+            return self.events.append(
+                event_type=event_type,
+                actor_id=actor_id,
+                source=source,
+                payload=self.key if payload is None else payload,
+            )
+
+    def test_current_lifecycle_is_idempotent_and_audit_is_bounded(self):
+        first = self.grant(actor_id=None)
+        self.assertEqual(self.grant(actor_id="ignored-duplicate"), first)
+        self.assertEqual(self.store.get(**self.key), first)
+        revoked = self.service.revoke(**self.key, actor_id="revoker").record
+        self.assertEqual(self.store.get(**self.key), revoked)
+        self.assertEqual(self.store.list_active_grants(), ())
+        self.assertEqual(self.store.list_filtered_grants(status="revoked"), (revoked,))
+        last = self.grant(actor_id="second-owner")
+        self.assertEqual(self.store.list_grants(), (last,))
+        self.assertEqual(self.store.list_filtered_grants(caller_plugin_id="absent"), ())
+        audit = self.store.read_audit_after(after_sequence=0, limit=1)
+        self.assertEqual(len(audit), 1)
+        self.assertIsNone(audit[0].event.actor_id)
+        following = self.store.read_audit_after(after_sequence=audit[0].sequence, limit=2)
+        self.assertEqual(
+            [r.event.event_type for r in following],
+            ["kernel.permission.revoked", "kernel.permission.granted"],
+        )
+        self.assertEqual(self.store.get(**dict(self.key, caller_plugin_id="missing")), None)
+
+    def test_projection_only_authority_is_not_effective(self):
+        from branespace.kernel.ports.governance.permissions import PermissionGrantReadError
+
+        with self.transactions.transaction():
+            raw = self.store.grant(**self.key, granted_by="grant-user")
+            self.assertEqual(raw, self.store._get_projection(**self.key))
+        for read in (
+            lambda: self.store.get(**self.key),
+            self.store.list_grants,
+            self.store.list_active_grants,
+        ):
+            with self.assertRaises(PermissionGrantReadError):
+                read()
+
+    def test_missing_projection_cannot_hide_canonical_active_authority(self):
+        from branespace.kernel.ports.governance.permissions import PermissionGrantReadError
+
+        self.grant()
+        with self.transactions.transaction():
+            self.connection.execute("DELETE FROM permission_grants")
+        for read in (
+            lambda: self.store.get(**self.key),
+            self.store.list_grants,
+            self.store.list_active_grants,
+            lambda: self.store.list_filtered_grants(status="active"),
+        ):
+            with self.assertRaises(PermissionGrantReadError):
+                read()
+
+    def test_projected_inactive_row_cannot_hide_current_grant(self):
+        from branespace.kernel.ports.governance.permissions import PermissionGrantReadError
+
+        self.grant()
+        with self.transactions.transaction():
+            self.store.revoke(**self.key, revoked_by="unproven")
+        with self.assertRaises(PermissionGrantReadError):
+            self.store.list_filtered_grants(status="active")
+        with self.assertRaises(PermissionGrantReadError):
+            self.store.list_active_grants()
+
+    def test_canonical_revocation_cannot_be_hidden_by_active_projection(self):
+        from branespace.kernel.ports.governance.permissions import PermissionGrantReadError
+
+        self.grant()
+        self.append_fact(event_type="kernel.permission.revoked", actor_id="revoker")
+        with self.assertRaises(PermissionGrantReadError):
+            self.store.list_filtered_grants(status="revoked")
+        with self.assertRaises(PermissionGrantReadError):
+            self.store.get(**self.key)
+
+    def test_exact_actor_and_source_are_required(self):
+        from branespace.kernel.ports.governance.permissions import PermissionGrantReadError
+
+        self.grant()
+        self.append_fact(actor_id="forged-actor")
+        with self.assertRaises(PermissionGrantReadError):
+            self.store.get(**self.key)
+        self.append_fact(source="untrusted.owner")
+        with self.assertRaises(PermissionGrantReadError):
+            self.store.get(**self.key)
+        audit = self.store.read_audit_after(after_sequence=0, limit=100)
+        self.assertIsNone(audit[-1].event)
+        self.assertEqual(audit[-1].error, "Permission audit event is invalid.")
+
+    def test_malformed_audit_retains_only_fixed_diagnostic_and_cursor(self):
+        from branespace.kernel.ports.governance.permissions import PermissionGrantReadError
+
+        self.grant()
+        bad = self.append_fact(payload=dict(self.key, unexpected="private-content-sentinel"))
+        records = self.store.read_audit_after(after_sequence=bad.sequence - 1, limit=1)
+        self.assertEqual(len(records), 1)
+        self.assertEqual((records[0].event_id, records[0].sequence), (bad.id, bad.sequence))
+        self.assertIsNone(records[0].event)
+        self.assertNotIn("private-content-sentinel", repr(records))
+        self.assertEqual(records[0].error, "Permission audit event is invalid.")
+        with self.assertRaises(PermissionGrantReadError):
+            self.store.get(**self.key)
+
+    def test_filtered_limit_has_stable_case_sensitive_order(self):
+        for caller in ("a", "B", "A"):
+            self.grant(caller_plugin_id=caller)
+        records = self.store.list_filtered_grants(capability_name="filesystem.write", limit=2)
+        self.assertEqual([r.caller_plugin_id for r in records], ["A", "B"])
+        for limit in (None, False, 0, 101):
+            with self.assertRaises(ValueError):
+                self.store.list_filtered_grants(limit=limit)
+            with self.assertRaises(ValueError):
+                self.store.read_audit_after(after_sequence=0, limit=limit)
+        with self.assertRaises(ValueError):
+            self.store.read_audit_after(after_sequence=True, limit=1)
+
+
+class SQLiteCurrentPermissionReaderTests(_CurrentPermissionReaderContract, unittest.TestCase):
+    def setUp(self):
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.home = ensure_home(Path(temporary.name) / "home")
+        initialize_database(self.home)
+        self.connection = connect_database(database_path(self.home))
+        self.addCleanup(self.connection.close)
+        self.transactions = SQLiteUnitOfWork(self.connection)
+        self.store = SQLitePermissionGrantStore(self.connection)
+        self.events = SQLiteEventStore(self.connection)
+        self.service = PermissionGrantService(
+            grants=self.store, events=self.events, transactions=self.transactions
+        )
+
+
+@unittest.skipUnless(
+    os.environ.get("BRANESPACE_TEST_POSTGRES_ENV")
+    and os.environ.get("BRANESPACE_TEST_POSTGRES_PORT"),
+    "requires explicitly supplied disposable PostgreSQL",
+)
+class PostgreSQLCurrentPermissionReaderTests(_CurrentPermissionReaderContract, unittest.TestCase):
+    def setUp(self):
+        from branespace.data_layer.postgresql.database.connection import (
+            PostgreSQLDestination,
+            open_connection,
+        )
+        from branespace.data_layer.postgresql.database.schema import initialize_postgresql_core
+        from branespace.data_layer.postgresql.governance.permissions.grants import (
+            PostgreSQLPermissionGrantStore,
+        )
+        from branespace.data_layer.postgresql.substrate.events import PostgreSQLEventStore
+        from branespace.data_layer.postgresql.transactions.unit_of_work import PostgreSQLUnitOfWork
+        from branespace.kernel.domain.substrate.storage import CoreStoreIdentity
+
+        settings = dict(
+            line.split("=", 1)
+            for line in Path(os.environ["BRANESPACE_TEST_POSTGRES_ENV"]).read_text().splitlines()
+            if "=" in line
+        )
+        self.destination = PostgreSQLDestination(
+            "127.0.0.1",
+            int(os.environ["BRANESPACE_TEST_POSTGRES_PORT"]),
+            settings["POSTGRES_DB"],
+            settings["POSTGRES_USER"],
+            "permission_reader_" + uuid4().hex,
+            lambda: settings["POSTGRES_PASSWORD"],
+            local_tcp=True,
+        )
+        self.addCleanup(self._cleanup_namespace)
+        identity = CoreStoreIdentity(str(uuid4()), str(uuid4()), str(uuid4()), "a" * 64)
+        initialize_postgresql_core(self.destination, identity)
+        boundary = open_connection(self.destination)
+        self.connection = boundary.__enter__()
+        self.addCleanup(boundary.__exit__, None, None, None)
+        self.transactions = PostgreSQLUnitOfWork(self.connection)
+        self.store = PostgreSQLPermissionGrantStore(self.connection, self.transactions)
+        self.events = PostgreSQLEventStore(self.connection, self.transactions)
+        self.service = PermissionGrantService(
+            grants=self.store, events=self.events, transactions=self.transactions
+        )
+
+    def _cleanup_namespace(self):
+        from psycopg import sql
+
+        from branespace.data_layer.postgresql.database.connection import open_connection
+
+        with open_connection(self.destination, namespace_required=False) as connection:
+            connection.execute(
+                sql.SQL("DROP SCHEMA IF EXISTS {} CASCADE").format(
+                    sql.Identifier(self.destination.namespace)
+                )
+            )
+            remaining = connection.execute(
+                "SELECT 1 FROM pg_namespace WHERE nspname = %s", (self.destination.namespace,)
+            ).fetchone()
+            self.assertIsNone(remaining)
 
 
 if __name__ == "__main__":

@@ -13,6 +13,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 from branespace.app.runtime.plugins.artifacts import stage_plugin_runtime_artifacts
+from branespace.app.runtime.storage.selection import initialize_selected_core
 from branespace.app.services.agents.tools.preparation.options import (
     FunctionToolOptionsCatalog,
     FunctionToolOptionsConflict,
@@ -29,7 +30,6 @@ from branespace.data_layer.sqlite.agents.sequential_presets.store import (
 from branespace.data_layer.sqlite.database.manager import (
     connect_database,
     database_path,
-    initialize_database,
 )
 from branespace.data_layer.sqlite.extensions.plugins.store import SQLitePluginLifecycleStore
 from branespace.data_layer.sqlite.substrate.events.store import SQLiteEventStore
@@ -103,7 +103,7 @@ class FunctionToolOptionsTests(unittest.TestCase):
         self.addCleanup(self.temp.cleanup)
         self.directory = Path(self.temp.name).resolve()
         self.home = ensure_home(self.directory / "home")
-        initialize_database(self.home)
+        initialize_selected_core(self.home)
         self.root = self.directory / "plugins"
         shutil.copytree(REPOSITORY_ROOT / "plugins" / "core.models", self.root / "core.models")
         family, policy, projection = provider_declarations()

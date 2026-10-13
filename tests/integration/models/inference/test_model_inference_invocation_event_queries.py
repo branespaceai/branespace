@@ -24,7 +24,6 @@ from branespace.data_layer.sqlite.substrate.events.store import (
     SQLiteEventStore,
     read_latest_event_sequence,
 )
-from branespace.data_layer.sqlite.substrate.relations.store import SQLiteRelationStore
 from branespace.kernel.domain.agents.runs.capability_invocation_traces import (
     CAPABILITY_INVOCATION_TRACE_EVENT_SOURCE,
     CAPABILITY_INVOCATION_TRACED_EVENT_TYPE,
@@ -46,6 +45,7 @@ from branespace.kernel.domain.substrate.branes import (
     RelationTargetType,
 )
 from tests.support.models.inference_invocations import (
+    create_model_provenance_relation,
     delegated_model_relation_fixture,
     prepared_scoped_invocation,
 )
@@ -60,6 +60,7 @@ from tests.support.models.scoped_authority import (
     grant_scoped_model_infer,
     scoped_fixture,
 )
+from tests.support.substrate.home import sqlite_storage_provider
 
 
 class ModelInvocationTerminalEventQueryTests(unittest.TestCase):
@@ -75,6 +76,7 @@ class ModelInvocationTerminalEventQueryTests(unittest.TestCase):
 
             for number in range(75):
                 record_model_invocation_terminal_event(
+                    runtime_snapshot=prepared.runtime_loading_result,
                     app_home=app_home,
                     context=replace(context, invocation_id=f"unrelated-{number}"),
                     terminal_state="completed",
@@ -84,6 +86,7 @@ class ModelInvocationTerminalEventQueryTests(unittest.TestCase):
                     response_error=None,
                 )
             completed = record_model_invocation_terminal_event(
+                runtime_snapshot=prepared.runtime_loading_result,
                 app_home=app_home,
                 context=context,
                 terminal_state="completed",
@@ -94,7 +97,7 @@ class ModelInvocationTerminalEventQueryTests(unittest.TestCase):
             )
 
             result = read_model_invocation_terminal_event_after(
-                db_path,
+                storage_provider=sqlite_storage_provider(app_home),
                 invocation_id=context.invocation_id,
                 after_sequence=after_sequence,
             )
@@ -120,6 +123,7 @@ class ModelInvocationTerminalEventQueryTests(unittest.TestCase):
             after_sequence = read_latest_event_sequence(db_path)
 
             current = record_model_invocation_terminal_event(
+                runtime_snapshot=prepared.runtime_loading_result,
                 app_home=app_home,
                 context=context,
                 terminal_state="failed",
@@ -129,7 +133,7 @@ class ModelInvocationTerminalEventQueryTests(unittest.TestCase):
                 response_error=None,
             )
             current_result = read_model_invocation_terminal_event_after(
-                db_path,
+                storage_provider=sqlite_storage_provider(app_home),
                 invocation_id=context.invocation_id,
                 after_sequence=after_sequence,
             )
@@ -143,7 +147,7 @@ class ModelInvocationTerminalEventQueryTests(unittest.TestCase):
                     payload=legacy_payload,
                 )
             legacy_result = read_model_invocation_terminal_event_after(
-                db_path,
+                storage_provider=sqlite_storage_provider(app_home),
                 invocation_id=context.invocation_id,
                 after_sequence=current.sequence,
             )
@@ -163,9 +167,8 @@ class ModelInvocationTerminalEventQueryTests(unittest.TestCase):
             prepared = prepared_scoped_invocation(app_home, plugin_source_root)
             context = model_invocation_context_from_prepared(prepared)
             assert context is not None
-            db_path = database_path(app_home)
-
             completed = record_model_invocation_terminal_event(
+                runtime_snapshot=prepared.runtime_loading_result,
                 app_home=app_home,
                 context=context,
                 terminal_state="completed",
@@ -176,12 +179,12 @@ class ModelInvocationTerminalEventQueryTests(unittest.TestCase):
             )
 
             after_result = read_model_invocation_terminal_event_after(
-                db_path,
+                storage_provider=sqlite_storage_provider(app_home),
                 invocation_id=context.invocation_id,
                 after_sequence=completed.sequence,
             )
             different_invocation_result = read_model_invocation_terminal_event_after(
-                db_path,
+                storage_provider=sqlite_storage_provider(app_home),
                 invocation_id="other-invocation",
                 after_sequence=0,
             )
@@ -221,7 +224,7 @@ class ModelInvocationTerminalEventQueryTests(unittest.TestCase):
                 )
 
             result = read_model_invocation_terminal_event_after(
-                db_path,
+                storage_provider=sqlite_storage_provider(app_home),
                 invocation_id=context.invocation_id,
                 after_sequence=after_sequence,
             )
@@ -239,6 +242,7 @@ class DelegatedModelInferenceInspectionQueryTests(unittest.TestCase):
 
             result = inspect_model_invocation_delegated_model_inference_links(
                 home=app_home,
+                storage_provider=sqlite_storage_provider(app_home),
                 model_invocation_event_id=parent_event_id,
             )
 
@@ -309,6 +313,7 @@ class DelegatedModelInferenceInspectionQueryTests(unittest.TestCase):
 
             result = inspect_delegated_model_inference_trace_parent_links(
                 home=app_home,
+                storage_provider=sqlite_storage_provider(app_home),
                 trace_event_id=child_trace_event_id,
             )
 
@@ -336,13 +341,8 @@ class DelegatedModelInferenceInspectionQueryTests(unittest.TestCase):
                 request_text="delegated malformed",
             )
             with closing(connect_database(database_path(app_home))) as connection:
-                source_event = SQLiteEventStore(connection).append(
-                    event_type="kernel.test.relation_source",
-                    actor_id="test-user",
-                    source="test",
-                    payload={},
-                )
-                SQLiteRelationStore(connection).create_relation(
+                create_model_provenance_relation(
+                    connection,
                     relation_id="malformed-delegated-model-relation",
                     relation_type=(CORE_MODEL_INVOCATION_DELEGATED_MODEL_INFERENCE_RELATION_TYPE),
                     participants=(
@@ -359,11 +359,11 @@ class DelegatedModelInferenceInspectionQueryTests(unittest.TestCase):
                             position=2,
                         ),
                     ),
-                    source_event_id=source_event.id,
                 )
 
             result = inspect_model_invocation_delegated_model_inference_links(
                 home=app_home,
+                storage_provider=sqlite_storage_provider(app_home),
                 model_invocation_event_id=parent_event_id,
             )
 
@@ -395,13 +395,8 @@ class DelegatedModelInferenceInspectionQueryTests(unittest.TestCase):
                     source="test",
                     payload={},
                 )
-                source_event = store.append(
-                    event_type="kernel.test.relation_source",
-                    actor_id="test-user",
-                    source="test",
-                    payload={},
-                )
-                SQLiteRelationStore(connection).create_relation(
+                create_model_provenance_relation(
+                    connection,
                     relation_id="invalid-intent-delegated-model-relation",
                     relation_type=(CORE_MODEL_INVOCATION_DELEGATED_MODEL_INFERENCE_RELATION_TYPE),
                     participants=(
@@ -424,11 +419,11 @@ class DelegatedModelInferenceInspectionQueryTests(unittest.TestCase):
                             position=3,
                         ),
                     ),
-                    source_event_id=source_event.id,
                 )
 
             result = inspect_model_invocation_delegated_model_inference_links(
                 home=app_home,
+                storage_provider=sqlite_storage_provider(app_home),
                 model_invocation_event_id=parent_event_id,
             )
 
@@ -476,13 +471,8 @@ class DelegatedModelInferenceInspectionQueryTests(unittest.TestCase):
                         response_error=None,
                     ),
                 )
-                source_event = store.append(
-                    event_type="kernel.test.relation_source",
-                    actor_id="test-user",
-                    source="test",
-                    payload={},
-                )
-                SQLiteRelationStore(connection).create_relation(
+                create_model_provenance_relation(
+                    connection,
                     relation_id="wrong-capability-delegated-model-relation",
                     relation_type=(CORE_MODEL_INVOCATION_DELEGATED_MODEL_INFERENCE_RELATION_TYPE),
                     participants=(
@@ -499,11 +489,11 @@ class DelegatedModelInferenceInspectionQueryTests(unittest.TestCase):
                             position=2,
                         ),
                     ),
-                    source_event_id=source_event.id,
                 )
 
             result = inspect_model_invocation_delegated_model_inference_links(
                 home=app_home,
+                storage_provider=sqlite_storage_provider(app_home),
                 model_invocation_event_id=parent_event_id,
             )
 
@@ -528,13 +518,8 @@ class DelegatedModelInferenceInspectionQueryTests(unittest.TestCase):
                 request_text="delegated missing child",
             )
             with closing(connect_database(database_path(app_home))) as connection:
-                source_event = SQLiteEventStore(connection).append(
-                    event_type="kernel.test.relation_source",
-                    actor_id="test-user",
-                    source="test",
-                    payload={},
-                )
-                SQLiteRelationStore(connection).create_relation(
+                create_model_provenance_relation(
+                    connection,
                     relation_id="missing-child-delegated-model-relation",
                     relation_type=(CORE_MODEL_INVOCATION_DELEGATED_MODEL_INFERENCE_RELATION_TYPE),
                     participants=(
@@ -551,11 +536,11 @@ class DelegatedModelInferenceInspectionQueryTests(unittest.TestCase):
                             position=2,
                         ),
                     ),
-                    source_event_id=source_event.id,
                 )
 
             result = inspect_model_invocation_delegated_model_inference_links(
                 home=app_home,
+                storage_provider=sqlite_storage_provider(app_home),
                 model_invocation_event_id=parent_event_id,
             )
 
@@ -579,13 +564,8 @@ class DelegatedModelInferenceInspectionQueryTests(unittest.TestCase):
                 request_text="delegated missing parent",
             )
             with closing(connect_database(database_path(app_home))) as connection:
-                source_event = SQLiteEventStore(connection).append(
-                    event_type="kernel.test.relation_source",
-                    actor_id="test-user",
-                    source="test",
-                    payload={},
-                )
-                SQLiteRelationStore(connection).create_relation(
+                create_model_provenance_relation(
+                    connection,
                     relation_id="missing-parent-delegated-model-relation",
                     relation_type=(CORE_MODEL_INVOCATION_DELEGATED_MODEL_INFERENCE_RELATION_TYPE),
                     participants=(
@@ -602,11 +582,11 @@ class DelegatedModelInferenceInspectionQueryTests(unittest.TestCase):
                             position=2,
                         ),
                     ),
-                    source_event_id=source_event.id,
                 )
 
             result = inspect_delegated_model_inference_trace_parent_links(
                 home=app_home,
+                storage_provider=sqlite_storage_provider(app_home),
                 trace_event_id=child_trace_event_id,
             )
 
@@ -645,19 +625,8 @@ class DelegatedModelInferenceInspectionQueryTests(unittest.TestCase):
                     source="test",
                     payload={},
                 )
-                child_anchor_source = store.append(
-                    event_type="kernel.test.relation_source",
-                    actor_id="test-user",
-                    source="test",
-                    payload={},
-                )
-                parent_anchor_source = store.append(
-                    event_type="kernel.test.relation_source",
-                    actor_id="test-user",
-                    source="test",
-                    payload={},
-                )
-                SQLiteRelationStore(connection).create_relation(
+                create_model_provenance_relation(
+                    connection,
                     relation_id="invalid-parent-delegated-model-relation",
                     relation_type=(CORE_MODEL_INVOCATION_DELEGATED_MODEL_INFERENCE_RELATION_TYPE),
                     participants=(
@@ -674,9 +643,9 @@ class DelegatedModelInferenceInspectionQueryTests(unittest.TestCase):
                             position=2,
                         ),
                     ),
-                    source_event_id=child_anchor_source.id,
                 )
-                SQLiteRelationStore(connection).create_relation(
+                create_model_provenance_relation(
+                    connection,
                     relation_id="invalid-child-delegated-model-relation",
                     relation_type=(CORE_MODEL_INVOCATION_DELEGATED_MODEL_INFERENCE_RELATION_TYPE),
                     participants=(
@@ -693,15 +662,16 @@ class DelegatedModelInferenceInspectionQueryTests(unittest.TestCase):
                             position=2,
                         ),
                     ),
-                    source_event_id=parent_anchor_source.id,
                 )
 
             child_anchor = inspect_delegated_model_inference_trace_parent_links(
                 home=app_home,
+                storage_provider=sqlite_storage_provider(app_home),
                 trace_event_id=child_trace_event_id,
             )
             invalid_child_anchor = inspect_delegated_model_inference_trace_parent_links(
                 home=app_home,
+                storage_provider=sqlite_storage_provider(app_home),
                 trace_event_id=invalid_child.id,
             )
 
@@ -738,10 +708,12 @@ class DelegatedModelInferenceInspectionQueryTests(unittest.TestCase):
 
             parent_result = inspect_model_invocation_delegated_model_inference_links(
                 home=app_home,
+                storage_provider=sqlite_storage_provider(app_home),
                 model_invocation_event_id=parent_event_id,
             )
             child_result = inspect_delegated_model_inference_trace_parent_links(
                 home=app_home,
+                storage_provider=sqlite_storage_provider(app_home),
                 trace_event_id=child_trace_event_id,
             )
 
@@ -761,17 +733,19 @@ class DelegatedModelInferenceInspectionQueryTests(unittest.TestCase):
 
             parent_result = inspect_model_invocation_delegated_model_inference_links(
                 home=app_home,
+                storage_provider=sqlite_storage_provider(app_home),
                 model_invocation_event_id="missing-parent-event",
             )
             child_result = inspect_delegated_model_inference_trace_parent_links(
                 home=app_home,
+                storage_provider=sqlite_storage_provider(app_home),
                 trace_event_id="missing-child-trace-event",
             )
 
-        self.assertEqual(parent_result.database_error, "database missing")
+        self.assertEqual(parent_result.database_error, "Model invocation storage is unavailable.")
         self.assertEqual(parent_result.relation_count, 0)
         self.assertFalse(parent_result.model_invocation_event.found)
-        self.assertEqual(child_result.database_error, "database missing")
+        self.assertEqual(child_result.database_error, "Model invocation storage is unavailable.")
         self.assertEqual(child_result.relation_count, 0)
         self.assertFalse(child_result.trace_event.found)
         self.assertFalse(database_path(app_home).exists())

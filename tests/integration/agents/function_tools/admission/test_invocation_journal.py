@@ -69,6 +69,7 @@ from tests.contract.tools.agent.test_run_approvals import (
 from tests.integration.agents.function_tools.admission import (
     test_operation_approval_store as store_fixture,
 )
+from tests.support.substrate.home import sqlite_session_arguments
 
 ARGUMENTS = {"document_id": "private-request-marker"}
 
@@ -117,8 +118,6 @@ class ToolInvocationJournalTests(unittest.TestCase):
 
     def new_journal(self, *, require_settlement_current=None):
         return FunctionToolInvocationJournal(
-            connection=self.connection,
-            transactions=self.transactions,
             bindings=self.bindings,
             limits=self.limits,
             run_id=self.parents["run_id"],
@@ -136,6 +135,7 @@ class ToolInvocationJournalTests(unittest.TestCase):
             require_settlement_current=require_settlement_current,
             utc_now=lambda: datetime.fromisoformat(NOW),
             monotonic_now=lambda: self.monotonic_now,
+            **sqlite_session_arguments(self.connection, self.transactions),
         )
 
     def approve(self):

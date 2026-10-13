@@ -2,7 +2,7 @@
 
 import hashlib
 import time
-from contextlib import closing, suppress
+from contextlib import suppress
 from dataclasses import asdict
 from threading import Event, RLock, Thread
 from uuid import UUID, uuid4, uuid5
@@ -12,13 +12,10 @@ from branespace.app.services.agents.routing.catalog_readiness import (
     refresh_routed_catalogs,
 )
 from branespace.app.services.agents.routing.inspection import inspect_router_binding
+from branespace.app.services.agents.routing.storage import routing_session
 from branespace.app.services.agents.routing.submission_context import routing_context
-from branespace.app.services.agents.sessions import AgentSessionService
+from branespace.app.services.agents.sessions.personal.projections import require_session
 from branespace.bootstrap.home.paths import resolve_home
-from branespace.data_layer.sqlite.agents.conversation_turns.store import SQLiteAgentSessionTurnStore
-from branespace.data_layer.sqlite.agents.routing.attempts import SQLiteRoutingAttemptStore
-from branespace.data_layer.sqlite.database.manager import connect_database, database_path
-from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
 from branespace.kernel.domain.agents.routing.attempts import (
     ROUTING_ACTIVE_STATES,
     RoutingAttempt,
@@ -57,6 +54,7 @@ class AppRoutingSessionEndpoint:
         self,
         *,
         app_home,
+        execution,
         plugin_source_roots,
         mounted_runtime,
         session_endpoint,
@@ -65,12 +63,14 @@ class AppRoutingSessionEndpoint:
         remote_catalog=None,
         _recover_on_start=True,
     ):
+        if execution is None or execution.provider is None:
+            raise TypeError("Routing submissions require a storage composition.")
+        self._execution, self._storage = execution, execution.provider
         self._home = resolve_home(app_home)
         self._roots, self._mounted = tuple(plugin_source_roots), mounted_runtime
         self._sessions, self._tools, self._vault = session_endpoint, function_tool_endpoint, vault
         self._catalog = remote_catalog
         self._lock, self._owners, self._closed = RLock(), {}, False
-        self._service = AgentSessionService(app_home=self._home, plugin_source_roots=self._roots)
         if _recover_on_start:
             self._recover()
 
@@ -84,27 +84,25 @@ class AppRoutingSessionEndpoint:
             raise RoutingSubmissionUnavailable() from error
 
     def _transaction(self, callback):
-        with (
-            closing(connect_database(database_path(self._home))) as connection,
-            SQLiteUnitOfWork(connection).transaction(),
-        ):
-            return callback(SQLiteRoutingAttemptStore(connection), connection)
+        with routing_session(self._execution) as (store, context):
+            return callback(store, context)
 
     def _read(self, attempt_id):
-        with closing(connect_database(database_path(self._home))) as connection:
-            return SQLiteRoutingAttemptStore(connection).get(attempt_id)
+        with routing_session(self._execution, readonly=True) as (store, _):
+            return store.get(attempt_id)
 
     def _by_key(self, key):
-        with closing(connect_database(database_path(self._home))) as connection:
-            return SQLiteRoutingAttemptStore(connection).by_request(
-                _digest(validate_idempotency_key(key))
-            )
+        with routing_session(self._execution, readonly=True) as (store, _):
+            return store.by_request(_digest(validate_idempotency_key(key)))
 
     def _profile(self, profile_id, revision):
         from branespace.app.services.agents.routing_profiles.service import RoutingProfiles
 
         profile = RoutingProfiles(
-            home=self._home, plugin_source_roots=self._roots, mounted_runtime=self._mounted
+            home=self._home,
+            plugin_source_roots=self._roots,
+            mounted_runtime=self._mounted,
+            storage_provider=self._storage,
         ).get(profile_id)
         if profile.revision != revision or profile.status != "active":
             raise RoutingSubmissionRejected()
@@ -164,12 +162,11 @@ class AppRoutingSessionEndpoint:
                     ).value,
                 )
 
-                def reserve(store, connection):
-                    turns = SQLiteAgentSessionTurnStore(connection)
-                    session = turns.get_session(session_id)
+                def reserve(store, context):
+                    session = require_session(context, session_id)
                     if session is None or session.archived:
                         raise RoutingSubmissionRejected()
-                    if turns.active_for_conversation(session_id) is not None:
+                    if context.session.turns.active_for_conversation(session_id) is not None:
                         raise RoutingSubmissionRejected()
                     return store.reserve(record)
 
@@ -239,8 +236,8 @@ class AppRoutingSessionEndpoint:
     def for_turn(self, *, session_id, turn_id, **surface):
         surface = self.require_surface(**surface)
         try:
-            with closing(connect_database(database_path(self._home))) as connection:
-                record = SQLiteRoutingAttemptStore(connection).for_turn(turn_id)
+            with routing_session(self._execution, readonly=True) as (store, _):
+                record = store.for_turn(turn_id)
             if record is None or record.session_id != require_correlation_id(session_id):
                 raise RoutingSubmissionNotFound()
             return self._projection(record, surface)
@@ -311,9 +308,14 @@ class AppRoutingSessionEndpoint:
                 profile.document.router_provider_id,
                 plugin_source_roots=self._roots,
                 mounted_runtime=self._mounted,
+                storage_provider=self._storage,
             )
             context, previous_alias = routing_context(
-                home=self._home, record=record, profile=profile, binding=binding
+                home=self._home,
+                execution=self._execution,
+                record=record,
+                profile=profile,
+                binding=binding,
             )
             self.require_surface(**surface)
             invocation_id = str(uuid4())
@@ -343,6 +345,7 @@ class AppRoutingSessionEndpoint:
                 deadline_ns=deadline,
                 cancellation=cancellation,
                 invocation_id=invocation_id,
+                storage_provider=self._storage,
             )
             if result.state not in {"selected", "uncertain"}:
                 self._finish(
@@ -380,7 +383,8 @@ class AppRoutingSessionEndpoint:
                 used_fallback=result.state == "uncertain",
             )
             self._profile(record.router_profile_id, record.router_profile_revision)
-            selected = resolve_routing_candidates(self._home, (candidate,))[0]
+            with self._storage.session(readonly=True) as session, session.read_snapshot():
+                selected = resolve_routing_candidates((candidate,), session=session)[0]
             from branespace.app.services.agents.routing_profiles.authority import (
                 require_routing_profile_authority,
             )
@@ -390,9 +394,12 @@ class AppRoutingSessionEndpoint:
                 profile.document.router_provider_id,
                 plugin_source_roots=self._roots,
                 mounted_runtime=self._mounted,
+                storage_provider=self._storage,
             )
-            with closing(connect_database(database_path(self._home))) as connection:
-                require_routing_profile_authority(connection, record=profile, binding=binding)
+            with self._storage.session(readonly=True) as session, session.read_snapshot():
+                require_routing_profile_authority(
+                    session.scoped_permissions, record=profile, binding=binding
+                )
             if target.family == "agent.run.composition_preset.model_only.v1" and (
                 command["read_requests"] or command["response_construction"] is not None
             ):
@@ -474,7 +481,8 @@ class AppRoutingSessionEndpoint:
                     self._profile(record.router_profile_id, record.router_profile_revision)
                     == profile
                 )
-                selected_current = resolve_routing_candidates(self._home, (candidate,))[0]
+                with self._storage.session(readonly=True) as session, session.read_snapshot():
+                    selected_current = resolve_routing_candidates((candidate,), session=session)[0]
             except RoutingSubmissionRejected, RoutingProfileConflict:
                 raise RoutingCatalogPreflightFailed("tools_changed") from None
             if not profile_current or selected_current != selected:
@@ -484,9 +492,12 @@ class AppRoutingSessionEndpoint:
                 profile.document.router_provider_id,
                 plugin_source_roots=self._roots,
                 mounted_runtime=self._mounted,
+                storage_provider=self._storage,
             )
-            with closing(connect_database(database_path(self._home))) as connection:
-                require_routing_profile_authority(connection, record=profile, binding=binding)
+            with self._storage.session(readonly=True) as session, session.read_snapshot():
+                require_routing_profile_authority(
+                    session.scoped_permissions, record=profile, binding=binding
+                )
 
         refresh_routed_catalogs(
             self._catalog,

@@ -5,7 +5,6 @@ from __future__ import annotations
 import base64
 import os
 import stat
-from contextlib import closing
 
 from branespace.app.services.agents.runs.function_tools.inspection.turn_facts import (
     require_function_tool_turn,
@@ -25,30 +24,23 @@ from branespace.app.services.agents.sessions.context.turn_context import (
     operation_workspace,
     turn_binding,
 )
-from branespace.app.services.agents.sessions.lifecycle.commands import AgentSessionService
+from branespace.app.services.agents.sessions.lifecycle.personal_storage import (
+    require_personal_scope,
+    require_private_turn_in_session,
+)
+from branespace.app.services.agents.sessions.personal.artifacts import (
+    read_private_attachment_blocks,
+)
+from branespace.app.services.agents.sessions.projections.queries import _read_text_blocks
 from branespace.app.services.agents.tools.authority.execution_facts import (
     function_tool_context_scope,
 )
+from branespace.app.services.agents.tools.preparation.storage import runtime_storage_provider
 from branespace.bootstrap.adapters.object_store.local.store import LocalObjectStore
-from branespace.data_layer.sqlite.agents.conversation_turns.history import (
-    conversation_history_before,
-)
-from branespace.data_layer.sqlite.agents.delegations.function_tool_turns import (
-    function_tool_turn_by_id,
-    function_tool_turn_context_events,
-)
-from branespace.data_layer.sqlite.database.manager import connect_existing_database, database_path
-from branespace.data_layer.sqlite.governance.permissions.scoped_store import (
-    SQLiteScopedPermissionGrantStore,
-)
-from branespace.data_layer.sqlite.substrate.branes.store import SQLiteBraneStore
-from branespace.data_layer.sqlite.substrate.events.store import SQLiteEventStore
-from branespace.data_layer.sqlite.substrate.relations.store import SQLiteRelationStore
-from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
-from branespace.data_layer.sqlite.transactions.write_queue import SQLiteWriterAdmissionTimeout
 from branespace.kernel.domain.agents.sessions.context_selection import (
     context_selection_event_payload,
 )
+from branespace.kernel.domain.agents.sessions.history import ConversationHistoryTurnCandidate
 from branespace.kernel.domain.agents.sessions.history_contracts import (
     AGENT_SESSION_HISTORY_LIMIT_CONTRACT_DIGEST,
 )
@@ -60,7 +52,10 @@ from branespace.kernel.domain.agents.sessions.session_turns import (
 )
 from branespace.kernel.domain.governance.scoped_permissions import ScopedPermissionGrantStatus
 from branespace.kernel.domain.substrate.json_values import to_json_compatible
-from branespace.kernel.ports.substrate.transactions import TransactionOutcomeUnknownError
+from branespace.kernel.ports.substrate.transactions import (
+    TransactionAdmissionBusy,
+    TransactionOutcomeUnknownError,
+)
 
 
 class FunctionToolTurnContextUnavailable(RuntimeError):
@@ -203,7 +198,7 @@ def _context_failure(error):
         seen.add(id(current))
         if isinstance(current, TransactionOutcomeUnknownError):
             return FunctionToolTurnContextOutcomeUnknown()
-        storage_busy |= type(current) is SQLiteWriterAdmissionTimeout
+        storage_busy |= type(current) is TransactionAdmissionBusy
         current = current.__cause__ or current.__context__
     # A cycle or truncated chain cannot prove a classified pre-Run failure.
     return FunctionToolTurnContextUnavailable()
@@ -229,7 +224,6 @@ def _prepare(
         prepare_function_tool_web_initial_consent,
     )
     from branespace.app.services.agents.sessions.runtime.function_tool_run_binding import (
-        _require_submitted_input,
         require_unbound_function_tool_turn,
     )
 
@@ -262,51 +256,21 @@ def _prepare(
         or claimed.web_presenter_session_id != presenter_id
     ):
         raise ValueError
-    sessions = AgentSessionService(app_home=profile.home, plugin_source_roots=profile.source_roots)
-    with closing(connect_existing_database(database_path(profile.home))) as connection:
-        transactions = SQLiteUnitOfWork(connection)
-        with runtime_currentness_transaction(transactions):
-            if remote is not None and remote.require_in_connection(connection) != claimed:
-                raise ValueError
-            _require_selection(connection, profile, binding, claimed, origin, presenter_id)
-            if function_tool_turn_context_events(connection, turn_id=claimed.turn_id):
-                raise ValueError
-            require_function_tool_context_authority(
-                connection, profile=profile, binding=binding, memory=memory
-            )
-            blocks = sessions.read_submitted_text_blocks(
-                claimed=claimed, generation_id=claimed.claimed_generation_id
-            )
-            artifact_inputs = (
-                ()
-                if not claimed.attachments
-                else tuple(
-                    block
-                    for block in sessions.read_submitted_request_blocks(
-                        claimed=claimed, generation_id=claimed.claimed_generation_id
-                    )
-                    if block["type"] == "artifact"
-                )
-            )
-            _require_submitted_input(
-                connection,
-                home=profile.home,
-                turn=claimed,
-                text_blocks=blocks,
-                actor=actor,
-            )
-            source, pairs = _history(connection, profile.home, claimed)
-            SQLiteEventStore(connection).append(
-                event_type=AGENT_SESSION_TURN_CONTEXT_SELECTED_EVENT_TYPE,
-                source=AGENT_SESSION_TURN_EVENT_SOURCE,
-                actor_id=actor,
-                payload=_selection_payload(claimed, source, pairs),
-            )
-            if web_roles is not None:
-                # Recheck the presenter and exact binding after the write.
-                web_roles.require_current()
-            else:
-                profile.require_current()
+    provider = runtime_storage_provider(profile.home, profile.agent.generation)
+    arguments = dict(
+        profile=profile,
+        computer=computer,
+        provider=provider,
+        claimed=claimed,
+        binding=binding,
+        origin=origin,
+        presenter_id=presenter_id,
+        memory=memory,
+        web_roles=web_roles,
+    )
+    blocks, artifact_inputs, source = _select_personal_context(
+        **arguments, actor=actor, remote=remote
+    )
     workspace = AgentSessionOperationWorkspace.prepare(
         home=profile.home, turn_id=claimed.turn_id, attachments=claimed.attachments
     )
@@ -339,11 +303,11 @@ def _prepare(
         response_construction=response_construction,
     )
     try:
-        with (
-            closing(connect_existing_database(database_path(profile.home))) as connection,
-            SQLiteUnitOfWork(connection).transaction(),
-        ):
-            if require_unbound_function_tool_turn(connection, consent=prepared) != claimed:
+        with provider.session() as storage, storage.transaction() as scope:
+            storage.require_participants(scope)
+            storage.history.require_current(computer._storage_history, scope=scope)
+            turn = require_unbound_function_tool_turn(storage=storage, consent=prepared)
+            if turn != claimed:
                 raise ValueError
     except BaseException:
         if prepared.memory_owner is not None:
@@ -352,10 +316,66 @@ def _prepare(
     return prepared
 
 
-def require_function_tool_context_authority(connection, *, profile, binding, memory=None):
+def _select_personal_context(
+    *,
+    profile,
+    computer,
+    provider,
+    claimed,
+    binding,
+    origin,
+    presenter_id,
+    memory,
+    web_roles,
+    actor,
+    remote,
+):
+    from branespace.app.services.agents.sessions.runtime.function_tool_run_binding import (
+        _require_submitted_input,
+    )
+
+    with provider.session() as storage, runtime_currentness_transaction(storage) as scope:
+        storage.require_participants(scope)
+        storage.history.require_current(computer._storage_history, scope=scope)
+        if remote is not None and remote.require_in_session(storage) != claimed:
+            raise ValueError
+        _require_selection(None, profile, binding, claimed, origin, presenter_id, storage=storage)
+        if storage.function_tool_turns.context_events(claimed.turn_id):
+            raise ValueError
+        require_function_tool_context_authority(
+            None, profile=profile, binding=binding, memory=memory, storage=storage
+        )
+        blocks, error = _read_text_blocks(profile.home, claimed.submitted_content_object_id)
+        if error is not None or not blocks:
+            raise FunctionToolTurnContextUnavailable()
+        _require_submitted_input(
+            None, home=profile.home, turn=claimed, text_blocks=blocks, actor=actor, storage=storage
+        )
+        artifact_inputs = read_private_attachment_blocks(
+            home=profile.home,
+            storage=storage,
+            principal_scope=require_personal_scope(storage),
+            record=claimed,
+        )
+        source, pairs = _history(None, profile.home, claimed, storage=storage)
+        storage.events.append(
+            event_type=AGENT_SESSION_TURN_CONTEXT_SELECTED_EVENT_TYPE,
+            source=AGENT_SESSION_TURN_EVENT_SOURCE,
+            actor_id=actor,
+            payload=_selection_payload(claimed, source, pairs),
+        )
+        if web_roles is not None:
+            web_roles.require_current()
+        else:
+            profile.require_current()
+        storage.require_participants(scope)
+    return blocks, artifact_inputs, source
+
+
+def require_function_tool_context_authority(connection, *, profile, binding, memory=None, storage):
     """The exact tool-aware model and v5 disclosure grants are conjunctive."""
     model = profile.agent.model
-    grants = SQLiteScopedPermissionGrantStore(connection)
+    grants = storage.scoped_permissions
     for scope in (
         model.authority_scope,
         function_tool_context_scope(binding, memory=memory),
@@ -375,10 +395,10 @@ def require_function_tool_context_authority(connection, *, profile, binding, mem
             raise FunctionToolTurnContextPermissionRequired()
 
 
-def require_function_tool_turn_context(connection, *, consent, rows):
+def require_function_tool_turn_context(connection, *, consent, rows, storage):
     turn, profile = rows.turn, consent.profile
     require_function_tool_context_authority(
-        connection, profile=profile, binding=consent.binding, memory=consent.memory
+        connection, profile=profile, binding=consent.binding, memory=consent.memory, storage=storage
     )
     if (
         turn.conversation_authority_agent_provider_id
@@ -387,11 +407,11 @@ def require_function_tool_turn_context(connection, *, consent, rows):
         != consent.binding.payload["agent_provider_plugin_id"]
     ):
         raise ValueError
-    events = function_tool_turn_context_events(connection, turn_id=turn.turn_id)
+    events = storage.function_tool_turns.context_events(turn.turn_id)
     if len(events) != 1 or events[0] is None:
         raise ValueError
     event = events[0]
-    source, pairs = _history(connection, profile.home, turn)
+    source, pairs = _history(connection, profile.home, turn, storage=storage)
     if (
         event.source != AGENT_SESSION_TURN_EVENT_SOURCE
         or event.actor_id != consent.prepare_result.plan.payload["actor_id"]
@@ -420,16 +440,11 @@ def require_function_tool_turn_context(connection, *, consent, rows):
             or metadata.st_mode & 0o077
         ):
             raise ValueError
-    artifacts = (
-        ()
-        if not turn.attachments
-        else tuple(
-            block
-            for block in AgentSessionService(
-                app_home=profile.home, plugin_source_roots=profile.source_roots
-            ).read_submitted_request_blocks(claimed=turn, generation_id=turn.claimed_generation_id)
-            if block["type"] == "artifact"
-        )
+    artifacts = read_private_attachment_blocks(
+        home=profile.home,
+        storage=storage,
+        principal_scope=require_personal_scope(storage),
+        record=turn,
     )
     if artifacts != consent.artifact_inputs or workspace.inspect_output_budget().names:
         raise ValueError
@@ -477,8 +492,9 @@ def _require_input_files(directory, attachments, artifacts):
             os.close(descriptor)
 
 
-def _require_selection(connection, profile, binding, claimed, origin, presenter_id):
-    rows = function_tool_turn_by_id(connection, turn_id=claimed.turn_id)
+def _require_selection(connection, profile, binding, claimed, origin, presenter_id, *, storage):
+    rows = storage.function_tool_turns.by_id(claimed.turn_id)
+    require_private_turn_in_session(storage, claimed)
     if rows is None or require_function_tool_turn(rows) != claimed:
         raise ValueError
     selection, value = claimed.selection, binding.payload
@@ -507,16 +523,30 @@ def _require_selection(connection, profile, binding, claimed, origin, presenter_
         raise ValueError
 
 
-def _history(connection, home, turn):
-    candidates = conversation_history_before(
-        connection,
+def _history(connection, home, turn, *, storage):
+    records = storage.personal_turns.history_before(
         conversation_id=turn.conversation_id,
-        accepted_event_sequence=turn.accepted_event_sequence,
+        before_sequence=turn.accepted_event_sequence,
         limit=AGENT_SESSION_HISTORY_CANDIDATE_FETCH_LIMIT,
+        principal_scope=require_personal_scope(storage),
+        allowed_profiles=(turn.execution_profile,),
     )
+    candidates = tuple(
+        ConversationHistoryTurnCandidate(
+            turn_id=record.turn_id,
+            accepted_event_sequence=record.accepted_event_sequence,
+            submitted_message_id=record.submitted_message_id,
+            submitted_content_object_id=record.submitted_content_object_id,
+            output_message_id=record.output_message_id,
+            output_content_object_id=record.output_content_object_id,
+            state=record.state,
+        )
+        for record in records
+    )
+    branes, relations = storage.branes, storage.relations
     return _materialize_bounded_conversation_history(
-        branes=SQLiteBraneStore(connection),
-        relations=SQLiteRelationStore(connection),
+        branes=branes,
+        relations=relations,
         objects=LocalObjectStore(root=home / "objects"),
         conversation_id=turn.conversation_id,
         candidates=candidates,

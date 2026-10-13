@@ -10,7 +10,7 @@ from __future__ import annotations
 import math
 import time
 import uuid
-from contextlib import closing, contextmanager
+from contextlib import contextmanager
 from dataclasses import asdict, dataclass, replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -36,20 +36,10 @@ from branespace.app.services.agents.tools.preparation.profile import (
     FunctionToolProfileToolsChanged,
     PreparedFunctionToolProfile,
 )
-from branespace.data_layer.sqlite.database.manager import (
-    connect_existing_database,
-    connect_readonly_database,
-    database_path,
+from branespace.app.services.agents.tools.preparation.storage import (
+    profile_read_session,
+    runtime_storage_provider,
 )
-from branespace.data_layer.sqlite.governance.command_idempotency.store import (
-    SQLiteCommandIdempotencyRegistry,
-)
-from branespace.data_layer.sqlite.governance.permissions.scoped_store import (
-    SQLiteScopedPermissionGrantStore,
-)
-from branespace.data_layer.sqlite.substrate.events.store import SQLiteEventStore
-from branespace.data_layer.sqlite.transactions.snapshots import sqlite_read_snapshot
-from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
 from branespace.kernel.domain.agents.presets.composition_presets import validate_preset_revision
 from branespace.kernel.domain.agents.sequential.contracts.sequential_session_metadata import (
     SequentialAgentRunBinding,
@@ -66,8 +56,10 @@ from branespace.kernel.domain.governance.permissions import RiskClass
 from branespace.kernel.domain.governance.scoped_permissions import ScopedPermissionGrant
 from branespace.kernel.domain.models.model_embedding_authority import ModelEmbeddingAuthorityScope
 from branespace.kernel.domain.models.model_inference_authority import ModelInferenceAuthorityScope
+from branespace.kernel.domain.substrate.storage import CoreHistoryAdmission
 from branespace.kernel.domain.tools.agent.authority.scopes import ToolUseAuthorityScope
 from branespace.kernel.domain.tools.agent.values.primitives import require_correlation_id
+from branespace.kernel.ports.agents.conversation_storage import ConversationStorageProvider
 from branespace.kernel.ports.substrate.transactions import TransactionOutcomeUnknownError
 from branespace.kernel.services.commands import CommandPolicy, CommandPolicyDenied
 from branespace.kernel.services.permissions.scoped_grants import (
@@ -77,7 +69,7 @@ from branespace.kernel.services.permissions.scoped_grants import (
 
 from .function_tool_dependencies import (
     FunctionToolLeafDependents,
-    query_function_tool_leaf_dependents,
+    read_function_tool_leaf_dependents,
 )
 
 _PREFIX = "kernel.agent_tools.profile_grants."
@@ -165,6 +157,8 @@ class _DetachedFunctionToolGrantReview:
     preset_revision: str
     snapshot: _Snapshot
     owner_thread: object
+    storage_provider: ConversationStorageProvider
+    history: CoreHistoryAdmission
 
 
 class FunctionToolProfileAuthority:
@@ -239,8 +233,16 @@ class FunctionToolProfileAuthority:
             or type(binding) is not SequentialAgentRunBinding
         ):
             raise FunctionToolAuthorityUnavailable("tool_profile_leaf_scope_unavailable")
+        provider = runtime_storage_provider(profile.home, profile.agent.generation)
+        with profile_read_session(profile.home, profile.agent.generation) as session:
+            history = session.history.current()
         self._initialize_metadata(
-            profile.home, profile.record.preset_id, profile.record.revision, monotonic
+            profile.home,
+            profile.record.preset_id,
+            profile.record.revision,
+            monotonic,
+            provider,
+            history,
         )
         self._profile, self._computer, self._memory = profile, computer, memory
         self._binding = binding
@@ -256,7 +258,12 @@ class FunctionToolProfileAuthority:
             self.close()
             raise
 
-    def _initialize_metadata(self, home, preset_id, preset_revision, monotonic):
+    def _initialize_metadata(self, home, preset_id, preset_revision, monotonic, provider, history):
+        if type(history) is not CoreHistoryAdmission or not callable(
+            getattr(provider, "session", None)
+        ):
+            raise ValueError("tool_profile_storage_unavailable")
+        self._storage_provider, self._history = provider, history
         self._home, self._preset_id, self._preset_revision = home, preset_id, preset_revision
         self._clock = monotonic
         self._owner_thread = current_thread()
@@ -278,6 +285,8 @@ class FunctionToolProfileAuthority:
                 self._preset_revision,
                 snapshot,
                 self._owner_thread,
+                self._storage_provider,
+                self._history,
             )
 
     @classmethod
@@ -291,7 +300,12 @@ class FunctionToolProfileAuthority:
                 raise ValueError
             authority = cls.__new__(cls)
             authority._initialize_metadata(
-                review.home, review.preset_id, review.preset_revision, monotonic
+                review.home,
+                review.preset_id,
+                review.preset_revision,
+                monotonic,
+                review.storage_provider,
+                review.history,
             )
             authority._require_deadline(review.snapshot)
             authority._snapshots[review.snapshot.identity] = review.snapshot
@@ -303,6 +317,7 @@ class FunctionToolProfileAuthority:
             if (
                 type(review) is not _DetachedFunctionToolGrantReview
                 or review.owner_thread is not self._owner_thread
+                or review.history != self._history
                 or (review.home, review.preset_id, review.preset_revision)
                 != (self._home, self._preset_id, self._preset_revision)
                 or self._profile is None
@@ -322,11 +337,8 @@ class FunctionToolProfileAuthority:
         if len(self._snapshots) >= _MAX_SNAPSHOTS:
             raise FunctionToolAuthorityUnavailable("tool_profile_requirement_capacity")
         self._require_current()
-        with (
-            closing(connect_readonly_database(self._database)) as database,
-            sqlite_read_snapshot(database),
-        ):
-            states = self._read_states(database, self._requirements)
+        with self._read_session() as session:
+            states = self._read_states(session.scoped_permissions, self._requirements)
         snapshot = _Snapshot(
             str(uuid.uuid4()),
             tuple(
@@ -373,12 +385,13 @@ class FunctionToolProfileAuthority:
             requirement = requirements[0].view
             if requirement.role != "leaf_effect":
                 raise FunctionToolAuthorityUnavailable("tool_profile_dependency_not_remote_leaf")
-            result = query_function_tool_leaf_dependents(
-                home=self._home,
-                grant=requirement.grant,
-                limit=limit,
-                after_preset_id=after_preset_id,
-            )
+            with self._read_session() as session:
+                result = read_function_tool_leaf_dependents(
+                    store=session.agent_profile_presets,
+                    grant=requirement.grant,
+                    limit=limit,
+                    after_preset_id=after_preset_id,
+                )
             self._require_deadline(snapshot)
             return result
 
@@ -452,14 +465,15 @@ class FunctionToolProfileAuthority:
             "expires_at": (now + timedelta(days=1)).strftime("%Y-%m-%dT%H:%M:%SZ"),
         }
         duplicate = False
-        with closing(connect_existing_database(self._database)) as database:
-            transactions = SQLiteUnitOfWork(database)
-            grants = SQLiteScopedPermissionGrantStore(database)
+        with self._storage_provider.session() as session:
+            grants = session.scoped_permissions
             service = ScopedPermissionGrantService(
-                grants=grants, events=SQLiteEventStore(database), transactions=transactions
+                grants=grants, events=session.events, transactions=session
             )
-            idempotency = SQLiteCommandIdempotencyRegistry(database)
-            with runtime_currentness_transaction(transactions) as scope:
+            idempotency = session.idempotency
+            with runtime_currentness_transaction(session) as scope:
+                session.require_participants(scope)
+                session.history.require_current(self._history, scope=scope)
                 reservation = idempotency.reserve(
                     scope=idempotency_scope,
                     idempotency_key=key,
@@ -474,7 +488,7 @@ class FunctionToolProfileAuthority:
                     raise FunctionToolAuthorityConflict("tool_profile_idempotency_conflict")
                 else:
                     snapshot, requirements = self._select(action, payload)
-                    before = self._read_states(database, requirements)
+                    before = self._read_states(grants, requirements)
                     self._require_revisions(action, payload, requirements, before)
                     if action == "authorize_all":
                         self._require_current()
@@ -490,7 +504,7 @@ class FunctionToolProfileAuthority:
                             **asdict(requirements[0].request.grant),
                             actor_id="local.node.operator",
                         )
-                    after = self._read_states(database, requirements)
+                    after = self._read_states(grants, requirements)
                     if any(
                         (record is None or record.status.value != "active")
                         if action == "authorize_all"
@@ -522,10 +536,8 @@ class FunctionToolProfileAuthority:
 
     def _completed(self, action, origin, key, payload):
         scope, digest = self._command(action, origin, key, payload)
-        with closing(connect_readonly_database(self._database)) as database:
-            record = SQLiteCommandIdempotencyRegistry(database).get(
-                scope=scope, idempotency_key=key
-            )
+        with self._read_session() as session:
+            record = session.idempotency.get(scope=scope, idempotency_key=key)
         if record is None:
             return False
         if record.request_digest != digest:
@@ -561,8 +573,7 @@ class FunctionToolProfileAuthority:
             if revision != expected:
                 raise FunctionToolAuthorityConflict("tool_profile_grant_revision_conflict")
 
-    def _read_states(self, database, requirements):
-        grants = SQLiteScopedPermissionGrantStore(database)
+    def _read_states(self, grants, requirements):
         states = tuple(
             grants.get_current_with_event_revision(**asdict(item.request.grant))
             for item in requirements
@@ -832,9 +843,11 @@ class FunctionToolProfileAuthority:
     def _result(self, action, revision, duplicate):
         return FunctionToolAuthorityMutationResult(self._preset_id, revision, action, duplicate)
 
-    @property
-    def _database(self):
-        return database_path(self._home)
+    @contextmanager
+    def _read_session(self):
+        with self._storage_provider.session(readonly=True) as session, session.read_snapshot():
+            session.history.require_current(self._history)
+            yield session
 
     def _now(self):
         value = self._clock()

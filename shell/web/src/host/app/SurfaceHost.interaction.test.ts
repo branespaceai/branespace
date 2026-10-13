@@ -169,6 +169,7 @@ describe("Shell application surface composition", () => {
     expect(product.querySelector<HTMLImageElement>(".product-brand__mark")?.src).toContain("/branespace-mark.png");
     expect(product.textContent).toContain("modular intelligence");
     expect(product.querySelector(".product-toolbar-tabs")).not.toBeNull();
+    expect(product.querySelector('[aria-label="Choose workspace"]')).toBeNull();
     expect(product.querySelector('[data-workspace-surface]')).not.toBeNull();
     expect(product.querySelector('details.system-menu')).toBeNull();
     const workspace = product.querySelector<HTMLElement>("#product-workspace-surface")!;
@@ -192,7 +193,7 @@ describe("Shell application surface composition", () => {
     expect([...settings.querySelectorAll('[role="menuitem"], hr, [role="separator"]')]
       .map(item => item.matches('hr, [role="separator"]') ? "separator" : item.textContent?.trim())).toEqual([
       "All settings", "separator", "Registries", "Plugins Manager", "Connections", "Paired Browsers", "Data Authority",
-      "Permissions", "Profiles", "separator", "Archived conversations (3)",
+      "Permissions", "Profiles", "Managed Hosts", "separator", "Archived conversations (3)",
       "Enable spatial", "Enter safe mode", "separator", "Onboarding Wizard",
     ]);
     selectMenuItem("All settings");
@@ -592,6 +593,7 @@ describe("Shell application surface composition", () => {
       ["Connections", "connections", "backdrop"],
       ["Data Authority", "data-authority", "close"],
       ["Profiles", "profiles", "escape"],
+      ["Managed Hosts", "managed-hosts", "close"],
       ["All settings", "overview", "close"],
     ] as const;
 

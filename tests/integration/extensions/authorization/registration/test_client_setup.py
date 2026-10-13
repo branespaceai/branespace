@@ -43,6 +43,7 @@ from tests.integration.extensions.authorization.lifecycle.test_http_callback imp
 from tests.support.connections.fixtures import last_event_sequence
 from tests.support.connections.sqlite_contention import held_read_snapshot
 from tests.support.http.fakes import FakeAuthorityVerifier
+from tests.support.substrate.home import sqlite_storage_provider
 
 from . import test_web_setup as web_fixture
 
@@ -177,7 +178,9 @@ class OAuthClientSetupTests(OAuthDiscoveryScenario, unittest.TestCase):
         self.assertEqual(len(calls), 1)
         current = self.setup._client_setup.inspect(self.connection.connection_id)
         registered = inspect_oauth_client_registration(
-            home=self.home, registration_id=current.payload["registration_id"]
+            storage_provider=sqlite_storage_provider(self.home),
+            home=self.home,
+            registration_id=current.payload["registration_id"],
         )
         self.assertEqual(registered.payload["client_id"], "disposable-public-client")
         self.assertEqual(tuple(registered.payload["default_scopes"]), ())
@@ -199,9 +202,12 @@ class OAuthClientSetupTests(OAuthDiscoveryScenario, unittest.TestCase):
         authorization = self.inspect()
         old_setup = self.setup._client_setup.inspect(self.connection.connection_id)
         old_registration = inspect_oauth_client_registration(
-            home=self.home, registration_id=old_setup.payload["registration_id"]
+            storage_provider=sqlite_storage_provider(self.home),
+            home=self.home,
+            registration_id=old_setup.payload["registration_id"],
         )
         update_connection(
+            storage_provider=sqlite_storage_provider(self.home),
             home=self.home,
             plugin_source_roots=self.roots,
             connection_id=self.connection.connection_id,
@@ -223,6 +229,7 @@ class OAuthClientSetupTests(OAuthDiscoveryScenario, unittest.TestCase):
         ).source
         self.endpoint.close()
         endpoint = AppOAuthCallbackEndpoint(
+            storage_provider=sqlite_storage_provider(self.home),
             app_home=self.home,
             plugin_source_roots=self.roots,
             mounted_runtime=self.commands._mounted,
@@ -254,7 +261,9 @@ class OAuthClientSetupTests(OAuthDiscoveryScenario, unittest.TestCase):
         self.assertEqual(self.inspect(), authorization)
         self.assertEqual(
             inspect_oauth_client_registration(
-                home=self.home, registration_id=old_setup.payload["registration_id"]
+                storage_provider=sqlite_storage_provider(self.home),
+                home=self.home,
+                registration_id=old_setup.payload["registration_id"],
             ),
             old_registration,
         )
@@ -371,7 +380,9 @@ class OAuthClientSetupTests(OAuthDiscoveryScenario, unittest.TestCase):
             original.payload["parents"]["registration_slot_revision"],
         )
         registered = inspect_oauth_client_registration(
-            home=self.home, registration_id=current.payload["registration_id"]
+            storage_provider=sqlite_storage_provider(self.home),
+            home=self.home,
+            registration_id=current.payload["registration_id"],
         )
         self.assertEqual(registered.payload["issuer"], "https://other.example")
         self.assertEqual(registered.payload["client_id"], "other-issuer-client")
@@ -525,6 +536,7 @@ class OAuthClientSetupTests(OAuthDiscoveryScenario, unittest.TestCase):
         # Discard the command owner as a stopped process would. A fresh owner
         # reconstructs the dispatched operation exclusively from durable events.
         recovered = OAuthClientSetupCommands(
+            storage_provider=sqlite_storage_provider(self.home),
             home=self.home,
             plugin_source_roots=self.roots,
             mounted_runtime=self.commands._mounted,

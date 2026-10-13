@@ -1,12 +1,38 @@
+import json
 import tempfile
 import unittest
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager
+from dataclasses import replace
+from datetime import UTC, datetime
 from pathlib import Path
+from threading import Event, Thread
+from unittest.mock import patch
 from uuid import uuid4
 
 from branespace.app.services.agents.sessions.inputs.service import PendingInputs
-from branespace.kernel.domain.agents.sessions.pending_inputs import PendingInputConflict
+from branespace.app.services.agents.sessions.personal.storage import PersonalExecutionStorage
+from branespace.kernel.domain.agents.routing.attempts import (
+    ROUTING_ATTEMPT_BRANE,
+    ROUTING_ATTEMPT_EVENT,
+    ROUTING_ATTEMPT_SOURCE,
+    RoutingAttempt,
+)
+from branespace.kernel.domain.agents.sessions.managed_pending_inputs import (
+    CAPTURE_EVENT,
+    CONTROL_EVENT,
+)
+from branespace.kernel.domain.agents.sessions.pending_inputs import (
+    INPUT_EVENT,
+    INPUT_SOURCE,
+    PendingInput,
+    PendingInputConflict,
+)
+from branespace.kernel.domain.governance.identity import PrincipalScope
 from branespace.kernel.domain.substrate.objects import ObjectId, ObjectNotFoundError
+from branespace.kernel.ports.substrate.transactions import TransactionScopeError
+from tests.integration.substrate.persistence import test_personal_turn_storage as turn_fixture
+from tests.integration.substrate.restore.native import fixture as restore_fixture
 from tests.support.agents.runs.session_service import AUTHORITY_SCOPE, configured_service
 
 
@@ -20,7 +46,7 @@ class PendingInputTests(unittest.TestCase):
             authority_scope=AUTHORITY_SCOPE,
             idempotency_key="queue-session",
         ).session.session_id
-        self.inputs = PendingInputs(self.sessions.app_home)
+        self.inputs = PendingInputs(self.sessions.app_home, execution=self.sessions._execution)
 
     def enqueue(self, text="Next prompt", input_id=None):
         return self.inputs.enqueue(
@@ -29,7 +55,7 @@ class PendingInputTests(unittest.TestCase):
             mode="queue",
             command=dict(
                 family="ordinary",
-                surface={},
+                surface={"authority_scope": AUTHORITY_SCOPE},
                 submission=dict(
                     preset_id=self.profile,
                     preset_revision=self.revision,
@@ -37,6 +63,15 @@ class PendingInputTests(unittest.TestCase):
                     goal=[dict(type="text", text=text)],
                 ),
             ),
+        )
+
+    def admission(self, record):
+        from branespace.app.services.agents.sessions.inputs.admission import (
+            PersonalPendingInputAdmission,
+        )
+
+        return PersonalPendingInputAdmission(
+            self.sessions._execution, record, lambda: {"authority_scope": AUTHORITY_SCOPE}
         )
 
     def test_durable_fifo_edit_reorder_and_exact_revision(self):
@@ -76,7 +111,11 @@ class PendingInputTests(unittest.TestCase):
             self.enqueue("Changed", input_id=key)
         before = self.inputs.snapshot(self.session_id)
         with self.inputs.transaction() as store:
-            store.rebuild()
+            from branespace.data_layer.sqlite.agents.pending_inputs.store import (
+                SQLitePendingInputStore,
+            )
+
+            SQLitePendingInputStore(store._connection).rebuild()
         self.assertEqual(before, self.inputs.snapshot(self.session_id))
 
     def test_concurrent_claim_only_one_dispatch(self):
@@ -162,6 +201,7 @@ class PendingInputTests(unittest.TestCase):
             command_origin="local.http",
             authority_scope=AUTHORITY_SCOPE,
             idempotency_key="pending-input-" + first.input_id,
+            _pending_input_admission=self.admission(claimed),
         )
         self.inputs.hold(claimed, "lost_response")
         snapshot = self.inputs.snapshot(self.session_id)
@@ -181,6 +221,62 @@ class PendingInputTests(unittest.TestCase):
             session_id=self.session_id, revision=snapshot["control"]["revision"], paused=False
         )
         self.assertIsNotNone(self.inputs.claim(self.session_id))
+
+    def test_snapshot_rechecks_explicit_resume_and_edit_before_reconciliation(self):
+        first, later = self.enqueue(), self.enqueue("Before edit")
+        claimed = self.inputs.claim(self.session_id)
+        result = self.sessions.submit_turn(
+            session_id=self.session_id,
+            preset_id=self.profile,
+            preset_revision=self.revision,
+            model_id=None,
+            text_blocks=("Next prompt",),
+            command_origin="local.http",
+            authority_scope=AUTHORITY_SCOPE,
+            idempotency_key="pending-input-" + first.input_id,
+            _pending_input_admission=self.admission(claimed),
+        )
+        self.sessions.cancel_turn(
+            session_id=self.session_id,
+            turn_id=result.turn.turn_id,
+            command_origin="local.http",
+            authority_scope=AUTHORITY_SCOPE,
+            idempotency_key="cancel-before-snapshot",
+        )
+        transaction = self.inputs.transaction
+        concurrent = PendingInputs(self.sessions.app_home, execution=self.sessions._execution)
+        intervened = []
+
+        @contextmanager
+        def intervene(*, readonly=False):
+            with transaction(readonly=readonly) as store:
+                yield store
+            if readonly:
+                # The cancelled turn initially needs reconciliation. A real
+                # operator reviews it and changes the queued intent before the
+                # first reader can acquire a writer; these facts must win.
+                concurrent.control(session_id=self.session_id, revision=0, paused=False)
+                concurrent.edit(
+                    session_id=self.session_id,
+                    input_id=later.input_id,
+                    revision=later.revision,
+                    action="edit",
+                    text="After explicit review",
+                )
+                intervened.append(True)
+
+        with patch.object(self.inputs, "transaction", side_effect=intervene):
+            snapshot = self.inputs.snapshot(self.session_id)
+        self.assertEqual(intervened, [True])
+        self.assertFalse(snapshot["control"]["paused"])
+        self.assertEqual(snapshot["control"]["reviewed_turn_id"], result.turn.turn_id)
+        items = {item["input_id"]: item for item in snapshot["items"]}
+        self.assertEqual(items[first.input_id]["state"], "held")
+        self.assertEqual(items[first.input_id]["reason"], "turn_cancelled")
+        self.assertEqual(
+            items[later.input_id]["command"]["goal"][0]["text"], "After explicit review"
+        )
+        self.assertEqual(self.inputs.claim(self.session_id).input_id, later.input_id)
 
     def test_basic_inference_cannot_be_steered(self):
         self.assertIsNone(self.inputs.snapshot(self.session_id)["steering_turn_id"])
@@ -224,7 +320,11 @@ class PendingInputTests(unittest.TestCase):
                 )
         with self.inputs.transaction() as store:
             self.assertIsNone(store.get(first.input_id))
-            store.rebuild()
+            from branespace.data_layer.sqlite.agents.pending_inputs.store import (
+                SQLitePendingInputStore,
+            )
+
+            SQLitePendingInputStore(store._connection).rebuild()
             self.assertIsNone(store.get(first.input_id))
 
     def test_resume_before_a_running_turn_ends_does_not_acknowledge_future_failure(self):
@@ -239,6 +339,7 @@ class PendingInputTests(unittest.TestCase):
             command_origin="local.http",
             authority_scope=AUTHORITY_SCOPE,
             idempotency_key="pending-input-" + claimed.input_id,
+            _pending_input_admission=self.admission(claimed),
         )
         self.enqueue("Later")
         self.inputs.control(session_id=self.session_id, revision=0, paused=True)
@@ -256,8 +357,466 @@ class PendingInputTests(unittest.TestCase):
     def test_prompt_bytes_are_bounded_and_never_written_to_events(self):
         secret_text = "private queued message only in object storage"
         self.enqueue(secret_text)
-        with self.inputs.transaction() as store:
-            events = store.events.list_events()
+        with self.inputs.execution.provider.session() as session, session.read_snapshot():
+            events = session.events.list_events()
         self.assertNotIn(secret_text, repr(events))
         with self.assertRaises(PendingInputConflict):
             self.enqueue("🙂" * 4097)
+
+
+class PersonalPendingContract:
+    def fixture_execute(self, session, statement, values=()):
+        return session._connection.execute(statement, values)
+
+    initialize = turn_fixture.PersonalTurnContract.initialize
+    args = turn_fixture.PersonalTurnContract.args
+    create = turn_fixture.PersonalTurnContract.create
+    _cancel_for_history = turn_fixture.PersonalTurnContract._cancel_for_history
+
+    def conversation(self):
+        return turn_fixture.create_session(
+            app_home=self.home,
+            clock=lambda: datetime(2026, 10, 6, tzinfo=UTC),
+            storage_provider=self.storage,
+            authority_scope="personal-native-proof",
+            idempotency_key=str(uuid4()),
+            actor_id="local.node.operator",
+            origin="local.http",
+        ).session.session_id
+
+    def record(self, session_id=None):
+        return PendingInput(
+            str(uuid4()),
+            session_id or self.conversation(),
+            "queue",
+            1,
+            "pending",
+            1,
+            "a" * 64,
+            "b" * 64,
+        )
+
+    @contextmanager
+    def transaction(self):
+        with self.storage.session() as session, session.transaction() as scope:
+            yield session, session.personal_inputs.bound(self.principal, scope), scope
+
+    def test_unchanged_snapshot_does_not_wait_for_an_unrelated_writer(self):
+        conversation = self.conversation()
+        inputs = PendingInputs(
+            self.home, execution=PersonalExecutionStorage(self.storage, _legacy_allowed=True)
+        )
+        finished, results, errors = Event(), [], []
+
+        def read():
+            try:
+                results.append(inputs.snapshot(conversation))
+            except BaseException as error:
+                errors.append(error)
+            finally:
+                finished.set()
+
+        thread = Thread(target=read)
+        try:
+            with self.storage.session() as session, session.transaction():
+                thread.start()
+                read_during_writer = finished.wait(1)
+        finally:
+            thread.join(10)
+        self.assertFalse(thread.is_alive())
+        self.assertTrue(read_during_writer, "A queue read waited for unrelated write admission.")
+        self.assertEqual(errors, [])
+        self.assertEqual(results[0]["items"], [])
+        self.assertFalse(results[0]["control"]["paused"])
+
+    def test_reader_has_no_write_authority_and_expires_with_its_context(self):
+        record = self.record()
+        with self.transaction() as (_, writer, __):
+            writer.put(record)
+        with self.storage.session() as session:
+            with (
+                self.assertRaises(TransactionScopeError),
+                session.personal_inputs.reader(self.principal),
+            ):
+                self.fail("A reader without a caller snapshot was admitted.")
+            with session.read_snapshot():
+                before = session.events.list_events()
+                with session.personal_inputs.reader(self.principal) as reader:
+                    self.assertEqual(reader.get(record.input_id), record)
+                    self.assertEqual(reader.list(record.session_id), (record,))
+                    mutations = (
+                        lambda: reader.put(replace(record, input_id=str(uuid4()))),
+                        lambda: reader.advance(record, position=2),
+                        lambda: reader.set_control(
+                            record.session_id, expected_revision=0, paused=True
+                        ),
+                        lambda: reader.record_model_context(
+                            turn_id=str(uuid4()),
+                            run_id=str(uuid4()),
+                            invocation_id=str(uuid4()),
+                            input_ids=(record.input_id,),
+                        ),
+                    )
+                    for mutation in mutations:
+                        with self.assertRaises(TransactionScopeError):
+                            mutation()
+                    self.assertFalse(reader.control(record.session_id)["paused"])
+                with self.assertRaises(TransactionScopeError):
+                    reader.get(record.input_id)
+                self.assertEqual(session.events.list_events(), before)
+
+    def test_reader_rejects_foreign_principal_participants_and_thread(self):
+        conversation = self.conversation()
+        with self.storage.session() as session, session.read_snapshot():
+            with (
+                self.assertRaises(ValueError),
+                session.personal_inputs.reader(PrincipalScope(str(uuid4()), str(uuid4()))),
+            ):
+                self.fail("A foreign principal was admitted.")
+            with session.personal_inputs.reader(self.principal) as reader:
+                with ThreadPoolExecutor(max_workers=1) as executor:
+                    future = executor.submit(reader.control, conversation)
+                    with self.assertRaises(TransactionScopeError):
+                        future.result(timeout=2)
+                with (
+                    patch.object(reader._intake, "_connection", object()),
+                    self.assertRaises(TransactionScopeError),
+                ):
+                    reader.control(conversation)
+                self.assertFalse(reader.control(conversation)["paused"])
+
+    def test_exact_scope_foreign_principal_and_closed_scope_are_refused(self):
+        with self.transaction() as (session, store, scope):
+            foreign = PrincipalScope(str(uuid4()), str(uuid4()))
+            with self.assertRaises(ValueError):
+                session.personal_inputs.bound(foreign, scope)
+            with (
+                patch.object(store._intake, "_connection", object()),
+                self.assertRaises(TransactionScopeError),
+            ):
+                store.sessions()
+        with self.assertRaises(TransactionScopeError):
+            store.sessions()
+
+    def test_control_cas_records_current_history_without_changing_dto(self):
+        conversation = self.conversation()
+        with self.transaction() as (session, store, _):
+            paused = store.set_control(conversation, expected_revision=0, paused=True)
+            self.assertEqual(set(paused), {"session_id", "revision", "paused", "reviewed_turn_id"})
+            self.assertTrue(paused["paused"])
+            _, latest = store._history_pair(CONTROL_EVENT, "session_id", conversation)
+            self.assertEqual(latest.payload["history_id"], session.history.current().history_id)
+            with self.assertRaises(PendingInputConflict):
+                store.set_control(conversation, expected_revision=0, paused=False)
+            self.assertFalse(
+                store.set_control(conversation, expected_revision=1, paused=False)["paused"]
+            )
+
+    def test_foreign_control_history_is_never_current(self):
+        conversation = self.conversation()
+        with self.transaction() as (session, store, _):
+            control = store.set_control(conversation, expected_revision=0, paused=True)
+            session.events.append(
+                event_type=CONTROL_EVENT,
+                source=INPUT_SOURCE,
+                actor_id="local.node.operator",
+                payload={**control, "revision": 2, "history_id": str(uuid4())},
+            )
+            with self.assertRaises(PendingInputConflict):
+                store.control(conversation)
+
+    def test_input_graph_event_and_projection_are_atomic(self):
+        record = self.record()
+        with self.transaction() as (session, store, _):
+            before = session.events.list_events()
+            with (
+                patch.object(
+                    session.relations, "create_relation", side_effect=RuntimeError("injected")
+                ),
+                self.assertRaises(RuntimeError),
+            ):
+                store.put(record)
+            self.assertIsNone(store.get(record.input_id))
+            self.assertIsNone(session.branes.get_brane(record.input_id))
+            self.assertEqual(session.events.list_events(), before)
+
+    def test_stale_revision_immutable_identity_and_missing_relation_refused(self):
+        record = self.record()
+        with self.transaction() as (session, store, _):
+            store.put(record)
+            changed = store.advance(record, position=2)
+            with self.assertRaises(PendingInputConflict):
+                store.advance(record, position=3)
+            with self.assertRaises(PendingInputConflict):
+                store.put(replace(changed, revision=3, request_digest="c" * 64), previous=changed)
+            with (
+                patch.object(session.relations, "get_relation", return_value=None),
+                self.assertRaises(PendingInputConflict),
+            ):
+                store.get(record.input_id)
+
+    def test_missing_terminal_projection_cannot_hide_live_inventory(self):
+        record = self.record()
+        with self.transaction() as (session, store, _):
+            store.put(record)
+            session.events.append(
+                event_type=INPUT_EVENT,
+                source="wrong.owner",
+                actor_id="local.node.operator",
+                payload=record.advance(state="removed").payload(),
+            )
+            self.fixture_execute(
+                session,
+                "DELETE FROM conversation_pending_inputs WHERE input_id = " + self.placeholder,
+                (record.input_id,),
+            )
+            for read in (lambda: store.list(record.session_id), store.sessions):
+                with self.assertRaises(PendingInputConflict):
+                    read()
+
+    def test_claim_survives_pause_but_not_another_dispatch(self):
+        record = self.record()
+        with self.transaction() as (_, store, __):
+            store.put(record)
+            claimed = store.advance(record, state="dispatching")
+            store.set_control(record.session_id, expected_revision=0, paused=True)
+            self.assertEqual(store.require_claim(claimed), claimed)
+            other = self.record(record.session_id)
+            store.put(other)
+            store.advance(other, state="dispatching")
+            with self.assertRaises(ValueError):
+                store.require_claim(claimed)
+
+    def test_managed_capture_is_not_local_queue_authority(self):
+        record = self.record()
+        with self.transaction() as (session, store, _):
+            store.put(record)
+            session.events.append(
+                event_type=CAPTURE_EVENT,
+                source=INPUT_SOURCE,
+                actor_id="foreign.managed",
+                payload={"input_id": record.input_id},
+            )
+            with self.assertRaises(PendingInputConflict):
+                store.get(record.input_id)
+
+    def test_older_malformed_terminal_route_cannot_hide_behind_newer_route(self):
+        conversation = self.conversation()
+        with self.transaction() as (session, store, _):
+            # No route projection is permitted to erase a canonical reservation.
+            # A newer unrelated route used to hide this older invalid closure.
+            for position in range(2):
+                route = RoutingAttempt(
+                    str(uuid4()),
+                    conversation,
+                    "preset_" + "a" * 32,
+                    "rev_" + "b" * 32,
+                    "sha256:" + str(position) * 64,
+                    "sha256:" + "c" * 64,
+                    "d" * 64,
+                )
+                session.events.append(
+                    event_type=ROUTING_ATTEMPT_EVENT,
+                    source=ROUTING_ATTEMPT_SOURCE,
+                    actor_id="local.node.operator",
+                    payload=route.payload(),
+                )
+                session.events.append(
+                    event_type=ROUTING_ATTEMPT_EVENT,
+                    source="wrong.owner" if position == 0 else ROUTING_ATTEMPT_SOURCE,
+                    actor_id="local.node.operator",
+                    payload=route.advance(state="cancelled").payload(),
+                )
+            with self.assertRaises(PendingInputConflict):
+                store.active_route(conversation)
+
+    def test_missing_owner_projection_cannot_erase_recovery_or_reuse_previous_authority(self):
+        record = self.record()
+        with self.transaction() as (session, store, _):
+            store.put(record)
+            self.assertEqual(store.sessions(), (record.session_id,))
+            self.assertEqual(store.get(record.input_id), record)
+            self.fixture_execute(
+                session,
+                "DELETE FROM resource_ownerships WHERE resource_id = " + self.placeholder,
+                (record.session_id,),
+            )
+            for read in (store.sessions, lambda: store.get(record.input_id)):
+                with self.assertRaises(PendingInputConflict):
+                    read()
+
+    def poison_terminal_input(self, *, move=False, completed=False, invalid_interior=False):
+        record = self.record()
+        other = self.conversation() if move else record.session_id
+        with self.transaction() as (session, store, _):
+            store.put(record)
+            if invalid_interior:
+                held = record.advance(state="held")
+                for intermediate in (held, replace(held, revision=3, state="pending")):
+                    session.events.append(
+                        event_type=INPUT_EVENT,
+                        source=INPUT_SOURCE,
+                        actor_id="local.node.operator",
+                        payload=intermediate.payload(),
+                    )
+            changed = replace(
+                record,
+                revision=4 if invalid_interior else 2,
+                state="completed" if completed else "removed",
+                session_id=other,
+                request_digest=record.request_digest
+                if move or completed or invalid_interior
+                else "c" * 64,
+            )
+            event = session.events.append(
+                event_type=INPUT_EVENT,
+                source=INPUT_SOURCE,
+                actor_id="local.node.operator",
+                payload=changed.payload(),
+            )
+            fields = changed.payload()
+            self.fixture_execute(
+                session,
+                "UPDATE conversation_pending_inputs SET "
+                + ", ".join(field + " = " + self.placeholder for field in fields)
+                + ", latest_event_id = "
+                + self.placeholder
+                + " WHERE input_id = "
+                + self.placeholder,
+                (*fields.values(), event.id, record.input_id),
+            )
+            for read in (
+                lambda: store.get(record.input_id),
+                lambda: store.list(record.session_id),
+                store.sessions,
+            ):
+                with self.assertRaises(PendingInputConflict):
+                    read()
+
+    def test_terminal_input_cannot_change_immutable_identity_and_disappear(self):
+        self.poison_terminal_input()
+
+    def test_moved_terminal_input_cannot_disappear_from_its_original_session(self):
+        self.poison_terminal_input(move=True)
+
+    def test_pending_input_cannot_become_completed_without_admission(self):
+        self.poison_terminal_input(completed=True)
+
+    def test_valid_terminal_head_cannot_hide_an_invalid_intermediate_transition(self):
+        self.poison_terminal_input(invalid_interior=True)
+
+    def test_missing_latest_cancelled_turn_cannot_bypass_queue_review(self):
+        turn = self._cancel_for_history(self.create())
+        record = self.record(turn.conversation_id)
+        with self.transaction() as (session, store, _):
+            store.put(record)
+            self.fixture_execute(
+                session,
+                "DELETE FROM conversation_agent_turns WHERE turn_id = " + self.placeholder,
+                (turn.turn_id,),
+            )
+        pending = PendingInputs(self.home, execution=PersonalExecutionStorage(self.storage))
+        with self.assertRaises(PendingInputConflict):
+            pending.claim(record.session_id)
+        with self.transaction() as (_, store, __):
+            self.assertEqual(store.get(record.input_id), record)
+
+    def test_terminal_route_cannot_change_immutable_identity_and_disappear(self):
+        conversation = self.conversation()
+        route = RoutingAttempt(
+            str(uuid4()),
+            conversation,
+            "preset_" + "a" * 32,
+            "rev_" + "b" * 32,
+            "sha256:" + "a" * 64,
+            "sha256:" + "c" * 64,
+            "d" * 64,
+        )
+        with self.transaction() as (session, store, _):
+            first = session.events.append(
+                event_type=ROUTING_ATTEMPT_EVENT,
+                source=ROUTING_ATTEMPT_SOURCE,
+                actor_id="local.node.operator",
+                payload=route.payload(),
+            )
+            session.branes.create_brane(
+                brane_id=route.attempt_id,
+                brane_type=ROUTING_ATTEMPT_BRANE,
+                source_event_id=first.id,
+            )
+            changed = replace(
+                route, revision=2, state="cancelled", request_digest="sha256:" + "b" * 64
+            )
+            latest = session.events.append(
+                event_type=ROUTING_ATTEMPT_EVENT,
+                source=ROUTING_ATTEMPT_SOURCE,
+                actor_id="local.node.operator",
+                payload=changed.payload(),
+            )
+            fields = dict(
+                attempt_id=changed.attempt_id,
+                conversation_id=conversation,
+                request_key_digest=changed.request_key_digest,
+                state=changed.state,
+                revision=changed.revision,
+                turn_id=None,
+                latest_event_id=latest.id,
+                payload_json=json.dumps(changed.payload(), sort_keys=True, separators=(",", ":")),
+            )
+            self.fixture_execute(
+                session,
+                "INSERT INTO conversation_routing_attempts ("
+                + ", ".join(fields)
+                + ") VALUES ("
+                + ", ".join(self.placeholder for _ in fields)
+                + ")",
+                tuple(fields.values()),
+            )
+            with self.assertRaises(PendingInputConflict):
+                store.active_route(conversation)
+
+    def test_routing_digest_uses_its_registered_digest_contract(self):
+        with self.transaction() as (_, store, __):
+            self.assertIsNone(store.route_by_request("sha256:" + "a" * 64))
+            with self.assertRaises(ValueError):
+                store.route_by_request("a" * 64)
+
+
+class SQLitePersonalPendingTests(PersonalPendingContract, unittest.TestCase):
+    placeholder = "?"
+    setUp = turn_fixture.SQLitePersonalTurnTests.setUp
+
+
+class PostgreSQLPersonalPendingTests(
+    PersonalPendingContract, restore_fixture.PostgreSQLRestoreFixture
+):
+    placeholder = "%s"
+
+    def setUp(self):
+        super().setUp()
+        self.home = Path(self.enterContext(tempfile.TemporaryDirectory())) / "unselected-home"
+        with self.provider().session(readonly=True) as session, session.read_snapshot():
+            initial = session.history.current()
+        self.storage = self.provider(initial)
+        self.initialize()
+
+    def test_restored_history_cannot_reinterpret_personal_queue_control(self):
+        conversation = self.conversation()
+        with self.transaction() as (_, store, __):
+            store.set_control(conversation, expected_revision=0, paused=True)
+        history = self.enroll()
+        namespace = self.bound_namespace(history)
+        departed = namespace.drain()
+        transition = self.transition(history, departed)
+        with (
+            namespace.restoration(expected_history=history, departed=departed) as lease,
+            lease.transaction() as (_, scope),
+        ):
+            current = lease.publish_history(transition, scope=scope)
+        self.storage = self.provider(current)
+        with (
+            self.storage.session() as session,
+            session.transaction() as scope,
+            self.assertRaises(PendingInputConflict),
+        ):
+            session.personal_inputs.bound(self.principal, scope)

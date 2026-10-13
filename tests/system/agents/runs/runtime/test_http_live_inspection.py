@@ -26,15 +26,12 @@ from branespace.app.services.agents.runs.sequential.execution.foreground.executi
 from branespace.app.services.agents.runs.sequential.http.challenge.live_control import (
     _SequentialHttpLiveControlSlot,
 )
-from branespace.app.services.agents.runs.sequential.http.commands.sqlite_metadata import (
-    SQLiteSequentialHttpDurableMetadataAdapter,
-)
 from branespace.app.services.agents.runs.sequential.http.owner.live_execution import (
     _ProductionSequentialHttpLiveRunControl,
     _TerminalSettlement,
 )
 from branespace.app.services.agents.runs.sequential.http.owner.live_inspection import (
-    SQLiteSequentialHttpLiveInspector,
+    SequentialHttpLiveInspector,
 )
 from branespace.app.services.agents.runs.sequential.http.owner.production_owner import (
     SequentialHttpConsumedRunIdentity,
@@ -42,9 +39,6 @@ from branespace.app.services.agents.runs.sequential.http.owner.production_owner 
 from branespace.app.services.agents.runs.sequential.inspection.inspection import (
     SequentialAgentRunInspection,
     SequentialAgentRunInspector,
-)
-from branespace.app.services.agents.runs.sequential.inspection.sqlite import (
-    SQLiteSequentialInspectionSnapshotReader,
 )
 from branespace.app.services.agents.runs.sequential.preparation.initial import (
     cli_approval as cli_approval,
@@ -77,8 +71,15 @@ from tests.support.agents.sequential.runtime import (
     AGENT_PROVIDER_ID,
     sequential_runtime_fixture,
 )
+from tests.support.agents.storage_inspection.commands import (
+    SQLiteSequentialHttpDurableMetadataAdapter,
+)
+from tests.support.agents.storage_inspection.runs import (
+    SQLiteSequentialInspectionSnapshotReader,
+)
 from tests.support.computer.resources.mounts import _patched_host_facts
 from tests.support.models import provider_options as model_fixtures
+from tests.support.substrate.home import sqlite_storage_provider
 
 _MODEL_SENTINEL = "LIVE_MODEL_CONTENT_MUST_STAY_TRANSIENT"
 _COMPUTER_SENTINEL = "LIVE_COMPUTER_CONTENT_MUST_STAY_TRANSIENT"
@@ -741,8 +742,12 @@ def _inspection_endpoint(
 ) -> AppSequentialAgentRunsHttpEndpoint:
     endpoint = object.__new__(AppSequentialAgentRunsHttpEndpoint)
     endpoint._app_home = app_home
+    endpoint._storage_provider = sqlite_storage_provider(app_home)
+    endpoint._expected_history = None
     endpoint._challenge_custody = _SlotCustody(slot)
-    endpoint._live_inspector = SQLiteSequentialHttpLiveInspector(app_home=app_home)
+    endpoint._live_inspector = SequentialHttpLiveInspector(
+        storage_provider=sqlite_storage_provider(app_home), expected_history=None
+    )
     return endpoint
 
 

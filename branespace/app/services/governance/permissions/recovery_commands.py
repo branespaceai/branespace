@@ -11,9 +11,14 @@ from branespace.kernel.domain.governance.commands import (
     CommandValidationError,
 )
 from branespace.kernel.domain.governance.permissions import RiskClass
+from branespace.kernel.ports.governance.permissions import PermissionGrantReadError
 from branespace.kernel.services.commands import CommandPolicy, CommandPolicyDenied
 
-from .commands import PermissionGrantCommandError, _grant_permission_through_lifecycle
+from .commands import (
+    PermissionGrantCommandError,
+    PermissionGrantCommandOutcomeUnknown,
+    _grant_permission_through_lifecycle,
+)
 from .dtos import (
     PermissionPromptabilityInspectionResult,
     PermissionRecoveryCommandResult,
@@ -28,6 +33,7 @@ from .promptability_queries import (
     SYSTEM_PERMISSION_GATE_PROMPT_CAPABILITY_NAME,
     inspect_system_permission_gate_promptability,
 )
+from .storage import select_permission_storage
 
 RECOVERY_RECOVERED = "recovered"
 RECOVERY_NOT_RECOVERED = "not_recovered"
@@ -51,12 +57,17 @@ class PermissionRecoveryCommandError(RuntimeError):
     """Raised when fixed permission recovery cannot be attempted."""
 
 
+class PermissionRecoveryCommandOutcomeUnknown(PermissionRecoveryCommandError):
+    """The fixed recovery grant may have committed; inspection is required."""
+
+
 def recover_system_permission_gate_prompt(
     *,
     home: Path | None,
     plugin_source_roots: Iterable[Path] = (),
     command_origin: str | None,
     actor_id: str | None = None,
+    storage_provider=None,
 ) -> PermissionRecoveryCommandResult:
     if command_origin != LOCAL_CLI_COMMAND_ORIGIN:
         raise PermissionRecoveryCommandError(RECOVERY_COMMAND_ORIGIN_REASON)
@@ -65,6 +76,7 @@ def recover_system_permission_gate_prompt(
         home=home,
         plugin_source_roots=plugin_source_roots,
         actor_id=actor_id,
+        storage_provider=storage_provider,
     )
 
 
@@ -74,6 +86,7 @@ def recover_system_permission_gate_prompt_from_local_http(
     plugin_source_roots: Iterable[Path] = (),
     command_origin: str | None,
     actor_id: str | None = None,
+    storage_provider=None,
 ) -> PermissionRecoveryCommandResult:
     require_permission_recovery_command_allowed(
         command_origin=command_origin,
@@ -83,6 +96,7 @@ def recover_system_permission_gate_prompt_from_local_http(
         home=home,
         plugin_source_roots=plugin_source_roots,
         actor_id=actor_id,
+        storage_provider=storage_provider,
     )
 
 
@@ -108,13 +122,27 @@ def _recover_system_permission_gate_prompt_after_admission(
     home: Path | None,
     plugin_source_roots: Iterable[Path],
     actor_id: str | None,
+    storage_provider=None,
 ) -> PermissionRecoveryCommandResult:
     if plugin_source_roots is None:
         plugin_source_roots = ()
 
+    try:
+        provider = select_permission_storage(home, storage_provider)
+    except PermissionGrantReadError:
+        # A failed selection never becomes a mutation in this attempt. Preserve
+        # the existing unavailable diagnostic response even if storage appears
+        # while that read-only diagnostic is being constructed.
+        return not_recovered_result(
+            inspect_system_permission_gate_promptability(
+                home=home, plugin_source_roots=plugin_source_roots
+            ),
+            actor_id=actor_id,
+        )
     promptability = inspect_system_permission_gate_promptability(
         home=home,
         plugin_source_roots=plugin_source_roots,
+        storage_provider=provider,
     )
     if not recovery_is_allowed(promptability):
         return not_recovered_result(promptability, actor_id=actor_id)
@@ -126,7 +154,12 @@ def _recover_system_permission_gate_prompt_after_admission(
             capability_name=SYSTEM_PERMISSION_GATE_PROMPT_CAPABILITY_NAME,
             risk_class=RiskClass.HIGH.value,
             actor_id=actor_id,
+            storage_provider=provider,
         )
+    except PermissionGrantCommandOutcomeUnknown:
+        raise PermissionRecoveryCommandOutcomeUnknown(
+            "Permission recovery outcome is unconfirmed; inspect before retrying."
+        ) from None
     except PermissionGrantCommandError as exc:
         raise PermissionRecoveryCommandError(str(exc)) from exc
 

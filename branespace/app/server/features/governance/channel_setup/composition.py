@@ -9,6 +9,7 @@ from branespace.app.services.governance.channel_setup.service import (
     ChannelSetupService,
     ChannelSetupUnavailable,
 )
+from branespace.kernel.ports.agents.conversation_storage import ConversationStorageProvider
 from branespace.surfaces.http.features.governance.channel_setup.contracts import (
     ChannelSetupEndpointConflict,
     ChannelSetupEndpointInvalid,
@@ -24,10 +25,12 @@ class AppChannelSetupEndpoint:
         plugin_source_roots: Iterable[Path],
         mounted_runtime: MountedPluginRuntime,
         supervisor: object,
+        storage_provider: ConversationStorageProvider,
         presenter_registry: object,
         shell_origin: str | None,
     ) -> None:
         self._service = ChannelSetupService(
+            storage_provider=storage_provider,
             home=app_home,
             roots=tuple(plugin_source_roots),
             mounted=mounted_runtime,
@@ -71,3 +74,40 @@ class AppChannelSetupEndpoint:
             raise ChannelSetupEndpointUnavailable from None
         except ValueError:
             raise ChannelSetupEndpointInvalid from None
+
+
+def compose_channel_services(
+    *,
+    home,
+    roots,
+    mounted,
+    storage_provider,
+    presenter_registry,
+    shell_origin,
+    lifecycle_admission,
+    database_is_current,
+):
+    """Compose the local channel host and its setup surface with one retained store."""
+    from branespace.app.services.governance.remote_channels.supervisor import ChannelHostSupervisor
+
+    supervisor = (
+        ChannelHostSupervisor(
+            home=home,
+            roots=roots,
+            mounted=mounted,
+            storage_provider=storage_provider,
+            lifecycle_admission=lifecycle_admission,
+        )
+        if database_is_current
+        else None
+    )
+    endpoint = AppChannelSetupEndpoint(
+        app_home=home,
+        plugin_source_roots=roots,
+        mounted_runtime=mounted,
+        supervisor=supervisor,
+        storage_provider=storage_provider,
+        presenter_registry=presenter_registry,
+        shell_origin=shell_origin,
+    )
+    return supervisor, endpoint

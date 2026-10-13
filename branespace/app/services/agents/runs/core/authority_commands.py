@@ -1,26 +1,26 @@
 from __future__ import annotations
 
-from collections.abc import Iterable
-from contextlib import closing
-from dataclasses import dataclass
+from collections.abc import Iterable, Sequence
+from dataclasses import dataclass, field
 from pathlib import Path
 
-from branespace.app.services.extensions.runtime import load_plugin_runtime_providers
+from branespace.app.services.extensions.runtime import (
+    PluginRuntimeLoadingResult,
+    current_runtime_loading_result,
+    load_plugin_runtime_providers,
+)
+from branespace.app.services.governance.permissions.storage import (
+    runtime_authority_snapshot,
+    runtime_authority_transaction,
+)
 from branespace.bootstrap.home.paths import resolve_home
-from branespace.data_layer.sqlite.database.manager import (
-    DATABASE_OPERATION_ERRORS,
-    connect_database,
-    database_path,
-)
-from branespace.data_layer.sqlite.governance.permissions.scoped_store import (
-    SQLiteScopedPermissionGrantStore,
-)
-from branespace.data_layer.sqlite.substrate.events.store import SQLiteEventStore
-from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
 from branespace.kernel.domain.agents.runs.agent_run_primitives import (
     AGENT_RUN_AUTHORITY_GRANT_COMMAND,
     AGENT_RUN_AUTHORITY_REVOKE_COMMAND,
     AGENT_RUN_CAPABILITY_NAME,
+)
+from branespace.kernel.domain.extensions.preparation_changes import (
+    ProfilePreparationChangesUnavailable,
 )
 from branespace.kernel.domain.governance.commands import (
     LOCAL_CLI_COMMAND_ORIGIN,
@@ -33,7 +33,17 @@ from branespace.kernel.domain.governance.scoped_permissions import (
     ScopedPermissionGrantStatus,
     ScopedPermissionValidationError,
 )
-from branespace.kernel.ports.substrate.transactions import TransactionOutcomeUnknownError
+from branespace.kernel.domain.substrate.storage import CoreStorageUnavailable
+from branespace.kernel.ports.agents.conversation_storage import (
+    ConversationStorageError,
+)
+from branespace.kernel.ports.extensions.configuration import PluginConfigurationStorageError
+from branespace.kernel.ports.extensions.runtime_storage import PluginRuntimeStorageProvider
+from branespace.kernel.ports.governance.permissions import ScopedPermissionGrantReadError
+from branespace.kernel.ports.substrate.transactions import (
+    TransactionError,
+    TransactionOutcomeUnknownError,
+)
 from branespace.kernel.services.commands import CommandPolicy, CommandPolicyDenied
 from branespace.kernel.services.permissions.scoped_grants import (
     ScopedPermissionGrantService,
@@ -46,7 +56,6 @@ from .bindings import (
 )
 from .dtos import AgentRunAuthorityCommandResult
 
-HOME_NOT_INITIALIZED_REASON = "Branespace home is not initialized; run `branespace init` first."
 AUTHORITY_GRANT_OUTCOME_UNKNOWN_REASON = "Agent run authority grant outcome is unknown."
 AUTHORITY_REVOKE_OUTCOME_UNKNOWN_REASON = "Agent run authority revoke outcome is unknown."
 AUTHORITY_GRANT_FAILED_REASON = "Agent run authority grant failed."
@@ -70,15 +79,22 @@ class AgentRunAuthorityCommandError(RuntimeError):
     """Raised when exact agent-run authority cannot be granted or revoked."""
 
 
+class AgentRunAuthorityOutcomeUnknown(AgentRunAuthorityCommandError):
+    """The authority transaction or its acknowledgement could not be confirmed."""
+
+
 @dataclass(frozen=True, slots=True)
 class DerivedAgentRunAuthority:
     app_home: Path
     prepared_binding: PreparedAgentRunBinding
+    runtime: PluginRuntimeLoadingResult = field(repr=False)
+    storage_provider: PluginRuntimeStorageProvider = field(repr=False)
 
 
 def grant_agent_run_authority(
     *,
     home: Path | None,
+    storage_provider: PluginRuntimeStorageProvider,
     caller_plugin_id: str,
     agent_provider_id: str,
     model_provider_id: str,
@@ -94,6 +110,7 @@ def grant_agent_run_authority(
     )
     derived = derive_agent_run_authority(
         home=home,
+        storage_provider=storage_provider,
         caller_plugin_id=caller_plugin_id,
         agent_provider_id=agent_provider_id,
         model_provider_id=model_provider_id,
@@ -104,9 +121,13 @@ def grant_agent_run_authority(
     scope = prepared.authority_scope
 
     try:
-        with closing(connect_database(database_path(derived.app_home))) as connection:
-            grant_store = SQLiteScopedPermissionGrantStore(connection)
-            existing = grant_store.get(
+        with runtime_authority_transaction(
+            home=derived.app_home,
+            runtime_loading_result=derived.runtime,
+            storage_provider=derived.storage_provider,
+        ) as (session, transaction_scope):
+            grant_store = session.scoped_permissions
+            existing, _ = grant_store.get_current_with_event_revision(
                 caller_plugin_id=prepared.caller_plugin_id,
                 capability_name=AGENT_RUN_CAPABILITY_NAME,
                 risk_class=prepared.agent_provider.risk_class,
@@ -121,9 +142,10 @@ def grant_agent_run_authority(
             )
             record = ScopedPermissionGrantService(
                 grants=grant_store,
-                events=SQLiteEventStore(connection),
-                transactions=SQLiteUnitOfWork(connection),
-            ).grant(
+                events=session.events,
+                transactions=session.transactions,
+            ).grant_in_current_transaction(
+                scope=transaction_scope,
                 caller_plugin_id=prepared.caller_plugin_id,
                 capability_name=AGENT_RUN_CAPABILITY_NAME,
                 risk_class=prepared.agent_provider.risk_class,
@@ -133,10 +155,16 @@ def grant_agent_run_authority(
                 actor_id=actor_id,
             )
     except TransactionOutcomeUnknownError as exc:
-        raise AgentRunAuthorityCommandError(AUTHORITY_GRANT_OUTCOME_UNKNOWN_REASON) from exc
+        raise AgentRunAuthorityOutcomeUnknown(AUTHORITY_GRANT_OUTCOME_UNKNOWN_REASON) from exc
     except (PermissionValidationError, ScopedPermissionValidationError) as exc:
         raise AgentRunAuthorityCommandError(str(exc)) from exc
-    except DATABASE_OPERATION_ERRORS as exc:
+    except (
+        CoreStorageUnavailable,
+        ConversationStorageError,
+        ProfilePreparationChangesUnavailable,
+        ScopedPermissionGrantReadError,
+        TransactionError,
+    ) as exc:
         raise AgentRunAuthorityCommandError(AUTHORITY_GRANT_FAILED_REASON) from exc
 
     return _result_from_derived_authority(
@@ -151,6 +179,7 @@ def grant_agent_run_authority(
 def revoke_agent_run_authority(
     *,
     home: Path | None,
+    storage_provider: PluginRuntimeStorageProvider,
     caller_plugin_id: str,
     agent_provider_id: str,
     model_provider_id: str,
@@ -166,6 +195,7 @@ def revoke_agent_run_authority(
     )
     derived = derive_agent_run_authority(
         home=home,
+        storage_provider=storage_provider,
         caller_plugin_id=caller_plugin_id,
         agent_provider_id=agent_provider_id,
         model_provider_id=model_provider_id,
@@ -176,12 +206,24 @@ def revoke_agent_run_authority(
     scope = prepared.authority_scope
 
     try:
-        with closing(connect_database(database_path(derived.app_home))) as connection:
+        with runtime_authority_transaction(
+            home=derived.app_home,
+            runtime_loading_result=derived.runtime,
+            storage_provider=derived.storage_provider,
+        ) as (session, transaction_scope):
+            session.scoped_permissions.get_current_with_event_revision(
+                caller_plugin_id=prepared.caller_plugin_id,
+                capability_name=AGENT_RUN_CAPABILITY_NAME,
+                risk_class=prepared.agent_provider.risk_class,
+                authority_scope_schema_id=scope.schema_id,
+                authority_scope_digest=scope.digest,
+            )
             result = ScopedPermissionGrantService(
-                grants=SQLiteScopedPermissionGrantStore(connection),
-                events=SQLiteEventStore(connection),
-                transactions=SQLiteUnitOfWork(connection),
-            ).revoke(
+                grants=session.scoped_permissions,
+                events=session.events,
+                transactions=session.transactions,
+            ).revoke_in_current_transaction(
+                scope=transaction_scope,
                 caller_plugin_id=prepared.caller_plugin_id,
                 capability_name=AGENT_RUN_CAPABILITY_NAME,
                 risk_class=prepared.agent_provider.risk_class,
@@ -190,10 +232,16 @@ def revoke_agent_run_authority(
                 actor_id=actor_id,
             )
     except TransactionOutcomeUnknownError as exc:
-        raise AgentRunAuthorityCommandError(AUTHORITY_REVOKE_OUTCOME_UNKNOWN_REASON) from exc
+        raise AgentRunAuthorityOutcomeUnknown(AUTHORITY_REVOKE_OUTCOME_UNKNOWN_REASON) from exc
     except (PermissionValidationError, ScopedPermissionValidationError) as exc:
         raise AgentRunAuthorityCommandError(str(exc)) from exc
-    except DATABASE_OPERATION_ERRORS as exc:
+    except (
+        CoreStorageUnavailable,
+        ConversationStorageError,
+        ProfilePreparationChangesUnavailable,
+        ScopedPermissionGrantReadError,
+        TransactionError,
+    ) as exc:
         raise AgentRunAuthorityCommandError(AUTHORITY_REVOKE_FAILED_REASON) from exc
 
     status = (
@@ -226,21 +274,24 @@ def require_agent_run_authority_command_allowed(
 def derive_agent_run_authority(
     *,
     home: Path | None,
+    storage_provider: PluginRuntimeStorageProvider,
     caller_plugin_id: str,
     agent_provider_id: str,
     model_provider_id: str,
     model_id: str,
     plugin_source_roots: Iterable[Path],
 ) -> DerivedAgentRunAuthority:
+    if storage_provider is None:
+        raise TypeError("Authority commands require startup-supplied storage.")
     app_home = resolve_home(home)
-    db_path = database_path(app_home)
-    if not db_path.is_file():
-        raise AgentRunAuthorityCommandError(HOME_NOT_INITIALIZED_REASON)
-
-    runtime_snapshot = load_plugin_runtime_providers(
-        home=app_home,
-        plugin_source_roots=plugin_source_roots,
-    )
+    try:
+        runtime_snapshot = load_plugin_runtime_providers(
+            home=app_home,
+            plugin_source_roots=plugin_source_roots,
+            storage_provider=storage_provider,
+        )
+    except CoreStorageUnavailable, ConversationStorageError, PluginConfigurationStorageError:
+        raise AgentRunAuthorityCommandError("Selected authority storage is unavailable.") from None
     try:
         prepared = prepare_agent_run_binding(
             runtime_snapshot=runtime_snapshot,
@@ -251,7 +302,12 @@ def derive_agent_run_authority(
         )
     except AgentRunBindingError as exc:
         raise AgentRunAuthorityCommandError(str(exc)) from exc
-    return DerivedAgentRunAuthority(app_home=app_home, prepared_binding=prepared)
+    return DerivedAgentRunAuthority(
+        app_home=app_home,
+        prepared_binding=prepared,
+        runtime=runtime_snapshot,
+        storage_provider=storage_provider,
+    )
 
 
 def _result_from_derived_authority(
@@ -288,3 +344,42 @@ def _result_from_derived_authority(
         grant_found=grant_found,
         already_revoked=already_revoked,
     )
+
+
+def read_current_scoped_grants(store, grants):
+    """Validate each current row against its canonical event in the caller's snapshot."""
+    return tuple(
+        store.get_current_with_event_revision(
+            caller_plugin_id=grant.caller_plugin_id,
+            capability_name=grant.capability_name,
+            risk_class=grant.risk_class,
+            authority_scope_schema_id=grant.authority_scope_schema_id,
+            authority_scope_digest=grant.authority_scope_digest,
+        )[0]
+        for grant in grants
+    )
+
+
+def read_required_from_store(store, derived):
+    records = read_current_scoped_grants(
+        store, tuple(requirement.grant() for requirement in derived.requirements)
+    )
+    validate_record_scopes(records, requirements=derived.requirements)
+    return records
+
+
+def read_required_snapshot(derived, *, runtime_snapshot, storage_provider):
+    with runtime_authority_snapshot(
+        home=derived.app_home,
+        storage_provider=storage_provider,
+        runtime_loading_result=current_runtime_loading_result(runtime_snapshot),
+    ) as session:
+        return read_required_from_store(session.scoped_permissions, derived)
+
+
+def validate_record_scopes(records: Sequence, *, requirements: Sequence):
+    if len(records) != len(requirements) or any(
+        record is not None and record.authority_scope != requirement.scope
+        for record, requirement in zip(records, requirements, strict=True)
+    ):
+        raise ScopedPermissionGrantReadError("Exact authority state is unavailable.")

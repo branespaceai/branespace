@@ -3,19 +3,17 @@ from __future__ import annotations
 from pathlib import Path
 
 from branespace.bootstrap.home.paths import resolve_home
-from branespace.data_layer.sqlite.database.manager import database_path
-from branespace.data_layer.sqlite.extensions.plugin_settings.store import (
-    PluginSettingsReadError,
-    read_plugin_settings,
-)
-from branespace.data_layer.sqlite.extensions.plugin_settings.store import (
-    list_plugin_settings as read_plugin_settings_list,
-)
 from branespace.kernel.domain.extensions.plugin_settings import (
     PluginSettingsSnapshot,
     PluginSettingsValidationError,
     validate_plugin_settings_plugin_id,
 )
+from branespace.kernel.ports.agents.conversation_storage import ConversationStorageError
+from branespace.kernel.ports.extensions.configuration import (
+    PluginConfigurationProvider,
+    PluginConfigurationStorageError,
+)
+from branespace.kernel.ports.substrate.transactions import TransactionError
 
 from .dtos import (
     PluginSettingsInspectResult,
@@ -40,15 +38,22 @@ def get_plugin_settings(
     *,
     home: Path | None,
     plugin_id: str,
+    storage_provider: PluginConfigurationProvider,
 ) -> PluginSettingsInspectResult:
     app_home = resolve_home(home)
     normalized_plugin_id = _validate_plugin_id(plugin_id)
-    db_path = database_path(app_home)
-    if not db_path.is_file():
-        raise PluginSettingsQueryError(PLUGIN_SETTINGS_QUERY_UNAVAILABLE_REASON)
     try:
-        snapshot = read_plugin_settings(db_path, plugin_id=normalized_plugin_id)
-    except (PluginSettingsReadError, ValueError) as exc:
+        with (
+            storage_provider.session(readonly=True) as session,
+            session.read_snapshot(),
+        ):
+            snapshot = session.settings.get(plugin_id=normalized_plugin_id)
+    except (
+        PluginConfigurationStorageError,
+        ConversationStorageError,
+        TransactionError,
+        ValueError,
+    ) as exc:
         raise PluginSettingsQueryError(PLUGIN_SETTINGS_QUERY_UNAVAILABLE_REASON) from exc
     if snapshot is None:
         raise PluginSettingsNotFoundError("plugin settings snapshot not found.")
@@ -62,15 +67,22 @@ def list_plugin_settings(
     *,
     home: Path | None,
     limit: int = DEFAULT_PLUGIN_SETTINGS_LIMIT,
+    storage_provider: PluginConfigurationProvider,
 ) -> PluginSettingsListResult:
     app_home = resolve_home(home)
     normalized_limit = _validate_limit(limit)
-    db_path = database_path(app_home)
-    if not db_path.is_file():
-        raise PluginSettingsQueryError(PLUGIN_SETTINGS_QUERY_UNAVAILABLE_REASON)
     try:
-        snapshots = read_plugin_settings_list(db_path, limit=normalized_limit)
-    except (PluginSettingsReadError, ValueError) as exc:
+        with (
+            storage_provider.session(readonly=True) as session,
+            session.read_snapshot(),
+        ):
+            snapshots = session.settings.list(limit=normalized_limit)
+    except (
+        PluginConfigurationStorageError,
+        ConversationStorageError,
+        TransactionError,
+        ValueError,
+    ) as exc:
         raise PluginSettingsQueryError(PLUGIN_SETTINGS_QUERY_UNAVAILABLE_REASON) from exc
     results = tuple(plugin_settings_snapshot_result(snapshot) for snapshot in snapshots)
     return PluginSettingsListResult(

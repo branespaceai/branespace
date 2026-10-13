@@ -54,6 +54,7 @@ from tests.support.extensions.contract_sidecars import (
     subclass_claim_runtime_source,
     valid_runtime_source,
 )
+from tests.support.substrate.home import sqlite_storage_provider
 
 
 class PluginRuntimeContractSidecarIntegrationTests(unittest.TestCase):
@@ -586,6 +587,7 @@ class PluginRuntimeContractSidecarIntegrationTests(unittest.TestCase):
                 runtime_loading_result=runtime,
             )
             invocation = invoke_capability_provider(
+                storage_provider=sqlite_storage_provider(fixture.app_home),
                 home=fixture.app_home,
                 caller_plugin_id=CALLER_PLUGIN_ID,
                 capability_name=CAPABILITY_NAME,

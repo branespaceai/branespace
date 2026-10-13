@@ -60,6 +60,7 @@ from branespace.kernel.domain.memory.memory_operation_authority import (
 from branespace.kernel.domain.models.model_inference_authority import (
     ModelInferenceAuthorityScope,
 )
+from branespace.kernel.ports.substrate.native_stats import NativeStatsRepository
 from branespace.kernel.ports.substrate.secrets import SecretVault
 
 
@@ -92,8 +93,10 @@ def invoke_memory_aware_agent_run_from_local_operator(
     plugin_source_roots: Iterable[Path],
     vault: SecretVault | None = None,
     agent_run_invocation_id: str | None = None,
+    native_stats_repository: NativeStatsRepository | None = None,
 ) -> AgentRunInvocationResult | MemoryAwareAgentRunInvocationResult:
     return _invoke_memory_aware_agent_run(
+        native_stats_repository=native_stats_repository,
         home=home,
         request_payload=request_payload,
         profile_plan=profile_plan,
@@ -121,8 +124,10 @@ def _invoke_memory_aware_agent_run_from_local_http_with_id(
     plugin_source_roots: Iterable[Path],
     vault: SecretVault | None,
     agent_run_invocation_id: str,
+    native_stats_repository: NativeStatsRepository | None = None,
 ) -> AgentRunInvocationResult | MemoryAwareAgentRunInvocationResult:
     return _invoke_memory_aware_agent_run(
+        native_stats_repository=native_stats_repository,
         home=home,
         request_payload=request_payload,
         profile_plan=profile_plan,
@@ -152,6 +157,7 @@ def _invoke_memory_aware_agent_run(
     vault: SecretVault | None,
     agent_run_invocation_id: str | None,
     direct_http_authorized: bool,
+    native_stats_repository: NativeStatsRepository | None = None,
 ) -> AgentRunInvocationResult | MemoryAwareAgentRunInvocationResult:
     admission = _admit_memory_aware_agent_run_command(
         command_origin=command_origin,
@@ -276,6 +282,7 @@ def _invoke_memory_aware_agent_run(
 
     try:
         coordinated = _coordinate_agent_run_memory_aware_execution(
+            native_stats_repository=native_stats_repository,
             prepared_execution=prepared,
             request=request,
             agent_run_invocation_id=invocation_id,

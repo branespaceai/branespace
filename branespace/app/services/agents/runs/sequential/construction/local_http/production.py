@@ -31,8 +31,8 @@ from branespace.app.services.agents.runs.sequential.execution.foreground.executi
 from branespace.app.services.agents.runs.sequential.http.challenge.live_control import (
     SequentialHttpLiveControlPublication,
 )
-from branespace.app.services.agents.runs.sequential.http.commands.sqlite_metadata import (
-    SQLiteSequentialHttpDurableMetadataAdapter,
+from branespace.app.services.agents.runs.sequential.http.commands.metadata import (
+    SequentialHttpDurableMetadataClassifier,
 )
 from branespace.app.services.agents.runs.sequential.http.construction.idempotency import (
     _KNOWN_FAILURE_STATES,
@@ -142,7 +142,7 @@ class ProductionSequentialHttpResponseConstructionExecutor:
         app_home: Path,
         authority_scope: str,
         gates: ComputerExecutionProcessGates,
-        classifier: SQLiteSequentialHttpDurableMetadataAdapter,
+        classifier: SequentialHttpDurableMetadataClassifier,
         model_input_capture=None,
     ) -> None:
         if (
@@ -153,7 +153,10 @@ class ProductionSequentialHttpResponseConstructionExecutor:
                 app_home=resolve_home(app_home),
             )
             or type(gates) is not ComputerExecutionProcessGates
-            or type(classifier) is not SQLiteSequentialHttpDurableMetadataAdapter
+            or not all(
+                callable(getattr(classifier, name, None))
+                for name in ("classify_start", "classify_cancellation")
+            )
         ):
             del _guard, app_home, authority_scope, gates, classifier
             raise TypeError(_UNAVAILABLE) from None
@@ -314,7 +317,7 @@ def _open_production_sequential_http_response_construction_executor(
     app_home: Path,
     verified_authority_scope: str,
     computer_process_gates: ComputerExecutionProcessGates,
-    metadata_classifier: SQLiteSequentialHttpDurableMetadataAdapter,
+    metadata_classifier: SequentialHttpDurableMetadataClassifier,
     model_input_capture=None,
 ) -> ProductionSequentialHttpResponseConstructionExecutor:
     owner = None

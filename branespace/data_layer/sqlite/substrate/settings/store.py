@@ -27,6 +27,15 @@ class SQLiteSettingsStore:
     def __init__(self, connection: sqlite3.Connection) -> None:
         self._connection = connection
 
+    def list_for_scope(self, *, scope_type: str, scope_id: str, limit: int) -> tuple[Setting, ...]:
+        scope_type = require_non_empty("scope_type", scope_type)
+        scope_id = require_non_empty("scope_id", scope_id)
+        if type(limit) is not int or not 1 <= limit <= 100:
+            raise SettingsValidationError("limit must be between 1 and 100.")
+        return _settings_for_scope(
+            self._connection, scope_type=scope_type, scope_id=scope_id, limit=limit
+        )
+
     def set_value(
         self,
         *,
@@ -98,30 +107,29 @@ def read_settings_for_scope(
     try:
         connection = connect_readonly_database(path)
         try:
-            rows = connection.execute(
-                """
-                SELECT scope_type, scope_id, key, value_json, created_at, updated_at
-                FROM settings
-                WHERE scope_type = ? AND scope_id = ?
-                  AND NOT (scope_type = ? AND key = ?)
-                ORDER BY key
-                LIMIT ?
-                """,
-                (
-                    scope_type,
-                    scope_id,
-                    PLUGIN_SETTINGS_SCOPE_TYPE,
-                    PLUGIN_SETTINGS_DOCUMENT_KEY,
-                    limit,
-                ),
-            ).fetchall()
-            return tuple(setting_from_row(row) for row in rows)
+            return _settings_for_scope(
+                connection, scope_type=scope_type, scope_id=scope_id, limit=limit
+            )
         finally:
             connection.close()
     except (OSError, sqlite3.Error, OverflowError) as exc:
         raise SettingsReadError(SETTINGS_READ_FAILED_REASON) from exc
     except SettingsValidationError as exc:
         raise SettingsReadError(SETTINGS_INVALID_REASON) from exc
+
+
+def _settings_for_scope(connection, *, scope_type, scope_id, limit):
+    rows = connection.execute(
+        """
+        SELECT scope_type, scope_id, key, value_json, created_at, updated_at
+        FROM settings
+        WHERE scope_type = ? AND scope_id = ?
+          AND NOT (scope_type = ? AND key = ?)
+        ORDER BY key COLLATE BINARY LIMIT ?
+        """,
+        (scope_type, scope_id, PLUGIN_SETTINGS_SCOPE_TYPE, PLUGIN_SETTINGS_DOCUMENT_KEY, limit),
+    ).fetchall()
+    return tuple(setting_from_row(row) for row in rows)
 
 
 def setting_from_row(row: sqlite3.Row) -> Setting:

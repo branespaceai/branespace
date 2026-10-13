@@ -47,6 +47,7 @@ from tests.support.extensions.mcp_gateway import (
     stage_gateway,
     tool,
 )
+from tests.support.substrate.home import sqlite_storage_provider
 
 SOURCE = "ai.branespace.integration.mcp"
 
@@ -65,12 +66,16 @@ class RemoteCatalogProfileOptionsTests(unittest.TestCase):
             durable_quarantined_physical_resource_lock_ids=(),
         )[0].descriptor.resource_reference
         self.authority = RemoteCatalogAuthority(
-            home=self.home, plugin_source_roots=(self.root,), mounted_runtime=self.mounted
+            storage_provider=sqlite_storage_provider(self.home),
+            home=self.home,
+            plugin_source_roots=(self.root,),
+            mounted_runtime=self.mounted,
         )
         self.addCleanup(self.authority.close)
         self.discovery = RemoteCatalogDiscovery(authority=self.authority)
         self.addCleanup(self.discovery.close)
         self.service = FunctionToolPresetService(
+            storage_provider=sqlite_storage_provider(self.home),
             home=self.home,
             plugin_source_roots=(self.root,),
             mounted_runtime=self.mounted,
@@ -84,6 +89,7 @@ class RemoteCatalogProfileOptionsTests(unittest.TestCase):
         )
         self.http = handler.__wrapped__.__globals__["http"]
         connection = create_connection(
+            storage_provider=sqlite_storage_provider(self.home),
             home=self.home,
             plugin_source_roots=(self.root,),
             connection_type_id=SOURCE + ".public",
@@ -92,6 +98,7 @@ class RemoteCatalogProfileOptionsTests(unittest.TestCase):
             secret_refs={},
             **ORIGIN,
         )
+        self.connection_id = connection.connection_id
         query = {"source_id": SOURCE + ".source.public", "connection_id": connection.connection_id}
         options = self.authority.client_options(**query)
         save_client_selection(self.authority, query=query, options=options)
@@ -150,14 +157,23 @@ class RemoteCatalogProfileOptionsTests(unittest.TestCase):
                 [item["source_class"] for item in saved.function_tool_bindings],
                 ["remote_mcp", "typed_capability"],
             )
-            reader = FunctionToolPresetService(home=self.home)
+            reader = FunctionToolPresetService(
+                home=self.home, storage_provider=sqlite_storage_provider(self.home)
+            )
             self.addCleanup(reader.close)
             self.assertEqual(reader.get(saved.preset_id), saved)
             from branespace.app.server.features.agents.sequential_agent_run_composition_presets.function_tools import (
-                _projection,
+                AppFunctionToolPresetEndpoint,
             )
 
-            projected = _projection(reader.get(saved.preset_id))
+            endpoint = AppFunctionToolPresetEndpoint(
+                app_home=self.home,
+                plugin_source_roots=(self.root,),
+                mounted_runtime=self.mounted,
+                storage_provider=sqlite_storage_provider(self.home),
+            )
+            self.addCleanup(endpoint.close)
+            projected = endpoint.get_preset(preset_id=saved.preset_id)
             refreshed = self.options(observation.operation_id)
             for selection in projected.function_tool_bindings:
                 current = next(
@@ -165,7 +181,10 @@ class RemoteCatalogProfileOptionsTests(unittest.TestCase):
                     for item in refreshed.options
                     if item.selection_key == selection.selection_key
                 )
-                self.assertIsNone(selection.connection_id)
+                self.assertEqual(
+                    selection.connection_id,
+                    self.connection_id if selection.source_class == "remote_mcp" else None,
+                )
                 self.assertIsNone(selection.catalog_operation_id)
                 self.assertEqual(selection.review_digest, current.review_digest)
                 self.assertNotEqual(selection.binding_id, current.binding_id)

@@ -8,6 +8,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
+from branespace.app.runtime.storage.selection import initialize_selected_core
 from branespace.app.services.relevance.maintenance.contracts import (
     RelevanceHostProjectionEmbeddingPreplan,
     RelevanceHostProjectionMaintenanceUnavailable,
@@ -17,6 +18,7 @@ from branespace.app.services.relevance.maintenance.planner_protocol import (
     RelevanceHostProjectionEmbeddingTarget,
 )
 from branespace.app.services.relevance.maintenance.planning import RelevanceHostProjectionPlanner
+from branespace.app.services.relevance.persistence.projections import RelevanceProjectionStorage
 from branespace.app.services.relevance.sources.compatibility import (
     RelevancePromotedSourceCompatibility,
     RelevanceSourceSemanticsChanged,
@@ -28,10 +30,8 @@ from branespace.app.services.relevance.sources.coordinates import (
 )
 from branespace.app.services.relevance.sources.routes import resolve_relevance_route
 from branespace.data_layer.sqlite.database.manager import (
-    SQLiteDatabaseSessionFactory,
     connect_database,
     database_path,
-    initialize_database,
 )
 from branespace.data_layer.sqlite.extensions.plugin_settings.store import SQLitePluginSettingsStore
 from branespace.data_layer.sqlite.extensions.runtime.store import SQLiteRuntimeStore
@@ -66,6 +66,7 @@ from branespace.kernel.services.extensions.plugin_settings.service import Plugin
 from branespace.kernel.services.extensions.runtime.service import RuntimeService
 from tests.integration.relevance.maintenance import test_coordination_sqlite as coordination
 from tests.integration.relevance.maintenance._fixtures import NOW, digest, metadata
+from tests.support.substrate.home import sqlite_storage_provider
 from tests.unit.app.services.plugin_runtime.test_relevance_provider_facets import activated_fixture
 from tests.unit.app.services.relevance._route_fixtures import (
     mounted_runtime,
@@ -85,7 +86,10 @@ class SourceReleaseCompatibilityTests(unittest.TestCase):
         directory = tempfile.TemporaryDirectory()
         self.addCleanup(directory.cleanup)
         self.home = Path(directory.name)
-        initialize_database(self.home)
+        initialize_selected_core(self.home)
+        self.storage = RelevanceProjectionStorage(
+            self.home, storage_provider=sqlite_storage_provider(self.home)
+        )
         self.connection = connect_database(database_path(self.home))
         self.addCleanup(self.connection.close)
         self.transactions = SQLiteUnitOfWork(self.connection)
@@ -100,6 +104,7 @@ class SourceReleaseCompatibilityTests(unittest.TestCase):
             self.source.authority, "local", None if initial is None else initial.revision
         )
         self.mounted = mounted_runtime(
+            storage_provider=self.storage.provider,
             provider_plugin_id="ai.branespace.relevance.local_vector",
             app_home=self.home,
             supports=(
@@ -222,12 +227,13 @@ class SourceReleaseCompatibilityTests(unittest.TestCase):
                 query_mode=RelevanceQueryMode.AUTHORITY_QUERY, data_egress_class="local_process"
             ),
         ).sealed_route
-        coordinate = resolve_core_local_domain_record_relevance_source_coordinate(
-            database_sessions=SQLiteDatabaseSessionFactory(database_path(self.home)),
-            source=source_value,
-            selected_authority=selected_value,
-            sealed_route=sealed,
-        )
+        with self.storage.open(readonly=True) as storage, storage.snapshot():
+            coordinate = resolve_core_local_domain_record_relevance_source_coordinate(
+                source_storage=storage.source,
+                source=source_value,
+                selected_authority=selected_value,
+                sealed_route=sealed,
+            )
         return sealed, coordinate
 
     def persist_scope(self, scope, *, revoked=False):
@@ -262,6 +268,12 @@ class SourceReleaseCompatibilityTests(unittest.TestCase):
                 },
             )
 
+    def read_scope(self):
+        with self.storage.open(readonly=True) as storage, storage.snapshot():
+            return read_promoted_maintenance_scope(
+                app_home=self.home, promoted_record=self.record, storage=storage
+            )
+
     def prove(self, *, source_value=None, selected_value=None, coordinate_change=None, **overrides):
         source_value = source_value or self.current
         selected_value = selected_value or self.selected
@@ -277,7 +289,8 @@ class SourceReleaseCompatibilityTests(unittest.TestCase):
             promoted_record=self.record,
         )
         values.update(overrides)
-        return prove_promoted_source_compatibility(**values)
+        with self.storage.open(readonly=True) as storage, storage.snapshot():
+            return prove_promoted_source_compatibility(**values, storage=storage)
 
     def test_business_logic_release_reuses_scope_evidence_without_writes(self):
         before = self.connection.total_changes
@@ -310,7 +323,7 @@ class SourceReleaseCompatibilityTests(unittest.TestCase):
             )
         )
         self.assertEqual(
-            read_promoted_maintenance_scope(app_home=self.home, promoted_record=self.record),
+            self.read_scope(),
             self.scope,
         )
         self.assertFalse(
@@ -526,18 +539,16 @@ class SourceReleaseCompatibilityTests(unittest.TestCase):
         route, coordinate = self.route(changed, self.selected)
         fresh_preplan = self.fresh_preplan(route)
         resolve = Mock(return_value=fresh_preplan)
-        sessions = SQLiteDatabaseSessionFactory(database_path(self.home))
         planner = RelevanceHostProjectionPlanner(
             app_home=self.home,
             plugin_source_roots=(),
             mounted_runtime=self.mounted,
-            database_sessions=sessions,
             resolve_embedding_preplan=resolve,
             complete_provider_plan=Mock(side_effect=AssertionError("inspection must not index")),
         )
         service = SimpleNamespace(
             _planner=planner,
-            _database_sessions=sessions,
+            _read_storage=planner._read_storage,
             _require_authorization=Mock(),
         )
         before = self.connection.execute("SELECT COUNT(*) FROM events").fetchone()[0]

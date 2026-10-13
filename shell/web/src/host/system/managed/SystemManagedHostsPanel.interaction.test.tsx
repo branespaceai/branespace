@@ -1,0 +1,188 @@
+import { createSignal, type JSX } from "solid-js";
+import { render } from "solid-js/web";
+import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
+import type { CoreStorageInfo, CoreStorageOperations } from "../../../contracts/onboarding/coreStorage";
+import type { ManagedContextOperations } from "../../../contracts/onboarding/managedContexts";
+import { SystemManagedHostsPanel } from "./SystemManagedHostsPanel";
+import { SystemDatabasePanel } from "./SystemDatabasePanel";
+import { SystemBraneIdPanel } from "./SystemBraneIdPanel";
+
+const id = "10000000-0000-4000-8000-000000000001";
+const info: CoreStorageInfo = {
+  engine: "oracle", provider_id: "fixture.oracle", profile: "personal-core.v1", available: true,
+  home: "/private/example core", store_id: id, history_id: id, selection_revision: 2,
+  details: [{ label: "Database host", value: "localhost", help: "The database server." },
+    { label: "Oracle SID", value: "FREE", help: "" }],
+};
+const disposers: (() => void)[] = [];
+beforeEach(() => {
+  vi.stubGlobal("ResizeObserver", class { observe() {} unobserve() {} disconnect() {} });
+  vi.spyOn(window, "scrollTo").mockImplementation(() => {});
+});
+afterEach(() => { disposers.splice(0).forEach(dispose => dispose()); document.body.replaceChildren(); Reflect.deleteProperty(navigator, "clipboard"); vi.restoreAllMocks(); vi.unstubAllGlobals(); });
+function mount(component: () => JSX.Element) {
+  const element = document.createElement("div"); document.body.append(element); disposers.push(render(component, element));
+}
+function button(label: string) {
+  const result = [...document.querySelectorAll<HTMLButtonElement>("button")].find(el => el.textContent?.trim() === label || el.getAttribute("aria-label") === label);
+  if (!result) throw new Error(`Missing button: ${label}`);
+  return result;
+}
+
+describe("Managed Hosts settings", () => {
+  test("standard tabs defer the database read until selected and preserve the host selector mount", async () => {
+    const inspect = vi.fn<CoreStorageOperations["inspect"]>().mockResolvedValue(info);
+    const selector = vi.fn();
+    mount(() => <SystemManagedHostsPanel storage={{ inspect }} active onOpenRegistries={vi.fn()} onWorkspaceSelectorMount={selector} />);
+    expect(button("Hosts").getAttribute("aria-selected")).toBe("true");
+    expect(inspect).not.toHaveBeenCalled(); expect(selector).toHaveBeenCalledTimes(1);
+    button("Database").click();
+    await vi.waitFor(() => expect(document.body.textContent).toContain("Connection verified"));
+    expect(inspect).toHaveBeenCalledTimes(1);
+    expect(document.querySelector('[aria-label="Database connection details"]')?.textContent).toContain("Oracle SIDFREE");
+    expect(button("About Database host").getAttribute("aria-describedby")).toBeTruthy();
+    const identity = button("Provider and storage identity"), maintenance = button("Database maintenance");
+    expect(identity.closest(".br-accordion")).toBe(maintenance.closest(".br-accordion"));
+    identity.focus(); identity.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
+    maintenance.focus(); maintenance.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
+    expect(identity.getAttribute("aria-expanded")).toBe("true");
+    expect(maintenance.getAttribute("aria-expanded")).toBe("true");
+    expect(document.body.textContent).toContain("branespace storage-maintain --home '/private/example core'");
+    maintenance.dispatchEvent(new KeyboardEvent("keydown", { key: " ", bubbles: true, cancelable: true }));
+    expect(maintenance.getAttribute("aria-expanded")).toBe("false");
+    expect(identity.getAttribute("aria-expanded")).toBe("true");
+    button("Manage host connections").click();
+    expect(button("Hosts").getAttribute("aria-selected")).toBe("true");
+    expect(selector).toHaveBeenCalledTimes(1);
+  });
+
+  test("leaving Database aborts inspection and ignores late success", async () => {
+    const [active, setActive] = createSignal(true);
+    let finish!: (value: CoreStorageInfo) => void;
+    const inspect = vi.fn<CoreStorageOperations["inspect"]>(() => new Promise(resolve => { finish = resolve; }));
+    mount(() => <SystemDatabasePanel operations={{ inspect }} active={active()} onOpenHosts={vi.fn()} />);
+    expect(document.body.textContent).toContain("Checking this Core’s database");
+    const signal = inspect.mock.calls[0]![0]!.signal!;
+    setActive(false); expect(signal.aborted).toBe(true);
+    finish(info); await Promise.resolve();
+    expect(document.body.textContent).not.toContain("Connection verified");
+    expect(document.body.textContent).not.toContain("Checked at");
+  });
+
+  test("maintenance commands preserve the selected home and the copied walkthrough includes stop, restart and verification", async () => {
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText } });
+    const inspect = vi.fn<CoreStorageOperations["inspect"]>().mockResolvedValue({ ...info, home: "/private/user's $(example) core" });
+    mount(() => <SystemDatabasePanel operations={{ inspect }} active onOpenHosts={vi.fn()} />);
+    await vi.waitFor(() => expect(document.body.textContent).toContain("Connection verified"));
+    button("Database maintenance").click();
+    const quotedHome = "'/private/user'\\''s $(example) core'";
+    button("Copy maintenance command").click();
+    await vi.waitFor(() => expect(writeText).toHaveBeenLastCalledWith(`branespace storage-maintain --home ${quotedHome}`));
+    button("Copy shutdown command").click();
+    await vi.waitFor(() => expect(writeText).toHaveBeenLastCalledWith(`branespace shell shutdown --home ${quotedHome}`));
+    document.querySelector<HTMLInputElement>('input[type="radio"][value="source"]')!.click();
+    expect(document.body.textContent).not.toContain("Copy shutdown command");
+    button("Copy maintenance command").click();
+    await vi.waitFor(() => expect(writeText).toHaveBeenLastCalledWith(`.venv/bin/python -m branespace storage-maintain --home ${quotedHome}`));
+    button("Copy walkthrough").click();
+    await vi.waitFor(() => expect(document.body.textContent).toContain("Walkthrough copied"));
+    const guide = writeText.mock.lastCall![0] as string;
+    expect(guide).toContain("Control + C");
+    expect(guide).toContain(`.venv/bin/python -m branespace storage-maintain --home ${quotedHome}`);
+    expect(guide).toContain("Core storage maintenance settled");
+    expect(guide).toContain("same Core run configuration and click Run");
+    expect(guide).toContain("original serve or shell launch command");
+    expect(guide).toContain("Check database");
+    expect(guide).toContain("If maintenance is interrupted");
+    expect(guide).not.toContain("shell shutdown");
+    expect(inspect).toHaveBeenCalledTimes(1);
+  });
+
+  test("a blocked clipboard keeps maintenance instructions available and permits retry", async () => {
+    const writeText = vi.fn().mockRejectedValueOnce(new Error("private clipboard details")).mockResolvedValue(undefined);
+    Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText } });
+    mount(() => <SystemDatabasePanel operations={{ inspect: async () => info }} active onOpenHosts={vi.fn()} />);
+    await vi.waitFor(() => expect(document.body.textContent).toContain("Connection verified"));
+    button("Database maintenance").click(); button("Copy walkthrough").click();
+    await vi.waitFor(() => expect(document.body.textContent).toContain("copy them manually"));
+    expect(document.body.textContent).not.toContain("private clipboard details");
+    expect(document.body.textContent).toContain("Start Core again");
+    expect(button("Copy walkthrough").disabled).toBe(false);
+    button("Copy walkthrough").click();
+    await vi.waitFor(() => expect(document.body.textContent).toContain("Walkthrough copied"));
+    expect(document.body.textContent).not.toContain("copy them manually");
+  });
+
+  test("host OS changes terminal instructions and Windows remains an explicit PowerShell preview", async () => {
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText } });
+    const home = "C:\\Users\\O'Brien\\brane home";
+    mount(() => <SystemDatabasePanel operations={{ inspect: async () => ({ ...info, home }) }} active onOpenHosts={vi.fn()} />);
+    await vi.waitFor(() => expect(document.body.textContent).toContain("Connection verified"));
+    button("Database maintenance").click();
+    document.querySelector<HTMLInputElement>('input[value="macos"]')!.click();
+    expect(document.body.textContent).toContain("Command + Space");
+    document.querySelector<HTMLInputElement>('input[value="linux"]')!.click();
+    expect(document.body.textContent).toContain("On Linux, open Terminal");
+    expect(document.body.textContent).not.toContain("Command + Space");
+    document.querySelector<HTMLInputElement>('input[value="windows"]')!.click();
+    document.querySelector<HTMLInputElement>('input[value="source"]')!.click();
+    expect(document.body.textContent).toContain("PowerShell, not Command Prompt");
+    expect(document.body.textContent).toContain("not available on Windows in this Core build yet");
+    expect(document.body.textContent).toContain(".\\.venv\\Scripts\\python.exe -m branespace storage-maintain --home 'C:\\Users\\O''Brien\\brane home'");
+    expect(button("Copy maintenance command").disabled).toBe(true);
+    button("Copy walkthrough").click();
+    await vi.waitFor(() => expect(document.body.textContent).toContain("Walkthrough copied"));
+    expect(writeText.mock.lastCall![0]).toContain("Host operating system: Windows");
+    expect(writeText.mock.lastCall![0]).toContain("not available on Windows in this Core build yet");
+    document.querySelector<HTMLInputElement>('input[value="linux"]')!.click();
+    expect(button("Copy maintenance command").disabled).toBe(false);
+    expect(document.body.textContent).not.toContain("Walkthrough copied");
+  });
+
+  test("a failed check clears previous health and offers a visible retry", async () => {
+    const inspect = vi.fn<CoreStorageOperations["inspect"]>().mockResolvedValueOnce(info).mockRejectedValueOnce(new Error("raw sensitive failure"));
+    mount(() => <SystemDatabasePanel operations={{ inspect }} active onOpenHosts={vi.fn()} />);
+    await vi.waitFor(() => expect(document.body.textContent).toContain("Connection verified"));
+    button("Check database").click();
+    await vi.waitFor(() => expect(document.body.textContent).toContain("Database details could not be checked"));
+    expect(document.body.textContent).not.toContain("Connection verified");
+    expect(document.body.textContent).not.toContain("raw sensitive failure");
+    expect(button("Check database").disabled).toBe(false);
+    expect(button("Check database").dataset.variant).toBe("secondary");
+  });
+
+  test("unreachable storage shows its configuration without claiming a verified connection", async () => {
+    mount(() => <SystemDatabasePanel operations={{ inspect: async () => ({ ...info, available: false }) }} active onOpenHosts={vi.fn()} />);
+    await vi.waitFor(() => expect(document.body.textContent).toContain("Connection unavailable"));
+    expect(document.body.textContent).toContain("Oracle SIDFREE");
+    expect(document.body.textContent).not.toContain("Connection verified");
+  });
+
+  test("braneID distinguishes optional identity, managed sign-in and website links", async () => {
+    const hosts = vi.fn(), registries = vi.fn();
+    const operations = { list: vi.fn().mockResolvedValue([]) } as unknown as ManagedContextOperations;
+    mount(() => <SystemBraneIdPanel operations={operations} active onOpenHosts={hosts} onOpenRegistries={registries} />);
+    await vi.waitFor(() => expect(document.body.textContent).toContain("No managed identity connections saved"));
+    expect(document.body.textContent).toContain("Personal Branespace works without a braneID account");
+    expect(document.body.textContent).toContain("public self-registration is not enabled");
+    expect(document.body.textContent).toContain("does not link this Personal Core");
+    const link = document.querySelector<HTMLAnchorElement>('a[href="https://id.branespace.ai"]')!;
+    expect(link.rel).toBe("noopener noreferrer"); expect(link.dataset.variant).toBe("secondary");
+    button("Connect or sign in to a host").click(); expect(hosts).toHaveBeenCalledOnce();
+    button("Manage plugin registries").click(); expect(registries).toHaveBeenCalledOnce();
+  });
+
+  test("untrusted issuer text never becomes a script or credential-bearing link", async () => {
+    const operations = { list: vi.fn().mockResolvedValue([
+      { state: "active", configuration: { service_origin: "https://host.example", issuer: "javascript:alert(1)" } },
+      { state: "active", configuration: { service_origin: "https://host.example", issuer: "https://user:password@id.example" } },
+      { state: "active", configuration: { service_origin: "https://host.example", issuer: "https://id.example/company" } },
+    ]) } as unknown as ManagedContextOperations;
+    mount(() => <SystemBraneIdPanel operations={operations} active onOpenHosts={vi.fn()} onOpenRegistries={vi.fn()} />);
+    await vi.waitFor(() => expect(document.querySelectorAll('a[href="https://id.example/company"]').length).toBe(1));
+    expect(document.querySelector('a[href^="javascript:"]')).toBeNull();
+    expect(document.querySelector('a[href*="password"]')).toBeNull();
+  });
+});

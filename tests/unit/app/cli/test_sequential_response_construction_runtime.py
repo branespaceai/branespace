@@ -14,7 +14,6 @@ from branespace.app.cli.sequential.sequential_response_construction_output impor
     LocalCliSequentialResponseConstructionOutput,
 )
 from branespace.app.cli.sequential.sequential_response_construction_runtime import (
-    _best_effort_close,
     _canonical_source_roots,
     _complete_construction_output,
     _emit_projected_result,
@@ -24,6 +23,9 @@ from branespace.app.cli.sequential.sequential_response_construction_runtime impo
 from branespace.app.cli.sequential.sequential_response_construction_sink import (
     LocalCliSequentialResponseConstructionCompletion,
     LocalCliSequentialResponseConstructionCompletionState,
+)
+from branespace.app.cli.sequential.sequential_response_construction_terminal import (
+    _best_effort_close,
 )
 from branespace.app.services.agents.runs.sequential.execution.foreground.execution import (
     _open_sequential_agent_foreground_execution_owner,

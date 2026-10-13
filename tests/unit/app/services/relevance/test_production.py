@@ -9,9 +9,9 @@ from threading import Event
 from types import SimpleNamespace
 from unittest.mock import MagicMock, call, patch
 
+from branespace.app.runtime.storage.selection import initialize_selected_core
 from branespace.app.services.extensions.domain_records.catalog import ActivatedDomainRecordType
 from branespace.app.services.extensions.management.settings import (
-    PluginSettingsInspectResult,
     PluginSettingsSnapshotResult,
 )
 from branespace.app.services.relevance.maintenance.contracts import (
@@ -40,7 +40,11 @@ from branespace.app.services.relevance.sources.coordinates import (
     RELEVANCE_HOST_LOCAL_SOURCE_COORDINATE_SCHEMA_ID,
     RelevanceHostLocalSourceCoordinate,
 )
-from branespace.data_layer.sqlite.database.manager import initialize_database_with_result
+from branespace.data_layer.sqlite.database.manager import (
+    SQLiteDatabaseSessionFactory,
+    database_path,
+    initialize_database_with_result,
+)
 from branespace.data_layer.sqlite.extensions.domain_records.store import (
     SQLiteDomainRecordProjectionStore,
 )
@@ -66,6 +70,7 @@ from branespace.kernel.domain.relevance.host_projection_jobs import (
     RelevanceHostProjectionFacetSet,
 )
 from branespace.kernel.domain.substrate.operational_failures import OperationalStatusUnavailable
+from tests.support.substrate.home import sqlite_storage_provider
 from tests.unit.app.services.relevance._route_fixtures import (
     facets,
     mounted_runtime,
@@ -172,7 +177,7 @@ class ProductionRelevanceCompositionTests(unittest.TestCase):
             finally:
                 release_retry.set()
                 composition.stop()
-            maintenance_stop.assert_called_once_with()
+            maintenance_stop.assert_called_once_with(timeout_seconds=None)
             resolve_binding.assert_not_called()
             invoke_planner.assert_not_called()
             select_embedding.assert_not_called()
@@ -235,16 +240,22 @@ class ProductionRelevanceCompositionTests(unittest.TestCase):
                 ):
                     composition.stop()
                 self.assertIs(raised.exception, failure)
-                self.assertEqual(workers.mock_calls, [call.maintenance_stop(), call.receipt_stop()])
+                self.assertEqual(
+                    workers.mock_calls,
+                    [call.maintenance_stop(timeout_seconds=None), call.receipt_stop()],
+                )
 
     def lifecycle_composition(self):
         temporary = tempfile.TemporaryDirectory()
         self.addCleanup(temporary.cleanup)
         home = Path(temporary.name)
+        initialize_selected_core(home)
         return create_production_relevance_composition(
             app_home=home,
             plugin_source_roots=(home,),
-            mounted_runtime=mounted_runtime(app_home=home, source_roots=(home,)),
+            mounted_runtime=mounted_runtime(
+                app_home=home, source_roots=(home,), storage_provider=sqlite_storage_provider(home)
+            ),
         )
 
     def test_query_recovery_rechecks_local_dependencies_without_provider_callbacks(self):
@@ -263,6 +274,7 @@ class ProductionRelevanceCompositionTests(unittest.TestCase):
         selected = SimpleNamespace(binding=binding, facts=facts, authority_scope=object())
         resolver = object.__new__(_ProductionRelevanceResolver)
         resolver._app_home = Path("/unused")
+        resolver._storage = MagicMock()
         resolver._plugin_source_roots = ()
         resolver._current_planner_facts = MagicMock(return_value=facts)
         resolver._select_embedding = MagicMock(side_effect=AssertionError("no metadata calls"))
@@ -281,14 +293,17 @@ class ProductionRelevanceCompositionTests(unittest.TestCase):
             event_sequence=1,
         )
         initial = {
-            "lifecycle_records_for_home": ((lifecycle,), None),
-            "activation_statuses_for_home": ({binding.provider_plugin_id: activation}, None),
-            "get_plugin_settings": SimpleNamespace(snapshot={"revision": "1"}),
-            "resolve_global_default_connection": SimpleNamespace(
+            "configuration_facts_for_session": (
+                (lifecycle,),
+                {binding.provider_plugin_id: activation},
+            ),
+            "plugin_settings_snapshot_result": {"revision": "1"},
+            "resolve_global_default_connection_in_session": SimpleNamespace(
                 available=True, connection={"connection_id": "first"}
             ),
         }
         with ExitStack() as stack:
+            stack.enter_context(patch(prefix + "planner_configuration"))
             readers = {
                 name: stack.enter_context(patch(prefix + name, return_value=value))
                 for name, value in initial.items()
@@ -304,37 +319,45 @@ class ProductionRelevanceCompositionTests(unittest.TestCase):
             )
             self.assertIsNotNone(guard)
             guard()
-            maintenance.assert_called_once_with(app_home=resolver._app_home, authority_scope=scope)
+            maintenance.assert_called_once_with(
+                authority_scope=scope,
+                storage=resolver._storage.open.return_value.__enter__.return_value,
+            )
             embedding.assert_called_once_with(
-                app_home=resolver._app_home,
                 caller_plugin_id="example.vector",
                 authority_scope=selected.authority_scope,
                 binding_digest=binding.digest,
+                storage=resolver._storage,
             )
             drift = {
-                "lifecycle_records_for_home": (
+                "lifecycle": (
                     (SimpleNamespace(**{**vars(lifecycle), "updated_at": "second"}),),
-                    None,
+                    {binding.provider_plugin_id: activation},
                 ),
-                "activation_statuses_for_home": (
+                "activation": (
+                    (lifecycle,),
                     {
                         binding.provider_plugin_id: SimpleNamespace(
                             **{**vars(activation), "event_sequence": 2}
                         )
                     },
-                    None,
                 ),
-                "get_plugin_settings": SimpleNamespace(snapshot={"revision": "2"}),
-                "resolve_global_default_connection": SimpleNamespace(
+                "plugin_settings_snapshot_result": {"revision": "2"},
+                "resolve_global_default_connection_in_session": SimpleNamespace(
                     available=True, connection={"connection_id": "second"}
                 ),
             }
             for name, changed in drift.items():
                 with self.subTest(dependency=name):
-                    readers[name].return_value = changed
+                    reader = (
+                        "configuration_facts_for_session"
+                        if name in {"lifecycle", "activation"}
+                        else name
+                    )
+                    readers[reader].return_value = changed
                     with self.assertRaises(ValueError):
                         guard()
-                    readers[name].return_value = initial[name]
+                    readers[reader].return_value = initial[reader]
             resolver._current_planner_facts.return_value = SimpleNamespace(
                 **{**vars(facts), "settings_revision": "2"}
             )
@@ -353,7 +376,7 @@ class ProductionRelevanceCompositionTests(unittest.TestCase):
     def test_query_recovery_unreadable_capture_does_not_supply_recovery_proof(self):
         resolver = SimpleNamespace(_app_home=Path("/unused"))
         with patch(
-            "branespace.app.services.relevance.runtime.query_recovery.lifecycle_records_for_home",
+            "branespace.app.services.relevance.runtime.query_recovery.planner_configuration",
             side_effect=OSError("unavailable"),
         ):
             self.assertIsNone(
@@ -408,12 +431,10 @@ class ProductionRelevanceCompositionTests(unittest.TestCase):
                 "properties": {"mode": {"type": "string", "minLength": 1, "maxLength": 32}},
             },
         )
-        resolver._activated_provider = MagicMock(
-            return_value=SimpleNamespace(
-                plugin_id=artifact.plugin_id,
-                version=artifact.plugin_version,
-                manifest_digest=artifact.manifest_digest,
-            )
+        activated = SimpleNamespace(
+            plugin_id=artifact.plugin_id,
+            version=artifact.plugin_version,
+            manifest_digest=artifact.manifest_digest,
         )
         resolver._planner_facet = MagicMock()
         resolver._eligible_embedding_targets = MagicMock(return_value=())
@@ -427,27 +448,26 @@ class ProductionRelevanceCompositionTests(unittest.TestCase):
             updated_at="",
         )
         prefix = "branespace.app.services.relevance.runtime.production."
-        with (
-            patch(
-                prefix + "resolve_activated_plugin_settings_schema", return_value=artifact
-            ) as schema,
-            patch(prefix + "get_plugin_settings") as settings,
-        ):
+        with patch(prefix + "read_planner_configuration") as configuration:
             for stale in (
                 replace(current, plugin_version="1.2.2"),
                 replace(current, manifest_digest=_digest("b")),
             ):
                 with self.subTest(stale_version=stale.plugin_version):
-                    settings.return_value = PluginSettingsInspectResult(home, stale)
+                    configuration.return_value = activated, artifact, stale
                     with self.assertRaises(RelevanceSettingsReviewNeeded) as raised:
                         resolver._current_planner_facts(MagicMock())
                     self.assertEqual(raised.exception.review.plugin_id, artifact.plugin_id)
                     self.assertEqual(raised.exception.review.saved_version, stale.plugin_version)
                     resolver._eligible_embedding_targets.assert_not_called()
-            settings.return_value = PluginSettingsInspectResult(home, current)
+            configuration.return_value = activated, artifact, current
             facts = resolver._current_planner_facts(MagicMock())
             self.assertEqual(facts.validated_settings, current.settings)
-            schema.return_value = replace(artifact, manifest_digest=_digest("c"))
+            configuration.return_value = (
+                activated,
+                replace(artifact, manifest_digest=_digest("c")),
+                current,
+            )
             with self.assertRaises(ValueError):
                 resolver._current_planner_facts(MagicMock())
 
@@ -471,50 +491,47 @@ class ProductionRelevanceCompositionTests(unittest.TestCase):
             granted_by="test",
             granted_at="2026-09-22T00:00:00Z",
         )
+        storage = MagicMock()
+        reader = storage.open.return_value.__enter__.return_value.permission_record
         request = dict(
-            app_home=Path("/unused"),
+            storage=storage,
             caller_plugin_id=record.caller_plugin_id,
             authority_scope=scope,
             binding_digest=_digest("c"),
         )
-        with patch(
-            "branespace.app.services.relevance.runtime.embedding_authority."
-            "read_scoped_permission_grant_snapshot"
-        ) as snapshot:
-            for missing in (
-                None,
-                replace(
-                    record,
-                    status=ScopedPermissionGrantStatus.REVOKED,
-                    revoked_at="2026-09-22T00:01:00Z",
-                ),
+        for missing in (
+            None,
+            replace(
+                record,
+                status=ScopedPermissionGrantStatus.REVOKED,
+                revoked_at="2026-09-22T00:01:00Z",
+            ),
+        ):
+            reader.return_value = missing
+            with (
+                self.subTest(missing=missing is None),
+                self.assertRaises(RelevanceEmbeddingPermissionNeeded),
             ):
-                snapshot.return_value = (missing,)
-                with (
-                    self.subTest(missing=missing is None),
-                    self.assertRaises(RelevanceEmbeddingPermissionNeeded),
-                ):
-                    require_embedding_grant(**request)
-            snapshot.return_value = (record,)
-            require_embedding_grant(**request)
-            for invalid in (
-                (),
-                (object(),),
-                (replace(record, caller_plugin_id="different.caller"),),
-            ):
-                snapshot.return_value = invalid
-                with self.subTest(invalid=invalid), self.assertRaises(ValueError):
-                    require_embedding_grant(**request)
-            snapshot.side_effect = ScopedPermissionGrantReadError("private registry detail")
-            with self.assertRaises(ScopedPermissionGrantReadError):
                 require_embedding_grant(**request)
+        reader.return_value = record
+        require_embedding_grant(**request)
+        for invalid in ((), object(), replace(record, caller_plugin_id="different.caller")):
+            reader.return_value = invalid
+            with self.subTest(invalid=invalid), self.assertRaises(ValueError):
+                require_embedding_grant(**request)
+        reader.side_effect = ScopedPermissionGrantReadError("private registry detail")
+        with self.assertRaises(ScopedPermissionGrantReadError):
+            require_embedding_grant(**request)
 
     def test_factory_shares_one_exact_resolver_across_query_and_maintenance(
         self,
     ) -> None:
         with tempfile.TemporaryDirectory() as temporary:
             home = Path(temporary)
-            runtime = mounted_runtime(app_home=home, source_roots=(home,))
+            initialize_selected_core(home)
+            runtime = mounted_runtime(
+                app_home=home, source_roots=(home,), storage_provider=sqlite_storage_provider(home)
+            )
 
             composition = create_production_relevance_composition(
                 app_home=home,
@@ -529,25 +546,22 @@ class ProductionRelevanceCompositionTests(unittest.TestCase):
         maintenance_completion = (
             composition.maintenance_runtime.service._planner._complete_provider_plan
         )
-        database_sessions = composition.query_service._database_sessions
         self.assertIs(composition.authorization_ceremony._inspector, composition.query_service)
-        self.assertIs(composition.authorization_ceremony._database_sessions, database_sessions)
         self.assertIs(
-            composition.maintenance_authorization_ceremony._database_sessions,
-            database_sessions,
+            composition.maintenance_authorization_ceremony._storage,
+            composition.maintenance_authorization_ceremony._planner._storage,
         )
-        self.assertIs(composition.maintenance_runtime.service._database_sessions, database_sessions)
+        query_storage = composition.query_service._projection_storage
+        for storage in (
+            composition.maintenance_runtime.service._storage,
+            composition.maintenance_runtime.service._planner._storage,
+            composition.maintenance_runtime.service._worker_invoker._storage,
+        ):
+            self.assertIs(storage.provider, query_storage.provider)
+            self.assertEqual(storage.history, query_storage.history)
         self.assertIs(
-            composition.maintenance_runtime.service._planner._database_sessions,
-            database_sessions,
-        )
-        self.assertIs(
-            composition.maintenance_runtime.service._worker_invoker._database_sessions,
-            database_sessions,
-        )
-        self.assertIs(
-            composition.maintenance_runtime.service._job_custody._database_sessions,
-            database_sessions,
+            composition.maintenance_runtime.service._job_custody._storage.provider,
+            composition.query_service._storage_provider,
         )
         self.assertIs(query_resolver.__self__, maintenance_preplan.__self__)
         self.assertEqual(
@@ -583,24 +597,19 @@ class ProductionRelevanceCompositionTests(unittest.TestCase):
         coordinate = _coordinate(activated_source)
         resolver = object.__new__(_ProductionRelevanceResolver)
         resolver._app_home = Path("/tmp/production-relevance-cardinality-test")
-        connection = MagicMock()
-        resolver._database_sessions = MagicMock()
-        resolver._database_sessions.readonly.return_value.__enter__.return_value = connection
-
-        with patch(
-            "branespace.app.services.relevance.runtime.production.SQLiteDomainRecordProjectionStore",
-            autospec=True,
-        ) as store_type:
-            store_type.return_value.count_active_records_for_declarations.return_value = (3000,)
-            item_bound = resolver._source_item_upper_bound(
-                source=activated_source,
-                activated_records=(activated_record,),
-                source_coordinate=coordinate,
-            )
+        resolver._storage = MagicMock()
+        storage = resolver._storage.open.return_value.__enter__.return_value
+        store = storage.source.domain_records
+        store.count_active_records_for_declarations.return_value = (3000,)
+        item_bound = resolver._source_item_upper_bound(
+            source=activated_source,
+            activated_records=(activated_record,),
+            source_coordinate=coordinate,
+        )
 
         self.assertEqual(item_bound, 6000)
         self.assertGreater(item_bound, 4096)
-        store_type.return_value.count_active_records_for_declarations.assert_called_once_with(
+        store.count_active_records_for_declarations.assert_called_once_with(
             declaring_plugin_id="example.records",
             declaration_identities=(
                 (
@@ -708,7 +717,9 @@ class ProductionRelevanceCompositionTests(unittest.TestCase):
         sealed_route.dataset.source_plugin_id = activated_source.source_plugin_id
         # Another source transaction commits after coordinate capture, before the
         # production resolver opens its independent, revision-fenced count read.
-        with resolver._database_sessions.existing() as connection:
+        with SQLiteDatabaseSessionFactory(
+            database_path(resolver._app_home)
+        ).existing() as connection:
             event = SQLiteEventStore(connection).append(
                 event_type="example.record.changed",
                 actor_id="test",
@@ -782,6 +793,7 @@ class ProductionRelevanceCompositionTests(unittest.TestCase):
         resolver._plugin_source_roots = ()
         resolver._vault = None
         resolver._mounted_runtime = object()
+        resolver._storage = MagicMock()
         selected = MagicMock()
         selected.target.digest = _digest("1")
         selected.binding.digest = _digest("2")
@@ -839,6 +851,10 @@ class ProductionRelevanceCompositionTests(unittest.TestCase):
                 prepare_binding.call_args.kwargs["_mounted_runtime"], resolver._mounted_runtime
             )
             self.assertEqual(require_authorization.call_count, 1)
+            self.assertIs(
+                require_authorization.call_args.kwargs["storage"],
+                resolver._storage.open.return_value.__enter__.return_value,
+            )
 
             revalidate_operation_authority = prepare_binding.call_args.kwargs[
                 "revalidate_operation_authority"

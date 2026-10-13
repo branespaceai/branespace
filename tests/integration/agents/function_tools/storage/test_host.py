@@ -1,0 +1,381 @@
+"""Real selected initial consent, worker callbacks, delivery and lifecycle freeze."""
+
+import json
+import os
+import unittest
+from contextlib import ExitStack
+from dataclasses import replace
+from unittest.mock import patch
+from uuid import uuid4
+
+from branespace.app.runtime.agent_worker.session import AgentRunSequentialWorkerUnavailableError
+from branespace.app.services.agents.runs.function_tools.execution.coordinator import (
+    _callbacks,
+    _retire_host,
+    _semantic,
+)
+from branespace.app.services.agents.runs.function_tools.execution.host_session import (
+    FunctionToolWorkerHostSession,
+)
+from branespace.app.services.agents.runs.function_tools.execution.typed_tools import (
+    prepare_typed_tool_executor,
+)
+from branespace.app.services.agents.runs.sequential.execution.lifecycle.lifecycle_types import (
+    SequentialMoveOutcomeUnknown,
+)
+from branespace.bootstrap.adapters.secrets.registry import default_secret_vault_registry
+from branespace.kernel.domain.agents.runs.agent_run_contracts import AgentRunRequest
+from branespace.kernel.domain.capabilities.contract_declarations import CapabilityContractReference
+from branespace.kernel.domain.extensions.plugin_views import PluginViewToolResultAccessDeclaration
+from branespace.kernel.domain.extensions.runtime import MoveState
+from branespace.kernel.domain.tools.agent.execution.operations import TOOL_PROPOSAL_REJECTED_EVENT
+from tests.contract.extensions.catalogs.manifests import test_tool_result_views as views
+from tests.integration.agents.function_tool_approval.review import test_cli_review as cli_review
+from tests.integration.agents.function_tool_approval.worker.test_remote_worker import FINAL
+from tests.integration.agents.function_tool_preparation.storage import (
+    test_live_owner as initial,
+)
+from tests.integration.agents.function_tool_preparation.storage import (
+    test_profile,
+)
+from tests.integration.agents.function_tools.storage.test_currentness import SelectedWorkerFixture
+
+
+class SelectedHostFixture(SelectedWorkerFixture):
+    terminal = cli_review.FunctionToolCliReviewTests.terminal
+
+    def arrange_host(self):
+        owner = self.prepare_owner()
+        with patch(initial._PRESENTER, return_value=True):
+            result = owner.present_and_consume()
+        self.assertEqual(result.state.value, "initialized")
+        self.addCleanup(result.custody.close)
+        self.prepared, _, self.claim, self.computer_plan = result.custody._claim_for_worker_launch()
+        self.profile = self.prepared.profile
+        self.request = AgentRunRequest.from_sequential_payload(
+            self.prepared.prepare_result.plan.payload["request"]
+        )
+        self.storage = self.enterContext(self.provider.session())
+        with self.storage.read_snapshot():
+            self.history = self.storage.history.current()
+        self.worker, self.outer = self.worker_session()
+        self.resources = self.enterContext(ExitStack())
+        self.callbacks, self.custody = _callbacks(
+            self.resources,
+            self.prepared,
+            self.claim,
+            self.outer,
+            self.worker,
+            vault=default_secret_vault_registry(),
+            presenter_ready=None,
+            delegations={},
+        )
+        self.moves = self.callbacks._model
+        self.journal = self.callbacks._executor._journal
+        self.admission = self.moves._bound.admission
+        self.host = FunctionToolWorkerHostSession(
+            currentness=self.outer,
+            callbacks=self.callbacks,
+            original_input=self.request.text_goals,
+        )
+        self.resources.callback(_retire_host, self.host, self.worker)
+        self.control = self.source.control
+        self.displays = []
+
+    def execute_host(self):
+        semantic = _semantic(
+            self.prepared,
+            self.claim,
+            self.computer_plan,
+            self.request,
+            self.custody,
+            self.session_id,
+        )
+        self.host.mark_worker_execution_started()
+        try:
+            return self.worker.execute(semantic_input=semantic, host_callbacks=self.host)
+        finally:
+            self.worker.terminate()
+            self.host.freeze_callbacks()
+            self.host.mark_worker_execution_returned()
+
+    def tool_proposal(self):
+        return {
+            "schema_version": 1,
+            "response_kind": "tool_proposal",
+            "proposal": {
+                "tool_alias": self.custody.worker_definitions()[0].definition.payload["tool_alias"],
+                "arguments_json": '{"document_id":"approved-document"}',
+            },
+        }
+
+    def execute_responses(self, responses, *, decision=True):
+        original = self.host.invoke_bound_tool_model_inference
+        pending = list(responses)
+
+        def model(**values):
+            self.control.write_text(json.dumps(pending.pop(0)))
+            return original(**values)
+
+        with (
+            patch.object(self.host, "invoke_bound_tool_model_inference", model),
+            self.terminal(decision),
+        ):
+            return self.execute_host()
+
+    def assert_no_terminal_publication(self):
+        with self.reopen().session(readonly=True) as reader, reader.read_snapshot():
+            self.assertEqual(reader.runtime.get_run(self.claim.run.id).state.value, "running")
+            self.assertEqual(reader.runtime.get_job(self.claim.job.id).state.value, "running")
+
+    def receipts(self):
+        with self.reopen().session(readonly=True) as reader, reader.read_snapshot():
+            return reader.events.list_events_by_type(event_types=(TOOL_PROPOSAL_REJECTED_EVENT,))
+
+
+class SelectedHostContract(SelectedHostFixture):
+    def test_actual_worker_host_delivers_and_freezes_one_model_move(self):
+        self.arrange_host()
+        result = self.execute_host()
+        self.assertIsNotNone(result)
+        frozen = self.host.freeze()
+        (move,) = self.durable_moves()
+        self.assertIs(move.state, MoveState.COMPLETED)
+        self.assertEqual(tuple(record.move for record in frozen.records), (move,))
+        self.assertEqual((frozen.callback_attempt_count, frozen.callback_return_count), (1, 1))
+        self.assertFalse(frozen.outcome_unknown)
+        self.assertFalse(frozen.poisoned)
+        self.assertEqual(len(self.requests()), 1)
+        self.assertGreater(self.host._delivered_frames, 0)
+        self.assert_no_terminal_publication()
+
+    def test_actual_worker_host_reviews_executes_and_freezes_model_tool_model(self):
+        self.arrange_host()
+        result = self.execute_responses([self.tool_proposal(), FINAL])
+        self.assertEqual(result.text_outputs, (FINAL["assistant_text"],))
+        frozen = self.host.freeze()
+        self.assertEqual(
+            [record.role.value for record in frozen.records],
+            ["model_inference", "tool_invocation", "model_inference"],
+        )
+        self.assertEqual(tuple(record.move for record in frozen.records), self.durable_moves())
+        self.assertFalse(frozen.outcome_unknown or frozen.poisoned)
+        self.assertEqual(len(self.displays), 1)
+        self.assertEqual(len(self.requests()), 2)
+        self.assert_no_terminal_publication()
+
+    def test_denied_tool_has_a_receipt_and_no_tool_move(self):
+        self.arrange_host()
+        self.execute_responses([self.tool_proposal(), FINAL], decision=False)
+        frozen = self.host.freeze()
+        self.assertEqual(
+            [record.role.value for record in frozen.records], ["model_inference", "model_inference"]
+        )
+        self.assertEqual(
+            [event.payload["diagnostic_code"] for event in self.receipts()], ["approval_denied"]
+        )
+        self.assertFalse(frozen.outcome_unknown or frozen.poisoned)
+        self.assertEqual(len(self.displays), 1)
+
+    def test_malformed_proposal_is_acknowledged_before_another_model_request(self):
+        self.arrange_host()
+        self.execute_responses(
+            [
+                {
+                    "schema_version": 1,
+                    "response_kind": "malformed_proposal",
+                    "malformed_reason": "proposal_batch_unsupported",
+                },
+                FINAL,
+            ]
+        )
+        frozen = self.host.freeze()
+        self.assertEqual(len(frozen.records), 2)
+        self.assertEqual(
+            self.receipts()[0].payload["diagnostic_code"], "proposal_batch_unsupported"
+        )
+        self.assertFalse(frozen.outcome_unknown or frozen.poisoned)
+        self.assertEqual(self.displays, [])
+
+    def test_lost_model_acknowledgement_is_not_repaired_by_freeze(self):
+        self.arrange_host()
+        original = self.moves._require_snapshot
+
+        def lose(moves, parents):
+            if moves and moves[-1].state is MoveState.COMPLETED:
+                raise RuntimeError("synthetic lost acknowledgement")
+            return original(moves, parents)
+
+        with (
+            patch.object(self.moves, "_require_snapshot", lose),
+            self.assertRaises(AgentRunSequentialWorkerUnavailableError),
+        ):
+            self.execute_host()
+        self.assertIs(self.durable_moves()[0].state, MoveState.COMPLETED)
+        with self.assertRaises(SequentialMoveOutcomeUnknown):
+            self.host.freeze()
+        self.assertIsNone(self.host._lifecycle_snapshot)
+        self.assertEqual(len(self.requests()), 1)
+        self.assert_no_terminal_publication()
+
+    def test_freeze_refuses_a_different_journal_history(self):
+        self.arrange_host()
+        self.execute_host()
+        foreign = replace(
+            self.history, identity=replace(self.history.identity, store_id=str(uuid4()))
+        )
+        with (
+            patch.object(self.journal, "_history", foreign),
+            self.assertRaises(SequentialMoveOutcomeUnknown),
+        ):
+            self.host.freeze()
+        self.assertIsNone(self.host._lifecycle_snapshot)
+
+    def test_freeze_refuses_a_different_session_even_on_the_same_store(self):
+        self.arrange_host()
+        self.execute_host()
+        with (
+            self.reopen().session() as other,
+            patch.object(self.journal, "_storage", other),
+            self.assertRaises(SequentialMoveOutcomeUnknown),
+        ):
+            self.host.freeze()
+        self.assertIsNone(self.host._lifecycle_snapshot)
+
+    def test_freeze_checks_participants_again_after_reading_the_prefix(self):
+        self.arrange_host()
+        self.execute_host()
+        original = self.storage.runtime.list_moves_for_run
+
+        def replace_after_read(run_id):
+            moves = original(run_id)
+            self.storage.tool_approvals = object()
+            return moves
+
+        with (
+            patch.object(self.storage, "tool_approvals", self.storage.tool_approvals),
+            patch.object(self.storage.runtime, "list_moves_for_run", replace_after_read),
+            self.assertRaises(SequentialMoveOutcomeUnknown),
+        ):
+            self.host.freeze()
+        self.assertIsNone(self.host._lifecycle_snapshot)
+
+    def test_freeze_snapshot_failure_cannot_invent_a_known_prefix(self):
+        self.arrange_host()
+        self.execute_host()
+        with (
+            patch.object(self.storage, "read_snapshot", side_effect=RuntimeError("unavailable")),
+            self.assertRaises(SequentialMoveOutcomeUnknown),
+        ):
+            self.host.freeze()
+        self.assertFalse(self.host.relevant_effect_outcomes_are_known())
+        self.assertIsNone(self.host._lifecycle_snapshot)
+        self.assert_no_terminal_publication()
+
+    def test_lost_tool_acknowledgement_is_not_repaired_by_freeze(self):
+        self.arrange_host()
+        original = self.journal._store.get
+
+        def lose(invocation_id):
+            record = original(invocation_id)
+            if record is not None and record.settlement is not None:
+                raise RuntimeError("synthetic lost tool acknowledgement")
+            return record
+
+        with (
+            patch.object(self.journal._store, "get", lose),
+            self.assertRaises(AgentRunSequentialWorkerUnavailableError),
+        ):
+            self.execute_responses([self.tool_proposal(), FINAL])
+        moves = self.durable_moves()
+        self.assertEqual(len(moves), 2)
+        self.assertIs(moves[-1].state, MoveState.COMPLETED)
+        with self.assertRaises(SequentialMoveOutcomeUnknown):
+            self.host.freeze()
+        self.assertFalse(self.host.relevant_effect_outcomes_are_known())
+        self.assertEqual(len(self.requests()), 1)
+        self.assert_no_terminal_publication()
+
+    def test_lost_refusal_acknowledgement_withholds_frame_and_stops_new_calls(self):
+        self.arrange_host()
+        with (
+            patch.object(
+                self.callbacks._rejections, "_readback", side_effect=RuntimeError("lost receipt")
+            ),
+            self.assertRaises(AgentRunSequentialWorkerUnavailableError),
+        ):
+            self.execute_responses([self.tool_proposal(), FINAL], decision=False)
+        self.assertEqual(len(self.receipts()), 1)
+        self.assertEqual(len(self.durable_moves()), 1)
+        self.assertEqual(len(self.requests()), 1)
+        frozen = self.host.freeze()
+        self.assertTrue(frozen.poisoned and frozen.outcome_unknown)
+        self.assert_no_terminal_publication()
+
+    def test_declared_result_view_receives_the_composed_provider(self):
+        self.arrange_host()
+        value = self.profile.record.document.function_tool_bindings.bindings[0].payload
+        view = replace(
+            views.parse(views.declaration()),
+            tool_result_access=PluginViewToolResultAccessDeclaration(
+                provider_id=value["provider_id"],
+                capability_name=value["capability_name"],
+                contract_reference=CapabilityContractReference(
+                    value["contract_steward_plugin_id"],
+                    value["contract_id"],
+                    value["contract_digest"],
+                ),
+                response_field="presentation_json",
+            ),
+        )
+        profile = replace(
+            self.profile,
+            _manifests=tuple(
+                replace(plugin, manifest=replace(plugin.manifest, view_types=(view,)))
+                if plugin.plugin_id == value["provider_plugin_id"]
+                else plugin
+                for plugin in self.profile._manifests
+            ),
+        )
+        with (
+            patch(
+                "branespace.app.services.agents.runs.function_tools.execution.typed_tools.ToolViewResultService"
+            ) as capture,
+        ):
+            prepare_typed_tool_executor(
+                resources=self.resources,
+                profile=profile,
+                journal=self.journal,
+                custody=self.custody,
+                vault=None,
+            )
+        self.assertIs(capture.call_args.kwargs["storage_provider"], self.provider)
+        self.assertEqual(self.requests(), [])
+        self.assertEqual(self.durable_moves(), ())
+
+    def test_no_declared_result_view_does_not_compose_a_capture_owner(self):
+        with patch(
+            "branespace.app.services.agents.runs.function_tools.execution.typed_tools.ToolViewResultService",
+            side_effect=AssertionError("unselected view owner"),
+        ) as capture:
+            self.arrange_host()
+            self.execute_responses([self.tool_proposal(), FINAL])
+        capture.assert_not_called()
+        self.assertFalse(self.host.freeze().outcome_unknown)
+
+
+class SQLiteHostTests(SelectedHostContract, unittest.TestCase):
+    def setUp(self):
+        self.setup_worker(test_profile.SQLiteProfileTests.setUp)
+
+    reopen = test_profile.SQLiteProfileTests.reopen
+
+
+@unittest.skipUnless(
+    os.environ.get("BRANESPACE_TEST_POSTGRES_ENV"), "disposable PostgreSQL required"
+)
+class PostgreSQLHostTests(SelectedHostContract, unittest.TestCase):
+    def setUp(self):
+        self.setup_worker(test_profile.PostgreSQLProfileTests.setUp)
+
+    reopen = test_profile.PostgreSQLProfileTests.reopen

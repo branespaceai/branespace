@@ -30,14 +30,14 @@ from branespace.app.services.agents.runs.sequential.construction.initial.challen
     SequentialRunResponseConstructionInitialChallengeResult,
     SequentialRunResponseConstructionInitialChallengeState,
 )
-from branespace.app.services.agents.runs.sequential.construction.session import (
-    initialization as session_service,
-)
 from branespace.app.services.agents.runs.sequential.construction.session.cleanup import (
     SequentialResponseConstructionSessionInitializationHandoff,
 )
 from branespace.app.services.agents.runs.sequential.construction.session.initialization import (
     _initialize_approved_sequential_response_construction_agent_session,
+)
+from branespace.data_layer.sqlite.agents.conversation_turns.composition import (
+    SQLiteConversationSession,
 )
 from branespace.kernel.domain.agents.construction.sequential_response_construction_challenge_states import (
     SequentialRunResponseConstructionSupervisedChallengeInvalidationCode,
@@ -55,6 +55,7 @@ from tests.integration.agents.runs.response_construction.preparation.test_initia
 from tests.integration.agents.runs.response_construction.preparation.test_preparation import (
     _arranged_bound_response_construction,
 )
+from tests.support.substrate.home import sqlite_storage_provider
 
 
 class SequentialResponseConstructionApprovalHandoffTests(unittest.TestCase):
@@ -91,6 +92,8 @@ class SequentialResponseConstructionApprovalHandoffTests(unittest.TestCase):
                             )
                 durable = persistence.read_durable_sequential_run_response_construction_challenge(
                     app_home=arranged.base.app_home,
+                    storage_provider=sqlite_storage_provider(arranged.base.app_home),
+                    expected_history=None,
                     challenge_id=arranged.prepared.challenge.challenge_id,
                 )
                 self.assertIs(durable.state, SequentialRunSupervisedChallengeState.APPROVED)
@@ -262,8 +265,8 @@ class SequentialResponseConstructionApprovalHandoffTests(unittest.TestCase):
                 )
                 handoff = SequentialResponseConstructionSessionInitializationHandoff()
                 with patch.object(
-                    session_service,
-                    "_transaction_utc_timestamp",
+                    SQLiteConversationSession,
+                    "transaction_utc_timestamp",
                     return_value=arranged.postapproval_at,
                 ):
                     initialized = (

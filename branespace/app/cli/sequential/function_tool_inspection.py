@@ -2,12 +2,6 @@
 
 import sys
 
-from branespace.app.services.agents.runs.function_tools.inspection.runs import (
-    inspect_function_tool_run,
-)
-from branespace.app.services.agents.runs.function_tools.inspection.turn_receipts import (
-    read_function_tool_turn_receipts,
-)
 from branespace.kernel.domain.capabilities.contract_encoding import canonical_json_bytes
 
 
@@ -18,9 +12,9 @@ def add_page_arguments(parser):
     parser.add_argument("--page-limit", default="256", help="Return 1 through 256 items.")
 
 
-def run_function_tool_inspect(args):
+def run_function_tool_inspect(args, *, inspector):
     try:
-        result = inspect_function_tool_run(home=args.home, job_id=args.job_id, **_page(args))
+        result = inspector(home=args.home, job_id=args.job_id, **_page(args))
         if result is None:
             print("Agent Run was not found.", file=sys.stderr)
             return 1
@@ -33,9 +27,9 @@ def run_function_tool_inspect(args):
         return 1
 
 
-def run_tool_receipts(args):
+def run_tool_receipts(args, *, inspector):
     try:
-        result = read_function_tool_turn_receipts(
+        result = inspector(
             home=args.home,
             session_id=args.session_id,
             turn_id=args.turn_id,

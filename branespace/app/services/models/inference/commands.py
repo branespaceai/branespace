@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable, Iterable, Mapping, Sequence
-from dataclasses import dataclass, replace
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
@@ -41,17 +41,8 @@ from branespace.app.services.models.inference.invocation_events import (
     record_model_invocation_started_event,
     record_terminal_event_best_effort,
 )
-from branespace.data_layer.sqlite.database.manager import database_path
-from branespace.data_layer.sqlite.governance.permissions.scoped_store import (
-    ScopedPermissionGrantReadError,
-    read_scoped_permission_grants,
-)
 from branespace.kernel.domain.capabilities.capability_invocations import (
     CapabilityInvocationRequestEnvelope,
-)
-from branespace.kernel.domain.governance.permissions import RiskClass
-from branespace.kernel.domain.governance.scoped_permissions import (
-    ScopedPermissionGrantStatus,
 )
 from branespace.kernel.domain.models.model_inference import (
     MODEL_INFER_CAPABILITY_NAME,
@@ -61,16 +52,13 @@ from branespace.kernel.domain.models.model_inference import (
     ModelInferenceResponse,
     selected_model_id,
 )
-from branespace.kernel.domain.models.model_inference_authority import (
-    ModelInferenceAuthorityScope,
-    ModelInferenceAuthorityValidationError,
-)
 from branespace.kernel.domain.models.model_inference_contextual import (
     MODEL_INFER_CONTEXTUAL_CONTRACT_DIGEST,
     MODEL_INFER_CONTEXTUAL_CONTRACT_ID,
     ContextualModelInferenceContractValidationError,
     ContextualModelInferenceRequest,
 )
+from branespace.kernel.domain.substrate.storage import CoreHistoryAdmission
 from branespace.kernel.ports.substrate.secrets import SecretVault
 
 from ._local_invocation_values import (
@@ -94,15 +82,27 @@ from ._local_invocation_values import (
 from ._local_invocation_values import (
     text_outputs_from_invocation as text_outputs_from_invocation,
 )
+from .authority_queries import (
+    MODEL_AUTHORITY_SCOPE_UNAVAILABLE_REASON as MODEL_AUTHORITY_SCOPE_UNAVAILABLE_REASON,
+)
+from .authority_queries import (
+    SCOPED_MODEL_AUTHORITY_REQUIRED_REASON as SCOPED_MODEL_AUTHORITY_REQUIRED_REASON,
+)
+from .authority_queries import (
+    SELECTED_MODEL_ID_REQUIRED_REASON as SELECTED_MODEL_ID_REQUIRED_REASON,
+)
+from .authority_queries import (
+    ModelInferenceAuthorityDecision as ModelInferenceAuthorityDecision,
+)
+from .authority_queries import (
+    decide_model_inference_authority as decide_model_inference_authority,
+)
 from .delegation_runtime import (
     CompositeModelDelegationController,
     finalize_composite_model_delegation,
 )
 from .dtos import BoundModelInferenceInvocationResult, LocalModelInferenceInvocationResult
 
-SCOPED_MODEL_AUTHORITY_REQUIRED_REASON = "scoped model authority grant required"
-MODEL_AUTHORITY_SCOPE_UNAVAILABLE_REASON = "model authority scope unavailable"
-SELECTED_MODEL_ID_REQUIRED_REASON = "selected model id is required"
 MODEL_CONTEXTUAL_CONTRACT_REQUIRED_REASON = (
     "selected provider does not implement contextual model inference."
 )
@@ -115,13 +115,6 @@ MODEL_REVALIDATION_DRIFT_REASON = (
 )
 
 
-@dataclass(frozen=True)
-class ModelInferenceAuthorityDecision:
-    allowed: bool
-    reason: str
-    scope: ModelInferenceAuthorityScope | None = None
-
-
 def invoke_local_model_inference(
     *,
     home: Path | None,
@@ -132,12 +125,16 @@ def invoke_local_model_inference(
     command_origin: str,
     plugin_source_roots: Iterable[Path] = (),
     vault: SecretVault | None = None,
+    storage_provider=None,
+    native_stats_repository=None,
 ) -> LocalModelInferenceInvocationResult:
     payload = local_model_inference_request_payload(
         input_text=input_text,
         model_id=model_id,
     )
     traced = invoke_model_inference_with_trace(
+        native_stats_repository=native_stats_repository,
+        storage_provider=storage_provider,
         home=home,
         caller_plugin_id=caller_plugin_id,
         command_origin=command_origin,
@@ -166,8 +163,12 @@ def invoke_model_inference_with_trace(
     plugin_source_roots: Iterable[Path] = (),
     vault: SecretVault | None = None,
     runtime_loading_result: PluginRuntimeLoadingResult | None = None,
+    storage_provider=None,
+    native_stats_repository=None,
 ) -> CapabilityProviderTracedInvocationResult:
     invocation_result = invoke_model_inference(
+        native_stats_repository=native_stats_repository,
+        storage_provider=storage_provider,
         home=home,
         caller_plugin_id=caller_plugin_id,
         command_origin=command_origin,
@@ -196,8 +197,12 @@ def invoke_model_inference(
     plugin_source_roots: Iterable[Path] = (),
     vault: SecretVault | None = None,
     runtime_loading_result: PluginRuntimeLoadingResult | None = None,
+    storage_provider=None,
+    native_stats_repository=None,
 ) -> CapabilityProviderInvocationResult:
     prepared = prepare_model_inference_provider_invocation(
+        native_stats_repository=native_stats_repository,
+        storage_provider=storage_provider,
         home=home,
         caller_plugin_id=caller_plugin_id,
         command_origin=command_origin,
@@ -216,6 +221,16 @@ def invoke_model_inference(
 def invoke_prepared_model_inference_provider(
     prepared: PreparedCapabilityProviderInvocation,
 ) -> CapabilityProviderInvocationResult:
+    from branespace.app.services.governance.capabilities.invocations.queries import (
+        with_prepared_storage,
+    )
+
+    return with_prepared_storage(prepared, _invoke_prepared_model_inference_provider(prepared))
+
+
+def _invoke_prepared_model_inference_provider(
+    prepared: PreparedCapabilityProviderInvocation,
+) -> CapabilityProviderInvocationResult:
     prepared = prepare_model_inference_provider_invocation_result(
         prepared=prepared,
         original_payload=model_request_payload(prepared, {}),
@@ -232,6 +247,7 @@ def invoke_prepared_model_inference_provider(
     if model_event_context is not None:
         try:
             record_model_invocation_started_event(
+                runtime_snapshot=prepared.runtime_loading_result,
                 app_home=prepared.preparation.app_home,
                 context=model_event_context,
             )
@@ -273,6 +289,7 @@ def invoke_prepared_model_inference_provider(
             )
         else:
             record_terminal_event_best_effort(
+                runtime_snapshot=prepared.runtime_loading_result,
                 app_home=prepared.preparation.app_home,
                 context=model_event_context,
                 result=result,
@@ -307,9 +324,18 @@ def composite_delegation_controller_from_prepared(
     runtime_generation = prepared.runtime_loading_result
     if not isinstance(runtime_generation, PluginRuntimeLoadingResult):
         return None
+    publication = runtime_generation._publication_metadata
+    if (
+        publication is None
+        or type(publication.history) is not CoreHistoryAdmission
+        or publication.home != prepared.preparation.app_home
+    ):
+        return None
 
     def invoke_child(payload: Any) -> CapabilityProviderTracedInvocationResult:
         return invoke_model_inference_with_trace(
+            native_stats_repository=prepared._native_stats_repository,
+            storage_provider=prepared._storage_provider,
             home=prepared.preparation.app_home,
             caller_plugin_id=primary.provider_plugin_id,
             command_origin=request_envelope.command_origin,
@@ -321,7 +347,8 @@ def composite_delegation_controller_from_prepared(
         )
 
     return CompositeModelDelegationController(
-        app_home=prepared.preparation.app_home,
+        storage_provider=publication.storage_provider,
+        history=publication.history,
         parent_invocation_id=request_envelope.invocation_id,
         original_caller_plugin_id=request_envelope.caller_plugin_id,
         delegator_plugin_id=primary.provider_plugin_id,
@@ -386,8 +413,11 @@ def prepare_model_inference_provider_invocation(
     plugin_source_roots: Iterable[Path] = (),
     vault: SecretVault | None = None,
     runtime_loading_result: PluginRuntimeLoadingResult | None = None,
+    storage_provider=None,
+    native_stats_repository=None,
 ) -> PreparedCapabilityProviderInvocation:
     prepared = _prepare_untyped_capability_provider_invocation(
+        native_stats_repository=native_stats_repository,
         home=home,
         caller_plugin_id=caller_plugin_id,
         capability_name=MODEL_INFER_CAPABILITY_NAME,
@@ -397,6 +427,7 @@ def prepare_model_inference_provider_invocation(
         plugin_source_roots=plugin_source_roots,
         vault=vault,
         runtime_loading_result=runtime_loading_result,
+        storage_provider=storage_provider,
     )
 
     return prepare_model_inference_provider_invocation_result(
@@ -428,6 +459,7 @@ def revalidate_prepared_model_inference_provider(
         downstream_provider_id = binding_context.downstream.provider_id
 
     current_prepared = prepare_model_inference_provider_invocation(
+        native_stats_repository=prepared._native_stats_repository,
         home=prepared.preparation.app_home,
         caller_plugin_id=request_envelope.caller_plugin_id,
         command_origin=request_envelope.command_origin,
@@ -437,6 +469,7 @@ def revalidate_prepared_model_inference_provider(
         plugin_source_roots=prepared.plugin_source_roots,
         vault=prepared.vault,
         runtime_loading_result=prepared.runtime_loading_result,
+        storage_provider=prepared._storage_provider,
     )
     if current_prepared.preparation.preparation_state != "ready":
         return prepared_with_model_preparation_state(
@@ -531,6 +564,8 @@ def prepare_model_inference_provider_invocation_result(
         selected_risk_class=prepared.preparation.preflight.selected_risk_class,
         request_payload=request_payload,
         authority=authority,
+        storage_provider=prepared._storage_provider,
+        runtime_loading_result=runtime_loading_result_for_prepared(prepared),
     )
     if not decision.allowed:
         return prepared_with_model_preparation_state(
@@ -669,6 +704,8 @@ def prepared_with_original_caller_downstream_authority(
         selected_risk_class=downstream.risk_class,
         request_payload=model_request_payload(prepared, {}),
         authority=authority,
+        storage_provider=prepared._storage_provider,
+        runtime_loading_result=runtime_loading_result_for_prepared(prepared),
     )
     if decision.allowed:
         return prepared
@@ -744,75 +781,6 @@ def model_request_payload(
     return original_payload
 
 
-def decide_model_inference_authority(
-    *,
-    app_home: Path,
-    caller_plugin_id: str,
-    selected_provider_id: str,
-    selected_provider_plugin_id: str,
-    selected_risk_class: str,
-    request_payload: Any,
-    authority: ModelInferenceProviderAuthorityDescriptor | None,
-) -> ModelInferenceAuthorityDecision:
-    if authority is None:
-        return ModelInferenceAuthorityDecision(
-            allowed=False,
-            reason=MODEL_AUTHORITY_SCOPE_UNAVAILABLE_REASON,
-        )
-
-    model_id = selected_model_id(request_payload)
-    if model_id is None:
-        return ModelInferenceAuthorityDecision(
-            allowed=False,
-            reason=SELECTED_MODEL_ID_REQUIRED_REASON,
-        )
-
-    try:
-        scope = ModelInferenceAuthorityScope.from_parts(
-            provider_id=selected_provider_id,
-            provider_plugin_id=selected_provider_plugin_id,
-            provider_class=authority.provider_class,
-            model_id=model_id,
-            data_egress_class=authority.data_egress_class,
-            connection_type_id=authority.connection_type_id,
-        )
-        risk_class = RiskClass(selected_risk_class)
-    except ModelInferenceAuthorityValidationError, ValueError:
-        return ModelInferenceAuthorityDecision(
-            allowed=False,
-            reason=MODEL_AUTHORITY_SCOPE_UNAVAILABLE_REASON,
-        )
-
-    try:
-        records = read_scoped_permission_grants(
-            database_path(app_home),
-            caller_plugin_id=caller_plugin_id,
-            capability_name=MODEL_INFER_CAPABILITY_NAME,
-            authority_scope_schema_id=scope.schema_id,
-            authority_scope_digest=scope.digest,
-            status=ScopedPermissionGrantStatus.ACTIVE,
-        )
-    except ScopedPermissionGrantReadError:
-        return ModelInferenceAuthorityDecision(
-            allowed=False,
-            reason=MODEL_AUTHORITY_SCOPE_UNAVAILABLE_REASON,
-            scope=scope,
-        )
-
-    if any(record.risk_class is risk_class for record in records):
-        return ModelInferenceAuthorityDecision(
-            allowed=True,
-            reason="scoped model authority grant matched.",
-            scope=scope,
-        )
-
-    return ModelInferenceAuthorityDecision(
-        allowed=False,
-        reason=SCOPED_MODEL_AUTHORITY_REQUIRED_REASON,
-        scope=scope,
-    )
-
-
 def selected_model_inference_authority(
     prepared: PreparedCapabilityProviderInvocation,
 ) -> ModelInferenceProviderAuthorityDescriptor | None:
@@ -844,6 +812,7 @@ def runtime_loading_result_for_prepared(
     return load_plugin_runtime_providers(
         home=prepared.preparation.app_home,
         plugin_source_roots=prepared.plugin_source_roots,
+        storage_provider=prepared._storage_provider,
     )
 
 

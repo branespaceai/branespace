@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import uuid
 from collections.abc import Mapping
-from contextlib import closing, contextmanager
+from contextlib import contextmanager
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta
 from heapq import nsmallest
@@ -21,25 +21,10 @@ from branespace.app.services.governance.authorizations.registration.sources impo
     validate_oauth_source_connection,
 )
 from branespace.app.services.governance.connections.lifecycle.contract_resolution import (
-    resolve_activated_connection_type,
+    resolve_activated_connection_type_in_session,
 )
+from branespace.app.services.governance.connections.lifecycle.storage import connection_storage
 from branespace.bootstrap.home.paths import resolve_home
-from branespace.data_layer.sqlite.database.manager import (
-    connect_existing_database,
-    connect_readonly_database,
-    database_path,
-)
-from branespace.data_layer.sqlite.governance.command_idempotency.store import (
-    SQLiteCommandIdempotencyRegistry,
-)
-from branespace.data_layer.sqlite.governance.connections.remote_sources import (
-    RemoteSourceCompareAndSetError,
-    SQLiteRemoteSourceStore,
-)
-from branespace.data_layer.sqlite.governance.connections.store import (
-    SQLiteConnectionStore,
-)
-from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
 from branespace.kernel.domain.governance.command_idempotency import (
     CommandIdempotencyRecordState,
     CommandIdempotencyReservationState,
@@ -63,6 +48,7 @@ from branespace.kernel.domain.tools.remote.sources import (
     CustomRemoteSourceContent,
 )
 from branespace.kernel.ports.substrate.transactions import TransactionOutcomeUnknownError
+from branespace.kernel.ports.tools.remote_sources import RemoteSourceCompareAndSetError
 from branespace.kernel.services.commands import CommandPolicy, CommandPolicyDenied
 
 _POLICY = CommandPolicy(
@@ -123,12 +109,14 @@ class RemoteSourcePage:
 class RemoteSourceInventory:
     """Current declared sources and canonical custom intent, never readiness."""
 
-    def __init__(self, *, home, plugin_source_roots, mounted_runtime):
+    def __init__(self, *, home, plugin_source_roots, mounted_runtime, storage_provider=None):
         self._home = resolve_home(home)
         self._roots = tuple(Path(root).resolve() for root in plugin_source_roots)
         if type(mounted_runtime) is not MountedPluginRuntime:
             raise CustomRemoteSourceCommandError("remote_source_inventory_unavailable")
         self._mounted = mounted_runtime
+        with _boundary():
+            self._provider = connection_storage(storage_provider)
 
     def list(self, *, limit=50, after_source_id=None):
         with _boundary():
@@ -137,11 +125,10 @@ class RemoteSourceInventory:
             if after_source_id is not None:
                 bounded_text(after_source_id, 255, minimum=1)
 
-            def read(declared):
-                with closing(connect_readonly_database(database_path(self._home))) as database:
-                    custom = SQLiteRemoteSourceStore(
-                        database, transactions=SQLiteUnitOfWork(database)
-                    ).list_page(limit=limit + 1, after_source_id=after_source_id)
+            def read(declared, storage):
+                custom = storage.remote_sources.list_page(
+                    limit=limit + 1, after_source_id=after_source_id
+                )
                 candidates = (
                     item
                     for item in (
@@ -164,7 +151,7 @@ class RemoteSourceInventory:
         with _boundary():
             bounded_text(source_id, 255, minimum=1)
 
-            def read(declared):
+            def read(declared, storage):
                 matches = tuple(item for item in declared if item.source_id == source_id)
                 if len(matches) > 1:
                     raise ValueError
@@ -174,7 +161,7 @@ class RemoteSourceInventory:
                     require_correlation_id(source_id)
                 except ValueError:
                     return None
-                source = read_custom_remote_source(home=self._home, source_brane_id=source_id)
+                source = storage.remote_sources.get(source_id)
                 return None if source is None else custom_remote_source_metadata(source)
 
             return self._read(read)
@@ -202,7 +189,14 @@ class RemoteSourceInventory:
                     for owner in _current_contributions(runtime)
                     for facet in owner.remote_sources
                 )
-                return operation(sources)
+                with self._provider.session(readonly=True) as storage, storage.read_snapshot():
+                    metadata = runtime._publication_metadata
+                    if metadata is None or metadata.history is None:
+                        raise CustomRemoteSourceCommandError("remote_source_inventory_unavailable")
+                    storage.history.require_current(metadata.history)
+                    result = operation(sources, storage)
+                    storage.history.require_current(metadata.history)
+                    return result
 
             return scope._run_while_active(read)
 
@@ -231,11 +225,18 @@ class CustomRemoteSourceCommands:
     """
 
     def __init__(
-        self, *, home: Path | None, plugin_source_roots: tuple[Path, ...], mounted_runtime=None
+        self,
+        *,
+        home: Path | None,
+        plugin_source_roots: tuple[Path, ...],
+        mounted_runtime=None,
+        storage_provider=None,
     ):
         self._home = resolve_home(home)
         self._roots = tuple(Path(root).resolve() for root in plugin_source_roots)
         self._mounted = mounted_runtime
+        with _boundary():
+            self._provider = connection_storage(storage_provider)
 
     def create(
         self,
@@ -336,7 +337,9 @@ class CustomRemoteSourceCommands:
                 return CustomRemoteSourceMutation(previous, True)
             if payload.get("authentication_class") == "oauth_bearer":
                 if type(self._mounted) is not MountedPluginRuntime:
-                    raise CustomRemoteSourceOAuthUnavailable("remote_source_oauth_runtime_unavailable")
+                    raise CustomRemoteSourceOAuthUnavailable(
+                        "remote_source_oauth_runtime_unavailable"
+                    )
                 with self._mounted.open_operation_scope() as runtime_scope:
                     return runtime_scope._run_while_active(
                         lambda: self._mutate(
@@ -346,19 +349,15 @@ class CustomRemoteSourceCommands:
             return self._mutate(action, payload, command_scope, key, digest)
 
     def _completed(self, command_scope, key, digest):
-        with closing(connect_readonly_database(database_path(self._home))) as database:
-            entry = SQLiteCommandIdempotencyRegistry(database).get(
-                scope=command_scope, idempotency_key=key
-            )
+        with self._provider.session(readonly=True) as storage, storage.read_snapshot():
+            entry = storage.idempotency.get(scope=command_scope, idempotency_key=key)
             if entry is None:
                 return None
             if entry.request_digest != digest:
                 raise CustomRemoteSourceConflict("remote_source_idempotency_conflict")
             if entry.state is not CommandIdempotencyRecordState.COMPLETED:
                 raise CustomRemoteSourceOutcomeUnknown("remote_source_command_outcome_unknown")
-            source = SQLiteRemoteSourceStore(database, transactions=SQLiteUnitOfWork(database)).get(
-                entry.invocation_id
-            )
+            source = storage.remote_sources.get(entry.invocation_id)
             if source is None:
                 raise CustomRemoteSourceOutcomeUnknown("remote_source_command_outcome_unknown")
             return source
@@ -368,99 +367,96 @@ class CustomRemoteSourceCommands:
         timestamp = now.strftime("%Y-%m-%dT%H:%M:%SZ")
         identity = payload["source_brane_id"] or str(uuid.uuid4())
         duplicate = False
-        with closing(connect_existing_database(database_path(self._home))) as database:
-            transactions = SQLiteUnitOfWork(database)
-            store = SQLiteRemoteSourceStore(database, transactions=transactions)
-            commands = SQLiteCommandIdempotencyRegistry(database)
-            with transactions.transaction() as scope:
-                # This prerequisite is checked before reserving the command or
-                # writing a source. Its refusal is not an uncertain effect.
-                try:
-                    profile = (
-                        current_oauth_profile(
-                            runtime=self._mounted.loading_result_for_host(
-                                app_home=self._home, source_roots=self._roots
-                            ),
-                            home=self._home,
-                            plugin_source_roots=self._roots,
-                        )
-                        if oauth
-                        else None
+        with _source_writer(self._provider) as (storage, scope):
+            store, commands = storage.remote_sources, storage.idempotency
+            # This prerequisite is checked before reserving the command or
+            # writing a source. Its refusal is not an uncertain effect.
+            try:
+                profile = (
+                    current_oauth_profile(
+                        runtime=self._mounted.loading_result_for_host(
+                            app_home=self._home, source_roots=self._roots
+                        ),
+                        home=self._home,
+                        plugin_source_roots=self._roots,
+                        storage_session=storage,
                     )
-                except OAuthSourceUnavailable:
-                    raise CustomRemoteSourceOAuthUnavailable(
-                        "remote_source_oauth_runtime_unavailable"
-                    ) from None
-                reservation = commands.reserve(
+                    if oauth
+                    else None
+                )
+            except OAuthSourceUnavailable:
+                raise CustomRemoteSourceOAuthUnavailable(
+                    "remote_source_oauth_runtime_unavailable"
+                ) from None
+            reservation = commands.reserve(
+                scope=command_scope,
+                idempotency_key=key,
+                request_digest=digest,
+                selected_provider_id=None,
+                invocation_id=identity,
+                now=timestamp,
+                expires_at=(now + timedelta(days=1)).strftime("%Y-%m-%dT%H:%M:%SZ"),
+            )
+            if reservation.state is CommandIdempotencyReservationState.DUPLICATE_COMPLETED:
+                duplicate = True
+            elif reservation.state is not CommandIdempotencyReservationState.RESERVED:
+                raise CustomRemoteSourceConflict("remote_source_idempotency_conflict")
+            else:
+                current = (
+                    None
+                    if action == "create"
+                    else _expected(store, identity, payload["expected_revision"])
+                )
+                if current is not None and (
+                    current.state == "deleted" or (action != "delete" and current.state != "active")
+                ):
+                    raise CustomRemoteSourceConflict("remote_source_state_conflict")
+                if action in ("create", "update"):
+                    content, connection, declaration = self._content(
+                        storage, payload, profile=profile
+                    )
+                    source = CustomRemoteSource(
+                        identity,
+                        1 if current is None else current.revision + 1,
+                        "active",
+                        content,
+                        connection.connection_id,
+                        store.connection_creation_event_id(connection.connection_id),
+                    )
+                    if profile is not None:
+                        validate_oauth_source_connection(
+                            source=source,
+                            connection=connection,
+                            declaration=declaration,
+                            profile=profile,
+                        )
+                    else:
+                        validate_custom_remote_source_connection(
+                            content,
+                            connection=connection,
+                            declaration=declaration,
+                            binding=source.binding,
+                        )
+                else:
+                    source = replace(
+                        current,
+                        revision=current.revision + 1,
+                        state="disabled" if action == "disable" else "deleted",
+                    )
+                if current is None:
+                    store.create(scope=scope, source=source)
+                else:
+                    store.compare_and_set(scope=scope, expected=current, replacement=source)
+                commands.complete(
+                    expected_reservation=reservation.record,
                     scope=command_scope,
                     idempotency_key=key,
-                    request_digest=digest,
                     selected_provider_id=None,
                     invocation_id=identity,
+                    trace_event_id=None,
+                    trace_event_sequence=None,
                     now=timestamp,
-                    expires_at=(now + timedelta(days=1)).strftime("%Y-%m-%dT%H:%M:%SZ"),
                 )
-                if reservation.state is CommandIdempotencyReservationState.DUPLICATE_COMPLETED:
-                    duplicate = True
-                elif reservation.state is not CommandIdempotencyReservationState.RESERVED:
-                    raise CustomRemoteSourceConflict("remote_source_idempotency_conflict")
-                else:
-                    current = (
-                        None
-                        if action == "create"
-                        else _expected(store, identity, payload["expected_revision"])
-                    )
-                    if current is not None and (
-                        current.state == "deleted"
-                        or (action != "delete" and current.state != "active")
-                    ):
-                        raise CustomRemoteSourceConflict("remote_source_state_conflict")
-                    if action in ("create", "update"):
-                        content, connection, declaration = self._content(
-                            database, payload, profile=profile
-                        )
-                        source = CustomRemoteSource(
-                            identity,
-                            1 if current is None else current.revision + 1,
-                            "active",
-                            content,
-                            connection.connection_id,
-                            store.connection_creation_event_id(connection.connection_id),
-                        )
-                        if profile is not None:
-                            validate_oauth_source_connection(
-                                source=source,
-                                connection=connection,
-                                declaration=declaration,
-                                profile=profile,
-                            )
-                        else:
-                            validate_custom_remote_source_connection(
-                                content,
-                                connection=connection,
-                                declaration=declaration,
-                                binding=source.binding,
-                            )
-                    else:
-                        source = replace(
-                            current,
-                            revision=current.revision + 1,
-                            state="disabled" if action == "disable" else "deleted",
-                        )
-                    if current is None:
-                        store.create(scope=scope, source=source)
-                    else:
-                        store.compare_and_set(scope=scope, expected=current, replacement=source)
-                    commands.complete(
-                        expected_reservation=reservation.record,
-                        scope=command_scope,
-                        idempotency_key=key,
-                        selected_provider_id=None,
-                        invocation_id=identity,
-                        trace_event_id=None,
-                        trace_event_sequence=None,
-                        now=timestamp,
-                    )
         try:
             source = self._completed(command_scope, key, digest)
             if source is None:
@@ -471,12 +467,10 @@ class CustomRemoteSourceCommands:
             ) from None
         return CustomRemoteSourceMutation(source, duplicate)
 
-    def _content(self, database, payload, *, profile=None):
-        connection, _ = SQLiteConnectionStore(database).get_active_with_event_revision(
-            payload["connection_id"]
-        )
-        declaration = resolve_activated_connection_type(
-            self._home, self._roots, connection.connection_type_id
+    def _content(self, storage, payload, *, profile=None):
+        connection, _ = storage.connections.get_active_with_event_revision(payload["connection_id"])
+        declaration = resolve_activated_connection_type_in_session(
+            self._home, self._roots, connection.connection_type_id, storage_session=storage
         )
         content = CustomRemoteSourceContent(
             {
@@ -502,15 +496,14 @@ class CustomRemoteSourceCommands:
 
 
 def read_custom_remote_source(
-    *, home: Path | None, source_brane_id: str
+    *, home: Path | None, source_brane_id: str, storage_provider=None
 ) -> CustomRemoteSource | None:
     with (
         _boundary(),
-        closing(connect_readonly_database(database_path(resolve_home(home)))) as database,
+        connection_storage(storage_provider).session(readonly=True) as storage,
+        storage.read_snapshot(),
     ):
-        return SQLiteRemoteSourceStore(database, transactions=SQLiteUnitOfWork(database)).get(
-            source_brane_id
-        )
+        return storage.remote_sources.get(source_brane_id)
 
 
 def create_custom_remote_source(
@@ -520,33 +513,33 @@ def create_custom_remote_source(
     content: Mapping,
     connection_id: str,
     command_origin: str | None,
+    storage_provider=None,
 ) -> CustomRemoteSource:
     _admit("create", command_origin)
     with _boundary():
         app_home = resolve_home(home)
         content = CustomRemoteSourceContent(content)
-        with closing(connect_existing_database(database_path(app_home))) as database:
-            transactions = SQLiteUnitOfWork(database)
-            store = SQLiteRemoteSourceStore(database, transactions=transactions)
-            with transactions.transaction() as scope:
-                declaration = resolve_activated_connection_type(
-                    app_home, plugin_source_roots, content.payload["connection_type_id"]
-                )
-                source = CustomRemoteSource(
-                    str(uuid.uuid4()),
-                    1,
-                    "active",
-                    content,
-                    connection_id,
-                    store.connection_creation_event_id(connection_id),
-                )
-                connection, _ = SQLiteConnectionStore(database).get_active_with_event_revision(
-                    connection_id
-                )
-                validate_custom_remote_source_connection(
-                    content, connection=connection, declaration=declaration, binding=source.binding
-                )
-                return store.create(scope=scope, source=source)
+        with _source_writer(connection_storage(storage_provider)) as (storage, scope):
+            store = storage.remote_sources
+            declaration = resolve_activated_connection_type_in_session(
+                app_home,
+                plugin_source_roots,
+                content.payload["connection_type_id"],
+                storage_session=storage,
+            )
+            source = CustomRemoteSource(
+                str(uuid.uuid4()),
+                1,
+                "active",
+                content,
+                connection_id,
+                store.connection_creation_event_id(connection_id),
+            )
+            connection, _ = storage.connections.get_active_with_event_revision(connection_id)
+            validate_custom_remote_source_connection(
+                content, connection=connection, declaration=declaration, binding=source.binding
+            )
+            return store.create(scope=scope, source=source)
 
 
 def update_custom_remote_source(
@@ -558,33 +551,33 @@ def update_custom_remote_source(
     content: Mapping,
     connection_id: str,
     command_origin: str | None,
+    storage_provider=None,
 ) -> CustomRemoteSource:
     _admit("update", command_origin)
     with _boundary():
         app_home = resolve_home(home)
         content = CustomRemoteSourceContent(content)
-        with closing(connect_existing_database(database_path(app_home))) as database:
-            transactions = SQLiteUnitOfWork(database)
-            store = SQLiteRemoteSourceStore(database, transactions=transactions)
-            with transactions.transaction() as scope:
-                declaration = resolve_activated_connection_type(
-                    app_home, plugin_source_roots, content.payload["connection_type_id"]
-                )
-                current = _expected(store, source_brane_id, expected_revision)
-                source = replace(
-                    current,
-                    revision=current.revision + 1,
-                    content=content,
-                    connection_id=connection_id,
-                    connection_created_event_id=store.connection_creation_event_id(connection_id),
-                )
-                connection, _ = SQLiteConnectionStore(database).get_active_with_event_revision(
-                    connection_id
-                )
-                validate_custom_remote_source_connection(
-                    content, connection=connection, declaration=declaration, binding=source.binding
-                )
-                return store.compare_and_set(scope=scope, expected=current, replacement=source)
+        with _source_writer(connection_storage(storage_provider)) as (storage, scope):
+            store = storage.remote_sources
+            declaration = resolve_activated_connection_type_in_session(
+                app_home,
+                plugin_source_roots,
+                content.payload["connection_type_id"],
+                storage_session=storage,
+            )
+            current = _expected(store, source_brane_id, expected_revision)
+            source = replace(
+                current,
+                revision=current.revision + 1,
+                content=content,
+                connection_id=connection_id,
+                connection_created_event_id=store.connection_creation_event_id(connection_id),
+            )
+            connection, _ = storage.connections.get_active_with_event_revision(connection_id)
+            validate_custom_remote_source_connection(
+                content, connection=connection, declaration=declaration, binding=source.binding
+            )
+            return store.compare_and_set(scope=scope, expected=current, replacement=source)
 
 
 def disable_custom_remote_source(
@@ -593,9 +586,16 @@ def disable_custom_remote_source(
     source_brane_id: str,
     expected_revision: int,
     command_origin: str | None,
+    storage_provider=None,
 ) -> CustomRemoteSource:
     return _transition(
-        home, source_brane_id, expected_revision, command_origin, "disable", "disabled"
+        home,
+        source_brane_id,
+        expected_revision,
+        command_origin,
+        "disable",
+        "disabled",
+        storage_provider,
     )
 
 
@@ -605,27 +605,62 @@ def delete_custom_remote_source(
     source_brane_id: str,
     expected_revision: int,
     command_origin: str | None,
+    storage_provider=None,
 ) -> CustomRemoteSource:
     return _transition(
-        home, source_brane_id, expected_revision, command_origin, "delete", "deleted"
+        home,
+        source_brane_id,
+        expected_revision,
+        command_origin,
+        "delete",
+        "deleted",
+        storage_provider,
     )
 
 
-def _transition(home, source_brane_id, revision, origin, action, state):
+def _transition(home, source_brane_id, revision, origin, action, state, storage_provider):
     _admit(action, origin)
     with (
         _boundary(),
-        closing(connect_existing_database(database_path(resolve_home(home)))) as database,
+        _source_writer(connection_storage(storage_provider)) as (
+            storage,
+            scope,
+        ),
     ):
-        transactions = SQLiteUnitOfWork(database)
-        store = SQLiteRemoteSourceStore(database, transactions=transactions)
-        with transactions.transaction() as scope:
-            current = _expected(store, source_brane_id, revision)
-            return store.compare_and_set(
-                scope=scope,
-                expected=current,
-                replacement=replace(current, revision=current.revision + 1, state=state),
-            )
+        store = storage.remote_sources
+        current = _expected(store, source_brane_id, revision)
+        return store.compare_and_set(
+            scope=scope,
+            expected=current,
+            replacement=replace(current, revision=current.revision + 1, state=state),
+        )
+
+
+@contextmanager
+def _source_writer(provider):
+    committed = False
+    try:
+        with provider.session() as storage:
+            scope = None
+            try:
+                with storage.transaction() as scope:
+                    yield storage, scope
+            except Exception:
+                if scope is not None:
+                    try:
+                        storage.require_rolled_back(scope)
+                    except Exception:
+                        raise CustomRemoteSourceOutcomeUnknown(
+                            "remote_source_command_outcome_unknown"
+                        ) from None
+                raise
+            committed = True
+    except Exception:
+        if committed:
+            raise CustomRemoteSourceOutcomeUnknown(
+                "remote_source_command_outcome_unknown"
+            ) from None
+        raise
 
 
 def _expected(store, identity, revision):

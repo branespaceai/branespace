@@ -40,6 +40,12 @@ class _MountedRuntimeStub:
 
 
 class MemoryRevectorizationCliTests(unittest.TestCase):
+    def setUp(self):
+        self.storage_provider = object()
+        selection = patch("branespace.app.cli.commands.agentic.memory.select_core_storage")
+        self.addCleanup(selection.stop)
+        selection.start().return_value.conversation_storage.return_value = self.storage_provider
+
     def test_help_exposes_only_the_three_dedicated_commands(self) -> None:
         code, stdout, stderr = self.run_cli(["memory", "revectorize", "--help"])
 
@@ -175,6 +181,7 @@ class MemoryRevectorizationCliTests(unittest.TestCase):
             ],
         )
         load.assert_called_once_with(
+            storage_provider=self.storage_provider,
             home=APP_HOME,
             plugin_source_roots=(SOURCE_ROOT_ONE, SOURCE_ROOT_TWO),
         )
@@ -193,7 +200,9 @@ class MemoryRevectorizationCliTests(unittest.TestCase):
             mounted_runtime=runtime,
         )
         driver.wake_job.assert_called_once_with(job_id=JOB_ID)
-        status.assert_called_once_with(app_home=APP_HOME, job_id=JOB_ID)
+        status.assert_called_once_with(
+            storage_provider=self.storage_provider, app_home=APP_HOME, job_id=JOB_ID
+        )
         self.assertIn("Memory revectorization start: queued", stdout)
         self.assertIn("Memory revectorization status: found", stdout)
         self.assertIn("job_state: completed", stdout)
@@ -261,10 +270,12 @@ class MemoryRevectorizationCliTests(unittest.TestCase):
             ],
         )
         load.assert_called_once_with(
+            storage_provider=self.storage_provider,
             home=APP_HOME,
             plugin_source_roots=(SOURCE_ROOT_ONE, SOURCE_ROOT_TWO),
         )
         cancel.assert_called_once_with(
+            storage_provider=self.storage_provider,
             home=APP_HOME,
             job_id=JOB_ID,
             actor_id=ACTOR_ID,
@@ -275,7 +286,9 @@ class MemoryRevectorizationCliTests(unittest.TestCase):
             mounted_runtime=runtime,
         )
         driver.wake_job.assert_called_once_with(job_id=JOB_ID)
-        status.assert_called_once_with(app_home=APP_HOME, job_id=JOB_ID)
+        status.assert_called_once_with(
+            storage_provider=self.storage_provider, app_home=APP_HOME, job_id=JOB_ID
+        )
         self.assertIn("Memory revectorization cancel: cancel_requested", stdout)
         self.assertIn("Memory revectorization status: found", stdout)
         self.assertIn("job_state: cancelled", stdout)
@@ -392,7 +405,9 @@ class MemoryRevectorizationCliTests(unittest.TestCase):
 
         self.assertEqual(code, 0, stdout + stderr)
         self.assertEqual(stderr, "")
-        status.assert_called_once_with(app_home=APP_HOME, job_id=JOB_ID)
+        status.assert_called_once_with(
+            storage_provider=self.storage_provider, app_home=APP_HOME, job_id=JOB_ID
+        )
         load.assert_not_called()
         start.assert_not_called()
         cancel.assert_not_called()

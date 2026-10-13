@@ -43,6 +43,7 @@ from branespace.kernel.domain.governance.commands import (
     LOCAL_CLI_COMMAND_ORIGIN,
     LOCAL_HTTP_COMMAND_ORIGIN,
 )
+from tests.support.substrate.home import sqlite_storage_provider
 
 CAPABILITY_NAME = AGENT_RUN_SEQUENTIAL_RESPONSE_TRANSFORM_CAPABILITY_NAME
 OTHER_CAPABILITY_NAME = "fixture.echo"
@@ -200,6 +201,7 @@ class SequentialResponseTransformGenericExclusionTests(unittest.TestCase):
             "prepare_capability_provider_invocation",
         ) as prepare:
             direct = invoke_capability_provider(
+                storage_provider=object(),
                 home=Path("/must/not/be/resolved"),
                 caller_plugin_id=CALLER_PLUGIN_ID,
                 capability_name=CAPABILITY_NAME,
@@ -219,6 +221,7 @@ class SequentialResponseTransformGenericExclusionTests(unittest.TestCase):
             ) as load_runtime,
         ):
             prepared = prepare_capability_provider_invocation(
+                storage_provider=object(),
                 home=Path("/must/not/be/resolved"),
                 caller_plugin_id=CALLER_PLUGIN_ID,
                 capability_name=CAPABILITY_NAME,
@@ -327,6 +330,7 @@ class SequentialResponseTransformGenericExclusionTests(unittest.TestCase):
             ) as trace,
         ):
             result = invoke_capability_provider_with_trace(
+                storage_provider=sqlite_storage_provider(Path("/must/not/be/resolved")),
                 home=Path("/must/not/be/resolved"),
                 caller_plugin_id=CALLER_PLUGIN_ID,
                 capability_name=CAPABILITY_NAME,
@@ -363,7 +367,7 @@ class SequentialResponseTransformGenericExclusionTests(unittest.TestCase):
                     request_name=request_name,
                     selected_name=selected_name,
                 ),
-                patch.object(trace_commands, "inspect_database") as inspect_database,
+                patch.object(trace_commands, "connection_storage") as connection_storage,
                 patch.object(trace_commands, "record_trace_event") as record_trace,
             ):
                 traced = trace_capability_provider_invocation_result(forged)
@@ -371,7 +375,7 @@ class SequentialResponseTransformGenericExclusionTests(unittest.TestCase):
             self.assertEqual(traced.invocation_result.invocation_state, "command_denied")
             self.assertEqual(traced.invocation_result.invocation_reason, UNSUPPORTED_REASON)
             self.assertEqual(traced.trace_state, "skipped")
-            inspect_database.assert_not_called()
+            connection_storage.assert_not_called()
             record_trace.assert_not_called()
 
         forged = _forged_result(
@@ -405,6 +409,7 @@ class SequentialResponseTransformGenericExclusionTests(unittest.TestCase):
                 capability_name=CAPABILITY_NAME,
                 payload=object(),
                 provider_id=PROVIDER_ID,
+                storage_provider=sqlite_storage_provider(Path("/must/not/be/resolved")),
             )
 
         self.assertEqual(result.command_origin, LOCAL_HTTP_COMMAND_ORIGIN)
@@ -433,6 +438,7 @@ class SequentialResponseTransformGenericExclusionTests(unittest.TestCase):
             provider_id=" padded provider ",
         )
         direct = invoke_capability_provider(
+            storage_provider=object(),
             home=Path("/must/not/be/resolved"),
             caller_plugin_id=" padded caller ",
             capability_name=CAPABILITY_NAME,
@@ -441,6 +447,7 @@ class SequentialResponseTransformGenericExclusionTests(unittest.TestCase):
             provider_id=" padded provider ",
         )
         traced = invoke_capability_provider_with_trace(
+            storage_provider=sqlite_storage_provider(Path("/must/not/be/resolved")),
             home=Path("/must/not/be/resolved"),
             caller_plugin_id=" padded caller ",
             capability_name=CAPABILITY_NAME,

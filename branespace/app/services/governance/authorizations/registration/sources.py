@@ -13,9 +13,6 @@ from branespace.app.services.agents.tools.preparation.tools import (
 from branespace.app.services.extensions.management.activated_contracts.queries import (
     list_activated_plugin_contracts,
 )
-from branespace.app.services.extensions.management.lifecycle.queries import (
-    activation_statuses_for_home,
-)
 from branespace.app.services.extensions.runtime.facets.authorization_profiles import (
     AuthorizationProfileRuntimeFacet,
     require_current_authorization_profile,
@@ -34,17 +31,13 @@ from branespace.app.services.governance.authorizations.registration.plugins impo
 from branespace.app.services.governance.connections.lifecycle.contract_resolution import (
     ResolvedConnectionType,
     _resolve_connection_type_from_activated,
-    resolve_activated_connection_type,
+    resolve_activated_connection_type_in_session,
     validate_connection_settings_against_schema,
 )
-from branespace.data_layer.sqlite.governance.connections.oauth_registrations import (
-    SQLiteAuthorizationRegistrationStore,
+from branespace.kernel.domain.extensions.plugins import (
+    PLUGIN_ACTIVATION_FAILED_EVENT_TYPE,
+    PLUGIN_ACTIVATION_SUCCEEDED_EVENT_TYPE,
 )
-from branespace.data_layer.sqlite.governance.connections.remote_sources import (
-    SQLiteRemoteSourceStore,
-)
-from branespace.data_layer.sqlite.governance.connections.store import SQLiteConnectionStore
-from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
 from branespace.kernel.domain.substrate.connections import (
     ConnectionRecord,
     ConnectionStatus,
@@ -55,6 +48,7 @@ from branespace.kernel.domain.tools.agent.declarations.facets import (
     AgentToolRemoteEndpointProjection,
 )
 from branespace.kernel.domain.tools.remote.sources import CustomRemoteSource
+from branespace.kernel.services.extensions.plugins.activation import activation_statuses_from_events
 from branespace.plugin_api.contracts.connection_authorization_oauth_v1 import (
     OAUTH_AUTHORIZATION_PROFILE_ID,
     OAUTH_STEWARD_PLUGIN_ID,
@@ -158,7 +152,8 @@ class OAuthSourceOrigin:
 
 def resolve_oauth_source_origin(
     *,
-    database,
+    database=None,
+    storage_session,
     home,
     plugin_source_roots,
     runtime,
@@ -169,6 +164,10 @@ def resolve_oauth_source_origin(
     _source_observation=None,
 ):
     """Shared registration/selection admission; mutating callers hold the local writer."""
+    if database is not None:
+        raise OAuthSourceUnavailable
+    if _source_observation is not None and _source_observation.participant is not (storage_session):
+        raise OAuthSourceUnavailable
     source = None
     if consumer_class not in ("remote_mcp", "typed_capability") or (
         consumer_class == "typed_capability" and revision is not None
@@ -177,9 +176,8 @@ def resolve_oauth_source_origin(
     if revision is not None:
         if type(revision) is not int or not 1 <= revision < 2**63:
             raise OAuthSourceUnavailable
-        source = SQLiteRemoteSourceStore(database, transactions=SQLiteUnitOfWork(database)).get(
-            source_id
-        )
+        sources = storage_session.remote_sources
+        source = sources.get(source_id)
         if (
             source is None
             or source.state != "active"
@@ -190,12 +188,14 @@ def resolve_oauth_source_origin(
             raise OAuthSourceUnavailable
         connection_id = source.connection_id
     validate_connection_id(connection_id)
-    connection, connection_revision = SQLiteConnectionStore(
-        database
-    ).get_active_with_event_revision(connection_id)
+    connections = storage_session.connections
+    connection, connection_revision = connections.get_active_with_event_revision(connection_id)
     declaration = (
-        resolve_activated_connection_type(
-            home, plugin_source_roots, connection.connection_type_id, database=database
+        resolve_activated_connection_type_in_session(
+            home,
+            plugin_source_roots,
+            connection.connection_type_id,
+            storage_session=storage_session,
         )
         if _source_observation is None
         else _resolve_connection_type_from_activated(
@@ -208,6 +208,7 @@ def resolve_oauth_source_origin(
         plugin_source_roots=plugin_source_roots,
         database=database,
         _source_observation=_source_observation,
+        storage_session=storage_session,
     )
     if consumer_class == "typed_capability":
         source, projection = _typed_source(
@@ -219,6 +220,7 @@ def resolve_oauth_source_origin(
             database,
             plugin_source_roots,
             _source_observation,
+            storage_session=storage_session,
         )
     elif source is None:
         source = resolve_remote_tool_source(
@@ -258,7 +260,16 @@ def resolve_oauth_source_origin(
 
 
 def _typed_source(
-    runtime, provider_id, connection, declaration, profile, database, roots, observation
+    runtime,
+    provider_id,
+    connection,
+    declaration,
+    profile,
+    database,
+    roots,
+    observation,
+    *,
+    storage_session,
 ):
     owner = require_current_authorization_resource(
         runtime, provider_id=provider_id, connection_type_id=connection.connection_type_id
@@ -295,6 +306,7 @@ def _typed_source(
         plugin_id=steward.plugin_id,
         artifact_revision=steward.runtime_artifact_revision,
         observation=observation,
+        storage_session=storage_session,
     )
     endpoint = _connection_endpoint(connection, declaration, value["endpoint_setting_field"])
     binding = {
@@ -364,7 +376,8 @@ def _inspection_only(*_args):
 
 def resolve_oauth_source_registration(
     *,
-    database,
+    database=None,
+    storage_session,
     home,
     plugin_source_roots,
     runtime,
@@ -382,6 +395,7 @@ def resolve_oauth_source_registration(
     """
     origin = resolve_oauth_source_origin(
         database=database,
+        storage_session=storage_session,
         home=home,
         plugin_source_roots=plugin_source_roots,
         runtime=runtime,
@@ -394,16 +408,13 @@ def resolve_oauth_source_registration(
     if type(origin.source) in (ResolvedRemoteToolSource, ResolvedOAuthTypedSource):
         return origin, _plugin_registration(
             database=database,
+            storage_session=storage_session,
             roots=plugin_source_roots,
             origin=origin,
             callback_uri=callback_uri,
             observation=_source_observation,
         )
-    registration = SQLiteAuthorizationRegistrationStore(
-        database,
-        transactions=SQLiteUnitOfWork(database),
-        require_origin_current=_inspection_only,
-    ).get_current(
+    registration = _registration_store(database, storage_session).get_current(
         value_digest(
             "connection.authorization.oauth.client_registration.slot.v1",
             {"origin_class": "local_operator", "remote_source_brane_id": source_id},
@@ -454,20 +465,25 @@ def resolve_oauth_source_registration(
     return origin, registration
 
 
-def _registration_manifest(*, database, roots, plugin_id, artifact_revision, observation):
+def _registration_manifest(
+    *, database, roots, plugin_id, artifact_revision, observation, storage_session
+):
     if observation is not None:
         return _registration_manifest_from_activated(
             observation.activated_plugins, plugin_id, artifact_revision
         )
     return current_registration_manifest(
         database=database,
+        storage=storage_session,
         plugin_source_roots=roots,
         plugin_id=plugin_id,
         expected_runtime_artifact_revision=artifact_revision,
     )
 
 
-def _plugin_registration(*, database, roots, origin, callback_uri, observation=None):
+def _plugin_registration(
+    *, database, roots, origin, callback_uri, observation=None, storage_session
+):
     source = origin.source
     manifest = _registration_manifest(
         database=database,
@@ -475,6 +491,7 @@ def _plugin_registration(*, database, roots, origin, callback_uri, observation=N
         plugin_id=source.owner.plugin_id,
         artifact_revision=source.owner.runtime_artifact_revision,
         observation=observation,
+        storage_session=storage_session,
     )
     declarations = tuple(
         item
@@ -499,11 +516,9 @@ def _plugin_registration(*, database, roots, origin, callback_uri, observation=N
     ):
         raise OAuthSourceUnavailable
     # The source commits only inert declaration provenance, never the derived catalog record.
-    registration = SQLiteAuthorizationRegistrationStore(
-        database,
-        transactions=SQLiteUnitOfWork(database),
-        require_origin_current=_inspection_only,
-    ).get_current(plugin_registration_slot(manifest, declaration))
+    registration = _registration_store(database, storage_session).get_current(
+        plugin_registration_slot(manifest, declaration)
+    )
     if (
         registration is None
         or registration
@@ -519,6 +534,10 @@ def _plugin_registration(*, database, roots, origin, callback_uri, observation=N
     ):
         raise OAuthSourceUnavailable
     return registration
+
+
+def _registration_store(database, storage_session):
+    return storage_session.registration_store(require_origin_current=_inspection_only)
 
 
 def oauth_selection_parents(origin, registration):
@@ -544,10 +563,26 @@ def oauth_selection_parents(origin, registration):
 
 
 def current_oauth_profile(
-    *, runtime, home, plugin_source_roots, database=None, _source_observation=None
+    *,
+    runtime,
+    home,
+    plugin_source_roots,
+    database=None,
+    _source_observation=None,
+    storage_session,
 ):
     """Join the mounted declaration to canonical activation; callers hold the writer for mutations."""
     try:
+        if database is not None:
+            raise OAuthSourceUnavailable
+        if _source_observation is not None and _source_observation.participant is not (
+            storage_session
+        ):
+            raise OAuthSourceUnavailable
+        metadata = runtime._publication_metadata
+        if metadata is None or metadata.history is None:
+            raise OAuthSourceUnavailable
+        storage_session.history.require_current(metadata.history)
         profile = require_current_authorization_profile(
             runtime,
             profile_id=OAUTH_AUTHORIZATION_PROFILE_ID,
@@ -555,9 +590,20 @@ def current_oauth_profile(
         )
         if _source_observation is None:
             catalog = list_activated_plugin_contracts(
-                home=home, plugin_source_roots=plugin_source_roots, database=database
+                home=home,
+                plugin_source_roots=plugin_source_roots,
+                database=database,
+                storage_session=storage_session,
             )
-            statuses, error = activation_statuses_for_home(home, database=database)
+            statuses = activation_statuses_from_events(
+                storage_session.events.list_events_by_type(
+                    event_types=(
+                        PLUGIN_ACTIVATION_SUCCEEDED_EVENT_TYPE,
+                        PLUGIN_ACTIVATION_FAILED_EVENT_TYPE,
+                    )
+                )
+            )
+            error = None
             if (
                 error is not None
                 or catalog.lifecycle_error is not None

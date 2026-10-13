@@ -17,6 +17,8 @@ from tests.integration.agents.artifact_approvals import test_approvals as fixtur
 class ArtifactApprovalTerminalWaitTests(unittest.TestCase):
     setUpClass = classmethod(fixture.ArtifactApprovalTests.setUpClass.__func__)
     initialize_disposable = fixture.ArtifactApprovalTests.initialize_disposable
+    initialize_runtime = fixture.ArtifactApprovalTests.initialize_runtime
+    storage_arguments = fixture.ArtifactApprovalTests.storage_arguments
     require_current = fixture.ArtifactApprovalTests.require_current
     make_owner = fixture.ArtifactApprovalTests.make_owner
 

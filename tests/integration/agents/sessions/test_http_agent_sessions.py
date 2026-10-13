@@ -131,7 +131,7 @@ class HttpDurableAgentSessionTests(unittest.TestCase):
             history = service.read_bounded_conversation_history(
                 claimed=claimed,
                 generation_id=generation_id,
-                authority_revalidator=lambda _permissions: None,
+                authority_revalidator=lambda _permissions, _scope: None,
             )
             fixture = begin_canonical_agent_run(
                 app_home=service.app_home,

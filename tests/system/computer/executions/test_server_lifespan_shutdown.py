@@ -83,6 +83,36 @@ _SCALED_STALLED_PROVIDER_SECONDS = SERVER_GRACEFUL_REQUEST_DRAIN_TIMEOUT_SECONDS
 
 
 class ServerLifespanFailClosedShutdownTests(unittest.IsolatedAsyncioTestCase):
+    async def test_managed_context_close_settles_despite_shutdown_cancellation(self) -> None:
+        events: list[str] = []
+        entered, release = asyncio.Event(), asyncio.Event()
+
+        async def close_contexts():
+            events.append("contexts.closing")
+            entered.set()
+            await release.wait()
+            events.append("contexts.closed")
+
+        lifespan = AppServerLifespan(
+            mounted_runtime=_LifecycleRuntime(events),
+            memory_wake_worker=None,
+            computer_executions=_LifecycleComputerExecution(events),
+            managed_context_close=close_contexts,
+        )
+        await lifespan.start()
+        stopping = asyncio.create_task(lifespan.stop())
+        await asyncio.wait_for(entered.wait(), 1)
+        stopping.cancel()
+        await asyncio.sleep(0)
+        self.assertNotIn("runtime.stop", events)
+        self.assertFalse(stopping.done())
+        release.set()
+        with self.assertRaises(asyncio.CancelledError):
+            await stopping
+        self.assertLess(events.index("contexts.closed"), events.index("runtime.stop"))
+        await lifespan.stop()
+        self.assertEqual(events.count("contexts.closed"), 1)
+
     async def test_debug_capture_closes_once_at_admission_fence(self) -> None:
         events: list[str] = []
         lifespan = AppServerLifespan(

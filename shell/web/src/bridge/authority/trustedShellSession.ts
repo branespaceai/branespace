@@ -1,3 +1,11 @@
+import { createCoreStorageOperations } from "../onboarding/storageSetupClient";
+import type { CoreStorageOperations } from "../../contracts/onboarding/coreStorage";
+import type { ManagedContextOperations } from "../../contracts/onboarding/managedContexts";
+import type { ManagedQueueOperations } from "../../contracts/onboarding/managedQueue";
+import { createManagedQueueOperations } from "../onboarding/managedQueueClient";
+import type { ManagedConversationOperations } from "../../contracts/onboarding/managedConversations";
+import { createManagedConversationOperations } from "../onboarding/managedConversationClient";
+import { createManagedContextOperations } from "../onboarding/managedContextClient";
 import { createSchedulerOperations } from "../operational/schedulingClient";
 import type { SchedulerOperations } from "../../contracts/agents/scheduling";
 import { createUpdateSetupOperations } from "../permissions/updateSetupClient";
@@ -15,6 +23,7 @@ import {
   patchJson,
   postBinaryJson,
   postJson,
+  postJsonBinary,
   postJsonWithoutBody,
   putJson,
 } from "../transport/apiClient";
@@ -141,11 +150,15 @@ export interface TrustedCommandOperations
     OperationalFailureOperations,
     NotificationOperations,
     Partial<BrowserBindingOperations> {
+  readonly coreStorage?: CoreStorageOperations;
   readonly nativeStats?: NativeStatsOperations;
   readonly agentDebugger?: AgentDebuggerOperations;
   readonly updateSetup: UpdateSetupOperations;
   readonly routingProfiles: RoutingProfileOperations;
   readonly scheduler: SchedulerOperations;
+  readonly managedContexts?: ManagedContextOperations;
+  readonly managedConversations?: ManagedConversationOperations;
+  readonly managedQueue?: ManagedQueueOperations;
 }
 
 export interface TrustedShellSession {
@@ -193,6 +206,7 @@ export function createTrustedShellSession(
     presenterMetadata;
   let retainedPresenterKey: CryptoKey | undefined = presenterKey;
   let clearAgenticAttempts: () => void = () => undefined;
+  let invalidateCatalogReads: () => void = () => undefined;
   let clearScheduledPresentations: () => void = () => undefined;
   let releaseBrowserBindingOperations =
     options.releaseBrowserBindingOperations ?? (() => undefined);
@@ -294,17 +308,30 @@ export function createTrustedShellSession(
     return { ...headers, Authorization: `Bearer ${token}` };
   }
 
-  async function withAuthority<T>(operation: () => Promise<T>): Promise<T> {
+  async function withAuthority<T>(operation: () => Promise<T>, managedConversation = false, managedSend = false): Promise<T> {
     try {
       return await operation();
     } catch (error) {
-      if (error instanceof ApiClientError && error.status === 401) {
+      if (error instanceof ApiClientError && error.status === 401 &&
+        !(managedConversation && error.detailCode === "managed_conversation.authentication_required") &&
+        !(managedSend && error.detailCode === "managed_conversation.authentication_required_before_send")) {
         invalidate();
       } else if (error instanceof ApiClientError &&
         (error.status === 502 || error.kind === "network")) {
         await confirmTransportLoss();
       }
       throw error;
+    }
+  }
+
+  async function withCommand<T>(operation: () => Promise<T>, managedConversation = false, managedSend = false): Promise<T> {
+    // Share only in-flight reads within one command generation, never a saved
+    // catalog or an observation from before a configuration/authority change.
+    invalidateCatalogReads();
+    try {
+      return await withAuthority(operation, managedConversation, managedSend);
+    } finally {
+      invalidateCatalogReads();
     }
   }
 
@@ -359,7 +386,7 @@ export function createTrustedShellSession(
       );
     },
     post(path: string, requestOptions: TrustedRoutePostOptions) {
-      return withAuthority(() =>
+      return withCommand(() =>
         postJson<unknown>(path, {
           apiBase: options.apiBase,
           fetchImpl: options.fetchImpl,
@@ -370,10 +397,20 @@ export function createTrustedShellSession(
           maxResponseBytes: requestOptions.maxResponseBytes,
           errorDetails: requestOptions.errorDetails,
         }),
+        /^\/api\/v1\/managed\/contexts\/[a-f0-9-]{36}\/(?:conversations|artifacts)(?:\/|$)/.test(path),
+        /^\/api\/v1\/managed\/contexts\/[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}\/conversations\/[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}\/turns$/.test(path),
       );
     },
+    postJsonBinary(path: string, requestOptions: TrustedRoutePostOptions) {
+      return withAuthority(() => postJsonBinary(path, {
+        apiBase: options.apiBase,
+        fetchImpl: options.fetchImpl,
+        ...requestOptions,
+        headers: authorizedHeaders(requestOptions.headers),
+      }), /^\/api\/v1\/managed\/contexts\/[a-f0-9-]{36}\/artifacts\//.test(path));
+    },
     postBinary(path: string, requestOptions: TrustedRouteBinaryPostOptions) {
-      return withAuthority(() =>
+      return withCommand(() =>
         postBinaryJson<unknown>(path, {
           apiBase: options.apiBase,
           fetchImpl: options.fetchImpl,
@@ -383,11 +420,13 @@ export function createTrustedShellSession(
           contentType: requestOptions.contentType,
           acceptedStatuses: requestOptions.acceptedStatuses,
           maxResponseBytes: requestOptions.maxResponseBytes,
+          errorDetails: requestOptions.errorDetails,
         }),
+        /^\/api\/v1\/managed\/contexts\/[a-f0-9-]{36}\/artifacts\//.test(path),
       );
     },
     put(path: string, requestOptions: TrustedRoutePostOptions) {
-      return withAuthority(() =>
+      return withCommand(() =>
         putJson<unknown>(path, {
           apiBase: options.apiBase,
           fetchImpl: options.fetchImpl,
@@ -400,7 +439,7 @@ export function createTrustedShellSession(
       );
     },
     patch(path: string, requestOptions: TrustedRoutePostOptions) {
-      return withAuthority(() =>
+      return withCommand(() =>
         patchJson<unknown>(path, {
           apiBase: options.apiBase,
           fetchImpl: options.fetchImpl,
@@ -413,7 +452,7 @@ export function createTrustedShellSession(
       );
     },
     delete(path: string, requestOptions: TrustedRoutePostOptions) {
-      return withAuthority(() =>
+      return withCommand(() =>
         deleteJson<unknown>(path, {
           apiBase: options.apiBase,
           fetchImpl: options.fetchImpl,
@@ -429,7 +468,7 @@ export function createTrustedShellSession(
       path: string,
       requestOptions: TrustedRouteRequestOptions = {},
     ) {
-      return withAuthority(() =>
+      return withCommand(() =>
         postJsonWithoutBody<unknown>(path, {
           apiBase: options.apiBase,
           fetchImpl: options.fetchImpl,
@@ -548,6 +587,7 @@ export function createTrustedShellSession(
     },
   }, functionTools);
   clearAgenticAttempts = agentic.clear;
+  invalidateCatalogReads = agentic.invalidateCatalogs;
   const domainRecordAuthorities = createDomainRecordAuthorityOperations(
     routeClient,
   );
@@ -555,6 +595,10 @@ export function createTrustedShellSession(
   const browserBindings =
     options.browserBindingOperations ?? unavailableBrowserBindingOperations();
   const commands: TrustedCommandOperations = Object.freeze({
+    managedContexts: createManagedContextOperations(routeClient),
+    managedConversations: createManagedConversationOperations(routeClient),
+    managedQueue: createManagedQueueOperations(routeClient),
+    coreStorage: createCoreStorageOperations(routeClient),
     nativeStats: createNativeStatsOperations(routeClient),
     agentDebugger: createAgentDebuggerOperations(routeClient, () => {
       if (!isActive() || !retainedPresenterMetadata) throw new Error("Presenter authority unavailable.");
@@ -568,6 +612,10 @@ export function createTrustedShellSession(
     ...createPluginRegistryOperations(routeClient),
     ...createPluginSettingsOperations(routeClient),
     ...createOnboardingOperations(routeClient),
+    async listSequentialCompositionPresets(readOptions = {}) {
+      if (!isActive()) throw new Error("Command authority unavailable.");
+      return agentic.listSequentialCompositionPresets(readOptions);
+    },
     ...createRunControlsOperations(routeClient, () => {
       const metadata = retainedPresenterMetadata;
       if (!isActive() || metadata === undefined) throw new Error("Presenter authority unavailable.");

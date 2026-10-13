@@ -33,35 +33,13 @@ from branespace.app.services.agents.conversations import (
     MAX_CONTEXT_MESSAGE_LIMIT,
     MAX_CONTEXT_TEXT_CHARACTER_BUDGET,
     ConversationCommandError,
-    append_capability_result_message,
-    append_text_message,
-    create_text_message,
-    ensure_local_main_conversation,
-    inspect_capability_invocation_message_links,
-    inspect_capability_invocation_model_request_links,
-    inspect_conversation,
-    inspect_local_main_conversation,
-    inspect_message,
-    inspect_message_capability_result_provenance,
-    inspect_message_model_provenance,
-    inspect_model_invocation_capability_request_links,
-    inspect_model_invocation_message_links,
-    inspect_turn_step_chain,
-    list_conversations,
-    preview_context_for_conversation,
-    read_local_main_conversation_latest_window,
-    read_local_main_conversation_older_window,
-    record_model_capability_request_causality,
-    run_context_bound_conversation_model_turn,
-    run_conversation_model_turn,
-    window_conversation_messages,
 )
 from branespace.kernel.domain.governance.commands import LOCAL_CLI_COMMAND_ORIGIN
 
 
-def run_conversations_main_ensure(args: argparse.Namespace) -> int:
+def run_conversations_main_ensure(args: argparse.Namespace, *, command) -> int:
     try:
-        result = ensure_local_main_conversation(
+        result = command(
             home=args.home,
             plugin_source_roots=plugin_source_roots_from_args(args),
             command_origin=LOCAL_CLI_COMMAND_ORIGIN,
@@ -74,13 +52,13 @@ def run_conversations_main_ensure(args: argparse.Namespace) -> int:
     return 0
 
 
-def run_conversations_main_inspect(args: argparse.Namespace) -> int:
-    result = inspect_local_main_conversation(home=args.home)
+def run_conversations_main_inspect(args: argparse.Namespace, *, command) -> int:
+    result = command(home=args.home)
     print_local_main_conversation_result(result)
     return 0
 
 
-def run_conversations_main_window(args: argparse.Namespace) -> int:
+def run_conversations_main_window(args: argparse.Namespace, *, latest_reader, older_reader) -> int:
     try:
         limit = parse_positive_cli_int("limit", args.limit, max_value=100)
         if args.mode not in {"latest", "older-before"}:
@@ -91,7 +69,7 @@ def run_conversations_main_window(args: argparse.Namespace) -> int:
                 print("before-cursor is required for older-before mode.", file=sys.stderr)
                 return 2
             before_cursor = parse_positive_cli_int("before-cursor", args.before_cursor)
-            result = read_local_main_conversation_older_window(
+            result = older_reader(
                 home=args.home,
                 before_cursor=before_cursor,
                 limit=limit,
@@ -101,7 +79,7 @@ def run_conversations_main_window(args: argparse.Namespace) -> int:
             if args.before_cursor is not None:
                 print("before-cursor is only accepted for older-before mode.", file=sys.stderr)
                 return 2
-            result = read_local_main_conversation_latest_window(
+            result = latest_reader(
                 home=args.home,
                 limit=limit,
                 include_content=args.include_content,
@@ -113,7 +91,7 @@ def run_conversations_main_window(args: argparse.Namespace) -> int:
     return 0
 
 
-def run_conversations_context_preview(args: argparse.Namespace) -> int:
+def run_conversations_context_preview(args: argparse.Namespace, *, command) -> int:
     try:
         message_limit = parse_positive_cli_int(
             "message-limit",
@@ -125,7 +103,7 @@ def run_conversations_context_preview(args: argparse.Namespace) -> int:
             args.text_character_budget,
             max_value=MAX_CONTEXT_TEXT_CHARACTER_BUDGET,
         )
-        result = preview_context_for_conversation(
+        result = command(
             home=args.home,
             conversation_id=args.conversation_id,
             message_limit=message_limit,
@@ -141,9 +119,9 @@ def run_conversations_context_preview(args: argparse.Namespace) -> int:
     return 0
 
 
-def run_conversations_create_text_message(args: argparse.Namespace) -> int:
+def run_conversations_create_text_message(args: argparse.Namespace, *, command) -> int:
     try:
-        result = create_text_message(
+        result = command(
             home=args.home,
             plugin_source_roots=plugin_source_roots_from_args(args),
             text=conversation_text_from_args(args),
@@ -158,9 +136,9 @@ def run_conversations_create_text_message(args: argparse.Namespace) -> int:
     return 0
 
 
-def run_conversations_append_text_message(args: argparse.Namespace) -> int:
+def run_conversations_append_text_message(args: argparse.Namespace, *, command) -> int:
     try:
-        result = append_text_message(
+        result = command(
             home=args.home,
             plugin_source_roots=plugin_source_roots_from_args(args),
             conversation_id=args.conversation_id,
@@ -176,9 +154,9 @@ def run_conversations_append_text_message(args: argparse.Namespace) -> int:
     return 0
 
 
-def run_conversations_append_capability_result_message(args: argparse.Namespace) -> int:
+def run_conversations_append_capability_result_message(args: argparse.Namespace, *, command) -> int:
     try:
-        result = append_capability_result_message(
+        result = command(
             home=args.home,
             plugin_source_roots=plugin_source_roots_from_args(args),
             conversation_id=args.conversation_id,
@@ -195,9 +173,9 @@ def run_conversations_append_capability_result_message(args: argparse.Namespace)
     return 0
 
 
-def run_conversations_record_model_capability_request(args: argparse.Namespace) -> int:
+def run_conversations_record_model_capability_request(args: argparse.Namespace, *, command) -> int:
     try:
-        result = record_model_capability_request_causality(
+        result = command(
             home=args.home,
             plugin_source_roots=plugin_source_roots_from_args(args),
             model_invocation_event_id=args.model_invocation_event_id,
@@ -213,9 +191,9 @@ def run_conversations_record_model_capability_request(args: argparse.Namespace) 
     return 0
 
 
-def run_conversations_model_turn(args: argparse.Namespace) -> int:
+def run_conversations_model_turn(args: argparse.Namespace, *, invoker) -> int:
     try:
-        result = run_conversation_model_turn(
+        result = invoker(
             home=args.home,
             plugin_source_roots=plugin_source_roots_from_args(args),
             conversation_id=args.conversation_id,
@@ -235,7 +213,7 @@ def run_conversations_model_turn(args: argparse.Namespace) -> int:
     return 0 if result.state == "succeeded" else 1
 
 
-def run_conversations_context_model_turn(args: argparse.Namespace) -> int:
+def run_conversations_context_model_turn(args: argparse.Namespace, *, invoker) -> int:
     try:
         message_limit = parse_positive_cli_int(
             "message-limit",
@@ -247,7 +225,7 @@ def run_conversations_context_model_turn(args: argparse.Namespace) -> int:
             args.text_character_budget,
             max_value=MAX_CONTEXT_TEXT_CHARACTER_BUDGET,
         )
-        result = run_context_bound_conversation_model_turn(
+        result = invoker(
             home=args.home,
             plugin_source_roots=plugin_source_roots_from_args(args),
             conversation_id=args.conversation_id,
@@ -272,7 +250,7 @@ def run_conversations_context_model_turn(args: argparse.Namespace) -> int:
     return 0 if result.state == "succeeded" else 1
 
 
-def run_conversations_window(args: argparse.Namespace) -> int:
+def run_conversations_window(args: argparse.Namespace, *, command) -> int:
     try:
         limit = int(args.limit)
     except ValueError:
@@ -286,7 +264,7 @@ def run_conversations_window(args: argparse.Namespace) -> int:
         return 1
 
     try:
-        result = window_conversation_messages(
+        result = command(
             home=args.home,
             conversation_id=args.conversation_id,
             limit=limit,
@@ -301,7 +279,7 @@ def run_conversations_window(args: argparse.Namespace) -> int:
     return 0
 
 
-def run_conversations_list(args: argparse.Namespace) -> int:
+def run_conversations_list(args: argparse.Namespace, *, command) -> int:
     try:
         limit = int(args.limit)
     except ValueError:
@@ -309,7 +287,7 @@ def run_conversations_list(args: argparse.Namespace) -> int:
         return 1
 
     try:
-        result = list_conversations(home=args.home, limit=limit)
+        result = command(home=args.home, limit=limit)
     except ValueError as exc:
         print(str(exc), file=sys.stderr)
         return 1
@@ -318,9 +296,9 @@ def run_conversations_list(args: argparse.Namespace) -> int:
     return 0
 
 
-def run_conversations_inspect(args: argparse.Namespace) -> int:
+def run_conversations_inspect(args: argparse.Namespace, *, command) -> int:
     try:
-        result = inspect_conversation(
+        result = command(
             home=args.home,
             conversation_id=args.conversation_id,
         )
@@ -332,9 +310,9 @@ def run_conversations_inspect(args: argparse.Namespace) -> int:
     return 0
 
 
-def run_conversations_message_inspect(args: argparse.Namespace) -> int:
+def run_conversations_message_inspect(args: argparse.Namespace, *, command) -> int:
     try:
-        result = inspect_message(
+        result = command(
             home=args.home,
             message_id=args.message_id,
             include_content=args.include_content,
@@ -347,9 +325,9 @@ def run_conversations_message_inspect(args: argparse.Namespace) -> int:
     return 0
 
 
-def run_conversations_provenance_message(args: argparse.Namespace) -> int:
+def run_conversations_provenance_message(args: argparse.Namespace, *, command) -> int:
     try:
-        result = inspect_message_model_provenance(
+        result = command(
             home=args.home,
             message_id=args.message_id,
         )
@@ -361,9 +339,9 @@ def run_conversations_provenance_message(args: argparse.Namespace) -> int:
     return 0
 
 
-def run_conversations_provenance_invocation(args: argparse.Namespace) -> int:
+def run_conversations_provenance_invocation(args: argparse.Namespace, *, command) -> int:
     try:
-        result = inspect_model_invocation_message_links(
+        result = command(
             home=args.home,
             terminal_event_id=args.terminal_event_id,
         )
@@ -375,9 +353,11 @@ def run_conversations_provenance_invocation(args: argparse.Namespace) -> int:
     return 0
 
 
-def run_conversations_provenance_capability_result_message(args: argparse.Namespace) -> int:
+def run_conversations_provenance_capability_result_message(
+    args: argparse.Namespace, *, command
+) -> int:
     try:
-        result = inspect_message_capability_result_provenance(
+        result = command(
             home=args.home,
             message_id=args.message_id,
         )
@@ -389,9 +369,9 @@ def run_conversations_provenance_capability_result_message(args: argparse.Namesp
     return 0
 
 
-def run_conversations_provenance_capability_invocation(args: argparse.Namespace) -> int:
+def run_conversations_provenance_capability_invocation(args: argparse.Namespace, *, command) -> int:
     try:
-        result = inspect_capability_invocation_message_links(
+        result = command(
             home=args.home,
             trace_event_id=args.trace_event_id,
         )
@@ -403,9 +383,9 @@ def run_conversations_provenance_capability_invocation(args: argparse.Namespace)
     return 0
 
 
-def run_conversations_causality_model_request(args: argparse.Namespace) -> int:
+def run_conversations_causality_model_request(args: argparse.Namespace, *, command) -> int:
     try:
-        result = inspect_model_invocation_capability_request_links(
+        result = command(
             home=args.home,
             model_invocation_event_id=args.model_invocation_event_id,
         )
@@ -417,9 +397,9 @@ def run_conversations_causality_model_request(args: argparse.Namespace) -> int:
     return 0
 
 
-def run_conversations_causality_capability_request(args: argparse.Namespace) -> int:
+def run_conversations_causality_capability_request(args: argparse.Namespace, *, command) -> int:
     try:
-        result = inspect_capability_invocation_model_request_links(
+        result = command(
             home=args.home,
             capability_invocation_trace_event_id=args.capability_invocation_trace_event_id,
         )
@@ -431,9 +411,9 @@ def run_conversations_causality_capability_request(args: argparse.Namespace) -> 
     return 0
 
 
-def run_conversations_turn_step_inspect(args: argparse.Namespace) -> int:
+def run_conversations_turn_step_inspect(args: argparse.Namespace, *, command) -> int:
     try:
-        result = inspect_turn_step_chain(
+        result = command(
             home=args.home,
             model_invocation_event_id=args.model_invocation_event_id,
             capability_invocation_trace_event_id=args.capability_invocation_trace_event_id,

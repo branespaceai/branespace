@@ -25,6 +25,9 @@ from branespace.kernel.domain.computer.executions.supervision_primitives import 
 from branespace.kernel.domain.substrate.json_values import (
     json_object_without_duplicate_keys,
 )
+from branespace.kernel.ports.agents.conversation_storage import (
+    ConversationStorageProvider,
+)
 
 from ..direct.commands import admit_local_cli_supervised_computer_execution_approval
 from ..persistence.operations import (
@@ -80,11 +83,13 @@ class LocalComputerExecutionPresenterState(StrEnum):
 def approve_supervised_computer_execution_from_local_controlling_terminal(
     *,
     app_home: Path,
+    storage_provider: ConversationStorageProvider,
 ) -> LocalComputerExecutionPresenterState:
     """Present and decide one exact challenge packet from the local terminal."""
 
     return _approve_from_local_controlling_terminal(
         app_home=app_home,
+        storage_provider=storage_provider,
         prepared_packet_payload=None,
         read_hidden_packet=True,
     )
@@ -93,12 +98,14 @@ def approve_supervised_computer_execution_from_local_controlling_terminal(
 def approve_prepared_supervised_computer_execution_from_local_controlling_terminal(
     *,
     app_home: Path,
+    storage_provider: ConversationStorageProvider,
     packet_payload: object,
 ) -> LocalComputerExecutionPresenterState:
     """Present one just-prepared in-memory packet and read only its phrase."""
 
     return _approve_from_local_controlling_terminal(
         app_home=app_home,
+        storage_provider=storage_provider,
         prepared_packet_payload=packet_payload,
         read_hidden_packet=False,
     )
@@ -107,6 +114,7 @@ def approve_prepared_supervised_computer_execution_from_local_controlling_termin
 def _approve_from_local_controlling_terminal(
     *,
     app_home: Path,
+    storage_provider: ConversationStorageProvider,
     prepared_packet_payload: object,
     read_hidden_packet: bool,
 ) -> LocalComputerExecutionPresenterState:
@@ -142,6 +150,7 @@ def _approve_from_local_controlling_terminal(
             try:
                 immutable_challenge = read_durable_challenge(
                     app_home=app_home,
+                    storage_provider=storage_provider,
                     challenge_id=parsed.challenge_id,
                 )
             except ComputerExecutionPersistenceOutcomeUnknownError:
@@ -162,6 +171,7 @@ def _approve_from_local_controlling_terminal(
             try:
                 accessed_challenge = access_durable_challenge(
                     app_home=app_home,
+                    storage_provider=storage_provider,
                     challenge_id=parsed.challenge_id,
                     now=_current_utc_timestamp(),
                 )
@@ -218,6 +228,7 @@ def _approve_from_local_controlling_terminal(
         transitioned_at = _current_utc_timestamp()
         decision = apply_presenter_decision(
             app_home=app_home,
+            storage_provider=storage_provider,
             expected=verified_after_access.challenge,
             presenter_approved=presenter_approved,
             transitioned_at=transitioned_at,

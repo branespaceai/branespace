@@ -34,25 +34,26 @@ from branespace.app.services.agents.runs.sequential.execution.lifecycle.live_can
 from branespace.app.services.agents.runs.sequential.http.owner.coordinator_hooks import (
     _SequentialComputerOperationApprovalPresenterFactory,
 )
-from branespace.data_layer.sqlite.agents.delegations.computer_operation_approvals import (
-    SQLiteSequentialComputerOperationApprovalStore,
-)
-from branespace.data_layer.sqlite.agents.delegations.store import (
-    SQLiteSequentialRunDelegationStore,
-)
-from branespace.data_layer.sqlite.computer_executions.sequential_operations import (
-    SQLiteSequentialRunComputerExecutionStore,
-)
-from branespace.data_layer.sqlite.governance.computer_delegation_policy import (
-    read_computer_delegation_policy,
-)
-from branespace.data_layer.sqlite.substrate.events.store import SQLiteEventStore
-from branespace.data_layer.sqlite.substrate.relations.store import SQLiteRelationStore
-from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
 from branespace.kernel.domain.governance.computer_delegation_policy import (
     ComputerDelegationPolicy,
 )
-from branespace.kernel.ports.substrate.transactions import TransactionScope
+from branespace.kernel.domain.substrate.storage import CoreHistoryAdmission
+from branespace.kernel.ports.agents.conversation_storage import (
+    ConversationEventStore,
+    ConversationStorageSession,
+)
+from branespace.kernel.ports.agents.sequential_computer_executions import (
+    SequentialRunComputerExecutionStore,
+)
+from branespace.kernel.ports.agents.sequential_computer_operation_approvals import (
+    SequentialComputerOperationApprovalStore,
+)
+from branespace.kernel.ports.agents.sequential_run_delegations import SequentialRunDelegationStore
+from branespace.kernel.ports.substrate.relations import RelationStore
+from branespace.kernel.ports.substrate.transactions import (
+    RollbackVerifyingTransactionManager,
+    TransactionScope,
+)
 from branespace.kernel.services.branes.service import BraneRegistryService
 
 from .preparation import (
@@ -63,22 +64,23 @@ from .preparation import (
 @dataclass(frozen=True, slots=True)
 class _SequentialComputerCoordinatorComposition:
     callback: SequentialAgentComputerCallback
-    operations: SQLiteSequentialRunComputerExecutionStore
-    approvals: SQLiteSequentialComputerOperationApprovalStore
+    operations: SequentialRunComputerExecutionStore
+    approvals: SequentialComputerOperationApprovalStore
     approval_presenter: SequentialComputerOperationApprovalPresenter | None
 
 
 def _compose_sequential_computer_callback(
     *,
-    connection: Any,
     prepared: _SequentialPreparedExecution,
     metadata: Mapping[str, Any],
-    transactions: SQLiteUnitOfWork,
-    delegations: SQLiteSequentialRunDelegationStore,
+    transactions: RollbackVerifyingTransactionManager,
+    delegations: SequentialRunDelegationStore,
     lifecycle: SequentialAgentMoveLifecycleOwner,
-    events: SQLiteEventStore,
-    relations: SQLiteRelationStore,
+    events: ConversationEventStore,
+    relations: RelationStore,
     branes: BraneRegistryService,
+    storage: ConversationStorageSession,
+    expected_history: CoreHistoryAdmission | None = None,
     operator_interrupt_event: Event | None = None,
     operator_interrupt_resolution: (
         Callable[[], SequentialAgentRunLiveCancellationRequestResult] | None
@@ -100,14 +102,18 @@ def _compose_sequential_computer_callback(
     ):
         raise TypeError("sequential computer operator interrupt Event is invalid.")
 
-    operations = SQLiteSequentialRunComputerExecutionStore(
-        connection,
-        transactions=transactions,
-    )
-    approvals = SQLiteSequentialComputerOperationApprovalStore(
-        connection,
-        transactions=transactions,
-    )
+    if (
+        type(expected_history) is not CoreHistoryAdmission
+        or transactions is not storage.transactions
+        or delegations is not storage.sequential_delegations
+        or events is not storage.events
+        or relations is not storage.relations
+    ):
+        raise ValueError("selected computer callback participants are inconsistent.")
+    with storage.read_snapshot():
+        storage.history.require_current(expected_history)
+    operations = storage.sequential_computer_operations
+    approvals = storage.sequential_computer_approvals
     identity = _computer_identity(prepared, metadata)
     approval_identity = SequentialComputerOperationApprovalOwnerIdentity(
         invocation_id=identity.invocation_id,
@@ -134,7 +140,7 @@ def _compose_sequential_computer_callback(
         raise TypeError("sequential computer approval presenter is invalid.")
     approval_ceremony = SequentialComputerOperationApprovalCeremony(
         identity=approval_identity,
-        transactions=transactions,
+        transactions=storage,
         delegations=delegations,
         approvals=approvals,
         process_gates=prepared.computer_process_gates,
@@ -145,8 +151,9 @@ def _compose_sequential_computer_callback(
     )
 
     def read_policy(scope: TransactionScope) -> ComputerDelegationPolicy:
-        transactions.require_active_for_connection(scope, connection=connection)
-        return read_computer_delegation_policy(connection).policy
+        storage.require_participants(scope)
+        storage.history.require_current(expected_history)
+        return storage.computer_delegation_policy.inspect().policy
 
     callback = SequentialAgentComputerCallback(
         identity=identity,

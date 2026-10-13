@@ -26,6 +26,7 @@ from tests.integration.agents.function_tool_preparation.coordinators import (
 )
 from tests.integration.agents.function_tool_preparation.coordinators.test_native import HANDLER
 from tests.integration.agents.function_tool_preparation.profiles import test_preparation as profile
+from tests.support.substrate.home import sqlite_storage_provider
 from tools.repository.repository_paths import REPOSITORY_ROOT
 
 
@@ -109,7 +110,11 @@ class FunctionToolNativeCancellationTests(unittest.TestCase):
         self.assertEqual(
             fixture.f.owner.harness.computer_calls.read_text(), "computer.execute called\n"
         )
-        inspected = inspect_function_tool_run(home=selected.home, job_id=turn.job_id)
+        inspected = inspect_function_tool_run(
+            storage_provider=sqlite_storage_provider(selected.home),
+            home=selected.home,
+            job_id=turn.job_id,
+        )
         self.assertEqual(inspected["classification"], "cancelled")
         self.assertEqual(inspected["record"]["move_count"], 3)
         self.assertEqual(inspected["record"]["moves"]["items"][-1]["state"], "completed")
@@ -144,7 +149,7 @@ class FunctionToolNativeCancellationTests(unittest.TestCase):
             app_home=selected.home, plugin_source_roots=(REPOSITORY_ROOT / "plugins",)
         )
         service._require_source_contract()
-        invoke = native_tool_callback.invoke_bound_web_search
+        invoke = native_tool_callback.bound_invocations.invoke_bound_web_search
         effects = []
 
         def cancel_after_effect(**kwargs):
@@ -159,14 +164,20 @@ class FunctionToolNativeCancellationTests(unittest.TestCase):
             )
             return result
 
-        with patch.object(native_tool_callback, "invoke_bound_web_search", cancel_after_effect):
+        with patch.object(
+            native_tool_callback.bound_invocations, "invoke_bound_web_search", cancel_after_effect
+        ):
             terminal, calls = fixture.execute(runner=execute_function_tool_cli_turn)
         self.assertEqual(effects, ["succeeded"])
         self.assertEqual(terminal.state.value, "cancelled")
         self.assertIsNone(terminal.output_message_id)
         self.assertEqual(len(calls), 1)
         self.assertEqual(len(fixture.f.owner.harness.requests()), 1)
-        inspected = inspect_function_tool_run(home=selected.home, job_id=turn.job_id)
+        inspected = inspect_function_tool_run(
+            storage_provider=sqlite_storage_provider(selected.home),
+            home=selected.home,
+            job_id=turn.job_id,
+        )
         self.assertEqual(inspected["classification"], "cancelled")
         self.assertEqual(inspected["record"]["move_count"], 3)
         self.assertEqual(inspected["record"]["moves"]["items"][-1]["state"], "completed")

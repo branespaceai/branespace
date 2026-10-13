@@ -1,0 +1,275 @@
+"""Explicit Oracle destinations and bounded native connection ownership."""
+
+from __future__ import annotations
+
+import hashlib
+import logging
+import os
+import re
+import ssl
+import stat
+import sys
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager, suppress
+from dataclasses import dataclass, field
+from pathlib import Path
+
+import oracledb
+
+from branespace.data_layer.oracle.database.statements import execute, row, rows
+from branespace.data_layer.transport.security import certificate_bytes
+from branespace.kernel.ports.agents.conversation_storage import ConversationStorageError
+
+_NAME = re.compile(r"[A-Z][A-Z0-9_]{0,127}\Z")
+_SUBSTRATE_TABLES = frozenset(
+    {
+        "CORE_WRITE_SERIALIZATION",
+        "LOCAL_SHELL_BROWSER_BINDINGS",
+        "CORE_INITIALIZATION_INTENT",
+        "CORE_SCHEMA_MIGRATIONS",
+        "MANAGED_NAMESPACE_HISTORY",
+        "MANAGED_MIGRATION_STEPS",
+        "NATIVE_STAT_METRICS",
+        "NATIVE_STAT_OBSERVATIONS",
+        "NATIVE_STAT_VALUES",
+        "ORACLE_STORAGE_CHANGES",
+        "MEMORY_REVECTORIZATION_JOB_AUTHORIZATIONS",
+        "RELEVANCE_HOST_PROJECTION_COORDINATION",
+        "RELEVANCE_HOST_PROJECTION_ABANDONMENTS",
+        "PLUGIN_REGISTRY_SOURCES",
+        "PLUGIN_REGISTRY_SOURCE_TRUSTED_KEYS",
+        "PLUGIN_DOMAIN_RECORD_CURRENT",
+        "PLUGIN_DOMAIN_RECORD_CORPUS_REVISION",
+        "PLUGIN_DOMAIN_RECORD_CORPUS_EVENTS",
+        "RELEVANCE_QUERY_OPERATIONS",
+        "CONVERSATION_RELEVANCE_MESSAGES",
+        "CONVERSATION_RELEVANCE_CHANGES",
+        "FEEDBACK_ASSESSMENTS",
+        "FEEDBACK_COMMAND_RECEIPTS",
+        "COMMAND_IDEMPOTENCY",
+        "EVENTS",
+        "BRANES",
+        "RELATIONS",
+        "RELATION_PARTICIPANTS",
+        "CORE_STORAGE_IDENTITY",
+        "CORE_STORAGE_HISTORY_RECEIPTS",
+        "CORE_HISTORY_DELETION_EXCLUSIONS",
+        "LOCAL_IDENTITY_BINDINGS",
+        "ORIGIN_ATTEMPT_CUSTODY",
+        "CONVERSATION_PENDING_INPUTS",
+        "MANAGED_PENDING_INPUT_ORIGINS",
+        "CONVERSATION_INPUT_CONTROLS",
+        "CONVERSATION_ROUTING_ATTEMPTS",
+        "SCHEDULED_TASK_DEFINITIONS",
+        "SCHEDULED_OCCURRENCES",
+        "SCHEDULED_TASKS",
+        "PRIVATE_CONVERSATION_DELETIONS",
+        "CONVERSATION_AGENT_SESSION_CONTENT_DELETIONS",
+        "ROUTING_PROFILES",
+        "OPERATIONAL_FAILURES",
+        "OPERATIONAL_FAILURE_OBSERVATIONS",
+        "OPERATIONAL_FAILURE_REQUESTS",
+        "OPERATIONAL_FAILURE_PROJECTION",
+        "NOTIFICATIONS",
+        "NOTIFICATION_ATTENTION",
+        "NOTIFICATION_PROJECTION",
+        "LOCAL_MANAGED_CONTEXTS",
+        "LOCAL_NODE_BINDINGS",
+        "ENROLLED_NODES",
+        "ENROLLED_NODE_CREDENTIALS",
+        "PRIOR_ATTEMPT_AUTHORITIES",
+        "RESOURCE_OWNERSHIPS",
+        "MANAGED_MEMBERSHIPS",
+        "MANAGED_IDENTITY_BINDINGS",
+        "PERMISSION_GRANTS",
+        "SCOPED_PERMISSION_GRANTS",
+        "COMPUTER_SUPERVISED_CHALLENGES",
+        "COMPUTER_SUPERVISED_AUTHORITIES",
+        "COMPUTER_EXECUTION_OPERATIONS",
+        "AGENT_RUN_SEQUENTIAL_COMPUTER_OPERATIONS",
+        "COMPUTER_EXECUTION_PHYSICAL_RESOURCE_RESERVATIONS",
+        "AGENT_RUN_SEQUENTIAL_DELEGATIONS",
+        "AGENT_RUN_SEQUENTIAL_MOVE_PREFIXES",
+        "AGENT_RUN_SEQUENTIAL_SUPERVISED_CHALLENGES",
+        "AGENT_RUN_SEQUENTIAL_COMPUTER_OPERATION_APPROVALS",
+        "EXTERNAL_AUTHORIZATION_REGISTRATION_SLOTS",
+        "AGENT_TOOL_OPERATION_APPROVALS",
+        "AGENT_TOOL_REMOTE_SOURCES",
+        "CONNECTIONS",
+        "CONNECTION_DEFAULTS",
+        "JOBS",
+        "RUNS",
+        "MOVES",
+        "PLUGIN_LIFECYCLE",
+        "SETTINGS",
+        "CONVERSATION_AGENT_SESSIONS",
+        "CONVERSATION_AGENT_TURNS",
+        "CONVERSATION_AGENT_TURN_ATTACHMENTS",
+        "AGENT_RUN_MODEL_ONLY_COMPOSITION_PRESETS",
+        "AGENT_RUN_MODEL_ONLY_COMPOSITION_PRESET_DEFAULT",
+        "MODEL_EMBEDDING_TARGET_PRESETS",
+        "MODEL_EMBEDDING_TARGET_PRESET_DEFAULT",
+        "AGENT_RUN_SEQUENTIAL_COMPOSITION_PRESETS",
+        "AGENT_RUN_SEQUENTIAL_COMPOSITION_PRESET_DEFAULT",
+        "AGENT_RUN_FUNCTION_TOOL_PRESET_BINDINGS",
+    }
+)
+
+
+@dataclass(frozen=True, slots=True)
+class OracleDestination:
+    host: str
+    port: int
+    service_name: str
+    user: str
+    namespace: str
+    password: Callable[[], str] = field(repr=False, compare=False)
+    tls_ca_certificate: str = ""
+    tls_root_certificate: Path | None = None
+    tls_root_sha256: str | None = None
+    local_tcp: bool = False
+    sid: str = ""
+
+    def __post_init__(self) -> None:
+        if (
+            type(self.service_name) is not str
+            or type(self.sid) is not str
+            or bool(self.service_name) == bool(self.sid)
+        ):
+            raise ValueError("Select exactly one Oracle service name or SID.")
+        for value in (self.host, self.service_name or self.sid):
+            if type(value) is not str or not value or value != value.strip() or "\x00" in value:
+                raise ValueError("Oracle destination is invalid.")
+        for value in (self.user, self.namespace):
+            if type(value) is not str or not _NAME.fullmatch(value) or value in ("SYS", "SYSTEM"):
+                raise ValueError("A dedicated Oracle user and namespace are required.")
+        if type(self.port) is not int or not 1 <= self.port <= 65535:
+            raise ValueError("Oracle destination port is invalid.")
+        if self.local_tcp and self.host not in ("127.0.0.1", "::1"):
+            raise ValueError("Insecure Oracle is restricted to explicit loopback connections.")
+        if self.tls_root_sha256 is not None and (
+            self.tls_root_certificate is None
+            or self.local_tcp
+            or not re.fullmatch(r"[0-9a-f]{64}", self.tls_root_sha256)
+        ):
+            raise ValueError("Oracle TLS trust is inconsistent.")
+
+
+def _tls_context(destination: OracleDestination) -> ssl.SSLContext | None:
+    if destination.local_tcp:
+        return None
+    context = ssl.create_default_context()
+    context.minimum_version = ssl.TLSVersion.TLSv1_2
+    if destination.tls_ca_certificate:
+        context.load_verify_locations(
+            cadata=certificate_bytes(destination.tls_ca_certificate).decode("ascii")
+        )
+    if destination.tls_root_certificate is not None:
+        descriptor = None
+        try:
+            descriptor = os.open(
+                destination.tls_root_certificate, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK
+            )
+            facts = os.fstat(descriptor)
+            if not stat.S_ISREG(facts.st_mode) or not 0 < facts.st_size <= 1024 * 1024:
+                raise ValueError
+            content = os.read(descriptor, 1024 * 1024 + 1)
+            if not 0 < len(content) <= 1024 * 1024:
+                raise ValueError
+            if destination.tls_root_sha256 is not None and (
+                hashlib.sha256(content).hexdigest() != destination.tls_root_sha256
+            ):
+                raise ValueError
+            context.load_verify_locations(cadata=content.decode("ascii"))
+        except OSError, UnicodeError, ValueError:
+            raise ConversationStorageError(
+                "Oracle TLS trust is unavailable or differs from its binding."
+            ) from None
+        finally:
+            if descriptor is not None:
+                os.close(descriptor)
+    return context
+
+
+@dataclass(slots=True)
+class OracleCleanupReceipt:
+    confirmed: bool = False
+
+
+@contextmanager
+def open_connection(
+    destination: OracleDestination,
+    *,
+    cleanup_receipt: OracleCleanupReceipt | None = None,
+    namespace_required: bool = True,
+) -> Iterator[oracledb.Connection]:
+    if type(namespace_required) is not bool:
+        raise ConversationStorageError("Oracle namespace admission option is invalid.")
+    if cleanup_receipt is not None:
+        cleanup_receipt.confirmed = False
+    connection = None
+    try:
+        context = _tls_context(destination)
+        password = destination.password()
+        if type(password) is not str or not password or "\x00" in password:
+            raise ConversationStorageError("Oracle credential is unavailable.")
+        connection = oracledb.connect(
+            host=destination.host,
+            port=destination.port,
+            service_name=destination.service_name or None,
+            sid=destination.sid or None,
+            user=destination.user,
+            password=password,
+            protocol="tcp" if destination.local_tcp else "tcps",
+            ssl_context=context,
+            ssl_server_dn_match=True,
+            tcp_connect_timeout=5,
+            retry_count=0,
+        )
+        connection.call_timeout = 5000
+        connection.autocommit = False
+        # No driver-global defaults, current-schema discovery or string DSNs.
+        # These settings belong to this fresh native connection only.
+        execute(connection, "ALTER SESSION SET NLS_COMP=BINARY")
+        execute(connection, "ALTER SESSION SET NLS_SORT=BINARY")
+        execute(connection, "ALTER SESSION SET NLS_NUMERIC_CHARACTERS='.,'")
+        execute(connection, f'ALTER SESSION SET CURRENT_SCHEMA="{destination.namespace}"')
+        selected = row(
+            connection, "SELECT SYS_CONTEXT('USERENV', 'CURRENT_SCHEMA') AS name FROM dual"
+        )
+        if selected["name"] != destination.namespace:
+            raise ConversationStorageError("Selected Oracle namespace is unavailable.")
+        present = {
+            record["table_name"]
+            for record in rows(
+                connection,
+                "SELECT table_name FROM all_tables WHERE owner=:owner",
+                {"owner": destination.namespace},
+            )
+        }
+        # CURRENT_SCHEMA alone also permits public-synonym resolution. Require
+        # actual owned tables before any unqualified store query can execute.
+        if namespace_required and not present >= _SUBSTRATE_TABLES:
+            raise ConversationStorageError("Selected Oracle substrate is incomplete.")
+        yield connection
+    except oracledb.Error:
+        raise ConversationStorageError("Oracle storage is unavailable.") from None
+    finally:
+        primary = sys.exception()
+        if connection is not None:
+            try:
+                connection.close()
+                if cleanup_receipt is not None:
+                    cleanup_receipt.confirmed = True
+            except BaseException as error:
+                if primary is not None:
+                    primary.add_note("Oracle connection cleanup could not be confirmed.")
+                else:
+                    # Cleanup cannot change an already acknowledged commit into
+                    # an uncertain mutation outcome.
+                    if not isinstance(error, Exception):
+                        raise
+                    with suppress(BaseException):
+                        logging.getLogger(__name__).warning(
+                            "Oracle connection cleanup could not be confirmed."
+                        )

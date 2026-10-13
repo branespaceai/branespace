@@ -10,6 +10,7 @@ from branespace.surfaces.http.application.dependencies import get_http_services
 from branespace.surfaces.http.application.services import HttpServices
 from branespace.surfaces.http.features.substrate_inspection.schemas import (
     BraneListResponse,
+    CoreStorageResponse,
     EventListResponse,
     JobListResponse,
     KernelStatusResponse,
@@ -278,3 +279,25 @@ def get_status(
     services: Annotated[HttpServices, Depends(get_http_services)],
 ) -> KernelStatusResponse:
     return KernelStatusResponse.from_domain(services.status_service.status())
+
+
+core_storage_router = APIRouter(prefix="/api/v1", tags=["core-storage"])
+
+
+@core_storage_router.get("/core-storage", response_model=CoreStorageResponse)
+def get_core_storage(
+    request: Request,
+    services: Annotated[HttpServices, Depends(get_http_services)],
+    authorization: Annotated[list[str] | None, Header(alias="Authorization")] = None,
+) -> JSONResponse:
+    require_authority(services, authorization)
+    if request.query_params:
+        raise_http_error(422, "Storage inspection does not accept destination selectors.")
+    reader = services.core_storage_reader
+    if reader is None:
+        raise_http_error(503, "Core storage inspection is unavailable.")
+    try:
+        response = CoreStorageResponse.from_projection(reader.inspect())
+    except Exception:
+        raise_http_error(503, "Core storage details could not be verified.")
+    return JSONResponse(content=response.model_dump(mode="json"), headers=NO_STORE_HEADERS)

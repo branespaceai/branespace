@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import sqlite3
-from dataclasses import dataclass
 
 from branespace.data_layer.sqlite.agents.conversation_turns.store import SQLiteAgentSessionTurnStore
 from branespace.data_layer.sqlite.agents.conversation_turns.work import (
@@ -19,37 +18,39 @@ from branespace.data_layer.sqlite.transactions.snapshots import (
     sqlite_read_snapshot,
     sqlite_transaction_utc_timestamp,
 )
-from branespace.kernel.domain.agents.sessions.session_turns import AgentSessionTurnRecord
-from branespace.kernel.domain.extensions.runtime import Job
+from branespace.kernel.domain.governance.identity import PrincipalScope
 from branespace.kernel.domain.memory.revectorization_primitives import MEMORY_REVECTORIZE_JOB_TYPE
 from branespace.kernel.domain.relevance.host_projection_jobs import (
     RELEVANCE_HOST_PROJECTION_JOB_TYPE,
 )
-from branespace.kernel.ports.memory.memory_revectorizations import (
-    MemoryRevectorizeJobAuthorizationRecord,
-)
-from branespace.kernel.ports.relevance.relevance_projections import (
-    RelevanceHostProjectionCoordinationRecord,
+from branespace.kernel.ports.substrate.notifications import (
+    BackgroundWorkSnapshot,
+    BackgroundWorkSource,
 )
 
 
-@dataclass(frozen=True, slots=True, repr=False)
-class BackgroundWorkSource:
-    key: str
-    created_at: str
-    turn: AgentSessionTurnRecord | None
-    job: Job | None
-    relevance: RelevanceHostProjectionCoordinationRecord | None
-    memory: MemoryRevectorizeJobAuthorizationRecord | None
-    run_id: str | None = None
+class SQLiteBackgroundWorkReader:
+    def __init__(self, connection: sqlite3.Connection, *, identities, conversations):
+        self._connection = connection
+        self._identities, self._conversations = identities, conversations
 
-
-@dataclass(frozen=True, slots=True, repr=False)
-class BackgroundWorkSnapshot:
-    sources: tuple[BackgroundWorkSource, ...]
-    total_count: int
-    has_more: bool
-    observed_at: str
+    def read_snapshot(self, *, limit, after, authority_scope):
+        if not self._connection.in_transaction:
+            raise ValueError("Work inspection requires the selected snapshot.")
+        for participant in (self._identities, self._conversations):
+            if participant._connection is not self._connection:
+                raise ValueError("Work reader belongs to another session.")
+        identity = self._identities.read()
+        if identity is None:
+            raise ValueError("Work inspection requires its local owner.")
+        return _read_in_snapshot(
+            self._connection,
+            limit=limit,
+            after=after,
+            authority_scope=authority_scope,
+            principal=PrincipalScope(identity.principal_id, identity.private_space_id),
+            conversations=self._conversations,
+        )
 
 
 # Filter before pagination; a turn can outlive its Job while publication/Memory
@@ -89,48 +90,88 @@ def read_background_work_snapshot(
     No planning, worker invocation, progress inference, or private provider
     storage is involved. Payload-bearing records remain internal to composition.
     """
+    from branespace.data_layer.sqlite.agents.conversation_turns.private_metadata import (
+        SQLitePrivateConversationMetadataStore,
+    )
+    from branespace.data_layer.sqlite.substrate.identity.ownership import (
+        SQLiteResourceOwnershipStore,
+    )
+    from branespace.data_layer.sqlite.substrate.identity.store import SQLiteLocalIdentityStore
+    from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
+
+    transactions = SQLiteUnitOfWork(connection)
+    reader = SQLiteBackgroundWorkReader(
+        connection,
+        identities=SQLiteLocalIdentityStore(connection, transactions=transactions),
+        conversations=SQLitePrivateConversationMetadataStore(
+            connection, SQLiteResourceOwnershipStore(connection, transactions=transactions)
+        ),
+    )
+    with sqlite_read_snapshot(connection):
+        return reader.read_snapshot(limit=limit, after=after, authority_scope=authority_scope)
+
+
+def _read_in_snapshot(connection, *, limit, after, authority_scope, principal, conversations):
     if type(limit) is not int or not 1 <= limit <= 100:
         raise ValueError("Invalid work page limit.")
-    with sqlite_read_snapshot(connection):
-        parameters = {"authority_scope": authority_scope}
-        observed_at = sqlite_transaction_utc_timestamp(connection)
-        duplicate = connection.execute(
-            _MEMBERS
-            + """SELECT t.job_id FROM turn_work_links t
-               JOIN (SELECT DISTINCT job_id FROM members WHERE job_id IS NOT NULL) m
-                 ON m.job_id = t.job_id
-               GROUP BY t.job_id HAVING count(*) > 1
-               UNION ALL
-               SELECT t.job_id FROM conversation_agent_turns t
-               JOIN (SELECT DISTINCT job_id FROM members WHERE job_id IS NOT NULL) m
-                 ON m.job_id = t.job_id
-               GROUP BY t.job_id HAVING count(*) > 1
-               UNION ALL SELECT turn_id FROM members WHERE turn_id IS NOT NULL
-               GROUP BY turn_id HAVING count(*) > 1 LIMIT 1""",
-            parameters,
-        ).fetchone()
-        if duplicate is not None:
-            raise ValueError("Ambiguous work owner linkage.")
-        total = connection.execute(
-            _MEMBERS + "SELECT count(*) FROM members", parameters
-        ).fetchone()[0]
-        predicate = (
-            "" if after is None else "WHERE (created_at, item_key) > (:after_created, :after_key)"
-        )
-        if after is not None:
-            parameters.update(after_created=after[0], after_key=after[1])
-        parameters["limit"] = limit + 1
-        rows = connection.execute(
-            _MEMBERS
-            + f"SELECT * FROM members {predicate} ORDER BY created_at, item_key LIMIT :limit",
-            parameters,
-        ).fetchall()
-        sources = tuple(_read_source(connection, row, authority_scope) for row in rows[:limit])
-        return BackgroundWorkSnapshot(sources, total, len(rows) > limit, observed_at)
+    parameters = {
+        "authority_scope": authority_scope,
+        "principal_id": principal.principal_id,
+        "private_space_id": principal.private_space_id,
+    }
+    observed_at = sqlite_transaction_utc_timestamp(connection)
+    # A personal inventory cannot reveal another principal's active work,
+    # including through counts on a page beyond that work's position.
+    foreign = connection.execute(
+        _MEMBERS
+        + """SELECT 1 FROM members m
+        JOIN conversation_agent_turns t ON t.turn_id = m.turn_id
+        WHERE t.command_origin NOT IN ('local.cli', 'local.http', 'remote.channel')
+          OR NOT EXISTS (
+            SELECT 1 FROM resource_ownerships o WHERE o.resource_id = t.conversation_id
+              AND o.principal_id = :principal_id AND o.private_space_id = :private_space_id
+          ) LIMIT 1""",
+        parameters,
+    ).fetchone()
+    if foreign is not None:
+        raise ValueError("Personal work scope is unavailable.")
+    duplicate = connection.execute(
+        _MEMBERS
+        + """SELECT t.job_id FROM turn_work_links t
+           JOIN (SELECT DISTINCT job_id FROM members WHERE job_id IS NOT NULL) m
+             ON m.job_id = t.job_id
+           GROUP BY t.job_id HAVING count(*) > 1
+           UNION ALL
+           SELECT t.job_id FROM conversation_agent_turns t
+           JOIN (SELECT DISTINCT job_id FROM members WHERE job_id IS NOT NULL) m
+             ON m.job_id = t.job_id
+           GROUP BY t.job_id HAVING count(*) > 1
+           UNION ALL SELECT turn_id FROM members WHERE turn_id IS NOT NULL
+           GROUP BY turn_id HAVING count(*) > 1 LIMIT 1""",
+        parameters,
+    ).fetchone()
+    if duplicate is not None:
+        raise ValueError("Ambiguous work owner linkage.")
+    total = connection.execute(_MEMBERS + "SELECT count(*) FROM members", parameters).fetchone()[0]
+    predicate = (
+        "" if after is None else "WHERE (created_at, item_key) > (:after_created, :after_key)"
+    )
+    if after is not None:
+        parameters.update(after_created=after[0], after_key=after[1])
+    parameters["limit"] = limit + 1
+    rows = connection.execute(
+        _MEMBERS + f"SELECT * FROM members {predicate} ORDER BY created_at, item_key LIMIT :limit",
+        parameters,
+    ).fetchall()
+    sources = tuple(
+        _read_source(connection, row, authority_scope, principal, conversations)
+        for row in rows[:limit]
+    )
+    return BackgroundWorkSnapshot(sources, total, len(rows) > limit, observed_at)
 
 
 def _read_source(
-    connection: sqlite3.Connection, row: sqlite3.Row, authority_scope: str
+    connection: sqlite3.Connection, row: sqlite3.Row, authority_scope: str, principal, conversations
 ) -> BackgroundWorkSource:
     runtime = SQLiteRuntimeStore(connection)
     turn = (
@@ -143,6 +184,8 @@ def _read_source(
         raise ValueError("Work owner evidence is missing.")
     run_id = None if turn is None else turn.run_id
     if turn is not None:
+        if conversations.get_private_session(turn.conversation_id, principal) is None:
+            raise ValueError("Work conversation authority is unavailable.")
         if turn.job_id is None and job is not None:
             run_id = read_early_sequential_turn_run(
                 connection, turn=turn, job=job, authority_scope=authority_scope

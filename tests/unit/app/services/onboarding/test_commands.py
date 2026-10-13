@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import unittest
 from types import SimpleNamespace
-from unittest.mock import patch
+from unittest.mock import patch, sentinel
 
 from branespace.app.services.extensions.runtime import OnboardingRuntimeExpansionError
 from branespace.app.services.models.embedding_presets import (
@@ -16,6 +16,7 @@ from branespace.app.services.onboarding import (
     prepare_onboarding_provider,
 )
 from branespace.app.services.onboarding import commands as onboarding_commands
+from branespace.app.services.onboarding.storage import OnboardingStorage
 from branespace.kernel.domain.governance.commands import LOCAL_CLI_COMMAND_ORIGIN
 
 COMMANDS = "branespace.app.services.onboarding.commands"
@@ -104,9 +105,10 @@ class OnboardingCommandTests(unittest.TestCase):
 
         self.assertEqual(plan.schema_version, 1)
         self.assertEqual(
-            plan.required_plugin_ids[:13],
+            plan.required_plugin_ids[:15],
             (
                 "ai.branespace.core.conversations",
+                "ai.branespace.core.artifacts",
                 "ai.branespace.core.models",
                 "ai.branespace.core.agent_runtime",
                 "ai.branespace.core.memory",
@@ -117,6 +119,7 @@ class OnboardingCommandTests(unittest.TestCase):
                 "ai.branespace.core.relevance",
                 "ai.branespace.core.agentic_engine",
                 "ai.branespace.memory.local_vector",
+                "ai.branespace.scheduler.local",
                 "ai.branespace.provider.computer.local_macos",
                 "ai.branespace.relevance.local_vector",
             ),
@@ -253,6 +256,7 @@ class OnboardingCommandTests(unittest.TestCase):
             ),
         ):
             result = apply_onboarding(
+                storage_context=OnboardingStorage(sentinel.storage, _full_apply_allowed=True),
                 home=None,
                 plugin_source_roots=(),
                 inference_provider_key="openai",
@@ -267,12 +271,13 @@ class OnboardingCommandTests(unittest.TestCase):
             )
 
         preflight.assert_called_once()
-        self.assertEqual(reconcile_source.call_count, 8)
-        self.assertEqual(ensure_enabled.call_count, 7)
-        self.assertEqual(ensure_activated.call_count, 7)
+        self.assertEqual(reconcile_source.call_count, 9)
+        self.assertEqual(ensure_enabled.call_count, 8)
+        self.assertEqual(ensure_activated.call_count, 8)
         self.assertEqual(
             lifecycle_calls,
             [
+                ("source", "ai.branespace.core.artifacts"),
                 ("source", "ai.branespace.core.models"),
                 ("source", "ai.branespace.core.agent_runtime"),
                 ("source", "ai.branespace.core.memory"),
@@ -284,6 +289,7 @@ class OnboardingCommandTests(unittest.TestCase):
                 ("enable", "ai.branespace.core.conversations"),
                 ("enable", "ai.branespace.core.agentic_engine"),
                 ("enable", "ai.branespace.memory.local_vector"),
+                ("enable", "ai.branespace.scheduler.local"),
                 ("enable", "ai.branespace.provider.computer.local_macos"),
                 ("enable", "ai.branespace.relevance.local_vector"),
                 ("enable", "ai.branespace.provider.openai"),
@@ -291,6 +297,7 @@ class OnboardingCommandTests(unittest.TestCase):
                 ("activate", "ai.branespace.core.conversations"),
                 ("activate", "ai.branespace.core.agentic_engine"),
                 ("activate", "ai.branespace.memory.local_vector"),
+                ("activate", "ai.branespace.scheduler.local"),
                 ("activate", "ai.branespace.provider.computer.local_macos"),
                 ("activate", "ai.branespace.relevance.local_vector"),
                 ("activate", "ai.branespace.provider.openai"),
@@ -303,8 +310,9 @@ class OnboardingCommandTests(unittest.TestCase):
         self.assertEqual(result.inference_preset_id, "preset_test")
         self.assertEqual(result.embedding_preset_id, "embed_preset_test")
         self.assertEqual(
-            result.completed_steps[:16],
+            result.completed_steps[:18],
             (
+                "source:ai.branespace.core.artifacts",
                 "plugin:ai.branespace.core.models:disabled",
                 "source:ai.branespace.core.models",
                 "source:ai.branespace.core.agent_runtime",
@@ -317,6 +325,7 @@ class OnboardingCommandTests(unittest.TestCase):
                 "plugin:ai.branespace.core.conversations:enabled",
                 "plugin:ai.branespace.core.agentic_engine:enabled",
                 "plugin:ai.branespace.memory.local_vector:enabled",
+                "plugin:ai.branespace.scheduler.local:enabled",
                 "plugin:ai.branespace.provider.computer.local_macos:enabled",
                 "plugin:ai.branespace.relevance.local_vector:enabled",
                 "plugin:ai.branespace.provider.openai:enabled",
@@ -336,6 +345,7 @@ class OnboardingCommandTests(unittest.TestCase):
             ) as onboard,
         ):
             result = prepare_onboarding_provider(
+                storage_context=OnboardingStorage(sentinel.storage, _full_apply_allowed=True),
                 home=None,
                 plugin_source_roots=(),
                 provider_key="ollama",
@@ -371,6 +381,7 @@ class OnboardingCommandTests(unittest.TestCase):
             patch(f"{COMMANDS}.onboard_connection") as onboard,
         ):
             result = prepare_onboarding_provider(
+                storage_context=OnboardingStorage(sentinel.storage, _full_apply_allowed=True),
                 home=None,
                 plugin_source_roots=(),
                 provider_key="ollama",
@@ -401,6 +412,7 @@ class OnboardingCommandTests(unittest.TestCase):
             self.assertRaises(OnboardingCommandError) as raised,
         ):
             prepare_onboarding_provider(
+                storage_context=OnboardingStorage(sentinel.storage, _full_apply_allowed=True),
                 home=None,
                 plugin_source_roots=(),
                 provider_key="openai",
@@ -432,6 +444,7 @@ class OnboardingCommandTests(unittest.TestCase):
             self.assertRaises(OnboardingCommandError) as raised,
         ):
             apply_onboarding(
+                storage_context=OnboardingStorage(sentinel.storage, _full_apply_allowed=True),
                 home=None,
                 plugin_source_roots=(),
                 inference_provider_key="openai",
@@ -464,6 +477,7 @@ class OnboardingCommandTests(unittest.TestCase):
             self.assertRaises(OnboardingCommandError) as raised,
         ):
             prepare_onboarding_provider(
+                storage_context=OnboardingStorage(sentinel.storage, _full_apply_allowed=True),
                 home=None,
                 plugin_source_roots=(),
                 provider_key="openai",
@@ -499,6 +513,7 @@ class OnboardingCommandTests(unittest.TestCase):
             self.assertRaises(OnboardingCommandOutcomeUnknown) as raised,
         ):
             apply_onboarding(
+                storage_context=OnboardingStorage(sentinel.storage, _full_apply_allowed=True),
                 home=None,
                 plugin_source_roots=(),
                 inference_provider_key="openai",
@@ -534,6 +549,7 @@ class OnboardingCommandTests(unittest.TestCase):
             self.assertRaises(OnboardingCommandError) as raised,
         ):
             apply_onboarding(
+                storage_context=OnboardingStorage(sentinel.storage, _full_apply_allowed=True),
                 home=None,
                 plugin_source_roots=(),
                 inference_provider_key="openai",
@@ -550,6 +566,7 @@ class OnboardingCommandTests(unittest.TestCase):
         self.assertEqual(
             raised.exception.completed_steps,
             (
+                "source:ai.branespace.core.artifacts",
                 "source:ai.branespace.core.models",
                 "source:ai.branespace.core.agent_runtime",
                 "source:ai.branespace.core.memory",
@@ -561,6 +578,7 @@ class OnboardingCommandTests(unittest.TestCase):
                 "plugin:ai.branespace.core.conversations:enabled",
                 "plugin:ai.branespace.core.agentic_engine:enabled",
                 "plugin:ai.branespace.memory.local_vector:enabled",
+                "plugin:ai.branespace.scheduler.local:enabled",
                 "plugin:ai.branespace.provider.computer.local_macos:enabled",
                 "plugin:ai.branespace.relevance.local_vector:enabled",
                 "plugin:ai.branespace.provider.openai:enabled",

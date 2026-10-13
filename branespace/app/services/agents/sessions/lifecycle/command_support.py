@@ -22,23 +22,14 @@ from branespace.app.services.artifacts.publication import (
     CORE_ARTIFACT_HAS_VERSION_RELATION_TYPE,
     CORE_ARTIFACT_VERSION_BRANE_TYPE,
 )
-from branespace.data_layer.sqlite.agents.conversation_deletions.store import (
-    AgentSessionDeletionProjectionError,
-)
-from branespace.data_layer.sqlite.database.manager import (
-    DATABASE_OPERATION_ERRORS,
-)
-from branespace.data_layer.sqlite.substrate.branes.store import SQLiteBraneStore
-from branespace.data_layer.sqlite.substrate.events.store import SQLiteEventStore
-from branespace.data_layer.sqlite.substrate.relations.store import SQLiteRelationStore
-from branespace.data_layer.sqlite.transactions.unit_of_work import (
-    SQLiteUnitOfWork,
-)
 from branespace.kernel.domain.agents.presets.composition_presets import (
     AgentRunCompositionPresetValidationError,
 )
 from branespace.kernel.domain.agents.presets.sequential_composition_presets import (
     SequentialAgentRunCompositionPresetValidationError,
+)
+from branespace.kernel.domain.agents.sessions.deletion import (
+    ConversationDeletionError as AgentSessionDeletionProjectionError,
 )
 from branespace.kernel.domain.agents.sessions.session_turns import (
     AGENT_SESSION_ARCHIVED_EVENT_TYPE,
@@ -75,10 +66,10 @@ from branespace.kernel.domain.substrate.branes import (
     BraneValidationError,
 )
 from branespace.kernel.domain.substrate.events import EventValidationError
+from branespace.kernel.domain.substrate.storage import CoreStorageUnavailable
 from branespace.kernel.ports.substrate.transactions import (
     TransactionError,
 )
-from branespace.kernel.services.branes.service import BraneRegistryService
 from branespace.kernel.services.extensions.plugins.contract_catalog import (
     DeclaredPluginContractCatalog,
     PluginContractKind,
@@ -104,7 +95,8 @@ DEFAULT_AGENT_SESSION_TURN_LIMIT = 100
 SESSION_TITLE_MAX_CHARACTERS = 80
 SESSION_CONTENT_MAX_BYTES = 1_048_576
 _SESSION_OPERATION_ERRORS = (
-    *DATABASE_OPERATION_ERRORS,
+    OSError,
+    CoreStorageUnavailable,
     OverflowError,
     AgentSessionDeletionProjectionError,
     BraneValidationError,
@@ -115,7 +107,8 @@ _SESSION_OPERATION_ERRORS = (
     SequentialAgentRunCompositionPresetValidationError,
 )
 _SESSION_READ_ERRORS = (
-    *DATABASE_OPERATION_ERRORS,
+    OSError,
+    CoreStorageUnavailable,
     OverflowError,
     AgentRunCompositionPresetValidationError,
     SequentialAgentRunCompositionPresetValidationError,
@@ -158,20 +151,6 @@ def _duplicate_invocation_id(reservation) -> str | None:
     ):
         return validate_uuid("idempotency invocation_id", reservation.record.invocation_id)
     raise AgentSessionUnavailable("durable command idempotency is not terminal.")
-
-
-def _brane_registry(
-    connection,
-    *,
-    transactions: SQLiteUnitOfWork,
-    events: SQLiteEventStore,
-) -> BraneRegistryService:
-    return BraneRegistryService(
-        branes=SQLiteBraneStore(connection),
-        relations=SQLiteRelationStore(connection),
-        events=events,
-        transactions=transactions,
-    )
 
 
 def _require_claimed_record(

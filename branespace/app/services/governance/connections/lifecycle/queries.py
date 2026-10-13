@@ -1,22 +1,11 @@
 from __future__ import annotations
 
 from collections.abc import Iterable, Mapping
-from contextlib import closing
 from pathlib import Path
 from types import MappingProxyType
 from typing import Any
 
 from branespace.bootstrap.home.paths import resolve_home
-from branespace.data_layer.sqlite.database.manager import (
-    DATABASE_OPERATION_ERRORS,
-    connect_readonly_database,
-    database_path,
-)
-from branespace.data_layer.sqlite.governance.connections.store import (
-    ConnectionReadError,
-    SQLiteConnectionStore,
-    read_connection_records,
-)
 from branespace.kernel.domain.substrate.connections import (
     ConnectionRecord,
     ConnectionStatus,
@@ -24,12 +13,19 @@ from branespace.kernel.domain.substrate.connections import (
     validate_secret_ref_map,
 )
 from branespace.kernel.domain.substrate.json_values import to_json_compatible
+from branespace.kernel.domain.substrate.storage import CoreStorageUnavailable
+from branespace.kernel.ports.agents.conversation_storage import (
+    ConversationStorageError,
+    ConversationStorageProvider,
+    ConversationStorageSession,
+)
+from branespace.kernel.ports.substrate.transactions import TransactionError
 
 from .contract_resolution import (
     ConnectionContractResolutionError,
     ConnectionContractResolutionUnavailable,
     ResolvedConnectionType,
-    resolve_activated_connection_type,
+    resolve_activated_connection_type_in_session,
     validate_connection_settings_against_schema,
 )
 from .dtos import (
@@ -38,6 +34,7 @@ from .dtos import (
     ConnectionListResult,
     ConnectionRecordResult,
 )
+from .storage import connection_storage
 
 
 class ConnectionQueryError(RuntimeError):
@@ -46,31 +43,41 @@ class ConnectionQueryError(RuntimeError):
 
 CONNECTION_QUERY_OPERATION_ERRORS = (
     ConnectionValidationError,
-    *DATABASE_OPERATION_ERRORS,
+    CoreStorageUnavailable,
+    ConversationStorageError,
+    TransactionError,
 )
 
 
-def list_connections(*, home: Path | None) -> ConnectionListResult:
+def list_connections(
+    *, home: Path | None, storage_provider: ConversationStorageProvider
+) -> ConnectionListResult:
     app_home = resolve_home(home)
-    db_path = database_path(app_home)
-    if not db_path.is_file():
-        return ConnectionListResult(app_home=app_home, connections=())
     try:
-        records = read_connection_records(db_path)
-    except ConnectionReadError as exc:
-        raise ConnectionQueryError(str(exc)) from exc
+        provider = connection_storage(storage_provider)
+        with provider.session(readonly=True) as session, session.read_snapshot():
+            records = session.connections.list_records()
+    except CONNECTION_QUERY_OPERATION_ERRORS:
+        raise ConnectionQueryError("selected connection storage is unavailable.") from None
     return ConnectionListResult(
         app_home=app_home,
         connections=tuple(connection_record_result(record) for record in records),
     )
 
 
-def get_connection(*, home: Path | None, connection_id: str) -> ConnectionInspectResult:
-    result = list_connections(home=home)
-    for record in result.connections:
-        if record.connection_id == connection_id:
-            return ConnectionInspectResult(app_home=result.app_home, connection=record)
-    raise ConnectionQueryError(f"connection not found: {connection_id}.")
+def get_connection(
+    *, home: Path | None, connection_id: str, storage_provider: ConversationStorageProvider
+) -> ConnectionInspectResult:
+    app_home = resolve_home(home)
+    try:
+        provider = connection_storage(storage_provider)
+        with provider.session(readonly=True) as session, session.read_snapshot():
+            record = session.connections.get(connection_id)
+    except CONNECTION_QUERY_OPERATION_ERRORS:
+        raise ConnectionQueryError("selected connection storage is unavailable.") from None
+    if record is None:
+        raise ConnectionQueryError(f"connection not found: {connection_id}.")
+    return ConnectionInspectResult(app_home=app_home, connection=connection_record_result(record))
 
 
 def resolve_global_default_connection(
@@ -78,8 +85,41 @@ def resolve_global_default_connection(
     home: Path | None,
     plugin_source_roots: Iterable[Path],
     connection_type_id: str,
+    storage_provider: ConversationStorageProvider,
     _resolved_connection_type: ResolvedConnectionType | None = None,
+    _source_discovery=None,
+    _activation_candidates=None,
 ) -> ConnectionDefaultResolutionResult:
+    """Read a default using a snapshot from the required storage provider."""
+    try:
+        provider = connection_storage(storage_provider)
+        with provider.session(readonly=True) as session, session.read_snapshot():
+            return resolve_global_default_connection_in_session(
+                home=home,
+                plugin_source_roots=plugin_source_roots,
+                connection_type_id=connection_type_id,
+                storage_session=session,
+                _resolved_connection_type=_resolved_connection_type,
+                _source_discovery=_source_discovery,
+                _activation_candidates=_activation_candidates,
+            )
+    except CONNECTION_QUERY_OPERATION_ERRORS:
+        raise ConnectionQueryError("selected connection contracts are unavailable.") from None
+
+
+def resolve_global_default_connection_in_session(
+    *,
+    home: Path | None,
+    plugin_source_roots: Iterable[Path],
+    connection_type_id: str,
+    storage_session: ConversationStorageSession,
+    _resolved_connection_type: ResolvedConnectionType | None = None,
+    _source_discovery=None,
+    _activation_candidates=None,
+) -> ConnectionDefaultResolutionResult:
+    """Join the caller's snapshot or writer without choosing or opening storage."""
+    if storage_session is None:
+        raise TypeError("connection default reads require a storage session.")
     # Only an app-owned type resolved immediately before this callback-free
     # read may be shared. Standalone callers still resolve the type freshly.
     if _resolved_connection_type is not None and (
@@ -88,29 +128,37 @@ def resolve_global_default_connection(
     ):
         raise ConnectionQueryError("activated connection contracts are unavailable.")
     app_home = resolve_home(home)
-    db_path = database_path(app_home)
-    if not db_path.is_file():
+    session = storage_session
+    try:
+        store = session.connections
+        default = store.get_global_default(connection_type_id)
+        if default is None:
+            return unavailable_default_result(
+                app_home=app_home,
+                connection_type_id=connection_type_id,
+                default_connection_id=None,
+                reason="no default connection",
+            )
+        record = store.get(default.connection_id)
+        resolved = resolve_activated_connection_type_in_session(
+            app_home=app_home,
+            plugin_source_roots=plugin_source_roots,
+            connection_type_id=default.connection_type_id,
+            storage_session=session,
+            _source_discovery=_source_discovery,
+            _activation_candidates=_activation_candidates,
+        )
+        if _resolved_connection_type is not None and _resolved_connection_type != resolved:
+            raise ConnectionContractResolutionUnavailable("activated connection type changed.")
+    except (*CONNECTION_QUERY_OPERATION_ERRORS, ConnectionContractResolutionUnavailable):
+        raise ConnectionQueryError("selected connection contracts are unavailable.") from None
+    except ConnectionContractResolutionError as exc:
         return unavailable_default_result(
             app_home=app_home,
             connection_type_id=connection_type_id,
-            default_connection_id=None,
-            reason="no default connection",
+            default_connection_id=default.connection_id,
+            reason=str(exc),
         )
-
-    try:
-        with closing(connect_readonly_database(db_path)) as connection:
-            store = SQLiteConnectionStore(connection)
-            default = store.get_global_default(connection_type_id)
-            if default is None:
-                return unavailable_default_result(
-                    app_home=app_home,
-                    connection_type_id=connection_type_id,
-                    default_connection_id=None,
-                    reason="no default connection",
-                )
-            record = store.get(default.connection_id)
-    except CONNECTION_QUERY_OPERATION_ERRORS as exc:
-        raise ConnectionQueryError(str(exc)) from exc
 
     if record is None:
         return unavailable_default_result(
@@ -128,15 +176,6 @@ def resolve_global_default_connection(
         )
 
     try:
-        resolved = _resolved_connection_type
-        if resolved is None:
-            resolved = resolve_activated_connection_type(
-                app_home=app_home,
-                plugin_source_roots=plugin_source_roots,
-                connection_type_id=default.connection_type_id,
-            )
-        elif resolved.connection_type_id != default.connection_type_id:
-            raise ConnectionContractResolutionError("default connection type mismatch.")
         if record.declaring_plugin_id != resolved.plugin_id:
             raise ConnectionContractResolutionError("default connection declaring plugin mismatch.")
         if record.connection_type_digest != resolved.digest:

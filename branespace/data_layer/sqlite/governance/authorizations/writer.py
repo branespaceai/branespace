@@ -2,7 +2,7 @@
 
 from contextlib import contextmanager
 
-from .ceremony_records import AuthorizationCeremonyConflict
+from branespace.kernel.ports.external_authorizations.ceremonies import AuthorizationCeremonyConflict
 
 
 class SQLiteAuthorizationWriter:

@@ -6,11 +6,11 @@ import unittest
 from contextlib import closing
 from pathlib import Path
 
+from branespace.app.runtime.storage.selection import initialize_selected_core
 from branespace.bootstrap.home.paths import ensure_home
 from branespace.data_layer.sqlite.database.manager import (
     connect_database,
     database_path,
-    initialize_database,
 )
 from branespace.data_layer.sqlite.extensions.plugins.store import SQLitePluginLifecycleStore
 from branespace.data_layer.sqlite.substrate.events.store import SQLiteEventStore
@@ -82,7 +82,7 @@ class PluginRuntimeLoadingTests(unittest.TestCase):
                 entrypoint="shared_runtime.entry:register",
                 provides=("model.chat.infer",),
             )
-            initialize_database(app_home)
+            initialize_selected_core(app_home)
             with closing(connect_database(database_path(app_home))) as connection:
                 lifecycle = SQLitePluginLifecycleStore(connection)
                 events = SQLiteEventStore(connection)
@@ -163,7 +163,7 @@ class PluginRuntimeLoadingTests(unittest.TestCase):
                 entrypoint="runtime_pkg.entry:register",
                 provides=("model.chat.infer",),
             )
-            initialize_database(app_home)
+            initialize_selected_core(app_home)
             with closing(connect_database(database_path(app_home))) as connection:
                 lifecycle = SQLitePluginLifecycleStore(connection)
                 events = SQLiteEventStore(connection)
@@ -228,7 +228,7 @@ class PluginRuntimeLoadingTests(unittest.TestCase):
                 entrypoint="path_mutating_runtime:register",
                 provides=("model.chat.infer",),
             )
-            initialize_database(app_home)
+            initialize_selected_core(app_home)
             with closing(connect_database(database_path(app_home))) as connection:
                 lifecycle = SQLitePluginLifecycleStore(connection)
                 events = SQLiteEventStore(connection)
@@ -313,7 +313,7 @@ class PluginRuntimeLoadingTests(unittest.TestCase):
                 entrypoint="runtime_pkg.entry:register",
                 provides=("model.chat.infer",),
             )
-            initialize_database(app_home)
+            initialize_selected_core(app_home)
             with closing(connect_database(database_path(app_home))) as connection:
                 lifecycle = SQLitePluginLifecycleStore(connection)
                 events = SQLiteEventStore(connection)
@@ -419,7 +419,7 @@ class PluginRuntimeLoadingTests(unittest.TestCase):
                         provides=("model.chat.infer",),
                     )
                 )
-            initialize_database(app_home)
+            initialize_selected_core(app_home)
             with closing(connect_database(database_path(app_home))) as connection:
                 lifecycle = SQLitePluginLifecycleStore(connection)
                 events = SQLiteEventStore(connection)
@@ -524,7 +524,7 @@ class PluginRuntimeLoadingTests(unittest.TestCase):
                     provides=("model.chat.infer",),
                 ),
             )
-            initialize_database(app_home)
+            initialize_selected_core(app_home)
             with closing(connect_database(database_path(app_home))) as connection:
                 lifecycle = SQLitePluginLifecycleStore(connection)
                 events = SQLiteEventStore(connection)
@@ -614,7 +614,7 @@ class PluginRuntimeLoadingTests(unittest.TestCase):
                     provides=("model.chat.infer",),
                 ),
             )
-            initialize_database(app_home)
+            initialize_selected_core(app_home)
             with closing(connect_database(database_path(app_home))) as connection:
                 lifecycle = SQLitePluginLifecycleStore(connection)
                 events = SQLiteEventStore(connection)
@@ -687,7 +687,7 @@ class PluginRuntimeLoadingTests(unittest.TestCase):
                 entrypoint="external_runtime:register",
                 provides=("model.chat.infer",),
             )
-            initialize_database(app_home)
+            initialize_selected_core(app_home)
             with closing(connect_database(database_path(app_home))) as connection:
                 lifecycle = SQLitePluginLifecycleStore(connection)
                 events = SQLiteEventStore(connection)
@@ -778,7 +778,7 @@ class PluginRuntimeLoadingTests(unittest.TestCase):
                 entrypoint="runtime_pkg.entry:register",
                 provides=("model.chat.infer",),
             )
-            initialize_database(app_home)
+            initialize_selected_core(app_home)
             with closing(connect_database(database_path(app_home))) as connection:
                 lifecycle = SQLitePluginLifecycleStore(connection)
                 events = SQLiteEventStore(connection)
@@ -862,7 +862,7 @@ class PluginRuntimeLoadingTests(unittest.TestCase):
                 entrypoint="runtime_pkg.entry:register",
                 provides=("model.chat.infer",),
             )
-            initialize_database(app_home)
+            initialize_selected_core(app_home)
             with closing(connect_database(database_path(app_home))) as connection:
                 lifecycle = SQLitePluginLifecycleStore(connection)
                 events = SQLiteEventStore(connection)
@@ -905,7 +905,7 @@ class PluginRuntimeLoadingTests(unittest.TestCase):
                 entrypoint="missing_runtime:register",
                 provides=("model.chat.infer",),
             )
-            initialize_database(app_home)
+            initialize_selected_core(app_home)
             with closing(connect_database(database_path(app_home))) as connection:
                 lifecycle = SQLitePluginLifecycleStore(connection)
                 events = SQLiteEventStore(connection)

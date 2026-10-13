@@ -10,14 +10,12 @@ accept an approval Boolean from the caller. Credential-bearing lanes are separat
 from __future__ import annotations
 
 import hashlib
+from contextlib import contextmanager, nullcontext
 from dataclasses import dataclass, field, replace
 from datetime import timedelta
 from threading import Event, RLock, current_thread
 from uuid import uuid4
 
-from branespace.app.services.agents.runs.sequential.execution.currentness.transactions import (
-    runtime_currentness_transaction,
-)
 from branespace.app.services.agents.runs.sequential.http.owner.authority_scope import (
     authority_scope_resolves_to_home,
 )
@@ -48,9 +46,6 @@ from branespace.app.services.governance.local_access.web_shell_presenter.tool_op
     ToolOperationPresenterProof,
 )
 from branespace.app.services.governance.remote_channels.presenter import _RemoteRunPresenter
-from branespace.data_layer.sqlite.agents.delegations.tool_operation_approvals import (
-    SQLiteToolOperationApprovalStore,
-)
 from branespace.kernel.domain.capabilities.contract_encoding import canonical_json_bytes
 from branespace.kernel.domain.tools.agent.authority.approvals import (
     TOOL_DELEGATED_OPERATION_APPROVAL_SCHEMA_ID,
@@ -144,33 +139,39 @@ class FunctionToolOperationApprovals:
             and not delegations
         )
         if (
-            type(admission) is not FunctionToolRunAdmission
-            or type(journal) is not FunctionToolInvocationJournal
-            or type(custody) is not RunToolCustody
-            or not (
-                cli
-                or remote
-                or _cli_guard is None
-                and _remote_presenter is None
-                and type(presenters) is InMemoryWebShellPresenterRegistry
-            )
-            or (read_typed_review is None)
-            != (
-                not any(
-                    item.payload["source_class"] == "typed_capability"
-                    for item in admission._bindings.bindings
+            (type(admission) is not FunctionToolRunAdmission)
+            or (type(journal) is not FunctionToolInvocationJournal)
+            or (type(custody) is not RunToolCustody)
+            or (
+                not (
+                    cli
+                    or remote
+                    or _cli_guard is None
+                    and _remote_presenter is None
+                    and type(presenters) is InMemoryWebShellPresenterRegistry
                 )
             )
-            or read_typed_review is not None
-            and not callable(read_typed_review)
-            or admission._requirements is None
-            or journal._require_current != admission.require_current
-            or journal._transactions is not admission._transactions
-            or journal._store._connection is not admission._connection
-            or journal._bindings != admission._bindings
-            or journal._operation_approvals is not None
-            or (journal._run_id, journal._worker_generation, journal._model_scope)
-            != (admission._run_id, admission._worker_generation, admission.model_scope)
+            or (
+                (read_typed_review is None)
+                != (
+                    not any(
+                        item.payload["source_class"] == "typed_capability"
+                        for item in admission._bindings.bindings
+                    )
+                )
+            )
+            or (read_typed_review is not None and not callable(read_typed_review))
+            or (admission._requirements is None)
+            or (journal._require_current != admission.require_current)
+            or (journal._transactions is not admission._transactions)
+            or (journal._storage is not admission._storage)
+            or (journal._history != admission._history)
+            or (journal._bindings != admission._bindings)
+            or (journal._operation_approvals is not None)
+            or (
+                (journal._run_id, journal._worker_generation, journal._model_scope)
+                != (admission._run_id, admission._worker_generation, admission.model_scope)
+            )
         ):
             raise FunctionToolOperationApprovalUnavailable("tool_operation_review_binding_invalid")
         custody.require_run_binding(
@@ -182,11 +183,13 @@ class FunctionToolOperationApprovals:
         self._admission, self._journal, self._custody = admission, journal, custody
         self._remote = _remote_presenter
         if remote and (
-            self._remote.run_id != admission._run_id
-            or self._remote.route.host_generation
-            != admission._binding.payload["host_generation_id"]
-            or admission._remote_presenter not in (None, self._remote)
-            or journal._require_settlement_current != admission.require_settlement_current
+            (self._remote.run_id != admission._run_id)
+            or (
+                self._remote.route.host_generation
+                != admission._binding.payload["host_generation_id"]
+            )
+            or (admission._remote_presenter not in (None, self._remote))
+            or (journal._require_settlement_current != admission.require_settlement_current)
         ):
             raise FunctionToolOperationApprovalUnavailable("tool_remote_run_binding_invalid")
         self._read_typed_review = read_typed_review
@@ -195,8 +198,15 @@ class FunctionToolOperationApprovals:
             from branespace.kernel.domain.agents.presets.composition_presets import (
                 validate_preset_id,
             )
+            from branespace.kernel.domain.governance.identity import PrincipalScope
 
-            if set(self._remember_context) != {"profile_id", "conversation_id"}:
+            if set(self._remember_context) not in (
+                {"profile_id", "conversation_id"},
+                {"profile_id", "conversation_id", "principal_scope"},
+            ) or (
+                "principal_scope" in self._remember_context
+                and type(self._remember_context["principal_scope"]) is not PrincipalScope
+            ):
                 raise FunctionToolOperationApprovalUnavailable("tool_consent_context_invalid")
             validate_preset_id(self._remember_context["profile_id"])
             require_correlation_id(self._remember_context["conversation_id"])
@@ -216,10 +226,7 @@ class FunctionToolOperationApprovals:
             self._presenter_id = self._cli_session.presenter_session_id
         if remote:
             self._presenter_id = self._remote.session.presenter_session_id
-        self._store = SQLiteToolOperationApprovalStore(
-            admission._connection,
-            transactions=admission._transactions,
-        )
+        self._store = journal._approvals
         self._delegations = {} if delegations is None else dict(delegations)
         expected_delegations = {
             item.digest
@@ -234,7 +241,7 @@ class FunctionToolOperationApprovals:
                 or publication.payload["run_id"] != admission._run_id
                 or publication.payload["agent_binding_digest"] != admission._binding.digest
                 or publication.allowance.payload["saved_profile_tool_binding_digest"] != digest
-                or self._store._delegations.get(publication.payload["allowance_id"]) != publication
+                or self._store.delegations.get(publication.payload["allowance_id"]) != publication
             ):
                 raise FunctionToolOperationApprovalUnavailable("tool_delegation_inventory_invalid")
         self._thread, self._closed, self._busy = current_thread(), Event(), False
@@ -315,7 +322,7 @@ class FunctionToolOperationApprovals:
             derived = delegated is not None or remembered is not None
             if delegated is not None:
                 try:
-                    self._store._delegations.request_ordinal(
+                    self._store.delegations.request_ordinal(
                         delegated, commitment, now=_timestamp(now)
                     )
                 except AgentToolContractValidationError:
@@ -458,7 +465,7 @@ class FunctionToolOperationApprovals:
             )
             attempted = False
             try:
-                with runtime_currentness_transaction(self._admission._transactions) as scope:
+                with self._journal._transaction() as scope:
                     self._require_pending(pending, scope=scope)
                     attempted = True
                     create = (
@@ -529,24 +536,9 @@ class FunctionToolOperationApprovals:
             self._busy = False
 
     def _refresh(self):
-        pending = self._pending
-        approval = pending.review.approval
-        self._readback(approval)
-        if self._resolve_presenter() != self._presenter:
-            return self._terminate("invalidated", "presenter_unavailable")
-        if expiry := self._pending_expiry(pending):
-            return self._terminate(expiry, "approval_expired")
-        try:
-            with runtime_currentness_transaction(self._admission._transactions) as scope:
-                self._require_pending(pending, scope=scope)
-        except FunctionToolAdmissionError:
-            # Revalidation can cross the original deadline. Keep that distinct
-            # from a changed binding; neither outcome permits dispatch.
-            expiry = self._pending_expiry(pending)
-            return self._terminate(
-                expiry or "invalidated", "approval_expired" if expiry else "binding_drifted"
-            )
-        return pending.review
+        from .operation_observation import refresh_approval
+
+        return refresh_approval(self)
 
     def decide(self, proof: ToolOperationPresenterProof):
         """Return approved metadata or an acknowledged no-Move refusal."""
@@ -625,7 +617,7 @@ class FunctionToolOperationApprovals:
             raise FunctionToolAdmissionError("remembered_consent_unavailable")
         attempted = False
         try:
-            with runtime_currentness_transaction(self._admission._transactions) as scope:
+            with self._journal._transaction() as scope:
                 self._require_pending(pending, scope=scope)
                 if expected.remote:
                     if (
@@ -637,8 +629,7 @@ class FunctionToolOperationApprovals:
                     ):
                         raise FunctionToolAdmissionError("tool_remote_decision_unavailable")
                     proof = self._remote.decision_proof(
-                        self._admission._connection,
-                        self._admission._transactions,
+                        self._admission._storage,
                         scope,
                         approval=expected,
                     )
@@ -674,7 +665,7 @@ class FunctionToolOperationApprovals:
         self._readback(replacement)
         if (
             remembered is not None
-            and self._store._remembered.get(remembered.payload["consent_id"]) != remembered
+            and self._store.remembered.get(remembered.payload["consent_id"]) != remembered
         ):
             self._uncertain()
         return replacement
@@ -691,8 +682,8 @@ class FunctionToolOperationApprovals:
         )
         attempted = False
         try:
-            with self._admission._transactions.transaction() as scope:
-                self._require_history(pending)
+            with self._journal._transaction() as scope:
+                self._require_history(pending, scope=scope)
                 attempted = True
                 if (
                     self._store.compare_and_set(
@@ -743,7 +734,7 @@ class FunctionToolOperationApprovals:
         return None
 
     def _require_pending(self, pending, *, scope):
-        binding, _, _, _ = self._require_history(pending)
+        binding, _, _, _ = self._require_history(pending, scope=scope)
         self._admission.require_current(scope, pending.review.approval)
         require_remembered_consent(self, binding, pending.review.approval)
         try:
@@ -762,7 +753,7 @@ class FunctionToolOperationApprovals:
         ):
             raise FunctionToolAdmissionError("tool_operation_review_stale")
 
-    def _require_history(self, pending):
+    def _require_history(self, pending, *, scope=None):
         binding, commitment, model_move, model_call = self._custody.require_proposal(
             pending.proposal,
             tool=pending.tool,
@@ -770,7 +761,12 @@ class FunctionToolOperationApprovals:
         )
         value = pending.review.approval.payload
         ordinal = self._history(
-            binding, model_move, model_call, pending.arguments, pending.result_limit_bytes
+            binding,
+            model_move,
+            model_call,
+            pending.arguments,
+            pending.result_limit_bytes,
+            scope=scope,
         )
         if (
             value["call_ordinal"],
@@ -782,21 +778,40 @@ class FunctionToolOperationApprovals:
             raise FunctionToolOperationApprovalUnavailable("tool_operation_proposal_changed")
         return binding, commitment, model_move, model_call
 
-    def _history(self, binding, model_move, model_call, arguments, result_limit_bytes):
+    def _history(
+        self, binding, model_move, model_call, arguments, result_limit_bytes, *, scope=None
+    ):
         self._journal._check()
-        return self._journal._store.available_call_ordinal(
-            job_id=self._admission._job_id,
-            run_id=self._journal._run_id,
-            worker_generation=self._journal._worker_generation,
-            source_model_move_id=model_move,
-            proposal_id=model_call,
-            binding_digest=binding.digest,
-            limits=self._journal._limits,
-            argument_bytes=len(canonical_json_bytes(arguments)),
-            result_limit_bytes=result_limit_bytes,
-        )
+        with self._snapshot(scope=scope):
+            return self._journal._store.available_call_ordinal(
+                job_id=self._admission._job_id,
+                run_id=self._journal._run_id,
+                worker_generation=self._journal._worker_generation,
+                source_model_move_id=model_move,
+                proposal_id=model_call,
+                binding_digest=binding.digest,
+                limits=self._journal._limits,
+                argument_bytes=len(canonical_json_bytes(arguments)),
+                result_limit_bytes=result_limit_bytes,
+            )
 
-    def _resolve_presenter(self):
+    @contextmanager
+    def _snapshot(self, *, scope=None):
+        storage = self._journal._storage
+        with storage.read_snapshot() if (scope is None) else nullcontext():
+            self._journal._require_storage(scope)
+            if self._store is not storage.tool_approvals:
+                raise FunctionToolOperationApprovalUnavailable(
+                    "tool_operation_review_binding_invalid"
+                )
+            yield
+            self._journal._require_storage(scope)
+
+    def _read_approval(self, approval_id):
+        with self._snapshot():
+            return self._store.get_by_id(approval_id)
+
+    def _resolve_presenter(self, *, for_review=False):
         if self._remote is not None:
             try:
                 return self._remote.require_current()
@@ -813,6 +828,7 @@ class FunctionToolOperationApprovals:
         session = self._presenters.resolve_tool_operation_session(
             job_id=self._admission._job_id,
             presenter_session_id=self._presenter_id,
+            for_review=for_review,
         )
         if (
             session is None
@@ -836,7 +852,7 @@ class FunctionToolOperationApprovals:
 
     def _readback(self, expected):
         try:
-            current = self._store.get_by_id(expected.payload["approval_id"])
+            current = self._read_approval(expected.payload["approval_id"])
             if current != expected:
                 raise ValueError
         except Exception:
@@ -846,7 +862,7 @@ class FunctionToolOperationApprovals:
     def _approved_consumed(self):
         expected = self._approved.review.approval
         try:
-            current = self._store.get_by_id(expected.payload["approval_id"])
+            current = self._read_approval(expected.payload["approval_id"])
             if current == expected:
                 return False
             if current != expected.transition(

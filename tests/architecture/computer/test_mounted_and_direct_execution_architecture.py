@@ -446,6 +446,7 @@ class DirectSupervisedComputerExecutionPresenterArchitectureTests(unittest.TestC
 
         allowed_roots = (
             "branespace.app.runtime.computer.execution_terminal",
+            "branespace.kernel.ports.agents.conversation_storage",
             "branespace.kernel.domain.capabilities.contract_encoding",
             "branespace.kernel.domain.computer.executions.supervised_challenges",
             "branespace.kernel.domain.computer.executions.supervision_primitives",

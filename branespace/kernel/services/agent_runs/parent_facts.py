@@ -27,6 +27,7 @@ from branespace.kernel.domain.agents.runs.agent_run_primitives import (
     AGENT_RUN_MOVE_TYPE,
     AgentRunContractValidationError,
 )
+from branespace.kernel.domain.agents.runs.managed_execution import MANAGED_JOB_METADATA_SCHEMA_ID
 from branespace.kernel.domain.extensions.runtime import (
     JOB_CREATED_EVENT_TYPE,
     JOB_STATE_CHANGED_EVENT_TYPE,
@@ -235,6 +236,7 @@ def _parse_job_metadata_for_schema(payload: Mapping[str, Any]) -> Mapping[str, A
     if schema_id in {
         AGENT_RUN_JOB_METADATA_SCHEMA_ID,
         AGENT_RUN_JOB_METADATA_V2_SCHEMA_ID,
+        MANAGED_JOB_METADATA_SCHEMA_ID,
     }:
         return parse_agent_run_job_metadata_payload(payload)
     raise AgentRunContractValidationError("agent run job metadata schema is unsupported.")

@@ -23,6 +23,10 @@ from branespace.app.services.computer_executions.persistence.operations import (
     ComputerExecutionPersistenceOutcomeUnknownError,
     ComputerExecutionPersistenceUnavailableError,
 )
+from branespace.data_layer.sqlite.agents.conversation_turns.composition import (
+    SQLiteConversationStorageProvider,
+)
+from branespace.data_layer.sqlite.database.manager import database_path
 from branespace.kernel.domain.capabilities.contract_encoding import canonical_json_bytes
 from branespace.kernel.domain.computer.executions.supervised_challenges import (
     ComputerSupervisedChallenge,
@@ -45,12 +49,12 @@ from tests.support.computer.surfaces.terminals import _FakeTerminal, _open_fake_
 
 
 class ComputerExecutionPresenterOrchestrationTests(unittest.TestCase):
-    def test_public_boundary_takes_only_one_keyword_only_app_home(self) -> None:
+    def test_public_boundary_requires_home_and_storage_provider(self) -> None:
         signature = inspect.signature(
             approve_supervised_computer_execution_from_local_controlling_terminal
         )
 
-        self.assertEqual(tuple(signature.parameters), ("app_home",))
+        self.assertEqual(tuple(signature.parameters), ("app_home", "storage_provider"))
         self.assertIs(
             signature.parameters["app_home"].kind,
             inspect.Parameter.KEYWORD_ONLY,
@@ -78,12 +82,14 @@ class ComputerExecutionPresenterOrchestrationTests(unittest.TestCase):
         ):
             self.assertNotIn(forbidden, str(signature).lower())
 
-    def test_prepared_boundary_accepts_only_app_home_and_in_memory_packet(self) -> None:
+    def test_prepared_boundary_requires_storage_and_in_memory_packet(self) -> None:
         signature = inspect.signature(
             approve_prepared_supervised_computer_execution_from_local_controlling_terminal
         )
 
-        self.assertEqual(tuple(signature.parameters), ("app_home", "packet_payload"))
+        self.assertEqual(
+            tuple(signature.parameters), ("app_home", "storage_provider", "packet_payload")
+        )
         self.assertTrue(
             all(
                 parameter.kind is inspect.Parameter.KEYWORD_ONLY
@@ -145,6 +151,7 @@ class ComputerExecutionPresenterOrchestrationTests(unittest.TestCase):
             ),
         ):
             state = approve_prepared_supervised_computer_execution_from_local_controlling_terminal(
+                storage_provider=SQLiteConversationStorageProvider(database_path(APP_HOME)),
                 app_home=APP_HOME,
                 packet_payload=packet.to_transport_payload(),
             )
@@ -181,10 +188,12 @@ class ComputerExecutionPresenterOrchestrationTests(unittest.TestCase):
             patch.object(presenter, "read_durable_challenge") as durable_read,
         ):
             pasted = approve_supervised_computer_execution_from_local_controlling_terminal(
-                app_home=APP_HOME
+                storage_provider=SQLiteConversationStorageProvider(database_path(APP_HOME)),
+                app_home=APP_HOME,
             )
             prepared = (
                 approve_prepared_supervised_computer_execution_from_local_controlling_terminal(
+                    storage_provider=SQLiteConversationStorageProvider(database_path(APP_HOME)),
                     app_home=APP_HOME,
                     packet_payload=packet.to_transport_payload(),
                 )
@@ -210,8 +219,8 @@ class ComputerExecutionPresenterOrchestrationTests(unittest.TestCase):
             events.append("parse")
             return real_parser(payload)
 
-        def read_challenge(*, app_home: Path, challenge_id: str):
-            del app_home, challenge_id
+        def read_challenge(*, app_home: Path, storage_provider: object, challenge_id: str):
+            del app_home, storage_provider, challenge_id
             events.append("immutable_read")
             return prepared
 
@@ -223,8 +232,10 @@ class ComputerExecutionPresenterOrchestrationTests(unittest.TestCase):
             events.append("clock")
             return ACCESS_AT if events.count("clock") == 1 else DECIDED_AT
 
-        def access_challenge(*, app_home: Path, challenge_id: str, now: str):
-            del app_home, challenge_id
+        def access_challenge(
+            *, app_home: Path, storage_provider: object, challenge_id: str, now: str
+        ):
+            del app_home, storage_provider, challenge_id
             self.assertEqual(now, ACCESS_AT)
             events.append("access")
             return prepared
@@ -232,11 +243,12 @@ class ComputerExecutionPresenterOrchestrationTests(unittest.TestCase):
         def apply_decision(
             *,
             app_home: Path,
+            storage_provider: object,
             expected: ComputerSupervisedChallenge,
             presenter_approved: bool,
             transitioned_at: str,
         ):
-            del app_home
+            del app_home, storage_provider
             events.append("apply")
             applied.update(
                 terminal_closed=terminal.closed,
@@ -289,7 +301,8 @@ class ComputerExecutionPresenterOrchestrationTests(unittest.TestCase):
             ),
         ):
             state = approve_supervised_computer_execution_from_local_controlling_terminal(
-                app_home=APP_HOME
+                storage_provider=SQLiteConversationStorageProvider(database_path(APP_HOME)),
+                app_home=APP_HOME,
             )
 
         self.assertIs(state, LocalComputerExecutionPresenterState.APPROVED)
@@ -359,7 +372,8 @@ class ComputerExecutionPresenterOrchestrationTests(unittest.TestCase):
                     ),
                 ):
                     state = approve_supervised_computer_execution_from_local_controlling_terminal(
-                        app_home=APP_HOME
+                        storage_provider=SQLiteConversationStorageProvider(database_path(APP_HOME)),
+                        app_home=APP_HOME,
                     )
 
                 self.assertIs(
@@ -414,7 +428,8 @@ class ComputerExecutionPresenterOrchestrationTests(unittest.TestCase):
                 ),
             ):
                 state = approve_supervised_computer_execution_from_local_controlling_terminal(
-                    app_home=APP_HOME
+                    storage_provider=SQLiteConversationStorageProvider(database_path(APP_HOME)),
+                    app_home=APP_HOME,
                 )
 
             self.assertIs(
@@ -467,7 +482,8 @@ class ComputerExecutionPresenterOrchestrationTests(unittest.TestCase):
                 patch.object(presenter, "apply_presenter_decision") as apply,
             ):
                 state = approve_supervised_computer_execution_from_local_controlling_terminal(
-                    app_home=APP_HOME
+                    storage_provider=SQLiteConversationStorageProvider(database_path(APP_HOME)),
+                    app_home=APP_HOME,
                 )
 
             self.assertIs(state, expected_state)
@@ -532,7 +548,8 @@ class ComputerExecutionPresenterOrchestrationTests(unittest.TestCase):
                 patch.object(presenter, "apply_presenter_decision") as apply,
             ):
                 state = approve_supervised_computer_execution_from_local_controlling_terminal(
-                    app_home=APP_HOME
+                    storage_provider=SQLiteConversationStorageProvider(database_path(APP_HOME)),
+                    app_home=APP_HOME,
                 )
 
             self.assertIs(state, expected_state)
@@ -550,7 +567,8 @@ class ComputerExecutionPresenterOrchestrationTests(unittest.TestCase):
             patch.object(presenter, "read_durable_challenge") as durable_read,
         ):
             state = approve_supervised_computer_execution_from_local_controlling_terminal(
-                app_home=APP_HOME
+                storage_provider=SQLiteConversationStorageProvider(database_path(APP_HOME)),
+                app_home=APP_HOME,
             )
         self.assertIs(state, LocalComputerExecutionPresenterState.UNAVAILABLE)
         open_terminal.assert_called_once_with()
@@ -564,7 +582,8 @@ class ComputerExecutionPresenterOrchestrationTests(unittest.TestCase):
             patch.object(presenter, "read_durable_challenge") as durable_read,
         ):
             state = approve_supervised_computer_execution_from_local_controlling_terminal(
-                app_home="not-a-path"  # type: ignore[arg-type]
+                storage_provider=object(),
+                app_home="not-a-path",  # type: ignore[arg-type]
             )
         self.assertIs(state, LocalComputerExecutionPresenterState.UNAVAILABLE)
         open_terminal.assert_not_called()
@@ -584,7 +603,8 @@ class ComputerExecutionPresenterOrchestrationTests(unittest.TestCase):
             patch.object(presenter, "read_durable_challenge") as read,
         ):
             state = approve_supervised_computer_execution_from_local_controlling_terminal(
-                app_home=APP_HOME
+                storage_provider=SQLiteConversationStorageProvider(database_path(APP_HOME)),
+                app_home=APP_HOME,
             )
 
         self.assertIs(state, LocalComputerExecutionPresenterState.UNAVAILABLE)
@@ -622,7 +642,8 @@ class ComputerExecutionPresenterOrchestrationTests(unittest.TestCase):
             patch.object(presenter, "apply_presenter_decision") as apply,
         ):
             state = approve_supervised_computer_execution_from_local_controlling_terminal(
-                app_home=APP_HOME
+                storage_provider=SQLiteConversationStorageProvider(database_path(APP_HOME)),
+                app_home=APP_HOME,
             )
 
         self.assertIs(
@@ -847,7 +868,8 @@ class ComputerExecutionPresenterOrchestrationTests(unittest.TestCase):
                     ),
                 ):
                     state = approve_supervised_computer_execution_from_local_controlling_terminal(
-                        app_home=APP_HOME
+                        storage_provider=SQLiteConversationStorageProvider(database_path(APP_HOME)),
+                        app_home=APP_HOME,
                     )
                 self.assertIs(state, expected_state)
 

@@ -9,6 +9,7 @@ from pathlib import Path
 
 from branespace.app.services.governance.local_access.command_idempotency import (
     CommandIdempotencyCommandError,
+    CommandIdempotencyOutcomeUnknown,
     complete_command_idempotency,
     fail_command_idempotency,
     reserve_command_idempotency,
@@ -18,7 +19,7 @@ from branespace.app.services.governance.local_access.http_setup import (
     timestamp_string,
     utc_now,
 )
-from branespace.data_layer.sqlite.database.manager import database_error_identity
+from branespace.bootstrap.home.paths import resolve_home
 from branespace.kernel.domain.governance.command_idempotency import (
     CommandIdempotencyRecord,
     CommandIdempotencyReservationResult,
@@ -27,18 +28,27 @@ from branespace.kernel.domain.governance.command_idempotency import (
     command_idempotency_request_digest,
 )
 from branespace.kernel.domain.governance.commands import LOCAL_HTTP_COMMAND_ORIGIN
-from branespace.kernel.domain.substrate.objects import ObjectId
+from branespace.kernel.domain.substrate.objects import (
+    ObjectId,
+    ObjectNotFoundError,
+    ObjectStoreIntegrityError,
+)
+from branespace.kernel.ports.agents.conversation_storage import ConversationStorageProvider
+from branespace.kernel.ports.substrate.storage import storage_error_identity
 
 from .commands import (
+    _ARTIFACT_OPERATION_ERRORS,
     ARTIFACT_IMPORT_COMMAND,
     ArtifactImportError,
     ArtifactImportOutcomeUnknown,
     import_artifact,
+    select_artifact_storage,
     validate_artifact_content,
     validate_artifact_display_name,
     validate_artifact_media_type,
 )
 from .dtos import ArtifactImportResult, LocalHttpArtifactImportResult
+from .receipts import require_completed_import
 
 ARTIFACT_IMPORT_FAILURE_CATEGORY = "artifact_import"
 ARTIFACT_IMPORT_FAILURE_REASON = "command_failed"
@@ -63,7 +73,7 @@ def _report_import_failure(stage: str, error: Exception) -> None:
                 "Exception",
             )
             families.append(family)
-            identity = database_error_identity(current)
+            identity = storage_error_identity(current)
             if identity is not None:
                 name, code = identity
                 label = name if code is None else f"{name}:{code}"
@@ -89,10 +99,13 @@ def import_artifact_from_local_http(
     media_type: str | None,
     actor_id: str | None = None,
     clock: Callable[[], datetime] = utc_now,
+    storage_provider: ConversationStorageProvider | None = None,
 ) -> LocalHttpArtifactImportResult:
     normalized_content = validate_artifact_content(content)
     normalized_name = validate_artifact_display_name(display_name)
     normalized_media_type = validate_artifact_media_type(media_type)
+    # One retained selection spans the separately committed receipt and graph.
+    provider = select_artifact_storage(resolve_home(home), storage_provider)
     scope = CommandIdempotencyScope(
         command_name=ARTIFACT_IMPORT_COMMAND,
         command_origin=LOCAL_HTTP_COMMAND_ORIGIN,
@@ -108,7 +121,6 @@ def import_artifact_from_local_http(
     now = clock()
     try:
         reservation = reserve_command_idempotency(
-            home=home,
             scope=scope,
             idempotency_key=idempotency_key,
             request_digest=request_digest,
@@ -116,11 +128,39 @@ def import_artifact_from_local_http(
             invocation_id=None,
             now=timestamp_string(now),
             expires_at=timestamp_string(now + IDEMPOTENCY_TTL),
+            storage_provider=provider,
         )
+    except CommandIdempotencyOutcomeUnknown as exc:
+        _report_import_failure("reservation", exc)
+        raise ArtifactImportOutcomeUnknown(
+            "artifact import reservation outcome is unknown; inspect before retrying."
+        ) from None
+    except CommandIdempotencyCommandError as exc:
+        _report_import_failure("reservation", exc)
+        raise ArtifactImportError("artifact import reservation is unavailable.") from None
     except Exception as exc:
         _report_import_failure("reservation", exc)
         raise
     if reservation.state is not CommandIdempotencyReservationState.RESERVED:
+        if reservation.state is CommandIdempotencyReservationState.DUPLICATE_COMPLETED:
+            try:
+                require_completed_import(
+                    provider,
+                    observed=reservation.record,
+                    home=resolve_home(home),
+                    content_object_id=payload["content_object_id"],
+                    content_size_bytes=len(normalized_content),
+                )
+            except (
+                *_ARTIFACT_OPERATION_ERRORS,
+                ValueError,
+                OSError,
+                ObjectNotFoundError,
+                ObjectStoreIntegrityError,
+            ):
+                raise ArtifactImportOutcomeUnknown(
+                    "artifact import result cannot be confirmed; inspect before retrying."
+                ) from None
         return _duplicate_result(reservation)
 
     try:
@@ -132,6 +172,7 @@ def import_artifact_from_local_http(
             media_type=normalized_media_type,
             command_origin=LOCAL_HTTP_COMMAND_ORIGIN,
             actor_id=actor_id,
+            storage_provider=provider,
         )
     except ArtifactImportOutcomeUnknown as exc:
         # The original reservation must continue to fence any possible commit.
@@ -141,7 +182,6 @@ def import_artifact_from_local_http(
         _report_import_failure("graph", exc)
         with suppress(CommandIdempotencyCommandError):
             fail_command_idempotency(
-                home=home,
                 expected_reservation=reservation.record,
                 scope=scope,
                 idempotency_key=idempotency_key,
@@ -152,6 +192,7 @@ def import_artifact_from_local_http(
                 failure_category=ARTIFACT_IMPORT_FAILURE_CATEGORY,
                 failure_reason=ARTIFACT_IMPORT_FAILURE_REASON,
                 now=timestamp_string(clock()),
+                storage_provider=provider,
             )
         raise
     except Exception as exc:
@@ -160,7 +201,6 @@ def import_artifact_from_local_http(
 
     try:
         completed = complete_command_idempotency(
-            home=home,
             expected_reservation=reservation.record,
             scope=scope,
             idempotency_key=idempotency_key,
@@ -169,6 +209,7 @@ def import_artifact_from_local_http(
             trace_event_id=None,
             trace_event_sequence=None,
             now=timestamp_string(clock()),
+            storage_provider=provider,
         )
     except CommandIdempotencyCommandError as exc:
         _report_import_failure("completion", exc)

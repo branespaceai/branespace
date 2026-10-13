@@ -1,0 +1,279 @@
+"""Real selected initial consent, isolated worker and synthetic computer provider."""
+
+import os
+import unittest
+from contextlib import contextmanager
+from dataclasses import replace
+from unittest.mock import patch
+from uuid import uuid4
+
+from branespace.app.services.agents.runs.function_tools.execution import native_roles
+from branespace.app.services.agents.runs.function_tools.execution.coordinator import (
+    execute_function_tool_cli_launch,
+)
+from branespace.app.services.agents.runs.sequential.callbacks.computer.approval.presenter import (
+    LocalSequentialComputerOperationApprovalPresenter,
+)
+from branespace.app.services.computer_executions.custody.gates import (
+    ComputerExecutionProcessGates,
+)
+from branespace.kernel.domain.agents.sequential.computer.sequential_computer_executions import (
+    SEQUENTIAL_RUN_COMPUTER_INTENT_RECORDED_EVENT_TYPE as INTENT,
+)
+from branespace.kernel.domain.agents.sequential.computer.sequential_computer_executions import (
+    SEQUENTIAL_RUN_COMPUTER_TERMINAL_RECORDED_EVENT_TYPE as TERMINAL,
+)
+from branespace.kernel.domain.extensions.runtime import MoveState, RunState
+from branespace.kernel.ports.substrate.transactions import TransactionCommitOutcomeUnknownError
+from tests.integration.agents.function_tool_preparation.profiles import test_preparation
+from tests.integration.agents.function_tool_preparation.storage import test_context, test_profile
+from tests.integration.agents.function_tools.storage.test_currentness import SelectedWorkerFixture
+from tests.integration.agents.function_tools.storage.test_launch import SelectedLaunchContract
+from tests.integration.agents.function_tools.storage.test_model import existing
+
+WORKER = """
+def handle(request, context):
+    result = context.execute_bound_computer(request={
+        'schema_version': 1, 'executable': '/bin/printf',
+        'arguments': ['%s', 'synthetic result'],
+        'cwd': context.computer_plan['approved_cwd'],
+    })
+    if result['response']['outcome'] != 'cancelled':
+        raise RuntimeError('unexpected synthetic result')
+    return {'schema_version': 1, 'output': [{'type': 'text', 'text': 'Computer checked.'}]}
+"""
+
+
+class SelectedComputerWorkerContract(SelectedWorkerFixture):
+    consume = SelectedLaunchContract.consume
+
+    def setup_computer(self, setup):
+        write_computer = test_preparation._write_computer_plugin
+
+        def computer_provider(root, **values):
+            write_computer(root, **values)
+            if "unknown_provider" in self._testMethodName:
+                path = root / "sequential_computer" / "runtime.py"
+                source = path.read_text()
+                marker = "    return ComputerExecutionResponse.from_payload("
+                self.assertEqual(source.count(marker), 1)
+                path.write_text(
+                    source.replace(
+                        marker, "    raise RuntimeError('synthetic uncertain effect')\n" + marker
+                    )
+                )
+
+        with (
+            patch.object(existing, "WORKER_SOURCE", WORKER),
+            patch.object(test_preparation, "_write_computer_plugin", computer_provider),
+        ):
+            setup(self)
+        self.gates = ComputerExecutionProcessGates()
+        self.addCleanup(self.gates.finish_shutdown, timeout_seconds=1)
+        self.addCleanup(self.gates.begin_shutdown)
+
+    def prepare_context(self):
+        predicates = test_context.values.payloads(self.document.execution_profile)[1][
+            "computer_predicates"
+        ]
+        if getattr(self, "operation_approval", False):
+            for predicate in predicates:
+                predicate["approval_requirement"] = "per_operation"
+        return test_context.context.prepare_function_tool_cli_turn(
+            profile=self.profile,
+            computer=self.computer,
+            claimed=self.turn,
+            computer_predicates=predicates,
+        )
+
+    def launch(self, custody=None):
+        return execute_function_tool_cli_launch(
+            custody or self.consume(), computer_process_gates=self.gates
+        )
+
+    def assert_completed(self, result):
+        self.assertEqual(result.state, "succeeded", result.reason_code)
+        self.assertEqual(self.source.computer_calls.read_text(), "computer.execute called\n")
+        self.assertEqual(self.source.requests(), [])
+        with self.reopen().session(readonly=True) as reader, reader.read_snapshot():
+            self.assertIs(reader.runtime.get_run(result.run_id).state, RunState.COMPLETED)
+            moves = reader.runtime.list_moves_for_run(result.run_id)
+            self.assertEqual(len(moves), 1)
+            self.assertIs(moves[0].state, MoveState.COMPLETED)
+            self.assertEqual(moves[0].move_type, "agent.run.computer_execution.v1")
+            self.assertEqual(
+                reader.computer_quarantine.list_quarantining_physical_resource_lock_ids(), ()
+            )
+
+    def test_actual_worker_completes_one_selected_computer_operation(self):
+        self.assert_completed(self.launch())
+
+    def test_operation_approval_is_consumed_by_the_actual_worker_once(self):
+        self.operation_approval = True
+        with patch.object(
+            LocalSequentialComputerOperationApprovalPresenter, "present", return_value=True
+        ) as presenter:
+            result = self.launch()
+        self.assert_completed(result)
+        presenter.assert_called_once()
+        packet = presenter.call_args.args[0]
+        with self.reopen().session(readonly=True) as reader, reader.read_snapshot():
+            approval = reader.sequential_computer_approvals.get_by_id(
+                packet.plan.payload["approval_id"]
+            )
+            self.assertEqual(approval.state.value, "consumed")
+            operation = reader.sequential_computer_operations.get_operation(
+                approval.payload["operation_id"]
+            )
+            self.assertEqual(operation.state.value, "terminal_recorded")
+
+    def test_operation_approval_denial_has_no_move_intent_or_effect(self):
+        self.operation_approval = True
+        with patch.object(
+            LocalSequentialComputerOperationApprovalPresenter, "present", return_value=False
+        ) as presenter:
+            result = self.launch()
+        self.assertEqual(result.state, "failed", result.reason_code)
+        self.assertFalse(self.source.computer_calls.exists())
+        presenter.assert_called_once()
+        with self.reopen().session(readonly=True) as reader, reader.read_snapshot():
+            self.assertEqual(reader.runtime.list_moves_for_run(result.run_id), ())
+            self.assertEqual(reader.events.list_events_by_type(event_types=(INTENT, TERMINAL)), ())
+            approval = reader.sequential_computer_approvals.get_by_id(
+                presenter.call_args.args[0].plan.payload["approval_id"]
+            )
+            self.assertEqual(approval.state.value, "invalidated")
+            self.assertEqual(approval.invalidation_code.value, "presenter_denied")
+
+    def test_unknown_provider_effect_retains_one_intent_and_quarantine(self):
+        result = self.launch()
+        self.assertEqual(result.state, "outcome_unknown", result.reason_code)
+        self.assertEqual(self.source.computer_calls.read_text(), "computer.execute called\n")
+        self.assert_unsettled(result)
+
+    def assert_unsettled(self, result, *, terminal=False):
+        with self.reopen().session(readonly=True) as reader, reader.read_snapshot():
+            self.assertIs(reader.runtime.get_run(result.run_id).state, RunState.RUNNING)
+            intents = reader.events.list_events_by_type(event_types=(INTENT,))
+            self.assertEqual(len(intents), 1)
+            terminals = reader.events.list_events_by_type(event_types=(TERMINAL,))
+            self.assertEqual(len(terminals), int(terminal))
+            operation = reader.sequential_computer_operations.get_operation(
+                intents[0].payload["operation_id"]
+            )
+            self.assertEqual(
+                operation.state.value, "terminal_recorded" if terminal else "intent_recorded"
+            )
+            lock_id = operation.payload["physical_resource_lock_id"]
+            reservation = reader.sequential_computer_operations.get_physical_resource_reservation(
+                lock_id
+            )
+            self.assertEqual(reservation is None, terminal)
+            self.assertEqual(
+                reader.computer_quarantine.list_quarantining_physical_resource_lock_ids(),
+                () if terminal else (lock_id,),
+            )
+
+    def launch_with_lost_acknowledgement(self, event_type):
+        compose = native_roles._compose_sequential_computer_callback
+        lost = []
+
+        def altered(**values):
+            composition = compose(**values)
+            manager, events = values["transactions"], values["events"]
+            original = manager.transaction
+
+            @contextmanager
+            def uncertain(**options):
+                with original(**options) as scope:
+                    yield scope
+                    observed = events.list_events_by_type(event_types=(event_type,), limit=1)
+                if observed and not lost:
+                    lost.append(True)
+                    raise TransactionCommitOutcomeUnknownError("synthetic lost acknowledgement")
+
+            self.enterContext(patch.object(manager, "transaction", uncertain))
+            return composition
+
+        with patch.object(native_roles, "_compose_sequential_computer_callback", altered):
+            result = self.launch()
+        self.assertEqual(lost, [True])
+        self.assertEqual(result.state, "outcome_unknown", result.reason_code)
+        return result
+
+    def test_lost_t1_acknowledgement_does_not_launch_provider(self):
+        result = self.launch_with_lost_acknowledgement(INTENT)
+        self.assertFalse(self.source.computer_calls.exists())
+        self.assert_unsettled(result)
+
+    def test_lost_t2_acknowledgement_does_not_repeat_known_effect(self):
+        result = self.launch_with_lost_acknowledgement(TERMINAL)
+        self.assertEqual(self.source.computer_calls.read_text(), "computer.execute called\n")
+        self.assert_unsettled(result, terminal=True)
+
+    def test_t1_rollback_leaves_no_move_intent_or_provider_effect(self):
+        compose = native_roles._compose_sequential_computer_callback
+
+        def altered(**values):
+            composition = compose(**values)
+            create = composition.operations.create_intent_operation
+
+            def fail(**arguments):
+                create(**arguments)
+                raise RuntimeError("synthetic T1 rollback")
+
+            self.enterContext(patch.object(composition.operations, "create_intent_operation", fail))
+            return composition
+
+        with patch.object(native_roles, "_compose_sequential_computer_callback", altered):
+            result = self.launch()
+        self.assertEqual(result.state, "failed", result.reason_code)
+        self.assertFalse(self.source.computer_calls.exists())
+        with self.reopen().session(readonly=True) as reader, reader.read_snapshot():
+            self.assertEqual(reader.runtime.list_moves_for_run(result.run_id), ())
+            self.assertEqual(reader.events.list_events_by_type(event_types=(INTENT, TERMINAL)), ())
+
+
+class SQLiteComputerWorkerTests(SelectedComputerWorkerContract, unittest.TestCase):
+    def setUp(self):
+        self.setup_computer(test_profile.SQLiteProfileTests.setUp)
+
+    reopen = test_profile.SQLiteProfileTests.reopen
+
+
+@unittest.skipUnless(
+    os.environ.get("BRANESPACE_TEST_POSTGRES_ENV"), "disposable PostgreSQL required"
+)
+class PostgreSQLComputerWorkerTests(SelectedComputerWorkerContract, unittest.TestCase):
+    def setUp(self):
+        self.setup_computer(test_profile.PostgreSQLProfileTests.setUp)
+
+    reopen = test_profile.PostgreSQLProfileTests.reopen
+
+    def test_callback_composition_rejects_foreign_history(self):
+        compose = native_roles._compose_sequential_computer_callback
+
+        def altered(**values):
+            history = values["expected_history"]
+            identity = replace(history.identity, history_id=str(uuid4()))
+            values["expected_history"] = replace(
+                history, identity=identity, history_id=identity.history_id
+            )
+            return compose(**values)
+
+        with patch.object(native_roles, "_compose_sequential_computer_callback", altered):
+            result = self.launch()
+        self.assertEqual(result.state, "outcome_unknown")
+        self.assertFalse(self.source.computer_calls.exists())
+
+    def test_callback_composition_rejects_foreign_event_participant(self):
+        compose = native_roles._compose_sequential_computer_callback
+
+        def altered(**values):
+            other = self.enterContext(self.reopen().session())
+            return compose(**(values | {"events": other.events}))
+
+        with patch.object(native_roles, "_compose_sequential_computer_callback", altered):
+            result = self.launch()
+        self.assertEqual(result.state, "outcome_unknown")
+        self.assertFalse(self.source.computer_calls.exists())

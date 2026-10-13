@@ -27,19 +27,10 @@ from branespace.app.services.extensions.management.lifecycle import (
     PluginActivationCommandError,
     PluginInstallError,
     PluginLifecycleChangeError,
-    activate_plugin,
-    disable_plugin,
-    enable_plugin,
-    install_plugin,
-    list_plugins,
-    preflight_plugins,
 )
 from branespace.app.services.extensions.management.settings import (
     PluginSettingsCommandError,
     PluginSettingsQueryError,
-    get_plugin_settings,
-    list_plugin_settings,
-    replace_plugin_settings,
 )
 from branespace.app.services.extensions.management.settings_schemas import (
     list_plugin_settings_schemas,
@@ -47,28 +38,33 @@ from branespace.app.services.extensions.management.settings_schemas import (
 from branespace.app.services.governance.connections import (
     ConnectionCommandError,
     ConnectionQueryError,
-    create_connection,
-    delete_connection,
-    disable_connection,
-    get_connection,
-    list_connections,
-    onboard_connection,
-    set_global_default_connection,
-    update_connection,
+)
+from branespace.app.services.governance.connections.lifecycle.composition import (
+    ConnectionCommandService,
 )
 from branespace.app.services.governance.secrets import (
     SecretCommandError,
-    delete_secret,
-    store_secret,
-    update_secret,
 )
+from branespace.app.services.governance.secrets.composition import LocalSecretCommandService
 from branespace.kernel.domain.governance.commands import LOCAL_CLI_COMMAND_ORIGIN
 from branespace.kernel.domain.substrate.json_values import (
     json_object_without_duplicate_keys,
 )
+from branespace.kernel.domain.substrate.storage import CoreStorageUnavailable
+from branespace.kernel.ports.agents.conversation_storage import ConversationStorageError
+from branespace.kernel.ports.extensions.configuration import PluginConfigurationStorageError
+from branespace.kernel.ports.substrate.transactions import (
+    TransactionError,
+    TransactionOutcomeUnknownError,
+)
 
 CommandHandler = Callable[[argparse.Namespace], int]
 ParserArgumentAdder = Callable[[argparse.ArgumentParser], None]
+_PLUGIN_STORAGE_ERRORS = (
+    ConversationStorageError,
+    PluginConfigurationStorageError,
+    TransactionError,
+)
 
 
 def register_admin_parsers(
@@ -531,8 +527,8 @@ def reject_json_constant(value: str) -> None:
     raise ValueError(f"non-standard JSON constant is not allowed: {value}")
 
 
-def run_plugins_list(args: argparse.Namespace) -> int:
-    result = list_plugins(
+def run_plugins_list(args: argparse.Namespace, *, command: Callable) -> int:
+    result = command(
         home=args.home,
         plugin_source_roots=plugin_source_roots_from_args(args),
     )
@@ -581,8 +577,8 @@ def run_plugins_list(args: argparse.Namespace) -> int:
     return 0
 
 
-def run_plugins_preflight(args: argparse.Namespace) -> int:
-    result = preflight_plugins(
+def run_plugins_preflight(args: argparse.Namespace, *, command: Callable) -> int:
+    result = command(
         home=args.home,
         plugin_source_roots=plugin_source_roots_from_args(args),
     )
@@ -591,17 +587,16 @@ def run_plugins_preflight(args: argparse.Namespace) -> int:
     return 0
 
 
-def run_plugins_install(args: argparse.Namespace) -> int:
+def run_plugins_install(args: argparse.Namespace, *, command: Callable) -> int:
     try:
-        result = install_plugin(
+        result = command(
             home=args.home,
             plugin_id=args.plugin_id,
             plugin_source_roots=plugin_source_roots_from_args(args),
             command_origin=LOCAL_CLI_COMMAND_ORIGIN,
         )
-    except PluginInstallError as exc:
-        print(str(exc), file=sys.stderr)
-        return 1
+    except (PluginInstallError, *_PLUGIN_STORAGE_ERRORS) as exc:
+        return _plugin_command_error(exc)
 
     if result.release_replaced:
         print(f"Replaced plugin release: {result.plugin_id}")
@@ -619,32 +614,30 @@ def run_plugins_install(args: argparse.Namespace) -> int:
     return 0
 
 
-def run_plugins_activate(args: argparse.Namespace) -> int:
+def run_plugins_activate(args: argparse.Namespace, *, command: Callable) -> int:
     try:
-        result = activate_plugin(
+        result = command(
             home=args.home,
             plugin_id=args.plugin_id,
             plugin_source_roots=plugin_source_roots_from_args(args),
             command_origin=LOCAL_CLI_COMMAND_ORIGIN,
         )
-    except PluginActivationCommandError as exc:
-        print(str(exc), file=sys.stderr)
-        return 1
+    except (PluginActivationCommandError, *_PLUGIN_STORAGE_ERRORS) as exc:
+        return _plugin_command_error(exc)
 
     print_plugin_activation_result(result)
     return 0 if result.activated else 1
 
 
-def run_plugins_enable(args: argparse.Namespace) -> int:
+def run_plugins_enable(args: argparse.Namespace, *, command: Callable) -> int:
     try:
-        result = enable_plugin(
+        result = command(
             home=args.home,
             plugin_id=args.plugin_id,
             command_origin=LOCAL_CLI_COMMAND_ORIGIN,
         )
-    except PluginLifecycleChangeError as exc:
-        print(str(exc), file=sys.stderr)
-        return 1
+    except (PluginLifecycleChangeError, *_PLUGIN_STORAGE_ERRORS) as exc:
+        return _plugin_command_error(exc)
 
     if result.changed:
         print(f"Enabled plugin: {result.plugin_id}")
@@ -654,16 +647,15 @@ def run_plugins_enable(args: argparse.Namespace) -> int:
     return 0
 
 
-def run_plugins_disable(args: argparse.Namespace) -> int:
+def run_plugins_disable(args: argparse.Namespace, *, command: Callable) -> int:
     try:
-        result = disable_plugin(
+        result = command(
             home=args.home,
             plugin_id=args.plugin_id,
             command_origin=LOCAL_CLI_COMMAND_ORIGIN,
         )
-    except PluginLifecycleChangeError as exc:
-        print(str(exc), file=sys.stderr)
-        return 1
+    except (PluginLifecycleChangeError, *_PLUGIN_STORAGE_ERRORS) as exc:
+        return _plugin_command_error(exc)
 
     if result.changed:
         print(f"Disabled plugin: {result.plugin_id}")
@@ -673,35 +665,44 @@ def run_plugins_disable(args: argparse.Namespace) -> int:
     return 0
 
 
-def run_plugin_settings_list(args: argparse.Namespace) -> int:
+def _plugin_command_error(error: Exception) -> int:
+    if isinstance(error, TransactionOutcomeUnknownError):
+        message = "Plugin command outcome is unconfirmed; inspect its state before retrying."
+    elif isinstance(error, _PLUGIN_STORAGE_ERRORS):
+        message = "Plugin storage is unavailable or inconsistent."
+    else:
+        message = str(error)
+    print(message, file=sys.stderr)
+    return 1
+
+
+def run_plugin_settings_list(args: argparse.Namespace, *, command: Callable) -> int:
     try:
-        result = list_plugin_settings(home=args.home)
-    except (PluginSettingsQueryError, ValueError) as exc:
-        print(str(exc), file=sys.stderr)
-        return 1
+        result = command(home=args.home)
+    except (PluginSettingsQueryError, ValueError, *_PLUGIN_STORAGE_ERRORS) as exc:
+        return _plugin_command_error(exc)
 
     print_plugin_settings_list_result(result)
     return 0
 
 
-def run_plugin_settings_read(args: argparse.Namespace) -> int:
+def run_plugin_settings_read(args: argparse.Namespace, *, command: Callable) -> int:
     try:
-        result = get_plugin_settings(
+        result = command(
             home=args.home,
             plugin_id=args.plugin_id,
         )
-    except (PluginSettingsQueryError, ValueError) as exc:
-        print(str(exc), file=sys.stderr)
-        return 1
+    except (PluginSettingsQueryError, ValueError, *_PLUGIN_STORAGE_ERRORS) as exc:
+        return _plugin_command_error(exc)
 
     print_plugin_settings_snapshot(result.snapshot)
     return 0
 
 
-def run_plugin_settings_replace(args: argparse.Namespace) -> int:
+def run_plugin_settings_replace(args: argparse.Namespace, *, command: Callable) -> int:
     try:
         settings = read_json_object_from_stdin(label="settings-json-stdin")
-        result = replace_plugin_settings(
+        result = command(
             home=args.home,
             plugin_source_roots=plugin_source_roots_from_args(args),
             plugin_id=args.plugin_id,
@@ -710,9 +711,8 @@ def run_plugin_settings_replace(args: argparse.Namespace) -> int:
             command_origin=LOCAL_CLI_COMMAND_ORIGIN,
             actor_id=args.actor_id,
         )
-    except (PluginSettingsCommandError, ValueError) as exc:
-        print(str(exc), file=sys.stderr)
-        return 1
+    except (PluginSettingsCommandError, ValueError, *_PLUGIN_STORAGE_ERRORS) as exc:
+        return _plugin_command_error(exc)
 
     print_plugin_settings_snapshot(result)
     return 0
@@ -726,16 +726,20 @@ def run_plugin_settings_schemas(args: argparse.Namespace) -> int:
     return 0
 
 
-def run_secrets_store(args: argparse.Namespace) -> int:
+def run_secrets_store(
+    args: argparse.Namespace,
+    *,
+    secrets: LocalSecretCommandService,
+) -> int:
     try:
-        result = store_secret(
+        result = secrets.store(
             home=args.home,
             secret_ref=args.secret_ref,
             secret_value=read_secret_value_from_stdin(),
             command_origin=LOCAL_CLI_COMMAND_ORIGIN,
             actor_id=args.actor_id,
         )
-    except (SecretCommandError, ValueError) as exc:
+    except (SecretCommandError, CoreStorageUnavailable, ValueError) as exc:
         print(str(exc), file=sys.stderr)
         return 1
 
@@ -743,16 +747,20 @@ def run_secrets_store(args: argparse.Namespace) -> int:
     return 0
 
 
-def run_secrets_update(args: argparse.Namespace) -> int:
+def run_secrets_update(
+    args: argparse.Namespace,
+    *,
+    secrets: LocalSecretCommandService,
+) -> int:
     try:
-        result = update_secret(
+        result = secrets.update(
             home=args.home,
             secret_ref=args.secret_ref,
             secret_value=read_secret_value_from_stdin(),
             command_origin=LOCAL_CLI_COMMAND_ORIGIN,
             actor_id=args.actor_id,
         )
-    except (SecretCommandError, ValueError) as exc:
+    except (SecretCommandError, CoreStorageUnavailable, ValueError) as exc:
         print(str(exc), file=sys.stderr)
         return 1
 
@@ -760,15 +768,19 @@ def run_secrets_update(args: argparse.Namespace) -> int:
     return 0
 
 
-def run_secrets_delete(args: argparse.Namespace) -> int:
+def run_secrets_delete(
+    args: argparse.Namespace,
+    *,
+    secrets: LocalSecretCommandService,
+) -> int:
     try:
-        result = delete_secret(
+        result = secrets.delete(
             home=args.home,
             secret_ref=args.secret_ref,
             command_origin=LOCAL_CLI_COMMAND_ORIGIN,
             actor_id=args.actor_id,
         )
-    except (SecretCommandError, ValueError) as exc:
+    except (SecretCommandError, CoreStorageUnavailable, ValueError) as exc:
         print(str(exc), file=sys.stderr)
         return 1
 
@@ -776,11 +788,13 @@ def run_secrets_delete(args: argparse.Namespace) -> int:
     return 0
 
 
-def run_connections_create(args: argparse.Namespace) -> int:
+def run_connections_create(
+    args: argparse.Namespace, *, connections: ConnectionCommandService
+) -> int:
     try:
         settings = parse_json_object_argument(args.settings_json, label="settings-json")
         secret_refs = parse_json_object_argument(args.secret_refs_json, label="secret-refs-json")
-        result = create_connection(
+        result = connections.create(
             home=args.home,
             plugin_source_roots=plugin_source_roots_from_args(args),
             connection_type_id=args.connection_type_id,
@@ -798,7 +812,11 @@ def run_connections_create(args: argparse.Namespace) -> int:
     return 0
 
 
-def run_connections_onboard(args: argparse.Namespace) -> int:
+def run_connections_onboard(
+    args: argparse.Namespace,
+    *,
+    secrets: LocalSecretCommandService,
+) -> int:
     try:
         settings = parse_json_object_argument(args.settings_json, label="settings-json")
         secret_values = (
@@ -811,7 +829,7 @@ def run_connections_onboard(args: argparse.Namespace) -> int:
             if args.secret_refs_json is not None
             else {}
         )
-        result = onboard_connection(
+        result = secrets.onboard_connection(
             home=args.home,
             plugin_source_roots=plugin_source_roots_from_args(args),
             connection_type_id=args.connection_type_id,
@@ -823,7 +841,7 @@ def run_connections_onboard(args: argparse.Namespace) -> int:
             command_origin=LOCAL_CLI_COMMAND_ORIGIN,
             actor_id=args.actor_id,
         )
-    except (ConnectionCommandError, SecretCommandError, ValueError) as exc:
+    except (ConnectionCommandError, SecretCommandError, CoreStorageUnavailable, ValueError) as exc:
         print(str(exc), file=sys.stderr)
         return 1
 
@@ -831,11 +849,13 @@ def run_connections_onboard(args: argparse.Namespace) -> int:
     return 0
 
 
-def run_connections_update(args: argparse.Namespace) -> int:
+def run_connections_update(
+    args: argparse.Namespace, *, connections: ConnectionCommandService
+) -> int:
     try:
         settings = parse_json_object_argument(args.settings_json, label="settings-json")
         secret_refs = parse_json_object_argument(args.secret_refs_json, label="secret-refs-json")
-        result = update_connection(
+        result = connections.update(
             home=args.home,
             plugin_source_roots=plugin_source_roots_from_args(args),
             connection_id=args.connection_id,
@@ -853,9 +873,11 @@ def run_connections_update(args: argparse.Namespace) -> int:
     return 0
 
 
-def run_connections_disable(args: argparse.Namespace) -> int:
+def run_connections_disable(
+    args: argparse.Namespace, *, connections: ConnectionCommandService
+) -> int:
     try:
-        result = disable_connection(
+        result = connections.disable(
             home=args.home,
             connection_id=args.connection_id,
             command_origin=LOCAL_CLI_COMMAND_ORIGIN,
@@ -875,9 +897,11 @@ def run_connections_disable(args: argparse.Namespace) -> int:
     return 0
 
 
-def run_connections_delete(args: argparse.Namespace) -> int:
+def run_connections_delete(
+    args: argparse.Namespace, *, connections: ConnectionCommandService
+) -> int:
     try:
-        result = delete_connection(
+        result = connections.delete(
             home=args.home,
             connection_id=args.connection_id,
             command_origin=LOCAL_CLI_COMMAND_ORIGIN,
@@ -892,9 +916,11 @@ def run_connections_delete(args: argparse.Namespace) -> int:
     return 0
 
 
-def run_connections_default_set(args: argparse.Namespace) -> int:
+def run_connections_default_set(
+    args: argparse.Namespace, *, connections: ConnectionCommandService
+) -> int:
     try:
-        result = set_global_default_connection(
+        result = connections.set_default(
             home=args.home,
             connection_type_id=args.connection_type_id,
             connection_id=args.connection_id,
@@ -909,9 +935,9 @@ def run_connections_default_set(args: argparse.Namespace) -> int:
     return 0
 
 
-def run_connections_list(args: argparse.Namespace) -> int:
+def run_connections_list(args: argparse.Namespace, *, connections: ConnectionCommandService) -> int:
     try:
-        result = list_connections(home=args.home)
+        result = connections.list(home=args.home)
     except (ConnectionQueryError, ValueError) as exc:
         print(str(exc), file=sys.stderr)
         return 1
@@ -920,9 +946,11 @@ def run_connections_list(args: argparse.Namespace) -> int:
     return 0
 
 
-def run_connections_inspect(args: argparse.Namespace) -> int:
+def run_connections_inspect(
+    args: argparse.Namespace, *, connections: ConnectionCommandService
+) -> int:
     try:
-        result = get_connection(home=args.home, connection_id=args.connection_id)
+        result = connections.inspect(home=args.home, connection_id=args.connection_id)
     except (ConnectionQueryError, ValueError) as exc:
         print(str(exc), file=sys.stderr)
         return 1

@@ -17,9 +17,10 @@ class ComputerDelegationPolicyService:
     def inspect(self) -> ComputerDelegationPolicySnapshot:
         return self._store.inspect()
 
-    def replace(self, *, expected_revision, policy) -> ComputerDelegationPolicySnapshot:
+    def replace(self, *, expected_revision, policy, scope=None) -> ComputerDelegationPolicySnapshot:
         validate_policy_revision(expected_revision)
         return self._store.replace_policy(
             expected_revision=expected_revision,
+            scope=scope,
             policy=computer_delegation_policy_from_value(policy),
         )

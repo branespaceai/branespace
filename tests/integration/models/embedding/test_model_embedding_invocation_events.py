@@ -8,6 +8,8 @@ from pathlib import Path
 from time import perf_counter
 from unittest.mock import patch
 
+from branespace.app.runtime.storage.selection import select_core_storage
+from branespace.app.services.extensions.runtime import load_plugin_runtime_providers
 from branespace.app.services.governance.capabilities.invocations import (
     CapabilityProviderInvocationResult,
 )
@@ -18,7 +20,6 @@ from branespace.app.services.models.embedding.invocation_events import (
 )
 from branespace.data_layer.sqlite.database.manager import connect_existing_database, database_path
 from branespace.data_layer.sqlite.substrate.events.store import (
-    SQLiteEventStore,
     read_events_by_type,
 )
 from branespace.kernel.domain.models.model_embedding import (
@@ -52,6 +53,7 @@ from branespace.kernel.domain.models.model_embedding_invocations import (
     parse_model_embedding_terminal_payload,
 )
 from branespace.kernel.ports.substrate.transactions import TransactionOutcomeUnknownError
+from tests.support.models.embedding_invocations import EmbeddingFactFaultProvider
 from tests.support.models.embedding_provider import (
     FIXTURE_CALLER_PLUGIN_ID,
     FIXTURE_DOCUMENT_PREPROCESSING_ID,
@@ -125,6 +127,7 @@ def grant_model_embedding_authority(fixture):
     from branespace.kernel.domain.governance.commands import LOCAL_CLI_COMMAND_ORIGIN
 
     return grant_model_embedding_authority(
+        storage_provider=select_core_storage(fixture.app_home).conversation_storage(),
         home=fixture.app_home,
         caller_plugin_id=FIXTURE_CALLER_PLUGIN_ID,
         provider_id=FIXTURE_PROVIDER_ID,
@@ -135,11 +138,12 @@ def grant_model_embedding_authority(fixture):
     )
 
 
-def invoke_model_embedding_with_trace(fixture, *, text: str):
+def invoke_model_embedding_with_trace(fixture, *, text: str, storage_provider=None):
     from branespace.app.services.models.embedding import invoke_model_embedding_with_trace
     from branespace.kernel.domain.governance.commands import LOCAL_CLI_COMMAND_ORIGIN
 
     return invoke_model_embedding_with_trace(
+        storage_provider=storage_provider,
         home=fixture.app_home,
         caller_plugin_id=FIXTURE_CALLER_PLUGIN_ID,
         command_origin=LOCAL_CLI_COMMAND_ORIGIN,
@@ -360,12 +364,15 @@ class ModelEmbeddingInvocationEventRecorderTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmpdir:
             app_home = initialized_home(Path(tmpdir))
             context = event_context()
+            runtime = load_plugin_runtime_providers(home=app_home, plugin_source_roots=())
 
             started = record_model_embedding_started_event(
+                runtime_snapshot=runtime,
                 app_home=app_home,
                 context=context,
             )
             terminal = record_model_embedding_terminal_event(
+                runtime_snapshot=runtime,
                 app_home=app_home,
                 context=context,
                 terminal_state="completed",
@@ -394,28 +401,19 @@ class ModelEmbeddingInvocationEventRecorderTests(unittest.TestCase):
     def test_missing_post_commit_readback_is_outcome_unknown(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             app_home = initialized_home(Path(tmpdir))
-            original_get_event = SQLiteEventStore.get_event
-            get_event_calls = 0
-
-            def lose_second_readback(store, event_id):
-                nonlocal get_event_calls
-                get_event_calls += 1
-                if get_event_calls == 1:
-                    return original_get_event(store, event_id)
-                return None
-
-            with (
-                patch.object(SQLiteEventStore, "get_event", new=lose_second_readback),
-                self.assertRaises(TransactionOutcomeUnknownError),
-            ):
+            provider = EmbeddingFactFaultProvider(
+                select_core_storage(app_home).conversation_storage(), "missing"
+            )
+            runtime = load_plugin_runtime_providers(
+                home=app_home, storage_provider=provider, plugin_source_roots=()
+            )
+            provider.enabled = True
+            with self.assertRaises(TransactionOutcomeUnknownError):
                 record_model_embedding_started_event(
-                    app_home=app_home,
-                    context=event_context(),
+                    app_home=app_home, context=event_context(), runtime_snapshot=runtime
                 )
-
             events = read_events_by_type(
-                database_path(app_home),
-                event_types=(MODEL_EMBEDDING_STARTED_EVENT_TYPE,),
+                database_path(app_home), event_types=(MODEL_EMBEDDING_STARTED_EVENT_TYPE,)
             )
             self.assertEqual(len(events), 1)
 
@@ -433,38 +431,39 @@ class ModelEmbeddingInvocationEventIntegrationTests(unittest.TestCase):
             grant_embedding_authority,
         )
 
-        for lock, expected_trace in (("IMMEDIATE", "failed"), ("EXCLUSIVE", "skipped")):
+        for lock in ("IMMEDIATE", "EXCLUSIVE"):
             with self.subTest(lock=lock), tempfile.TemporaryDirectory() as tmpdir:
                 fixture = build_model_embedding_fixture(Path(tmpdir))
                 grant_embedding_authority(fixture)
-                trace = bound_invocations.trace_capability_provider_invocation_result
+                trace = bound_invocations.record_bound_embedding_trace
                 attempts = []
 
                 def contend(
+                    prepared,
                     invocation_result,
                     *,
                     fixture=fixture,
                     lock=lock,
                     trace=trace,
                     attempts=attempts,
-                    **kwargs,
                 ):
                     with closing(
                         connect_existing_database(database_path(fixture.app_home))
                     ) as holder:
                         holder.execute(f"BEGIN {lock}")
+                        started = perf_counter()
+                        error = None
                         try:
-                            started = perf_counter()
-                            traced = trace(invocation_result, **kwargs)
-                            elapsed = perf_counter() - started
+                            trace(prepared, invocation_result)
+                        except Exception as exc:
+                            error = exc
+                            raise
                         finally:
+                            elapsed = perf_counter() - started
                             holder.rollback()
-                    attempts.append((traced, elapsed, invocation_result))
-                    return traced
+                            attempts.append((error, elapsed))
 
-                with patch.object(
-                    bound_invocations, "trace_capability_provider_invocation_result", contend
-                ):
+                with patch.object(bound_invocations, "record_bound_embedding_trace", contend):
                     result = _invoke(
                         fixture,
                         child=_child(fixture, purpose=MODEL_EMBED_QUERY_PURPOSE),
@@ -472,10 +471,9 @@ class ModelEmbeddingInvocationEventIntegrationTests(unittest.TestCase):
                     )
 
                 self.assertEqual(len(attempts), 1)
-                traced, elapsed, original = attempts[0]
+                error, elapsed = attempts[0]
                 self.assertLess(elapsed, 0.5)
-                self.assertEqual(traced.trace_state, expected_trace)
-                self.assertIs(traced.invocation_result, original)
+                self.assertIsNotNone(error)
                 self.assertEqual(result.invocation_state, "succeeded")
                 self.assertIsNotNone(result.response)
                 self.assertEqual(fixture.provider_call_count, 1)
@@ -494,21 +492,13 @@ class ModelEmbeddingInvocationEventIntegrationTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmpdir:
             fixture = model_embedding_fixture(Path(tmpdir))
             grant_model_embedding_authority(fixture)
-            original_get_event = SQLiteEventStore.get_event
-            get_event_calls = 0
-
-            def lose_started_confirmation(store, event_id):
-                nonlocal get_event_calls
-                get_event_calls += 1
-                if get_event_calls == 2:
-                    return None
-                return original_get_event(store, event_id)
-
-            with patch.object(SQLiteEventStore, "get_event", new=lose_started_confirmation):
-                result = invoke_model_embedding_with_trace(
-                    fixture,
-                    text=_CONTENT_SENTINEL,
-                )
+            provider = EmbeddingFactFaultProvider(
+                select_core_storage(fixture.app_home).conversation_storage(), "missing"
+            )
+            provider.enabled = True
+            result = invoke_model_embedding_with_trace(
+                fixture, text=_CONTENT_SENTINEL, storage_provider=provider
+            )
 
             self.assertEqual(result.invocation_result.invocation_state, "outcome_unknown")
             self.assertEqual(
@@ -527,21 +517,15 @@ class ModelEmbeddingInvocationEventIntegrationTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmpdir:
             fixture = model_embedding_fixture(Path(tmpdir))
             grant_model_embedding_authority(fixture)
-            original_get_event = SQLiteEventStore.get_event
-            get_event_calls = 0
-
-            def lose_terminal_confirmation(store, event_id):
-                nonlocal get_event_calls
-                get_event_calls += 1
-                if get_event_calls == 4:
-                    return None
-                return original_get_event(store, event_id)
-
-            with patch.object(SQLiteEventStore, "get_event", new=lose_terminal_confirmation):
-                result = invoke_model_embedding_with_trace(
-                    fixture,
-                    text=_CONTENT_SENTINEL,
-                )
+            provider = EmbeddingFactFaultProvider(
+                select_core_storage(fixture.app_home).conversation_storage(),
+                "missing",
+                event_type=MODEL_EMBEDDING_COMPLETED_EVENT_TYPE,
+            )
+            provider.enabled = True
+            result = invoke_model_embedding_with_trace(
+                fixture, text=_CONTENT_SENTINEL, storage_provider=provider
+            )
 
             self.assertEqual(result.invocation_result.invocation_state, "outcome_unknown")
             self.assertIsNone(result.invocation_result.response_envelope)

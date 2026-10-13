@@ -35,6 +35,7 @@ from branespace.kernel.domain.substrate.connections import (
     CONNECTION_EVENT_SOURCE,
     CONNECTION_UPDATED_EVENT_TYPE,
 )
+from tests.support.substrate.database import bind_preparation_test_store
 
 _PROFILE = "636b1800-1bd8-4a8f-a484-85b1622bebaa"
 _OTHER_PROFILE = "434c9661-839c-4a0c-b541-9853903c682b"
@@ -77,6 +78,7 @@ class ProfilePreparationIndexTests(unittest.TestCase):
                 created_at TEXT NOT NULL DEFAULT '2026-09-15T00:00:00Z'
             )"""
         )
+        bind_preparation_test_store(self, self.home, self.database)
         self.generation_current = True
         self.index = self.new_index()
 

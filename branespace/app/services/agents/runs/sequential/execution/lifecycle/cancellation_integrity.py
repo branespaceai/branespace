@@ -88,6 +88,9 @@ class SequentialAgentRunCancellationIntegrityFence:
     ) -> None:
         from branespace.app.services.agents.runs.function_tools.execution.currentness import (
             FunctionToolRunCurrentness,
+        )
+
+        from .live_cancellation import (
             _FunctionToolLiveCancellationCurrentness,
         )
 
@@ -127,11 +130,24 @@ class SequentialAgentRunCancellationIntegrityFence:
         self._transactions.require_active(scope)
         _require_live_sequential_root(job, run, delegation)
         try:
+            from branespace.app.services.agents.runs.function_tools.execution.currentness import (
+                FunctionToolRunCurrentness,
+            )
+
+            from .live_cancellation import _FunctionToolLiveCancellationCurrentness
+
             result = self._currentness.inspect_lifecycle_currentness(
                 phase=SequentialExecutionLifecycleCurrentnessPhase.CANCELLATION_TRANSACTION,
                 job=job,
                 run=run,
                 delegation=delegation,
+                **(
+                    {"transaction_scope": scope}
+                    if type(self._currentness)
+                    in {FunctionToolRunCurrentness, _FunctionToolLiveCancellationCurrentness}
+                    and self._currentness._selected is not None
+                    else {}
+                ),
             )
         except Exception:
             raise SequentialCancellationCurrentnessUnavailable(

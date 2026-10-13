@@ -9,7 +9,7 @@ import unittest
 from contextlib import closing
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import patch
+from unittest.mock import ANY, patch
 
 from branespace.app.cli.main import main, parse_args
 from branespace.app.cli.sequential.sequential_agent_runs import (
@@ -409,17 +409,17 @@ class AgentRunCliTests(unittest.TestCase):
                 "Agent run invocation failed.\n",
             ),
             (
-                "branespace.app.cli.sequential.sequential_agent_runs.inspect_agent_run_by_profile",
+                "branespace.app.cli.main.inspect_agent_run_by_profile",
                 ["agent-runs", "inspect", "job-1", "--home", str(app_home)],
                 "Agent run inspection failed.\n",
             ),
             (
-                "branespace.app.cli.commands.agentic.agents.grant_agent_run_authority",
+                "branespace.app.cli.main.grant_agent_run_authority",
                 self.agent_authority_args("grant", app_home, source_root),
                 "Agent run authority grant failed.\n",
             ),
             (
-                "branespace.app.cli.commands.agentic.agents.revoke_agent_run_authority",
+                "branespace.app.cli.main.revoke_agent_run_authority",
                 self.agent_authority_args("revoke", app_home, source_root),
                 "Agent run authority revoke failed.\n",
             ),
@@ -591,7 +591,7 @@ class AgentRunCliTests(unittest.TestCase):
             self.assertEqual(code, 1)
             self.assertEqual(stderr, "")
             self.assertIn("Agent run inspection: unavailable", stdout)
-            self.assertIn("reason: database_missing", stdout)
+            self.assertIn("reason: database_unavailable", stdout)
             self.assertIn("validation_error_count: 1", stdout)
             self.assertFalse(app_home.exists())
 
@@ -611,7 +611,7 @@ class AgentRunCliTests(unittest.TestCase):
             reason_code=None,
         )
         with patch(
-            "branespace.app.cli.sequential.sequential_agent_runs.inspect_agent_run_by_profile",
+            "branespace.app.cli.main.inspect_agent_run_by_profile",
             return_value=dispatched,
         ) as inspect:
             code, stdout, stderr = self.run_cli(
@@ -645,6 +645,7 @@ class AgentRunCliTests(unittest.TestCase):
             job_id="job-1",
             after_sequence=9,
             page_limit=17,
+            storage_provider=ANY,
         )
 
     def test_inspection_rejects_page_bounds_before_storage(self) -> None:
@@ -661,9 +662,7 @@ class AgentRunCliTests(unittest.TestCase):
                     after_sequence=after_sequence,
                     page_limit=page_limit,
                 ),
-                patch(
-                    "branespace.app.cli.sequential.sequential_agent_runs.inspect_agent_run_by_profile"
-                ) as inspect,
+                patch("branespace.app.cli.main.inspect_agent_run_by_profile") as inspect,
             ):
                 code, stdout, stderr = self.run_cli(
                     [
@@ -713,7 +712,7 @@ class AgentRunCliTests(unittest.TestCase):
             reason_code=None,
         )
         with patch(
-            "branespace.app.cli.sequential.sequential_agent_runs.inspect_agent_run_by_profile",
+            "branespace.app.cli.main.inspect_agent_run_by_profile",
             return_value=dispatched,
         ):
             code, stdout, stderr = self.run_cli(

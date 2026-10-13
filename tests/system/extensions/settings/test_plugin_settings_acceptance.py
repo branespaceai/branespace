@@ -11,6 +11,7 @@ from unittest.mock import patch
 from fastapi.testclient import TestClient
 
 from branespace.app.cli.main import main
+from branespace.app.runtime.storage.selection import initialize_selected_core
 from branespace.app.server.application.main import create_server_app
 from branespace.app.services.extensions.management.lifecycle import disable_plugin
 from branespace.app.services.extensions.management.settings import (
@@ -33,7 +34,6 @@ from branespace.bootstrap.home.paths import ensure_home
 from branespace.data_layer.sqlite.database.manager import (
     connect_database,
     database_path,
-    initialize_database,
 )
 from branespace.kernel.domain.extensions.plugin_settings import (
     PLUGIN_SETTINGS_REPLACED_EVENT_TYPE,
@@ -51,6 +51,7 @@ from tests.support.models.settings_options_provider import (
     SETTINGS_PROVIDER_PLUGIN_ID,
     write_settings_model_provider_fixture,
 )
+from tests.support.substrate.home import sqlite_storage_provider
 from tools.repository.repository_paths import REPOSITORY_ROOT as PROJECT_ROOT
 
 REPOSITORY_PLUGIN_ROOT = PROJECT_ROOT / "plugins"
@@ -84,7 +85,7 @@ class PluginSettingsAcceptanceTests(unittest.TestCase):
         self.addCleanup(self._temporary_directory.cleanup)
         root = Path(self._temporary_directory.name)
         self.app_home = ensure_home(root / ".branespace")
-        initialize_database(self.app_home)
+        initialize_selected_core(self.app_home)
         self.source_root = root / "plugins"
         self.query_log_path = root / "settings-options-queries.jsonl"
         self.handler_log_path = root / "settings-provider-handlers.log"
@@ -147,10 +148,13 @@ class PluginSettingsAcceptanceTests(unittest.TestCase):
             command_origin=LOCAL_CLI_COMMAND_ORIGIN,
         )
         inspected = get_plugin_settings(
+            storage_provider=sqlite_storage_provider(self.app_home),
             home=self.app_home,
             plugin_id=MEMORY_SETTINGS_PLUGIN_ID,
         ).snapshot
-        listed = list_plugin_settings(home=self.app_home).snapshots
+        listed = list_plugin_settings(
+            storage_provider=sqlite_storage_provider(self.app_home), home=self.app_home
+        ).snapshots
 
         self.assertEqual(disabled.state, "disabled")
         self.assertFalse(disabled.enabled)
@@ -191,7 +195,12 @@ class PluginSettingsAcceptanceTests(unittest.TestCase):
             self._replace(unsupported, runtime_snapshot=runtime_snapshot)
 
         self.assertEqual(inspection.state, MODEL_PROVIDER_OPTION_INSPECTION_REJECTED)
-        self.assertEqual(list_plugin_settings(home=self.app_home).snapshots, ())
+        self.assertEqual(
+            list_plugin_settings(
+                storage_provider=sqlite_storage_provider(self.app_home), home=self.app_home
+            ).snapshots,
+            (),
+        )
         self.assertNotIn(PLUGIN_SETTINGS_REPLACED_EVENT_TYPE, self._event_types())
 
     def test_unavailable_provider_metadata_preserves_manual_exact_save(
@@ -243,7 +252,7 @@ class PluginSettingsAcceptanceTests(unittest.TestCase):
         cli_saved = json.loads(cli_stdout)
 
         with patch(
-            "branespace.app.server.application.main.generate_local_http_command_authority_token",
+            "branespace.app.server.application.main._generate_http_command_authority_secret",
             return_value="local-secret",
         ):
             app = create_server_app(
@@ -289,6 +298,7 @@ class PluginSettingsAcceptanceTests(unittest.TestCase):
 
     def _configure_settings_connection(self, *, unavailable: bool) -> None:
         connection = create_connection(
+            storage_provider=sqlite_storage_provider(self.app_home),
             home=self.app_home,
             plugin_source_roots=self.source_roots,
             connection_type_id=SETTINGS_CONNECTION_TYPE_ID,
@@ -298,6 +308,7 @@ class PluginSettingsAcceptanceTests(unittest.TestCase):
             command_origin=LOCAL_CLI_COMMAND_ORIGIN,
         )
         set_global_default_connection(
+            storage_provider=sqlite_storage_provider(self.app_home),
             home=self.app_home,
             connection_type_id=SETTINGS_CONNECTION_TYPE_ID,
             connection_id=connection.connection_id,
@@ -314,6 +325,7 @@ class PluginSettingsAcceptanceTests(unittest.TestCase):
 
     def _replace(self, settings, *, runtime_snapshot=None):
         return replace_plugin_settings(
+            storage_provider=sqlite_storage_provider(self.app_home),
             home=self.app_home,
             plugin_source_roots=self.source_roots,
             plugin_id=MEMORY_SETTINGS_PLUGIN_ID,

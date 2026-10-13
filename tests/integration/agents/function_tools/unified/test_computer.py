@@ -26,6 +26,7 @@ from tests.integration.agents.function_tool_preparation.coordinators import (
     test_coordinator as coordinator,
 )
 from tests.integration.agents.function_tool_preparation.profiles import test_preparation as profile
+from tests.support.substrate.home import sqlite_storage_provider
 
 WORKER = """
 from branespace.plugin_api.contracts.model_infer_tools_v1 import ModelAssistantOutput
@@ -217,7 +218,9 @@ class UnifiedComputerWorkerTests(unittest.TestCase):
             self.assertEqual(len(materializations), 0 if revoke_delivery or unknown_provider else 1)
             self.assertEqual(len(staged), 1 if fail_enqueue else 0)
             self.assertEqual(acknowledgments, [])
-            observed = inspect_function_tool_run(home=h.home, job_id=result.job_id)
+            observed = inspect_function_tool_run(
+                storage_provider=sqlite_storage_provider(h.home), home=h.home, job_id=result.job_id
+            )
             self.assertEqual(observed["record"]["move_count"], 2)
             if unknown_provider:
                 self.assertEqual(result.state, "outcome_unknown")
@@ -236,6 +239,8 @@ class UnifiedComputerWorkerTests(unittest.TestCase):
         self.assertEqual(len(staged), 1)
         self.assertEqual(staged[0][0][0], "computer_execution")
         self.assertEqual(staged[0][1], "mappingproxy")
-        observed = inspect_function_tool_run(home=h.home, job_id=result.job_id)
+        observed = inspect_function_tool_run(
+            storage_provider=sqlite_storage_provider(h.home), home=h.home, job_id=result.job_id
+        )
         self.assertEqual(observed["record"]["run_state"], "completed")
         self.assertEqual(observed["record"]["move_count"], 3)

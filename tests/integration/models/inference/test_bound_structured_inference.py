@@ -198,7 +198,9 @@ class BoundStructuredInferenceTests(unittest.TestCase):
                             "load_plugin_runtime_providers",
                             return_value=_runtime_with_model_handler(runtime, handler),
                         ),
-                        patch.object(bound, "trace_capability_provider_invocation_result") as trace,
+                        patch.object(
+                            bound.model_invocation_events, "record_bound_inference_trace"
+                        ) as trace,
                     ):
                         result = _invoke(fixture)
                     self.assertEqual(result.invocation_state, outcome)
@@ -210,7 +212,7 @@ class BoundStructuredInferenceTests(unittest.TestCase):
                     self.assertIsNone(fact.payload["provider_error_reason"])
                     self.assertIsNone(fact.payload["response_error"])
                     # Valid handler envelope is distinct from successful structured result.
-                    self.assertEqual(trace.call_args.args[0].invocation_state, "succeeded")
+                    self.assertEqual(trace.call_args.args[1].invocation_state, "succeeded")
 
     def test_schema_mismatch_and_invalid_envelopes_do_not_release_result(self):
         responses = (

@@ -41,6 +41,46 @@ class ArchitectureBoundaryTests(unittest.TestCase):
             },
         }
         specialized_public_modules_by_package = {
+            # The v1 snapshot owner admits a captured storage profile before native inspection.
+            Path("app/services/backups"): {
+                "__init__.py",
+                "admission.py",
+                "commands.py",
+                "dtos.py",
+                "queries.py",
+                "results.py",
+            },
+            # Existing storage, identity and scheduling composition owners.
+            Path("app/services/agents/scheduling"): {
+                "__init__.py",
+                "admission.py",
+                "planner.py",
+                "service.py",
+                "storage.py",
+            },
+            Path("app/services/governance/identity"): {
+                "__init__.py",
+                "context_join.py",
+                "contexts.py",
+                "enrolled_nodes.py",
+                "human_sessions.py",
+                "local.py",
+                "local_nodes.py",
+                "managed.py",
+                "session_arms.py",
+                "settlement.py",
+                "storage.py",
+            },
+            Path("app/services/governance/managed_access"): {
+                "__init__.py",
+                "access_token.py",
+                "admission.py",
+                "config.py",
+                "identity.py",
+                "node_credentials.py",
+                "node_enrollment.py",
+                "oidc.py",
+            },
             # Small typed settings owners retain their cohesive service modules;
             # these exact inventories still reject unrelated package growth.
             Path("app/services/agents/construction"): {
@@ -54,6 +94,7 @@ class ArchitectureBoundaryTests(unittest.TestCase):
                 "catalog_readiness.py",
                 "inspection.py",
                 "invocation.py",
+                "storage.py",
                 "submission_context.py",
             },
             Path("app/services/agents/routing_profiles"): {
@@ -69,6 +110,7 @@ class ArchitectureBoundaryTests(unittest.TestCase):
                 "attribution.py",
                 "capture.py",
                 "history.py",
+                "history_facts.py",
                 "projection.py",
                 "values.py",
             },
@@ -89,6 +131,7 @@ class ArchitectureBoundaryTests(unittest.TestCase):
                 "journal.py",
             },
             Path("app/services/governance/notifications"): {
+                "storage.py",
                 "__init__.py",
                 "publication.py",
                 "completions.py",
@@ -125,6 +168,7 @@ class ArchitectureBoundaryTests(unittest.TestCase):
             },
             Path("app/services/extensions/management/lifecycle"): {"admission.py"},
             Path("app/services/operational_failures"): {
+                "storage.py",
                 "fallback.py",
                 "recovery.py",
                 "query.py",
@@ -132,14 +176,19 @@ class ArchitectureBoundaryTests(unittest.TestCase):
                 "uncertainty.py",
             },
             Path("app/services/artifacts"): {
+                "private.py",
+                "graph.py",
+                "receipts.py",
                 "http_commands.py",
                 "local_files.py",
                 "publication.py",
             },
             Path("app/services/agents/composition_presets"): {
+                "storage.py",
                 "availability.py",
             },
             Path("app/services/agents/sequential_presets"): {
+                "storage.py",
                 "command_values.py",
                 "availability.py",
                 "function_tool_authority.py",
@@ -151,9 +200,12 @@ class ArchitectureBoundaryTests(unittest.TestCase):
                 "managed_standard_identity.py",
             },
             Path("app/services/models/embedding_presets"): {
+                "storage.py",
                 "availability.py",
             },
             Path("app/services/onboarding"): {
+                "command_values.py",
+                "storage.py",
                 "command_errors.py",
                 "managed_profiles.py",
                 "agent_tool_selection.py",
@@ -165,6 +217,7 @@ class ArchitectureBoundaryTests(unittest.TestCase):
             },
             Path("app/services/extensions/registry_sources"): {
                 "recommendations.py",
+                "storage.py",
             },
             Path("app/services/governance/local_access/http_command_authority"): {
                 "service.py",
@@ -193,6 +246,8 @@ class ArchitectureBoundaryTests(unittest.TestCase):
                 "foreground.py",
             },
             Path("app/services/relevance/spatial_neighborhoods"): {
+                "candidates.py",
+                "materialization.py",
                 "page_projection_v2.py",
                 "provider_v2.py",
                 "provider_invocation.py",
@@ -202,6 +257,7 @@ class ArchitectureBoundaryTests(unittest.TestCase):
                 "queries_v2.py",
             },
             Path("app/services/governance/permissions"): {
+                "storage.py",
                 "audit_queries.py",
                 "decision_queries.py",
                 "promptability_queries.py",
@@ -221,6 +277,7 @@ class ArchitectureBoundaryTests(unittest.TestCase):
                 "tool_service.py",
             },
             Path("app/services/governance/secrets"): {
+                "composition.py",
                 "mcp_bearer_response.py",
             },
             Path("app/services/relevance/record_neighborhoods"): {
@@ -267,6 +324,8 @@ class ArchitectureBoundaryTests(unittest.TestCase):
 
         grouped_service_modules = {
             "relevance/spatial_neighborhoods": {
+                "candidates.py",
+                "materialization.py",
                 "page_projection_v2.py",
                 "provider_v2.py",
                 "provider_invocation.py",
@@ -311,6 +370,7 @@ class ArchitectureBoundaryTests(unittest.TestCase):
                 "requirement_normalization.py",
             },
             "extensions/runtime/loading": {
+                "storage.py",
                 "commands.py",
                 "contribution_materialization.py",
                 "contribution_publication.py",
@@ -335,6 +395,8 @@ class ArchitectureBoundaryTests(unittest.TestCase):
                 "preparation.py",
             },
             "agents/runs/function_tools/execution": {
+                "persistence.py",
+                "selected_currentness.py",
                 "artifact_composition.py",
                 "callbacks.py",
                 "cli_presenter.py",
@@ -349,6 +411,8 @@ class ArchitectureBoundaryTests(unittest.TestCase):
                 "typed_tools.py",
             },
             "agents/runs/function_tools/inspection": {
+                "selected.py",
+                "selected_facts.py",
                 "receipts.py",
                 "runs.py",
                 "turn_facts.py",
@@ -368,6 +432,7 @@ class ArchitectureBoundaryTests(unittest.TestCase):
                 "leaf.py",
                 "operation_approval.py",
                 "operation_decisions.py",
+                "operation_observation.py",
                 "operation_review.py",
                 "remembered_consent.py",
             },
@@ -395,6 +460,7 @@ class ArchitectureBoundaryTests(unittest.TestCase):
                 "provider_options.py",
             },
             "agents/tools/preparation": {
+                "storage.py",
                 "services.py",
                 "agent.py",
                 "changes.py",
@@ -407,6 +473,7 @@ class ArchitectureBoundaryTests(unittest.TestCase):
                 "tools.py",
             },
             "governance/authorizations/ceremony": {
+                "writer.py",
                 "browser_admission.py",
                 "callback.py",
                 "discovery.py",
@@ -425,6 +492,8 @@ class ArchitectureBoundaryTests(unittest.TestCase):
                 "token.py",
             },
             "governance/authorizations/lifecycle": {
+                "composition.py",
+                "refresh_diagnostics.py",
                 "commands.py",
                 "disconnect.py",
                 "readiness.py",
@@ -482,6 +551,8 @@ class ArchitectureBoundaryTests(unittest.TestCase):
                 "tools.py",
             },
             "governance/connections/lifecycle": {
+                "composition.py",
+                "storage.py",
                 "commands.py",
                 "contract_resolution.py",
                 "default_credentials.py",
@@ -504,6 +575,7 @@ class ArchitectureBoundaryTests(unittest.TestCase):
                 "main_conversation.py",
                 "message_graph.py",
                 "queries.py",
+                "storage.py",
             },
             "agents/conversations/provenance": {
                 "capability_result_provenance_queries.py",
@@ -516,6 +588,7 @@ class ArchitectureBoundaryTests(unittest.TestCase):
                 "context_model_turns.py",
                 "context_preview.py",
                 "model_turns.py",
+                "storage.py",
             },
             "relevance/maintenance": {
                 "diagnostics.py",
@@ -550,6 +623,7 @@ class ArchitectureBoundaryTests(unittest.TestCase):
                 "startup_recovery.py",
             },
             "relevance/runtime": {
+                "planner_facts.py",
                 "embedding_authority.py",
                 "embedding_plans.py",
                 "authority_local_readiness.py",
@@ -563,6 +637,8 @@ class ArchitectureBoundaryTests(unittest.TestCase):
                 "query_recovery.py",
             },
             "relevance/sources": {
+                "connection_authority.py",
+                "storage.py",
                 "message_images.py",
                 "_route_primitives.py",
                 "canonical.py",
@@ -574,6 +650,8 @@ class ArchitectureBoundaryTests(unittest.TestCase):
                 "query_access.py",
                 "routes.py",
             },
+            "agents/tools/unified_execution": {"catalogue.py", "custody.py", "diagnostics.py"},
+            "relevance/persistence": {"authorization.py", "operations.py", "projections.py"},
         }
         for service in (
             "agents/runs/function_tools",
@@ -599,9 +677,16 @@ class ArchitectureBoundaryTests(unittest.TestCase):
 
         session_root = service_root / "agents/sessions"
         session_leaves = {
-            "construction": {"execution.py", "preparation.py", "review.py"},
-            "contracts": {"dtos.py", "errors.py"},
+            "construction": {"__init__.py", "execution.py", "preparation.py", "review.py"},
+            "contracts": {"__init__.py", "dtos.py", "errors.py"},
             "lifecycle": {
+                "__init__.py",
+                "personal_storage.py",
+                "private_deletions.py",
+                "private_mutations.py",
+                "private_receipts.py",
+                "private_storage.py",
+                "storage.py",
                 "commands.py",
                 "command_support.py",
                 "completion.py",
@@ -612,15 +697,17 @@ class ArchitectureBoundaryTests(unittest.TestCase):
                 "turn_state.py",
             },
             "context": {
+                "__init__.py",
+                "artifact_authority.py",
                 "history.py",
                 "turn_context.py",
                 "operation_workspace.py",
                 "function_tool_context.py",
                 "artifact_graph.py",
-                "model_lineage.py",
                 "preset_selection.py",
             },
             "runtime": {
+                "__init__.py",
                 "function_tool_closed_presentation.py",
                 "function_tool_execution.py",
                 "function_tool_preparation.py",
@@ -629,12 +716,31 @@ class ArchitectureBoundaryTests(unittest.TestCase):
                 "sequential_runtime.py",
             },
             "projections": {
+                "__init__.py",
+                "private_history.py",
+                "turn_view.py",
                 "acquired_artifacts.py",
                 "activity.py",
                 "corpus_revision.py",
                 "provider_failures.py",
                 "queries.py",
             },
+            "personal": {
+                "__init__.py",
+                "acceptance.py",
+                "artifacts.py",
+                "completion.py",
+                "function_tools.py",
+                "history.py",
+                "lineage.py",
+                "operations.py",
+                "projections.py",
+                "sequential_completion.py",
+                "storage.py",
+                "submission.py",
+                "turn_state.py",
+            },
+            "inputs": {"admission.py", "managed.py", "service.py"},
         }
         self.assertEqual(
             {
@@ -647,7 +753,7 @@ class ArchitectureBoundaryTests(unittest.TestCase):
         for leaf, module_names in session_leaves.items():
             self.assertEqual(
                 {path.name for path in (session_root / leaf).glob("*.py")},
-                {"__init__.py"} | module_names,
+                module_names,
             )
 
         memory_root = service_root / "memory"
@@ -765,6 +871,7 @@ class ArchitectureBoundaryTests(unittest.TestCase):
                 "__init__.py",
                 "acquisition.py",
                 "driver.py",
+                "handler_results.py",
                 "reacquisition.py",
                 "runner.py",
                 "terminal_reconciliation.py",

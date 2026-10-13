@@ -31,6 +31,7 @@ from branespace.surfaces.http.features.relevance.spatial_semantic_record_neighbo
     SpatialSemanticRecordNeighborhoodPageProjection,
     SpatialSemanticRecordProjection,
 )
+from tests.support.conversations.fixtures import ProjectionOnlyStorage
 from tests.support.http.fakes import FakeAuthorityVerifier, StaticStatusService
 
 PATH = "/api/v1/spatial-semantic-record-neighborhoods/paged-query"
@@ -198,6 +199,7 @@ class HttpSpatialSemanticRecordNeighborhoodPageTests(unittest.TestCase):
 class AppSpatialSemanticRecordNeighborhoodPageCompositionTests(unittest.TestCase):
     def test_composition_passes_exact_caller_and_closes_provider_provenance(self) -> None:
         endpoint = AppSpatialSemanticRecordNeighborhoodEndpoint(
+            storage_provider=ProjectionOnlyStorage(),
             app_home=Path("/tmp/spatial-record-v2-composition-test"),
             plugin_source_roots=(),
         )
@@ -231,6 +233,7 @@ class AppSpatialSemanticRecordNeighborhoodPageCompositionTests(unittest.TestCase
 
     def test_composition_maps_cursor_expiry_and_staleness(self) -> None:
         endpoint = AppSpatialSemanticRecordNeighborhoodEndpoint(
+            storage_provider=ProjectionOnlyStorage(),
             app_home=Path("/tmp/spatial-record-v2-cursor-composition-test"),
             plugin_source_roots=(),
         )

@@ -6,7 +6,6 @@ import re
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from enum import StrEnum
-from pathlib import Path
 from typing import TYPE_CHECKING
 
 from branespace.app.services.governance.local_access.command_idempotency import (
@@ -39,6 +38,7 @@ from branespace.kernel.domain.governance.command_idempotency import (
     validate_idempotency_key,
 )
 from branespace.kernel.domain.governance.commands import LOCAL_HTTP_COMMAND_ORIGIN
+from branespace.kernel.ports.agents.conversation_storage import ConversationStorageProvider
 
 if TYPE_CHECKING:
     from branespace.app.services.agents.runs.sequential.http.construction.idempotency import (
@@ -184,12 +184,12 @@ class SequentialHttpIdempotencyFinalizationEvidence:
 class SequentialHttpIdempotencyCoordinator:
     """Reserve/classify and finalize without owning a Run or public result."""
 
-    __slots__ = ("_construction_identity", "_home")
+    __slots__ = ("_construction_identity", "_storage_provider")
 
-    def __init__(self, *, home: Path | None) -> None:
-        if home is not None and not isinstance(home, Path):
-            raise TypeError("home must be a pathlib.Path or None.")
-        self._home = home
+    def __init__(self, *, storage_provider: ConversationStorageProvider) -> None:
+        if storage_provider is None:
+            raise TypeError("sequential command receipts require a storage provider.")
+        self._storage_provider = storage_provider
         self._construction_identity = object()
 
     def reserve_start(
@@ -222,7 +222,7 @@ class SequentialHttpIdempotencyCoordinator:
         )
 
         return reserve_construction_start(
-            home=self._home,
+            storage_provider=self._storage_provider,
             coordinator_identity=self._construction_identity,
             value=value,
             idempotency_key=idempotency_key,
@@ -240,7 +240,7 @@ class SequentialHttpIdempotencyCoordinator:
         )
 
         return claim_construction_start_release(
-            home=self._home,
+            storage_provider=self._storage_provider,
             coordinator_identity=self._construction_identity,
             reservation=reservation,
             now=now,
@@ -258,7 +258,7 @@ class SequentialHttpIdempotencyCoordinator:
         )
 
         return fail_construction_start(
-            home=self._home,
+            storage_provider=self._storage_provider,
             coordinator_identity=self._construction_identity,
             reservation=reservation,
             failure_state=failure_state,
@@ -340,7 +340,7 @@ class SequentialHttpIdempotencyCoordinator:
         exact_now, expires_at = sequential_http_idempotency_window(now)
         try:
             reservation = reserve_command_idempotency(
-                home=self._home,
+                storage_provider=self._storage_provider,
                 scope=scope,
                 idempotency_key=exact_key,
                 request_digest=request_digest,
@@ -389,7 +389,7 @@ class SequentialHttpIdempotencyCoordinator:
         try:
             if disposition is SequentialHttpFreshRowDisposition.COMPLETED:
                 record = complete_command_idempotency(
-                    home=self._home,
+                    storage_provider=self._storage_provider,
                     expected_reservation=reservation.record,
                     scope=reservation.scope,
                     idempotency_key=reservation.record.idempotency_key,
@@ -401,7 +401,7 @@ class SequentialHttpIdempotencyCoordinator:
                 )
             elif disposition is SequentialHttpFreshRowDisposition.FAILED:
                 record = fail_command_idempotency(
-                    home=self._home,
+                    storage_provider=self._storage_provider,
                     expected_reservation=reservation.record,
                     scope=reservation.scope,
                     idempotency_key=reservation.record.idempotency_key,

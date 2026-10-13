@@ -160,11 +160,13 @@ class _MemoryProfileCoordinationPairCurrentnessSeal:
             authority_states = (
                 _inspect_memory_plan_snapshot_authority(
                     app_home=self.__app_home,
+                    runtime_snapshot=self.__mounted_runtime.loading_result,
                     snapshot=self.__execution_identity._snapshot_for_plan(self.__recall_plan),
                     plan=self.__recall_plan,
                 ),
                 _inspect_memory_plan_snapshot_authority(
                     app_home=self.__app_home,
+                    runtime_snapshot=self.__mounted_runtime.loading_result,
                     snapshot=self.__execution_identity._snapshot_for_plan(self.__observe_plan),
                     plan=self.__observe_plan,
                 ),

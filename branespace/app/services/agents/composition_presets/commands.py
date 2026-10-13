@@ -1,20 +1,10 @@
 from __future__ import annotations
 
 from collections.abc import Callable
+from contextlib import contextmanager
 from datetime import UTC, datetime
 from pathlib import Path
 
-from branespace.bootstrap.home.paths import resolve_home
-from branespace.data_layer.sqlite.agents.composition_presets import (
-    SQLiteAgentRunCompositionPresetStore,
-)
-from branespace.data_layer.sqlite.database.manager import (
-    DATABASE_OPERATION_ERRORS,
-    connect_database,
-    database_path,
-)
-from branespace.data_layer.sqlite.substrate.events.store import SQLiteEventStore
-from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
 from branespace.kernel.domain.agents.presets.composition_presets import (
     AgentRunCompositionPresetDocument,
     AgentRunCompositionPresetValidationError,
@@ -42,6 +32,7 @@ from .dtos import (
     AgentRunCompositionPresetMutationResult,
 )
 from .queries import default_result, preset_result
+from .storage import PRESET_STORAGE_ERRORS, preset_storage
 
 CREATE_AGENT_RUN_COMPOSITION_PRESET_COMMAND = "kernel.agent_run.composition_presets.create"
 REPLACE_AGENT_RUN_COMPOSITION_PRESET_COMMAND = "kernel.agent_run.composition_presets.replace"
@@ -101,6 +92,7 @@ def create_agent_run_composition_preset(
     actor_id: str | None = None,
     preset_id_factory: Callable[[], str] = new_preset_id,
     clock: Callable[[], datetime] = _utc_now,
+    storage_provider=None,
 ) -> AgentRunCompositionPresetMutationResult:
     _require_command(CREATE_AGENT_RUN_COMPOSITION_PRESET_COMMAND, command_origin, actor_id)
     document = _document(
@@ -113,7 +105,7 @@ def create_agent_run_composition_preset(
     )
     preset_id = preset_id_factory()
     try:
-        with _composition(home) as service:
+        with _composition(home, storage_provider) as service:
             result = service.create(
                 preset_id=preset_id,
                 document=document,
@@ -129,7 +121,7 @@ def create_agent_run_composition_preset(
         ) from exc
     except (AgentRunCompositionPresetError, AgentRunCompositionPresetValidationError) as exc:
         raise AgentRunCompositionPresetCommandError(str(exc)) from exc
-    except DATABASE_OPERATION_ERRORS as exc:
+    except PRESET_STORAGE_ERRORS as exc:
         raise AgentRunCompositionPresetCommandUnavailable(
             "composition preset service is unavailable."
         ) from exc
@@ -153,6 +145,7 @@ def replace_agent_run_composition_preset(
     command_origin: str | None,
     actor_id: str | None = None,
     clock: Callable[[], datetime] = _utc_now,
+    storage_provider=None,
 ) -> AgentRunCompositionPresetMutationResult:
     _require_command(REPLACE_AGENT_RUN_COMPOSITION_PRESET_COMMAND, command_origin, actor_id)
     document = _document(
@@ -165,6 +158,7 @@ def replace_agent_run_composition_preset(
     )
     return _mutation(
         home=home,
+        storage_provider=storage_provider,
         operation=lambda service: service.replace(
             preset_id=preset_id,
             expected_revision=expected_revision,
@@ -184,10 +178,12 @@ def delete_agent_run_composition_preset(
     command_origin: str | None,
     actor_id: str | None = None,
     clock: Callable[[], datetime] = _utc_now,
+    storage_provider=None,
 ) -> AgentRunCompositionPresetMutationResult:
     _require_command(DELETE_AGENT_RUN_COMPOSITION_PRESET_COMMAND, command_origin, actor_id)
     return _mutation(
         home=home,
+        storage_provider=storage_provider,
         operation=lambda service: service.delete(
             preset_id=preset_id,
             expected_revision=expected_revision,
@@ -206,10 +202,11 @@ def set_default_agent_run_composition_preset(
     command_origin: str | None,
     actor_id: str | None = None,
     clock: Callable[[], datetime] = _utc_now,
+    storage_provider=None,
 ) -> AgentRunCompositionPresetDefaultMutationResult:
     _require_command(SET_DEFAULT_AGENT_RUN_COMPOSITION_PRESET_COMMAND, command_origin, actor_id)
     try:
-        with _composition(home) as service:
+        with _composition(home, storage_provider) as service:
             result = service.set_default(
                 preset_id=preset_id,
                 expected_revision=expected_revision,
@@ -230,7 +227,7 @@ def set_default_agent_run_composition_preset(
         AgentRunCompositionPresetValidationError,
     ) as exc:
         raise AgentRunCompositionPresetCommandError(str(exc)) from exc
-    except DATABASE_OPERATION_ERRORS as exc:
+    except PRESET_STORAGE_ERRORS as exc:
         raise AgentRunCompositionPresetCommandUnavailable(
             "composition preset service is unavailable."
         ) from exc
@@ -248,10 +245,11 @@ def clear_default_agent_run_composition_preset(
     command_origin: str | None,
     actor_id: str | None = None,
     clock: Callable[[], datetime] = _utc_now,
+    storage_provider=None,
 ) -> AgentRunCompositionPresetDefaultMutationResult:
     _require_command(CLEAR_DEFAULT_AGENT_RUN_COMPOSITION_PRESET_COMMAND, command_origin, actor_id)
     try:
-        with _composition(home) as service:
+        with _composition(home, storage_provider) as service:
             result = service.clear_default(
                 expected_preset_id=expected_preset_id,
                 expected_preset_revision=expected_preset_revision,
@@ -267,7 +265,7 @@ def clear_default_agent_run_composition_preset(
         ) from exc
     except (AgentRunCompositionPresetError, AgentRunCompositionPresetValidationError) as exc:
         raise AgentRunCompositionPresetCommandError(str(exc)) from exc
-    except DATABASE_OPERATION_ERRORS as exc:
+    except PRESET_STORAGE_ERRORS as exc:
         raise AgentRunCompositionPresetCommandUnavailable(
             "composition preset service is unavailable."
         ) from exc
@@ -281,9 +279,10 @@ def _mutation(
     *,
     home: Path | None,
     operation,
+    storage_provider=None,
 ) -> AgentRunCompositionPresetMutationResult:
     try:
-        with _composition(home) as service:
+        with _composition(home, storage_provider) as service:
             result = operation(service)
     except AgentRunCompositionPresetRevisionConflict as exc:
         raise AgentRunCompositionPresetCommandConflict(str(exc)) from exc
@@ -298,7 +297,7 @@ def _mutation(
         AgentRunCompositionPresetValidationError,
     ) as exc:
         raise AgentRunCompositionPresetCommandError(str(exc)) from exc
-    except DATABASE_OPERATION_ERRORS as exc:
+    except PRESET_STORAGE_ERRORS as exc:
         raise AgentRunCompositionPresetCommandUnavailable(
             "composition preset service is unavailable."
         ) from exc
@@ -328,25 +327,15 @@ def _require_command(command_name: str, command_origin: str | None, actor_id: st
         raise AgentRunCompositionPresetCommandError(str(exc)) from exc
 
 
-class _composition:
-    def __init__(self, home: Path | None) -> None:
-        app_home = resolve_home(home)
-        path = database_path(app_home)
-        if not path.is_file():
-            raise AgentRunCompositionPresetCommandUnavailable(
-                "Branespace home is not initialized; run `branespace init` first."
-            )
-        self._connection = connect_database(path)
-
-    def __enter__(self) -> AgentRunCompositionPresetService:
-        return AgentRunCompositionPresetService(
-            presets=SQLiteAgentRunCompositionPresetStore(self._connection),
-            events=SQLiteEventStore(self._connection),
-            transactions=SQLiteUnitOfWork(self._connection),
+@contextmanager
+def _composition(home, storage_provider):
+    provider = preset_storage(home, storage_provider)
+    with provider.session() as session:
+        yield AgentRunCompositionPresetService(
+            presets=session.presets,
+            events=session.events,
+            transactions=session,
         )
-
-    def __exit__(self, *_args: object) -> None:
-        self._connection.close()
 
 
 def _timestamp(clock: Callable[[], datetime]) -> str:

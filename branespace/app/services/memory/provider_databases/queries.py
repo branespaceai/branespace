@@ -13,8 +13,7 @@ from branespace.app.runtime.plugins.sources import (
     discover_source_plugins,
 )
 from branespace.app.services.extensions.management.lifecycle.queries import (
-    activation_statuses_for_home,
-    lifecycle_records_for_home,
+    configuration_facts_for_home,
 )
 from branespace.app.services.extensions.runtime import (
     ActivatedPluginManifestDigest,
@@ -725,8 +724,11 @@ def _resolve_current_memory_provider_database_evidence(
     ):
         raise ValueError
 
-    lifecycle_records, lifecycle_error = lifecycle_records_for_home(app_home)
-    activation_statuses, activation_error = activation_statuses_for_home(app_home)
+    publication = mounted_runtime.loading_result._publication_metadata
+    storage_provider = None if publication is None else publication.storage_provider
+    (lifecycle_records, lifecycle_error), (activation_statuses, activation_error) = (
+        configuration_facts_for_home(app_home, storage_provider=storage_provider)
+    )
     if lifecycle_error is not None or activation_error is not None:
         raise ValueError
     lifecycle_matches = tuple(
@@ -860,8 +862,11 @@ def _resolve_current_memory_profile_provider_database_evidence(
             release=_release_evidence, currentness=provider_currentness, identity=identity
         )
 
-    lifecycle_records, lifecycle_error = lifecycle_records_for_home(app_home)
-    activation_statuses, activation_error = activation_statuses_for_home(app_home)
+    publication = mounted_runtime.loading_result._publication_metadata
+    storage_provider = None if publication is None else publication.storage_provider
+    (lifecycle_records, lifecycle_error), (activation_statuses, activation_error) = (
+        configuration_facts_for_home(app_home, storage_provider=storage_provider)
+    )
     if lifecycle_error is not None or activation_error is not None:
         raise ValueError
     if (

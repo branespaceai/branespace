@@ -41,6 +41,9 @@ from branespace.kernel.domain.memory.revectorization_primitives import (
     MemoryRevectorizationValidationError,
 )
 from branespace.kernel.domain.substrate.json_values import to_json_compatible
+from branespace.kernel.ports.memory.memory_revectorizations import (
+    MemoryRevectorizeLiveBuildConflict,
+)
 from tests.support.memory.revectorization.authorization import NOW, _digest, _parts
 
 LATER = "2026-07-18T08:00:01Z"
@@ -334,7 +337,7 @@ class MemoryRevectorizationAuthorizationSQLiteTests(unittest.TestCase):
             memory_scope_digest=_digest("a"),
         )
 
-        with self.assertRaises(sqlite3.IntegrityError):
+        with self.assertRaises(MemoryRevectorizeLiveBuildConflict):
             self.store.create(authorization=renamed_provider, now=LATER)
 
         _, other_plugin = _create_job_authorization(

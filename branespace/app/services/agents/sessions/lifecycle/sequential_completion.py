@@ -4,9 +4,11 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from branespace.app.services.agents.runs.core.profile_inspection import (
-    AgentRunInspectionProfileKind,
-    inspect_agent_run_by_profile,
+from branespace.app.services.agents.runs.sequential.inspection.inspection import (
+    SequentialAgentRunInspector,
+)
+from branespace.app.services.agents.runs.sequential.inspection.selected import (
+    SelectedSequentialInspectionReader,
 )
 from branespace.kernel.domain.agents.sequential.contracts.sequential_contracts import (
     AgentRunSequentialResponse,
@@ -33,24 +35,40 @@ def require_proven_sequential_completion(
     invocation_id: str,
     execution_profile: str,
     bound_turn_id: str | None = None,
+    storage_provider,
+    expected_history=None,
 ) -> None:
     """Require a fresh complete lifecycle whose tail is the returned final Move."""
 
+    if storage_provider is None:
+        raise TypeError("sequential completion requires selected storage.")
     if execution_profile in AGENT_RUN_FUNCTION_TOOL_EXECUTION_PROFILES:
         return _require_function_tool_completion(
-            app_home, response.payload, invocation_id, execution_profile, bound_turn_id
+            app_home,
+            response.payload,
+            invocation_id,
+            execution_profile,
+            bound_turn_id,
+            storage_provider=storage_provider,
+            expected_history=expected_history,
         )
     payload = response.payload
-    inspected = inspect_agent_run_by_profile(
-        app_home,
-        payload["job_id"],
-        after_sequence=0,
-        page_limit=256,
+    sequential = SequentialAgentRunInspector(
+        SelectedSequentialInspectionReader(
+            storage_provider=storage_provider, expected_history=expected_history
+        )
+    ).inspect(job_id=payload["job_id"])
+    require_standard_completion_record(
+        sequential,
+        payload=payload,
+        invocation_id=invocation_id,
+        execution_profile=execution_profile,
     )
-    sequential = inspected.sequential_inspection
+
+
+def require_standard_completion_record(sequential, *, payload, invocation_id, execution_profile):
     if (
-        inspected.profile_kind is not AgentRunInspectionProfileKind.SEQUENTIAL
-        or sequential is None
+        sequential is None
         or sequential.classification != "completed"
         or sequential.reason_code is not None
         or sequential.record is None
@@ -95,14 +113,29 @@ def require_sequential_completion_execution_profile(execution_profile: str) -> N
         raise SequentialCompletionProofUnavailable("durable turn is not a sequential Agent run.")
 
 
-def _require_function_tool_completion(home, payload, invocation_id, profile, turn_id):
+def _require_function_tool_completion(
+    home, payload, invocation_id, profile, turn_id, *, storage_provider, expected_history=None
+):
     # The sequential package also composes session workspaces while importing.
     # Resolve the inspection function only once module initialization is over.
     from branespace.app.services.agents.runs.function_tools.inspection.runs import (
         inspect_function_tool_run,
     )
 
-    inspected = inspect_function_tool_run(home=home, job_id=payload["job_id"], page_limit=256)
+    inspected = inspect_function_tool_run(
+        home=home,
+        job_id=payload["job_id"],
+        page_limit=256,
+        storage_provider=storage_provider,
+        expected_history=expected_history,
+    )
+    require_function_tool_completion_record(
+        inspected, payload=payload, invocation_id=invocation_id, profile=profile, turn_id=turn_id
+    )
+
+
+def require_function_tool_completion_record(inspected, *, payload, invocation_id, profile, turn_id):
+    """Compare a coherent durable proof with this exact publication claim."""
     if (
         inspected is None
         or inspected["classification"] != "completed"

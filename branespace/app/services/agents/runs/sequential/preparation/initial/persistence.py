@@ -3,26 +3,15 @@
 from __future__ import annotations
 
 from collections.abc import Callable
-from contextlib import closing
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
 
+from branespace.app.runtime.storage.selection import select_core_storage
 from branespace.app.services.agents.runs.sequential.execution.currentness.transactions import (
     runtime_currentness_transaction,
 )
-from branespace.app.services.agents.runs.sequential.preparation.session.challenge_initialization import (
-    _transaction_utc_timestamp,
-)
 from branespace.bootstrap.home.paths import resolve_home
-from branespace.data_layer.sqlite.agents.challenges import (
-    SQLiteSequentialRunChallengeStore,
-)
-from branespace.data_layer.sqlite.database.manager import (
-    connect_existing_database,
-    database_path,
-)
-from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
 from branespace.kernel.domain.agents.sequential.admission.sequential_run_challenges import (
     SEQUENTIAL_RUN_APPROVAL_DECISION_SCHEMA_ID,
     SequentialRunApprovalDecision,
@@ -38,14 +27,22 @@ from branespace.kernel.domain.agents.sequential.admission.sequential_run_challen
     revalidate_sequential_run_supervised_challenge,
     validate_sequential_run_challenge_prepare_result,
 )
+from branespace.kernel.domain.substrate.storage import CoreHistoryAdmission
 from branespace.kernel.domain.tools.agent.authority.initial_consent import (
     function_tool_challenge_schema,
+)
+from branespace.kernel.ports.agents.conversation_storage import (
+    ConversationStorageProvider,
+    ConversationStorageSession,
 )
 from branespace.kernel.ports.agents.sequential_run_challenges import (
     SequentialRunChallengePreparationResult,
     SequentialRunChallengePreparationState,
 )
-from branespace.kernel.ports.substrate.transactions import TransactionOutcomeUnknownError
+from branespace.kernel.ports.substrate.transactions import (
+    TransactionOutcomeUnknownError,
+    TransactionScope,
+)
 
 
 class SequentialRunInitialChallengePersistenceUnavailableError(RuntimeError):
@@ -122,6 +119,8 @@ class SequentialRunImplicitChallengeDecisionReceipt:
 def prepare_durable_sequential_run_challenge(
     *,
     app_home: Path,
+    storage_provider: ConversationStorageProvider | None = None,
+    expected_history: CoreHistoryAdmission | None = None,
     challenge: SequentialRunSupervisedChallenge,
     now: str,
 ) -> SequentialRunChallengePreparationResult:
@@ -130,26 +129,26 @@ def prepare_durable_sequential_run_challenge(
     committed = False
     try:
         home = _app_home(app_home)
+        provider = (
+            select_core_storage(home).conversation_storage()
+            if storage_provider is None
+            else storage_provider
+        )
         _require_canonical_timestamp(now)
         exact = revalidate_sequential_run_supervised_challenge(challenge)
         if exact.state is not SequentialRunSupervisedChallengeState.PREPARED:
             raise ValueError("challenge preparation requires prepared state.")
-        with closing(connect_existing_database(database_path(home))) as connection:
-            transactions = SQLiteUnitOfWork(connection)
-            store = SQLiteSequentialRunChallengeStore(
-                connection,
-                transactions=transactions,
-            )
-            with runtime_currentness_transaction(transactions) as scope:
+        with provider.session() as session:
+            store = session.sequential_challenges
+            with runtime_currentness_transaction(session) as scope:
+                if expected_history is not None:
+                    session.history.require_current(expected_history, scope=scope)
                 result = store.prepare(
                     scope=scope,
                     challenge=exact,
-                    now=_transaction_utc_timestamp(connection),
+                    now=_transaction_utc_timestamp(session, scope),
                 )
-                transactions.require_active_for_connection(
-                    scope,
-                    connection=connection,
-                )
+                session.require_participants(scope)
             committed = True
     except TransactionOutcomeUnknownError:
         raise SequentialRunInitialChallengePersistenceOutcomeUnknownError from None
@@ -161,6 +160,8 @@ def prepare_durable_sequential_run_challenge(
     try:
         readback = read_durable_sequential_run_challenge(
             app_home=home,
+            storage_provider=provider,
+            expected_history=expected_history,
             challenge_id=exact.challenge_id,
         )
         if result.state is SequentialRunChallengePreparationState.PREPARED:
@@ -180,17 +181,23 @@ def prepare_durable_sequential_run_challenge(
 def read_durable_sequential_run_challenge(
     *,
     app_home: Path,
+    storage_provider: ConversationStorageProvider | None = None,
+    expected_history: CoreHistoryAdmission | None = None,
     challenge_id: str,
 ) -> SequentialRunSupervisedChallenge | None:
     """Read and revalidate one content-free challenge from a fresh connection."""
 
     try:
         home = _app_home(app_home)
-        with closing(connect_existing_database(database_path(home))) as connection:
-            challenge = SQLiteSequentialRunChallengeStore(
-                connection,
-                transactions=SQLiteUnitOfWork(connection),
-            ).get(challenge_id)
+        provider = (
+            select_core_storage(home).conversation_storage()
+            if storage_provider is None
+            else storage_provider
+        )
+        with provider.session(readonly=True) as session, session.read_snapshot():
+            if expected_history is not None:
+                session.history.require_current(expected_history)
+            challenge = session.sequential_challenges.get(challenge_id)
         if challenge is not None:
             revalidate_sequential_run_supervised_challenge(challenge)
         return challenge
@@ -201,6 +208,8 @@ def read_durable_sequential_run_challenge(
 def access_durable_sequential_run_challenge(
     *,
     app_home: Path,
+    storage_provider: ConversationStorageProvider | None = None,
+    expected_history: CoreHistoryAdmission | None = None,
     challenge_id: str,
     now: str,
 ) -> SequentialRunSupervisedChallenge | None:
@@ -209,23 +218,23 @@ def access_durable_sequential_run_challenge(
     committed = False
     try:
         home = _app_home(app_home)
+        provider = (
+            select_core_storage(home).conversation_storage()
+            if storage_provider is None
+            else storage_provider
+        )
         _require_canonical_timestamp(now)
-        with closing(connect_existing_database(database_path(home))) as connection:
-            transactions = SQLiteUnitOfWork(connection)
-            store = SQLiteSequentialRunChallengeStore(
-                connection,
-                transactions=transactions,
-            )
-            with runtime_currentness_transaction(transactions) as scope:
+        with provider.session() as session:
+            store = session.sequential_challenges
+            with runtime_currentness_transaction(session) as scope:
+                if expected_history is not None:
+                    session.history.require_current(expected_history, scope=scope)
                 accessed = store.access(
                     scope=scope,
                     challenge_id=challenge_id,
-                    now=_transaction_utc_timestamp(connection),
+                    now=_transaction_utc_timestamp(session, scope),
                 )
-                transactions.require_active_for_connection(
-                    scope,
-                    connection=connection,
-                )
+                session.require_participants(scope)
             committed = True
     except TransactionOutcomeUnknownError:
         raise SequentialRunInitialChallengePersistenceOutcomeUnknownError from None
@@ -237,6 +246,8 @@ def access_durable_sequential_run_challenge(
     try:
         readback = read_durable_sequential_run_challenge(
             app_home=home,
+            storage_provider=provider,
+            expected_history=expected_history,
             challenge_id=challenge_id,
         )
         if readback != accessed:
@@ -249,6 +260,8 @@ def access_durable_sequential_run_challenge(
 def apply_cli_sequential_run_challenge_decision(
     *,
     app_home: Path,
+    storage_provider: ConversationStorageProvider | None = None,
+    expected_history: CoreHistoryAdmission | None = None,
     expected: SequentialRunSupervisedChallenge,
     prepare_result: SequentialRunPrepareResult,
     approval_phrase: str | None,
@@ -258,6 +271,8 @@ def apply_cli_sequential_run_challenge_decision(
 
     return apply_cli_sequential_run_challenge_decision_with_receipt(
         app_home=app_home,
+        storage_provider=storage_provider,
+        expected_history=expected_history,
         expected=expected,
         prepare_result=prepare_result,
         approval_phrase=approval_phrase,
@@ -268,6 +283,8 @@ def apply_cli_sequential_run_challenge_decision(
 def apply_cli_sequential_run_challenge_decision_with_receipt(
     *,
     app_home: Path,
+    storage_provider: ConversationStorageProvider | None = None,
+    expected_history: CoreHistoryAdmission | None = None,
     expected: SequentialRunSupervisedChallenge,
     prepare_result: SequentialRunPrepareResult,
     approval_phrase: str | None,
@@ -278,6 +295,11 @@ def apply_cli_sequential_run_challenge_decision_with_receipt(
     committed = False
     try:
         home = _app_home(app_home)
+        provider = (
+            select_core_storage(home).conversation_storage()
+            if storage_provider is None
+            else storage_provider
+        )
         _require_canonical_timestamp(transitioned_at)
         exact = revalidate_sequential_run_supervised_challenge(expected)
         if exact.state is not SequentialRunSupervisedChallengeState.PREPARED:
@@ -295,14 +317,12 @@ def apply_cli_sequential_run_challenge_decision_with_receipt(
             challenge_packet=prepare_result.challenge_packet,
             decision=SequentialRunApprovalDecisionValue.APPROVE,
         )
-        with closing(connect_existing_database(database_path(home))) as connection:
-            transactions = SQLiteUnitOfWork(connection)
-            store = SQLiteSequentialRunChallengeStore(
-                connection,
-                transactions=transactions,
-            )
-            with runtime_currentness_transaction(transactions) as scope:
-                transaction_now = _transaction_utc_timestamp(connection)
+        with provider.session() as session:
+            store = session.sequential_challenges
+            with runtime_currentness_transaction(session) as scope:
+                if expected_history is not None:
+                    session.history.require_current(expected_history, scope=scope)
+                transaction_now = _transaction_utc_timestamp(session, scope)
                 accessed = store.access(
                     scope=scope,
                     challenge_id=exact.challenge_id,
@@ -329,10 +349,7 @@ def apply_cli_sequential_run_challenge_decision_with_receipt(
                 else:
                     written = accessed
                     applied = False
-                transactions.require_active_for_connection(
-                    scope,
-                    connection=connection,
-                )
+                session.require_participants(scope)
             committed = True
     except TransactionOutcomeUnknownError:
         raise SequentialRunInitialChallengePersistenceOutcomeUnknownError from None
@@ -344,6 +361,8 @@ def apply_cli_sequential_run_challenge_decision_with_receipt(
     try:
         readback = read_durable_sequential_run_challenge(
             app_home=home,
+            storage_provider=provider,
+            expected_history=expected_history,
             challenge_id=exact.challenge_id,
         )
         if readback != written:
@@ -359,6 +378,8 @@ def apply_cli_sequential_run_challenge_decision_with_receipt(
 def apply_verified_web_sequential_run_challenge_decision_with_receipt(
     *,
     app_home: Path,
+    storage_provider: ConversationStorageProvider | None = None,
+    expected_history: CoreHistoryAdmission | None = None,
     expected: SequentialRunSupervisedChallenge,
     prepare_result: SequentialRunPrepareResult,
     decision: SequentialRunApprovalDecisionValue,
@@ -369,6 +390,11 @@ def apply_verified_web_sequential_run_challenge_decision_with_receipt(
     committed = False
     try:
         home = _app_home(app_home)
+        provider = (
+            select_core_storage(home).conversation_storage()
+            if storage_provider is None
+            else storage_provider
+        )
         _require_canonical_timestamp(transitioned_at)
         exact = revalidate_sequential_run_supervised_challenge(expected)
         if exact.state is not SequentialRunSupervisedChallengeState.PREPARED:
@@ -379,14 +405,12 @@ def apply_verified_web_sequential_run_challenge_decision_with_receipt(
         )
         if type(decision) is not SequentialRunApprovalDecisionValue:
             raise ValueError("Web decision is inexact.")
-        with closing(connect_existing_database(database_path(home))) as connection:
-            transactions = SQLiteUnitOfWork(connection)
-            store = SQLiteSequentialRunChallengeStore(
-                connection,
-                transactions=transactions,
-            )
-            with runtime_currentness_transaction(transactions) as scope:
-                transaction_now = _transaction_utc_timestamp(connection)
+        with provider.session() as session:
+            store = session.sequential_challenges
+            with runtime_currentness_transaction(session) as scope:
+                if expected_history is not None:
+                    session.history.require_current(expected_history, scope=scope)
+                transaction_now = _transaction_utc_timestamp(session, scope)
                 accessed = store.access(
                     scope=scope,
                     challenge_id=exact.challenge_id,
@@ -412,10 +436,7 @@ def apply_verified_web_sequential_run_challenge_decision_with_receipt(
                 else:
                     written = accessed
                     applied = False
-                transactions.require_active_for_connection(
-                    scope,
-                    connection=connection,
-                )
+                session.require_participants(scope)
             committed = True
     except TransactionOutcomeUnknownError:
         raise SequentialRunInitialChallengePersistenceOutcomeUnknownError from None
@@ -427,6 +448,8 @@ def apply_verified_web_sequential_run_challenge_decision_with_receipt(
     try:
         readback = read_durable_sequential_run_challenge(
             app_home=home,
+            storage_provider=provider,
+            expected_history=expected_history,
             challenge_id=exact.challenge_id,
         )
         if readback != written:
@@ -442,9 +465,13 @@ def apply_verified_web_sequential_run_challenge_decision_with_receipt(
 def apply_implicit_per_operation_sequential_run_challenge_approval_with_receipt(
     *,
     app_home: Path,
+    storage_provider: ConversationStorageProvider | None = None,
+    expected_history: CoreHistoryAdmission | None = None,
     expected: SequentialRunSupervisedChallenge,
     prepare_result: SequentialRunPrepareResult,
-    authority_revalidator: Callable[[object], None],
+    authority_revalidator: Callable[[object], None] | None = None,
+    storage_authority_revalidator: Callable[[ConversationStorageSession, TransactionScope], None]
+    | None = None,
     _remote_turn=None,
 ) -> SequentialRunImplicitChallengeDecisionReceipt:
     """CAS outer approval while a caller revalidates its durable selection."""
@@ -452,6 +479,11 @@ def apply_implicit_per_operation_sequential_run_challenge_approval_with_receipt(
     committed = False
     try:
         home = _app_home(app_home)
+        provider = (
+            select_core_storage(home).conversation_storage()
+            if storage_provider is None
+            else storage_provider
+        )
         exact = revalidate_sequential_run_supervised_challenge(expected)
         if exact.state is not SequentialRunSupervisedChallengeState.PREPARED:
             raise ValueError("implicit decision requires prepared state.")
@@ -459,7 +491,7 @@ def apply_implicit_per_operation_sequential_run_challenge_approval_with_receipt(
             exact,
             prepare_result=prepare_result,
         )
-        if not callable(authority_revalidator):
+        if authority_revalidator is not None or not callable(storage_authority_revalidator):
             raise TypeError("implicit challenge authority revalidator is unavailable.")
         from branespace.app.services.governance.remote_channels.run import _RemoteTurnAuthority
         from branespace.kernel.domain.agents.sequential.admission.sequential_run_challenge_states import (
@@ -469,24 +501,23 @@ def apply_implicit_per_operation_sequential_run_challenge_approval_with_receipt(
         remote = exact.payload["command_origin"] == "remote.channel"
         if remote:
             if (
-                type(_remote_turn) is not _RemoteTurnAuthority
+                storage_authority_revalidator is None
+                or type(_remote_turn) is not _RemoteTurnAuthority
                 or _remote_turn.context != exact.payload.get("remote_channel")
                 or _remote_turn.home != home
             ):
                 raise ValueError("remote initial authority is unavailable.")
         elif _remote_turn is not None:
             raise ValueError("local initial authority cannot be remote.")
-        with closing(connect_existing_database(database_path(home))) as connection:
-            transactions = SQLiteUnitOfWork(connection)
-            store = SQLiteSequentialRunChallengeStore(
-                connection,
-                transactions=transactions,
-            )
-            with runtime_currentness_transaction(transactions) as scope:
+        with provider.session() as session:
+            store = session.sequential_challenges
+            with runtime_currentness_transaction(session) as scope:
+                if expected_history is not None:
+                    session.history.require_current(expected_history, scope=scope)
                 if remote:
-                    _remote_turn.require_in_connection(connection)
-                authority_revalidator(connection)
-                transaction_now = _transaction_utc_timestamp(connection)
+                    _remote_turn.require_in_session(session)
+                storage_authority_revalidator(session, scope)
+                transaction_now = _transaction_utc_timestamp(session, scope)
                 accessed = store.access(
                     scope=scope,
                     challenge_id=exact.challenge_id,
@@ -516,7 +547,7 @@ def apply_implicit_per_operation_sequential_run_challenge_approval_with_receipt(
                 else:
                     written = accessed
                     applied = False
-                transactions.require_active_for_connection(scope, connection=connection)
+                session.require_participants(scope)
             committed = True
     except TransactionOutcomeUnknownError:
         raise SequentialRunInitialChallengePersistenceOutcomeUnknownError from None
@@ -528,6 +559,8 @@ def apply_implicit_per_operation_sequential_run_challenge_approval_with_receipt(
     try:
         readback = read_durable_sequential_run_challenge(
             app_home=home,
+            storage_provider=provider,
+            expected_history=expected_history,
             challenge_id=exact.challenge_id,
         )
         if readback != written:
@@ -543,6 +576,8 @@ def apply_implicit_per_operation_sequential_run_challenge_approval_with_receipt(
 def invalidate_durable_sequential_run_challenge(
     *,
     app_home: Path,
+    storage_provider: ConversationStorageProvider | None = None,
+    expected_history: CoreHistoryAdmission | None = None,
     expected: SequentialRunSupervisedChallenge,
     invalidation_code: SequentialRunSupervisedChallengeInvalidationCode,
     transitioned_at: str,
@@ -552,6 +587,11 @@ def invalidate_durable_sequential_run_challenge(
     committed = False
     try:
         home = _app_home(app_home)
+        provider = (
+            select_core_storage(home).conversation_storage()
+            if storage_provider is None
+            else storage_provider
+        )
         exact = revalidate_sequential_run_supervised_challenge(expected)
         if exact.state not in {
             SequentialRunSupervisedChallengeState.PREPARED,
@@ -565,13 +605,11 @@ def invalidate_durable_sequential_run_challenge(
             invalidation_code=invalidation_code,
             transitioned_at=transitioned_at,
         )
-        with closing(connect_existing_database(database_path(home))) as connection:
-            transactions = SQLiteUnitOfWork(connection)
-            store = SQLiteSequentialRunChallengeStore(
-                connection,
-                transactions=transactions,
-            )
-            with runtime_currentness_transaction(transactions) as scope:
+        with provider.session() as session:
+            store = session.sequential_challenges
+            with runtime_currentness_transaction(session) as scope:
+                if expected_history is not None:
+                    session.history.require_current(expected_history, scope=scope)
                 current = store.get(exact.challenge_id)
                 if current == exact:
                     written = store.compare_and_set(
@@ -583,10 +621,7 @@ def invalidate_durable_sequential_run_challenge(
                     raise ValueError("initial Run challenge disappeared.")
                 else:
                     written = current
-                transactions.require_active_for_connection(
-                    scope,
-                    connection=connection,
-                )
+                session.require_participants(scope)
             committed = True
     except TransactionOutcomeUnknownError:
         raise SequentialRunInitialChallengePersistenceOutcomeUnknownError from None
@@ -598,6 +633,8 @@ def invalidate_durable_sequential_run_challenge(
     try:
         readback = read_durable_sequential_run_challenge(
             app_home=home,
+            storage_provider=provider,
+            expected_history=expected_history,
             challenge_id=exact.challenge_id,
         )
         if readback != written:
@@ -605,6 +642,10 @@ def invalidate_durable_sequential_run_challenge(
         return written
     except Exception:
         raise SequentialRunInitialChallengePersistenceOutcomeUnknownError from None
+
+
+def _transaction_utc_timestamp(session: ConversationStorageSession, scope: TransactionScope) -> str:
+    return session.transaction_utc_timestamp(scope)
 
 
 def _app_home(value: object) -> Path:

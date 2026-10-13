@@ -16,7 +16,6 @@ from branespace.bootstrap.home.paths import ensure_home
 from branespace.data_layer.sqlite.database.manager import (
     connect_database,
     database_path,
-    initialize_database,
 )
 from branespace.data_layer.sqlite.extensions.plugins.store import SQLitePluginLifecycleStore
 from branespace.data_layer.sqlite.substrate.events.store import SQLiteEventStore
@@ -24,9 +23,10 @@ from branespace.kernel.domain.capabilities.capability_routing import (
     CapabilityRouteValidationError,
 )
 from branespace.kernel.domain.governance.commands import LOCAL_CLI_COMMAND_ORIGIN
-from tools.repository.repository_paths import REPOSITORY_ROOT as PROJECT_ROOT
+from tests.support.plugins.catalog import CONFORMANCE_PLUGIN_SOURCE_ROOT
+from tests.support.substrate.home import initialized_home
 
-PLUGIN_SOURCE_ROOT = PROJECT_ROOT / "plugins"
+PLUGIN_SOURCE_ROOT = CONFORMANCE_PLUGIN_SOURCE_ROOT
 
 PROVIDER_PLUGIN_ID = "ai.branespace.system.provider_probe"
 PROVIDER_ID = "ai.branespace.system.provider_probe.default"
@@ -91,7 +91,9 @@ class CapabilityRouteInspectionTests(unittest.TestCase):
             )
 
             self.assertEqual(result.app_home, app_home.resolve())
-            self.assertEqual(result.database_error, "database missing")
+            self.assertEqual(
+                result.database_error, "Selected runtime storage facts are unavailable."
+            )
             self.assertIsNone(result.runtime_lifecycle_error)
             self.assertIsNone(result.runtime_activation_error)
             self.assertEqual(result.runtime_failed_import_count, 0)
@@ -457,12 +459,6 @@ class CapabilityRouteInspectionTests(unittest.TestCase):
             )
 
             self.assertNotIn(RUNTIME_OBSERVATION_EVENT_TYPE, event_types(app_home))
-
-
-def initialized_home(root: Path) -> Path:
-    app_home = ensure_home(root / ".branespace")
-    initialize_database(app_home)
-    return app_home
 
 
 def install_enable_activate_plugin(

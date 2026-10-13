@@ -1,15 +1,19 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
+from dataclasses import dataclass
 from typing import Any, Protocol
 
 from branespace.kernel.domain.governance.permissions import (
     PermissionGrantRecord,
+    PermissionGrantStatus,
     RiskClass,
 )
 from branespace.kernel.domain.governance.scoped_permissions import (
     ScopedPermissionGrantRecord,
+    ScopedPermissionGrantStatus,
 )
+from branespace.kernel.domain.substrate.events import Event
 
 
 class PermissionGrantStore(Protocol):
@@ -42,6 +46,37 @@ class PermissionGrantStore(Protocol):
     def list_grants(self) -> tuple[PermissionGrantRecord, ...]: ...
 
     def list_active_grants(self) -> tuple[PermissionGrantRecord, ...]: ...
+
+
+class PermissionGrantReadError(RuntimeError):
+    """Generic grants cannot be reconciled with their canonical permission facts."""
+
+
+@dataclass(frozen=True)
+class PermissionGrantAuditReadResult:
+    sequence: int
+    event_id: str
+    event_type: str
+    created_at: str
+    event: Event | None
+    error: str | None
+
+
+class PermissionGrantCurrentReader(PermissionGrantStore, Protocol):
+    """Canonical current authority and bounded, content-free audit diagnostics."""
+
+    def list_filtered_grants(
+        self,
+        *,
+        caller_plugin_id: str | None = None,
+        capability_name: str | None = None,
+        status: PermissionGrantStatus | None = None,
+        limit: int = 100,
+    ) -> tuple[PermissionGrantRecord, ...]: ...
+
+    def read_audit_after(
+        self, *, after_sequence: int, limit: int
+    ) -> tuple[PermissionGrantAuditReadResult, ...]: ...
 
 
 class ScopedPermissionGrantStore(Protocol):
@@ -77,3 +112,40 @@ class ScopedPermissionGrantStore(Protocol):
         authority_scope_schema_id: str,
         authority_scope_digest: str,
     ) -> ScopedPermissionGrantRecord | None: ...
+
+
+class ScopedPermissionGrantReadError(RuntimeError):
+    """A scoped grant projection cannot be reconciled with canonical authority."""
+
+
+class ScopedPermissionGrantCurrentReader(Protocol):
+    """Exact revision reads used by retained model, tool and connection authority."""
+
+    def get_current_with_event_revision(
+        self,
+        *,
+        caller_plugin_id: str,
+        capability_name: str,
+        risk_class: RiskClass,
+        authority_scope_schema_id: str,
+        authority_scope_digest: str,
+    ) -> tuple[ScopedPermissionGrantRecord | None, int | None]: ...
+
+    def list_current_grants(
+        self,
+        *,
+        caller_plugin_id: str,
+        capability_name: str,
+        risk_class: RiskClass,
+        status: ScopedPermissionGrantStatus,
+        limit: int,
+        authority_scope_schema_id: str | None = None,
+    ) -> tuple[ScopedPermissionGrantRecord, ...]:
+        """Bounded exact-filter rows, ordered by scope schema and digest.
+
+        The optional exact schema filter applies before the bound.
+        Each returned projection must agree with its latest canonical fact in
+        one coherent snapshot. Invalid evidence fails the whole read. This is
+        discovery, not proof that a missing projection's authority never existed.
+        """
+        ...

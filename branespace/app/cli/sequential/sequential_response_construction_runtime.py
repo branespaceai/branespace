@@ -17,7 +17,6 @@ from branespace.app.cli.sequential.sequential_response_construction_sink import 
     _withhold_local_cli_sequential_response_construction_before_source,
 )
 from branespace.app.cli.sequential.sequential_response_construction_terminal import (
-    _best_effort_close,
     _canonical_source_roots,
     _complete_construction_output,
     _emit_projected_result,
@@ -25,6 +24,10 @@ from branespace.app.cli.sequential.sequential_response_construction_terminal imp
     _require_selection,
     _validated_prepare_request,
 )
+from branespace.app.services.agents.runs.sequential.inspection.events import (
+    SelectedSequentialEventReader,
+)
+from branespace.app.services.agents.tools.preparation.storage import runtime_storage_provider
 from branespace.kernel.domain.agents.construction.sequential_response_construction import (
     AgentRunSequentialResponseConstructionSelection,
 )
@@ -104,11 +107,6 @@ def invoke_local_cli_sequential_response_construction(
         default_secret_vault_registry,
     )
     from branespace.bootstrap.home.paths import resolve_home
-    from branespace.data_layer.sqlite.database.manager import (
-        connect_existing_database,
-        database_path,
-    )
-    from branespace.data_layer.sqlite.substrate.events.store import SQLiteEventStore
     from branespace.kernel.domain.agents.construction.sequential_response_construction_command_results import (
         AgentRunSequentialResponseConstructionCommandResultState,
     )
@@ -146,7 +144,6 @@ def invoke_local_cli_sequential_response_construction(
     )
 
     runtime_scope = None
-    event_connection = None
     control = None
     control_started = False
     foreground = None
@@ -155,9 +152,12 @@ def invoke_local_cli_sequential_response_construction(
         try:
             asyncio.run(mounted_runtime.start())
             runtime_scope = mounted_runtime.open_operation_scope()
+            provider = runtime_storage_provider(app_home, mounted_runtime.loading_result)
+            history = mounted_runtime.loading_result._publication_metadata.history
             records = list_mounted_computer_resources(
                 home=app_home,
                 catalog=mounted_runtime.computer_resources,
+                storage_provider=provider,
             )
             selected_index = _select_current_generation_resource(
                 records=records,
@@ -400,8 +400,9 @@ def invoke_local_cli_sequential_response_construction(
             )
 
         try:
-            event_connection = connect_existing_database(database_path(app_home))
-            event_reader = SQLiteEventStore(event_connection)
+            event_reader = SelectedSequentialEventReader(
+                storage_provider=provider, expected_history=history
+            )
             control.bind_live_cancellation(live_cancellation)
         except BaseException:
             _retry_none(prepared._complete_approval_abandon, approved_destination)
@@ -574,7 +575,6 @@ def invoke_local_cli_sequential_response_construction(
             if not production_invoked and foreground is not None:
                 _retry_none(foreground._close_before_response_construction_run)
             _settle_control(control)
-        _best_effort_close(event_connection)
 
 
 def _finish_preproduction_result(

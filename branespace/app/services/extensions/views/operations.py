@@ -40,6 +40,7 @@ from branespace.kernel.domain.memory.memory_management import (
     MemoryItemsQueryRequest,
 )
 from branespace.kernel.domain.substrate.json_values import to_json_compatible
+from branespace.kernel.ports.agents.conversation_storage import ConversationStorageProvider
 from branespace.kernel.services.extensions.plugins.capability_contract_catalog import (
     DeclaredCapabilityContractCatalog,
 )
@@ -69,10 +70,12 @@ class PluginViewOperationService:
         app_home: Path,
         plugin_source_roots: tuple[Path, ...],
         mounted_runtime: MountedPluginRuntime,
+        storage_provider: ConversationStorageProvider,
     ):
         self._home = app_home
         self._roots = plugin_source_roots
         self._runtime = mounted_runtime
+        self._storage_provider = storage_provider
 
     def invoke(
         self,
@@ -86,8 +89,9 @@ class PluginViewOperationService:
         entered = False
         scope = None
         try:
+            storage_provider = self._storage_provider
             scope = self._runtime.open_operation_scope()
-            view = self._current(coordinate)
+            view = self._current(coordinate, storage_provider)
             operation = next(
                 item for item in view.operation_access if item.operation_id == operation_id
             )
@@ -134,7 +138,7 @@ class PluginViewOperationService:
                 try:
                     scope.ensure_active()
                     if (
-                        self._current(coordinate) != view
+                        self._current(coordinate, storage_provider) != view
                         or self._runtime.loading_result is not runtime
                     ):
                         raise ValueError
@@ -228,6 +232,7 @@ class PluginViewOperationService:
                     payload=payload,
                     plugin_source_roots=self._roots,
                     runtime_loading_result=runtime,
+                    storage_provider=storage_provider,
                     invoke=invoke,
                 )
                 if result.result_state != "completed" or result.response_envelope is None:
@@ -252,12 +257,16 @@ class PluginViewOperationService:
             if scope is not None:
                 scope.revoke()
 
-    def _current(self, coordinate: Mapping[str, Any]) -> ActivatedPluginViewType:
+    def _current(self, coordinate: Mapping[str, Any], storage_provider) -> ActivatedPluginViewType:
         if not self._runtime.started:
             raise ValueError
         view = resolve_activated_plugin_view_type(
             app_home=self._home,
             plugin_source_roots=self._roots,
+            storage_provider=storage_provider,
+            expected_history=getattr(
+                self._runtime.loading_result._publication_metadata, "history", None
+            ),
             **coordinate,
         )
         if view.bridge_version not in (2, 3):

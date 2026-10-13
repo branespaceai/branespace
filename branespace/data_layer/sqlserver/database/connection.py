@@ -1,0 +1,285 @@
+"""Bounded native ODBC custody for one SQL Server 2025 database/schema."""
+
+import logging
+import re
+import sys
+from contextlib import contextmanager, suppress
+from dataclasses import dataclass, field
+
+import pyodbc
+
+from branespace.data_layer.sqlserver.database.statements import execute, row, rows
+from branespace.kernel.ports.agents.conversation_storage import ConversationStorageError
+
+# Pooling can preserve native session locks and SET state across logical closes.
+# The adapter always owns and closes one physical session.
+pyodbc.pooling = False
+
+
+def native_driver_available():
+    """Inspect installed driver registration without opening a database."""
+    try:
+        return "ODBC Driver 18 for SQL Server" in pyodbc.drivers()
+    except pyodbc.Error:
+        return False
+
+
+_SUBSTRATE_TABLES = frozenset(
+    [
+        "agent_run_function_tool_preset_bindings",
+        "agent_run_model_only_composition_presets",
+        "agent_run_model_only_composition_preset_default",
+        "agent_run_sequential_composition_presets",
+        "agent_run_sequential_composition_preset_default",
+        "agent_run_sequential_computer_operations",
+        "agent_run_sequential_computer_operation_approvals",
+        "agent_run_sequential_delegations",
+        "agent_run_sequential_move_prefixes",
+        "agent_run_sequential_supervised_challenges",
+        "agent_tool_operation_approvals",
+        "agent_tool_remote_sources",
+        "branes",
+        "command_idempotency",
+        "computer_execution_operations",
+        "computer_execution_physical_resource_reservations",
+        "computer_supervised_authorities",
+        "computer_supervised_challenges",
+        "connections",
+        "connection_defaults",
+        "conversation_agent_sessions",
+        "conversation_agent_session_content_deletions",
+        "conversation_agent_turns",
+        "conversation_agent_turn_attachments",
+        "conversation_input_controls",
+        "conversation_pending_inputs",
+        "conversation_relevance_changes",
+        "conversation_relevance_messages",
+        "conversation_routing_attempts",
+        "core_history_deletion_exclusions",
+        "core_initialization_intent",
+        "core_schema_migrations",
+        "core_storage_history_receipts",
+        "core_storage_identity",
+        "core_write_serialization",
+        "enrolled_nodes",
+        "enrolled_node_credentials",
+        "events",
+        "external_authorization_registration_slots",
+        "feedback_assessments",
+        "feedback_command_receipts",
+        "jobs",
+        "local_identity_bindings",
+        "local_managed_contexts",
+        "local_node_bindings",
+        "local_shell_browser_bindings",
+        "managed_identity_bindings",
+        "managed_memberships",
+        "managed_migration_steps",
+        "managed_namespace_history",
+        "managed_pending_input_origins",
+        "memory_revectorization_job_authorizations",
+        "model_embedding_target_presets",
+        "model_embedding_target_preset_default",
+        "moves",
+        "native_stat_metrics",
+        "native_stat_observations",
+        "native_stat_values",
+        "notifications",
+        "notification_attention",
+        "notification_projection",
+        "operational_failures",
+        "operational_failure_observations",
+        "operational_failure_projection",
+        "operational_failure_requests",
+        "sqlserver_storage_changes",
+        "origin_attempt_custody",
+        "permission_grants",
+        "plugin_domain_record_corpus_events",
+        "plugin_domain_record_corpus_revision",
+        "plugin_domain_record_current",
+        "plugin_lifecycle",
+        "plugin_registry_sources",
+        "plugin_registry_source_trusted_keys",
+        "prior_attempt_authorities",
+        "private_conversation_deletions",
+        "relations",
+        "relation_participants",
+        "relevance_host_projection_abandonments",
+        "relevance_host_projection_coordination",
+        "relevance_query_operations",
+        "resource_ownerships",
+        "routing_profiles",
+        "runs",
+        "scheduled_occurrences",
+        "scheduled_tasks",
+        "scheduled_task_definitions",
+        "scoped_permission_grants",
+        "settings",
+    ]
+)
+_NAME = re.compile(r"[a-z][a-z0-9_]{0,63}")
+
+
+@dataclass(frozen=True, slots=True)
+class SQLServerDestination:
+    host: str
+    port: int
+    database: str
+    namespace: str
+    user: str
+    password: object = field(repr=False, compare=False)
+    tls_trust: str = "system"
+    tls_server_name: str = ""
+    local_tcp: bool = False
+
+    def __post_init__(self):
+        if (
+            type(self.host) is not str
+            or re.fullmatch(r"[A-Za-z0-9.:-]{1,253}", self.host) is None
+            or type(self.port) is not int
+            or not 1 <= self.port <= 65535
+            or any(
+                type(value) is not str or not _NAME.fullmatch(value)
+                for value in (self.database, self.namespace, self.user)
+            )
+            or self.database in {"master", "tempdb", "model", "msdb"}
+            or self.namespace in {"sys", "information_schema", "guest", "dbo"}
+            or self.user in {"sa", "dbo", "guest"}
+            or not callable(self.password)
+            or self.tls_trust != "system"
+            or type(self.tls_server_name) is not str
+            or (
+                self.tls_server_name
+                and re.fullmatch(r"[A-Za-z0-9.-]{1,253}", self.tls_server_name) is None
+            )
+            or type(self.local_tcp) is not bool
+            or (self.local_tcp and self.host not in {"127.0.0.1", "::1"})
+        ):
+            raise ValueError(
+                "SQL Server requires an exact dedicated database, schema and principal."
+            )
+
+
+class SQLServerConnection:
+    """Native handle plus immutable composition provenance, entirely adapter-owned."""
+
+    def __init__(self, native, destination):
+        self._native, self.destination = native, destination
+
+    @property
+    def autocommit(self):
+        return self._native.autocommit
+
+    def cursor(self):
+        return self._native.cursor()
+
+    def close(self):
+        self._native.close()
+
+
+@dataclass(slots=True)
+class SQLServerCleanupReceipt:
+    confirmed: bool = False
+
+
+def _value(value):
+    return "{" + value.replace("}", "}}") + "}"
+
+
+@contextmanager
+def open_connection(destination, *, cleanup_receipt=None, namespace_required=True):
+    connection = native = None
+    if cleanup_receipt is not None:
+        cleanup_receipt.confirmed = False
+    try:
+        password = destination.password()
+        if type(password) is not str or not password or "\x00" in password:
+            raise ConversationStorageError("SQL Server credential is unavailable.")
+        fields = {
+            "DRIVER": "ODBC Driver 18 for SQL Server",
+            "SERVER": f"tcp:{destination.host},{destination.port}",
+            "DATABASE": destination.database,
+            "UID": destination.user,
+            "PWD": password,
+            "Encrypt": "no" if destination.local_tcp else "strict",
+            "TrustServerCertificate": "no",
+            "ConnectRetryCount": "0",
+            "MARS_Connection": "no",
+            "APP": "branespace-core-storage",
+            "LongAsMax": "yes",
+        }
+        if destination.tls_server_name:
+            fields["HostnameInCertificate"] = destination.tls_server_name
+        # The operating environment owns its CA trust store. Strict encryption
+        # retains normal chain, expiry and hostname validation; no trust bypass or
+        # exact-leaf option silently disables those native checks.
+        native = pyodbc.connect(
+            ";".join(key + "=" + _value(value) for key, value in fields.items()),
+            autocommit=True,
+            timeout=5,
+        )
+        native.timeout = 5
+        version = native.getinfo(pyodbc.SQL_DRIVER_VER)
+        if tuple(int(part) for part in version.split(".")[:2]) < (18, 1):
+            raise ConversationStorageError(
+                "SQL Server requires Microsoft ODBC Driver 18.1 or later."
+            )
+        connection = SQLServerConnection(native, destination)
+        for statement in (
+            "SET ANSI_NULLS ON",
+            "SET ANSI_PADDING ON",
+            "SET ANSI_WARNINGS ON",
+            "SET ARITHABORT ON",
+            "SET CONCAT_NULL_YIELDS_NULL ON",
+            "SET QUOTED_IDENTIFIER ON",
+            "SET NUMERIC_ROUNDABORT OFF",
+            "SET XACT_ABORT OFF",
+            "SET IMPLICIT_TRANSACTIONS OFF",
+            "SET NOCOUNT OFF",
+            "SET LOCK_TIMEOUT 5000",
+            "SET CONTEXT_INFO 0x0000000000000000",
+        ):
+            execute(connection, statement)
+        facts = row(
+            connection,
+            "SELECT CONVERT(int,SERVERPROPERTY('ProductMajorVersion')) AS version,"
+            "DB_NAME() AS db,USER_NAME() AS principal,SCHEMA_NAME() AS namespace,"
+            "(SELECT snapshot_isolation_state FROM sys.databases WHERE database_id=DB_ID()) AS snapshots",
+        )
+        if facts != {
+            "version": 17,
+            "db": destination.database,
+            "principal": destination.user,
+            "namespace": destination.namespace,
+            "snapshots": 1,
+        }:
+            raise ConversationStorageError(
+                "SQL Server requires its exact 2025 schema and snapshot profile."
+            )
+        if namespace_required:
+            present = {
+                r["name"]
+                for r in rows(connection, "SELECT name FROM sys.tables WHERE schema_id=SCHEMA_ID()")
+            }
+            if not present >= _SUBSTRATE_TABLES:
+                raise ConversationStorageError("Selected SQL Server substrate is incomplete.")
+        yield connection
+    except pyodbc.Error, OSError:
+        raise ConversationStorageError("SQL Server storage is unavailable.") from None
+    finally:
+        primary = sys.exception()
+        if native is not None:
+            try:
+                native.close()
+                if cleanup_receipt is not None:
+                    cleanup_receipt.confirmed = True
+            except BaseException as error:
+                if primary is not None:
+                    primary.add_note("SQL Server connection cleanup could not be confirmed.")
+                elif not isinstance(error, Exception):
+                    raise
+                else:
+                    with suppress(BaseException):
+                        logging.getLogger(__name__).warning(
+                            "SQL Server connection cleanup could not be confirmed."
+                        )

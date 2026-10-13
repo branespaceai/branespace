@@ -92,6 +92,8 @@ class SequentialAgentExecutionCurrentnessCustody:
 
     __slots__ = (
         "_app_home",
+        "_storage_provider",
+        "_history",
         "_authority_scope",
         "_binding",
         "_computer_currentness",
@@ -117,6 +119,8 @@ class SequentialAgentExecutionCurrentnessCustody:
         *,
         _guard: object,
         app_home: Path,
+        storage_provider,
+        expected_history,
         source_roots: tuple[Path, ...],
         mounted_runtime: MountedPluginRuntime,
         runtime_scope: PluginRuntimeOperationScope,
@@ -139,6 +143,8 @@ class SequentialAgentExecutionCurrentnessCustody:
                 SEQUENTIAL_EXECUTION_CURRENTNESS_UNAVAILABLE_REASON
             )
         self._app_home = app_home
+        self._storage_provider = storage_provider
+        self._history = expected_history
         self._source_roots = source_roots
         self._mounted_runtime = mounted_runtime
         self._mounted_loading_result = mounted_runtime.loading_result
@@ -190,7 +196,8 @@ class SequentialAgentExecutionCurrentnessCustody:
             return False
         with plugin_runtime_callback_gate(), self._lock:
             durable = _inspect_callback_durable_currentness(
-                app_home=self._app_home,
+                storage_provider=self._storage_provider,
+                expected_history=self._history,
                 captured_job=self._job,
                 captured_run=self._run,
                 captured_delegation=self._delegation,
@@ -231,7 +238,8 @@ class SequentialAgentExecutionCurrentnessCustody:
             return "binding_changed"
         with plugin_runtime_callback_gate(), self._lock:
             durable = _inspect_model_effect_durable_currentness(
-                app_home=self._app_home,
+                storage_provider=self._storage_provider,
+                expected_history=self._history,
                 captured_job=self._job,
                 captured_run=self._run,
                 captured_delegation=self._delegation,
@@ -301,7 +309,8 @@ class SequentialAgentExecutionCurrentnessCustody:
             return "binding_changed"
         with plugin_runtime_callback_gate(), self._lock:
             durable = _inspect_native_tool_effect_durable_currentness(
-                app_home=self._app_home,
+                storage_provider=self._storage_provider,
+                expected_history=self._history,
                 captured_job=self._job,
                 captured_run=self._run,
                 captured_delegation=self._delegation,
@@ -383,7 +392,8 @@ class SequentialAgentExecutionCurrentnessCustody:
 
         with plugin_runtime_callback_gate(), self._lock:
             durable = _inspect_lifecycle_durable_currentness(
-                app_home=self._app_home,
+                storage_provider=self._storage_provider,
+                expected_history=self._history,
                 captured_job=self._job,
                 captured_run=self._run,
                 captured_delegation=self._delegation,
@@ -551,21 +561,10 @@ class SequentialAgentExecutionCurrentnessCustody:
         return _exact_external_result(result)
 
     def _current_delegation(self) -> SequentialRunDelegation | None:
-        from contextlib import closing
-
-        from branespace.data_layer.sqlite.agents.delegations.store import (
-            SQLiteSequentialRunDelegationStore,
-        )
-        from branespace.data_layer.sqlite.database.manager import (
-            connect_readonly_database,
-            database_path,
-        )
-
         try:
-            with closing(connect_readonly_database(database_path(self._app_home))) as connection:
-                current = SQLiteSequentialRunDelegationStore(connection).get(
-                    self._delegation.delegation_id
-                )
+            with self._storage_provider.session(readonly=True) as storage, storage.read_snapshot():
+                storage.history.require_current(self._history)
+                current = storage.sequential_delegations.get(self._delegation.delegation_id)
         except Exception:
             return None
         return current
@@ -661,6 +660,8 @@ def capture_sequential_agent_execution_currentness_custody(
             raise ValueError
         custody = SequentialAgentExecutionCurrentnessCustody(
             _guard=_CURRENTNESS_CUSTODY_GUARD,
+            storage_provider=session._storage_provider,
+            expected_history=session._history,
             app_home=home,
             source_roots=source_roots,
             mounted_runtime=mounted_runtime,

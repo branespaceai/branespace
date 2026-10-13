@@ -11,6 +11,11 @@ from uuid import uuid4
 from branespace.app.cli.commands.agentic.agent_tool_consents import register_consent_parsers
 from branespace.app.cli.commands.agentic.agent_tool_setup import register_setup_parsers
 from branespace.app.cli.commands.common.administration import plugin_source_roots_from_args
+from branespace.app.runtime.storage.selection import select_core_storage
+from branespace.app.services.agents.tools.authority.consent_management import (
+    RememberedToolConsentService,
+)
+from branespace.app.services.agents.tools.preparation.storage import runtime_storage_provider
 from branespace.app.services.extensions.runtime import load_and_mount_plugin_runtime
 from branespace.app.services.governance.connections.catalog.sources import (
     CustomRemoteSourceCommands,
@@ -25,7 +30,9 @@ def register_agent_tool_parsers(
 ):
     tools = subcommands.add_parser("agent-tools", help="Manage Agent tool sources.")
     groups = tools.add_subparsers(dest="agent_tool_group", required=True)
-    register_consent_parsers(groups, add_home_argument=add_home_argument)
+    register_consent_parsers(
+        groups, add_home_argument=add_home_argument, service_factory=_consent_service
+    )
     register_setup_parsers(
         groups,
         add_home_argument=add_home_argument,
@@ -59,6 +66,12 @@ def register_agent_tool_parsers(
             )
 
 
+def _consent_service(home):
+    return RememberedToolConsentService(
+        storage_provider=select_core_storage(resolve_home(home)).conversation_storage()
+    )
+
+
 def run_remote_sources(args):
     mounted, exit_code = None, 1
     try:
@@ -67,7 +80,10 @@ def run_remote_sources(args):
         asyncio.run(mounted.start())
         if args.remote_source_action == "list":
             result = RemoteSourceInventory(
-                home=home, plugin_source_roots=roots, mounted_runtime=mounted
+                storage_provider=runtime_storage_provider(home, mounted.loading_result),
+                home=home,
+                plugin_source_roots=roots,
+                mounted_runtime=mounted,
             ).list(limit=args.limit, after_source_id=args.after_source_id)
             payload = asdict(result)
         else:
@@ -88,7 +104,10 @@ def run_remote_sources(args):
                     "authentication_class": args.authentication,
                 }
             commands = CustomRemoteSourceCommands(
-                home=home, plugin_source_roots=roots, mounted_runtime=mounted
+                storage_provider=runtime_storage_provider(home, mounted.loading_result),
+                home=home,
+                plugin_source_roots=roots,
+                mounted_runtime=mounted,
             )
             operation = {
                 "create": commands.create,

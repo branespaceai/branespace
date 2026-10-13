@@ -1,0 +1,283 @@
+"""Conversation intake -> real worker/model/MCP/model -> committed Run.
+
+Only human confirmation, synthetic model replies and the gateway's localhost
+socket destination are fixture seams. The selected host composition is real.
+"""
+
+import os
+import unittest
+from unittest.mock import patch
+from uuid import uuid4
+
+from branespace.app.services.agents.runs.function_tools.execution.coordinator import (
+    execute_function_tool_cli_launch,
+)
+from branespace.app.services.agents.tools.preparation.profile import prepare_function_tool_profile
+from branespace.app.services.governance.connections.execution.tools import (
+    RemoteFunctionToolExecutor,
+)
+from branespace.kernel.domain.extensions.runtime import MoveState, RunState
+from branespace.kernel.domain.governance.permissions import RiskClass
+from branespace.kernel.domain.substrate.operational_failures import OperationalStatusUnavailable
+from branespace.kernel.services.permissions.scoped_grants import ScopedPermissionGrantService
+from tests.integration.agents.function_tool_approval.worker import test_remote_worker as worker
+from tests.integration.agents.function_tool_preparation.storage import test_live_owner as initial
+from tests.integration.agents.function_tool_preparation.storage import test_profile
+from tests.integration.agents.function_tools.execution import test_model_moves as model
+from tests.integration.agents.function_tools.remote_storage import fixture
+from tests.support.extensions.mcp_gateway import fault_server, reply
+
+_CONFIRM = "branespace.app.services.agents.runs.function_tools.execution.cli_presenter._confirm_exact_cli_review"
+
+
+class SelectedRemoteLaunchContract(fixture.RemoteExecutionFixture):
+    authority = initial.LiveOwnerContract.authority
+    command = initial.LiveOwnerContract.command
+    arrange_intake = initial.LiveOwnerContract.arrange_intake
+    prepare_context = initial.LiveOwnerContract.prepare_context
+    prepare_owner = initial.LiveOwnerContract.prepare_owner
+
+    def setup_launch(self, setup):
+        with patch.object(model, "WORKER_SOURCE", worker.WORKER_SOURCE):
+            setup(self)
+
+    def prepare(self):
+        return prepare_function_tool_profile(**self.arguments(), remote_catalog=self.discovery)
+
+    def consume(self):
+        owner = self.prepare_owner()
+        with patch(initial._PRESENTER, return_value=True):
+            result = owner.present_and_consume()
+        self.assertEqual(result.state.value, "initialized")
+        self.launch_custody = result.custody
+        self.addCleanup(result.custody.close)
+        return result.custody
+
+    def launch_remote(self, *, static=False, approve=True, response=None):
+        self.arrange_profile(static=static)
+        binding = self.profile.record.document.function_tool_bindings.bindings[0]
+        self.source.set_response(
+            {
+                "schema_version": 1,
+                "response_kind": "tool_proposal",
+                "proposal": {
+                    "tool_alias": binding.definition.payload["tool_alias"],
+                    "arguments_json": '{"message":"synthetic request"}',
+                },
+            }
+        )
+        reviews = []
+
+        def confirm(review, **kwargs):
+            reviews.append(review)
+            self.assertEqual(review.approval.payload["source_class"], "remote_mcp")
+            self.assertNotIn(fixture.TOKEN, review.rendering)
+            if not approve:
+                self.source.set_response(worker.FINAL)
+            return approve
+
+        def behavior(body, headers):
+            self.assertEqual(body["method"], "tools/call")
+            if static:
+                self.assertEqual(headers["Authorization"], "Bearer " + fixture.TOKEN)
+            self.source.set_response(worker.FINAL)
+            if response is not None:
+                return response(body, headers)
+            return reply(body, {"content": [{"type": "text", "text": "private tool result"}]})
+
+        custody = self.consume()
+        with patch(_CONFIRM, confirm), fault_server(self.http, behavior) as seen:
+            result = execute_function_tool_cli_launch(custody)
+        self.assertTrue(custody._closed)
+        self.assertEqual(len(reviews), 1)
+        return result, seen
+
+    def run_remote(self, *, static=False):
+        result, seen = self.launch_remote(static=static)
+        self.assertEqual(result.state, "succeeded", result.reason_code)
+        self.assertEqual(len(seen), 1)
+        self.assertEqual(len(self.source.requests()), 2)
+        self.assertEqual(
+            self.source.requests()[-1]["tool_exchange"][-1]["text_content"], "private tool result"
+        )
+        with self.reopen().session(readonly=True) as reader, reader.read_snapshot():
+            self.assertIs(reader.runtime.get_run(result.run_id).state, RunState.COMPLETED)
+            moves = reader.runtime.list_moves_for_run(result.run_id)
+            self.assertEqual([m.state for m in moves], [MoveState.COMPLETED] * 3)
+            (record,) = reader.tool_invocations.list_for_run(result.run_id)
+            self.assertEqual(record.settlement["settlement"], "succeeded")
+            facts = repr(reader.events.list_events())
+            self.assertNotIn("private tool result", facts)
+            self.assertNotIn(fixture.TOKEN, facts)
+
+    def test_real_public_remote_run_reaches_selected_terminal_publication(self):
+        self.run_remote()
+
+    def test_reporting_failure_preserves_unknown_execution_and_withholds_healthy_status(self):
+        from branespace.app.server.features.operational_status import AppOperationalEndpoint
+
+        with patch(
+            "branespace.app.services.operational_failures.commands.service_for_session",
+            side_effect=RuntimeError("synthetic private reporting failure"),
+        ):
+            result, seen = self.launch_remote(
+                response=lambda body, _: reply(body, {"isError": True, "content": []})
+            )
+        self.assertEqual(result.state, "outcome_unknown", result.reason_code)
+        self.assertIsNone(result.response)
+        self.assertEqual(len(seen), 1)
+        self.assertEqual(len(self.source.requests()), 1)
+        with self.reopen().session(readonly=True) as reader, reader.read_snapshot():
+            (record,) = reader.tool_invocations.list_for_run(result.run_id)
+            self.assertIsNotNone(record.dispatch)
+            self.assertIsNone(record.settlement)
+            self.assertEqual(reader.operational_failures.active_count(), 0)
+            self.assertNotIn(
+                "synthetic private reporting failure", repr(reader.events.list_events())
+            )
+        self.assertTrue((self.home / "operational-status-unavailable").is_file())
+        endpoint = AppOperationalEndpoint(
+            app_home=self.home,
+            mounted_runtime=self.mounted,
+            plugin_source_roots=(self.root,),
+            storage_provider=self.reopen(),
+        )
+        with (
+            patch.object(self.http, "_open_connection") as opened,
+            self.assertRaises(OperationalStatusUnavailable),
+        ):
+            endpoint.status()
+        opened.assert_not_called()
+        with self.reopen().session(readonly=True) as reader, reader.read_snapshot():
+            self.assertEqual(reader.tool_invocations.list_for_run(result.run_id), (record,))
+
+    def test_real_static_remote_run_keeps_credentials_out_of_worker_and_events(self):
+        self.run_remote(static=True)
+        self.assertNotIn(fixture.TOKEN, repr(self.source.requests()))
+
+    def test_denial_finishes_without_remote_dispatch_or_invocation(self):
+        result, seen = self.launch_remote(approve=False)
+        self.assertEqual(result.state, "succeeded", result.reason_code)
+        self.assertEqual(seen, [])
+        self.assertEqual(len(self.source.requests()), 2)
+        observation = self.source.requests()[-1]["tool_exchange"][-1]
+        self.assertEqual(observation["diagnostic_code"], "approval_denied")
+        with self.reopen().session(readonly=True) as reader, reader.read_snapshot():
+            self.assertIs(reader.runtime.get_run(result.run_id).state, RunState.COMPLETED)
+            moves = reader.runtime.list_moves_for_run(result.run_id)
+            self.assertEqual([m.move_type for m in moves], ["agent.run.model_inference.v1"] * 2)
+            self.assertEqual(reader.tool_invocations.list_for_run(result.run_id), ())
+
+    def test_remote_error_keeps_unresolved_run_and_never_replays(self):
+        result, seen = self.launch_remote(
+            response=lambda body, _: reply(
+                body,
+                {"isError": True, "content": [{"type": "text", "text": "private partial error"}]},
+            )
+        )
+        self.assertEqual(result.state, "outcome_unknown", result.reason_code)
+        self.assertIsNone(result.response)
+        self.assertEqual(len(seen), 1)
+        self.assertEqual(len(self.source.requests()), 1)
+        with self.reopen().session(readonly=True) as reader, reader.read_snapshot():
+            self.assertIs(reader.runtime.get_run(result.run_id).state, RunState.RUNNING)
+            moves = reader.runtime.list_moves_for_run(result.run_id)
+            self.assertEqual([m.state for m in moves], [MoveState.COMPLETED, MoveState.RUNNING])
+            (record,) = reader.tool_invocations.list_for_run(result.run_id)
+            self.assertIsNotNone(record.dispatch)
+            self.assertIsNone(record.settlement)
+            failure = reader.operational_failures.get_active(
+                "mcp:" + record.reservation.payload["invocation_id"]
+            )
+            self.assertIsNotNone(failure)
+            self.assertEqual(failure.observation.outcome, "outcome_unknown")
+            self.assertNotIn("private partial error", repr(reader.events.list_events()))
+        with self.assertRaises(RuntimeError):
+            execute_function_tool_cli_launch(self.launch_custody)
+        # Restart/status/recovery consumes the real worker's retained fact;
+        # none of these operations can resume the model or remote invocation.
+        from branespace.app.server.features.operational_status import AppOperationalEndpoint
+        from tests.integration.substrate.operational.test_http_operational import (
+            AUTHORIZATION,
+            STATUS,
+            _client,
+        )
+
+        endpoint = AppOperationalEndpoint(
+            app_home=self.home,
+            mounted_runtime=self.mounted,
+            plugin_source_roots=(self.root,),
+            storage_provider=self.reopen(),
+        )
+        with (
+            patch.object(self.http, "_open_connection") as opened,
+            _client(endpoint) as client,
+        ):
+            status = client.get(STATUS, headers=AUTHORIZATION)
+            self.assertEqual(status.status_code, 200, status.text)
+            self.assertEqual(status.json()["unresolved_count"], 1)
+            response = client.post(
+                f"/api/v1/operational-failures/{failure.failure_id}/actions",
+                headers=AUTHORIZATION,
+                json=dict(
+                    action_id="check_request_outcome",
+                    expected_revision=failure.revision,
+                    request_id=str(uuid4()),
+                ),
+            )
+            self.assertEqual(response.status_code, 200, response.text)
+            self.assertFalse(response.json()["resolved"])
+            opened.assert_not_called()
+        self.assertEqual(len(self.source.requests()), 1)
+
+    def test_revocation_after_settlement_blocks_next_model_disclosure(self):
+        invoke = RemoteFunctionToolExecutor.invoke
+        revoked = []
+
+        def revoke_after(executor, **values):
+            result = invoke(executor, **values)
+            remote = self.profile.remote_tools[0]
+            authority = remote.authority_scope
+            with self.reopen().session() as writer:
+                ScopedPermissionGrantService(
+                    grants=writer.scoped_permissions, events=writer.events, transactions=writer
+                ).revoke(
+                    caller_plugin_id=self.profile.agent.caller_activation.plugin_id,
+                    capability_name="mcp.tool.invoke",
+                    risk_class=RiskClass.CRITICAL,
+                    authority_scope_schema_id=authority.schema_id,
+                    authority_scope_digest=authority.digest,
+                    actor_id="fixture.operator",
+                )
+            revoked.append(True)
+            return result
+
+        with patch.object(RemoteFunctionToolExecutor, "invoke", revoke_after):
+            result, seen = self.launch_remote()
+        self.assertEqual(revoked, [True])
+        self.assertNotEqual(result.state, "succeeded")
+        self.assertIsNone(result.response)
+        self.assertEqual(len(seen), 1)
+        self.assertEqual(len(self.source.requests()), 1)
+        with self.reopen().session(readonly=True) as reader, reader.read_snapshot():
+            (record,) = reader.tool_invocations.list_for_run(result.run_id)
+            self.assertEqual(record.settlement["settlement"], "succeeded")
+            self.assertIs(record.move.state, MoveState.COMPLETED)
+            self.assertEqual(len(reader.runtime.list_moves_for_run(result.run_id)), 2)
+
+
+class SQLiteRemoteLaunchTests(SelectedRemoteLaunchContract, unittest.TestCase):
+    def setUp(self):
+        self.setup_launch(test_profile.SQLiteProfileTests.setUp)
+
+    reopen = test_profile.SQLiteProfileTests.reopen
+
+
+@unittest.skipUnless(
+    os.environ.get("BRANESPACE_TEST_POSTGRES_ENV"), "disposable PostgreSQL required"
+)
+class PostgreSQLRemoteLaunchTests(SelectedRemoteLaunchContract, unittest.TestCase):
+    def setUp(self):
+        self.setup_launch(test_profile.PostgreSQLProfileTests.setUp)
+
+    reopen = test_profile.PostgreSQLProfileTests.reopen

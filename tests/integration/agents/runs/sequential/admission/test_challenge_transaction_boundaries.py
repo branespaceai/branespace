@@ -9,9 +9,11 @@ from pathlib import Path
 from threading import Event
 from unittest.mock import patch
 
+from branespace.app.runtime.storage.selection import select_core_storage
 from branespace.app.services.agents.runs.sequential.preparation.initial import (
     persistence as persistence,
 )
+from branespace.data_layer.sqlite.database import manager
 from branespace.data_layer.sqlite.database.manager import (
     connect_existing_database,
     database_path,
@@ -39,8 +41,9 @@ class SequentialAgentChallengeTransactionBoundaryTests(unittest.TestCase):
 
             observed_in_transaction: list[bool] = []
 
-            def expired_after_lock(connection: object) -> str:
-                observed_in_transaction.append(bool(connection.in_transaction))
+            def expired_after_lock(session, scope) -> str:
+                session.require_participants(scope)
+                observed_in_transaction.append(True)
                 return _EXPIRES
 
             with (
@@ -74,8 +77,9 @@ class SequentialAgentChallengeTransactionBoundaryTests(unittest.TestCase):
             assert challenge is not None
             observed_in_transaction: list[bool] = []
 
-            def expired_after_lock(connection: object) -> str:
-                observed_in_transaction.append(bool(connection.in_transaction))
+            def expired_after_lock(session, scope) -> str:
+                session.require_participants(scope)
+                observed_in_transaction.append(True)
                 return _EXPIRES
 
             with patch.object(
@@ -107,13 +111,14 @@ class SequentialAgentChallengeTransactionBoundaryTests(unittest.TestCase):
             custody = fixture.prepared.token_custody
             assert challenge is not None and custody is not None
             attempted_begin = Event()
-            real_connect = persistence.connect_existing_database
+            provider = select_core_storage(fixture.app_home).conversation_storage()
+            real_connect = manager.connect_existing_database
 
             def observed_connect(path: Path) -> _BeginObservedConnection:
                 return _BeginObservedConnection(real_connect(path), attempted_begin)
 
-            def expired_after_lock(connection: object) -> str:
-                self.assertTrue(connection.in_transaction)
+            def expired_after_lock(session, scope) -> str:
+                session.require_participants(scope)
                 return _EXPIRES
 
             with closing(real_connect(database_path(fixture.app_home))) as blocker:
@@ -121,7 +126,7 @@ class SequentialAgentChallengeTransactionBoundaryTests(unittest.TestCase):
                 try:
                     with (
                         patch.object(
-                            persistence,
+                            manager,
                             "connect_existing_database",
                             side_effect=observed_connect,
                         ),
@@ -135,6 +140,7 @@ class SequentialAgentChallengeTransactionBoundaryTests(unittest.TestCase):
                         future = executor.submit(
                             persistence.apply_cli_sequential_run_challenge_decision,
                             app_home=fixture.app_home,
+                            storage_provider=provider,
                             expected=challenge,
                             prepare_result=custody.prepare_result,
                             approval_phrase=sequential_run_cli_approval_phrase(
@@ -154,6 +160,7 @@ class SequentialAgentChallengeTransactionBoundaryTests(unittest.TestCase):
             self.assertEqual(
                 persistence.read_durable_sequential_run_challenge(
                     app_home=fixture.app_home,
+                    storage_provider=provider,
                     challenge_id=challenge.challenge_id,
                 ),
                 result,
@@ -165,14 +172,15 @@ class SequentialAgentChallengeTransactionBoundaryTests(unittest.TestCase):
             challenge = fixture.prepared.challenge
             custody = fixture.prepared.token_custody
             assert challenge is not None and custody is not None
-            real_connect = persistence.connect_existing_database
+            provider = select_core_storage(fixture.app_home).conversation_storage()
+            real_connect = manager.connect_existing_database
 
             def close_failing_connect(path: Path) -> _CloseFailingConnection:
                 return _CloseFailingConnection(real_connect(path))
 
             with (
                 patch.object(
-                    persistence,
+                    manager,
                     "connect_existing_database",
                     side_effect=close_failing_connect,
                 ),
@@ -187,6 +195,7 @@ class SequentialAgentChallengeTransactionBoundaryTests(unittest.TestCase):
             ):
                 persistence.apply_cli_sequential_run_challenge_decision(
                     app_home=fixture.app_home,
+                    storage_provider=provider,
                     expected=challenge,
                     prepare_result=custody.prepare_result,
                     approval_phrase=sequential_run_cli_approval_phrase(
@@ -197,6 +206,7 @@ class SequentialAgentChallengeTransactionBoundaryTests(unittest.TestCase):
 
             durable = persistence.read_durable_sequential_run_challenge(
                 app_home=fixture.app_home,
+                storage_provider=provider,
                 challenge_id=challenge.challenge_id,
             )
             assert durable is not None

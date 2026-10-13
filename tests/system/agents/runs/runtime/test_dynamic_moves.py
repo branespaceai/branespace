@@ -14,9 +14,6 @@ from branespace.app.services.agents.runs.sequential.execution.lifecycle.lifecycl
 from branespace.app.services.agents.runs.sequential.inspection.inspection import (
     SequentialAgentRunInspector,
 )
-from branespace.app.services.agents.runs.sequential.inspection.sqlite import (
-    SQLiteSequentialInspectionSnapshotReader,
-)
 from branespace.data_layer.sqlite.database.manager import (
     connect_existing_database,
     database_path,
@@ -27,6 +24,9 @@ from branespace.kernel.domain.agents.runs.agent_run_primitives import (
 )
 from branespace.kernel.domain.extensions.runtime import MoveState
 from tests.support.agents.sequential.runtime import sequential_runtime_fixture
+from tests.support.agents.storage_inspection.runs import (
+    SQLiteSequentialInspectionSnapshotReader,
+)
 
 
 class SequentialAgentDynamicMovesTests(unittest.TestCase):

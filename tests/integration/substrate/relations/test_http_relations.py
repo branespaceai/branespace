@@ -7,11 +7,11 @@ from pathlib import Path
 
 from fastapi.testclient import TestClient
 
+from branespace.app.runtime.storage.selection import initialize_selected_core
 from branespace.bootstrap.home.paths import ensure_home
 from branespace.data_layer.sqlite.database.manager import (
     connect_database,
     database_path,
-    initialize_database,
 )
 from branespace.data_layer.sqlite.substrate.branes.store import SQLiteBraneStore
 from branespace.data_layer.sqlite.substrate.events.store import SQLiteEventStore
@@ -32,7 +32,7 @@ class HttpRelationSurfaceTests(unittest.TestCase):
 
         with tempfile.TemporaryDirectory() as tmpdir:
             app_home = ensure_home(Path(tmpdir) / ".branespace")
-            initialize_database(app_home)
+            initialize_selected_core(app_home)
             source = create_brane(app_home, brane_type="core.message")
             first_derived = create_brane(app_home, brane_type="core.memory")
             second_derived = create_brane(app_home, brane_type="core.artifact")
@@ -76,7 +76,7 @@ class HttpRelationSurfaceTests(unittest.TestCase):
 
         with tempfile.TemporaryDirectory() as tmpdir:
             app_home = ensure_home(Path(tmpdir) / ".branespace")
-            initialize_database(app_home)
+            initialize_selected_core(app_home)
 
             response = TestClient(create_server_app(app_home=app_home)).get(
                 "/api/v1/relations",
@@ -93,7 +93,7 @@ class HttpRelationSurfaceTests(unittest.TestCase):
 
         with tempfile.TemporaryDirectory() as tmpdir:
             app_home = ensure_home(Path(tmpdir) / ".branespace")
-            initialize_database(app_home)
+            initialize_selected_core(app_home)
 
             response = TestClient(create_server_app(app_home=app_home)).get(
                 "/api/v1/relations",
@@ -114,7 +114,7 @@ class HttpRelationSurfaceTests(unittest.TestCase):
 
         with tempfile.TemporaryDirectory() as tmpdir:
             app_home = ensure_home(Path(tmpdir) / ".branespace")
-            initialize_database(app_home)
+            initialize_selected_core(app_home)
             source = create_brane(app_home, brane_type="core.message")
             derived = create_brane(app_home, brane_type="core.memory")
             valid = create_relation(app_home, source=source, derived=derived)
@@ -195,7 +195,7 @@ class HttpRelationSurfaceTests(unittest.TestCase):
 
         with tempfile.TemporaryDirectory() as tmpdir:
             app_home = ensure_home(Path(tmpdir) / ".branespace")
-            initialize_database(app_home)
+            initialize_selected_core(app_home)
             source = create_brane(app_home, brane_type="source")
             derived = create_brane(app_home, brane_type="derived")
             relation = create_relation(app_home, source=source, derived=derived)

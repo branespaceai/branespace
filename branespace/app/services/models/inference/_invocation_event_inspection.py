@@ -2,14 +2,8 @@
 
 from __future__ import annotations
 
-from pathlib import Path
 from typing import Any
 
-from branespace.data_layer.sqlite.substrate.events.store import (
-    EventReadError,
-    EventReadResult,
-    read_event_result_by_id,
-)
 from branespace.kernel.domain.agents.runs.capability_invocation_traces import (
     CAPABILITY_INVOCATION_TRACE_EVENT_SOURCE,
     CAPABILITY_INVOCATION_TRACED_EVENT_TYPE,
@@ -30,6 +24,9 @@ from branespace.kernel.domain.models.model_invocations import (
     ModelInvocationValidationError,
     parse_model_invocation_terminal_payload,
 )
+from branespace.kernel.domain.substrate.events import EventValidationError
+from branespace.kernel.ports.agents.conversation_storage import ConversationEventStore
+from branespace.kernel.ports.substrate.events import EventReadError, EventReadResult
 
 from .dtos import (
     CapabilityInvocationTraceInspectResult,
@@ -45,13 +42,13 @@ _MODEL_INVOCATION_TERMINAL_EVENT_TYPES = (
 
 
 def inspect_capability_invocation_trace_event(
-    db_path: Path,
+    events: ConversationEventStore,
     *,
     event_id: str,
 ) -> CapabilityInvocationTraceInspectResult:
     try:
-        result = read_event_result_by_id(db_path, event_id=event_id)
-    except EventReadError:
+        result = event_read_result(events, event_id)
+    except EventReadError, EventValidationError:
         return capability_trace_event_error(
             event_id=event_id,
             found=False,
@@ -63,13 +60,13 @@ def inspect_capability_invocation_trace_event(
 
 
 def inspect_delegation_intent_event(
-    db_path: Path,
+    events: ConversationEventStore,
     *,
     event_id: str,
 ) -> ModelInferenceDelegationIntentInspectResult:
     try:
-        result = read_event_result_by_id(db_path, event_id=event_id)
-    except EventReadError:
+        result = event_read_result(events, event_id)
+    except EventReadError, EventValidationError:
         return delegation_intent_event_error(
             event_id=event_id,
             found=False,
@@ -81,13 +78,13 @@ def inspect_delegation_intent_event(
 
 
 def inspect_terminal_model_invocation_event(
-    db_path: Path,
+    events: ConversationEventStore,
     *,
     event_id: str,
 ) -> TerminalModelInvocationEventInspectResult:
     try:
-        result = read_event_result_by_id(db_path, event_id=event_id)
-    except EventReadError:
+        result = event_read_result(events, event_id)
+    except EventReadError, EventValidationError:
         return terminal_event_error(
             event_id=event_id,
             found=False,
@@ -96,6 +93,20 @@ def inspect_terminal_model_invocation_event(
     if result is None:
         return terminal_event_not_found(event_id)
     return terminal_event_from_read_result(result)
+
+
+def event_read_result(events: ConversationEventStore, event_id: str) -> EventReadResult | None:
+    event = events.get_event(event_id)
+    if event is None:
+        return None
+    return EventReadResult(
+        event_id=event.id,
+        sequence=event.sequence,
+        event_type=event.event_type,
+        created_at=event.created_at,
+        event=event,
+        error=None,
+    )
 
 
 def delegation_intent_event_from_read_result(
@@ -271,6 +282,8 @@ def terminal_event_from_read_result(
         )
     try:
         payload = parse_model_invocation_terminal_payload(event.payload)
+        if event.event_type != f"kernel.model.invocation.{payload['terminal_state']}":
+            raise ModelInvocationValidationError("Terminal state contradicts the event type.")
     except ModelInvocationValidationError:
         return terminal_event_error(
             event_id=event.id,

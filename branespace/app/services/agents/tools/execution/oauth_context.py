@@ -1,6 +1,7 @@
 """Typed OAuth context owned by an already approved Agent tool invocation."""
 
 import time
+from contextlib import nullcontext
 from threading import get_ident
 
 from branespace.app.services.governance.authorizations.custody.resource import (
@@ -11,11 +12,6 @@ from branespace.app.services.governance.authorizations.custody.resource import (
 )
 from branespace.app.services.governance.authorizations.lifecycle.readiness import (
     OAuthResourceAuthorization,
-)
-from branespace.data_layer.sqlite.governance.authorizations.resource_use import (
-    inspect_tool_recipient_rejection,
-    invalidate_tool_recipient,
-    require_resource_reservation,
 )
 from branespace.kernel.domain.tools.agent.declarations.bindings import SavedToolBinding
 
@@ -73,16 +69,15 @@ class TypedToolOAuthContext(ProtectedResourceOAuthContext):
             and current.dispatch != self._dispatch
         ):
             raise TypedToolOAuthUnavailable
-        require_resource_reservation(
-            self._journal._store._connection,
-            self._journal._transactions,
-            current.reservation,
-            kind="tool",
-        )
+        journal = self._journal
+        storage = journal._storage
+        with storage.read_snapshot() if storage is not None else nullcontext():
+            journal._require_storage()
+            journal._store.require_oauth_fence(current.reservation)
 
     def _invalidate_recipient(self):
         journal = self._journal
-        with journal._transactions.transaction() as scope:
+        with journal._transaction() as scope:
             expected = journal.inspect(self._seal)
 
             def proved(observed):
@@ -95,19 +90,18 @@ class TypedToolOAuthContext(ProtectedResourceOAuthContext):
                 ):
                     raise TypedToolOAuthUnavailable
 
-            invalidated = invalidate_tool_recipient(
-                journal._store._connection,
-                journal._transactions,
+            invalidated = journal._store.invalidate_oauth_recipient(
                 scope=scope,
                 expected=expected,
                 require_evidence=proved,
             )
-        if (
-            inspect_tool_recipient_rejection(
-                journal._store._connection,
-                journal._transactions,
-                expected.reservation.payload["invocation_id"],
-            )
-            != invalidated
-        ):
-            raise TypedToolOAuthUnavailable
+        storage = journal._storage
+        with storage.read_snapshot() if storage is not None else nullcontext():
+            journal._require_storage()
+            if (
+                journal._store.inspect_oauth_recipient_rejection(
+                    expected.reservation.payload["invocation_id"]
+                )
+                != invalidated
+            ):
+                raise TypedToolOAuthUnavailable

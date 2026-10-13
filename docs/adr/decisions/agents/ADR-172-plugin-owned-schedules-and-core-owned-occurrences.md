@@ -13,6 +13,13 @@ qualification remain separate evidence.
 
 Amends: ADR-004, ADR-123, ADR-133, ADR-134, ADR-159, ADR-162, ADR-171
 
+## Context
+
+Users need recurring and future Agent submissions without keeping a conversation
+tab open. Calendar calculation is replaceable behavior, while Core must retain
+canonical occurrence claims, existing execution authority and uncertainty across
+browser refreshes and runtime interruption.
+
 ## Admission Gate
 
 - **Concrete pressure:** a locally configured task must start at a future time,

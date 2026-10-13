@@ -48,6 +48,7 @@ from branespace.kernel.domain.memory.memory_operations import (
     MEMORY_RECALL_CAPABILITY_NAME,
     MEMORY_REVECTORIZE_CAPABILITY_NAME,
 )
+from tests.support.substrate.home import sqlite_storage_provider
 
 TYPED_CAPABILITY_NAMES = (
     COMPUTER_EXECUTE_CAPABILITY_NAME,
@@ -204,6 +205,7 @@ class TypedCapabilityGenericExclusionTests(unittest.TestCase):
                 ) as prepare,
             ):
                 result = invoke_capability_provider(
+                    storage_provider=object(),
                     home=Path("/must/not/be/resolved"),
                     caller_plugin_id=CALLER_PLUGIN_ID,
                     capability_name=capability_name,
@@ -234,6 +236,7 @@ class TypedCapabilityGenericExclusionTests(unittest.TestCase):
                 ) as load_runtime,
             ):
                 prepared = prepare_capability_provider_invocation(
+                    storage_provider=object(),
                     home=Path("/must/not/be/resolved"),
                     caller_plugin_id=CALLER_PLUGIN_ID,
                     capability_name=capability_name,
@@ -392,6 +395,7 @@ class TypedCapabilityGenericExclusionTests(unittest.TestCase):
                 ) as trace,
             ):
                 result = invoke_capability_provider_with_trace(
+                    storage_provider=sqlite_storage_provider(Path("/must/not/be/resolved")),
                     home=Path("/must/not/be/resolved"),
                     caller_plugin_id=CALLER_PLUGIN_ID,
                     capability_name=capability_name,
@@ -477,8 +481,8 @@ class TypedCapabilityGenericExclusionTests(unittest.TestCase):
                     ),
                     patch(
                         "branespace.app.services.governance.capabilities.invocation_traces.commands."
-                        "inspect_database"
-                    ) as inspect_database,
+                        "connection_storage"
+                    ) as connection_storage,
                     patch(
                         "branespace.app.services.governance.capabilities.invocation_traces.commands."
                         "record_trace_event"
@@ -495,7 +499,7 @@ class TypedCapabilityGenericExclusionTests(unittest.TestCase):
                     generic_unsupported_reason(capability_name),
                 )
                 self.assertEqual(result.trace_state, "skipped")
-                inspect_database.assert_not_called()
+                connection_storage.assert_not_called()
                 record_trace.assert_not_called()
 
     def test_local_http_denies_before_preparation_or_idempotency(self) -> None:
@@ -519,6 +523,7 @@ class TypedCapabilityGenericExclusionTests(unittest.TestCase):
                     capability_name=capability_name,
                     payload=object(),
                     provider_id=PROVIDER_ID,
+                    storage_provider=sqlite_storage_provider(Path("/must/not/be/resolved")),
                 )
 
             self.assertEqual(result.command_origin, LOCAL_HTTP_COMMAND_ORIGIN)
@@ -551,6 +556,7 @@ class TypedCapabilityGenericExclusionTests(unittest.TestCase):
                 provider_id=" padded provider ",
             )
             direct = invoke_capability_provider(
+                storage_provider=object(),
                 home=Path("/must/not/be/resolved"),
                 caller_plugin_id=" padded caller ",
                 capability_name=capability_name,
@@ -582,6 +588,7 @@ class TypedCapabilityGenericExclusionTests(unittest.TestCase):
                 vault=None,
             )
             traced = invoke_capability_provider_with_trace(
+                storage_provider=sqlite_storage_provider(Path("/must/not/be/resolved")),
                 home=Path("/must/not/be/resolved"),
                 caller_plugin_id=" padded caller ",
                 capability_name=capability_name,

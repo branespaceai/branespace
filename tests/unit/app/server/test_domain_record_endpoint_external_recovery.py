@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import unittest
 import uuid
+from contextlib import nullcontext
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
@@ -50,6 +51,15 @@ class DomainRecordEndpointExternalRecoveryTests(unittest.TestCase):
             plugin_source_roots=(Path("/example/plugins"),),
             mounted_runtime=SimpleNamespace(),
             vault=SimpleNamespace(),
+        )
+        # This projection-only fixture mocks authority/catalogue/dispatch; selected
+        # storage is exercised by the paired-engine HTTP integration contract.
+        self.enterContext(
+            patch.object(
+                self.endpoint,
+                "_storage",
+                return_value=SimpleNamespace(snapshot=lambda: nullcontext(None)),
+            )
         )
         self.activated = SimpleNamespace(
             declaring_plugin_id=_PLUGIN_ID,

@@ -1,26 +1,50 @@
 """Disposable real router/classifier through HTTP to ordinary canonical turn acceptance."""
 
+import os
+import sqlite3
+import time
 import unittest
+from contextlib import contextmanager
 from dataclasses import replace
+from datetime import UTC, datetime, timedelta
+from threading import Event, Thread
 from types import SimpleNamespace
+from unittest.mock import patch
+from uuid import uuid4
 
 from fastapi.testclient import TestClient
 
+from branespace.app.server.application.local_storage import compose_agent_session_service
 from branespace.app.server.features.agents.agent_sessions.composition import AppAgentSessionEndpoint
 from branespace.app.server.features.agents.agent_sessions.routing import AppRoutingSessionEndpoint
-from branespace.app.services.agents.sessions import AgentSessionService
+from branespace.app.services.governance.identity.local import initialize_local_identity_in_session
 from branespace.surfaces.http.application.asgi import create_asgi_app
+from tests.integration.agents.routing import test_selected_storage as native
 from tests.integration.agents.routing.runtime_fixture import ROUTER_AVAILABLE, RuntimeFixture
 from tests.integration.agents.sessions.http_session_fixtures import route_services
+from tests.integration.substrate.persistence import test_runtime_storage as runtime_native
 
 
-@unittest.skipUnless(ROUTER_AVAILABLE, "standalone profile.router source not supplied")
-class MountedRoutingHandoffTests(unittest.TestCase):
+class MountedRoutingHandoffContract:
     def test_real_mounted_route_http_acceptance_and_duplicate_do_not_classify_twice(self):
-        fixture = RuntimeFixture()
+        self.exercise_route(scheduled=False)
+
+    def test_scheduled_mounted_route_links_one_occurrence_and_turn(self):
+        self.exercise_route(scheduled=True)
+
+    def exercise_route(self, *, scheduled):
+        with self.provider.session() as storage, storage.transaction() as scope:
+            initialize_local_identity_in_session(storage, scope=scope)
+        fixture = RuntimeFixture(storage_provider=self.provider)
         self.addCleanup(fixture.close)
         profile = fixture.create_profile()
-        service = AgentSessionService(app_home=fixture.home, plugin_source_roots=(fixture.root,))
+        service = compose_agent_session_service(
+            fixture.home,
+            (fixture.root,),
+            fixture.storage_provider,
+            full_personal=False,
+            native_statistics=None,
+        )
         scope = f"app_home:{fixture.home}"
         session = service.create_session(
             command_origin="local.http", authority_scope=scope, idempotency_key="new-session"
@@ -32,6 +56,7 @@ class MountedRoutingHandoffTests(unittest.TestCase):
             mounted_runtime=fixture.mounted,
             session_endpoint=endpoint,
             function_tool_endpoint=SimpleNamespace(require_surface=lambda **surface: surface),
+            execution=service._execution,
         )
         self.addCleanup(routing.close)
         services = replace(route_services(endpoint), routing_submission_endpoint=routing)
@@ -50,19 +75,208 @@ class MountedRoutingHandoffTests(unittest.TestCase):
                 "computer_allowance": 1,
                 "delegation_lifetime_seconds": 60,
             }
+            if scheduled:
+                from branespace.app.services.agents.scheduling.service import ScheduledTasks
+                from tests.integration.agents.pending_inputs.test_scheduled_tasks import Calendar
+
+                now = datetime(2026, 10, 4, 9, tzinfo=UTC)
+                schedules = ScheduledTasks(
+                    fixture.home, Calendar(), execution=service._execution, clock=lambda: now
+                )
+                schedules.save(
+                    schedule_id=str(uuid4()),
+                    expected_revision=0,
+                    active=True,
+                    definition=dict(
+                        title="Scheduled routing proof",
+                        provider_id="calendar.fixture",
+                        rule=dict(
+                            frequency="hourly",
+                            timezone="UTC",
+                            hour=9,
+                            minute=0,
+                            weekday=0,
+                            monthday=1,
+                            once_at="",
+                        ),
+                        conversation_mode="new",
+                        family="routing",
+                        submission=body,
+                    ),
+                )
+                now += timedelta(hours=1)
+                (occurrence,) = schedules.claim_due()
+                occurrence = schedules.bind_session(occurrence, session)
+                headers["Idempotency-Key"] = "scheduled-" + occurrence.occurrence_id
             accepted = client.post(path, headers=headers, json=body)
-            self.assertEqual(202, accepted.status_code, accepted.text)
+            if scheduled:
+                self.assertEqual(422, accepted.status_code, accepted.text)
+                surface = dict(
+                    authority_scope=scope,
+                    shell_origin=headers["Origin"],
+                    presenter_session_id=headers["Branespace-Presenter-Session-Id"],
+                )
+                command = dict(body)
+                command["text_blocks"] = tuple(block["text"] for block in command.pop("goal"))
+                routing.submit(
+                    session_id=session,
+                    idempotency_key=headers["Idempotency-Key"],
+                    **command,
+                    **surface,
+                )
+            else:
+                self.assertEqual(202, accepted.status_code, accepted.text)
             with routing._lock:
                 owners = tuple(routing._owners.values())
             for _, thread, _ in owners:
                 thread.join(10)
                 self.assertFalse(thread.is_alive())
-            final = client.get(path + "/submission", headers=headers)
-            self.assertEqual(200, final.status_code, final.text)
-            self.assertEqual("submitted", final.json()["state"], final.text)
-            self.assertEqual("act", final.json()["selected_target"]["alias"])
-            replay = client.post(path, headers=headers, json=body)
-            self.assertEqual(202, replay.status_code, replay.text)
-            self.assertEqual(final.json()["submission"], replay.json()["submission"])
+            if scheduled:
+                final = routing.read_submission(
+                    session_id=session, idempotency_key=headers["Idempotency-Key"], **surface
+                )
+                replay = routing.submit(
+                    session_id=session,
+                    idempotency_key=headers["Idempotency-Key"],
+                    **command,
+                    **surface,
+                )
+                self.assertEqual("submitted", final["state"], final)
+                self.assertEqual(final["submission"], replay["submission"])
+            else:
+                final = client.get(path + "/submission", headers=headers)
+                self.assertEqual(200, final.status_code, final.text)
+                self.assertEqual("submitted", final.json()["state"], final.text)
+                self.assertEqual("act", final.json()["selected_target"]["alias"])
+                replay = client.post(path, headers=headers, json=body)
+                self.assertEqual(202, replay.status_code, replay.text)
+                self.assertEqual(final.json()["submission"], replay.json()["submission"])
             self.assertEqual(1, len(fixture.model_calls()))
-            self.assertEqual(1, len(service.get_session(session_id=session).turns))
+            turns = service.get_session(session_id=session).turns
+            self.assertEqual(1, len(turns))
+            if scheduled:
+                with schedules.transaction() as store:
+                    recorded = store.occurrence(occurrence.occurrence_id)
+                    self.assertEqual(
+                        (recorded.state, recorded.turn_id), ("running", turns[0].turn_id)
+                    )
+
+
+@unittest.skipUnless(ROUTER_AVAILABLE, "standalone routing plugin required")
+class MountedRoutingHandoffTests(MountedRoutingHandoffContract, unittest.TestCase):
+    setUp = runtime_native.SQLiteRuntimeStorageTests.setUp
+
+    def test_unrelated_pending_commit_does_not_block_routing_context_snapshot(self):
+        from branespace.app.services.agents.routing import storage as route_storage
+        from branespace.app.services.agents.routing.inspection import inspect_router_binding
+        from branespace.app.services.agents.routing.submission_context import routing_context
+        from branespace.kernel.domain.agents.routing.attempts import RoutingAttempt
+        from branespace.kernel.domain.substrate.objects import ObjectId
+
+        fixture = RuntimeFixture(storage_provider=self.provider)
+        self.addCleanup(fixture.close)
+        profile = fixture.create_profile()
+        service = compose_agent_session_service(
+            fixture.home,
+            (fixture.root,),
+            self.provider,
+            full_personal=False,
+            native_statistics=None,
+        )
+        session_id = service.create_session(
+            command_origin="local.http",
+            authority_scope=f"app_home:{fixture.home}",
+            idempotency_key="snapshot-routing-session",
+        ).session.session_id
+        record = RoutingAttempt(
+            attempt_id=str(uuid4()),
+            session_id=session_id,
+            router_profile_id=profile.profile_id,
+            router_profile_revision=profile.revision,
+            request_key_digest="sha256:" + "a" * 64,
+            request_digest="sha256:" + "b" * 64,
+            submitted_content_object_id=ObjectId.from_bytes(b"synthetic").value,
+        )
+        with self.provider.session() as session, session.transaction() as scope:
+            session.routing_attempts.reserve(record, scope=scope)
+        binding = inspect_router_binding(
+            fixture.home,
+            profile.document.router_provider_id,
+            plugin_source_roots=(fixture.root,),
+            mounted_runtime=fixture.mounted,
+            storage_provider=self.provider,
+        )
+        binding.require_runtime_current(fixture.home, (fixture.root,))
+        # Bound this disposable transport's failed-read reproduction; changing
+        # the production connection timeout is not the remedy.
+        binding.publication._state.reader._connection.execute("PRAGMA busy_timeout = 100")
+        pending, errors = Event(), []
+
+        def writer():
+            try:
+                with self.provider.session() as session:
+                    session._connection.set_trace_callback(
+                        lambda sql: pending.set() if sql == "COMMIT" else None
+                    )
+                    with session.transaction():
+                        session.events.append(
+                            event_type="test.unrelated", source="test", actor_id=None, payload={}
+                        )
+            except BaseException as error:
+                errors.append(error)
+
+        original = route_storage.personal_turn_session
+
+        @contextmanager
+        def held_snapshot(*args, **kwargs):
+            thread = None
+            try:
+                with original(*args, **kwargs) as context:
+                    thread = Thread(target=writer)
+                    thread.start()
+                    self.assertTrue(pending.wait(3))
+                    # Confirm actual SQLite pending-writer contention, rather
+                    # than relying on when the writer thread was scheduled.
+                    deadline = time.monotonic() + 2
+                    probe = sqlite3.connect(self.provider.path, timeout=0, autocommit=True)
+                    try:
+                        while True:
+                            try:
+                                probe.execute("SELECT COUNT(*) FROM events").fetchone()
+                            except sqlite3.OperationalError as error:
+                                self.assertIn("locked", str(error))
+                                break
+                            self.assertLess(
+                                time.monotonic(), deadline, "writer did not reach pending commit"
+                            )
+                            time.sleep(0.005)
+                    finally:
+                        probe.close()
+                    yield context
+            finally:
+                if thread is not None:
+                    thread.join(5)
+                    self.assertFalse(thread.is_alive())
+                self.assertEqual(errors, [])
+
+        with patch.object(route_storage, "personal_turn_session", held_snapshot):
+            self.assertEqual(
+                routing_context(
+                    home=fixture.home,
+                    execution=service._execution,
+                    record=record,
+                    profile=profile,
+                    binding=binding,
+                ),
+                ((), None),
+            )
+
+
+@unittest.skipUnless(
+    ROUTER_AVAILABLE and os.environ.get("BRANESPACE_TEST_POSTGRES_ENV"),
+    "disposable PostgreSQL and routing plugin required",
+)
+class PostgreSQLMountedRoutingHandoffTests(MountedRoutingHandoffContract, unittest.TestCase):
+    setUp = native.PostgreSQLRoutingStorageTests.setUp
+    drop_namespace = native.PostgreSQLRoutingStorageTests.drop_namespace
+    reopen = native.PostgreSQLRoutingStorageTests.reopen

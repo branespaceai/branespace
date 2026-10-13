@@ -16,6 +16,7 @@ from uuid import uuid4
 import branespace.app.services.memory.operation_databases.database_facets as database_facets
 import branespace.app.services.memory.operation_invocations.recall_context as recall_invocations_recall_context_1
 import branespace.app.services.memory.operation_invocations.recall_execution as recall_invocations_recall_execution_2
+from branespace.app.runtime.storage.selection import select_core_storage
 from branespace.app.services.extensions.runtime import (
     ActivatedPluginManifestDigest,
     MountedPluginRuntime,
@@ -491,6 +492,7 @@ class MemoryRecallEmbeddingInvocationTests(unittest.TestCase):
                 nonlocal transaction_attempt_count
                 transaction_attempt_count += 1
                 revoke_memory_recall_authority(
+                    storage_provider=fixture.mounted_runtime.loading_result._publication_metadata.storage_provider,
                     home=fixture.app_home,
                     caller_plugin_id=fixture.participant.binding.caller_plugin_id,
                     selection=fixture.participant.selection,
@@ -603,6 +605,7 @@ def _build_fixture(root: Path) -> _Fixture:
         selection=selection,
     )
     grant_memory_recall_authority(
+        storage_provider=runtime._publication_metadata.storage_provider,
         home=app_home,
         caller_plugin_id=CALLER_PLUGIN_ID,
         selection=selection,
@@ -610,6 +613,7 @@ def _build_fixture(root: Path) -> _Fixture:
         plugin_source_roots=(source_root,),
     )
     grant_model_embedding_authority(
+        storage_provider=select_core_storage(app_home).conversation_storage(),
         home=app_home,
         caller_plugin_id=MEMORY_PROVIDER_PLUGIN_ID,
         provider_id=EMBEDDING_PROVIDER_ID,
@@ -655,6 +659,7 @@ def _invoke(
 
 def _revoke_embedding_authority(fixture: _Fixture) -> None:
     revoke_model_embedding_authority(
+        storage_provider=select_core_storage(fixture.app_home).conversation_storage(),
         home=fixture.app_home,
         caller_plugin_id=MEMORY_PROVIDER_PLUGIN_ID,
         provider_id=EMBEDDING_PROVIDER_ID,

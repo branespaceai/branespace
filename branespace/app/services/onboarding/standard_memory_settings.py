@@ -48,11 +48,13 @@ def inspect_standard_memory_settings_currentness(
     *,
     home: Path | None,
     plugin_source_roots: Iterable[Path],
+    storage_provider,
 ) -> StandardMemorySettingsCurrentness:
     try:
         snapshot = get_plugin_settings(
             home=home,
             plugin_id=LOCAL_MEMORY_PLUGIN_ID,
+            storage_provider=storage_provider,
         ).snapshot
     except PluginSettingsNotFoundError:
         return StandardMemorySettingsCurrentness(state="missing", snapshot=None)
@@ -61,6 +63,7 @@ def inspect_standard_memory_settings_currentness(
         home=home,
         plugin_source_roots=plugin_source_roots,
         plugin_id=LOCAL_MEMORY_PLUGIN_ID,
+        storage_provider=storage_provider,
     )
     state: StandardMemorySettingsState = (
         "current"

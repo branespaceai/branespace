@@ -2,7 +2,6 @@
 
 import asyncio
 import json
-import shutil
 import unittest
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing, contextmanager
@@ -15,6 +14,7 @@ from unittest.mock import patch
 
 from fastapi.testclient import TestClient
 
+from branespace.app.runtime.storage.selection import initialize_selected_core, select_core_storage
 from branespace.app.server.features.governance.computer_delegation_policy import (
     AppComputerDelegationPolicyEndpoint,
 )
@@ -28,7 +28,6 @@ from branespace.data_layer.sqlite.database.manager import (
     connect_existing_database,
     connect_readonly_database,
     database_path,
-    initialize_database,
 )
 from branespace.data_layer.sqlite.governance.computer_delegation_policy import (
     SQLiteComputerDelegationPolicyStore,
@@ -58,23 +57,13 @@ CUSTOM = {
 
 
 class ComputerDelegationPolicyHttpTests(unittest.TestCase):
-    @classmethod
-    def setUpClass(cls):
-        cls.template = TemporaryDirectory()
-        cls.template_home = Path(cls.template.name)
-        initialize_database(cls.template_home)
-
-    @classmethod
-    def tearDownClass(cls):
-        cls.template.cleanup()
-
     def setUp(self):
         self.directory = TemporaryDirectory()
         self.addCleanup(self.directory.cleanup)
         self.home = Path(self.directory.name)
-        database_path(self.home).parent.mkdir()
-        shutil.copyfile(database_path(self.template_home), database_path(self.home))
-        self.endpoint = AppComputerDelegationPolicyEndpoint(app_home=self.home)
+        initialize_selected_core(self.home)
+        self.provider = select_core_storage(self.home).conversation_storage()
+        self.endpoint = AppComputerDelegationPolicyEndpoint(storage_provider=self.provider)
         self.services = HttpServices(
             status_service=StaticStatusService(
                 KernelStatus(
@@ -95,7 +84,10 @@ class ComputerDelegationPolicyHttpTests(unittest.TestCase):
     def events(self):
         with closing(connect_readonly_database(database_path(self.home))) as db:
             return tuple(
-                db.execute("SELECT event_type, payload_json FROM events ORDER BY sequence")
+                db.execute(
+                    "SELECT event_type, payload_json FROM events "
+                    "WHERE event_type = 'kernel.setting.set' ORDER BY sequence"
+                )
             )
 
     def test_absent_read_is_pure_and_save_survives_fresh_endpoint_and_cas(self):
@@ -118,7 +110,9 @@ class ComputerDelegationPolicyHttpTests(unittest.TestCase):
         self.assertEqual(saved.status_code, 200, saved.text)
         revision = saved.json()["revision"]
         self.assertGreater(revision, 0)
-        recovered = AppComputerDelegationPolicyEndpoint(app_home=self.home).inspect()
+        recovered = AppComputerDelegationPolicyEndpoint(
+            storage_provider=select_core_storage(self.home).conversation_storage()
+        ).inspect()
         self.assertEqual((recovered.revision, recovered.policy), (revision, CUSTOM))
         self.assertEqual(self.put(BASELINE).status_code, 409)
         self.assertEqual(self.put(CUSTOM, revision).json(), saved.json())
@@ -199,18 +193,12 @@ class ComputerDelegationPolicyHttpTests(unittest.TestCase):
 
         with (
             patch(
-                "branespace.app.server.application.main.AppComputerDelegationPolicyEndpoint",
-                wraps=AppComputerDelegationPolicyEndpoint,
-            ) as endpoint,
-            patch(
-                "branespace.app.server.application.main."
-                "generate_local_http_command_authority_token",
+                "branespace.app.server.application.main._generate_http_command_authority_secret",
                 return_value="disposable-policy-authority",
             ),
             patch("socket.getaddrinfo", side_effect=AssertionError("Unexpected DNS")),
         ):
             app = create_server_app(app_home=self.home)
-            endpoint.assert_called_once_with(app_home=self.home)
             client = TestClient(app)
             self.addCleanup(client.close)
             self.assertEqual(client.get(PATH).status_code, 401)
@@ -219,7 +207,15 @@ class ComputerDelegationPolicyHttpTests(unittest.TestCase):
             self.assertEqual(response.status_code, 200, response.text)
             self.assertEqual(response.json()["policy"], BASELINE)
             self.assertIsNone(response.json()["revision"])
-        self.assertEqual(self.events(), ())
+            saved = client.put(
+                PATH, headers=HEADERS, json={"expected_revision": None, "policy": CUSTOM}
+            )
+            self.assertEqual(saved.status_code, 200, saved.text)
+        self.assertEqual(
+            inspect_computer_delegation_policy(storage_provider=self.provider).policy.value(),
+            CUSTOM,
+        )
+        self.assertEqual(len(self.events()), 1)
 
     def test_initial_policy_is_saved_and_retired_endpoint_is_absent(self):
         first = self.put(BASELINE).json()
@@ -244,7 +240,10 @@ class ComputerDelegationPolicyHttpTests(unittest.TestCase):
         self.assertEqual(self.events(), ())
         with self.assertRaises(ComputerDelegationPolicyRejected):
             replace_computer_delegation_policy(
-                home=self.home, expected_revision=None, policy=BASELINE, command_origin="plugin"
+                storage_provider=select_core_storage(self.home).conversation_storage(),
+                expected_revision=None,
+                policy=BASELINE,
+                command_origin="plugin",
             )
         self.assertEqual(self.events(), ())
 
@@ -293,7 +292,7 @@ class ComputerDelegationPolicyHttpTests(unittest.TestCase):
             barrier.wait()
             try:
                 return replace_computer_delegation_policy(
-                    home=self.home,
+                    storage_provider=select_core_storage(self.home).conversation_storage(),
                     expected_revision=None,
                     policy=BASELINE | {"maximum_computer_allowance": allowance},
                     command_origin="local.http",
@@ -339,14 +338,17 @@ class ComputerDelegationPolicyHttpTests(unittest.TestCase):
         self.assertEqual(response.status_code, 503)
         self.assertEqual(response.json()["detail"], "computer_delegation_policy_outcome_unknown")
         self.assertEqual(len(self.events()), 1)
-        inspected = inspect_computer_delegation_policy(home=self.home)
+        inspected = inspect_computer_delegation_policy(
+            storage_provider=select_core_storage(self.home).conversation_storage()
+        )
         self.assertEqual(inspected.policy.value(), CUSTOM)
         self.assertEqual(self.put(CUSTOM).status_code, 409)
         self.assertEqual(len(self.events()), 1)
 
     def test_database_or_unconfigured_service_errors_never_fallback(self):
-        with patch(
-            "branespace.app.services.governance.computer_delegation_policy.service.connect_readonly_database",
+        with patch.object(
+            type(self.provider),
+            "session",
             side_effect=OSError("synthetic private failure"),
         ):
             response = self.client.get(PATH, headers=HEADERS)

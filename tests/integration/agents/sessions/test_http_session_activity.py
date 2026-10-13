@@ -12,15 +12,17 @@ from unittest.mock import Mock, patch
 from fastapi.testclient import TestClient
 from httpx import ASGITransport, AsyncClient
 
+from branespace.app.runtime.storage.selection import initialize_selected_core
 from branespace.app.server.features.agents.agent_sessions import (
     AgentSessionWorker,
     AppAgentSessionEndpoint,
 )
 from branespace.app.services.agents.sessions import (
     AgentSessionActivityHub,
+    AgentSessionService,
     read_agent_session_corpus_revision,
 )
-from branespace.data_layer.sqlite.database.manager import connect_database, initialize_database
+from branespace.data_layer.sqlite.database.manager import connect_database, database_path
 from branespace.data_layer.sqlite.extensions.runtime.store import SQLiteRuntimeStore
 from branespace.data_layer.sqlite.feedback.store import SQLiteFeedbackStore
 from branespace.data_layer.sqlite.substrate.branes.store import SQLiteBraneStore
@@ -854,7 +856,8 @@ class CorpusRevisionFeedbackTests(unittest.TestCase):
         directory = tempfile.TemporaryDirectory()
         self.addCleanup(directory.cleanup)
         self.home = Path(directory.name)
-        self.connection = connect_database(initialize_database(self.home))
+        initialize_selected_core(self.home)
+        self.connection = connect_database(database_path(self.home))
         self.addCleanup(self.connection.close)
         self.events = SQLiteEventStore(self.connection)
         self.transactions = SQLiteUnitOfWork(self.connection)
@@ -874,9 +877,10 @@ class CorpusRevisionFeedbackTests(unittest.TestCase):
             strength=1,
             expected_revision=0,
         )
-        # This read endpoint requires only the service's installation coordinate.
         self.app = route_app(
-            AppAgentSessionEndpoint(service=SimpleNamespace(app_home=self.home), worker=None)
+            AppAgentSessionEndpoint(
+                service=AgentSessionService(app_home=self.home, plugin_source_roots=()), worker=None
+            )
         )
 
     def record_feedback(self) -> int:

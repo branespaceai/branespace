@@ -1,0 +1,439 @@
+import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
+import { createHash, webcrypto } from "node:crypto";
+import type { StorageSetupChoice, StorageSetupSnapshot } from "../../../contracts/onboarding/storageSetup";
+import { blank, button, deferred, disposers, input, localChoice, managed, mount, operations, personal, personalPostgresql, prepared, type } from "./storageSetupFixtures";
+
+beforeEach(() => { vi.stubGlobal("ResizeObserver", class { observe() {} unobserve() {} disconnect() {} }); vi.spyOn(window, "scrollTo").mockImplementation(() => {}); });
+afterEach(() => { disposers.splice(0).forEach(dispose => dispose()); document.body.replaceChildren(); localStorage.clear(); vi.useRealTimers(); vi.restoreAllMocks(); vi.unstubAllGlobals(); });
+
+function radio(label: string): HTMLInputElement {
+  const found = document.querySelector<HTMLInputElement>(`input[type="radio"][aria-label="${label}"]`);
+  if (!found) throw new Error(`Missing database choice: ${label}`); return found;
+}
+async function selectAdapter(label: string) { radio(label).click(); }
+async function connectionStep(api = operations()) {
+  mount(api); await vi.waitFor(() => expect(radio("Personal PostgreSQL")).toBeTruthy());
+  await selectAdapter("Personal PostgreSQL"); button("Next: Connection").click();
+  const choice = blank.profiles.find(item => item.label === "Personal PostgreSQL")!;
+  for (const field of choice.fields) if (field.kind === "text") type(field.label, String(personalPostgresql.destination![field.key]));
+  return choice;
+}
+
+describe("native database setup", () => {
+  test("Oracle switches between service name and SID without retaining an inactive identifier", async () => {
+    const choice: StorageSetupChoice = { ...localChoice, engine: "oracle", provider_id: "fixture.oracle", is_default: false,
+      label: "Personal Oracle", destination_kind: "coordinates", fields: [
+        { key: "connection_type", label: "Oracle connection identifier", kind: "choice", default: "service-name", section: "connection",
+          choices: [{ value: "service-name", label: "Service name" }, { value: "sid", label: "SID" }] },
+        { key: "service_name", label: "Oracle service name", kind: "text", default: "", limit: 255, section: "connection", when: { key: "connection_type", value: "service-name" } },
+        { key: "sid", label: "Oracle SID", kind: "text", default: "", limit: 255, section: "connection", when: { key: "connection_type", value: "sid" } },
+      ] };
+    const api = operations({ ...blank, profiles: [localChoice, choice] }); mount(api);
+    await vi.waitFor(() => expect(radio("Personal Oracle")).toBeTruthy()); radio("Personal Oracle").click(); button("Next: Connection").click();
+    expect(input("Oracle service name").required).toBe(true);
+    type("Oracle service name", "FREEPDB1"); type("Runtime account password", "synthetic"); radio("SID").click();
+    expect(input("Oracle SID").required).toBe(true); expect(input("Oracle SID").value).toBe("");
+    expect(input("Runtime account password").value).toBe(""); expect(() => input("Oracle service name")).toThrow();
+    type("Oracle SID", "FREE"); radio("Service name").click();
+    expect(input("Oracle service name").value).toBe(""); radio("SID").click(); expect(input("Oracle SID").value).toBe("");
+    type("Oracle SID", "FREE"); type("Runtime account password", "synthetic"); type("Migration account password", "synthetic"); button("Next: Review").click();
+    await vi.waitFor(() => expect(api.prepare).toHaveBeenCalledExactlyOnceWith(choice, { connection_type: "sid", service_name: "", sid: "FREE" }));
+  });
+  test.each([false, true])("completed setup keeps its Open action when expiry precedes acknowledgement: %s", async lateAck => {
+    const api = operations({ ...prepared(), state: "personal_ready", intent: { ...personal, state: "published" } });
+    const pending = deferred<void>(); api.continueToCore.mockReturnValue(pending.promise);
+    api.expiresAt = new Date(Date.now() + 1000).toISOString(); vi.useFakeTimers(); mount(api);
+    await vi.advanceTimersByTimeAsync(0); button("Open Branespace").click();
+    if (lateAck) await vi.advanceTimersByTimeAsync(1001);
+    pending.resolve(); await vi.advanceTimersByTimeAsync(1001);
+    expect(document.body.textContent).toContain("Storage setup is complete"); expect(button("Open Branespace").disabled).toBe(false);
+    expect(api.continueToCore).toHaveBeenCalledOnce(); expect(api.create).not.toHaveBeenCalled();
+  });
+  test("connection testing uses transient passwords without preparing or creating storage", async () => {
+    const api = operations(); const choice = await connectionStep(api);
+    const pending = deferred<StorageSetupSnapshot>(); api.testConnection.mockReturnValue(pending.promise);
+    const store = vi.spyOn(Storage.prototype, "setItem");
+    expect(button("Test connection").type).toBe("button");
+    expect(button("Next: Review").type).toBe("submit");
+    type("Runtime account password", "synthetic-runtime"); type("Migration account password", "synthetic-operator");
+    button("Test connection").click();
+    expect(input("Runtime account password").value).toBe("synthetic-runtime");
+    expect(api.testConnection).toHaveBeenCalledExactlyOnceWith(choice, personalPostgresql.destination,
+      { runtime: "synthetic-runtime", operator: "synthetic-operator" }, expect.any(String));
+    expect(button("Test connection").disabled).toBe(true); expect(button("Next: Review").disabled).toBe(true);
+    const id = api.testConnection.mock.calls[0][3];
+    pending.resolve({ ...blank, operation: { state: "completed", error_code: null, connection_test_id: id } });
+    await vi.waitFor(() => expect(document.body.textContent).toContain("Connection test passed"));
+    expect(store).not.toHaveBeenCalled(); expect(api.prepare).not.toHaveBeenCalled(); expect(api.create).not.toHaveBeenCalled();
+    type("Database host", "changed.example.test");
+    expect(document.body.textContent).not.toContain("Connection test passed");
+    expect(input("Runtime account password").value).toBe("");
+    expect(api.testConnection).toHaveBeenCalledOnce();
+  });
+  test("a failed or mismatched test never presents connection success", async () => {
+    const api = operations(); await connectionStep(api);
+    api.testConnection.mockImplementation(async (_choice, _destination, _passwords, id) =>
+      ({ ...blank, operation: { state: "unavailable", error_code: "target_unavailable", connection_test_id: id } }));
+    type("Runtime account password", "synthetic-runtime"); type("Migration account password", "synthetic-operator");
+    button("Test connection").click();
+    await vi.waitFor(() => expect(document.body.textContent).toContain("Connection test failed"));
+    expect(document.querySelector(".storage-setup > .br-dialog-window__footer")?.textContent).toContain("TLS trust");
+    expect(document.body.textContent).not.toContain("Connection test passed");
+    expect(api.create).not.toHaveBeenCalled(); expect(api.prepare).not.toHaveBeenCalled();
+    api.testConnection.mockResolvedValue({ ...blank, operation: { state: "completed", error_code: null, connection_test_id: "20000000-0000-4000-8000-000000000002" } });
+    type("Runtime account password", "synthetic-runtime"); type("Migration account password", "synthetic-operator");
+    button("Test connection").click();
+    await vi.waitFor(() => expect(button("Test connection").disabled).toBe(false));
+    expect(document.body.textContent).not.toContain("Connection test passed");
+  });
+  test("test credentials disappear when setup authority expires", async () => {
+    const api = operations(); api.expiresAt = new Date(Date.now() + 60_000).toISOString();
+    vi.useFakeTimers(); await connectionStep(api);
+    type("Runtime account password", "synthetic-transient");
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(document.querySelector('input[type="password"]')).toBeNull();
+    expect(document.body.textContent).toContain("Open a new setup link");
+    expect(api.testConnection).not.toHaveBeenCalled();
+  });
+  test("transport choices clear hidden trust and credentials while defaults need no CA", async () => {
+    const api = operations(); const choice = await connectionStep(api);
+    expect(radio("TLS · verify server identity").checked).toBe(true);
+    expect(document.querySelector('[aria-label="CA certificate SHA-256"]')).toBeNull();
+    type("Runtime account password", "synthetic-runtime"); type("Migration account password", "synthetic-operator");
+    radio("Local TCP · this computer only").click();
+    expect(input("Runtime account password").value).toBe("");
+    expect(document.body.textContent).not.toContain("Custom CA certificate (optional)");
+    type("Runtime account password", "synthetic-runtime"); type("Migration account password", "synthetic-operator");
+    api.prepare.mockResolvedValue(prepared({ ...personalPostgresql, destination: { ...personalPostgresql.destination, transport: "local-tcp", tls_ca_certificate: "" } }));
+    button("Next: Review").click();
+    await vi.waitFor(() => expect(api.prepare).toHaveBeenCalledExactlyOnceWith(choice, { ...personalPostgresql.destination, transport: "local-tcp", tls_ca_certificate: "" }));
+    expect(input("Runtime account password").value).toBe("synthetic-runtime");
+    expect(document.querySelector(".ui-key-value-table")?.textContent).toContain("Local TCP · this computer only");
+    expect(document.querySelector(".ui-key-value-table")?.textContent).not.toContain("Custom CA");
+    expect(api.create).not.toHaveBeenCalled();
+    button("Create database storage").click();
+    await vi.waitFor(() => expect(api.create).toHaveBeenCalledOnce());
+  });
+  test("CA selection calculates its checksum and rejects private-key files", async () => {
+    vi.stubGlobal("crypto", webcrypto);
+    const api = operations(); await connectionStep(api);
+    expect(document.querySelector('input[type="file"]')).toBeNull();
+    expect(document.body.textContent).toContain("no certificate file is needed");
+    const custom = document.querySelector<HTMLInputElement>('input[type="checkbox"][aria-label="Use a custom CA certificate"]')!;
+    custom.click();
+    const picker = input("Select public CA certificate");
+    expect(picker.required).toBe(true); expect(picker.checkValidity()).toBe(false);
+    type("Runtime account password", "synthetic-runtime"); type("Migration account password", "synthetic-operator");
+    button("Test connection").click(); button("Next: Review").click();
+    expect(api.testConnection).not.toHaveBeenCalled(); expect(api.prepare).not.toHaveBeenCalled();
+    const select = (pem: string) => {
+      const bytes = new TextEncoder().encode(pem);
+      const file = new File([pem], "synthetic-ca.pem");
+      Object.defineProperty(file, "arrayBuffer", { value: async () => bytes.buffer });
+      Object.defineProperty(picker, "files", { configurable: true, value: [file] });
+      picker.dispatchEvent(new Event("change", { bubbles: true }));
+    };
+    select("-----BEGIN PRIVATE KEY-----\nsynthetic\n-----END PRIVATE KEY-----\n");
+    await vi.waitFor(() => expect(document.body.textContent).toContain("Private keys are not accepted"));
+    expect(picker.validity.customError).toBe(true); expect(api.testConnection).not.toHaveBeenCalled();
+    // This public-shaped fixture proves browser byte handling; the native adapter validates X.509.
+    const pem = "-----BEGIN CERTIFICATE-----\nY2VydGlmaWNhdGU=\n-----END CERTIFICATE-----\n";
+    select(pem);
+    await vi.waitFor(() => expect(document.body.textContent).toContain(createHash("sha256").update(pem).digest("hex")));
+    expect(picker.validity.customError).toBe(false);
+    expect(picker.required).toBe(false);
+    expect(button("Use default trust").dataset.variant).toBe("secondary");
+    button("Use default trust").click();
+    expect(custom.checked).toBe(false); expect(document.querySelector('input[type="file"]')).toBeNull();
+    expect(document.activeElement).toBe(custom);
+    expect(document.body.textContent).not.toContain("SHA-256 (calculated):");
+    expect(document.body.textContent).toContain("no certificate file is needed");
+  });
+  test("leaving custom trust discards an unfinished file read and its validation state", async () => {
+    const api = operations(); await connectionStep(api);
+    const custom = document.querySelector<HTMLInputElement>('input[type="checkbox"][aria-label="Use a custom CA certificate"]')!;
+    custom.click();
+    const pending = deferred<ArrayBuffer>();
+    const file = new File(["synthetic"], "pending.pem");
+    Object.defineProperty(file, "arrayBuffer", { value: () => pending.promise });
+    const picker = input("Select public CA certificate");
+    Object.defineProperty(picker, "files", { value: [file] });
+    picker.dispatchEvent(new Event("change", { bubbles: true }));
+    expect(picker.validity.customError).toBe(true);
+    button("Use default trust").click();
+    pending.resolve(new TextEncoder().encode("-----BEGIN CERTIFICATE-----\nY2VydGlmaWNhdGU=\n-----END CERTIFICATE-----\n").buffer);
+    await pending.promise;
+    expect(custom.checked).toBe(false);
+    expect(document.body.textContent).not.toContain("SHA-256 (calculated):");
+    custom.click(); expect(input("Select public CA certificate").validity.customError).toBe(false);
+    radio("Local TCP · this computer only").click();
+    expect(document.querySelector('input[type="checkbox"][aria-label="Use a custom CA certificate"]')).toBeNull();
+    radio("TLS · verify server identity").click();
+    expect(document.querySelector<HTMLInputElement>('input[type="checkbox"][aria-label="Use a custom CA certificate"]')!.checked).toBe(false);
+    expect(document.querySelector('input[type="file"]')).toBeNull();
+  });
+  test("a bookmark offers native re-open guidance without setup operations", () => {
+    mount(); expect(document.body.textContent).toContain("Open a new setup link");
+    expect(document.querySelector("form")).toBeNull(); expect(document.querySelector('input[type="password"]')).toBeNull();
+  });
+  test("defaults to personal SQLite and requires separate review and Create", async () => {
+    const api = operations(); mount(api);
+    await vi.waitFor(() => expect(radio("Personal SQLite").checked).toBe(true));
+    const footer = document.querySelector(".storage-setup > .br-dialog-window__footer")!;
+    expect(footer.textContent).toContain("Step 1 of 2");
+    expect(button("Back").disabled).toBe(true);
+    expect(footer.contains(button("Next: Review"))).toBe(true);
+    expect(button("Next: Review").form?.id).toBe(button("Next: Review").getAttribute("form"));
+    expect(api.prepare).not.toHaveBeenCalled(); expect(api.create).not.toHaveBeenCalled();
+    button("Next: Review").click(); await vi.waitFor(() => expect(api.prepare).toHaveBeenCalledExactlyOnceWith(localChoice, null));
+    expect(footer.textContent).toContain("Step 2 of 2");
+    expect(footer.contains(button("Create database storage"))).toBe(true);
+    expect(document.body.textContent).not.toContain("account password"); expect(api.create).not.toHaveBeenCalled();
+    button("Create database storage").click(); await vi.waitFor(() => expect(api.create).toHaveBeenCalledExactlyOnceWith(personal, {}));
+    expect(document.body.textContent).toContain("Personal storage is ready");
+    expect(api.continueToCore).not.toHaveBeenCalled(); button("Open Branespace").click();
+    await vi.waitFor(() => expect(api.continueToCore).toHaveBeenCalledExactlyOnceWith({ intent_id: personal.intent_id, expected_revision: 4 }));
+    expect(document.body.textContent).toContain("Storage setup is complete");
+    expect(button("Open Branespace").disabled).toBe(false);
+    expect(button("Open Branespace").closest(".ui-alert")).not.toBeNull();
+    expect(api.dispose).toHaveBeenCalled();
+  });
+  test("password entry clears immediately and never persists browser values", async () => {
+    const api = operations(prepared(managed)); const pending = deferred<StorageSetupSnapshot>(); api.create.mockReturnValue(pending.promise);
+    const store = vi.spyOn(Storage.prototype, "setItem"); mount(api);
+    await vi.waitFor(() => expect(input("Runtime account password")).toBeTruthy());
+    type("Runtime account password", "synthetic-runtime"); type("Migration account password", "synthetic-operator");
+    button("Create database storage").click();
+    expect(input("Runtime account password").value).toBe(""); expect(input("Migration account password").value).toBe("");
+    expect(api.create).toHaveBeenCalledExactlyOnceWith(managed, { runtime: "synthetic-runtime", operator: "synthetic-operator" });
+    expect(store).not.toHaveBeenCalled();
+    pending.resolve({ ...prepared(managed), state: "managed_storage_ready", intent: { ...managed, state: "published", revision: 7 } });
+    await vi.waitFor(() => expect(document.body.textContent).toContain("Managed storage is ready"));
+    expect(document.body.textContent).toContain("Configure the service’s TLS listener");
+    expect(document.body.textContent).not.toContain("Personal storage is ready");
+  });
+  test("wizard navigation focuses each heading, resets the scrolling body and keeps actions outside it", async () => {
+    const api = operations(); mount(api);
+    await vi.waitFor(() => expect(document.activeElement?.textContent).toBe("Choose your database"));
+    await selectAdapter("Personal PostgreSQL");
+    const body = document.querySelector<HTMLElement>(".storage-setup > .br-dialog-window__body")!;
+    const footer = document.querySelector(".storage-setup > .br-dialog-window__footer")!;
+    expect(footer.textContent).toContain("Step 1 of 3");
+    expect(body.contains(button("Next: Connection"))).toBe(false);
+    body.scrollTop = 200; button("Next: Connection").click();
+    await vi.waitFor(() => expect(document.activeElement?.textContent).toBe("Connect your database"));
+    expect(body.scrollTop).toBe(0); expect(footer.textContent).toContain("Step 2 of 3");
+    expect(button("Next: Review").form?.contains(input("Database host"))).toBe(true);
+    button("Next: Review").click(); expect(api.prepare).not.toHaveBeenCalled();
+    button("Back").click();
+    await vi.waitFor(() => expect(document.activeElement?.textContent).toBe("Choose your database"));
+    expect(radio("Personal PostgreSQL").checked).toBe(true);
+  });
+  test("closing and resuming preserves the exact review but clears passwords without a storage operation", async () => {
+    const api = operations(prepared(personalPostgresql)); mount(api);
+    await vi.waitFor(() => expect(input("Runtime account password")).toBeTruthy());
+    type("Runtime account password", "synthetic-transient");
+    button("Close storage setup").click();
+    await vi.waitFor(() => expect(document.querySelector('input[type="password"]')).toBeNull());
+    button("Resume storage setup").click();
+    await vi.waitFor(() => expect(input("Runtime account password").value).toBe(""));
+    expect(document.body.textContent).toContain("db.example.test");
+    expect(document.querySelector(".storage-setup__footer")?.textContent).toContain("Step 3 of 3");
+    expect(api.abandon).not.toHaveBeenCalled(); expect(api.prepare).not.toHaveBeenCalled();
+    expect(api.create).not.toHaveBeenCalled(); expect(api.dispose).not.toHaveBeenCalled();
+  });
+  test("a status refresh keeps focus and scroll position on the current step", async () => {
+    const api = operations(prepared(personalPostgresql)); mount(api);
+    await vi.waitFor(() => expect(document.activeElement?.textContent).toBe("Review your storage setup"));
+    const body = document.querySelector<HTMLElement>(".storage-setup > .br-dialog-window__body")!;
+    input("Runtime account password").focus(); body.scrollTop = 200;
+    api.inspect.mockResolvedValue({ ...prepared(personalPostgresql) }); button("Check setup status").click();
+    await vi.waitFor(() => expect(button("Check setup status").disabled).toBe(false));
+    expect(document.activeElement).toBe(input("Runtime account password"));
+    expect(body.scrollTop).toBe(200);
+  });
+  test("an unavailable provider stays visible with its prerequisite and cannot replace SQLite", async () => {
+    const external: StorageSetupChoice = { ...localChoice, provider_id: "fixture.unavailable", label: "Private SQL Server",
+      is_default: false, available: false, unavailable_reason: "Requires Microsoft ODBC Driver 18 for SQL Server on the computer running Core." };
+    const api = operations({ ...blank, profiles: [...blank.profiles, external] }); mount(api);
+    await vi.waitFor(() => expect(radio(localChoice.label).checked).toBe(true));
+    expect(document.body.textContent).toContain(external.unavailable_reason);
+    const item = radio(external.label);
+    expect(item.disabled).toBe(true); item.click();
+    item.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
+    expect(radio(localChoice.label).checked).toBe(true);
+    expect(api.prepare).not.toHaveBeenCalled(); expect(api.create).not.toHaveBeenCalled();
+  });
+  test("a separately packaged adapter with the same engine is selected exactly", async () => {
+    const external: StorageSetupChoice = { ...localChoice, provider_id: "fixture.private.sqlite", label: "Private SQLite adapter", artifact_digest: "c".repeat(64), is_default: false };
+    const api = operations({ ...blank, profiles: [...blank.profiles, external] }); mount(api);
+    await vi.waitFor(() => expect(radio(localChoice.label).checked).toBe(true));
+    await selectAdapter(external.label); expect(radio(external.label).checked).toBe(true);
+    button("Next: Review").click(); await vi.waitFor(() => expect(api.prepare).toHaveBeenCalledExactlyOnceWith(external, null));
+  });
+  test("adapter fields render without engine-specific presentation and bound numeric inputs", async () => {
+    const external: StorageSetupChoice = { ...localChoice, provider_id: "fixture.remote", label: "Private database adapter", engine: "example-rdbms",
+      destination_kind: "coordinates", is_default: false, fields: [
+        { key: "endpoint", label: "Server endpoint", kind: "text", default: "internal", limit: 64 },
+        { key: "partition", label: "Database partition", kind: "integer", default: 0, minimum: 0, maximum: 9 },
+      ] };
+    const api = operations({ ...blank, profiles: [...blank.profiles, external] }); mount(api);
+    await vi.waitFor(() => expect(radio(localChoice.label)).toBeTruthy()); await selectAdapter(external.label);
+    expect(api.prepare).not.toHaveBeenCalled(); button("Next: Connection").click();
+    expect(input("Server endpoint").value).toBe("internal"); expect(input("Database partition").value).toBe("0");
+    expect(document.body.textContent).not.toContain("Database host");
+    type("Server endpoint", "lan-db"); button("Increase Database partition").click();
+    expect(input("Database partition").value).toBe("1");
+    type("Runtime account password", "synthetic-runtime"); type("Migration account password", "synthetic-operator");
+    button("Next: Review").click(); await vi.waitFor(() => expect(api.prepare).toHaveBeenCalledExactlyOnceWith(external, { endpoint: "lan-db", partition: 1 }));
+  });
+  test("catalog refresh cannot silently replace a reviewed adapter artifact", async () => {
+    const external: StorageSetupChoice = { ...localChoice, provider_id: "fixture.private", label: "Private adapter", is_default: false };
+    const initial = { ...blank, profiles: [...blank.profiles, external] };
+    const api = operations(initial); mount(api);
+    await vi.waitFor(() => expect(radio(localChoice.label)).toBeTruthy()); await selectAdapter(external.label);
+    const updated = { ...external, artifact_digest: "c".repeat(64) };
+    api.inspect.mockResolvedValue({ ...blank, profiles: [...blank.profiles, updated] }); button("Check setup status").click();
+    await vi.waitFor(() => expect(document.body.textContent).toContain("This adapter changed or became unavailable"));
+    expect(button("Next: Review").disabled).toBe(true); expect(api.prepare).not.toHaveBeenCalled();
+    await selectAdapter(updated.label); button("Next: Review").click();
+    await vi.waitFor(() => expect(api.prepare).toHaveBeenCalledExactlyOnceWith(updated, null));
+  });
+  test("Back edits a planned destination only after settling the exact abandoned review", async () => {
+    const api = operations(prepared(personalPostgresql)); mount(api);
+    await vi.waitFor(() => expect(button("Back")).toBeTruthy());
+    type("Runtime account password", "synthetic-transient"); button("Back").click();
+    await vi.waitFor(() => expect(api.abandon).toHaveBeenCalledExactlyOnceWith(personalPostgresql));
+    await vi.waitFor(() => expect(input("Database host").value).toBe("db.example.test"));
+    expect(input("Runtime account password").value).toBe("");
+    expect(api.create).not.toHaveBeenCalled(); expect(api.prepare).not.toHaveBeenCalled();
+    button("Back").click(); expect(radio("Personal PostgreSQL").checked).toBe(true);
+    button("Next: Connection").click(); expect(input("Database host").value).toBe("db.example.test");
+  });
+  test("unused or fully cleaned reviews are not presented as unresolved credential work", async () => {
+    const unused = { ...personal, state: "abandoned" as const, revision: 2 };
+    const cleaned = { ...managed, intent_id: "20000000-0000-4000-8000-000000000002", state: "abandoned" as const, revision: 6,
+      credentials: { runtime: "deleted" as const, operator: "unentered" as const } };
+    const api = operations({ ...blank, retained_intents: [unused, cleaned] }); mount(api);
+    await vi.waitFor(() => expect(radio(localChoice.label)).toBeTruthy());
+    expect(document.body.textContent).not.toContain("Unresolved earlier setup");
+    expect(api.cleanup).not.toHaveBeenCalled();
+  });
+  test("unconfirmed Back cannot unlock destination editing or retry abandonment", async () => {
+    const api = operations(prepared(personalPostgresql)); api.abandon.mockRejectedValue(new Error("synthetic lost response")); mount(api);
+    await vi.waitFor(() => expect(button("Back")).toBeTruthy()); button("Back").click();
+    await vi.waitFor(() => expect(document.body.textContent).toContain("No request has been retried"));
+    expect(document.querySelector(".storage-setup > .br-dialog-window__footer [role=alert]")?.textContent).toContain("No request has been retried");
+    expect(button("Back").disabled).toBe(true); expect(button("Create database storage").disabled).toBe(true);
+    expect(api.abandon).toHaveBeenCalledOnce(); expect(api.prepare).not.toHaveBeenCalled();
+  });
+  test("adapter guidance is text, supports keyboard tooltips, and keeps trust help visible", async () => {
+    const choice: StorageSetupChoice = { ...localChoice, provider_id: "fixture.guided", label: "Guided database", is_default: false, destination_kind: "coordinates", fields: [
+      { key: "owner", label: "Schema owner", kind: "text", default: "", limit: 30, section: "accounts", help: "Use the dedicated owner, not your everyday account." },
+      { key: "ca", label: "CA file", kind: "text", default: "", limit: 1024, section: "security", help: "Obtain the CA file from your administrator. <script>inert</script>" },
+    ] };
+    const api = operations({ ...blank, profiles: [...blank.profiles, choice] }); mount(api);
+    await vi.waitFor(() => expect(radio(choice.label)).toBeTruthy()); await selectAdapter(choice.label); button("Next: Connection").click();
+    expect(document.body.textContent).toContain("Obtain the CA file from your administrator.");
+    expect(document.querySelector("script")).toBeNull();
+    button("About Schema owner").focus();
+    await vi.waitFor(() => expect(document.body.textContent).toContain("Use the dedicated owner, not your everyday account."));
+    expect(api.prepare).not.toHaveBeenCalled();
+  });
+  test("personal and managed selections stay separate without starting setup", async () => {
+    const profiles = blank.profiles.map(choice => ({ ...choice, label: choice.id === "personal-core.v1"
+      ? `Personal Core · ${choice.engine === "sqlite" ? "local SQLite" : "PostgreSQL"}` : "Managed model service · PostgreSQL" }));
+    const api = operations({ ...blank, profiles }); mount(api);
+    await vi.waitFor(() => expect(radio("local SQLite").checked).toBe(true));
+    expect(radio("PostgreSQL")).toBeTruthy();
+    expect(document.querySelector(".storage-setup__databases")?.textContent).not.toContain("Personal Core ·");
+    const mode = [...document.querySelectorAll<HTMLLabelElement>("label")].find(item => item.textContent === "Managed team service")!;
+    mode.click(); expect(radio("PostgreSQL").checked).toBe(true);
+    expect(document.querySelector(".storage-setup__databases")?.textContent).not.toContain("Managed model service ·");
+    expect(document.body.textContent).not.toContain("local SQLite");
+    expect(api.prepare).not.toHaveBeenCalled(); expect(api.create).not.toHaveBeenCalled();
+  });
+  test("a retained intent never displays metadata from a different adapter artifact", async () => {
+    const api = operations({ ...prepared(personal), profiles: [{ ...localChoice, artifact_digest: "c".repeat(64), label: "Changed adapter label" }] });
+    mount(api); await vi.waitFor(() => expect(document.body.textContent).toContain(personal.provider_id));
+    expect(document.body.textContent).not.toContain("Changed adapter label");
+    expect(api.create).not.toHaveBeenCalled();
+  });
+  test("personal PostgreSQL review, password entry and Continue retain personal mode", async () => {
+    const api = operations(prepared(personalPostgresql));
+    api.create.mockResolvedValue({ ...prepared(personalPostgresql), state: "personal_ready", intent: { ...personalPostgresql, state: "published", revision: 7 } });
+    mount(api);
+    await vi.waitFor(() => expect(document.body.textContent).toContain("Personal PostgreSQL"));
+    expect(document.body.textContent).not.toContain("Managed PostgreSQL");
+    type("Runtime account password", "synthetic-runtime"); type("Migration account password", "synthetic-operator");
+    button("Create database storage").click();
+    await vi.waitFor(() => expect(api.create).toHaveBeenCalledExactlyOnceWith(personalPostgresql, { runtime: "synthetic-runtime", operator: "synthetic-operator" }));
+    expect(document.body.textContent).toContain("Personal storage is ready");
+    expect(document.body.textContent).not.toContain("Configure the service’s TLS listener");
+    button("Open Branespace").click();
+    await vi.waitFor(() => expect(api.continueToCore).toHaveBeenCalledExactlyOnceWith({ intent_id: personalPostgresql.intent_id, expected_revision: 7 }));
+  });
+  test("lost Create acknowledgement fences another mutation until explicit inspection", async () => {
+    const api = operations(prepared()); api.create.mockRejectedValue(new Error("synthetic lost acknowledgement")); mount(api);
+    await vi.waitFor(() => expect(button("Create database storage")).toBeTruthy()); button("Create database storage").click();
+    await vi.waitFor(() => expect(document.body.textContent).toContain("No request has been retried"));
+    expect(button("Create database storage").disabled).toBe(true); expect(api.create).toHaveBeenCalledOnce();
+    api.inspect.mockResolvedValue({ ...prepared(), intent: { ...personal, state: "storage_entered", revision: 2 } });
+    button("Check setup status").click(); await vi.waitFor(() => expect(button("Reconcile setup")).toBeTruthy());
+    expect(document.body.textContent).not.toContain("Create database storage"); expect(api.create).toHaveBeenCalledOnce();
+  });
+  test("unknown credentials offer reconciliation without password reentry or adoption cleanup", async () => {
+    const target = { ...managed, state: "storage_entered" as const, credentials: { runtime: "verified" as const, operator: "verified" as const } };
+    const api = operations({ ...prepared(target), operation: { state: "outcome_unknown", error_code: "storage_outcome_unknown" } }); mount(api);
+    await vi.waitFor(() => expect(button("Reconcile setup")).toBeTruthy());
+    expect(document.querySelector('input[type="password"]')).toBeNull();
+    expect(document.body.textContent).not.toContain("Abandon this setup");
+    expect(document.body.textContent).not.toContain("Clean up unused credentials");
+    expect(api.reconcile).not.toHaveBeenCalled(); button("Reconcile setup").click();
+    await vi.waitFor(() => expect(api.reconcile).toHaveBeenCalledExactlyOnceWith(target));
+  });
+  test("abandonment is explicit and retained attempts remain visible for exact cleanup", async () => {
+    const api = operations(prepared(managed)); const abandoned = { ...managed, state: "abandoned" as const, revision: 3, credentials: { runtime: "write_entered" as const, operator: "unentered" as const } };
+    api.abandon.mockResolvedValue({ ...blank, retained_intents: [abandoned] }); mount(api);
+    await vi.waitFor(() => expect(button("Recovery options")).toBeTruthy()); button("Recovery options").click();
+    await vi.waitFor(() => expect(button("Abandon this setup…")).toBeTruthy()); button("Abandon this setup…").click();
+    expect(api.abandon).not.toHaveBeenCalled(); button("Confirm abandonment").click();
+    await vi.waitFor(() => expect(api.abandon).toHaveBeenCalledExactlyOnceWith(managed));
+    await vi.waitFor(() => expect(button("Review cleanup…")).toBeTruthy()); button("Review cleanup…").click();
+    expect(api.cleanup).not.toHaveBeenCalled(); button("Confirm cleanup").click();
+    await vi.waitFor(() => expect(api.cleanup).toHaveBeenCalledExactlyOnceWith(abandoned));
+  });
+  test("expiry clears password fields and prevents new requests without cancelling accepted work", async () => {
+    vi.useFakeTimers(); const api = operations(prepared(managed)); api.expiresAt = new Date(Date.now() + 1000).toISOString(); mount(api);
+    await vi.advanceTimersByTimeAsync(0); type("Runtime account password", "synthetic-transient");
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(document.body.textContent).toContain("Open a new setup link");
+    expect(document.querySelector('input[type="password"]')).toBeNull(); expect(api.create).not.toHaveBeenCalled(); expect(api.dispose).toHaveBeenCalledOnce();
+  });
+  test("running operations poll only inspection and never repeat Create", async () => {
+    vi.useFakeTimers(); const api = operations({ ...prepared(), operation: { state: "running", error_code: null } }); mount(api);
+    await vi.advanceTimersByTimeAsync(0); await vi.advanceTimersByTimeAsync(1000);
+    expect(api.inspect).toHaveBeenCalledTimes(2); expect(api.create).not.toHaveBeenCalled();
+    expect(button("Create database storage").disabled).toBe(true);
+  });
+  test("existing personal recovery confirms exact maintenance then explicitly hands off without a new intent", async () => {
+    const recovery = { profile: "personal-core.v1" as const, engine: localChoice.engine, provider_id: localChoice.provider_id,
+      artifact_digest: localChoice.artifact_digest, binding_digest: "a".repeat(64) };
+    const api = operations({ ...blank, state: "recovery_required", recovery });
+    api.maintain.mockResolvedValue({ ...blank, state: "personal_ready", recovery: { ...recovery, binding_digest: "b".repeat(64) } });
+    mount(api); await vi.waitFor(() => expect(button("Review storage maintenance…")).toBeTruthy());
+    expect(api.maintain).not.toHaveBeenCalled(); button("Review storage maintenance…").click(); button("Apply storage update").click();
+    await vi.waitFor(() => expect(api.maintain).toHaveBeenCalledExactlyOnceWith("a".repeat(64)));
+    expect(api.continueToCore).not.toHaveBeenCalled(); button("Open Branespace").click();
+    await vi.waitFor(() => expect(api.continueToCore).toHaveBeenCalledExactlyOnceWith({ expected_binding_digest: "b".repeat(64) }));
+    expect(api.create).not.toHaveBeenCalled();
+  });
+  test("a lost handoff acknowledgement never repeats database creation or Continue", async () => {
+    const api = operations({ ...prepared(), state: "personal_ready", intent: { ...personal, state: "published" } });
+    api.continueToCore.mockRejectedValue(new Error("synthetic lost handoff")); mount(api);
+    await vi.waitFor(() => expect(button("Open Branespace")).toBeTruthy()); button("Open Branespace").click();
+    await vi.waitFor(() => expect(document.body.textContent).toContain("The handoff was not confirmed"));
+    expect(button("Open Branespace").disabled).toBe(true);
+    expect(api.continueToCore).toHaveBeenCalledOnce(); expect(api.create).not.toHaveBeenCalled();
+  });
+});

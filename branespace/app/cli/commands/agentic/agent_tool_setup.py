@@ -20,6 +20,7 @@ from branespace.app.services.agents.sequential_presets.function_tool_authority i
 from branespace.app.services.agents.sessions.runtime.function_tool_preparation import (
     prepare_function_tool_cli_roles,
 )
+from branespace.app.services.agents.tools.preparation.storage import runtime_storage_provider
 from branespace.app.services.extensions.runtime import load_and_mount_plugin_runtime
 from branespace.app.services.governance.connections.catalog.authority import RemoteCatalogAuthority
 from branespace.app.services.governance.connections.catalog.discovery import RemoteCatalogDiscovery
@@ -110,7 +111,10 @@ def run_setup(args):
         asyncio.run(mounted.start())
         with ExitStack() as resources:
             authority = RemoteCatalogAuthority.for_controlling_terminal(
-                home=home, plugin_source_roots=roots, mounted_runtime=mounted
+                storage_provider=runtime_storage_provider(home, mounted.loading_result),
+                home=home,
+                plugin_source_roots=roots,
+                mounted_runtime=mounted,
             )
             resources.callback(authority.close)
             catalog = RemoteCatalogDiscovery(authority=authority)

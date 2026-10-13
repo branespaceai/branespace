@@ -614,6 +614,126 @@ class ArchitectureBoundaryTests(unittest.TestCase):
                 )
             }
         )
+        # ADR-173/174 admit these closed managed boundaries. POST queries still
+        # require exact local bearer/Origin admission and are inventoried here.
+        # Existing ADR-134 queue, ADR-172 scheduling and ADR-164 restart routes
+        # also remain closed, literal registrations rather than generic effects.
+        for source, paths in (
+            (
+                "features/agents/agent_sessions/input_routes.py",
+                (
+                    "/{session_id}/inputs",
+                    "/{session_id}/inputs/control",
+                    "/{session_id}/inputs/{input_id}",
+                ),
+            ),
+            ("features/agents/scheduling/routes.py", ("", "/{schedule_id}/control")),
+            (
+                "features/governance/local_access/restart_routes.py",
+                ("/api/v1/shell/runtime/restart",),
+            ),
+        ):
+            allowed_routes.update({(source, path, "post"): 1 for path in paths})
+        for owner, paths in (
+            (
+                "storage_setup/routes.py",
+                (
+                    "/authority-handoff",
+                    "/inspect",
+                    "/prepare",
+                    "/create",
+                    "/reconcile",
+                    "/cleanup",
+                    "/abandon",
+                    "/maintain",
+                    "/continue",
+                ),
+            ),
+            (
+                "managed_queue/routes.py",
+                (
+                    "/query",
+                    "/enqueue",
+                    "/control",
+                    "/{input_id}/inspect",
+                    "/{input_id}/edit",
+                    "/{input_id}/reorder",
+                    "/{input_id}/remove",
+                ),
+            ),
+            (
+                "managed_access/queue_routes.py",
+                (
+                    "/{conversation_id}/inputs",
+                    "/{conversation_id}/inputs/control",
+                    "/{conversation_id}/inputs/{input_id}/edit",
+                    "/{conversation_id}/inputs/{input_id}/reorder",
+                    "/{conversation_id}/inputs/{input_id}/remove",
+                    "/{conversation_id}/inputs/{input_id}/hold",
+                    "/{conversation_id}/inputs/{input_id}/promote",
+                ),
+            ),
+            (
+                "managed_contexts/routes.py",
+                (
+                    "/query",
+                    "/review",
+                    "/attempts",
+                    "/attempts/{attempt_id}/inspect",
+                    "/attempts/{attempt_id}/complete",
+                    "/attempts/{attempt_id}/cancel",
+                    "/{context_id}/leave",
+                    "/{context_id}/session/start",
+                    "/{context_id}/session/query",
+                    "/{context_id}/session/end",
+                    "/session/attempts/{attempt_id}/inspect",
+                    "/session/attempts/{attempt_id}/complete",
+                    "/session/attempts/{attempt_id}/cancel",
+                ),
+            ),
+            (
+                "managed_conversations/routes.py",
+                (
+                    "/query",
+                    "/create",
+                    "/presets/query",
+                    "/operations/{operation_id}/inspect",
+                    "/metadata-operations/{operation_id}/inspect",
+                    "/{conversation_id}/history",
+                    "/{conversation_id}/rename",
+                    "/{conversation_id}/archive",
+                    "/{conversation_id}/restore",
+                    "/{conversation_id}/delete",
+                    "/{conversation_id}/inspect",
+                    "/{conversation_id}/turns",
+                ),
+            ),
+            (
+                "managed_access/routes.py",
+                (
+                    "/conversations",
+                    "/conversations/metadata-operations/{operation_id}/inspect",
+                    "/conversations/{conversation_id}/rename",
+                    "/conversations/{conversation_id}/archive",
+                    "/conversations/{conversation_id}/restore",
+                    "/conversations/{conversation_id}/cleanup",
+                ),
+            ),
+            (
+                "managed_access/execution_routes.py",
+                ("/node/proof", "/turns", "/model/start", "/model/evidence", "/complete"),
+            ),
+        ):
+            allowed_routes.update(
+                {(f"features/governance/{owner}", path, "post"): 1 for path in paths}
+            )
+        allowed_routes[
+            (
+                "features/governance/managed_access/routes.py",
+                "/conversations/{conversation_id}",
+                "delete",
+            )
+        ] = 1
         observed_allowed_routes = {}
         observed_optional_allowed_routes = {}
         offenders = []
@@ -659,7 +779,7 @@ class ArchitectureBoundaryTests(unittest.TestCase):
             sum(
                 len(registered_http_route_path_methods(path)) for path in http_route_source_paths()
             ),
-            270,  # Includes the read-only update-setup owner projection.
+            348,  # Includes closed setup, managed queues and metadata receipt inspection.
         )
         self.assertEqual(
             tuple(

@@ -4,7 +4,6 @@ from __future__ import annotations
 
 from contextlib import suppress
 from dataclasses import dataclass
-from pathlib import Path
 from typing import NoReturn
 
 from branespace.app.services.agents.runs.sequential.execution.coordinator.results import (
@@ -259,14 +258,14 @@ def project_sequential_response_construction_pre_lifecycle_result(
 
 def project_sequential_response_construction_execution_result(
     *,
-    app_home: Path,
+    inspection_reader,
     consumed_challenge: SequentialRunResponseConstructionSupervisedChallenge,
     execution: SequentialAgentRunExecutionResult,
 ) -> AgentRunSequentialResponseConstructionCommandResult | SequentialResponseConstructionRequired:
     """Project strict non-success or mark exact strict success for construction."""
 
-    if not isinstance(app_home, Path):
-        app_home = None
+    if not callable(getattr(inspection_reader, "read_sequential_inspection_snapshot", None)):
+        inspection_reader = None
         consumed_challenge = None
         execution = None
         raise SequentialResponseConstructionCommandProjectionError
@@ -285,14 +284,14 @@ def project_sequential_response_construction_execution_result(
     evidence = None
     try:
         evidence = _strictly_read_sequential_execution_evidence(
-            app_home=app_home,
+            inspection_reader=inspection_reader,
             invocation_id=challenge.payload["invocation_id"],
             memory_mode=challenge.payload["memory_mode"],
             execution=execution,
         )
     except BaseException:
         readback_failed = True
-    app_home = None
+    inspection_reader = None
     execution = None
     if readback_failed or evidence is None:
         challenge = None

@@ -21,7 +21,7 @@ from branespace.app.services.agents.runs.sequential.memory.execution.observation
 )
 from branespace.app.services.agents.runs.sequential.memory.execution.observation_adapter import (
     SequentialADR121MemoryObserveOwner,
-    SequentialSQLiteMemoryObservationLedger,
+    SequentialMemoryObservationLedger,
     _observe_lane_state,
     _require_effect_memory_facts,
 )
@@ -351,15 +351,19 @@ class SequentialAgentMemoryObservationTests(unittest.TestCase):
                     original_input=original_input,
                     identity=identity,
                 )
+                from branespace.data_layer.sqlite.agents.conversation_turns.composition import (
+                    SQLiteConversationSession,
+                )
+
+                storage = SQLiteConversationSession(connection, transactions=transactions)
                 observation = SequentialMemoryObservation(
                     memory_mode="bound",
                     identity=identity,
                     original_input=original_input,
                     owner=owner,
-                    ledger=SequentialSQLiteMemoryObservationLedger(
-                        transactions=transactions,
-                        runtime=runtime_store,
-                        events=events,
+                    ledger=SequentialMemoryObservationLedger(
+                        storage=storage,
+                        expected_history=storage.history.current(),
                     ),
                     clock=lambda: _NOW,
                 )

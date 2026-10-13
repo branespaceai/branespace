@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 from collections.abc import Callable, Mapping
-from contextlib import closing
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from enum import StrEnum
@@ -9,16 +8,6 @@ from pathlib import Path
 from typing import Any
 from uuid import UUID
 
-from branespace.data_layer.sqlite.database.manager import (
-    connect_existing_database,
-    database_path,
-)
-from branespace.data_layer.sqlite.extensions.runtime.store import SQLiteRuntimeStore
-from branespace.data_layer.sqlite.memory.revectorizations import (
-    SQLiteMemoryRevectorizeJobAuthorizationStore,
-)
-from branespace.data_layer.sqlite.substrate.events.store import SQLiteEventStore
-from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
 from branespace.kernel.domain.extensions.runtime import (
     Job,
     JobState,
@@ -33,6 +22,7 @@ from branespace.kernel.domain.memory.revectorization_primitives import (
     MEMORY_REVECTORIZE_BINDING_SCHEMA_ID,
     MEMORY_REVECTORIZE_JOB_TYPE,
 )
+from branespace.kernel.ports.agents.conversation_storage import ConversationStorageProvider
 from branespace.kernel.ports.memory.memory_revectorizations import (
     MemoryRevectorizeJobAuthorizationRecord,
 )
@@ -179,6 +169,7 @@ def _utc_now() -> datetime:
 
 def _acquire_memory_revectorization_job(
     *,
+    storage_provider: ConversationStorageProvider,
     app_home: Path,
     job_id: str,
     lane: _MemoryRevectorizationJobAcquisitionLane,
@@ -187,18 +178,18 @@ def _acquire_memory_revectorization_job(
     """Acquire one exact durable Job lane without resolving any runtime provider."""
 
     try:
-        exact_home = _require_app_home(app_home)
+        _require_app_home(app_home)
         exact_job_id = _require_job_id(job_id)
         exact_lane = _require_lane(lane)
         now = _timestamp_string(clock())
         acquisition: _MemoryRevectorizationJobAcquisition | None = None
-        with closing(connect_existing_database(database_path(exact_home))) as connection:
-            transactions = SQLiteUnitOfWork(connection)
-            runtime_store = SQLiteRuntimeStore(connection)
-            authorization_store = SQLiteMemoryRevectorizeJobAuthorizationStore(connection)
+        with storage_provider.session() as session:
+            transactions = session
+            runtime_store = session.runtime
+            authorization_store = session.memory_authorizations
             runtime_service = RuntimeService(
                 runtime=runtime_store,
-                events=SQLiteEventStore(connection),
+                events=session.events,
                 transactions=transactions,
             )
             with transactions.transaction() as scope:

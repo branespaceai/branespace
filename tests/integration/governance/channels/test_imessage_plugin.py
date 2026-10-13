@@ -41,7 +41,7 @@ from branespace.kernel.domain.governance.remote_channels import (
     ChannelRouteConfiguration,
 )
 from tests.support.plugins.lifecycle import install_enable_activate_plugin
-from tests.support.substrate.home import initialized_home
+from tests.support.substrate.home import initialized_home, sqlite_storage_provider
 
 _PLUGIN = "ai.branespace.channel.imessage"
 _CHAT = {
@@ -153,7 +153,10 @@ class IMessagePluginRehearsal(unittest.TestCase):
             route_id, session_id, profile_id = (str(uuid4()) for _ in range(3))
             provider = calls.require_current(CHANNEL_RECEIVE_CAPABILITY)
             with (
-                _channel_records(home) as (service, transactions),
+                _channel_records(sqlite_storage_provider(home), readonly=False) as (
+                    service,
+                    transactions,
+                ),
                 transactions.transaction() as scope,
             ):
                 source = service.events.append(

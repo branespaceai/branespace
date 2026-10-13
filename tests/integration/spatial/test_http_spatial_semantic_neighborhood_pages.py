@@ -39,6 +39,7 @@ from branespace.surfaces.http.features.relevance.spatial_semantic_neighborhoods.
     SpatialSemanticNeighborhoodNodeProjection,
     SpatialSemanticNeighborhoodPageProjection,
 )
+from tests.integration.spatial.spatial_adversarial_fixtures import _spatial_storage
 from tests.support.http.fakes import StaticStatusService
 
 PATH = "/api/v1/spatial-semantic-neighborhoods/paged-query"
@@ -48,20 +49,32 @@ AUTHORIZATION = {"Authorization": "Bearer spatial-page-test"}
 class HttpSpatialSemanticNeighborhoodPageTests(unittest.TestCase):
     def test_original_score_details_survive_http_without_changing_ordinal_rank(self) -> None:
         descriptor = {
-            "value": "0.64", "metric": "cosine_similarity",
-            "ranking_space_id": "example.space", "ranking_space_digest": "sha256:" + "a" * 64,
-            "score_semantics_id": "example.cosine", "score_semantics_digest": "sha256:" + "b" * 64,
+            "value": "0.64",
+            "metric": "cosine_similarity",
+            "ranking_space_id": "example.space",
+            "ranking_space_digest": "sha256:" + "a" * 64,
+            "score_semantics_id": "example.cosine",
+            "score_semantics_digest": "sha256:" + "b" * 64,
         }
 
         class ScoredEndpoint(_Endpoint):
             def paged_query(self, **kwargs):
                 projection = super().paged_query(**kwargs)
-                return replace(projection, edges=(replace(
-                    projection.edges[0], score=0.64, score_details=descriptor,
-                ),))
+                return replace(
+                    projection,
+                    edges=(
+                        replace(
+                            projection.edges[0],
+                            score=0.64,
+                            score_details=descriptor,
+                        ),
+                    ),
+                )
 
         response = TestClient(_route_app(ScoredEndpoint())).post(
-            PATH, headers=AUTHORIZATION, json={"focus_session_id": _id(1), "page_size": 12},
+            PATH,
+            headers=AUTHORIZATION,
+            json={"focus_session_id": _id(1), "page_size": 12},
         )
         self.assertEqual(response.status_code, 200, response.text)
         edge = response.json()["edges"][0]
@@ -249,6 +262,7 @@ class HttpSpatialSemanticNeighborhoodPageTests(unittest.TestCase):
 class AppSpatialSemanticNeighborhoodPageCompositionTests(unittest.TestCase):
     def test_composition_delegates_exact_query_and_closes_provider_provenance(self) -> None:
         endpoint = AppSpatialSemanticNeighborhoodEndpoint(
+            storage_provider=_spatial_storage(Path("/tmp/spatial-v2-composition-test"), None),
             app_home=Path("/tmp/spatial-v2-composition-test"),
             plugin_source_roots=(),
         )
@@ -287,6 +301,9 @@ class AppSpatialSemanticNeighborhoodPageCompositionTests(unittest.TestCase):
 
     def test_composition_maps_cursor_expiry_and_staleness(self) -> None:
         endpoint = AppSpatialSemanticNeighborhoodEndpoint(
+            storage_provider=_spatial_storage(
+                Path("/tmp/spatial-v2-cursor-composition-test"), None
+            ),
             app_home=Path("/tmp/spatial-v2-cursor-composition-test"),
             plugin_source_roots=(),
         )

@@ -38,6 +38,7 @@ from branespace.kernel.domain.agents.runs.capability_invocation_traces import (
     CapabilityInvocationTraceValidationError,
     parse_capability_invocation_trace_payload_union,
 )
+from branespace.kernel.domain.agents.runs.managed_execution import MANAGED_AGENT_RUN_INITIATOR_KIND
 from branespace.kernel.domain.capabilities.provider_failures import (
     CapabilityProviderFailureCode,
 )
@@ -620,7 +621,9 @@ def _canonical_outer_trace(
         if "initiator" in payload:
             expected_fields["initiator"] = None
     else:
-        expected_fields["schema_version"] = 2
+        expected_fields["schema_version"] = (
+            4 if initiator.kind == MANAGED_AGENT_RUN_INITIATOR_KIND else 2
+        )
         expected_fields["initiator"] = initiator.payload
         if "caller_plugin_id" in payload:
             expected_fields["caller_plugin_id"] = None

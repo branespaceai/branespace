@@ -24,6 +24,16 @@ from tests.integration.agents.function_tools.execution.test_session_authority im
     initialize_session,
 )
 
+_exact_turn_claim = FunctionToolRunCurrentness._read_turn_claim
+
+
+def standalone_turn_claim(self, **options):
+    """Legacy standalone fixture Runs; native consumer tests retain full turn joins."""
+    rows = self._selected.storage.function_tool_turns.for_run(
+        job_id=self._job.id, run_id=self._run.id
+    )
+    return None if rows is None else _exact_turn_claim(self, **options)
+
 
 class FunctionToolLiveCurrentnessTests(unittest.TestCase):
     def setUp(self, *, maximum_calls=32):
@@ -47,14 +57,17 @@ class FunctionToolLiveCurrentnessTests(unittest.TestCase):
             binding=h.claim.binding,
             authority_scope=h.claim.authority_scope,
         )
+        self.enterContext(
+            patch.object(FunctionToolRunCurrentness, "_read_turn_claim", standalone_turn_claim)
+        )
         self.live = FunctionToolRunCurrentness(
             profile=profile,
             claim=h.claim,
             computer_proof=proof,
             worker=worker,
             session_id=session_id,
-            connection=h.connection,
-            transactions=h.transactions,
+            storage=h.storage,
+            expected_history=h.history,
         )
         self.addCleanup(self.live.close)
         return self.live

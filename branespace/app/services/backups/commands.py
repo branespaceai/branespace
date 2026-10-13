@@ -15,6 +15,7 @@ from datetime import UTC, datetime
 from pathlib import Path, PurePosixPath
 
 from branespace import __version__
+from branespace.app.services.backups.admission import snapshot_storage_revision
 from branespace.app.services.backups.dtos import (
     NodeSnapshotCreationResult,
     NodeSnapshotError,
@@ -40,6 +41,8 @@ from branespace.app.services.backups.results import (
     SNAPSHOT_ROOT_MODE,
     build_manifest_bytes,
 )
+from branespace.bootstrap.storage.runtime import personal_storage_maintenance
+from branespace.kernel.domain.substrate.storage import CoreStorageUnavailable
 
 _COPY_CHUNK_BYTES = 1_048_576
 _MAX_COMPATIBILITY_LOCK_BYTES = 1_048_576
@@ -105,6 +108,17 @@ def create_node_snapshot(
         else _sha256_stable_external_file(compatibility_lock_path)
     )
 
+    try:
+        with personal_storage_maintenance(home, require_existing=True):
+            snapshot_storage_revision(home)
+            return _create_stopped_snapshot(home, target, parent, compatibility_digest)
+    except CoreStorageUnavailable as exc:
+        raise NodeSnapshotError(str(exc)) from exc
+
+
+def _create_stopped_snapshot(
+    home: Path, target: Path, parent: Path, compatibility_digest: str | None
+) -> NodeSnapshotCreationResult:
     initial_scan = _scan_source_home(home)
     with _hold_source_database_locks(home, initial_scan) as held_databases:
         locked_scan = _scan_source_home(home)

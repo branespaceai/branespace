@@ -12,6 +12,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 from branespace import __version__
+from branespace.app.runtime.storage.selection import initialize_selected_core
 from branespace.app.services.agents.sessions.context.operation_workspace import (
     AgentSessionOperationWorkspace,
 )
@@ -24,11 +25,9 @@ from branespace.app.services.backups.commands import (
 from branespace.app.services.backups.dtos import NodeSnapshotError
 from branespace.app.services.backups.queries import verify_node_snapshot
 from branespace.bootstrap.adapters.object_store.local.store import LocalObjectStore
-from branespace.bootstrap.home.paths import ensure_home
 from branespace.data_layer.sqlite.database.manager import (
     connect_database,
     database_path,
-    initialize_database,
     initialize_database_with_result,
     inspect_database,
     load_migrations,
@@ -865,8 +864,7 @@ class OfflineNodeSnapshotTests(LocalCliTestCase):
             self.assertFalse((root / "snapshot").exists())
 
     def _initialize_home(self, home: Path) -> Path:
-        ensure_home(home)
-        initialize_database(home)
+        initialize_selected_core(home)
         return home
 
     def _seed_full_home(self, root: Path) -> Path:

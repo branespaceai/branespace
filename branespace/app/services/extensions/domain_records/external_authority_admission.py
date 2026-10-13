@@ -2,6 +2,8 @@ from __future__ import annotations
 
 import hmac
 from collections.abc import Iterable, Mapping
+from contextlib import nullcontext
+from dataclasses import replace
 from pathlib import Path
 from typing import Any, Literal
 
@@ -20,19 +22,17 @@ from branespace.app.services.extensions.runtime.loading.queries import (
 )
 from branespace.app.services.governance.connections import (
     ConnectionQueryError,
-    resolve_global_default_connection,
 )
 from branespace.app.services.governance.connections.lifecycle.contract_resolution import (
     ConnectionContractResolutionError,
     ResolvedConnectionType,
-    resolve_activated_connection_type,
+    resolve_activated_connection_type_in_session,
 )
 from branespace.app.services.governance.connections.lifecycle.dtos import ConnectionRecordResult
-from branespace.bootstrap.home.paths import resolve_home
-from branespace.data_layer.sqlite.database.manager import database_path
-from branespace.data_layer.sqlite.governance.permissions.scoped_store import (
-    read_scoped_permission_grant_snapshot,
+from branespace.app.services.governance.connections.lifecycle.queries import (
+    resolve_global_default_connection_in_session,
 )
+from branespace.bootstrap.home.paths import resolve_home
 from branespace.kernel.domain.domain_records.external_authority import (
     DOMAIN_RECORD_EXTERNAL_AUTHORITY_CAPABILITY_NAME,
     DOMAIN_RECORD_EXTERNAL_AUTHORITY_CONTRACT_DIGEST,
@@ -64,7 +64,11 @@ from branespace.kernel.domain.substrate.connections import (
 from branespace.kernel.domain.substrate.secrets import SecretRef
 from branespace.kernel.ports.substrate.secrets import SecretVault
 
-from .authority import ResolvedDomainRecordAuthority, resolve_domain_record_authority
+from .authority import (
+    ResolvedDomainRecordAuthority,
+    core_local_record_storage,
+    resolve_domain_record_authority,
+)
 from .catalog import ActivatedDomainRecordType, list_activated_domain_record_types
 from .external_authority_values import (
     _UNAVAILABLE_REASON,
@@ -116,10 +120,12 @@ def _selected_external_domain_record_authority(
     plugin_source_roots: tuple[Path, ...],
     declaring_plugin_id: str,
     authority_mode_id: str,
+    storage_session=None,
 ) -> tuple[ResolvedDomainRecordAuthority, tuple[ActivatedDomainRecordType, ...]]:
     catalog = list_activated_domain_record_types(
         app_home=app_home,
         plugin_source_roots=plugin_source_roots,
+        storage_session=storage_session,
     )
     records = tuple(item for item in catalog if item.declaring_plugin_id == declaring_plugin_id)
     if not records:
@@ -127,6 +133,7 @@ def _selected_external_domain_record_authority(
     selected = resolve_domain_record_authority(
         app_home=app_home,
         activated=records[0],
+        storage_session=storage_session,
     )
     if (
         not selected.is_external
@@ -164,6 +171,22 @@ def _structural_inputs(
     return resolve_home(app_home), source_roots
 
 
+def _external_record_storage(*, app_home, plugin_source_roots, mounted_runtime):
+    publication = mounted_runtime.loading_result_for_host(
+        app_home=app_home,
+        source_roots=plugin_source_roots,
+    )._publication_metadata
+    # Explicit unbound runtime fixtures retain their existing SQLite reader.
+    # A published runtime always uses its own captured selected storage.
+    if publication is None:
+        return None
+    return core_local_record_storage(
+        app_home,
+        mounted_runtime=mounted_runtime,
+        source_roots=plugin_source_roots,
+    )
+
+
 def _preseal_external_domain_record_route(
     *,
     app_home: Path,
@@ -172,6 +195,8 @@ def _preseal_external_domain_record_route(
     declaring_plugin_id: str,
     authority_mode_id: str,
     activated_catalog: tuple[ActivatedDomainRecordType, ...] | None = None,
+    record_storage=None,
+    storage_session=None,
 ) -> _ExternalDomainRecordRoutePreseal:
     try:
         catalog = _catalog_evidence(
@@ -180,6 +205,7 @@ def _preseal_external_domain_record_route(
             declaring_plugin_id=declaring_plugin_id,
             authority_mode_id=authority_mode_id,
             activated_catalog=activated_catalog,
+            storage_session=storage_session,
         )
     except _AuthorityModeEvidenceFailure:
         raise _RouteInspectionFailure("authority_mode") from None
@@ -242,10 +268,11 @@ def _preseal_external_domain_record_route(
             scope_inputs=catalog.scope_inputs,
         ) from None
     try:
-        connection_type = resolve_activated_connection_type(
+        connection_type = resolve_activated_connection_type_in_session(
             app_home,
             plugin_source_roots,
             catalog.scope_inputs.connection_type_id,
+            storage_session=storage_session,
         )
         if (
             type(connection_type) is not ResolvedConnectionType
@@ -254,14 +281,15 @@ def _preseal_external_domain_record_route(
             or connection_type.digest != catalog.scope_inputs.connection_type_digest
         ):
             raise ValueError
-        default = resolve_global_default_connection(
+        default = resolve_global_default_connection_in_session(
             home=app_home,
             plugin_source_roots=plugin_source_roots,
             connection_type_id=connection_type.connection_type_id,
+            storage_session=storage_session,
         )
         if not default.available or default.connection is None:
             raise ValueError
-        connection = _connection_record(default.connection)
+        connection = _bound_connection(default.connection, storage_session=storage_session)
         if (
             connection.status is not ConnectionStatus.ACTIVE
             or connection.declaring_plugin_id != declaring_plugin_id
@@ -283,6 +311,7 @@ def _preseal_external_domain_record_route(
         catalog=catalog,
         connection_type=connection_type,
         connection=connection,
+        record_storage=record_storage,
     )
 
 
@@ -293,11 +322,13 @@ def _catalog_evidence(
     declaring_plugin_id: str,
     authority_mode_id: str,
     activated_catalog: tuple[ActivatedDomainRecordType, ...] | None = None,
+    storage_session=None,
 ) -> _ExternalDomainRecordCatalogEvidence:
     catalog = (
         list_activated_domain_record_types(
             app_home=app_home,
             plugin_source_roots=plugin_source_roots,
+            storage_session=storage_session,
         )
         if activated_catalog is None
         else activated_catalog
@@ -372,6 +403,7 @@ def _catalog_evidence(
             plugin_source_roots=plugin_source_roots,
             declaring_plugin_id=declaring_plugin_id,
             connection_type_id=mode.connection_type_id,
+            storage_session=storage_session,
         ),
         authority_declaration_digest=authority_digest,
         record_declaration_set_digest=record_set_digest,
@@ -397,12 +429,14 @@ def _connection_type_digest(
     plugin_source_roots: tuple[Path, ...],
     declaring_plugin_id: str,
     connection_type_id: str,
+    storage_session=None,
 ) -> str:
     try:
-        resolved = resolve_activated_connection_type(
+        resolved = resolve_activated_connection_type_in_session(
             app_home,
             plugin_source_roots,
             connection_type_id,
+            storage_session=storage_session,
         )
         if (
             type(resolved) is not ResolvedConnectionType
@@ -497,6 +531,16 @@ def _connection_record(result: ConnectionRecordResult) -> ConnectionRecord:
         disabled_at=result.disabled_at,
         deleted_at=result.deleted_at,
     )
+
+
+def _bound_connection(result, *, storage_session):
+    connection = _connection_record(result)
+    current, _ = storage_session.connections.get_active_with_event_revision(
+        connection.connection_id
+    )
+    if current != connection:
+        raise ValueError("Connection authority changed.")
+    return connection
 
 
 def _scope_from_preseal(
@@ -618,12 +662,36 @@ def _current_invocation_state(
     vault: SecretVault,
 ) -> Literal["ready", "denied", "unavailable"]:
     try:
+        # Vault and injected scope callbacks run before the database snapshot.
+        # Their side effects must be visible to the final authority read.
+        candidate = _scope_from_preseal(
+            preseal,
+            settings_revision=scope.payload["settings_revision"],
+            scope_resolver=scope_resolver,
+        )
+        if candidate != scope or not _required_secrets_present(preseal, vault=vault):
+            return "denied"
+        storage = preseal.record_storage
+        with nullcontext(None) if storage is None else storage.snapshot() as session:
+            return _current_database_invocation_state(
+                mounted_runtime=mounted_runtime,
+                preseal=preseal,
+                scope=scope,
+                storage_session=session,
+            )
+    except Exception:
+        return "unavailable"
+
+
+def _current_database_invocation_state(*, mounted_runtime, preseal, scope, storage_session):
+    try:
         _revalidate_preseal(mounted_runtime=mounted_runtime, preseal=preseal)
         current_catalog = _catalog_evidence(
             app_home=preseal.app_home,
             plugin_source_roots=preseal.plugin_source_roots,
             declaring_plugin_id=preseal.catalog.scope_inputs.declaring_plugin_id,
             authority_mode_id=preseal.catalog.scope_inputs.mode_id,
+            storage_session=storage_session,
         )
         if (
             current_catalog.scope_inputs != preseal.catalog.scope_inputs
@@ -634,38 +702,54 @@ def _current_invocation_state(
         selected = resolve_domain_record_authority(
             app_home=preseal.app_home,
             activated=current_catalog.records[0],
+            storage_session=storage_session,
         )
         if (
             not selected.is_external
             or selected.mode.id != preseal.catalog.scope_inputs.mode_id
-            or selected.settings_revision is None
+            or selected.settings_revision != scope.payload["settings_revision"]
         ):
             return "denied"
-        resolved_type = resolve_activated_connection_type(
+        resolved_type = resolve_activated_connection_type_in_session(
             preseal.app_home,
             preseal.plugin_source_roots,
             preseal.connection_type.connection_type_id,
+            storage_session=storage_session,
         )
-        default = resolve_global_default_connection(
+        default = resolve_global_default_connection_in_session(
             home=preseal.app_home,
             plugin_source_roots=preseal.plugin_source_roots,
             connection_type_id=preseal.connection_type.connection_type_id,
+            storage_session=storage_session,
         )
         if not default.available or default.connection is None:
             return "denied"
-        current_connection = _connection_record(default.connection)
+        current_connection = _bound_connection(default.connection, storage_session=storage_session)
         if resolved_type != preseal.connection_type or current_connection != preseal.connection:
-            return "denied"
-        current_scope = _scope_from_preseal(
-            preseal,
-            settings_revision=selected.settings_revision,
-            scope_resolver=scope_resolver,
-        )
-        if current_scope != scope or not _required_secrets_present(preseal, vault=vault):
             return "denied"
     except Exception:
         return "unavailable"
-    return _exact_grant_state(app_home=preseal.app_home, preseal=preseal, scope=scope)
+    return _exact_grant_state(
+        app_home=preseal.app_home, preseal=preseal, scope=scope, storage_session=storage_session
+    )
+
+
+def _current_scoped_grant(session, *, preseal, scope):
+    return session.scoped_permissions.get_current_with_event_revision(
+        caller_plugin_id=preseal.catalog.scope_inputs.declaring_plugin_id,
+        capability_name=DOMAIN_RECORD_EXTERNAL_AUTHORITY_CAPABILITY_NAME,
+        risk_class=DOMAIN_RECORD_EXTERNAL_AUTHORITY_REQUIRED_RISK_CLASS,
+        authority_scope_schema_id=scope.schema_id,
+        authority_scope_digest=scope.digest,
+    )
+
+
+def _bind_invocation_grant(preseal, *, scope):
+    if preseal.record_storage is None:
+        return preseal
+    with preseal.record_storage.snapshot() as session:
+        _, revision = _current_scoped_grant(session, preseal=preseal, scope=scope)
+        return replace(preseal, grant_revision=revision)
 
 
 def _exact_grant_state(
@@ -673,6 +757,7 @@ def _exact_grant_state(
     app_home: Path,
     preseal: _ExternalDomainRecordRoutePreseal,
     scope: DomainRecordExternalAuthorityScope,
+    storage_session=None,
 ) -> Literal["ready", "denied", "unavailable"]:
     try:
         expected = ScopedPermissionGrant(
@@ -682,10 +767,10 @@ def _exact_grant_state(
             authority_scope_schema_id=scope.schema_id,
             authority_scope_digest=scope.digest,
         )
-        records = read_scoped_permission_grant_snapshot(
-            database_path(app_home),
-            grants=(expected,),
-        )
+        record, revision = _current_scoped_grant(storage_session, preseal=preseal, scope=scope)
+        if revision != preseal.grant_revision:
+            return "denied"
+        records = (record,)
     except Exception:
         return "unavailable"
     if type(records) is not tuple or len(records) != 1:

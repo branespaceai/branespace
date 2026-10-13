@@ -40,6 +40,9 @@ from branespace.kernel.domain.computer.resources.resource_primitives import (
     COMPUTER_RESOURCE_MAX_MOUNTED_DESCRIPTORS,
 )
 from branespace.kernel.domain.governance.commands import LOCAL_HTTP_COMMAND_ORIGIN
+from branespace.kernel.ports.agents.conversation_storage import (
+    ConversationStorageProvider,
+)
 from branespace.surfaces.http.features.computer_executions.contracts import (
     ComputerExecutionPreparationOutcome,
     ComputerExecutionPreparationState,
@@ -53,16 +56,19 @@ class AppComputerExecutionEndpoint:
         self,
         *,
         app_home: Path,
+        storage_provider: ConversationStorageProvider,
         mounted_runtime: MountedPluginRuntime,
         process_gates: ComputerExecutionProcessGates,
     ) -> None:
         if type(process_gates) is not ComputerExecutionProcessGates:
             raise TypeError("process_gates must be exact computer execution process gates.")
         self._app_home = resolve_home(app_home)
+        self._storage_provider = storage_provider
         self._catalog = mounted_runtime.computer_resources
         self._process_gates = process_gates
         self._service = DirectSupervisedComputerExecutionService(
             app_home=self._app_home,
+            storage_provider=self._storage_provider,
             catalog=self._catalog,
             process_gates=self._process_gates,
         )
@@ -71,6 +77,7 @@ class AppComputerExecutionEndpoint:
         result, cancellation = await _run_sync_to_settlement(
             list_mounted_computer_resources,
             home=self._app_home,
+            storage_provider=self._storage_provider,
             catalog=self._catalog,
             task_name="computer-resource-http-list",
         )
@@ -139,6 +146,7 @@ class AppComputerExecutionEndpoint:
         result, cancellation = await _run_sync_to_settlement(
             inspect_computer_execution_operation,
             home=self._app_home,
+            storage_provider=self._storage_provider,
             operation_id=operation_id,
             task_name="computer-execution-http-inspect",
         )

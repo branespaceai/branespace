@@ -3,7 +3,10 @@ import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import type { ToolPresenterDescriptor } from "../../../presenter/functionToolProof";
 import { createScheduledPresentationVault } from "./scheduledPresentation";
 import type { TrustedRouteClient } from "../../transport/trustedRouteClient";
-import { acceptedSubmission, descriptor, id, meta, GENERATION, NOW, SESSION, TURN, ROOT_BYTES } from "./functionToolRunClient.test.fixture";
+import { acceptedSubmission, coordinates, descriptor, fixture as bridgeFixture, id, meta, GENERATION, NOW, SESSION, TURN, ROOT_BYTES } from "./functionToolRunClient.test.fixture";
+import { createAgenticHostOperations } from "../../agents/agenticClient";
+import { ApiClientError } from "../../transport/apiClient";
+import { CHALLENGE_ID, SESSION_ID, TURN_ID, computerOperationApprovalResponse, currentPresenterAuthority, routeClient } from "../../agents/agenticClient.test.fixture";
 
 beforeEach(() => { vi.stubGlobal("crypto", webcrypto); vi.useFakeTimers(); vi.setSystemTime(new Date(NOW)); });
 afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals(); });
@@ -13,7 +16,7 @@ function response() {
     actor_id: meta.actorId, authority_scope: meta.authorityScope, issued_at: meta.issuedAt, expires_at: "2026-09-08T18:00:00Z" },
     submission: acceptedSubmission(), limits: { computer_allowance: 1, delegation_lifetime_seconds: 600 } };
 }
-function fixture(value = response()) {
+function fixture(value: unknown = response()) {
   let current = { metadata: meta, generation: GENERATION };
   const get = vi.fn(async () => value);
   const vault = createScheduledPresentationVault({ get } as unknown as TrustedRouteClient, () => current);
@@ -22,6 +25,7 @@ function fixture(value = response()) {
 test("claim uses the actual browser, but keeps the exact turn's separate approval key private", async () => {
   const f = fixture();
   const claim = await f.vault.claim(SESSION, TURN);
+  if (!claim || claim === "pending") throw new Error("Expected the exact scheduled presentation.");
   expect(claim?.submitted.turn.turnId).toBe(TURN);
   expect(f.get.mock.calls[0]).toEqual([`/api/v1/scheduled-tasks/presentation/${SESSION}/${TURN}`, expect.objectContaining({ headers: { "Branespace-Presenter-Session-Id": meta.presenterSessionId } })]);
   expect(f.vault.metadata(TURN)?.presenterSessionId).toBe(id(51));
@@ -50,4 +54,131 @@ test("a browser change while the response is in flight cannot acquire the key", 
   f.replace(); deliver(response());
   await expect(pending).rejects.toThrow("changed");
   expect(f.vault.metadata(TURN)).toBeUndefined();
+});
+
+const pending = () => ({ state: "pending", occurrence_id: id(50), session_id: SESSION, turn_id: TURN });
+test("a pending scheduled publication waits without queue adoption, submission or approval authority", async () => {
+  const f = await bridgeFixture();
+  try {
+    f.setScheduledResponse(async () => pending());
+    expect(await f.ops.recoverQueuedTurn!(coordinates)).toBe("pending");
+    await expect(f.ops.observeInitial(coordinates)).rejects.toThrow("unavailable");
+    expect(f.requests).toHaveLength(1);
+    expect(f.requests[0]!.method).toBe("GET");
+    expect(f.requests[0]!.url.pathname).toContain("/scheduled-tasks/presentation/");
+    f.setScheduledResponse(async () => response());
+    expect(await f.ops.recoverQueuedTurn!(coordinates)).toBe("attached");
+    expect(f.requests).toHaveLength(2);
+    expect(f.requests.every(request => request.method === "GET")).toBe(true);
+  } finally { f.session.invalidate(); }
+});
+
+test.each(["session", "turn", "extra credential", "browser change", "abort"])("rejects a %s during pending publication without retaining custody", async kind => {
+  const value: Record<string, unknown> = pending();
+  if (kind === "session") value.session_id = id(98);
+  if (kind === "turn") value.turn_id = id(98);
+  if (kind === "extra credential") value.presenter = response().presenter;
+  const f = fixture(value), abort = new AbortController();
+  f.get.mockImplementation(async () => {
+    if (kind === "browser change") f.replace();
+    if (kind === "abort") abort.abort();
+    return value;
+  });
+  await expect(f.vault.claim(SESSION, TURN, abort.signal)).rejects.toThrow();
+  expect(f.vault.metadata(TURN)).toBeUndefined();
+});
+
+test("a retired pending handoff is unavailable, not an indefinitely retryable absence", async () => {
+  const f = await bridgeFixture();
+  try {
+    f.setScheduledResponse(async () => pending());
+    expect(await f.ops.recoverQueuedTurn!(coordinates)).toBe("pending");
+    f.setScheduledResponse(async () => new Response("unavailable", { status: 409 }));
+    await expect(f.ops.recoverQueuedTurn!(coordinates)).rejects.toThrow("unavailable");
+    expect(f.requests.every(request => request.method === "GET")).toBe(true);
+  } finally { f.session.invalidate(); }
+});
+
+function computerFixture(state: "none" | "pending" | "unavailable" | "outcome_unknown") {
+  const authority = currentPresenterAuthority();
+  let metadata = authority.currentMetadata();
+  const query = () => state === "pending" ? computerOperationApprovalResponse() : {
+    schema_id: "agent.run.computer_operation_approval_query_result.v1", schema_version: 1,
+    state, approval_id: null, packet: null,
+  };
+  const get = vi.fn<TrustedRouteClient["get"]>(async path => path.endsWith("/sequential-challenge") ? {
+    schema_id: "conversation.turn.sequential_challenge.v1", schema_version: 1,
+    state: "active", challenge_id: CHALLENGE_ID,
+  } : query());
+  const prepare = vi.fn(async () => {}), post = vi.fn();
+  const host = createAgenticHostOperations(routeClient(get, post), {
+    ...authority, currentMetadata: () => metadata, prepareTurnPresentation: prepare,
+  });
+  const ops = host.operations.bindAgenticView({ moduleId: "agentic", viewId: "computer" });
+  return { host, get, post, prepare, ops, query,
+    request: { sessionId: SESSION_ID, turnId: TURN_ID },
+    claim() { metadata = { ...metadata, presenterSessionId: id(51) }; state = "pending"; },
+  };
+}
+
+test.each(["none", "pending", "outcome_unknown"] as const)("computer approval %s uses current custody without scheduled discovery", async state => {
+  const f = computerFixture(state);
+  try {
+    expect((await f.ops.getAgentSessionComputerOperationApproval!(f.request)).state).toBe(state);
+    expect(f.prepare).not.toHaveBeenCalled();
+    expect(f.get).toHaveBeenCalledTimes(2);
+    expect(f.post).not.toHaveBeenCalled();
+  } finally { f.host.clear(); }
+});
+
+test("an unavailable computer approval can recover exact scheduled custody without submission", async () => {
+  const f = computerFixture("unavailable");
+  try {
+    f.prepare.mockImplementation(async () => f.claim());
+    expect((await f.ops.getAgentSessionComputerOperationApproval!(f.request)).state).toBe("pending");
+    expect(f.get.mock.calls[1]![1]!.headers!["Branespace-Presenter-Session-Id"]).not.toBe(id(51));
+    expect(f.get.mock.calls[3]![1]!.headers!["Branespace-Presenter-Session-Id"]).toBe(id(51));
+    expect(f.prepare).toHaveBeenCalledOnce();
+    await f.ops.getAgentSessionComputerOperationApproval!(f.request);
+    expect(f.prepare).toHaveBeenCalledOnce();
+    expect(f.post).not.toHaveBeenCalled();
+  } finally { f.host.clear(); }
+});
+
+test("a pending scheduled handoff preserves unavailable computer custody until its exact publication", async () => {
+  const f = computerFixture("unavailable");
+  try {
+    expect(await f.ops.getAgentSessionComputerOperationApproval!(f.request)).toEqual({ state: "unavailable", operation: null });
+    expect(f.get).toHaveBeenCalledTimes(3);
+    f.prepare.mockImplementation(async () => f.claim());
+    expect((await f.ops.getAgentSessionComputerOperationApproval!(f.request)).state).toBe("pending");
+    expect(f.post).not.toHaveBeenCalled();
+  } finally { f.host.clear(); }
+});
+
+test("a terminal computer owner clears observation before attempting scheduled recovery", async () => {
+  const f = computerFixture("unavailable");
+  try {
+    f.get.mockResolvedValueOnce({ schema_id: "conversation.turn.sequential_challenge.v1", schema_version: 1,
+      state: "active", challenge_id: CHALLENGE_ID }).mockResolvedValueOnce(f.query())
+      .mockResolvedValueOnce({ schema_id: "conversation.turn.sequential_challenge.v1", schema_version: 1,
+        state: "none", challenge_id: null });
+    expect(await f.ops.getAgentSessionComputerOperationApproval!(f.request)).toEqual({ state: "none", operation: null });
+    expect(f.prepare).not.toHaveBeenCalled();
+    expect(f.post).not.toHaveBeenCalled();
+  } finally { f.host.clear(); }
+});
+
+test("failed computer reads and aborted scheduled claims cannot acquire approval custody", async () => {
+  const f = computerFixture("unavailable");
+  try {
+    f.get.mockRejectedValueOnce(new ApiClientError("Unavailable", "network"));
+    await expect(f.ops.getAgentSessionComputerOperationApproval!(f.request)).rejects.toThrow("Unavailable");
+    expect(f.prepare).not.toHaveBeenCalled();
+    const abort = new AbortController();
+    f.prepare.mockImplementation(async () => { f.claim(); abort.abort(); });
+    await expect(f.ops.getAgentSessionComputerOperationApproval!({ ...f.request, signal: abort.signal })).rejects.toThrow();
+    expect(f.get).toHaveBeenCalledTimes(4);
+    expect(f.post).not.toHaveBeenCalled();
+  } finally { f.host.clear(); }
 });

@@ -1,5 +1,6 @@
 const COMMAND_HANDOFF_KEY = "branespace_handoff";
 const PRESENTER_HANDOFF_KEY = "branespace_presenter_handoff";
+const STORAGE_SETUP_HANDOFF_KEY = "branespace_storage_setup";
 const CANONICAL_BASE64URL_32 = /^[A-Za-z0-9_-]{43}$/;
 
 export type CapturedLaunchFragment =
@@ -13,6 +14,26 @@ export type CapturedLaunchFragment =
 export interface LaunchHandoffs {
   commandHandoff: string;
   presenterHandoff: string;
+}
+
+export type CapturedStorageSetupFragment =
+  | { readonly state: "absent" | "invalid" }
+  | { readonly state: "captured"; consume(): string | undefined };
+
+/** Distinct native setup ceremony; normal launch grants cannot be substituted. */
+export function captureAndScrubStorageSetupFragment(
+  location: Pick<Location, "hash" | "pathname" | "search">,
+  history: Pick<History, "replaceState" | "state">,
+  documentTitle: string,
+): CapturedStorageSetupFragment {
+  const raw = location.hash.startsWith("#") ? location.hash.slice(1) : location.hash;
+  if (raw) history.replaceState(history.state, documentTitle, `${location.pathname}${location.search}`);
+  if (location.pathname !== "/storage-setup" || location.search) return { state: "invalid" };
+  if (!raw) return { state: "absent" };
+  const prefix = `${STORAGE_SETUP_HANDOFF_KEY}=`;
+  if (!raw.startsWith(prefix) || !isCanonicalBase64Url32(raw.slice(prefix.length))) return { state: "invalid" };
+  let retained: string | undefined = raw.slice(prefix.length);
+  return { state: "captured", consume() { const grant = retained; retained = undefined; return grant; } };
 }
 
 /**

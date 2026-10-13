@@ -14,8 +14,13 @@ from .execution import ScheduledExecution
 class AppSchedulerEndpoint:
     def __init__(self, *, home, roots, mounted, sessions, tools, routing):
         self.home, self.sessions, self.tools, self.routing = home, sessions, tools, routing
-        self.planner = CalendarPlanner(home=home, roots=roots, mounted=mounted)
-        self.service = ScheduledTasks(home, self.planner)
+        self.planner = CalendarPlanner(
+            home=home,
+            roots=roots,
+            mounted=mounted,
+            storage_provider=sessions._service._execution.provider,
+        )
+        self.service = ScheduledTasks(home, self.planner, execution=sessions._service._execution)
         self._stop, self._lock = Event(), RLock()
         self._thread = None
         self._executions, self._futures = {}, {}
@@ -43,11 +48,11 @@ class AppSchedulerEndpoint:
         with self._lock:
             executions = tuple(self._executions.values())
         for execution in executions:
-            if (execution.occurrence.session_id, execution.occurrence.turn_id) == (
-                session_id,
-                turn_id,
-            ):
-                return execution.claim_presentation(session_id, turn_id)
+            if execution.occurrence.session_id == session_id:
+                try:
+                    return execution.claim_presentation(session_id, turn_id)
+                except ScheduleConflict:
+                    continue
         raise ScheduleConflict("This scheduled presentation is unavailable.")
 
     def owners(self):

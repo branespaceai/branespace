@@ -4,9 +4,10 @@ import ctypes
 import os
 import sys
 import threading
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 
+from branespace.bootstrap.storage.credential_claims import BootCredentialOwnershipError
 from branespace.kernel.domain.substrate.secrets import SecretRef, SecretValue
 from branespace.kernel.ports.substrate.secrets import (
     SecretBackendPreconditionUnavailable,
@@ -15,6 +16,7 @@ from branespace.kernel.ports.substrate.secrets import (
 )
 
 _UNAVAILABLE = "secret backend is unavailable: os"
+_OWNERSHIP = "boot credential ownership is unconfirmed"
 _MAX_SECRET_BYTES = 1024 * 1024
 _OPERATION_SECONDS = 30.0
 _SCHEMA_NAME = b"ai.branespace.secrets.v1"
@@ -53,6 +55,8 @@ class LinuxSecretServiceVault:
         self._api.delete(self.SERVICE_NAME, secret_ref.name)
 
     def _require_namespace(self, secret_ref: SecretRef) -> None:
+        if secret_ref.namespace == "os" and secret_ref.name.startswith("core-storage."):
+            raise SecretBackendPreconditionUnavailable("boot credentials require owned custody")
         if secret_ref.namespace != self.namespace:
             raise SecretBackendUnavailable(_UNAVAILABLE)
 
@@ -98,21 +102,74 @@ class LibsecretAPI:
             self._attributes(service, account) as attrs,
             self._item(operation, attrs, required=True) as item,
         ):
-            operation.require(self._secret.secret_item_load_secret_sync, item)
-            value = self._secret.secret_item_get_secret(item)
-            if not value:
+            return self._read_item(operation, item)
+
+    def _read_item(self, operation: _Operation, item: int) -> str:
+        operation.require(self._secret.secret_item_load_secret_sync, item)
+        value = self._secret.secret_item_get_secret(item)
+        if not value:
+            raise SecretBackendUnavailable(_UNAVAILABLE)
+        try:
+            length = ctypes.c_size_t()
+            data = self._secret.secret_value_get(value, ctypes.byref(length))
+            if not data or not 0 < length.value <= _MAX_SECRET_BYTES:
                 raise SecretBackendUnavailable(_UNAVAILABLE)
             try:
-                length = ctypes.c_size_t()
-                data = self._secret.secret_value_get(value, ctypes.byref(length))
-                if not data or not 0 < length.value <= _MAX_SECRET_BYTES:
-                    raise SecretBackendUnavailable(_UNAVAILABLE)
-                try:
-                    return ctypes.string_at(data, length.value).decode("utf-8")
-                except UnicodeDecodeError:
-                    raise SecretBackendUnavailable(_UNAVAILABLE) from None
+                return ctypes.string_at(data, length.value).decode("utf-8")
+            except UnicodeDecodeError:
+                pass
+            raise SecretBackendUnavailable(_UNAVAILABLE)
+        finally:
+            self._secret.secret_value_unref(value)
+
+    def create_only(self, service: str, account: str, value: str) -> None:
+        """Create once without replacement under the caller's exclusive home custody."""
+        try:
+            raw = value.encode("utf-8")
+        except UnicodeEncodeError:
+            raw = b""
+        if not 0 < len(raw) <= _MAX_SECRET_BYTES:
+            raise SecretBackendPreconditionUnavailable(_UNAVAILABLE)
+        with (
+            self._operation() as operation,
+            self._attributes(service, account) as attrs,
+            self._item(operation, attrs, owned=True, absent=True),
+            self._default_collection(operation) as collection,
+        ):
+            buffer = ctypes.create_string_buffer(raw)
+            native_value = self._secret.secret_value_new(buffer, len(raw), b"text/plain")
+            if not native_value:
+                raise SecretBackendUnavailable(_UNAVAILABLE)
+            try:
+                created = operation.mutate(
+                    self._secret.secret_item_create_sync,
+                    collection,
+                    None,
+                    attrs,
+                    b"Branespace boot credential",
+                    native_value,
+                    0,  # No replacement; libsecret does not guarantee attribute uniqueness.
+                )
+                self._object.g_object_unref(created)
             finally:
-                self._secret.secret_value_unref(value)
+                self._secret.secret_value_unref(native_value)
+
+    def read_checked(self, service: str, account: str, validate: Callable[[str], str]) -> str:
+        with (
+            self._operation() as operation,
+            self._attributes(service, account) as attrs,
+            self._item(operation, attrs, required=True, owned=True) as item,
+        ):
+            return validate(self._read_item(operation, item))
+
+    def delete_checked(self, service: str, account: str, validate: Callable[[str], str]) -> None:
+        with (
+            self._operation() as operation,
+            self._attributes(service, account) as attrs,
+            self._item(operation, attrs, required=True, owned=True) as item,
+        ):
+            validate(self._read_item(operation, item))
+            operation.mutate(self._secret.secret_item_delete_sync, item)
 
     def store(self, service: str, account: str, value: str) -> None:
         self._write(service, account, value, required=False)
@@ -181,6 +238,10 @@ class LibsecretAPI:
                 operation.check_cancelled()
             finally:
                 self._object.g_object_unref(operation.service)
+        except BootCredentialOwnershipError:
+            if operation.mutation_entered:
+                raise SecretBackendUnavailable(_UNAVAILABLE) from None
+            raise
         except SecretBackendUnavailable:
             if not operation.mutation_entered:
                 raise SecretBackendPreconditionUnavailable(_UNAVAILABLE) from None
@@ -242,8 +303,16 @@ class LibsecretAPI:
 
     @contextmanager
     def _item(
-        self, operation: _Operation, attrs: int, *, required: bool = False
+        self,
+        operation: _Operation,
+        attrs: int,
+        *,
+        required: bool = False,
+        owned: bool = False,
+        absent: bool = False,
     ) -> Iterator[int | None]:
+        invalid = BootCredentialOwnershipError if owned else SecretBackendUnavailable
+        message = _OWNERSHIP if owned else _UNAVAILABLE
         items = operation.call(
             self._secret.secret_service_search_sync, operation.service, None, attrs, 2
         )  # ALL: count locked matches too, without unlocking or loading values.
@@ -256,21 +325,23 @@ class LibsecretAPI:
                 return
             node = ctypes.cast(items, ctypes.POINTER(_GList)).contents
             if node.next or not node.data:
-                raise SecretBackendUnavailable(_UNAVAILABLE)
+                raise invalid(message)
             item = node.data
             actual = self._secret.secret_item_get_attributes(item)
             if not actual:
                 raise SecretBackendUnavailable(_UNAVAILABLE)
             try:
                 if self._glib.g_hash_table_size(actual) != 3:
-                    raise SecretBackendUnavailable(_UNAVAILABLE)
+                    raise invalid(message)
                 for key in (b"service", b"account", b"xdg:schema"):
                     expected = self._glib.g_hash_table_lookup(attrs, key)
                     observed = self._glib.g_hash_table_lookup(actual, key)
                     if not observed or ctypes.string_at(expected) != ctypes.string_at(observed):
-                        raise SecretBackendUnavailable(_UNAVAILABLE)
+                        raise invalid(message)
             finally:
                 self._glib.g_hash_table_unref(actual)
+            if absent:
+                raise BootCredentialOwnershipError(_OWNERSHIP)
             if self._secret.secret_item_get_locked(item):
                 raise SecretBackendUnavailable(_UNAVAILABLE)
             yield item

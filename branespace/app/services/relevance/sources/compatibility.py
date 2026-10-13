@@ -1,26 +1,12 @@
 """Read-only proof that promoted source semantics survive authority-coordinate changes."""
 
+from contextlib import contextmanager
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 
 from branespace.app.services.extensions.domain_records.authority import (
     ResolvedDomainRecordAuthority,
 )
-from branespace.data_layer.sqlite.database.manager import (
-    SQLiteDatabaseSessionFactory,
-    database_path,
-)
-from branespace.data_layer.sqlite.extensions.runtime.store import SQLiteRuntimeStore
-from branespace.data_layer.sqlite.governance.permissions.scoped_store import (
-    SQLiteScopedPermissionGrantStore,
-)
-from branespace.data_layer.sqlite.relevance.projections.source_settings import (
-    read_source_settings_at_job,
-)
-from branespace.data_layer.sqlite.relevance.projections.store import (
-    SQLiteRelevanceHostProjectionCoordinationStore,
-)
-from branespace.data_layer.sqlite.transactions.snapshots import sqlite_read_snapshot
 from branespace.kernel.domain.extensions.domain_record_authorities import (
     DomainRecordAuthorityKind,
     selected_domain_record_authority_mode_id,
@@ -94,6 +80,7 @@ def prove_promoted_source_compatibility(
     sealed_route: SealedRelevanceRoute,
     source_coordinate: RelevanceHostLocalSourceCoordinate,
     promoted_record: RelevanceHostProjectionCoordinationRecord,
+    storage,
 ) -> RelevancePromotedSourceCompatibility | None:
     """Join exact historical source semantics to independently current authority.
 
@@ -111,7 +98,7 @@ def prove_promoted_source_compatibility(
         ):
             return None
         previous = read_promoted_maintenance_scope(
-            app_home=app_home, promoted_record=promoted_record
+            app_home=app_home, promoted_record=promoted_record, storage=storage
         )
         if previous is None:
             return None
@@ -137,7 +124,7 @@ def prove_promoted_source_compatibility(
         reconstructed = _source_facts(historical_source, selected_authority)
         if not _source_scope_matches(reconstructed, previous):
             historical_revision = _historical_settings_revision(
-                app_home, source, selected_authority, previous, promoted_record
+                app_home, source, selected_authority, previous, promoted_record, storage=storage
             )
             reconstructed = _source_facts(
                 historical_source,
@@ -167,10 +154,16 @@ def _source_scope_matches(facts, scope):
     )
 
 
-def _historical_settings_revision(app_home, source, selected, previous, record):
-    sessions = SQLiteDatabaseSessionFactory(database_path(app_home))
-    with sessions.readonly() as connection, sqlite_read_snapshot(connection):
-        job = SQLiteRuntimeStore(connection).get_job(record.job_id)
+@contextmanager
+def _read_projection_storage(borrowed):
+    if borrowed is None:
+        raise ValueError("source compatibility requires the caller's storage snapshot")
+    yield borrowed
+
+
+def _historical_settings_revision(app_home, source, selected, previous, record, *, storage):
+    with _read_projection_storage(storage) as storage:
+        job = storage.runtime.get_job(record.job_id)
         if (
             job is None
             or RelevanceHostProjectionJobAuthorization.from_metadata(
@@ -179,8 +172,8 @@ def _historical_settings_revision(app_home, source, selected, previous, record):
             != record.authorization
         ):
             raise ValueError("promoted Job metadata is unavailable")
-        historical, current = read_source_settings_at_job(
-            connection, job=job, source_plugin_id=source.source_plugin_id
+        historical, current = storage.projections.source_settings_at_job(
+            job=job, source_plugin_id=source.source_plugin_id
         )
     if (
         (None if current is None else current.revision) != selected.settings_revision
@@ -208,16 +201,15 @@ def _historical_settings_revision(app_home, source, selected, previous, record):
 
 
 def read_promoted_maintenance_scope(
-    *, app_home: Path, promoted_record: RelevanceHostProjectionCoordinationRecord
+    *, app_home: Path, promoted_record: RelevanceHostProjectionCoordinationRecord, storage
 ) -> RelevanceHostProjectionMaintenanceAuthorityScope | None:
     """Read exact promoted metadata, including revoked grants as evidence only."""
     try:
         if type(promoted_record) is not RelevanceHostProjectionCoordinationRecord:
             return None
         promoted_record.as_promoted_base_generation()
-        sessions = SQLiteDatabaseSessionFactory(database_path(app_home))
-        with sessions.readonly() as connection, sqlite_read_snapshot(connection):
-            store = SQLiteRelevanceHostProjectionCoordinationStore(connection)
+        with _read_projection_storage(storage) as storage:
+            store = storage.projections
             payload = promoted_record.authorization.payload
             if (
                 store.get_promoted_for_route(promoted_record.maintenance_route_digest)
@@ -230,7 +222,7 @@ def read_promoted_maintenance_scope(
                 is not None
             ):
                 return None
-            job = SQLiteRuntimeStore(connection).get_job(promoted_record.job_id)
+            job = storage.runtime.get_job(promoted_record.job_id)
             if (
                 job is None
                 or job.job_type != RELEVANCE_HOST_PROJECTION_JOB_TYPE
@@ -245,9 +237,7 @@ def read_promoted_maintenance_scope(
                 "maintenance_authority_scope_digest"
             ]
             grant = relevance_host_projection_maintenance_grant(authority_scope_digest=scope_digest)
-            record, _revision = SQLiteScopedPermissionGrantStore(
-                connection
-            ).get_current_with_event_revision(
+            record, _revision = storage.grants.get_current_with_event_revision(
                 caller_plugin_id=grant.caller_plugin_id,
                 capability_name=grant.capability_name,
                 risk_class=grant.risk_class,

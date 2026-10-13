@@ -179,4 +179,102 @@ class HttpQueueTests(unittest.TestCase):
                 closing.join(5)
                 future.result(timeout=5)
             self.assertTrue(closed.is_set())
-        self.assertEqual(self.endpoint.snapshot(session_id=self.session_id)["items"][0]["state"], "running")
+        self.assertEqual(
+            self.endpoint.snapshot(session_id=self.session_id)["items"][0]["state"], "running"
+        )
+
+    def test_pause_after_claim_does_not_cancel_owned_handoff(self):
+        response = self.client.post(self.path, json=self.command, headers=self.headers)
+        self.assertEqual(response.status_code, 202, response.text)
+        claim = self.endpoint.service.claim(self.session_id)
+        paused = self.client.post(
+            self.path + "/control", json={"revision": 0, "paused": True}, headers=self.headers
+        )
+        self.assertEqual(paused.status_code, 200, paused.text)
+        self.endpoint._dispatch(claim)
+        snapshot = self.client.get(self.path, headers=self.headers).json()
+        self.assertTrue(snapshot["control"]["paused"])
+        self.assertEqual(snapshot["items"][0]["state"], "running")
+        self.assertEqual(self.service.get_session(session_id=self.session_id).summary.turn_count, 1)
+
+    def test_presenter_is_rechecked_inside_selected_acceptance(self):
+        response = self.client.post(self.path, json=self.command, headers=self.headers)
+        self.assertEqual(response.status_code, 202, response.text)
+        claim = self.endpoint.service.claim(self.session_id)
+        surface = self.endpoint.require_surface
+        calls = []
+
+        def expire_after_dispatch_check(**arguments):
+            calls.append(True)
+            if len(calls) > 1:
+                raise ValueError("presenter expired")
+            return surface(**arguments)
+
+        with patch.object(
+            self.endpoint, "require_surface", side_effect=expire_after_dispatch_check
+        ):
+            self.endpoint._dispatch(claim)
+        self.assertEqual(len(calls), 2)
+        self.assertEqual(self.service.get_session(session_id=self.session_id).summary.turn_count, 0)
+        self.assertEqual(
+            self.endpoint.snapshot(session_id=self.session_id)["items"][0]["state"], "held"
+        )
+
+    def test_admission_cannot_change_captured_ordinary_prompt(self):
+        response = self.client.post(self.path, json=self.command, headers=self.headers)
+        self.assertEqual(response.status_code, 202, response.text)
+        claim = self.endpoint.service.claim(self.session_id)
+        submit = self.session.submit_turn
+
+        def changed_submission(**arguments):
+            return submit(**{**arguments, "text_blocks": ("different captured prompt",)})
+
+        with patch.object(self.session, "submit_turn", side_effect=changed_submission):
+            self.endpoint._dispatch(claim)
+        self.assertEqual(self.service.get_session(session_id=self.session_id).summary.turn_count, 0)
+        self.assertEqual(
+            self.endpoint.snapshot(session_id=self.session_id)["items"][0]["state"], "held"
+        )
+
+    def test_acknowledged_queue_write_with_close_fault_requires_inspection(self):
+        from contextlib import contextmanager
+
+        original = self.endpoint.service.execution
+
+        class LostClose:
+            @contextmanager
+            def session(self, **kwargs):
+                with original.provider.session(**kwargs) as session:
+                    yield session
+                raise OSError("synthetic private native detail")
+
+        self.endpoint.service.execution = replace(original, provider=LostClose())
+        try:
+            response = self.client.post(self.path, json=self.command, headers=self.headers)
+        finally:
+            self.endpoint.service.execution = original
+        self.assertEqual(response.status_code, 503, response.text)
+        self.assertIn("Inspect the queue", response.text)
+        self.assertNotIn("synthetic private native detail", response.text)
+        snapshot = self.client.get(self.path, headers=self.headers)
+        self.assertEqual(snapshot.status_code, 200, snapshot.text)
+        self.assertEqual(len(snapshot.json()["items"]), 1)
+        self.assertEqual(snapshot.json()["items"][0]["input_id"], self.command["input_id"])
+        self.assertEqual(self.service.get_session(session_id=self.session_id).summary.turn_count, 0)
+
+    def test_pending_endpoint_cannot_pair_foreign_object_home_or_execution(self):
+        with self.assertRaises(ValueError):
+            AppPendingInputEndpoint(
+                home=self.service.app_home / "other",
+                session=self.session,
+                function_tools=Surface(),
+                routing=None,
+            )
+        with self.assertRaises(ValueError):
+            AppPendingInputEndpoint(
+                home=self.service.app_home,
+                session=self.session,
+                function_tools=Surface(),
+                routing=None,
+                execution=replace(self.service._execution),
+            )

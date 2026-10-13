@@ -18,10 +18,11 @@ from branespace.app.services.governance.connections.catalog.discovery import (
 )
 from branespace.data_layer.sqlite.database.manager import connect_existing_database, database_path
 from branespace.data_layer.sqlite.governance.authorizations import resource_use
-from branespace.data_layer.sqlite.governance.connections.remote_catalog import (
-    CatalogPersistenceUnavailable,
+from branespace.kernel.ports.external_authorizations.ceremonies import (
+    AuthorizationCeremonyUnavailable,
 )
 from tests.support.extensions.mcp_gateway import catalog_grant_command, fault_server, reply, tool
+from tests.support.substrate.home import sqlite_storage_provider
 
 from . import test_saved_catalog_read as saved_fixture
 
@@ -33,6 +34,7 @@ class RecipientHistoryReadTests(unittest.TestCase):
 
     def standalone(self):
         return resource_authorization.resolve_oauth_mcp_authorization(
+            storage_provider=sqlite_storage_provider(self.f.home),
             home=self.f.home,
             plugin_source_roots=self.f.roots,
             mounted_runtime=self.f.commands._mounted,
@@ -51,7 +53,6 @@ class RecipientHistoryReadTests(unittest.TestCase):
 
         with (
             patch.object(resource_use, "require_recipient_current", scan),
-            patch.object(resource_authorization, "require_recipient_current", scan),
             patch("socket.getaddrinfo", side_effect=AssertionError("Read used DNS")),
             patch.object(
                 self.f.vault, "read_secret", side_effect=AssertionError("Read used vault")
@@ -87,7 +88,6 @@ class RecipientHistoryReadTests(unittest.TestCase):
 
         with (
             patch.object(resource_use, "require_recipient_current", scan),
-            patch.object(resource_authorization, "require_recipient_current", scan),
             patch.object(remote_catalog_credentials, "_require_oauth_bearer_current", current),
             fault_server(self.f.http, lambda body, _: reply(body, {"tools": [tool("saved")]})),
         ):
@@ -97,7 +97,7 @@ class RecipientHistoryReadTests(unittest.TestCase):
         self.assertEqual(len({id(reads[0]) for reads in checkpoints}), len(checkpoints))
 
     def assert_recipient_rejected_everywhere(
-        self, standalone_error=resource_use.OAuthResourceUseUnavailable
+        self, standalone_error=AuthorizationCeremonyUnavailable
     ):
         with (
             patch("socket.getaddrinfo", side_effect=AssertionError("Rejected recipient used DNS")),
@@ -168,4 +168,4 @@ class RecipientHistoryReadTests(unittest.TestCase):
                 "DELETE FROM relation_adjacency WHERE relation_id = ?",
                 (self.journal.record.payload["operation_id"],),
             )
-        self.assert_recipient_rejected_everywhere(CatalogPersistenceUnavailable)
+        self.assert_recipient_rejected_everywhere()

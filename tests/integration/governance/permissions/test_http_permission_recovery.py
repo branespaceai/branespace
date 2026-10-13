@@ -28,7 +28,10 @@ from tests.support.capabilities.local_http_surface import (
     command_idempotency_rows,
     permission_gate_request_body,
 )
-from tests.support.http.local_server import create_server_app_with_local_secret
+from tests.support.http.local_server import (
+    create_permission_recovery_app,
+    create_server_app_with_local_secret,
+)
 from tests.support.plugins.lifecycle import install_enable_activate_plugin
 from tests.support.substrate.home import initialized_home
 
@@ -51,7 +54,7 @@ class HttpPermissionRecoverySurfaceTests(unittest.TestCase):
                 app_home = Path(tmpdir) / ".branespace"
 
                 response = TestClient(
-                    create_server_app_with_local_secret(
+                    create_permission_recovery_app(
                         app_home=app_home,
                         plugin_source_roots=(PLUGIN_SOURCE_ROOT,),
                     )
@@ -189,7 +192,7 @@ class HttpPermissionRecoverySurfaceTests(unittest.TestCase):
             app_home = Path(tmpdir) / ".branespace"
 
             response = TestClient(
-                create_server_app_with_local_secret(
+                create_permission_recovery_app(
                     app_home=app_home,
                     plugin_source_roots=(PLUGIN_SOURCE_ROOT,),
                 )

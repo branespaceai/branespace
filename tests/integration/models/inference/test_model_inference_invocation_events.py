@@ -2,10 +2,17 @@ from __future__ import annotations
 
 import tempfile
 import unittest
+from contextlib import ExitStack, contextmanager
+from dataclasses import replace
 from pathlib import Path
+from unittest.mock import patch
 
 from branespace.app.services.governance.capabilities.invocations import (
     CapabilityProviderInvocationResult,
+)
+from branespace.app.services.models.inference import prepare_model_inference_provider_invocation
+from branespace.app.services.models.inference.authority_queries import (
+    read_exact_model_inference_grant,
 )
 from branespace.app.services.models.inference.invocation_events import (
     MODEL_GENERIC_RESPONSE_INVALID_REASON,
@@ -25,6 +32,8 @@ from branespace.kernel.domain.agents.runs.capability_invocation_traces import (
     CAPABILITY_INVOCATION_TRACED_EVENT_TYPE,
 )
 from branespace.kernel.domain.governance.commands import LOCAL_CLI_COMMAND_ORIGIN
+from branespace.kernel.domain.governance.permissions import RiskClass
+from branespace.kernel.domain.governance.scoped_permissions import ScopedPermissionGrant
 from branespace.kernel.domain.models.model_invocations import (
     MODEL_INVOCATION_COMPLETED_EVENT_TYPE,
     MODEL_INVOCATION_EVENT_SOURCE,
@@ -32,8 +41,23 @@ from branespace.kernel.domain.models.model_invocations import (
     MODEL_INVOCATION_RESPONSE_INVALID_EVENT_TYPE,
     MODEL_INVOCATION_STARTED_EVENT_TYPE,
 )
+from branespace.kernel.domain.substrate.storage import CoreStorageUnavailable
+from branespace.kernel.ports.governance.permissions import ScopedPermissionGrantReadError
+from branespace.kernel.ports.substrate.transactions import TransactionOutcomeUnknownError
+from tests.integration.models.inference.test_model_inference_delegation_traces import (
+    SelectedCompositeDelegationContract,
+)
+from tests.support.conversations.selected import (
+    PostgreSQLProvenanceFixture,
+    SQLiteProvenanceFixture,
+)
 from tests.support.models.inference_invocations import prepared_scoped_invocation
-from tests.support.models.inference_provider import model_request
+from tests.support.models.inference_provider import (
+    DOWNSTREAM_MODEL_PROVIDER_ID,
+    MODEL_CALLER_PLUGIN_ID,
+    MODEL_PROVIDER_ID,
+    model_request,
+)
 from tests.support.models.scoped_authority import (
     SCOPED_MODEL_CALLER_PLUGIN_ID,
     SCOPED_MODEL_PROVIDER_ID,
@@ -67,8 +91,11 @@ class ModelInferenceInvocationEventHelperTests(unittest.TestCase):
             context = model_invocation_context_from_prepared(prepared)
             assert context is not None
 
-            started = record_model_invocation_started_event(app_home=app_home, context=context)
+            started = record_model_invocation_started_event(
+                runtime_snapshot=prepared.runtime_loading_result, app_home=app_home, context=context
+            )
             completed = record_model_invocation_terminal_event(
+                runtime_snapshot=prepared.runtime_loading_result,
                 app_home=app_home,
                 context=context,
                 terminal_state="completed",
@@ -107,6 +134,7 @@ class ModelInferenceInvocationEventHelperTests(unittest.TestCase):
 
             with self.assertRaises(ValueError):
                 record_model_invocation_terminal_event(
+                    runtime_snapshot=prepared.runtime_loading_result,
                     app_home=app_home,
                     context=context,
                     terminal_state="completed",
@@ -140,6 +168,7 @@ class ModelInferenceInvocationEventHelperTests(unittest.TestCase):
             )
 
             record_terminal_event_best_effort(
+                runtime_snapshot=prepared.runtime_loading_result,
                 app_home=app_home,
                 context=context,
                 result=result,
@@ -177,6 +206,7 @@ class ModelInferenceInvocationEventHelperTests(unittest.TestCase):
             )
 
             record_terminal_event_best_effort(
+                runtime_snapshot=prepared.runtime_loading_result,
                 app_home=app_home,
                 context=context,
                 result=result,
@@ -221,6 +251,7 @@ class ModelInferenceInvocationEventHelperTests(unittest.TestCase):
                 )
 
                 record_terminal_event_best_effort(
+                    runtime_snapshot=prepared.runtime_loading_result,
                     app_home=app_home,
                     context=context,
                     result=result,
@@ -452,3 +483,153 @@ def result_for_context(
         provider_error_reason=provider_error_reason,
         response_error=response_error,
     )
+
+
+class _ModelEventFaultProvider:
+    """Inject acknowledgement failures around a real native session."""
+
+    def __init__(self, provider, phase):
+        self.provider, self.phase, self.enabled = provider, phase, False
+
+    def __getattr__(self, name):
+        return getattr(self.provider, name)
+
+    @contextmanager
+    def session(self, **options):
+        with self.provider.session(**options) as session, ExitStack() as patches:
+            if self.enabled and self.phase == "readback":
+                append, read = session.events.append, session.events.get_event
+                written = False
+
+                def append_then_arm(**values):
+                    nonlocal written
+                    event = append(**values)
+                    written = True
+                    return event
+
+                def read_after_commit(event_id):
+                    if written:
+                        raise CoreStorageUnavailable("synthetic event readback failure")
+                    return read(event_id)
+
+                patches.enter_context(patch.object(session.events, "append", append_then_arm))
+                patches.enter_context(patch.object(session.events, "get_event", read_after_commit))
+            yield session
+        if self.enabled and self.phase == "cleanup":
+            raise CoreStorageUnavailable("synthetic session cleanup failure")
+
+
+class SelectedModelPersistenceContract:
+    configure = SelectedCompositeDelegationContract.configure
+    invoke = SelectedCompositeDelegationContract.invoke
+    evidence = SelectedCompositeDelegationContract.evidence
+
+    def prepare(self, provider=None):
+        prepared = prepare_model_inference_provider_invocation(
+            home=self.home,
+            storage_provider=self.provider if provider is None else provider,
+            caller_plugin_id=MODEL_CALLER_PLUGIN_ID,
+            command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+            payload=model_request("private selected model input"),
+            provider_id=MODEL_PROVIDER_ID,
+            downstream_provider_id=DOWNSTREAM_MODEL_PROVIDER_ID,
+            plugin_source_roots=(self.plugins,),
+        )
+        self.assertEqual(prepared.preparation.preparation_state, "ready", prepared.preparation)
+        context = model_invocation_context_from_prepared(prepared)
+        self.assertIsNotNone(context)
+        return prepared.runtime_loading_result, context
+
+    def expected_grant(self, context):
+        return ScopedPermissionGrant(
+            caller_plugin_id=context.caller_plugin_id,
+            capability_name=context.capability_name,
+            risk_class=RiskClass.HIGH,
+            authority_scope_schema_id=context.authority_scope_schema_id,
+            authority_scope_digest=context.authority_scope_digest,
+        )
+
+    def model_facts(self, context):
+        with self.provider.session(readonly=True) as session, session.read_snapshot():
+            return session.events.list_events_by_type(
+                event_types=(MODEL_INVOCATION_STARTED_EVENT_TYPE,),
+                invocation_id=context.invocation_id,
+            )
+
+    def test_native_model_execution_retains_authority_and_durable_facts(self):
+        self.configure()
+        runtime, context = self.prepare()
+        records = read_exact_model_inference_grant(
+            app_home=self.home,
+            storage_provider=self.provider,
+            runtime_loading_result=runtime,
+            expected=self.expected_grant(context),
+        )
+        self.assertEqual(len(records), 1)
+        self.assertEqual(records[0].authority_scope_digest, context.authority_scope_digest)
+        result = self.invoke()
+        self.assertEqual(result.invocation_result.invocation_state, "succeeded", result)
+        terminal, relations, _ = self.evidence(result)
+        self.assertEqual((len(terminal), len(relations)), (1, 1))
+        self.assertEqual(self.primary_calls.read_text(), "called\n")
+        self.assertEqual(self.child_calls.read_text(), "called\n")
+
+    def test_missing_publication_cannot_write_model_facts(self):
+        self.configure()
+        runtime, context = self.prepare()
+        for missing in (None, replace(runtime, _publication_metadata=None)):
+            with self.subTest(snapshot=type(missing)), self.assertRaises(ValueError):
+                record_model_invocation_started_event(
+                    app_home=self.home, context=context, runtime_snapshot=missing
+                )
+        self.assertEqual(self.model_facts(context), ())
+        self.assertFalse(self.primary_calls.exists())
+
+    def test_exact_grant_requires_supplied_storage_and_runtime(self):
+        self.configure()
+        runtime, context = self.prepare()
+        for provider, snapshot in ((None, runtime), (self.provider, None)):
+            with (
+                self.subTest(provider=provider is None, runtime=snapshot is None),
+                self.assertRaises(ScopedPermissionGrantReadError),
+            ):
+                read_exact_model_inference_grant(
+                    app_home=self.home,
+                    expected=self.expected_grant(context),
+                    storage_provider=provider,
+                    runtime_loading_result=snapshot,
+                )
+        self.assertFalse(self.primary_calls.exists())
+
+    def test_model_fact_readback_failure_keeps_committed_fact_unknown(self):
+        self.check_uncertain_fact("readback")
+
+    def test_model_fact_cleanup_failure_keeps_committed_fact_unknown(self):
+        self.check_uncertain_fact("cleanup")
+
+    def check_uncertain_fact(self, phase):
+        self.configure()
+        provider = _ModelEventFaultProvider(self.provider, phase)
+        runtime, context = self.prepare(provider)
+        provider.enabled = True
+        with self.assertRaises(TransactionOutcomeUnknownError):
+            record_model_invocation_started_event(
+                app_home=self.home, context=context, runtime_snapshot=runtime
+            )
+        facts = self.model_facts(context)
+        self.assertEqual(len(facts), 1)
+        self.assertFalse(facts[0].payload["payload_persisted"])
+        self.assertFalse(self.primary_calls.exists())
+        self.assertFalse(self.child_calls.exists())
+
+
+class SQLiteSelectedModelPersistenceTests(
+    SelectedModelPersistenceContract, SQLiteProvenanceFixture
+):
+    pass
+
+
+class PostgreSQLSelectedModelPersistenceTests(
+    SelectedModelPersistenceContract, PostgreSQLProvenanceFixture
+):
+    pass

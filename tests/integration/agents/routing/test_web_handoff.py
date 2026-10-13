@@ -132,6 +132,7 @@ class RoutingFunctionToolHandoffTests(unittest.TestCase):
             session_endpoint=AppAgentSessionEndpoint(service=fixture.f.f.sessions, worker=None),
             function_tool_endpoint=fixture.endpoint,
             remote_catalog=fixture.f.f.f.catalog,
+            execution=fixture.f.f.sessions._execution,
         )
         self.addCleanup(owner.close)
         cached = []

@@ -1,6 +1,5 @@
 """Explicit frozen-index retirement, canonical history, and restart reconciliation."""
 
-import shutil
 import tempfile
 from pathlib import Path
 from types import SimpleNamespace
@@ -8,6 +7,7 @@ from unittest import TestCase
 from unittest.mock import patch
 from uuid import uuid4
 
+from branespace.app.runtime.storage.selection import initialize_selected_core
 from branespace.app.services.operational_failures import commands
 from branespace.app.services.operational_failures.recovery import OperationalRecovery
 from branespace.app.services.operational_failures.relevance import (
@@ -21,7 +21,6 @@ from branespace.app.services.relevance.maintenance.contracts import (
 from branespace.app.services.relevance.maintenance.worker_protocol import (
     RelevanceHostProjectionWorkerInvoker,
 )
-from branespace.data_layer.sqlite.database.manager import database_path, initialize_database
 from branespace.data_layer.sqlite.extensions.runtime.store import SQLiteRuntimeStore
 from branespace.data_layer.sqlite.relevance.projections.provider_database import (
     RelevanceProviderDatabaseMode,
@@ -39,18 +38,12 @@ from tests.integration.relevance.maintenance.test_generation_currentness import 
     _MountedRuntime,
     _recovery_prepared,
 )
+from tests.support.substrate.home import sqlite_storage_provider
 
 MODULE = "branespace.app.services.relevance.maintenance.worker_protocol."
 
 
 class IndexRebuildTests(TestCase):
-    @classmethod
-    def setUpClass(cls):
-        directory = tempfile.TemporaryDirectory()
-        cls.addClassCleanup(directory.cleanup)
-        cls.baseline = Path(directory.name)
-        initialize_database(cls.baseline)
-
     _create = service_fixtures.HostProjectionMaintenanceServiceTests._create
     _record = service_fixtures.HostProjectionMaintenanceServiceTests._record
 
@@ -58,8 +51,7 @@ class IndexRebuildTests(TestCase):
         directory = tempfile.TemporaryDirectory()
         self.addCleanup(directory.cleanup)
         self.home = Path(directory.name)
-        database_path(self.home).parent.mkdir(parents=True, exist_ok=True)
-        shutil.copyfile(database_path(self.baseline), database_path(self.home))
+        initialize_selected_core(self.home)
         created = self._create(metadata(1), target=1)
         self.owner = service_fixtures._MaintenanceHarness(home=self.home, current_revision=1)
         self.owner.fail_next_execute = True
@@ -67,7 +59,9 @@ class IndexRebuildTests(TestCase):
         self.owner.unknown_on_recovery = True
         self.attempt = self.owner.run_once()
         self.record = self._record(created.job_id)
-        self.failure = commands.read_active_failure(self.home, problem_key(self.record))
+        self.failure = commands.read_active_failure(
+            problem_key(self.record), storage_provider=sqlite_storage_provider(self.home)
+        )
         self.action = next(a for a in self.failure.actions if a.action_id == "rebuild_index")
         self.receipt = None
         self.retirements = 0
@@ -82,6 +76,7 @@ class IndexRebuildTests(TestCase):
             SimpleNamespace(provider=SimpleNamespace(provider_runtime_artifact_digest=digest("d"))),
         )
         self.owner._planner = SimpleNamespace(
+            _storage=self.owner._storage,
             prepare_recovery_for_record=lambda record, **kw: self.prepared,
             revalidate_recovery=lambda **kw: self.prepared,
         )
@@ -89,7 +84,6 @@ class IndexRebuildTests(TestCase):
             app_home=self.home,
             plugin_source_roots=(),
             mounted_runtime=_MountedRuntime(),
-            database_sessions=self.owner._database_sessions,
             planner=self.owner._planner,
             vault=None,
         )
@@ -102,7 +96,10 @@ class IndexRebuildTests(TestCase):
             mock.start()
             self.addCleanup(mock.stop)
         self.recovery = OperationalRecovery(
-            home=self.home, mounted_runtime=object(), maintenance_service=self.owner
+            storage_provider=sqlite_storage_provider(self.home),
+            home=self.home,
+            mounted_runtime=object(),
+            maintenance_service=self.owner,
         )
         self.recovery.require_current_plugin = lambda *args: object()
 
@@ -170,7 +167,11 @@ class IndexRebuildTests(TestCase):
         self.assertEqual(self.owner.list_unresolved_recovery_records(), ())
         # Late observations and old worker callbacks cannot resurrect/replay it.
         report_maintenance_attempt(self.owner, self.attempt)
-        self.assertIsNone(commands.read_active_failure(self.home, self.failure.problem_key))
+        self.assertIsNone(
+            commands.read_active_failure(
+                self.failure.problem_key, storage_provider=sqlite_storage_provider(self.home)
+            )
+        )
         with self.assertRaises(RelevanceHostProjectionRouteDrifted):
             self.owner._worker_invoker._require_operation_authority_current(
                 record=self.record,
@@ -197,8 +198,8 @@ class IndexRebuildTests(TestCase):
 
     def test_pending_request_without_dispatch_can_only_inspect(self):
         request = self._request()
-        with commands.operational_connection(self.home) as connection:
-            service, transactions, _ = commands.service_for_connection(connection)
+        with sqlite_storage_provider(self.home).session() as storage:
+            service, transactions, _ = commands.service_for_session(storage)
             with transactions.transaction() as scope:
                 service.request_recovery(**request, operation_id=self.record.job_id, scope=scope)
         self.assertFalse(self.recovery.recover(**request).resolved)

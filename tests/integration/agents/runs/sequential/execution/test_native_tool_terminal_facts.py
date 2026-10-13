@@ -7,10 +7,6 @@ from pathlib import Path
 from branespace.app.services.agents.runs.sequential.execution.lifecycle.lifecycle_types import (
     SequentialMoveRole,
 )
-from branespace.app.services.agents.runs.sequential.inspection.sqlite import (
-    SequentialInspectionStructuralInvalid,
-    _move_evidence,
-)
 from branespace.data_layer.sqlite.agents.delegations.inspection import (
     SQLiteSequentialMoveFactRows,
 )
@@ -63,6 +59,10 @@ from tests.integration.agents.runs.sequential.execution.test_session_initializat
     _binding,
     _initialize,
     _initialized_home,
+)
+from tests.support.agents.storage_inspection.runs import (
+    SequentialInspectionStructuralInvalid,
+    _move_evidence,
 )
 
 _DIGEST_1 = "sha256:" + ("a" * 64)

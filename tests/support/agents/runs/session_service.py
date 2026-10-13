@@ -6,6 +6,7 @@ from contextlib import closing
 from dataclasses import replace
 from pathlib import Path
 
+from branespace.app.runtime.storage.selection import initialize_selected_core
 from branespace.app.services.agents.composition_presets import (
     create_agent_run_composition_preset,
 )
@@ -28,7 +29,6 @@ from branespace.bootstrap.home.paths import ensure_home
 from branespace.data_layer.sqlite.database.manager import (
     connect_database,
     database_path,
-    initialize_database,
 )
 from branespace.data_layer.sqlite.substrate.relations.store import SQLiteRelationStore
 from branespace.kernel.domain.agents.runs.agent_run_artifacts import (
@@ -79,7 +79,7 @@ TEST_COMPUTER_SELECTION_ID = ComputerSelectionId("sha256:" + ("c" * 64))
 
 def configured_service(root: Path) -> tuple[AgentSessionService, str, str]:
     app_home = ensure_home(root / ".branespace")
-    initialize_database(app_home)
+    initialize_selected_core(app_home)
     created = create_agent_run_composition_preset(
         home=app_home,
         display_name="Durable test profile",
@@ -173,7 +173,7 @@ def _completed_turn_and_claimed_successor(
     history = service.read_bounded_conversation_history(
         claimed=first_claimed,
         generation_id=first_generation_id,
-        authority_revalidator=lambda _connection: None,
+        authority_revalidator=lambda _connection, _scope: None,
     )
     result = finish_canonical_agent_run(fixture, outcome="completed")
     lifecycle = result.lifecycle
@@ -316,6 +316,11 @@ class _SuccessfulAgentRunCommand:
         self.history_sources: list[object] = []
         self.run_results: list[CanonicalAgentRunResult] = []
 
+    def contextual_materialization_authority(self, *, claimed):
+        # This deterministic command double models admitted authority. Real
+        # grant and runtime checks are exercised by the selected worker tests.
+        return lambda session, scope: session.require_participants(scope)
+
     @property
     def latest_result(self) -> CanonicalAgentRunResult:
         if not self.run_results:
@@ -357,7 +362,7 @@ class _SuccessfulAgentRunCommand:
             execution_profile=kwargs["execution_profile"],
             request_payload=kwargs["request_payload"],
         )
-        history = kwargs["conversation_history_source"](lambda _connection: None)
+        history = kwargs["conversation_history_source"](lambda _connection, _scope: None)
         self.history_sources.append(history)
         self._after_history_selected()
         result = finish_canonical_agent_run(

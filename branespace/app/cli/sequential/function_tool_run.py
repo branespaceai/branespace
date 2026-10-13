@@ -46,6 +46,7 @@ from branespace.app.services.agents.sessions.runtime.function_tool_execution imp
 from branespace.app.services.agents.sessions.runtime.function_tool_preparation import (
     prepare_function_tool_cli_roles,
 )
+from branespace.app.services.agents.tools.preparation.storage import runtime_storage_provider
 from branespace.app.services.computer_executions.custody.gates import (
     ComputerExecutionProcessGates,
 )
@@ -149,7 +150,10 @@ def run(args):
             resources.callback(lambda: asyncio.run(mounted.stop()))
             asyncio.run(mounted.start())
             authority = RemoteCatalogAuthority.for_controlling_terminal(
-                home=home, plugin_source_roots=roots, mounted_runtime=mounted
+                storage_provider=runtime_storage_provider(home, mounted.loading_result),
+                home=home,
+                plugin_source_roots=roots,
+                mounted_runtime=mounted,
             )
             resources.callback(authority.close)
             catalog = RemoteCatalogDiscovery(

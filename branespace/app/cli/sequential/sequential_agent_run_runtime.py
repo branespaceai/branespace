@@ -29,10 +29,17 @@ from branespace.app.services.agents.runs.sequential.execution.coordinator.result
 from branespace.app.services.agents.runs.sequential.execution.foreground.command_projection import (
     project_sequential_execution_start_result,
 )
+from branespace.app.services.agents.runs.sequential.inspection.events import (
+    SelectedSequentialEventReader,
+)
+from branespace.app.services.agents.runs.sequential.inspection.selected import (
+    SelectedSequentialInspectionReader,
+)
 from branespace.app.services.agents.runs.sequential.preparation.initial.challenge import (
     SequentialRunInitialChallengePreparationState,
     SequentialRunInitialChallengeState,
 )
+from branespace.app.services.agents.tools.preparation.storage import runtime_storage_provider
 from branespace.app.services.computer_executions.custody.gates import (
     ComputerExecutionProcessGates,
 )
@@ -48,11 +55,6 @@ from branespace.bootstrap.adapters.secrets.registry import (
     default_secret_vault_registry,
 )
 from branespace.bootstrap.home.paths import resolve_home
-from branespace.data_layer.sqlite.database.manager import (
-    connect_existing_database,
-    database_path,
-)
-from branespace.data_layer.sqlite.substrate.events.store import SQLiteEventStore
 from branespace.kernel.domain.agents.sequential.admission.sequential_run_challenges import (
     SequentialRunPrepareRequest,
     parse_sequential_run_prepare_request,
@@ -66,6 +68,7 @@ from branespace.kernel.domain.agents.sequential.contracts.sequential_contracts i
     parse_agent_run_sequential_command_result,
     revalidate_agent_run_sequential_command_result,
 )
+from branespace.kernel.services.agent_runs.fact_contracts import AgentRunEventReader
 
 _GATE_SHUTDOWN_TIMEOUT_SECONDS = 5.0
 _CONTROL_THREAD_JOIN_TIMEOUT_SECONDS = 5.0
@@ -89,7 +92,6 @@ def invoke_local_cli_sequential_agent_run(
     mounted_runtime = None
     runtime_scope = None
     process_gates = None
-    event_connection = None
     body_completed = False
     result: AgentRunSequentialCommandResult | None = None
     try:
@@ -98,9 +100,12 @@ def invoke_local_cli_sequential_agent_run(
             plugin_source_roots=source_roots,
         )
         asyncio.run(mounted_runtime.start())
+        provider = runtime_storage_provider(app_home, mounted_runtime.loading_result)
+        history = mounted_runtime.loading_result._publication_metadata.history
         records = list_mounted_computer_resources(
             home=app_home,
             catalog=mounted_runtime.computer_resources,
+            storage_provider=provider,
         )
         selected_index = _select_current_generation_resource(
             records=records,
@@ -114,8 +119,12 @@ def invoke_local_cli_sequential_agent_run(
         runtime_scope = mounted_runtime.open_operation_scope()
         vault = default_secret_vault_registry()
         process_gates = ComputerExecutionProcessGates()
-        event_connection = connect_existing_database(database_path(app_home))
-        event_reader = SQLiteEventStore(event_connection)
+        event_reader = SelectedSequentialEventReader(
+            storage_provider=provider, expected_history=history
+        )
+        inspection_reader = SelectedSequentialInspectionReader(
+            storage_provider=provider, expected_history=history
+        )
 
         preparation = _prepare_sequential_run(
             app_home=app_home,
@@ -126,7 +135,7 @@ def invoke_local_cli_sequential_agent_run(
             vault=vault,
         )
         result = _continue_prepared_sequential_run(
-            app_home=app_home,
+            inspection_reader=inspection_reader,
             request=request,
             preparation=preparation,
             process_gates=process_gates,
@@ -138,7 +147,6 @@ def invoke_local_cli_sequential_agent_run(
         cleanup_failed = _cleanup_runtime(
             runtime_scope=runtime_scope,
             process_gates=process_gates,
-            event_connection=event_connection,
             mounted_runtime=mounted_runtime,
         )
         if body_completed and cleanup_failed:
@@ -193,11 +201,11 @@ def _prepare_sequential_run(
 
 def _continue_prepared_sequential_run(
     *,
-    app_home: Path,
+    inspection_reader: SelectedSequentialInspectionReader,
     request: SequentialRunPrepareRequest,
     preparation: LocalCliSequentialRunPreparationResult,
     process_gates: ComputerExecutionProcessGates,
-    event_reader: SQLiteEventStore,
+    event_reader: AgentRunEventReader,
 ) -> AgentRunSequentialCommandResult:
     if preparation.state is not SequentialRunInitialChallengePreparationState.PREPARED:
         state = (
@@ -235,7 +243,7 @@ def _continue_prepared_sequential_run(
     if type(foreground) is not SequentialAgentRunExecutionResult:
         raise RuntimeError("Sequential agent Run execution result is unavailable.")
     return project_sequential_execution_start_result(
-        app_home=app_home,
+        inspection_reader=inspection_reader,
         challenge_id=challenge_id,
         invocation_id=invocation_id,
         memory_mode=memory_mode,
@@ -248,7 +256,7 @@ def _invoke_prepared_with_live_sigint(
     prepared: Any,
     memory_mode: str,
     process_gates: ComputerExecutionProcessGates,
-    event_reader: SQLiteEventStore,
+    event_reader: AgentRunEventReader,
 ) -> LocalCliSequentialRunInitialOutcome | SequentialAgentRunExecutionResult:
     control = _SequentialRunLiveSigintControl()
     body_completed = False
@@ -503,7 +511,6 @@ def _cleanup_runtime(
     *,
     runtime_scope: Any,
     process_gates: ComputerExecutionProcessGates | None,
-    event_connection: Any,
     mounted_runtime: Any,
 ) -> bool:
     failed = False
@@ -529,11 +536,6 @@ def _cleanup_runtime(
     if runtime_scope is not None:
         try:
             runtime_scope.revoke()
-        except BaseException:
-            failed = True
-    if event_connection is not None:
-        try:
-            event_connection.close()
         except BaseException:
             failed = True
     if mounted_runtime is not None:

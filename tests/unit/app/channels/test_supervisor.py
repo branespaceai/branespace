@@ -104,7 +104,7 @@ class ChannelHostSupervisorTests(unittest.TestCase):
         self.calls = SimpleNamespace(require_current=lambda name: True)
 
         @contextmanager
-        def records(home):
+        def records(storage_provider, *, readonly=True):
             yield self, self
 
         @contextmanager
@@ -126,7 +126,9 @@ class ChannelHostSupervisorTests(unittest.TestCase):
             patcher = patch(namespace + name, value)
             patcher.start()
             self.addCleanup(patcher.stop)
-        self.supervisor = ChannelHostSupervisor(home="/tmp", roots=(), mounted=object())
+        self.supervisor = ChannelHostSupervisor(
+            home="/tmp", roots=(), mounted=object(), storage_provider=object()
+        )
         self.supervisor._require_profile_current = lambda route: None
         self.addCleanup(self.supervisor.stop)
 

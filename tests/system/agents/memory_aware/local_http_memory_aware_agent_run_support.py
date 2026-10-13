@@ -65,6 +65,7 @@ from branespace.kernel.services.agent_runs import (
     AGENT_RUN_COMPLETED_REASON,
     AgentRunFactValidationResult,
 )
+from tests.support.substrate.home import sqlite_storage_provider
 
 NOW = datetime(2026, 7, 22, 10, 0, 0, tzinfo=UTC)
 IDEMPOTENCY_KEY = "memory-aware-agent-request-1"
@@ -160,6 +161,7 @@ def invoke_fixture(
         side_effect=durable_agent_facts if fact_reader is None else fact_reader,
     ):
         return invoke_memory_aware_agent_run_from_local_http(
+            storage_provider=sqlite_storage_provider(app_home),
             home=app_home,
             authority_scope=authority_scope,
             idempotency_key=IDEMPOTENCY_KEY,

@@ -188,6 +188,7 @@ class OAuthHttpCallbackTests(unittest.TestCase):
     def test_app_boundary_checks_exact_fixed_origin_before_opening_saved_state(self):
         endpoint = AppOAuthCallbackEndpoint(
             app_home=None,
+            storage_provider=Mock(),
             plugin_source_roots=(),
             mounted_runtime=None,
             core_port=8765,

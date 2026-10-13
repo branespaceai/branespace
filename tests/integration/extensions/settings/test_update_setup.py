@@ -3,14 +3,16 @@
 from __future__ import annotations
 
 import json
+import os
 import unittest
-from contextlib import ExitStack, closing
+from contextlib import ExitStack
 from dataclasses import replace
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
+from branespace.app.runtime.storage.selection import initialize_selected_core
 from branespace.app.services.extensions.management.lifecycle.commands import activate_plugin
 from branespace.app.services.extensions.management.settings import (
     get_plugin_settings,
@@ -24,18 +26,7 @@ from branespace.app.services.governance.connections import (
     set_global_default_connection,
     update_connection,
 )
-from branespace.data_layer.sqlite.agents.composition_presets.store import (
-    SQLiteAgentRunCompositionPresetStore,
-)
-from branespace.data_layer.sqlite.agents.routing_presets.store import SQLiteRoutingProfileStore
-from branespace.data_layer.sqlite.database.manager import (
-    connect_database,
-    connect_existing_database,
-    database_path,
-    initialize_database,
-)
-from branespace.data_layer.sqlite.substrate.events.store import SQLiteEventStore
-from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
+from branespace.data_layer.sqlite.database.manager import database_path
 from branespace.kernel.domain.agents.presets.composition_presets import (
     AGENT_RUN_COMPOSITION_PRESET_FAMILY,
     AgentRunCompositionPresetDocument,
@@ -52,7 +43,9 @@ from branespace.kernel.services.composition_presets.agent_run import (
     AgentRunCompositionPresetService,
 )
 from branespace.kernel.services.composition_presets.routing import RoutingProfileCommands
-from tests.support.plugins.lifecycle import install_enable_activate_plugin
+from tests.integration.substrate.persistence import test_conversation_storage as native
+from tests.integration.substrate.persistence import test_runtime_storage as runtime_fixture
+from tests.support.substrate.home import sqlite_storage_provider
 
 TIME = "2026-10-01T12:00:00.000Z"
 AGENT = "fixture.setup.agent"
@@ -62,27 +55,16 @@ UNRELATED = "fixture.setup.unrelated"
 
 
 class UpdateSetupInspectionTests(unittest.TestCase):
-    @classmethod
-    def setUpClass(cls):
-        cls.baseline_directory = TemporaryDirectory(prefix="update-setup-baseline-")
-        cls.baseline_path = initialize_database(Path(cls.baseline_directory.name))
-
-    @classmethod
-    def tearDownClass(cls):
-        cls.baseline_directory.cleanup()
+    activate = runtime_fixture.RuntimeStorageContract.activate
 
     def setUp(self):
         temporary = TemporaryDirectory(prefix="update-setup-test-")
         self.addCleanup(temporary.cleanup)
         self.root = Path(temporary.name)
         self.home = self.root / "home"
+        initialize_selected_core(self.home)
         self.path = database_path(self.home)
-        self.path.parent.mkdir(parents=True)
-        with (
-            closing(connect_existing_database(self.baseline_path)) as baseline,
-            closing(connect_database(self.path)) as database,
-        ):
-            baseline.backup(database)
+        self.provider = sqlite_storage_provider(self.home)
         self.sources = self.root / "plugins"
         self.sources.mkdir()
         self.manifests = {}
@@ -116,9 +98,11 @@ class UpdateSetupInspectionTests(unittest.TestCase):
         if connection_types:
             manifest["connection_types"] = list(connection_types)
         (folder / "plugin.json").write_text(json.dumps(manifest))
-        install_enable_activate_plugin(self.home, plugin_id, self.sources)
+        activated = self.activate(plugin_id, (self.sources,))
+        self.assertTrue(activated.activated, activated.failure_detail)
         if save_settings:
             return replace_plugin_settings(
+                storage_provider=self.provider,
                 home=self.home,
                 plugin_source_roots=(self.sources,),
                 plugin_id=plugin_id,
@@ -130,8 +114,10 @@ class UpdateSetupInspectionTests(unittest.TestCase):
     def upgrade(self, plugin_id):
         self.manifests[plugin_id]["version"] = "1.0.1"
         (self.sources / plugin_id / "plugin.json").write_text(json.dumps(self.manifests[plugin_id]))
-        install_enable_activate_plugin(self.home, plugin_id, self.sources)
+        activated = self.activate(plugin_id, (self.sources,))
+        self.assertTrue(activated.activated, activated.failure_detail)
         result = activate_plugin(
+            storage_provider=self.provider,
             home=self.home,
             plugin_source_roots=(self.sources,),
             plugin_id=plugin_id,
@@ -140,12 +126,12 @@ class UpdateSetupInspectionTests(unittest.TestCase):
         self.assertTrue(result.activated, result)
 
     def basic(self, *, model_plugin=MODEL, name="Basic"):
-        with closing(connect_existing_database(self.path)) as database:
+        with self.provider.session() as session:
             return (
                 AgentRunCompositionPresetService(
-                    presets=SQLiteAgentRunCompositionPresetStore(database),
-                    events=SQLiteEventStore(database),
-                    transactions=SQLiteUnitOfWork(database),
+                    presets=session.presets,
+                    events=session.events,
+                    transactions=session.transactions,
                 )
                 .create(
                     preset_id=new_preset_id(),
@@ -167,12 +153,12 @@ class UpdateSetupInspectionTests(unittest.TestCase):
     def routing(
         self, target, *, family=AGENT_RUN_COMPOSITION_PRESET_FAMILY, additional_candidates=()
     ):
-        with closing(connect_existing_database(self.path)) as database:
+        with self.provider.session() as session:
             return (
                 RoutingProfileCommands(
-                    profiles=SQLiteRoutingProfileStore(database),
-                    events=SQLiteEventStore(database),
-                    transactions=SQLiteUnitOfWork(database),
+                    profiles=session.routing_profiles,
+                    events=session.events,
+                    transactions=session.transactions,
                 )
                 .mutate(
                     operation="create",
@@ -205,13 +191,53 @@ class UpdateSetupInspectionTests(unittest.TestCase):
             )
 
     def events(self):
-        with closing(connect_existing_database(self.path)) as database:
-            return tuple(SQLiteEventStore(database).list_events())
+        with self.provider.session(readonly=True) as session, session.read_snapshot():
+            return tuple(session.events.list_events())
+
+    def retained_relevance(self):
+        import shutil
+
+        from branespace.kernel.domain.relevance.message_source import MESSAGE_SOURCE_PLUGIN_ID
+        from tests.integration.relevance.custody.test_selected_projection_coordination import (
+            SelectedProjectionContract,
+        )
+        from tools.repository.repository_paths import REPOSITORY_ROOT
+
+        self.plugin(MODEL)
+        shutil.copytree(
+            REPOSITORY_ROOT / "plugins" / "core.conversations",
+            self.sources / MESSAGE_SOURCE_PLUGIN_ID,
+        )
+        activated = self.activate(MESSAGE_SOURCE_PLUGIN_ID, (self.sources,))
+        self.assertTrue(activated.activated, activated.failure_detail)
+        with self.provider.session() as session:
+            return SelectedProjectionContract().create(
+                session,
+                source_plugin_id=MESSAGE_SOURCE_PLUGIN_ID,
+                provider_plugin_id=MODEL,
+            )
+
+    @staticmethod
+    def relevance_owner(record):
+        owner = Mock()
+        owner.inspect.return_value = SimpleNamespace(
+            routes=(
+                SimpleNamespace(
+                    source_plugin_id=record.authorization.payload["source_plugin_id"],
+                    state=SimpleNamespace(value="permission_needed"),
+                    settings_review=None,
+                    embedding_permission=None,
+                ),
+            )
+        )
+        return owner
 
     def inspect(self, **kwargs):
-        return UpdateSetupInspection(home=self.home, plugin_source_roots=(self.sources,)).inspect(
-            **kwargs
-        )
+        return UpdateSetupInspection(
+            storage_provider=self.provider,
+            home=self.home,
+            plugin_source_roots=(self.sources,),
+        ).inspect(**kwargs)
 
     def account(self, plugin_id=MODEL):
         declaration = {
@@ -232,6 +258,7 @@ class UpdateSetupInspectionTests(unittest.TestCase):
         }
         self.plugin(plugin_id, connection_types=(declaration,))
         record = create_connection(
+            storage_provider=self.provider,
             home=self.home,
             plugin_source_roots=(self.sources,),
             connection_type_id=declaration["id"],
@@ -241,6 +268,7 @@ class UpdateSetupInspectionTests(unittest.TestCase):
             command_origin="local.cli",
         )
         set_global_default_connection(
+            storage_provider=self.provider,
             home=self.home,
             connection_type_id=record.connection_type_id,
             connection_id=record.connection_id,
@@ -272,12 +300,14 @@ class UpdateSetupInspectionTests(unittest.TestCase):
             self.assertNotIn("SETUP_PRIVATE_KEY", repr(snapshot))
         self.assertEqual(self.events(), before)
         resolved = resolve_global_default_connection(
+            storage_provider=self.provider,
             home=self.home,
             plugin_source_roots=(self.sources,),
             connection_type_id=record.connection_type_id,
         )
         self.assertFalse(resolved.available)
         update_connection(
+            storage_provider=self.provider,
             home=self.home,
             plugin_source_roots=(self.sources,),
             connection_id=record.connection_id,
@@ -290,6 +320,7 @@ class UpdateSetupInspectionTests(unittest.TestCase):
         self.assertEqual(row.state, "ready")
         self.assertTrue(
             resolve_global_default_connection(
+                storage_provider=self.provider,
                 home=self.home,
                 plugin_source_roots=(self.sources,),
                 connection_type_id=record.connection_type_id,
@@ -307,7 +338,10 @@ class UpdateSetupInspectionTests(unittest.TestCase):
         self.assertEqual([row.owner_id for row in rows], [selected.connection_id])
         self.assertNotEqual(selected.connection_id, unrelated.connection_id)
         disable_connection(
-            home=self.home, connection_id=selected.connection_id, command_origin="local.cli"
+            storage_provider=self.provider,
+            home=self.home,
+            connection_id=selected.connection_id,
+            command_origin="local.cli",
         )
         self.assertFalse(
             any(
@@ -336,6 +370,7 @@ class UpdateSetupInspectionTests(unittest.TestCase):
         self.upgrade(MODEL)
         owner = Mock()
         inspection = UpdateSetupInspection(
+            storage_provider=self.provider,
             home=self.home,
             plugin_source_roots=(self.sources,),
             function_tool_reviews=owner,
@@ -368,7 +403,9 @@ class UpdateSetupInspectionTests(unittest.TestCase):
         self.assertEqual(row.reason_codes, ("settings_release_changed",))
         self.assertEqual(row.target.plugin_id, MODEL)
         self.assertEqual(
-            get_plugin_settings(home=self.home, plugin_id=MODEL).snapshot.revision,
+            get_plugin_settings(
+                home=self.home, plugin_id=MODEL, storage_provider=self.provider
+            ).snapshot.revision,
             saved.revision,
         )
         self.assertEqual(self.events(), before)
@@ -426,6 +463,83 @@ class UpdateSetupInspectionTests(unittest.TestCase):
         self.assertEqual(indexing.dependency_plugin_ids, ())
         self.assertFalse(snapshot.complete)
         self.assertNotIn("private relevance failure detail", repr(snapshot))
+        self.assertEqual(self.events(), before)
+
+    def test_retained_relevance_provider_dependency_uses_selected_canonical_inventory(self):
+        record = self.retained_relevance()
+        self.plugin(UNRELATED)
+        source_id = record.authorization.payload["source_plugin_id"]
+        owner = self.relevance_owner(record)
+        inspection = UpdateSetupInspection(
+            home=self.home,
+            storage_provider=self.provider,
+            plugin_source_roots=(self.sources,),
+            maintenance_authorization=owner,
+        )
+        before = self.events()
+        for updated in ((MODEL,), ()):
+            with self.subTest(updated=updated):
+                owner.reset_mock()
+                result = inspection.inspect(updated_plugin_ids=updated)
+                row = next(
+                    value for value in result.items if value.owner_kind == "semantic_indexing"
+                )
+                self.assertEqual(row.owner_id, source_id)
+                self.assertEqual(row.state, "permissions")
+                self.assertEqual(set(row.dependency_plugin_ids), {source_id, MODEL})
+                self.assertFalse(result.complete)
+                owner.inspect.assert_called_once_with(source_plugin_ids=frozenset({source_id}))
+        owner.reset_mock()
+        unrelated = inspection.inspect(updated_plugin_ids=(UNRELATED,))
+        self.assertTrue(unrelated.complete)
+        owner.inspect.assert_not_called()
+        self.assertEqual(self.events(), before)
+        with self.provider.session(readonly=True) as session, session.read_snapshot():
+            self.assertEqual(
+                session.relevance_projections.get_latest_for_source(source_plugin_id=source_id),
+                record,
+            )
+
+    def test_inspection_requires_storage_but_accepts_a_falsey_selected_provider(self):
+        with self.assertRaisesRegex(ValueError, "storage provider is required"):
+            UpdateSetupInspection(home=self.home, storage_provider=None)
+        self.plugin(MODEL)
+        delegate = self.provider
+
+        class FalseyProvider:
+            def __bool__(self):
+                return False
+
+            def __getattr__(self, name):
+                return getattr(delegate, name)
+
+        before = self.events()
+        inspection = UpdateSetupInspection(
+            home=self.home,
+            storage_provider=FalseyProvider(),
+            plugin_source_roots=(self.sources,),
+        )
+        snapshot = inspection.inspect(updated_plugin_ids=(MODEL,))
+        self.assertTrue(snapshot.complete)
+        self.assertEqual([(row.owner_id, row.state) for row in snapshot.items], [(MODEL, "ready")])
+        self.assertEqual(self.events(), before)
+
+    def test_profile_inventory_crosses_page_boundary_without_omitting_or_repeating_owners(self):
+        self.plugin(MODEL)
+        profiles = [self.basic(name=f"Basic {index}") for index in range(101)]
+        router = self.routing(profiles[-1])
+        before = self.events()
+        with (
+            patch.object(UpdateSetupInspection, "_basic", return_value=("ready", None)) as basic,
+            patch.object(UpdateSetupInspection, "_router", return_value=("ready", None)),
+        ):
+            result = self.inspect(updated_plugin_ids=(MODEL,))
+        rows = [row for row in result.items if row.owner_kind == "basic_profile"]
+        self.assertEqual({row.owner_id for row in rows}, {record.preset_id for record in profiles})
+        self.assertEqual(len(rows), 101)
+        self.assertEqual(basic.call_count, 101)
+        self.assertIn(router.profile_id, {row.owner_id for row in result.items})
+        self.assertTrue(result.complete)
         self.assertEqual(self.events(), before)
 
     def test_filter_includes_router_through_its_candidate_model_and_excludes_other_profiles(self):
@@ -558,12 +672,12 @@ class UpdateSetupInspectionTests(unittest.TestCase):
     def test_stale_candidate_revision_needs_profile_review_before_router_preparation(self):
         target = self.basic()
         router = self.routing(target)
-        with closing(connect_existing_database(self.path)) as database:
+        with self.provider.session() as session:
             replacement = (
                 AgentRunCompositionPresetService(
-                    presets=SQLiteAgentRunCompositionPresetStore(database),
-                    events=SQLiteEventStore(database),
-                    transactions=SQLiteUnitOfWork(database),
+                    presets=session.presets,
+                    events=session.events,
+                    transactions=session.transactions,
                 )
                 .replace(
                     preset_id=target.preset_id,
@@ -590,8 +704,8 @@ class UpdateSetupInspectionTests(unittest.TestCase):
         self.assertEqual(row.state, "profile_review")
         self.assertEqual(row.reason_codes, ("profile_binding_changed",))
         self.assertEqual(row.target.profile_revision, router.revision)
-        with closing(connect_existing_database(self.path)) as database:
-            self.assertEqual(SQLiteRoutingProfileStore(database).get(router.profile_id), router)
+        with self.provider.session() as session:
+            self.assertEqual(session.routing_profiles.get(router.profile_id), router)
         self.assertEqual(self.events(), before)
 
     def test_stale_dependency_emits_only_settings_owner_before_basic_permission_inspection(self):
@@ -621,11 +735,11 @@ class UpdateSetupInspectionTests(unittest.TestCase):
     def test_router_pinned_to_old_provider_is_not_lost_when_destination_changes_provider(self):
         target = self.basic()
         router = self.routing(target)
-        with closing(connect_existing_database(self.path)) as database:
+        with self.provider.session() as session:
             AgentRunCompositionPresetService(
-                presets=SQLiteAgentRunCompositionPresetStore(database),
-                events=SQLiteEventStore(database),
-                transactions=SQLiteUnitOfWork(database),
+                presets=session.presets,
+                events=session.events,
+                transactions=session.transactions,
             ).replace(
                 preset_id=target.preset_id,
                 expected_revision=target.revision,
@@ -675,3 +789,19 @@ class UpdateSetupInspectionTests(unittest.TestCase):
         self.assertFalse(failed.complete)
         self.assertNotIn("private provider detail", repr(failed))
         self.assertEqual(self.events(), before)
+
+
+@unittest.skipUnless(
+    os.environ.get("BRANESPACE_TEST_POSTGRES_ENV")
+    and os.environ.get("BRANESPACE_TEST_POSTGRES_PORT"),
+    "disposable PostgreSQL was not explicitly supplied",
+)
+class PostgreSQLUpdateSetupInspectionTests(UpdateSetupInspectionTests):
+    reopen = native.PostgreSQLConversationStorageTests.reopen
+
+    def setUp(self):
+        native.PostgreSQLConversationStorageTests.setUp(self)
+        self.root = self.home
+        self.sources = self.root / "plugins"
+        self.sources.mkdir()
+        self.manifests = {}

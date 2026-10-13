@@ -7,7 +7,7 @@ import json
 import sqlite3
 import time
 import unittest
-from contextlib import closing, contextmanager
+from contextlib import closing, contextmanager, nullcontext
 from dataclasses import replace
 from unittest.mock import patch
 
@@ -21,6 +21,9 @@ from branespace.app.services.governance.authorizations.ceremony.review import (
 )
 from branespace.app.services.governance.authorizations.custody.pending import OAuthPrivateVault
 from branespace.app.services.governance.connections import update_connection
+from branespace.data_layer.authorization_journal.metadata_effects import (
+    AuthorizationMetadataEffectStore,
+)
 from branespace.data_layer.sqlite.database.manager import connect_existing_database, database_path
 from branespace.data_layer.sqlite.governance.authorizations.ceremonies import (
     AuthorizationCeremonyUnavailable,
@@ -37,6 +40,7 @@ from tests.integration.extensions.authorization.registration.test_registration_j
     _LostCommitConnection,
 )
 from tests.support.extensions.mcp_gateway import public_dns
+from tests.support.substrate.home import sqlite_storage_provider
 from tests.unit.connections.test_oauth_metadata_http import FakeTlsSocket, response
 
 from . import test_discovery_sources as source_fixture
@@ -90,6 +94,7 @@ class OAuthDiscoveryScenario:
 
     def open_attempt(self, source, *, replace_existing=False):
         return discovery.open_oauth_metadata_discovery(
+            storage_provider=sqlite_storage_provider(self.home),
             home=self.home,
             plugin_source_roots=self.roots,
             mounted_runtime=self.commands._mounted,
@@ -236,7 +241,7 @@ class OAuthDiscoveryScenario:
         owner = (
             SQLiteAuthorizationCeremonyStore
             if stage == "consume"
-            else discovery.SQLiteAuthorizationMetadataEffectStore
+            else AuthorizationMetadataEffectStore
         )
         original = getattr(owner, stage)
 
@@ -246,7 +251,7 @@ class OAuthDiscoveryScenario:
             db.lose_commit = True
             return result
 
-        def connect(path):
+        def connect(path, **kwargs):
             db = sqlite3.connect(path, isolation_level=None, factory=_LostCommitConnection)
             db.row_factory = sqlite3.Row
             db.execute("PRAGMA foreign_keys = ON")
@@ -255,7 +260,10 @@ class OAuthDiscoveryScenario:
         with (
             self.presenter(),
             self.network(),
-            patch.object(discovery, "connect_existing_database", side_effect=connect),
+            patch(
+                "branespace.data_layer.sqlite.database.manager.connect_existing_database",
+                side_effect=connect,
+            ),
             patch.object(owner, stage, lose),
             self.assertRaises(discovery.OAuthDiscoveryOutcomeUnknown) as caught,
             self.open_attempt(source) as attempt,
@@ -279,6 +287,122 @@ class OAuthDiscoveryScenario:
         ):
             self.fail("held writer was stolen")
         self.assertEqual(self.inspect(), current)
+
+    def assert_recovery(self, *, replace_existing=False, after_deadline=False):
+        from branespace.app.services.governance.authorizations.ceremony import (
+            callback as callback_attempt,
+        )
+        from branespace.app.services.governance.authorizations.custody.credentials import (
+            OAuthCredentialVault,
+        )
+        from branespace.app.services.governance.authorizations.lifecycle import reconciliation
+
+        class SimulatedProcessExit(BaseException):
+            pass
+
+        vault = PendingVault()
+        prior = source = None
+        if replace_existing:
+            prior, _ = self._exchange_case(
+                {
+                    "access_token": "private.predecessor",
+                    "token_type": "Bearer",
+                    "expires_in": 3600,
+                },
+                vault=vault,
+            )
+            source = self.exchange_source
+
+        def interrupt_publication(**kwargs):
+            with (
+                patch.object(
+                    OAuthCredentialVault,
+                    "read_candidate",
+                    side_effect=AssertionError("live recovery opened vault"),
+                ) as read,
+                self.assertRaises(discovery.OAuthDiscoveryUnavailable),
+            ):
+                reconciliation.reconcile_oauth_operation(
+                    storage_provider=sqlite_storage_provider(self.home),
+                    home=self.home,
+                    plugin_source_roots=self.roots,
+                    mounted_runtime=self.commands._mounted,
+                    core_port=8765,
+                    operation_id=kwargs["validation"].payload["operation_id"],
+                )
+            read.assert_not_called()
+            raise SimulatedProcessExit
+
+        with (
+            patch.object(
+                SQLiteAuthorizationCeremonyStore,
+                "publish_candidate",
+                side_effect=interrupt_publication,
+            ),
+            self.assertRaises(SimulatedProcessExit),
+        ):
+            self._exchange_case(
+                {
+                    "access_token": "private.recovery",
+                    "refresh_token": "private.refresh",
+                    "token_type": "Bearer",
+                    "expires_in": 3600,
+                },
+                vault=vault,
+                source=source,
+                replace_existing=replace_existing,
+            )
+        interrupted = self.inspect()
+        self.assertEqual(interrupted.operations[-1].state.stage, "exchanging")
+        self.assertEqual(len(interrupted.validations), 2 if replace_existing else 1)
+        self.assertEqual(interrupted.pointer, None if prior is None else prior.pointer)
+        self.assertEqual(interrupted.custody[-1].state.status, "written")
+        operation_id = interrupted.operations[-1].record.payload["operation_id"]
+        with (
+            patch.object(
+                time,
+                "time_ns",
+                return_value=(interrupted.operations[-1].record.payload["deadline_epoch_ms"] + 1)
+                * 1_000_000,
+            )
+            if after_deadline
+            else nullcontext(),
+            patch.object(
+                callback_attempt, "OAuthPrivateVault", side_effect=lambda: OAuthPrivateVault(vault)
+            ),
+            patch.object(
+                reconciliation,
+                "OAuthCredentialVault",
+                side_effect=lambda: OAuthCredentialVault(vault),
+            ),
+            patch("socket.getaddrinfo", side_effect=AssertionError("reconciliation did DNS")),
+        ):
+            result = reconciliation.reconcile_oauth_operation(
+                storage_provider=sqlite_storage_provider(self.home),
+                home=self.home,
+                plugin_source_roots=self.roots,
+                mounted_runtime=self.commands._mounted,
+                core_port=8765,
+                operation_id=operation_id,
+            )
+            self.assertEqual(result.lifecycle.state, "ready")
+            self.assertEqual(result.validations, interrupted.validations)
+            self.assertEqual(result.effects, interrupted.effects)
+            self.assertEqual(len(vault.values), 2 if replace_existing else 1)
+            with patch.object(
+                OAuthCredentialVault,
+                "read_candidate",
+                side_effect=AssertionError("settled read opened vault"),
+            ):
+                again = reconciliation.reconcile_oauth_operation(
+                    storage_provider=sqlite_storage_provider(self.home),
+                    home=self.home,
+                    plugin_source_roots=self.roots,
+                    mounted_runtime=self.commands._mounted,
+                    core_port=8765,
+                    operation_id=operation_id,
+                )
+            self.assertEqual(again, result)
 
 
 class OAuthDiscoveryAttemptTests(OAuthDiscoveryScenario, unittest.TestCase):
@@ -448,6 +572,7 @@ class OAuthDiscoveryAttemptTests(OAuthDiscoveryScenario, unittest.TestCase):
 
         def change(approval):
             update_connection(
+                storage_provider=sqlite_storage_provider(self.home),
                 home=self.home,
                 plugin_source_roots=self.roots,
                 connection_id=self.connection.connection_id,
@@ -537,7 +662,7 @@ class OAuthDiscoveryAttemptTests(OAuthDiscoveryScenario, unittest.TestCase):
         self.assertEqual(len(self.inspect().effects), 1)
         self.assertEqual(self.inspect().lifecycle.state, "absent")
 
-    def test_repeated_read_and_changed_issuer_response_never_produce_extra_requests(self):
+    def test_repeated_read_and_optional_issuer_response_never_produce_extra_requests(self):
         source, *_ = self.selected()
         resource, server = self.documents()
         with (
@@ -552,6 +677,25 @@ class OAuthDiscoveryAttemptTests(OAuthDiscoveryScenario, unittest.TestCase):
             attempt.read("protected_resource")
             with self.assertRaises(AuthorizationCeremonyUnavailable):
                 attempt.read("protected_resource")
+            server = attempt.read("authorization_server")
+            self.assertIs(
+                server.payload["public_document"]["authorization_response_iss_parameter_supported"],
+                False,
+            )
+            with self.assertRaises(AuthorizationCeremonyUnavailable):
+                attempt.read("authorization_server")
+        self.assertEqual(len(self.sockets), 2)
+        self.assertEqual(len(self.inspect().effects), 2)
+
+    def test_changed_issuer_identity_is_rejected_after_second_metadata_read(self):
+        source, *_ = self.selected()
+        resource, server = self.documents()
+        with (
+            self.presenter(),
+            self.network((resource, server | {"issuer": "https://other.example"})),
+            self.open_attempt(source) as attempt,
+        ):
+            attempt.read("protected_resource")
             with self.assertRaises(discovery.OAuthDiscoveryUnavailable):
                 attempt.read("authorization_server")
         self.assertEqual(len(self.sockets), 2)

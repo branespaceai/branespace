@@ -15,6 +15,7 @@ const SETTINGS_SECTIONS: readonly { section: SystemSection; label: string }[] = 
   { section: "data-authority", label: "Data Authority" },
   { section: "permissions", label: "Permissions" },
   { section: "profiles", label: "Profiles" },
+  { section: "managed-hosts", label: "Managed Hosts" },
 ];
 
 export function SystemMenu(props: {
@@ -23,6 +24,7 @@ export function SystemMenu(props: {
   triggerRef(element: HTMLButtonElement): void;
   settingsOpen: boolean;
   workspace: WorkspaceUtilityState;
+  personalWorkspaceAvailable?: boolean;
   releaseDifferenceCount: number;
   operationalStatus: OperationalStatusControl;
   notificationUnread: NotificationUnreadState;
@@ -83,7 +85,7 @@ export function SystemMenu(props: {
           {SETTINGS_SECTIONS.map(option => <DropdownMenu.Item class="br-menu-item"
             onSelect={() => props.onOpenSection(option.section)}>{option.label}</DropdownMenu.Item>)}
           <DropdownMenu.Separator class="br-menu-separator" />
-          <DropdownMenu.Group>
+          <Show when={props.personalWorkspaceAvailable !== false}><DropdownMenu.Group>
             <DropdownMenu.Item class="br-menu-item" disabled={props.workspace.busy} aria-haspopup="dialog"
               onSelect={() => props.onWorkspaceCommand("open-archive")}>
               Archived conversations ({props.workspace.archivedSessionCount})
@@ -96,7 +98,7 @@ export function SystemMenu(props: {
               onSelect={() => props.onWorkspaceCommand("toggle-safe-mode")}>
               {props.workspace.safeMode ? "Leave safe mode" : "Enter safe mode"}
             </DropdownMenu.Item>
-          </DropdownMenu.Group>
+          </DropdownMenu.Group></Show>
           <DropdownMenu.Separator class="br-menu-separator" />
           <DropdownMenu.Item class="br-menu-item" onSelect={props.onOpenOnboarding}>Onboarding Wizard</DropdownMenu.Item>
         </SystemSubmenu>

@@ -54,6 +54,7 @@ from branespace.app.services.agents.runs.sequential.preparation.session.diagnost
 from branespace.app.services.agents.sessions.runtime.function_tool_run_binding import (
     require_unbound_function_tool_turn,
 )
+from branespace.app.services.agents.tools.preparation.storage import runtime_storage_provider
 from branespace.app.services.computer_executions.custody.live_challenge_owners import (
     claim_live_computer_challenge_owner_transition,
     live_computer_challenge_transition,
@@ -150,6 +151,12 @@ class FunctionToolInitialRunOwner:
         self._preparation_written = False
         self._initial_proof_digest = None
         self._prepared_authority = None
+        self._storage = {
+            "storage_provider": runtime_storage_provider(
+                prepared.profile.home, prepared.profile.agent.generation
+            ),
+            "expected_history": prepared.computer._storage_history,
+        }
         self._challenge = new_prepared_sequential_run_challenge(
             prepared.prepare_result,
             physical_resource_lock_id=prepared.computer.physical_resource_lock_id,
@@ -182,6 +189,7 @@ class FunctionToolInitialRunOwner:
                 self._prepared_authority = capture_function_tool_initial_authority(self._prepared)
                 return prepare_durable_sequential_run_challenge(
                     app_home=self._key["app_home"],
+                    **self._storage,
                     challenge=self._challenge,
                     now=self._prepared.prepare_result.plan.payload["issued_at"],
                 )
@@ -190,7 +198,7 @@ class FunctionToolInitialRunOwner:
             self._preparation_written = (
                 persisted.state is SequentialRunChallengePreparationState.PREPARED
             )
-            reconcile_live_computer_challenge_owner(**self._key)
+            reconcile_live_computer_challenge_owner(**self._key, **self._storage)
             if persisted.state is not SequentialRunChallengePreparationState.PREPARED:
                 raise FunctionToolInitialOwnerUnavailable(_UNAVAILABLE)
             if persisted.challenge != self._challenge:
@@ -198,6 +206,7 @@ class FunctionToolInitialRunOwner:
             try:
                 register_sequential_live_computer_challenge_owner(
                     **self._key,
+                    **self._storage,
                     challenge_id=self._challenge.challenge_id,
                     expires_at=self._challenge.payload["expires_at"],
                     owner=self,
@@ -276,7 +285,7 @@ class FunctionToolInitialRunOwner:
             return _not_approved(current)
         expected_authority = self._prepared_authority
 
-        def revalidate(connection):
+        def revalidate(connection=None, *, storage=None):
             self._require_ready()
             # These are the original preparation's expected records, never a
             # cached current-authority answer. The writer slot rechecks every
@@ -287,21 +296,26 @@ class FunctionToolInitialRunOwner:
                 or self._prepared_authority is not expected_authority
                 or (
                     _consumption_authority_drift_in_current_transaction(
-                        connection=connection, sealed=expected_authority
+                        connection=connection, storage=storage, sealed=expected_authority
                     )
                     is not None
                 )
             ):
                 raise FunctionToolInitialOwnerUnavailable(_UNAVAILABLE)
             self._prepared.require_current()
-            require_unbound_function_tool_turn(connection, consent=self._prepared)
+            require_unbound_function_tool_turn(connection, consent=self._prepared, storage=storage)
+
+        def revalidate_storage(storage, scope):
+            storage.require_participants(scope)
+            revalidate(storage=storage)
 
         try:
             receipt = apply_implicit_per_operation_sequential_run_challenge_approval_with_receipt(
                 app_home=self._key["app_home"],
+                **self._storage,
                 expected=current,
                 prepare_result=self._prepared.prepare_result,
-                authority_revalidator=revalidate,
+                storage_authority_revalidator=revalidate_storage,
                 _remote_turn=self._prepared.remote,
             )
         except SequentialRunInitialChallengePersistenceUnavailableError:
@@ -352,6 +366,7 @@ class FunctionToolInitialRunOwner:
         self._require_ready()
         receipt = apply_cli_sequential_run_challenge_decision_with_receipt(
             app_home=self._key["app_home"],
+            **self._storage,
             expected=current,
             prepare_result=self._prepared.prepare_result,
             approval_phrase=(
@@ -375,6 +390,7 @@ class FunctionToolInitialRunOwner:
             _require_exact_packet(packet, expected=self._prepared.prepare_result.challenge_packet)
             receipt = _apply_verified_web_initial_challenge_decision(
                 app_home=self._key["app_home"],
+                **self._storage,
                 expected=current,
                 prepare_result=self._prepared.prepare_result,
                 registry=presenter.registry,
@@ -476,7 +492,7 @@ class FunctionToolInitialRunOwner:
         # Everything after initialization is post-commit, even a failed read or
         # loss of local custody. No exception here can authorize another Run.
         consumed = read_durable_sequential_run_challenge(
-            app_home=prepared.profile.home, challenge_id=current.challenge_id
+            app_home=prepared.profile.home, **self._storage, challenge_id=current.challenge_id
         )
         if (
             consumed is None
@@ -520,7 +536,10 @@ class FunctionToolInitialRunOwner:
 
     def _read_current(self):
         current = access_durable_sequential_run_challenge(
-            app_home=self._key["app_home"], challenge_id=self._challenge.challenge_id, now=_now()
+            app_home=self._key["app_home"],
+            **self._storage,
+            challenge_id=self._challenge.challenge_id,
+            now=_now(),
         )
         if current is None:
             raise FunctionToolInitialOwnerUnavailable(_UNAVAILABLE)

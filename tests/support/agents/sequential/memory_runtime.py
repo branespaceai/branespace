@@ -289,6 +289,8 @@ def finalize_sequential_bound_memory_coordination(
         observe_plan=observe_plan,
     )
     _grant_sequential_memory_profile_pair_authority(
+        runtime_snapshot=mounted_runtime.loading_result,
+        storage_provider=mounted_runtime.loading_result._publication_metadata.storage_provider,
         home=fixture.app_home,
         execution_identity=identity,
         recall_plan=recall_plan,

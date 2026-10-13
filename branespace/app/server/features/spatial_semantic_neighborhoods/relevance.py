@@ -3,7 +3,7 @@
 from pathlib import Path
 
 from branespace.app.services.agents.sessions.projections.corpus_revision import (
-    read_agent_session_corpus_revision,
+    agent_session_corpus_revision_details,
 )
 from branespace.app.services.relevance.query.admission import relevance_lane_is_proved_busy
 from branespace.app.services.relevance.query.coordinator import RelevanceCoordinationLaneState
@@ -25,17 +25,13 @@ from branespace.app.services.relevance.spatial_neighborhoods.pagination import (
     SpatialSemanticProviderCoordinate,
 )
 from branespace.bootstrap.adapters.object_store.local.store import LocalObjectStore
-from branespace.data_layer.sqlite.database.manager import (
-    SQLiteDatabaseSessionFactory,
-    database_path,
-)
-from branespace.data_layer.sqlite.relevance.projections.message_source import (
-    MESSAGE_SOURCE_PLUGIN_ID,
-    SQLiteMessageRelevanceSource,
-)
-from branespace.data_layer.sqlite.substrate.events.store import SQLiteEventStore
+from branespace.kernel.domain.relevance.message_source import MESSAGE_SOURCE_PLUGIN_ID
 from branespace.kernel.domain.substrate.message_content import message_content_payload_from_bytes
 from branespace.kernel.domain.substrate.objects import ObjectId
+from branespace.kernel.domain.substrate.storage import CoreStorageUnavailable
+from branespace.kernel.ports.agents.conversation_storage import ConversationStorageError
+from branespace.kernel.ports.substrate.events import EventReadError
+from branespace.kernel.ports.substrate.transactions import TransactionError
 from branespace.surfaces.http.features.relevance.spatial_semantic_neighborhoods.contracts import (
     SpatialSemanticNeighborhoodEdgeProjection,
     SpatialSemanticNeighborhoodEndpointBusy,
@@ -57,7 +53,9 @@ class AppRelevanceMessageNeighborhoodEndpoint:
     def __init__(self, *, app_home: Path, query_service) -> None:
         self._home = app_home.resolve()
         self._query = query_service
-        self._sessions = SQLiteDatabaseSessionFactory(database_path(app_home))
+        self._storage = None if query_service is None else query_service._projection_storage
+        if self._storage is not None and self._storage._home != self._home:
+            raise CoreStorageUnavailable("Message presentation storage binding is unavailable.")
         self._cursors = SpatialSemanticPageCursorStore()
 
     def query(self, **_kwargs):
@@ -67,7 +65,10 @@ class AppRelevanceMessageNeighborhoodEndpoint:
         if self._query is None:
             raise SpatialSemanticNeighborhoodEndpointUnavailable
         focus = read_completed_relevance_focus(
-            app_home=self._home, focus_session_id=focus_session_id, focus_turn_id=focus_turn_id
+            focus_session_id=focus_session_id,
+            focus_turn_id=focus_turn_id,
+            storage_provider=self._storage.provider,
+            expected_history=self._storage.history,
         )
         discovered = self._query.inspect_source(MESSAGE_SOURCE_PLUGIN_ID)
         if discovered is None:
@@ -78,9 +79,11 @@ class AppRelevanceMessageNeighborhoodEndpoint:
             raise SpatialSemanticNeighborhoodEndpointDenied
         sealed = discovered.resolution.sealed_route
         route = sealed.provider
-        with self._sessions.readonly() as connection:
-            revision, _ = SQLiteMessageRelevanceSource(connection).current_revision()
-        watermark = read_agent_session_corpus_revision(app_home=self._home)
+        with self._storage.open(readonly=True) as storage, storage.snapshot():
+            source = storage.source
+            source.require_owned_conversation(focus_session_id)
+            revision, _ = source.messages.current_revision()
+            watermark, _ = agent_session_corpus_revision_details(source.conversations)
         presentation = self._query.presentation_coordinate(MESSAGE_SOURCE_PLUGIN_ID)
         coordinate = SpatialSemanticProviderCoordinate(
             provider_id=route.provider_id,
@@ -179,23 +182,23 @@ class AppRelevanceMessageNeighborhoodEndpoint:
                     )
             nodes = {}
             edges = []
-            with self._sessions.readonly() as connection:
-                source = SQLiteMessageRelevanceSource(connection)
-                events = SQLiteEventStore(connection)
+            with self._storage.open(readonly=True) as storage, storage.snapshot():
+                source = storage.source
                 for claim in claims:
                     target_id = claim["target"]["brane_id"]
                     anchor_id = claim["context_match"]["brane_id"]
                     for message_id, is_focus in ((anchor_id, True), (target_id, False)):
-                        message = source.get(message_id)
+                        message = source.messages.get(message_id)
                         if (
                             message is None
                             or not message.eligible
                             or ((message.conversation_id == focus_session_id) != is_focus)
                         ):
                             raise SpatialSemanticNeighborhoodEndpointCursorStale
+                        source.require_owned_conversation(message.conversation_id)
                         if message_id in nodes:
                             continue
-                        event = events.get_event_at_sequence(message.source_event_sequence)
+                        event = source.events.get_event_at_sequence(message.source_event_sequence)
                         raw = LocalObjectStore(root=self._home / "objects").get_bounded(
                             ObjectId(message.content_object_id), max_bytes=1_048_576
                         )
@@ -259,6 +262,8 @@ class AppRelevanceMessageNeighborhoodEndpoint:
                 raise SpatialSemanticNeighborhoodEndpointCursorStale from None
             raise SpatialSemanticNeighborhoodEndpointUnavailable from None
         except RelevancePreparationUnavailable:
+            raise SpatialSemanticNeighborhoodEndpointUnavailable from None
+        except CoreStorageUnavailable, ConversationStorageError, TransactionError, EventReadError:
             raise SpatialSemanticNeighborhoodEndpointUnavailable from None
         except SpatialSemanticPageCursorExpired:
             raise SpatialSemanticNeighborhoodEndpointCursorExpired from None

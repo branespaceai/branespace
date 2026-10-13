@@ -37,6 +37,9 @@ from branespace.app.services.memory.revectorizations.provider.context import (
     _MemoryRevectorizationActiveGenerationRole,
     _MemoryRevectorizationProviderContextPhase,
 )
+from branespace.data_layer.sqlite.agents.conversation_turns.composition import (
+    SQLiteConversationStorageProvider,
+)
 from branespace.data_layer.sqlite.database.manager import (
     connect_existing_database,
     database_path,
@@ -74,6 +77,7 @@ from tests.support.memory.revectorization.start import (
     _revoke_target_grant,
     _settings_document,
 )
+from tests.support.substrate.home import sqlite_storage_provider
 
 _TRANSITION_TIME = "2026-07-18T12:00:00Z"
 _FOREIGN_PROVIDER_ID = "fixture.foreign.embedding.provider"
@@ -300,6 +304,7 @@ class MemoryRevectorizationReacquisitionTests(unittest.TestCase):
 
     def test_settings_revision_drift_stops_before_target_inspection(self) -> None:
         replace_plugin_settings(
+            storage_provider=sqlite_storage_provider(self.fixture.app_home),
             home=self.fixture.app_home,
             plugin_source_roots=(self.fixture.source_root,),
             plugin_id=MEMORY_PLUGIN_ID,
@@ -650,6 +655,9 @@ class MemoryRevectorizationReacquisitionTests(unittest.TestCase):
     ) -> _MemoryRevectorizationJobAcquisition:
         self._prepare_lane(lane)
         result = _acquire_memory_revectorization_job(
+            storage_provider=SQLiteConversationStorageProvider(
+                database_path(self.fixture.app_home)
+            ),
             app_home=self.fixture.app_home,
             job_id=self.job_id,
             lane=lane,

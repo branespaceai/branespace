@@ -12,6 +12,7 @@ from typing import Any
 from branespace.app.runtime.plugins.artifacts import (
     stage_plugin_runtime_artifacts,
 )
+from branespace.app.runtime.storage.selection import initialize_selected_core
 from branespace.app.services.extensions.runtime.loading.runtime_loading import (
     inspect_plugin_runtime_loading,
     load_plugin_runtime_providers,
@@ -20,7 +21,6 @@ from branespace.bootstrap.home.paths import ensure_home
 from branespace.data_layer.sqlite.database.manager import (
     connect_database,
     database_path,
-    initialize_database,
 )
 from branespace.data_layer.sqlite.extensions.plugins.store import SQLitePluginLifecycleStore
 from branespace.data_layer.sqlite.substrate.events.store import SQLiteEventStore
@@ -34,6 +34,7 @@ from branespace.kernel.domain.extensions.plugins import (
     PluginManifest,
 )
 from branespace.kernel.services.extensions.plugins.activation import manifest_contract_digest
+from tests.support.substrate.home import sqlite_storage_provider
 from tools.repository.repository_paths import REPOSITORY_ROOT as PROJECT_ROOT
 
 CAPABILITY_NAME = "fixture.execute"
@@ -80,7 +81,7 @@ class RuntimeFixture:
         self.app_home = ensure_home(root / ".branespace")
         self.plugin_root = root / "plugins"
         self.plugin_root.mkdir(parents=True)
-        initialize_database(self.app_home)
+        initialize_selected_core(self.app_home)
         steward_data = steward_manifest_data()
         steward_manifest = PluginManifest.from_source_mapping(steward_data)
         self.contract_digest = capability_contract_digest(
@@ -160,12 +161,14 @@ class RuntimeFixture:
     def load(self):
         return load_plugin_runtime_providers(
             home=self.app_home,
+            storage_provider=sqlite_storage_provider(self.app_home),
             plugin_source_roots=(self.plugin_root,),
         )
 
     def inspect(self):
         return inspect_plugin_runtime_loading(
             home=self.app_home,
+            storage_provider=sqlite_storage_provider(self.app_home),
             plugin_source_roots=(self.plugin_root,),
         )
 
@@ -635,9 +638,11 @@ from dataclasses import asdict
 from pathlib import Path
 
 from branespace.app.services.extensions.runtime import inspect_plugin_runtime_loading
+from tests.support.substrate.home import sqlite_storage_provider
 
 inspection = inspect_plugin_runtime_loading(
     home=Path(sys.argv[1]),
+    storage_provider=sqlite_storage_provider(Path(sys.argv[1])),
     plugin_source_roots=(Path(sys.argv[2]),),
 )
 payload = {

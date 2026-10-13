@@ -16,12 +16,11 @@ from branespace.app.services.extensions.domain_records.authority import (
 )
 from branespace.app.services.extensions.domain_records.catalog import (
     ActivatedDomainRecordType,
-    DomainRecordCatalogUnavailable,
     list_activated_domain_record_types,
 )
 from branespace.app.services.extensions.management.lifecycle.queries import (
-    activation_statuses_for_home,
-    lifecycle_records_for_home,
+    configuration_facts_for_home,
+    configuration_facts_for_session,
 )
 from branespace.app.services.extensions.runtime.facets.relevance_provider_facets import (
     RelevanceProviderRouteSupport,
@@ -29,12 +28,15 @@ from branespace.app.services.extensions.runtime.facets.relevance_provider_facets
 )
 from branespace.app.services.governance.connections import (
     ConnectionQueryError,
-    resolve_global_default_connection,
 )
-from branespace.data_layer.sqlite.database.manager import database_path
-from branespace.data_layer.sqlite.governance.permissions.scoped_store import (
-    ScopedPermissionGrantReadError,
-    read_scoped_permission_grants,
+from branespace.app.services.governance.connections.lifecycle.queries import (
+    resolve_global_default_connection_in_session,
+)
+from branespace.app.services.relevance.persistence.operations import (
+    matching_query_grants,
+    query_grant_revision,
+    query_storage,
+    require_retained_query_selection,
 )
 from branespace.kernel.domain.extensions.domain_record_authorities import (
     DomainRecordAuthorityKind,
@@ -50,7 +52,6 @@ from branespace.kernel.domain.extensions.relevance_declarations import (
 )
 from branespace.kernel.domain.governance.scoped_permissions import (
     ScopedPermissionGrant,
-    ScopedPermissionGrantStatus,
 )
 from branespace.kernel.domain.relevance.query_v1 import (
     RELEVANCE_QUERY_AUTHORITY_SCOPE_SCHEMA_ID,
@@ -63,6 +64,7 @@ from branespace.kernel.domain.substrate.connections import (
     ConnectionStatus,
     connection_binding_digest,
 )
+from branespace.kernel.ports.governance.permissions import ScopedPermissionGrantReadError
 from branespace.kernel.services.extensions.plugins.activated_contracts import (
     ActivatedPluginManifest,
     currently_activated_plugin_manifests,
@@ -126,6 +128,7 @@ class _DiscoveredRoute:
     scope_facts: _ScopeFacts | None = field(default=None, repr=False)
     authority_scope: RelevanceQueryAuthorityScope | None = field(default=None, repr=False)
     active_grant: ScopedPermissionGrant | None = field(default=None, repr=False)
+    grant_revision: int | None = field(default=None, repr=False)
     grant_read_failed: bool = False
 
 
@@ -134,18 +137,31 @@ class _ProductionRelevanceRouteDiscoveryMixin:
 
     def _discover_routes(self, *, resolve_grants: bool) -> tuple[_DiscoveredRoute, ...]:
         try:
-            sources = list_activated_relevance_sources(
-                app_home=self._app_home,
-                plugin_source_roots=self._plugin_source_roots,
-            )
-            record_types = list_activated_domain_record_types(
-                app_home=self._app_home,
-                plugin_source_roots=self._plugin_source_roots,
-            )
-        except (RelevanceSourceCatalogUnavailable, DomainRecordCatalogUnavailable) as exc:
+            require_retained_query_selection(self)
+            if getattr(self, "_storage_provider", None) is not None:
+                with query_storage(self, readonly=True) as storage, storage.snapshot():
+                    routes = self._discover_routes_in_snapshot(
+                        resolve_grants=resolve_grants, storage=storage
+                    )
+                return routes
+            return self._discover_routes_in_snapshot(resolve_grants=resolve_grants)
+        except Exception as exc:
             raise RelevancePreparationUnavailable(
                 "activated relevance source catalog is unavailable"
             ) from exc
+
+    def _discover_routes_in_snapshot(self, *, resolve_grants, storage=None):
+        selected = {} if storage is None else {"storage_session": storage.session}
+        sources = list_activated_relevance_sources(
+            app_home=self._app_home,
+            plugin_source_roots=self._plugin_source_roots,
+            **selected,
+        )
+        record_types = list_activated_domain_record_types(
+            app_home=self._app_home,
+            plugin_source_roots=self._plugin_source_roots,
+            **selected,
+        )
         records_by_plugin: dict[str, list[ActivatedDomainRecordType]] = {}
         for record in record_types:
             records_by_plugin.setdefault(record.declaring_plugin_id, []).append(record)
@@ -156,6 +172,7 @@ class _ProductionRelevanceRouteDiscoveryMixin:
                         source,
                         records=tuple(records_by_plugin.get(source.source_plugin_id, ())),
                         resolve_grants=resolve_grants,
+                        storage=storage,
                     )
                     for source in sources
                 ),
@@ -169,6 +186,7 @@ class _ProductionRelevanceRouteDiscoveryMixin:
         *,
         records: tuple[ActivatedDomainRecordType, ...],
         resolve_grants: bool,
+        storage=None,
     ) -> _DiscoveredRoute:
         if not source.semantic_facets:
             return _DiscoveredRoute(
@@ -181,6 +199,7 @@ class _ProductionRelevanceRouteDiscoveryMixin:
                 app_home=self._app_home,
                 source=source,
                 records=records,
+                storage_session=None if storage is None else storage.session,
             )
         except DomainRecordAuthorityUnavailable, ValueError:
             return _failed_discovery(
@@ -237,6 +256,7 @@ class _ProductionRelevanceRouteDiscoveryMixin:
                 source=source,
                 selected=selected,
                 sealed_route=sealed,
+                storage=storage,
             )
             scope = build_relevance_query_authority_scope_for_caller(
                 caller_plugin_id=SPATIAL_RELEVANCE_CALLER_PLUGIN_ID,
@@ -258,10 +278,15 @@ class _ProductionRelevanceRouteDiscoveryMixin:
                 resolution=resolution,
             )
         grant = None
+        grant_revision = None
         grant_read_failed = False
         if resolve_grants:
             try:
-                grant = self._matching_active_grant(scope)
+                grant = self._matching_active_grant(scope, storage=storage)
+                if grant is not None and storage is not None:
+                    grant_revision = query_grant_revision(self, grant, storage=storage)
+                    if type(grant_revision) is not int or grant_revision < 1:
+                        raise ScopedPermissionGrantReadError("Query grant revision is unavailable.")
             except ScopedPermissionGrantReadError:
                 grant_read_failed = True
         return _DiscoveredRoute(
@@ -272,6 +297,7 @@ class _ProductionRelevanceRouteDiscoveryMixin:
             scope_facts=facts,
             authority_scope=scope,
             active_grant=grant,
+            grant_revision=grant_revision,
             grant_read_failed=grant_read_failed,
         )
 
@@ -323,13 +349,14 @@ class _ProductionRelevanceRouteDiscoveryMixin:
         source: ActivatedRelevanceSource,
         selected: ResolvedDomainRecordAuthority,
         sealed_route: SealedRelevanceRoute,
+        storage=None,
     ) -> _ScopeFacts:
         if sealed_route.provider.route_kind is RelevanceRouteKind.HOST_LOCAL_PROJECTION:
             coordinate = resolve_core_local_domain_record_relevance_source_coordinate(
-                database_sessions=self._database_sessions,
                 source=source,
                 selected_authority=selected,
                 sealed_route=sealed_route,
+                source_storage=None if storage is None else storage.source,
             )
             return _ScopeFacts(
                 source=coordinate.scope_facts,
@@ -349,6 +376,7 @@ class _ProductionRelevanceRouteDiscoveryMixin:
             plugin_source_roots=self._plugin_source_roots,
             connection_type_id=selected.mode.connection_type_id,
             declaring_plugin_id=source.source_plugin_id,
+            storage_session=None if storage is None else storage.session,
         )
         source_authority_id = f"{source.source_plugin_id}/{selected.mode.id}"
         scope = build_relevance_source_scope_facts(
@@ -363,16 +391,17 @@ class _ProductionRelevanceRouteDiscoveryMixin:
     def _matching_active_grant(
         self,
         scope: RelevanceQueryAuthorityScope,
+        *,
+        storage=None,
     ) -> ScopedPermissionGrant | None:
-        records = read_scoped_permission_grants(
-            database_path(self._app_home),
+        records = matching_query_grants(
+            self,
+            storage=storage,
             caller_plugin_id=SPATIAL_RELEVANCE_CALLER_PLUGIN_ID,
             capability_name=RELEVANCE_QUERY_CAPABILITY_NAME,
             risk_class=RELEVANCE_QUERY_REQUIRED_RISK_CLASS,
             authority_scope_schema_id=RELEVANCE_QUERY_AUTHORITY_SCOPE_SCHEMA_ID,
             authority_scope_digest=scope.digest,
-            status=ScopedPermissionGrantStatus.ACTIVE,
-            limit=2,
         )
         exact = tuple(record for record in records if record.authority_scope == scope.payload)
         if len(exact) > 1:
@@ -384,11 +413,24 @@ def list_activated_relevance_sources(
     *,
     app_home: Path,
     plugin_source_roots: Iterable[Path],
+    storage_session=None,
 ) -> tuple[ActivatedRelevanceSource, ...]:
     source_roots = tuple(Path(root) for root in plugin_source_roots)
     discovery = discover_source_plugins(source_roots)
-    lifecycle_records, lifecycle_error = lifecycle_records_for_home(app_home)
-    activation_statuses, activation_error = activation_statuses_for_home(app_home)
+    if storage_session is None:
+        (lifecycle_records, lifecycle_error), (activation_statuses, activation_error) = (
+            configuration_facts_for_home(app_home)
+        )
+    else:
+        try:
+            lifecycle_records, activation_statuses = configuration_facts_for_session(
+                storage_session
+            )
+            lifecycle_error = activation_error = None
+        except Exception:
+            raise RelevanceSourceCatalogUnavailable(
+                "Activated relevance declarations are temporarily unavailable."
+            ) from None
     if lifecycle_error is not None or activation_error is not None:
         raise RelevanceSourceCatalogUnavailable(
             "Activated relevance declarations are temporarily unavailable."
@@ -447,11 +489,13 @@ def resolve_current_activated_relevance_source(
     source_plugin_version: str,
     source_manifest_digest: str,
     source_runtime_artifact_revision: str | None,
+    storage_session=None,
 ) -> ActivatedRelevanceSource:
     matches = tuple(
         source
         for source in list_activated_relevance_sources(
             app_home=app_home,
+            storage_session=storage_session,
             plugin_source_roots=plugin_source_roots,
         )
         if source.source_plugin_id == source_plugin_id
@@ -619,36 +663,43 @@ def _selected_connection_binding_digest(
     plugin_source_roots: tuple[Path, ...],
     connection_type_id: str | None,
     declaring_plugin_id: str,
+    storage_session=None,
 ) -> str:
     if connection_type_id is None:
         raise ValueError
     try:
-        selected = resolve_global_default_connection(
+        selected = resolve_global_default_connection_in_session(
             home=app_home,
             plugin_source_roots=plugin_source_roots,
             connection_type_id=connection_type_id,
+            storage_session=storage_session,
         )
     except ConnectionQueryError as exc:
         raise ValueError from exc
     item = selected.connection
     if not selected.available or item is None or item.declaring_plugin_id != declaring_plugin_id:
         raise ValueError
-    return connection_binding_digest(
-        ConnectionRecord(
-            connection_id=item.connection_id,
-            display_name=item.display_name,
-            connection_type_id=item.connection_type_id,
-            declaring_plugin_id=item.declaring_plugin_id,
-            connection_type_digest=item.connection_type_digest,
-            status=ConnectionStatus(item.status),
-            settings=item.settings,
-            secret_refs=item.secret_refs,
-            created_at=item.created_at,
-            updated_at=item.updated_at,
-            disabled_at=item.disabled_at,
-            deleted_at=item.deleted_at,
-        )
+    record = ConnectionRecord(
+        connection_id=item.connection_id,
+        display_name=item.display_name,
+        connection_type_id=item.connection_type_id,
+        declaring_plugin_id=item.declaring_plugin_id,
+        connection_type_digest=item.connection_type_digest,
+        status=ConnectionStatus(item.status),
+        settings=item.settings,
+        secret_refs=item.secret_refs,
+        created_at=item.created_at,
+        updated_at=item.updated_at,
+        disabled_at=item.disabled_at,
+        deleted_at=item.deleted_at,
     )
+    if storage_session is not None:
+        current, _ = storage_session.connections.get_active_with_event_revision(
+            record.connection_id
+        )
+        if current != record:
+            raise ValueError("Relevance connection provenance is unavailable.")
+    return connection_binding_digest(record)
 
 
 _IDENTIFIER_PATTERN = re.compile(r"^[a-z][a-z0-9_]*(?:\.[a-z][a-z0-9_]*)*$")

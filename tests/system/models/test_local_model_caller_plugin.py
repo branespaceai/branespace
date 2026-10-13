@@ -5,6 +5,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
+from branespace.app.runtime.storage.selection import select_core_storage
 from branespace.app.services.extensions.runtime import (
     PluginRuntimeLoadState,
     load_plugin_runtime_providers,
@@ -137,6 +138,7 @@ class LocalModelCallerPluginTests(unittest.TestCase):
             app_home, plugin_source_root, _ = local_model_caller_scoped_fixture(root)
 
             result = grant_model_inference_authority(
+                storage_provider=select_core_storage(app_home).conversation_storage(),
                 home=app_home,
                 caller_plugin_id=LOCAL_MODEL_CALLER_PLUGIN_ID,
                 provider_id=SCOPED_MODEL_PROVIDER_ID,
@@ -182,6 +184,7 @@ class LocalModelCallerPluginTests(unittest.TestCase):
             root = Path(tmpdir)
             app_home, plugin_source_root, call_log_path = local_model_caller_scoped_fixture(root)
             grant_model_inference_authority(
+                storage_provider=select_core_storage(app_home).conversation_storage(),
                 home=app_home,
                 caller_plugin_id=LOCAL_MODEL_CALLER_PLUGIN_ID,
                 provider_id=SCOPED_MODEL_PROVIDER_ID,

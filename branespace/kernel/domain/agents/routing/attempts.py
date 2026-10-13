@@ -171,3 +171,25 @@ def validate_routing_transition(previous, current):
         "dispatching",
     }:
         raise RoutingAttemptConflict("routing_attempt_cancelled")
+
+
+def require_routing_attempt_facts(events):
+    """Fold one bounded local routing receipt before using its terminal state."""
+    if not 1 <= len(events) <= 12:
+        raise RoutingAttemptConflict("routing_attempt_lineage_invalid")
+    previous = None
+    for event in events:
+        if (
+            event.event_type != ROUTING_ATTEMPT_EVENT
+            or event.source != ROUTING_ATTEMPT_SOURCE
+            or event.actor_id != "local.node.operator"
+        ):
+            raise RoutingAttemptConflict("routing_attempt_actor_invalid")
+        current = routing_attempt_from_payload(dict(event.payload))
+        if previous is None:
+            if current.state != "reserved" or current.revision != 1:
+                raise RoutingAttemptConflict("routing_attempt_lineage_invalid")
+        else:
+            validate_routing_transition(previous, current)
+        previous = current
+    return current

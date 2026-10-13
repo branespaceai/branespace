@@ -68,6 +68,7 @@ from branespace.kernel.domain.governance.command_idempotency import (
 from tests.integration.agents.runs.sequential.http import challenge_custody_fixtures as v1
 from tests.support.computer.resources.descriptors import _descriptor
 from tests.support.substrate.command_idempotency import initialize_home
+from tests.support.substrate.home import sqlite_storage_provider
 
 _TOKEN = "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8"
 _AUTHORITY_SCOPE = "app_home:/tmp/brane"
@@ -206,7 +207,9 @@ def _minted(
     packet = _v2_packet(challenge_ordinal=challenge_ordinal)
     value = _construction_input(packet, invocation_ordinal=invocation_ordinal)
     preflight = _preflight(packet, key=key, value=value)
-    coordinator = SequentialHttpIdempotencyCoordinator(home=home)
+    coordinator = SequentialHttpIdempotencyCoordinator(
+        storage_provider=sqlite_storage_provider(home)
+    )
     reservation = _reserve(coordinator, preflight, key=key)
     lane = _lane(packet)
     lane._register_response_construction_start_preflight(preflight)
@@ -268,7 +271,9 @@ class SequentialResponseConstructionHttpChallengeReleaseCustodyTests(unittest.Te
     ) -> None:
         with tempfile.TemporaryDirectory() as temporary:
             home = initialize_home(temporary)
-            coordinator = SequentialHttpIdempotencyCoordinator(home=home)
+            coordinator = SequentialHttpIdempotencyCoordinator(
+                storage_provider=sqlite_storage_provider(home)
+            )
             packet = _v2_packet(challenge_ordinal=41)
             value = _construction_input(packet, invocation_ordinal=42)
             lane = _lane(packet)
@@ -301,7 +306,9 @@ class SequentialResponseConstructionHttpChallengeReleaseCustodyTests(unittest.Te
             state.close()
             self.assertEqual(state.start_preflights, set())
 
-            restarted = SequentialHttpIdempotencyCoordinator(home=home)
+            restarted = SequentialHttpIdempotencyCoordinator(
+                storage_provider=sqlite_storage_provider(home)
+            )
             duplicate = restarted.reserve_construction_start(
                 value=value,
                 idempotency_key=overflow_key,
@@ -346,7 +353,9 @@ class SequentialResponseConstructionHttpChallengeReleaseCustodyTests(unittest.Te
             self.assertTrue(terminal.release_claim_proven)
             success_lane._response_construction_release_state.close()
 
-            completed_restart = SequentialHttpIdempotencyCoordinator(home=home)
+            completed_restart = SequentialHttpIdempotencyCoordinator(
+                storage_provider=sqlite_storage_provider(home)
+            )
             completed_duplicate = completed_restart.reserve_construction_start(
                 value=success_value,
                 idempotency_key=success_key,
@@ -437,8 +446,12 @@ class SequentialResponseConstructionHttpChallengeReleaseCustodyTests(unittest.Te
 
         with tempfile.TemporaryDirectory() as temporary:
             home = initialize_home(temporary)
-            coordinator = SequentialHttpIdempotencyCoordinator(home=home)
-            other_coordinator = SequentialHttpIdempotencyCoordinator(home=home)
+            coordinator = SequentialHttpIdempotencyCoordinator(
+                storage_provider=sqlite_storage_provider(home)
+            )
+            other_coordinator = SequentialHttpIdempotencyCoordinator(
+                storage_provider=sqlite_storage_provider(home)
+            )
             fresh = _reserve(coordinator, preflight, key=key)
             duplicate = coordinator.reserve_construction_start(
                 value=value,
@@ -562,7 +575,9 @@ class SequentialResponseConstructionHttpChallengeReleaseCustodyTests(unittest.Te
 
         with tempfile.TemporaryDirectory() as temporary:
             home = initialize_home(temporary)
-            coordinator = SequentialHttpIdempotencyCoordinator(home=home)
+            coordinator = SequentialHttpIdempotencyCoordinator(
+                storage_provider=sqlite_storage_provider(home)
+            )
             reservation = _reserve(coordinator, preflight_a, key=key)
             with self.assertRaises(SequentialHttpChallengeOwnerUnavailableError):
                 lane_a._mint_response_construction_start_release_custody(

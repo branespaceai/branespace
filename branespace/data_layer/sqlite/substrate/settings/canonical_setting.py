@@ -2,6 +2,7 @@
 
 from contextlib import nullcontext
 
+from branespace.data_layer.sqlite.serialization.json_codec import encode_canonical_json
 from branespace.data_layer.sqlite.substrate.events.store import SQLiteEventStore, event_from_row
 from branespace.data_layer.sqlite.substrate.settings.store import SQLiteSettingsStore
 from branespace.data_layer.sqlite.transactions.snapshots import sqlite_read_snapshot
@@ -18,15 +19,20 @@ class CanonicalSettingRevisionConflict(ValueError):
 
 
 class EventBackedSettingStore:
-    def __init__(self, database, *, coordinate):
+    def __init__(self, database, *, coordinate, transactions=None):
         if set(coordinate) != {"scope_type", "scope_id", "key"}:
             raise ValueError("canonical_setting_coordinate_invalid")
         self._coordinate = {key: coordinate[key] for key in ("scope_type", "scope_id", "key")}
-        self._db = database
+        self._db = self._connection = database
+        self._transactions = transactions
         self._settings = SQLiteSettingsStore(database)
 
     def get_current(self):
         """Require the projection and latest canonical setting fact to agree."""
+        if self._transactions is not None and (
+            self._transactions._connection is not self._db or not self._db.in_transaction
+        ):
+            raise ValueError("canonical_setting_snapshot_required")
         with nullcontext() if self._db.in_transaction else sqlite_read_snapshot(self._db):
             setting = self._settings.get(**self._coordinate)
             row = self._db.execute(
@@ -45,16 +51,26 @@ class EventBackedSettingStore:
                 event.source != SETTING_EVENT_SOURCE
                 or event.actor_id != _ACTOR
                 or not 1 <= event.sequence <= _MAX_REVISION
-                or event.payload != self._coordinate | {"value": to_json_compatible(setting.value)}
+                or encode_canonical_json(to_json_compatible(event.payload))
+                != encode_canonical_json(
+                    self._coordinate | {"value": to_json_compatible(setting.value)}
+                )
             ):
                 raise ValueError("canonical_setting_projection_unavailable")
             return setting, event.sequence
 
-    def replace(self, *, expected_revision, value, require_valid_current):
+    def replace(self, *, expected_revision, value, require_valid_current, scope=None):
         if expected_revision is not None and (
             type(expected_revision) is not int or not 1 <= expected_revision <= _MAX_REVISION
         ):
             raise ValueError("canonical_setting_revision_invalid")
+        if self._transactions is not None or scope is not None:
+            return self.replace_in_transaction(
+                expected_revision=expected_revision,
+                value=value,
+                require_valid_current=require_valid_current,
+                scope=scope,
+            )
         with SQLiteUnitOfWork(self._db).transaction():
             return self.replace_in_transaction(
                 expected_revision=expected_revision,
@@ -62,7 +78,13 @@ class EventBackedSettingStore:
                 require_valid_current=require_valid_current,
             )
 
-    def replace_in_transaction(self, *, expected_revision, value, require_valid_current):
+    def replace_in_transaction(
+        self, *, expected_revision, value, require_valid_current, scope=None
+    ):
+        if self._transactions is not None:
+            self._transactions.require_active_for_connection(scope, connection=self._db)
+        elif scope is not None:
+            raise ValueError("canonical_setting_scope_unowned")
         if not self._db.in_transaction:
             raise ValueError("canonical_setting_transaction_required")
         if expected_revision is not None and (

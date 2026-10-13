@@ -35,29 +35,36 @@ def _key(kind: str, *parts: str) -> str:
 
 
 def _unavailable(home: Path) -> None:
-    # A failed reporter must preserve the original operation result, including
-    # when the store cannot even persist its own unavailable marker.
+    # Reporting failure must preserve the original operation and its uncertainty.
     with suppress(Exception):
         from .commands import mark_reporting_unavailable
 
         mark_reporting_unavailable(home)
 
 
-def _read(home: Path, problem_key: str) -> OperationalFailure | None:
+def _read(
+    problem_key: str, *, storage_provider, expected_history=None
+) -> OperationalFailure | None:
     try:
         from .commands import read_active_failure
 
-        return read_active_failure(home, problem_key)
+        return read_active_failure(
+            problem_key, storage_provider=storage_provider, expected_history=expected_history
+        )
     except Exception:
-        # No captured revision means no later resolution, not a lost report.
+        # Missing prior revision supplies no recovery proof and loses no new report.
         return None
 
 
-def _observe(home: Path, observation: FailureObservation) -> None:
+def _observe(
+    home: Path, observation: FailureObservation, *, storage_provider, expected_history=None
+) -> None:
     try:
         from .commands import record_observation
 
-        record_observation(home, observation)
+        record_observation(
+            home, observation, storage_provider=storage_provider, expected_history=expected_history
+        )
     except Exception:
         _unavailable(home)
 
@@ -66,13 +73,23 @@ def _resolve(
     home: Path,
     prior: OperationalFailure | None,
     evidence: tuple[FailureEvidence, ...],
+    *,
+    storage_provider,
+    expected_history=None,
 ) -> None:
     if prior is None or prior.observation.outcome == "outcome_unknown":
         return
     try:
         from .commands import resolve_observation
 
-        resolve_observation(home, prior.failure_id, prior.revision, evidence)
+        resolve_observation(
+            home,
+            prior.failure_id,
+            prior.revision,
+            evidence,
+            storage_provider=storage_provider,
+            expected_history=expected_history,
+        )
     except Exception:
         _unavailable(home)
 
@@ -90,6 +107,8 @@ def capture_model_invocation(
         return _capture_invocation(
             home,
             prepared.request_envelope,
+            storage_provider=prepared._storage_provider,
+            runtime=prepared.runtime_loading_result,
             operation_scope_digest=operation_scope_digest,
             resolvable_diagnostics=resolvable_diagnostics,
         )
@@ -108,6 +127,9 @@ def _capture_invocation(
     request: Any,
     connection_type_id: str | None = None,
     *,
+    storage_provider,
+    expected_history=None,
+    runtime=None,
     invalid_response_is_unknown: bool = False,
     operation_scope_digest: str | None = None,
     resolvable_diagnostics: frozenset[str] = frozenset(),
@@ -117,6 +139,11 @@ def _capture_invocation(
     ):
         return _ignore_invocation
     try:
+        publication = getattr(runtime, "_publication_metadata", None)
+        if expected_history is None and publication is not None:
+            expected_history = publication.history
+        with storage_provider.session(readonly=True) as session, session.read_snapshot():
+            history = session.history.require_current(expected_history)
         if operation_scope_digest is not None and (
             type(operation_scope_digest) is not str
             or not operation_scope_digest.startswith("sha256:")
@@ -140,7 +167,11 @@ def _capture_invocation(
             operation_scope_digest or request.invocation_id,
         )
         problem_key = _key("capability-v2", scope)
-        prior = _read(home, problem_key) if operation_scope_digest is not None else None
+        prior = (
+            _read(problem_key, storage_provider=storage_provider, expected_history=history)
+            if operation_scope_digest is not None
+            else None
+        )
     except Exception:
         _unavailable(home)
         return _ignore_invocation
@@ -155,7 +186,13 @@ def _capture_invocation(
             )
             if state == "succeeded":
                 if prior is not None and prior.diagnostic_code in resolvable_diagnostics:
-                    _resolve(home, prior, evidence)
+                    _resolve(
+                        home,
+                        prior,
+                        evidence,
+                        storage_provider=storage_provider,
+                        expected_history=history,
+                    )
             elif state in (
                 "provider_failed",
                 "response_invalid",
@@ -190,6 +227,8 @@ def _capture_invocation(
                         evidence=evidence,
                         outcome="outcome_unknown" if unknown else "failed",
                     ),
+                    storage_provider=storage_provider,
+                    expected_history=history,
                 )
         except Exception:
             _unavailable(home)
@@ -209,16 +248,30 @@ def observe_provider_invocation(invoke: Callable[..., Any]) -> Callable[..., Any
         if report is not None and not callable(report):
             raise TypeError("invalid operational result reporter")
         if report is None and request.selected_capability_name in (
-            "model.infer", "model.embed", "relevance.query"
+            "model.infer",
+            "model.embed",
+            "relevance.query",
         ):
             return invoke(*args, **kwargs)
         if report is None:
-            report = _capture_invocation(
-                kwargs["preparation"].app_home,
-                request,
-                kwargs.get("bound_connection_type_id"),
-                invalid_response_is_unknown=kwargs.get("provider_exception_is_outcome_unknown", False),
-            )
+            try:
+                report = _capture_invocation(
+                    kwargs["preparation"].app_home,
+                    request,
+                    kwargs.get("bound_connection_type_id"),
+                    storage_provider=kwargs.get("storage_provider"),
+                    runtime=getattr(
+                        getattr(kwargs["preparation"], "preflight", None),
+                        "runtime_loading_result",
+                        None,
+                    ),
+                    invalid_response_is_unknown=kwargs.get(
+                        "provider_exception_is_outcome_unknown", False
+                    ),
+                )
+            except Exception:
+                _unavailable(kwargs["preparation"].app_home)
+                report = _ignore_invocation
         result = invoke(*args, **kwargs)
         try:
             report(result.invocation_state, result.provider_error_reason)
@@ -229,8 +282,14 @@ def observe_provider_invocation(invoke: Callable[..., Any]) -> Callable[..., Any
     return observed
 
 
-def capture_runtime_failure(home: Path, plugin_id: str) -> OperationalFailure | None:
-    return _read(home, _key("runtime-load", plugin_id))
+def capture_runtime_failure(
+    plugin_id: str, *, storage_provider, expected_history=None
+) -> OperationalFailure | None:
+    return _read(
+        _key("runtime-load", plugin_id),
+        storage_provider=storage_provider,
+        expected_history=expected_history,
+    )
 
 
 def report_runtime_loading(
@@ -238,6 +297,9 @@ def report_runtime_loading(
     results: Iterable[Any],
     activated_plugins: Mapping[str, Any],
     previous: Mapping[str, OperationalFailure | None],
+    *,
+    storage_provider,
+    expected_history=None,
 ) -> None:
     for result in results:
         if result.state not in (
@@ -260,7 +322,13 @@ def report_runtime_loading(
                 FailureEvidence(RelationTargetType.OBJECT, f"runtime-load:{uuid4().hex}"),
             )
             if result.state == "loaded":
-                _resolve(home, prior, evidence)
+                _resolve(
+                    home,
+                    prior,
+                    evidence,
+                    expected_history=expected_history,
+                    storage_provider=storage_provider,
+                )
             else:
                 # Inspection can load the same rejected release repeatedly.
                 # Keep that observation idempotent while retaining a fresh
@@ -277,18 +345,24 @@ def report_runtime_loading(
                         diagnostic_code="plugin_unavailable",
                         evidence=evidence,
                     ),
+                    expected_history=expected_history,
+                    storage_provider=storage_provider,
                 )
         except Exception:
             _unavailable(home)
 
 
 def capture_lifecycle_failures(
-    home: Path | None, descriptors: Iterable[Any]
+    home: Path | None, descriptors: Iterable[Any], *, storage_provider, expected_history=None
 ) -> dict[str, OperationalFailure | None]:
     if home is None:
         return {}
     return {
-        _lifecycle_key(descriptor): _read(home, _lifecycle_key(descriptor))
+        _lifecycle_key(descriptor): _read(
+            _lifecycle_key(descriptor),
+            storage_provider=storage_provider,
+            expected_history=expected_history,
+        )
         for descriptor in descriptors
     }
 
@@ -297,6 +371,9 @@ def report_lifecycle_delivery(
     home: Path | None,
     results: Iterable[Any],
     previous: Mapping[str, OperationalFailure | None],
+    *,
+    storage_provider,
+    expected_history=None,
 ) -> None:
     if home is None:
         return
@@ -311,7 +388,13 @@ def report_lifecycle_delivery(
                 FailureEvidence(RelationTargetType.PLUGIN, result.hook_plugin_id),
             )
             if result.state == "delivered":
-                _resolve(home, previous.get(key), evidence)
+                _resolve(
+                    home,
+                    previous.get(key),
+                    evidence,
+                    storage_provider=storage_provider,
+                    expected_history=expected_history,
+                )
             else:
                 _observe(
                     home,
@@ -323,6 +406,8 @@ def report_lifecycle_delivery(
                         diagnostic_code="plugin_unavailable",
                         evidence=evidence,
                     ),
+                    storage_provider=storage_provider,
+                    expected_history=expected_history,
                 )
         except Exception:
             _unavailable(home)

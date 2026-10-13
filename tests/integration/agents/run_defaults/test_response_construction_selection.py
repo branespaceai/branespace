@@ -11,6 +11,7 @@ from unittest.mock import patch
 
 from fastapi.testclient import TestClient
 
+from branespace.app.runtime.storage.selection import initialize_selected_core
 from branespace.app.server.features.agents.response_construction_selection import (
     AppResponseConstructionSelectionEndpoint,
 )
@@ -18,11 +19,13 @@ from branespace.app.services.agents.construction.response_selection import (
     ResponseConstructionSelectionRejected,
     replace_response_construction_selection,
 )
+from branespace.data_layer.sqlite.agents.conversation_turns.composition import (
+    SQLiteConversationStorageProvider,
+)
 from branespace.data_layer.sqlite.database.manager import (
     connect_existing_database,
     connect_readonly_database,
     database_path,
-    initialize_database,
 )
 from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
 from branespace.kernel.domain.substrate.status import KernelStatus, StatusCheck, StatusState
@@ -40,7 +43,7 @@ class ResponseConstructionSelectionHttpTests(unittest.TestCase):
     def setUpClass(cls):
         cls.template = TemporaryDirectory()
         cls.template_home = Path(cls.template.name)
-        initialize_database(cls.template_home)
+        initialize_selected_core(cls.template_home)
 
     @classmethod
     def tearDownClass(cls):
@@ -52,7 +55,12 @@ class ResponseConstructionSelectionHttpTests(unittest.TestCase):
         self.home = Path(directory.name)
         database_path(self.home).parent.mkdir()
         shutil.copyfile(database_path(self.template_home), database_path(self.home))
-        self.endpoint = AppResponseConstructionSelectionEndpoint(app_home=self.home)
+        self.provider = SQLiteConversationStorageProvider(database_path(self.home))
+        with closing(connect_readonly_database(database_path(self.home))) as db:
+            self.initial_events = tuple(
+                db.execute("SELECT payload_json FROM events ORDER BY sequence")
+            )
+        self.endpoint = AppResponseConstructionSelectionEndpoint(storage_provider=self.provider)
         self.client = TestClient(
             create_asgi_app(
                 services=HttpServices(
@@ -82,7 +90,9 @@ class ResponseConstructionSelectionHttpTests(unittest.TestCase):
 
     def events(self):
         with closing(connect_readonly_database(database_path(self.home))) as db:
-            return tuple(db.execute("SELECT payload_json FROM events ORDER BY sequence"))
+            events = tuple(db.execute("SELECT payload_json FROM events ORDER BY sequence"))
+        self.assertEqual(events[: len(self.initial_events)], self.initial_events)
+        return events[len(self.initial_events) :]
 
     def test_absence_is_pure_and_null_empty_order_and_repeats_survive_reload(self):
         result = self.client.get(PATH, headers=HEADERS)
@@ -102,7 +112,9 @@ class ResponseConstructionSelectionHttpTests(unittest.TestCase):
             saved = self.put(operators, revision)
             self.assertEqual(saved.status_code, 200, saved.text)
             revision = saved.json()["revision"]
-            inspected = AppResponseConstructionSelectionEndpoint(app_home=self.home).inspect()
+            inspected = AppResponseConstructionSelectionEndpoint(
+                storage_provider=SQLiteConversationStorageProvider(database_path(self.home))
+            ).inspect()
             self.assertEqual(
                 inspected.operator_provider_ids, None if operators is None else tuple(operators)
             )
@@ -140,7 +152,7 @@ class ResponseConstructionSelectionHttpTests(unittest.TestCase):
         )
         with self.assertRaises(ResponseConstructionSelectionRejected):
             replace_response_construction_selection(
-                home=self.home,
+                storage_provider=self.provider,
                 expected_revision=None,
                 operator_provider_ids=[],
                 command_origin="plugin",

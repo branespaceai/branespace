@@ -1,10 +1,10 @@
 from __future__ import annotations
 
 from collections.abc import Iterable, Mapping
-from contextlib import closing
 from pathlib import Path
 from uuid import UUID
 
+from branespace.app.services.agents.tools.preparation.storage import runtime_storage_provider
 from branespace.app.services.extensions.runtime import (
     ModelEmbeddingProviderAuthorityDescriptor,
     PluginRuntimeLoadingResult,
@@ -13,15 +13,6 @@ from branespace.app.services.extensions.runtime import (
 from branespace.app.services.governance.connections.lifecycle.contract_resolution import (
     ResolvedConnectionType,
     resolve_activated_connection_type,
-)
-from branespace.bootstrap.home.paths import resolve_home
-from branespace.data_layer.sqlite.database.manager import (
-    connect_readonly_database,
-    database_path,
-)
-from branespace.data_layer.sqlite.extensions.runtime.store import SQLiteRuntimeStore
-from branespace.data_layer.sqlite.memory.revectorizations import (
-    SQLiteMemoryRevectorizeJobAuthorizationStore,
 )
 from branespace.kernel.domain.extensions.runtime import (
     Job,
@@ -45,6 +36,7 @@ from branespace.kernel.domain.models.model_inference_authority import (
     MODEL_INFER_DATA_EGRESS_CLASSES,
     MODEL_INFER_PROVIDER_CLASSES,
 )
+from branespace.kernel.ports.agents.conversation_storage import ConversationStorageProvider
 from branespace.kernel.ports.memory.memory_revectorizations import (
     MemoryRevectorizeJobAuthorizationRecord,
 )
@@ -81,6 +73,7 @@ _LIVE_AUTHORIZATION_STATES = frozenset(
 
 def get_memory_revectorization_status(
     *,
+    storage_provider: ConversationStorageProvider,
     app_home: Path | None,
     job_id: str,
 ) -> MemoryRevectorizationStatusResult:
@@ -102,21 +95,15 @@ def get_memory_revectorization_status(
         )
 
     try:
-        exact_home = resolve_home(app_home)
-        path = database_path(exact_home)
-        if not path.is_file():
-            raise OSError
-        with closing(connect_readonly_database(path)) as connection:
-            job = SQLiteRuntimeStore(connection).get_job(exact_job_id)
+        with storage_provider.session(readonly=True) as session, session.read_snapshot():
+            job = session.runtime.get_job(exact_job_id)
             if job is None or job.job_type != MEMORY_REVECTORIZE_JOB_TYPE:
                 return MemoryRevectorizationStatusResult(
                     result_state="not_found",
                     result_reason=_STATUS_NOT_FOUND_REASON,
                     job_id=exact_job_id,
                 )
-            authorization_record = SQLiteMemoryRevectorizeJobAuthorizationStore(connection).get(
-                exact_job_id
-            )
+            authorization_record = session.memory_authorizations.get(exact_job_id)
             return project_memory_revectorization_status(job, authorization_record)
 
     except (
@@ -277,6 +264,7 @@ def _inspect_memory_revectorization_target_eligibility(
             home,
             source_roots,
             connection_type_id,
+            storage_provider=runtime_storage_provider(home, runtime_snapshot),
         )
         connection_type_digest = _require_provider_connection(
             resolved_connection_type,

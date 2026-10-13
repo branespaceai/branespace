@@ -25,7 +25,7 @@ from branespace.kernel.domain.models.model_embedding import (
     MODEL_EMBED_CAPABILITY_NAME,
 )
 from tests.support.plugins.lifecycle import install_enable_activate_plugin
-from tests.support.substrate.home import initialized_home
+from tests.support.substrate.home import initialized_home, sqlite_storage_provider
 from tools.repository.repository_paths import REPOSITORY_ROOT as PROJECT_ROOT
 
 CORE_MODELS_SOURCE = PROJECT_ROOT / "plugins" / "core.models"
@@ -169,6 +169,7 @@ def _build_fixture(
     if create_default:
         connection_type_id = authority_connection_type_id
         created = create_connection(
+            storage_provider=sqlite_storage_provider(app_home),
             home=app_home,
             plugin_source_roots=(plugin_source_root,),
             connection_type_id=connection_type_id,
@@ -178,6 +179,7 @@ def _build_fixture(
             command_origin=LOCAL_CLI_COMMAND_ORIGIN,
         )
         set_global_default_connection(
+            storage_provider=sqlite_storage_provider(app_home),
             home=app_home,
             connection_type_id=connection_type_id,
             connection_id=created.connection_id,

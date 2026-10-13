@@ -8,6 +8,7 @@ from contextlib import closing
 from pathlib import Path
 from unittest.mock import patch
 
+from branespace.app.runtime.storage.selection import initialize_selected_core
 from branespace.app.services.extensions.management.lifecycle.commands import (
     activate_plugin,
     enable_plugin,
@@ -31,7 +32,6 @@ from branespace.bootstrap.home.paths import ensure_home
 from branespace.data_layer.sqlite.database.manager import (
     connect_database,
     database_path,
-    initialize_database,
 )
 from branespace.data_layer.sqlite.extensions.plugins.store import PluginLifecycleReadError
 from branespace.data_layer.sqlite.substrate.events.store import SQLiteEventStore
@@ -43,6 +43,7 @@ from branespace.kernel.domain.governance.commands import (
 from branespace.kernel.domain.substrate.secrets import SecretRef, SecretValue
 from branespace.kernel.ports.substrate.secrets import SecretBackendUnavailable, SecretNotFound
 from tests.support.plugins.catalog import PLUGIN_SOURCE_ROOTS
+from tests.support.substrate.home import sqlite_storage_provider
 
 OPENAI_PLUGIN_ID = "ai.branespace.provider.openai"
 OPENAI_CONNECTION_TYPE_ID = "ai.branespace.provider.openai.connection.account"
@@ -63,6 +64,7 @@ class DefaultConnectionCredentialTests(unittest.TestCase):
             vault = MemorySecretVault()
 
             before = inspect_default_connection_credential(
+                storage_provider=sqlite_storage_provider(app_home),
                 home=app_home,
                 plugin_source_roots=PLUGIN_SOURCE_ROOTS,
                 connection_type_id=OPENAI_CONNECTION_TYPE_ID,
@@ -70,6 +72,7 @@ class DefaultConnectionCredentialTests(unittest.TestCase):
                 vault=vault,
             )
             created = configure_default_connection_credential(
+                storage_provider=sqlite_storage_provider(app_home),
                 home=app_home,
                 plugin_source_roots=PLUGIN_SOURCE_ROOTS,
                 connection_type_id=OPENAI_CONNECTION_TYPE_ID,
@@ -79,6 +82,7 @@ class DefaultConnectionCredentialTests(unittest.TestCase):
                 vault=vault,
             )
             after_create = inspect_default_connection_credential(
+                storage_provider=sqlite_storage_provider(app_home),
                 home=app_home,
                 plugin_source_roots=PLUGIN_SOURCE_ROOTS,
                 connection_type_id=OPENAI_CONNECTION_TYPE_ID,
@@ -86,6 +90,7 @@ class DefaultConnectionCredentialTests(unittest.TestCase):
                 vault=vault,
             )
             rotated = configure_default_connection_credential(
+                storage_provider=sqlite_storage_provider(app_home),
                 home=app_home,
                 plugin_source_roots=PLUGIN_SOURCE_ROOTS,
                 connection_type_id=OPENAI_CONNECTION_TYPE_ID,
@@ -94,7 +99,9 @@ class DefaultConnectionCredentialTests(unittest.TestCase):
                 command_origin=LOCAL_HTTP_COMMAND_ORIGIN,
                 vault=vault,
             )
-            connections = list_connections(home=app_home).connections
+            connections = list_connections(
+                storage_provider=sqlite_storage_provider(app_home), home=app_home
+            ).connections
 
         self.assertFalse(before.configured)
         self.assertTrue(created.configured)
@@ -128,6 +135,7 @@ class DefaultConnectionCredentialTests(unittest.TestCase):
             )
             vault = MemorySecretVault()
             connection = create_connection(
+                storage_provider=sqlite_storage_provider(app_home),
                 home=app_home,
                 plugin_source_roots=PLUGIN_SOURCE_ROOTS,
                 connection_type_id=OPENAI_CONNECTION_TYPE_ID,
@@ -137,6 +145,7 @@ class DefaultConnectionCredentialTests(unittest.TestCase):
                 command_origin=LOCAL_CLI_COMMAND_ORIGIN,
             )
             set_global_default_connection(
+                storage_provider=sqlite_storage_provider(app_home),
                 home=app_home,
                 connection_type_id=OPENAI_CONNECTION_TYPE_ID,
                 connection_id=connection.connection_id,
@@ -144,6 +153,7 @@ class DefaultConnectionCredentialTests(unittest.TestCase):
             )
 
             before = inspect_default_connection_credential(
+                storage_provider=sqlite_storage_provider(app_home),
                 home=app_home,
                 plugin_source_roots=PLUGIN_SOURCE_ROOTS,
                 connection_type_id=OPENAI_CONNECTION_TYPE_ID,
@@ -151,6 +161,7 @@ class DefaultConnectionCredentialTests(unittest.TestCase):
                 vault=vault,
             )
             restored = configure_default_connection_credential(
+                storage_provider=sqlite_storage_provider(app_home),
                 home=app_home,
                 plugin_source_roots=PLUGIN_SOURCE_ROOTS,
                 connection_type_id=OPENAI_CONNECTION_TYPE_ID,
@@ -160,6 +171,7 @@ class DefaultConnectionCredentialTests(unittest.TestCase):
                 vault=vault,
             )
             after = inspect_default_connection_credential(
+                storage_provider=sqlite_storage_provider(app_home),
                 home=app_home,
                 plugin_source_roots=PLUGIN_SOURCE_ROOTS,
                 connection_type_id=OPENAI_CONNECTION_TYPE_ID,
@@ -186,6 +198,7 @@ class DefaultConnectionCredentialTests(unittest.TestCase):
             )
             vault = MemorySecretVault()
             configure_default_connection_credential(
+                storage_provider=sqlite_storage_provider(app_home),
                 home=app_home,
                 plugin_source_roots=PLUGIN_SOURCE_ROOTS,
                 connection_type_id=OPENAI_CONNECTION_TYPE_ID,
@@ -199,6 +212,7 @@ class DefaultConnectionCredentialTests(unittest.TestCase):
 
             with self.assertRaises(DefaultConnectionCredentialUnavailable) as status_context:
                 inspect_default_connection_credential(
+                    storage_provider=sqlite_storage_provider(app_home),
                     home=app_home,
                     plugin_source_roots=PLUGIN_SOURCE_ROOTS,
                     connection_type_id=OPENAI_CONNECTION_TYPE_ID,
@@ -207,6 +221,7 @@ class DefaultConnectionCredentialTests(unittest.TestCase):
                 )
             with self.assertRaises(DefaultConnectionCredentialUnavailable) as configure_context:
                 configure_default_connection_credential(
+                    storage_provider=sqlite_storage_provider(app_home),
                     home=app_home,
                     plugin_source_roots=PLUGIN_SOURCE_ROOTS,
                     connection_type_id=OPENAI_CONNECTION_TYPE_ID,
@@ -242,11 +257,12 @@ class DefaultConnectionCredentialTests(unittest.TestCase):
             vault = MemorySecretVault()
             with patch(
                 "branespace.app.services.governance.connections.lifecycle.default_credentials."
-                "resolve_global_default_connection",
+                "resolve_global_default_connection_in_session",
                 side_effect=ConnectionQueryError("private database detail"),
             ):
                 with self.assertRaises(DefaultConnectionCredentialUnavailable) as status_context:
                     inspect_default_connection_credential(
+                        storage_provider=sqlite_storage_provider(app_home),
                         home=app_home,
                         plugin_source_roots=PLUGIN_SOURCE_ROOTS,
                         connection_type_id=OPENAI_CONNECTION_TYPE_ID,
@@ -255,6 +271,7 @@ class DefaultConnectionCredentialTests(unittest.TestCase):
                     )
                 with self.assertRaises(DefaultConnectionCredentialUnavailable) as configure_context:
                     configure_default_connection_credential(
+                        storage_provider=sqlite_storage_provider(app_home),
                         home=app_home,
                         plugin_source_roots=PLUGIN_SOURCE_ROOTS,
                         connection_type_id=OPENAI_CONNECTION_TYPE_ID,
@@ -266,11 +283,11 @@ class DefaultConnectionCredentialTests(unittest.TestCase):
 
         self.assertEqual(
             str(status_context.exception),
-            "default connection credential status is unavailable.",
+            "default connection credential service is unavailable.",
         )
         self.assertEqual(
             str(configure_context.exception),
-            "default connection credential status is unavailable.",
+            "default connection credential service is unavailable.",
         )
         for context in (status_context, configure_context):
             self.assertNotIn("private database detail", str(context.exception))
@@ -289,6 +306,7 @@ class DefaultConnectionCredentialTests(unittest.TestCase):
                 raw_ref = f"{namespace}:OPENAI_API_KEY"
                 vault = MemorySecretVault({raw_ref: "existing-test-credential"})
                 connection = create_connection(
+                    storage_provider=sqlite_storage_provider(app_home),
                     home=app_home,
                     plugin_source_roots=PLUGIN_SOURCE_ROOTS,
                     connection_type_id=OPENAI_CONNECTION_TYPE_ID,
@@ -298,6 +316,7 @@ class DefaultConnectionCredentialTests(unittest.TestCase):
                     command_origin=LOCAL_CLI_COMMAND_ORIGIN,
                 )
                 set_global_default_connection(
+                    storage_provider=sqlite_storage_provider(app_home),
                     home=app_home,
                     connection_type_id=OPENAI_CONNECTION_TYPE_ID,
                     connection_id=connection.connection_id,
@@ -305,6 +324,7 @@ class DefaultConnectionCredentialTests(unittest.TestCase):
                 )
 
                 status = inspect_default_connection_credential(
+                    storage_provider=sqlite_storage_provider(app_home),
                     home=app_home,
                     plugin_source_roots=PLUGIN_SOURCE_ROOTS,
                     connection_type_id=OPENAI_CONNECTION_TYPE_ID,
@@ -313,6 +333,7 @@ class DefaultConnectionCredentialTests(unittest.TestCase):
                 )
                 with self.assertRaises(DefaultConnectionCredentialError) as context:
                     configure_default_connection_credential(
+                        storage_provider=sqlite_storage_provider(app_home),
                         home=app_home,
                         plugin_source_roots=PLUGIN_SOURCE_ROOTS,
                         connection_type_id=OPENAI_CONNECTION_TYPE_ID,
@@ -349,6 +370,7 @@ class DefaultConnectionCredentialTests(unittest.TestCase):
 
             with self.assertRaises(DefaultConnectionCredentialError) as context:
                 configure_default_connection_credential(
+                    storage_provider=sqlite_storage_provider(app_home),
                     home=app_home,
                     plugin_source_roots=roots,
                     connection_type_id=connection_type_id,
@@ -358,7 +380,9 @@ class DefaultConnectionCredentialTests(unittest.TestCase):
                     vault=vault,
                 )
 
-            connections = list_connections(home=app_home).connections
+            connections = list_connections(
+                storage_provider=sqlite_storage_provider(app_home), home=app_home
+            ).connections
 
         self.assertIn("explicit non-secret settings", str(context.exception))
         self.assertEqual(vault.write_calls, [])
@@ -378,6 +402,7 @@ class DefaultConnectionCredentialTests(unittest.TestCase):
             authority_scope = f"app_home:{app_home}"
             kwargs = {
                 "home": app_home,
+                "storage_provider": sqlite_storage_provider(app_home),
                 "authority_scope": authority_scope,
                 "idempotency_key": "default-credential-create-1",
                 "plugin_source_roots": PLUGIN_SOURCE_ROOTS,
@@ -466,6 +491,7 @@ class DefaultConnectionCredentialTests(unittest.TestCase):
                 ):
                     with self.assertRaises(DefaultConnectionCredentialError) as context:
                         configure_default_connection_credential_from_local_http(
+                            storage_provider=sqlite_storage_provider(app_home),
                             home=app_home,
                             authority_scope=f"app_home:{app_home}",
                             idempotency_key=f"invalid-selector-{index}",
@@ -508,13 +534,14 @@ class DefaultConnectionCredentialTests(unittest.TestCase):
 
             with (
                 patch(
-                    "branespace.app.services.governance.connections.lifecycle.contract_resolution."
-                    "read_plugin_lifecycle_records",
+                    "branespace.data_layer.sqlite.extensions.plugins.store."
+                    "SQLitePluginLifecycleStore.list_records",
                     side_effect=PluginLifecycleReadError("private lifecycle detail"),
                 ),
                 self.assertRaises(DefaultConnectionCredentialUnavailable) as context,
             ):
                 configure_default_connection_credential_from_local_http(
+                    storage_provider=sqlite_storage_provider(app_home),
                     home=app_home,
                     authority_scope=f"app_home:{app_home}",
                     idempotency_key="activation-read-unavailable-1",
@@ -558,6 +585,7 @@ class DefaultConnectionCredentialTests(unittest.TestCase):
             )
             vault = MemorySecretVault()
             configure_default_connection_credential_from_local_http(
+                storage_provider=sqlite_storage_provider(app_home),
                 home=app_home,
                 authority_scope=f"app_home:{app_home}",
                 idempotency_key="default-credential-initial-1",
@@ -567,11 +595,14 @@ class DefaultConnectionCredentialTests(unittest.TestCase):
                 secret_value=initial_secret,
                 vault=vault,
             )
-            connection = list_connections(home=app_home).connections[0]
+            connection = list_connections(
+                storage_provider=sqlite_storage_provider(app_home), home=app_home
+            ).connections[0]
             raw_ref = connection.secret_refs[REQUIREMENT_NAME]
             vault.write_calls.clear()
             kwargs = {
                 "home": app_home,
+                "storage_provider": sqlite_storage_provider(app_home),
                 "authority_scope": f"app_home:{app_home}",
                 "idempotency_key": "default-credential-uncertain-1",
                 "plugin_source_roots": PLUGIN_SOURCE_ROOTS,
@@ -678,7 +709,7 @@ class MemorySecretVault:
 
 def initialized_home(root: Path) -> Path:
     app_home = ensure_home(root / ".branespace")
-    initialize_database(app_home)
+    initialize_selected_core(app_home)
     return app_home
 
 

@@ -33,6 +33,12 @@ from branespace.kernel.domain.tools.remote.sources import (
     REMOTE_SOURCE_EVENTS,
     replay_remote_source_event,
 )
+from branespace.kernel.ports.external_authorizations.selections import (
+    RegistrationSelectionConflict as RegistrationSelectionConflict,
+)
+from branespace.kernel.ports.external_authorizations.selections import (
+    RegistrationSelectionUnavailable as RegistrationSelectionUnavailable,
+)
 from branespace.kernel.ports.substrate.transactions import (
     TransactionOutcomeUnknownError,
     TransactionRollbackOutcomeUnknownError,
@@ -56,16 +62,6 @@ from branespace.plugin_api.contracts.connection_authorization_oauth_v1._protocol
     identity,
     parse_protocol_json,
 )
-
-
-class RegistrationSelectionUnavailable(RuntimeError):
-    def __init__(self):
-        super().__init__("registration_selection_persistence_unavailable")
-
-
-class RegistrationSelectionConflict(RuntimeError):
-    def __init__(self):
-        super().__init__("registration_selection_conflict")
 
 
 def _inspection_only(*_args):

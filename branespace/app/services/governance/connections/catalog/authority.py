@@ -6,7 +6,7 @@ import math
 import threading
 import time
 import uuid
-from contextlib import closing, contextmanager
+from contextlib import contextmanager
 from dataclasses import asdict, dataclass, field
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -39,6 +39,7 @@ from branespace.app.services.governance.connections.catalog.recipient_review imp
 from branespace.app.services.governance.connections.catalog.runtime_observation import (
     _CatalogRuntimeObservation,
 )
+from branespace.app.services.governance.connections.lifecycle.storage import connection_storage
 from branespace.app.services.governance.local_access.web_shell_presenter import (
     InMemoryWebShellPresenterRegistry,
 )
@@ -46,19 +47,6 @@ from branespace.app.services.governance.local_access.web_shell_presenter.recipie
     StaticMcpRecipientProof,
 )
 from branespace.bootstrap.home.paths import resolve_home
-from branespace.data_layer.sqlite.database.manager import (
-    connect_existing_database,
-    connect_readonly_database,
-    database_path,
-)
-from branespace.data_layer.sqlite.governance.command_idempotency.store import (
-    SQLiteCommandIdempotencyRegistry,
-)
-from branespace.data_layer.sqlite.governance.permissions.scoped_store import (
-    SQLiteScopedPermissionGrantStore,
-)
-from branespace.data_layer.sqlite.substrate.events.store import SQLiteEventStore
-from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
 from branespace.kernel.domain.governance.command_idempotency import (
     CommandIdempotencyRecordState,
     CommandIdempotencyReservationState,
@@ -190,6 +178,7 @@ class RemoteCatalogAuthority:
         presenter_registry=None,
         monotonic=time.monotonic,
         _cli_guard=None,
+        storage_provider=None,
     ):
         if _cli_guard is not None and (
             _cli_guard is not _CLI_CATALOG_GUARD or presenter_registry is not None
@@ -197,6 +186,7 @@ class RemoteCatalogAuthority:
             raise RemoteCatalogAuthorityUnavailable("remote_catalog_presenter_invalid")
         self._cli = _cli_guard is _CLI_CATALOG_GUARD
         self._home = resolve_home(home)
+        self._provider = connection_storage(storage_provider)
         self._roots = tuple(Path(root).resolve() for root in plugin_source_roots)
         self._mounted = mounted_runtime
         self._clock = monotonic
@@ -206,18 +196,22 @@ class RemoteCatalogAuthority:
             plugin_source_roots=self._roots,
             mounted_runtime=mounted_runtime,
             monotonic=monotonic,
+            storage_provider=self._provider,
         )
         self._lock = threading.RLock()
         self._requirements: dict[str, _Requirement] = {}
         self._closed = False
 
     @classmethod
-    def for_controlling_terminal(cls, *, home, plugin_source_roots, mounted_runtime):
+    def for_controlling_terminal(
+        cls, *, home, plugin_source_roots, mounted_runtime, storage_provider=None
+    ):
         return cls(
             home=home,
             plugin_source_roots=plugin_source_roots,
             mounted_runtime=mounted_runtime,
             _cli_guard=_CLI_CATALOG_GUARD,
+            storage_provider=storage_provider,
         )
 
     def client_options(self, *, source_id: str, connection_id: str):
@@ -260,10 +254,10 @@ class RemoteCatalogAuthority:
                         option_id=option_id,
                     )
                 )
-            with closing(connect_readonly_database(database_path(self._home))) as database:
-                record, revision = SQLiteScopedPermissionGrantStore(
-                    database
-                ).get_current_with_event_revision(**asdict(requirement.grant))
+            with self._provider.session(readonly=True) as storage, storage.read_snapshot():
+                record, revision = storage.scoped_permissions.get_current_with_event_revision(
+                    **asdict(requirement.grant)
+                )
                 self._require_record(requirement, record)
             self._requirements[requirement.identity] = requirement
             return _view(requirement, record, revision, self._clock())
@@ -293,10 +287,10 @@ class RemoteCatalogAuthority:
         """Read exact grant metadata without requiring a still-current provider."""
         with self._lock, _boundary():
             requirement = self._require(authority_requirement_id)
-            with closing(connect_readonly_database(database_path(self._home))) as database:
-                record, revision = SQLiteScopedPermissionGrantStore(
-                    database
-                ).get_current_with_event_revision(**asdict(requirement.grant))
+            with self._provider.session(readonly=True) as storage, storage.read_snapshot():
+                record, revision = storage.scoped_permissions.get_current_with_event_revision(
+                    **asdict(requirement.grant)
+                )
                 self._require_record(requirement, record)
             return _view(requirement, record, revision, self._clock())
 
@@ -440,10 +434,8 @@ class RemoteCatalogAuthority:
         return scope, command_idempotency_request_digest(scope=scope, payload=payload)
 
     def _completed(self, scope, digest, key):
-        with closing(connect_readonly_database(database_path(self._home))) as database:
-            record = SQLiteCommandIdempotencyRegistry(database).get(
-                scope=scope, idempotency_key=key
-            )
+        with self._provider.session(readonly=True) as storage, storage.read_snapshot():
+            record = storage.idempotency.get(scope=scope, idempotency_key=key)
         if record is None:
             return False
         if record.request_digest != digest:
@@ -467,89 +459,81 @@ class RemoteCatalogAuthority:
         now = datetime.now(UTC)
         timestamp = now.strftime("%Y-%m-%dT%H:%M:%SZ")
         duplicate = False
-        with closing(connect_existing_database(database_path(self._home))) as database:
-            transactions = SQLiteUnitOfWork(database)
-            grants = SQLiteScopedPermissionGrantStore(database)
-            commands = SQLiteCommandIdempotencyRegistry(database)
+        with _grant_writer(self._provider) as (storage, scope):
+            grants, commands = storage.scoped_permissions, storage.idempotency
             service = ScopedPermissionGrantService(
-                grants=grants, events=SQLiteEventStore(database), transactions=transactions
+                grants=grants, events=storage.events, transactions=storage
             )
-            with transactions.transaction() as scope:
-                reservation = commands.reserve(
+            reservation = commands.reserve(
+                scope=command_scope,
+                idempotency_key=key,
+                request_digest=digest,
+                selected_provider_id=None,
+                invocation_id=None,
+                now=timestamp,
+                expires_at=(now + timedelta(days=1)).strftime("%Y-%m-%dT%H:%M:%SZ"),
+            )
+            if reservation.state is CommandIdempotencyReservationState.DUPLICATE_COMPLETED:
+                duplicate = True
+            elif reservation.state is not CommandIdempotencyReservationState.RESERVED:
+                raise RemoteCatalogAuthorityConflict("remote_catalog_idempotency_conflict")
+            else:
+                record, revision = grants.get_current_with_event_revision(
+                    **asdict(requirement.grant)
+                )
+                self._require_record(requirement, record)
+                if revision != payload["expected_grant_revision"]:
+                    raise RemoteCatalogAuthorityConflict("remote_catalog_grant_revision_conflict")
+                if action == "authorize":
+                    self._require_current(requirement, maintenance=True, _storage_session=storage)
+                    result = service.grant_in_current_transaction(
+                        scope=scope,
+                        **asdict(requirement.grant),
+                        authority_scope=requirement.authority.payload,
+                        actor_id="local.node.operator",
+                    )
+                    if requirement.recipient is not None:
+                        requirement.recipient.persist(
+                            storage=storage,
+                            scope=scope,
+                            grant=requirement.grant,
+                            proof_digest=proof_digest,
+                            presenter_origin=presenter_origin,
+                        )
+                    self._require_current(requirement, maintenance=True, _storage_session=storage)
+                else:
+                    result = service.revoke_in_current_transaction(
+                        scope=scope,
+                        **asdict(requirement.grant),
+                        actor_id="local.node.operator",
+                    ).record
+                self._require_record(requirement, result)
+                after, _ = grants.get_current_with_event_revision(**asdict(requirement.grant))
+                if (
+                    after != result
+                    or (
+                        action == "authorize"
+                        and (result is None or result.status.value != "active")
+                    )
+                    or (
+                        action == "revoke"
+                        and result is not None
+                        and result.status.value != "revoked"
+                    )
+                ):
+                    raise ValueError
+                if self._clock() >= requirement.deadline:
+                    raise RemoteCatalogAuthorityUnavailable("remote_catalog_requirement_expired")
+                commands.complete(
+                    expected_reservation=reservation.record,
                     scope=command_scope,
                     idempotency_key=key,
-                    request_digest=digest,
                     selected_provider_id=None,
                     invocation_id=None,
+                    trace_event_id=None,
+                    trace_event_sequence=None,
                     now=timestamp,
-                    expires_at=(now + timedelta(days=1)).strftime("%Y-%m-%dT%H:%M:%SZ"),
                 )
-                if reservation.state is CommandIdempotencyReservationState.DUPLICATE_COMPLETED:
-                    duplicate = True
-                elif reservation.state is not CommandIdempotencyReservationState.RESERVED:
-                    raise RemoteCatalogAuthorityConflict("remote_catalog_idempotency_conflict")
-                else:
-                    record, revision = grants.get_current_with_event_revision(
-                        **asdict(requirement.grant)
-                    )
-                    self._require_record(requirement, record)
-                    if revision != payload["expected_grant_revision"]:
-                        raise RemoteCatalogAuthorityConflict(
-                            "remote_catalog_grant_revision_conflict"
-                        )
-                    if action == "authorize":
-                        self._require_current(requirement, maintenance=True)
-                        result = service.grant_in_current_transaction(
-                            scope=scope,
-                            **asdict(requirement.grant),
-                            authority_scope=requirement.authority.payload,
-                            actor_id="local.node.operator",
-                        )
-                        if requirement.recipient is not None:
-                            requirement.recipient.persist(
-                                database=database,
-                                transactions=transactions,
-                                scope=scope,
-                                grant=requirement.grant,
-                                proof_digest=proof_digest,
-                                presenter_origin=presenter_origin,
-                            )
-                        self._require_current(requirement, maintenance=True)
-                    else:
-                        result = service.revoke_in_current_transaction(
-                            scope=scope,
-                            **asdict(requirement.grant),
-                            actor_id="local.node.operator",
-                        ).record
-                    self._require_record(requirement, result)
-                    after, _ = grants.get_current_with_event_revision(**asdict(requirement.grant))
-                    if (
-                        after != result
-                        or (
-                            action == "authorize"
-                            and (result is None or result.status.value != "active")
-                        )
-                        or (
-                            action == "revoke"
-                            and result is not None
-                            and result.status.value != "revoked"
-                        )
-                    ):
-                        raise ValueError
-                    if self._clock() >= requirement.deadline:
-                        raise RemoteCatalogAuthorityUnavailable(
-                            "remote_catalog_requirement_expired"
-                        )
-                    commands.complete(
-                        expected_reservation=reservation.record,
-                        scope=command_scope,
-                        idempotency_key=key,
-                        selected_provider_id=None,
-                        invocation_id=None,
-                        trace_event_id=None,
-                        trace_event_sequence=None,
-                        now=timestamp,
-                    )
         try:
             if not self._completed(command_scope, digest, key):
                 raise ValueError
@@ -569,17 +553,24 @@ class RemoteCatalogAuthority:
             duplicate,
         )
 
-    def _derive(self, *, maintenance=False, _runtime_observation=None, **query):
+    def _derive(
+        self, *, maintenance=False, _runtime_observation=None, _storage_session=None, **query
+    ):
         generation = self._mounted.loading_result_for_host(
             app_home=self._home, source_roots=self._roots
         )
-        selection = self._options.resolve(**query, _runtime_observation=_runtime_observation)
-        saved_selection = self._options._require_saved_selection(selection)
+        selection = self._options.resolve(
+            **query, _runtime_observation=_runtime_observation, _storage_session=_storage_session
+        )
+        saved_selection = self._options._require_saved_selection(
+            selection, _storage_session=_storage_session
+        )
         authority, grant, recipient = self._derive_authority(
             selection,
             generation,
             maintenance=maintenance,
             _runtime_observation=_runtime_observation,
+            _storage_session=_storage_session,
         )
         deadline = min(
             self._clock() + SNAPSHOT_LIFETIME_SECONDS,
@@ -602,7 +593,14 @@ class RemoteCatalogAuthority:
         )
 
     def _derive_authority(
-        self, selection, generation, *, admission=True, maintenance=False, _runtime_observation=None
+        self,
+        selection,
+        generation,
+        *,
+        admission=True,
+        maintenance=False,
+        _runtime_observation=None,
+        _storage_session=None,
     ):
         authentication = selection.endpoint_projection.payload["authentication_class"]
         if (
@@ -624,7 +622,14 @@ class RemoteCatalogAuthority:
             None
             if authentication != "static_bearer"
             else prepare_static_recipient(
-                home=self._home, selection=selection, effective=participants[3]
+                home=self._home,
+                selection=selection,
+                effective=participants[3],
+                **(
+                    {"storage_provider": self._provider}
+                    if _storage_session is None
+                    else {"storage_session": _storage_session}
+                ),
             )
         )
         return self._catalog_scope_from_participants(
@@ -658,6 +663,7 @@ class RemoteCatalogAuthority:
                 home=self._home,
                 plugin_source_roots=self._roots,
                 included_plugin_ids=(CATALOG_CALLER,),
+                storage_provider=self._provider,
             )
             discovery = discover_source_plugins(self._roots)
             runtimes = (generation, fresh)
@@ -778,13 +784,16 @@ class RemoteCatalogAuthority:
                 selection=selection,
                 admission=admission,
                 maintenance=maintenance,
+                storage_provider=self._provider,
             )
         except OAuthResourceReauthorizationRequired:
             raise RemoteCatalogOAuthReauthorizationRequired(
                 "remote_oauth_reauthorization_required"
             ) from None
 
-    def _require_current(self, requirement, *, maintenance=False, _runtime_observation=None):
+    def _require_current(
+        self, requirement, *, maintenance=False, _runtime_observation=None, _storage_session=None
+    ):
         selected = requirement.selection
         current = self._derive(
             source_id=requirement.authority.payload["remote_source_id"],
@@ -793,6 +802,7 @@ class RemoteCatalogAuthority:
             option_id=selected.option_id,
             maintenance=maintenance,
             _runtime_observation=_runtime_observation,
+            _storage_session=_storage_session,
         )
         if _runtime_observation is not None:
             _runtime_observation.require_current()
@@ -806,18 +816,24 @@ class RemoteCatalogAuthority:
         ):
             raise RemoteCatalogAuthorityUnavailable("remote_catalog_requirement_stale")
 
-    def _require_operation_current(self, requirement, *, maintenance=False):
+    def _require_operation_current(self, requirement, *, maintenance=False, _storage_session=None):
         """Read-only currentness for a separately sealed live discovery operation."""
         if self._closed:
             raise RemoteCatalogAuthorityUnavailable("remote_catalog_authority_closed")
         self._options._revalidate_selection(requirement.selection, requirement.generation)
         if (
-            self._options._require_saved_selection(requirement.selection)
+            self._options._require_saved_selection(
+                requirement.selection, _storage_session=_storage_session
+            )
             != requirement.saved_selection
         ):
             raise RemoteCatalogAuthorityUnavailable("remote_catalog_requirement_stale")
         authority, grant, _ = self._derive_authority(
-            requirement.selection, requirement.generation, admission=False, maintenance=maintenance
+            requirement.selection,
+            requirement.generation,
+            admission=False,
+            maintenance=maintenance,
+            _storage_session=_storage_session,
         )
         if authority != requirement.authority or grant != requirement.grant:
             raise RemoteCatalogAuthorityUnavailable("remote_catalog_requirement_stale")
@@ -945,3 +961,30 @@ def _boundary():
         raise
     except Exception:
         raise RemoteCatalogAuthorityUnavailable("remote_catalog_authority_unavailable") from None
+
+
+@contextmanager
+def _grant_writer(provider):
+    committed = False
+    try:
+        with provider.session() as storage:
+            scope = None
+            try:
+                with storage.transaction() as scope:
+                    yield storage, scope
+            except Exception:
+                if scope is not None:
+                    try:
+                        storage.require_rolled_back(scope)
+                    except Exception:
+                        raise RemoteCatalogAuthorityOutcomeUnknown(
+                            "remote_catalog_grant_outcome_unknown"
+                        ) from None
+                raise
+            committed = True
+    except Exception:
+        if committed:
+            raise RemoteCatalogAuthorityOutcomeUnknown(
+                "remote_catalog_grant_outcome_unknown"
+            ) from None
+        raise

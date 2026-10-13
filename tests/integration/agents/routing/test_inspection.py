@@ -15,6 +15,7 @@ from branespace.app.services.extensions.management.lifecycle.commands import (
     enable_plugin,
 )
 from branespace.app.services.extensions.management.settings.commands import replace_plugin_settings
+from tests.support.substrate.home import sqlite_storage_provider
 
 from .runtime_fixture import (
     MODEL_ID,
@@ -85,6 +86,7 @@ class MountedRoutingInspectionTests(unittest.TestCase):
         fixture = self.fixture()
         fixture.create_profile()
         replace_plugin_settings(
+            storage_provider=sqlite_storage_provider(fixture.home),
             home=fixture.home,
             plugin_source_roots=(fixture.root,),
             plugin_id=ROUTER_PLUGIN,
@@ -109,7 +111,13 @@ class MountedRoutingInspectionTests(unittest.TestCase):
                 self.subTest(home=home.name),
                 self.assertRaises((RouterBindingUnavailable, ValueError)),
             ):
-                inspect_router_binding(home, provider, (fixture.root,), fixture.mounted)
+                inspect_router_binding(
+                    home,
+                    provider,
+                    (fixture.root,),
+                    fixture.mounted,
+                    storage_provider=fixture.storage_provider,
+                )
         self.assertEqual(fixture.model_calls(), [])
 
     def test_http_review_reports_settings_drift_and_requires_explicit_save_then_review(self):
@@ -142,6 +150,7 @@ class MountedRoutingInspectionTests(unittest.TestCase):
             mounted_runtime=fixture.mounted,
             presenter_registry=SimpleNamespace(resolve_active_successor=lambda **kwargs: object()),
             shell_origin="http://localhost:5173",
+            storage_provider=fixture.storage_provider,
         )
         self.addCleanup(endpoint.close)
         services = SimpleNamespace(
@@ -162,6 +171,7 @@ class MountedRoutingInspectionTests(unittest.TestCase):
         }
         path = "/api/v1/routing-profiles/" + profile.profile_id
         settings = replace_plugin_settings(
+            storage_provider=sqlite_storage_provider(fixture.home),
             home=fixture.home,
             plugin_source_roots=(fixture.root,),
             plugin_id=ROUTER_PLUGIN,

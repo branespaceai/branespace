@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from contextlib import closing, suppress
+from contextlib import suppress
 from dataclasses import dataclass
 from datetime import datetime
 from enum import Enum, auto
@@ -12,18 +12,7 @@ from typing import cast
 from branespace.app.services.agents.runs.sequential.execution.currentness.transactions import (
     runtime_currentness_transaction,
 )
-from branespace.app.services.agents.runs.sequential.preparation.session.challenge_initialization import (
-    _transaction_utc_timestamp,
-)
 from branespace.bootstrap.home.paths import resolve_home
-from branespace.data_layer.sqlite.agents.challenges import (
-    SQLiteSequentialRunChallengeStore,
-)
-from branespace.data_layer.sqlite.database.manager import (
-    connect_existing_database,
-    database_path,
-)
-from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
 from branespace.kernel.domain.agents.construction.sequential_response_construction_challenge_plans import (
     SequentialRunResponseConstructionApprovalDecision,
     SequentialRunResponseConstructionPrepareResult,
@@ -42,6 +31,8 @@ from branespace.kernel.domain.agents.sequential.admission.sequential_run_challen
     SequentialRunApprovalDecisionValue,
     SequentialRunSupervisedChallengeState,
 )
+from branespace.kernel.domain.substrate.storage import CoreHistoryAdmission
+from branespace.kernel.ports.agents.conversation_storage import ConversationStorageProvider
 from branespace.kernel.ports.agents.sequential_run_challenges import (
     SequentialRunChallengePreparationResult,
     SequentialRunChallengePreparationState,
@@ -132,44 +123,69 @@ class _AttemptFailure(Enum):
 def prepare_durable_sequential_run_response_construction_challenge(
     *,
     app_home: Path,
+    storage_provider: ConversationStorageProvider,
+    expected_history: CoreHistoryAdmission | None,
     challenge: SequentialRunResponseConstructionSupervisedChallenge,
     now: str,
 ) -> SequentialRunChallengePreparationResult:
     """Persist one content-free prepared v2 challenge and read it back."""
 
-    attempt = _prepare_attempt(app_home=app_home, challenge=challenge, now=now)
-    del app_home, challenge, now
+    attempt = _prepare_attempt(
+        app_home=app_home,
+        storage_provider=storage_provider,
+        expected_history=expected_history,
+        challenge=challenge,
+        now=now,
+    )
+    del app_home, storage_provider, expected_history, challenge, now
     return _resolve_attempt(attempt)
 
 
 def read_durable_sequential_run_response_construction_challenge(
     *,
     app_home: Path,
+    storage_provider: ConversationStorageProvider,
+    expected_history: CoreHistoryAdmission | None,
     challenge_id: str,
 ) -> SequentialRunResponseConstructionSupervisedChallenge | None:
-    """Read and exactly revalidate one v2 challenge from a fresh connection."""
+    """Read and exactly revalidate one v2 challenge from a fresh coherent snapshot."""
 
-    attempt = _read_attempt(app_home=app_home, challenge_id=challenge_id)
-    del app_home, challenge_id
+    attempt = _read_attempt(
+        app_home=app_home,
+        storage_provider=storage_provider,
+        expected_history=expected_history,
+        challenge_id=challenge_id,
+    )
+    del app_home, storage_provider, expected_history, challenge_id
     return _resolve_attempt(attempt)
 
 
 def access_durable_sequential_run_response_construction_challenge(
     *,
     app_home: Path,
+    storage_provider: ConversationStorageProvider,
+    expected_history: CoreHistoryAdmission | None,
     challenge_id: str,
     now: str,
 ) -> SequentialRunResponseConstructionSupervisedChallenge | None:
     """Apply v2 expiry-on-access and strictly confirm the resulting row."""
 
-    attempt = _access_attempt(app_home=app_home, challenge_id=challenge_id, now=now)
-    del app_home, challenge_id, now
+    attempt = _access_attempt(
+        app_home=app_home,
+        storage_provider=storage_provider,
+        expected_history=expected_history,
+        challenge_id=challenge_id,
+        now=now,
+    )
+    del app_home, storage_provider, expected_history, challenge_id, now
     return _resolve_attempt(attempt)
 
 
 def apply_cli_sequential_run_response_construction_challenge_decision_with_receipt(
     *,
     app_home: Path,
+    storage_provider: ConversationStorageProvider,
+    expected_history: CoreHistoryAdmission | None,
     expected: SequentialRunResponseConstructionSupervisedChallenge,
     prepare_result: SequentialRunResponseConstructionPrepareResult,
     approval_phrase: str | None,
@@ -179,18 +195,30 @@ def apply_cli_sequential_run_response_construction_challenge_decision_with_recei
 
     attempt = _cli_decision_attempt(
         app_home=app_home,
+        storage_provider=storage_provider,
+        expected_history=expected_history,
         expected=expected,
         prepare_result=prepare_result,
         approval_phrase=approval_phrase,
         transitioned_at=transitioned_at,
     )
-    del app_home, expected, prepare_result, approval_phrase, transitioned_at
+    del (
+        app_home,
+        storage_provider,
+        expected_history,
+        expected,
+        prepare_result,
+        approval_phrase,
+        transitioned_at,
+    )
     return _resolve_attempt(attempt)
 
 
 def apply_verified_web_sequential_run_response_construction_challenge_decision_with_receipt(
     *,
     app_home: Path,
+    storage_provider: ConversationStorageProvider,
+    expected_history: CoreHistoryAdmission | None,
     expected: SequentialRunResponseConstructionSupervisedChallenge,
     prepare_result: SequentialRunResponseConstructionPrepareResult,
     decision: SequentialRunApprovalDecisionValue,
@@ -200,18 +228,30 @@ def apply_verified_web_sequential_run_response_construction_challenge_decision_w
 
     attempt = _web_decision_attempt(
         app_home=app_home,
+        storage_provider=storage_provider,
+        expected_history=expected_history,
         expected=expected,
         prepare_result=prepare_result,
         decision=decision,
         transitioned_at=transitioned_at,
     )
-    del app_home, expected, prepare_result, decision, transitioned_at
+    del (
+        app_home,
+        storage_provider,
+        expected_history,
+        expected,
+        prepare_result,
+        decision,
+        transitioned_at,
+    )
     return _resolve_attempt(attempt)
 
 
 def invalidate_durable_sequential_run_response_construction_challenge(
     *,
     app_home: Path,
+    storage_provider: ConversationStorageProvider,
+    expected_history: CoreHistoryAdmission | None,
     expected: SequentialRunResponseConstructionSupervisedChallenge,
     invalidation_code: SequentialRunResponseConstructionSupervisedChallengeInvalidationCode,
     transitioned_at: str,
@@ -220,11 +260,13 @@ def invalidate_durable_sequential_run_response_construction_challenge(
 
     attempt = _invalidation_attempt(
         app_home=app_home,
+        storage_provider=storage_provider,
+        expected_history=expected_history,
         expected=expected,
         invalidation_code=invalidation_code,
         transitioned_at=transitioned_at,
     )
-    del app_home, expected, invalidation_code, transitioned_at
+    del app_home, storage_provider, expected_history, expected, invalidation_code, transitioned_at
     return _resolve_attempt(attempt)
 
 
@@ -274,6 +316,8 @@ def consume_sequential_run_response_construction_challenge_in_current_transactio
 def _prepare_attempt(
     *,
     app_home: Path,
+    storage_provider: ConversationStorageProvider,
+    expected_history: CoreHistoryAdmission | None,
     challenge: SequentialRunResponseConstructionSupervisedChallenge,
     now: str,
 ) -> SequentialRunChallengePreparationResult | _AttemptFailure:
@@ -284,23 +328,29 @@ def _prepare_attempt(
         exact = _v2_challenge(challenge)
         if exact.state is not SequentialRunSupervisedChallengeState.PREPARED:
             raise ValueError("v2 challenge preparation requires prepared state.")
-        with closing(connect_existing_database(database_path(home))) as connection:
-            transactions = SQLiteUnitOfWork(connection)
-            store = SQLiteSequentialRunChallengeStore(connection, transactions=transactions)
-            with runtime_currentness_transaction(transactions) as scope:
+        with storage_provider.session() as storage:
+            store = storage.sequential_challenges
+            with runtime_currentness_transaction(storage) as scope:
+                storage.history.require_current(expected_history, scope=scope)
                 result = store.prepare(
                     scope=scope,
                     challenge=exact,
-                    now=_transaction_utc_timestamp(connection),
+                    now=storage.transaction_utc_timestamp(scope),
                 )
-                transactions.require_active_for_connection(scope, connection=connection)
+                storage.require_participants(scope)
+                storage.history.require_current(expected_history, scope=scope)
             committed = True
     except TransactionOutcomeUnknownError:
         return _AttemptFailure.OUTCOME_UNKNOWN
     except Exception:
         return _AttemptFailure.OUTCOME_UNKNOWN if committed else _AttemptFailure.UNAVAILABLE
 
-    readback = _read_attempt(app_home=home, challenge_id=exact.challenge_id)
+    readback = _read_attempt(
+        app_home=home,
+        storage_provider=storage_provider,
+        expected_history=expected_history,
+        challenge_id=exact.challenge_id,
+    )
     if isinstance(readback, _AttemptFailure):
         return _AttemptFailure.OUTCOME_UNKNOWN
     try:
@@ -321,15 +371,16 @@ def _prepare_attempt(
 def _read_attempt(
     *,
     app_home: Path,
+    storage_provider: ConversationStorageProvider,
+    expected_history: CoreHistoryAdmission | None,
     challenge_id: str,
 ) -> SequentialRunResponseConstructionSupervisedChallenge | None | _AttemptFailure:
     try:
-        home = _app_home(app_home)
-        with closing(connect_existing_database(database_path(home))) as connection:
-            candidate = SQLiteSequentialRunChallengeStore(
-                connection,
-                transactions=SQLiteUnitOfWork(connection),
-            ).get(challenge_id)
+        _app_home(app_home)
+        with storage_provider.session(readonly=True) as storage, storage.read_snapshot():
+            storage.history.require_current(expected_history)
+            candidate = storage.sequential_challenges.get(challenge_id)
+            storage.history.require_current(expected_history)
         return None if candidate is None else _v2_challenge(candidate)
     except Exception:
         return _AttemptFailure.UNAVAILABLE
@@ -338,6 +389,8 @@ def _read_attempt(
 def _access_attempt(
     *,
     app_home: Path,
+    storage_provider: ConversationStorageProvider,
+    expected_history: CoreHistoryAdmission | None,
     challenge_id: str,
     now: str,
 ) -> SequentialRunResponseConstructionSupervisedChallenge | None | _AttemptFailure:
@@ -345,28 +398,34 @@ def _access_attempt(
     try:
         home = _app_home(app_home)
         _require_canonical_timestamp(now)
-        with closing(connect_existing_database(database_path(home))) as connection:
-            transactions = SQLiteUnitOfWork(connection)
-            store = SQLiteSequentialRunChallengeStore(connection, transactions=transactions)
-            with runtime_currentness_transaction(transactions) as scope:
+        with storage_provider.session() as storage:
+            store = storage.sequential_challenges
+            with runtime_currentness_transaction(storage) as scope:
+                storage.history.require_current(expected_history, scope=scope)
                 current = store.get(challenge_id)
                 if current is not None:
                     _v2_challenge(current)
                 accessed = store.access(
                     scope=scope,
                     challenge_id=challenge_id,
-                    now=_transaction_utc_timestamp(connection),
+                    now=storage.transaction_utc_timestamp(scope),
                 )
                 if accessed is not None:
                     accessed = _v2_challenge(accessed)
-                transactions.require_active_for_connection(scope, connection=connection)
+                storage.require_participants(scope)
+                storage.history.require_current(expected_history, scope=scope)
             committed = True
     except TransactionOutcomeUnknownError:
         return _AttemptFailure.OUTCOME_UNKNOWN
     except Exception:
         return _AttemptFailure.OUTCOME_UNKNOWN if committed else _AttemptFailure.UNAVAILABLE
 
-    readback = _read_attempt(app_home=home, challenge_id=challenge_id)
+    readback = _read_attempt(
+        app_home=home,
+        storage_provider=storage_provider,
+        expected_history=expected_history,
+        challenge_id=challenge_id,
+    )
     if isinstance(readback, _AttemptFailure) or readback != accessed:
         return _AttemptFailure.OUTCOME_UNKNOWN
     return readback
@@ -375,6 +434,8 @@ def _access_attempt(
 def _cli_decision_attempt(
     *,
     app_home: Path,
+    storage_provider: ConversationStorageProvider,
+    expected_history: CoreHistoryAdmission | None,
     expected: SequentialRunResponseConstructionSupervisedChallenge,
     prepare_result: SequentialRunResponseConstructionPrepareResult,
     approval_phrase: str | None,
@@ -389,11 +450,11 @@ def _cli_decision_attempt(
             challenge_packet=prepare_result.challenge_packet,
             decision=SequentialRunApprovalDecisionValue.APPROVE,
         )
-        with closing(connect_existing_database(database_path(home))) as connection:
-            transactions = SQLiteUnitOfWork(connection)
-            store = SQLiteSequentialRunChallengeStore(connection, transactions=transactions)
-            with runtime_currentness_transaction(transactions) as scope:
-                transaction_now = _transaction_utc_timestamp(connection)
+        with storage_provider.session() as storage:
+            store = storage.sequential_challenges
+            with runtime_currentness_transaction(storage) as scope:
+                storage.history.require_current(expected_history, scope=scope)
+                transaction_now = storage.transaction_utc_timestamp(scope)
                 current = store.get(exact.challenge_id)
                 if current is None:
                     raise ValueError("v2 challenge disappeared.")
@@ -425,7 +486,8 @@ def _cli_decision_attempt(
                 else:
                     written = accessed
                     applied = False
-                transactions.require_active_for_connection(scope, connection=connection)
+                storage.require_participants(scope)
+                storage.history.require_current(expected_history, scope=scope)
             committed = True
     except TransactionOutcomeUnknownError:
         return _AttemptFailure.OUTCOME_UNKNOWN
@@ -433,6 +495,8 @@ def _cli_decision_attempt(
         return _AttemptFailure.OUTCOME_UNKNOWN if committed else _AttemptFailure.UNAVAILABLE
     return _strict_cli_receipt(
         home=home,
+        storage_provider=storage_provider,
+        expected_history=expected_history,
         written=written,
         applied=applied,
     )
@@ -441,6 +505,8 @@ def _cli_decision_attempt(
 def _web_decision_attempt(
     *,
     app_home: Path,
+    storage_provider: ConversationStorageProvider,
+    expected_history: CoreHistoryAdmission | None,
     expected: SequentialRunResponseConstructionSupervisedChallenge,
     prepare_result: SequentialRunResponseConstructionPrepareResult,
     decision: SequentialRunApprovalDecisionValue,
@@ -453,11 +519,11 @@ def _web_decision_attempt(
         exact = _prepared_correlated_challenge(expected, prepare_result=prepare_result)
         if type(decision) is not SequentialRunApprovalDecisionValue:
             raise ValueError("v2 Web decision is inexact.")
-        with closing(connect_existing_database(database_path(home))) as connection:
-            transactions = SQLiteUnitOfWork(connection)
-            store = SQLiteSequentialRunChallengeStore(connection, transactions=transactions)
-            with runtime_currentness_transaction(transactions) as scope:
-                transaction_now = _transaction_utc_timestamp(connection)
+        with storage_provider.session() as storage:
+            store = storage.sequential_challenges
+            with runtime_currentness_transaction(storage) as scope:
+                storage.history.require_current(expected_history, scope=scope)
+                transaction_now = storage.transaction_utc_timestamp(scope)
                 current = store.get(exact.challenge_id)
                 if current is None:
                     raise ValueError("v2 challenge disappeared.")
@@ -490,7 +556,8 @@ def _web_decision_attempt(
                 else:
                     written = accessed
                     applied = False
-                transactions.require_active_for_connection(scope, connection=connection)
+                storage.require_participants(scope)
+                storage.history.require_current(expected_history, scope=scope)
             committed = True
     except TransactionOutcomeUnknownError:
         return _AttemptFailure.OUTCOME_UNKNOWN
@@ -498,6 +565,8 @@ def _web_decision_attempt(
         return _AttemptFailure.OUTCOME_UNKNOWN if committed else _AttemptFailure.UNAVAILABLE
     return _strict_web_receipt(
         home=home,
+        storage_provider=storage_provider,
+        expected_history=expected_history,
         written=written,
         applied=applied,
     )
@@ -506,6 +575,8 @@ def _web_decision_attempt(
 def _invalidation_attempt(
     *,
     app_home: Path,
+    storage_provider: ConversationStorageProvider,
+    expected_history: CoreHistoryAdmission | None,
     expected: SequentialRunResponseConstructionSupervisedChallenge,
     invalidation_code: SequentialRunResponseConstructionSupervisedChallengeInvalidationCode,
     transitioned_at: str,
@@ -525,11 +596,11 @@ def _invalidation_attempt(
             is not SequentialRunResponseConstructionSupervisedChallengeInvalidationCode
         ):
             raise ValueError("v2 challenge invalidation code is inexact.")
-        with closing(connect_existing_database(database_path(home))) as connection:
-            transactions = SQLiteUnitOfWork(connection)
-            store = SQLiteSequentialRunChallengeStore(connection, transactions=transactions)
-            with runtime_currentness_transaction(transactions) as scope:
-                transaction_now = _transaction_utc_timestamp(connection)
+        with storage_provider.session() as storage:
+            store = storage.sequential_challenges
+            with runtime_currentness_transaction(storage) as scope:
+                storage.history.require_current(expected_history, scope=scope)
+                transaction_now = storage.transaction_utc_timestamp(scope)
                 current = store.get(exact.challenge_id)
                 if current is None:
                     raise ValueError("v2 challenge disappeared.")
@@ -557,7 +628,8 @@ def _invalidation_attempt(
                         raise ValueError("v2 challenge invalidation write is inexact.")
                 else:
                     written = accessed
-                transactions.require_active_for_connection(scope, connection=connection)
+                storage.require_participants(scope)
+                storage.history.require_current(expected_history, scope=scope)
             committed = True
     except TransactionOutcomeUnknownError:
         return _AttemptFailure.OUTCOME_UNKNOWN
@@ -565,6 +637,8 @@ def _invalidation_attempt(
         return _AttemptFailure.OUTCOME_UNKNOWN if committed else _AttemptFailure.UNAVAILABLE
     return _strict_readback_after_write(
         home=home,
+        storage_provider=storage_provider,
+        expected_history=expected_history,
         written=written,
     )
 
@@ -649,10 +723,17 @@ def _prepared_correlated_challenge(
 def _strict_cli_receipt(
     *,
     home: Path,
+    storage_provider: ConversationStorageProvider,
+    expected_history: CoreHistoryAdmission | None,
     written: object,
     applied: bool,
 ) -> SequentialRunResponseConstructionCliChallengeDecisionReceipt | _AttemptFailure:
-    readback = _strict_readback_after_write(home=home, written=written)
+    readback = _strict_readback_after_write(
+        home=home,
+        storage_provider=storage_provider,
+        expected_history=expected_history,
+        written=written,
+    )
     if isinstance(readback, _AttemptFailure):
         return readback
     try:
@@ -667,10 +748,17 @@ def _strict_cli_receipt(
 def _strict_web_receipt(
     *,
     home: Path,
+    storage_provider: ConversationStorageProvider,
+    expected_history: CoreHistoryAdmission | None,
     written: object,
     applied: bool,
 ) -> SequentialRunResponseConstructionWebChallengeDecisionReceipt | _AttemptFailure:
-    readback = _strict_readback_after_write(home=home, written=written)
+    readback = _strict_readback_after_write(
+        home=home,
+        storage_provider=storage_provider,
+        expected_history=expected_history,
+        written=written,
+    )
     if isinstance(readback, _AttemptFailure):
         return readback
     try:
@@ -685,13 +773,20 @@ def _strict_web_receipt(
 def _strict_readback_after_write(
     *,
     home: Path,
+    storage_provider: ConversationStorageProvider,
+    expected_history: CoreHistoryAdmission | None,
     written: object,
 ) -> SequentialRunResponseConstructionSupervisedChallenge | _AttemptFailure:
     try:
         exact = _v2_challenge(written)
     except Exception:
         return _AttemptFailure.OUTCOME_UNKNOWN
-    readback = _read_attempt(app_home=home, challenge_id=exact.challenge_id)
+    readback = _read_attempt(
+        app_home=home,
+        storage_provider=storage_provider,
+        expected_history=expected_history,
+        challenge_id=exact.challenge_id,
+    )
     if isinstance(readback, _AttemptFailure) or readback != exact:
         return _AttemptFailure.OUTCOME_UNKNOWN
     return readback

@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import ast
+from pathlib import Path
+from unittest.mock import patch
 
 from .memory_operation_app_architecture_support import (
     _OPEN_BAG_FIELD_NAMES,
@@ -23,6 +25,45 @@ from .memory_operation_app_architecture_support import (
 
 
 class _MemoryBindingConstructorReferenceHelperCases:
+    def test_raw_input_guard_distinguishes_memory_from_other_authority_owners(self):
+        generic = "surfaces/http/features/fixture/contracts.py"
+        for path, source, expected in (
+            (generic, "def inspect_record(*, authority_scope_digest: str): pass", 0),
+            (generic, "def check_provider(*, provider_plugin_id: str): pass", 0),
+            (
+                "surfaces/http/features/memory/contracts.py",
+                "def grant(*, authority_scope_digest: str): pass",
+                1,
+            ),
+            (
+                generic,
+                "from branespace.app.services.memory.operation_authority import grant as add\n"
+                "def submit(*, raw_scope: str): pass",
+                1,
+            ),
+            (
+                generic,
+                "from branespace.kernel.domain import memory as domain\n"
+                "def submit(*, raw_scope: str): pass",
+                1,
+            ),
+            (generic, "def grant_memory(*, authority_scope_digest: str): pass", 1),
+            (generic, "class MemoryGrantInput:\n    scope_json: str", 1),
+            (generic, "def grant(*, memory_scope_id: str, binding_digest: str): pass", 1),
+            (generic, 'CAPABILITY = "memory.observe"\ndef grant(*, raw_scope: str): pass', 1),
+            (
+                generic,
+                'parser.add_argument("--memory-scope-id")\nparser.add_argument("--raw-scope")',
+                1,
+            ),
+            (generic, "class MemoryGrantProjection:\n    authority_scope_digest: str", 0),
+        ):
+            with (
+                self.subTest(path=path, source=source),
+                patch.object(Path, "read_text", return_value=source),
+            ):
+                self.assertEqual(len(_raw_public_input_references(PACKAGE_ROOT / path)), expected)
+
     def test_detects_direct_aliased_module_and_assigned_class_references(self) -> None:
         source = """
 from branespace.kernel.domain.memory.memory_operation_authority import (

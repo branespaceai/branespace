@@ -6,7 +6,7 @@ import unittest
 from pathlib import Path
 from threading import Event, Thread
 from types import SimpleNamespace
-from unittest.mock import call, patch
+from unittest.mock import MagicMock, call, patch
 
 from branespace.app.services.agents.runs.sequential.callbacks.computer.approval.web_presenter import (
     SequentialWebComputerOperationApprovalPresenter,
@@ -361,6 +361,7 @@ class SequentialHttpLiveExecutionTests(unittest.TestCase):
             events.append("published")
 
         executor = ProductionSequentialHttpConsumedRunExecutor(
+            storage_provider=MagicMock(),
             app_home=app_home,
             verified_authority_scope=alias_scope,
             computer_process_gates=ComputerExecutionProcessGates(),
@@ -371,10 +372,6 @@ class SequentialHttpLiveExecutionTests(unittest.TestCase):
             patch(
                 "branespace.app.services.agents.runs.sequential.http.owner.live_execution._open_sequential_http_live_execution_slot",
                 return_value=slot,
-            ),
-            patch(
-                "branespace.app.services.agents.runs.sequential.http.owner.live_execution.connect_existing_database",
-                return_value=_Connection(),
             ),
             patch(
                 "branespace.app.services.agents.runs.sequential.http.owner.live_execution._execute_consumed_sequential_agent_run_foreground",
@@ -441,6 +438,7 @@ class SequentialHttpLiveExecutionTests(unittest.TestCase):
                 )
 
             executor = ProductionSequentialHttpConsumedRunExecutor(
+                storage_provider=MagicMock(),
                 app_home=app_home,
                 verified_authority_scope=f"app_home:{app_home}",
                 computer_process_gates=ComputerExecutionProcessGates(),
@@ -451,10 +449,6 @@ class SequentialHttpLiveExecutionTests(unittest.TestCase):
                 patch(
                     "branespace.app.services.agents.runs.sequential.http.owner.live_execution._open_sequential_http_live_execution_slot",
                     return_value=slot,
-                ),
-                patch(
-                    "branespace.app.services.agents.runs.sequential.http.owner.live_execution.connect_existing_database",
-                    return_value=_Connection(),
                 ),
                 patch(
                     "branespace.app.services.agents.runs.sequential.http.owner.live_execution._execute_consumed_sequential_agent_run_foreground",
@@ -511,6 +505,7 @@ class SequentialHttpLiveExecutionTests(unittest.TestCase):
             return SimpleNamespace(job_id=_id(99), run_id=identity.run_id)
 
         executor = ProductionSequentialHttpConsumedRunExecutor(
+            storage_provider=MagicMock(),
             app_home=app_home,
             verified_authority_scope=("app_home:/private/tmp/brane-http-live-test"),
             computer_process_gates=ComputerExecutionProcessGates(),
@@ -521,10 +516,6 @@ class SequentialHttpLiveExecutionTests(unittest.TestCase):
             patch(
                 "branespace.app.services.agents.runs.sequential.http.owner.live_execution._open_sequential_http_live_execution_slot",
                 return_value=slot,
-            ),
-            patch(
-                "branespace.app.services.agents.runs.sequential.http.owner.live_execution.connect_existing_database",
-                return_value=_Connection(),
             ),
             patch(
                 "branespace.app.services.agents.runs.sequential.http.owner.live_execution._execute_consumed_sequential_agent_run_foreground",

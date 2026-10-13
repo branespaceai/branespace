@@ -28,7 +28,6 @@ from branespace.app.services.agents.runs.sequential.execution.terminal.fact_inte
 from branespace.app.services.agents.runs.sequential.execution.terminal.terminalization import (
     _require_known_terminal_snapshot,
 )
-from branespace.app.services.agents.runs.sequential.inspection.sqlite import _move_evidence
 from branespace.data_layer.sqlite.agents.delegations.inspection import SQLiteSequentialMoveFactRows
 from branespace.kernel.domain.extensions.runtime import MoveState
 from branespace.kernel.domain.tools.agent.authority.scopes import (
@@ -51,6 +50,7 @@ from tests.integration.agents.runs.sequential.execution.test_move_lifecycle impo
     _lifecycle_harness,
     _move_metadata,
 )
+from tests.support.agents.storage_inspection.runs import _move_evidence
 
 _ROLE = SequentialMoveRole.COMPUTER_ARTIFACT_ACQUISITION
 

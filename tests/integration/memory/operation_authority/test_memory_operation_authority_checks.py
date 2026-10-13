@@ -22,7 +22,6 @@ from branespace.app.services.memory.operation_authority.authority_commands impor
     revoke_memory_observe_authority,
     revoke_memory_recall_authority,
 )
-from branespace.data_layer.sqlite.database.manager import database_path
 from branespace.kernel.domain.governance.commands import LOCAL_CLI_COMMAND_ORIGIN
 from branespace.kernel.domain.governance.permissions import RiskClass
 from branespace.kernel.domain.governance.scoped_permissions import (
@@ -185,9 +184,11 @@ class MemoryOperationAuthorityCheckTests(unittest.TestCase):
                     read_snapshot.assert_called_once()
                     self.assertEqual(
                         read_snapshot.call_args.args,
-                        (database_path(fixture.app_home),),
+                        (fixture.app_home,),
                     )
-                    self.assertEqual(set(read_snapshot.call_args.kwargs), {"grants"})
+                    self.assertEqual(
+                        set(read_snapshot.call_args.kwargs), {"grants", "runtime_snapshot"}
+                    )
                     (grant,) = read_snapshot.call_args.kwargs["grants"]
                     self.assertEqual(grant.caller_plugin_id, participant.binding.caller_plugin_id)
                     self.assertEqual(grant.capability_name, capability_name)
@@ -411,7 +412,9 @@ class MemoryOperationAuthorityCheckTests(unittest.TestCase):
         ):
             with self.subTest(function=name):
                 signature = inspect.signature(function)
-                self.assertEqual(tuple(signature.parameters), ("app_home", "participant"))
+                self.assertEqual(
+                    tuple(signature.parameters), ("app_home", "runtime_snapshot", "participant")
+                )
                 self.assertTrue(
                     all(
                         parameter.kind is inspect.Parameter.KEYWORD_ONLY
@@ -438,7 +441,7 @@ class MemoryOperationAuthorityCheckTests(unittest.TestCase):
             inspection_signature = inspect.signature(function)
             self.assertEqual(
                 tuple(inspection_signature.parameters),
-                ("app_home", "participant"),
+                ("app_home", "runtime_snapshot", "participant"),
             )
             self.assertTrue(
                 all(
@@ -481,6 +484,7 @@ class MemoryOperationAuthorityCheckTests(unittest.TestCase):
 def _authority_arguments(fixture, participant) -> dict[str, object]:
     return {
         "home": fixture.app_home,
+        "storage_provider": fixture.runtime._publication_metadata.storage_provider,
         "caller_plugin_id": participant.binding.caller_plugin_id,
         "selection": participant.selection,
         "command_origin": LOCAL_CLI_COMMAND_ORIGIN,

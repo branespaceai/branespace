@@ -8,6 +8,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 import branespace.app.services.agents.conversations.turns.context_preview as context_preview_service
+from branespace.app.runtime.storage.selection import initialize_selected_core
 from branespace.app.services.agents.conversations import (
     ConversationCommandError,
     append_text_message,
@@ -21,10 +22,12 @@ from branespace.app.services.agents.conversations.contracts.identities import (
 )
 from branespace.bootstrap.adapters.object_store.local.store import LocalObjectStore
 from branespace.bootstrap.home.paths import ensure_home
+from branespace.data_layer.sqlite.agents.conversation_turns.composition import (
+    SQLiteConversationStorageProvider,
+)
 from branespace.data_layer.sqlite.database.manager import (
     connect_database,
     database_path,
-    initialize_database,
 )
 from branespace.data_layer.sqlite.substrate.branes.store import SQLiteBraneStore
 from branespace.data_layer.sqlite.substrate.events.store import SQLiteEventStore, read_events_after
@@ -58,6 +61,7 @@ class ConversationContextPreviewTests(unittest.TestCase):
                 text_character_budget=8,
                 command_origin=LOCAL_CLI_COMMAND_ORIGIN,
                 reveal_selected_text=False,
+                storage_provider=SQLiteConversationStorageProvider(database_path(app_home)),
             )
 
         self.assertIsNone(result.database_error)
@@ -105,6 +109,7 @@ class ConversationContextPreviewTests(unittest.TestCase):
                 text_character_budget=8,
                 command_origin=LOCAL_CLI_COMMAND_ORIGIN,
                 reveal_selected_text=True,
+                storage_provider=SQLiteConversationStorageProvider(database_path(app_home)),
             )
 
         self.assertEqual(
@@ -124,6 +129,7 @@ class ConversationContextPreviewTests(unittest.TestCase):
                 plugin_source_roots=PLUGIN_SOURCE_ROOTS,
                 text="old",
                 command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+                storage_provider=SQLiteConversationStorageProvider(database_path(app_home)),
             )
             appended = append_text_message(
                 home=app_home,
@@ -131,6 +137,7 @@ class ConversationContextPreviewTests(unittest.TestCase):
                 conversation_id=created.conversation_id,
                 text="newest-too-long",
                 command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+                storage_provider=SQLiteConversationStorageProvider(database_path(app_home)),
             )
 
             result = preview_context_for_conversation(
@@ -140,6 +147,7 @@ class ConversationContextPreviewTests(unittest.TestCase):
                 text_character_budget=3,
                 command_origin=LOCAL_CLI_COMMAND_ORIGIN,
                 reveal_selected_text=True,
+                storage_provider=SQLiteConversationStorageProvider(database_path(app_home)),
             )
 
         self.assertEqual(result.included_count, 0)
@@ -168,7 +176,7 @@ class ConversationContextPreviewTests(unittest.TestCase):
             app_home = initialized_home(tmpdir)
             created = seed_four_messages(app_home)
             before_events = read_events_after(database_path(app_home), after_sequence=0, limit=100)
-            original_latest = context_preview_service.read_relation_adjacency_latest_window
+            original_latest = SQLiteRelationStore.read_adjacency_window
             observed_limits: list[int] = []
 
             def recording_latest_window(*args, **kwargs):
@@ -176,8 +184,9 @@ class ConversationContextPreviewTests(unittest.TestCase):
                 return original_latest(*args, **kwargs)
 
             with patch.object(
-                context_preview_service,
-                "read_relation_adjacency_latest_window",
+                SQLiteRelationStore,
+                "read_adjacency_window",
+                autospec=True,
                 side_effect=recording_latest_window,
             ):
                 result = preview_context_for_conversation(
@@ -186,6 +195,7 @@ class ConversationContextPreviewTests(unittest.TestCase):
                     message_limit=3,
                     text_character_budget=6,
                     command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+                    storage_provider=SQLiteConversationStorageProvider(database_path(app_home)),
                 )
             after_events = read_events_after(database_path(app_home), after_sequence=0, limit=100)
 
@@ -205,6 +215,7 @@ class ConversationContextPreviewTests(unittest.TestCase):
                     message_limit=1,
                     text_character_budget=1,
                     command_origin=LOCAL_HTTP_COMMAND_ORIGIN,
+                    storage_provider=SQLiteConversationStorageProvider(database_path(app_home)),
                 )
             with self.assertRaisesRegex(ValueError, "message_limit must be positive"):
                 preview_context_for_conversation(
@@ -213,6 +224,7 @@ class ConversationContextPreviewTests(unittest.TestCase):
                     message_limit=0,
                     text_character_budget=1,
                     command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+                    storage_provider=SQLiteConversationStorageProvider(database_path(app_home)),
                 )
             with self.assertRaisesRegex(ValueError, "message_limit must not exceed 100"):
                 preview_context_for_conversation(
@@ -221,6 +233,7 @@ class ConversationContextPreviewTests(unittest.TestCase):
                     message_limit=101,
                     text_character_budget=1,
                     command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+                    storage_provider=SQLiteConversationStorageProvider(database_path(app_home)),
                 )
             with self.assertRaisesRegex(ValueError, "text_character_budget must be positive"):
                 preview_context_for_conversation(
@@ -229,6 +242,7 @@ class ConversationContextPreviewTests(unittest.TestCase):
                     message_limit=1,
                     text_character_budget=0,
                     command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+                    storage_provider=SQLiteConversationStorageProvider(database_path(app_home)),
                 )
             with self.assertRaisesRegex(ValueError, "text_character_budget must not exceed 200000"):
                 preview_context_for_conversation(
@@ -237,6 +251,7 @@ class ConversationContextPreviewTests(unittest.TestCase):
                     message_limit=1,
                     text_character_budget=200001,
                     command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+                    storage_provider=SQLiteConversationStorageProvider(database_path(app_home)),
                 )
 
         self.assertFalse(app_home.exists())
@@ -249,24 +264,27 @@ class ConversationContextPreviewTests(unittest.TestCase):
                 plugin_source_roots=PLUGIN_SOURCE_ROOTS,
                 text="message brane text",
                 command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+                storage_provider=SQLiteConversationStorageProvider(database_path(app_home)),
             )
 
             missing = preview_context_for_conversation(
                 home=app_home,
                 conversation_id="missing-conversation",
                 command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+                storage_provider=SQLiteConversationStorageProvider(database_path(app_home)),
             )
             wrong_type = preview_context_for_conversation(
                 home=app_home,
                 conversation_id=created.message_id,
                 command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+                storage_provider=SQLiteConversationStorageProvider(database_path(app_home)),
             )
 
         self.assertFalse(missing.found)
         self.assertIsNone(missing.type_error)
         self.assertEqual(missing.messages, ())
-        self.assertTrue(wrong_type.found)
-        self.assertEqual(wrong_type.type_error, "expected core.conversation")
+        self.assertFalse(wrong_type.found)
+        self.assertIsNone(wrong_type.type_error)
         self.assertEqual(wrong_type.messages, ())
         self.assertNotIn("message brane text", repr(wrong_type))
 
@@ -278,6 +296,7 @@ class ConversationContextPreviewTests(unittest.TestCase):
                 plugin_source_roots=PLUGIN_SOURCE_ROOTS,
                 text="safe before corruption",
                 command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+                storage_provider=SQLiteConversationStorageProvider(database_path(app_home)),
             )
             object_path = (
                 app_home
@@ -295,6 +314,7 @@ class ConversationContextPreviewTests(unittest.TestCase):
                 text_character_budget=100,
                 command_origin=LOCAL_CLI_COMMAND_ORIGIN,
                 reveal_selected_text=True,
+                storage_provider=SQLiteConversationStorageProvider(database_path(app_home)),
             )
 
         self.assertEqual(result.included_count, 0)
@@ -313,6 +333,7 @@ class ConversationContextPreviewTests(unittest.TestCase):
                 plugin_source_roots=PLUGIN_SOURCE_ROOTS,
                 text="safe before oversized replacement",
                 command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+                storage_provider=SQLiteConversationStorageProvider(database_path(app_home)),
             )
             object_path = (
                 app_home
@@ -345,6 +366,7 @@ class ConversationContextPreviewTests(unittest.TestCase):
                     text_character_budget=100,
                     command_origin=LOCAL_CLI_COMMAND_ORIGIN,
                     reveal_selected_text=True,
+                    storage_provider=SQLiteConversationStorageProvider(database_path(app_home)),
                 )
 
         bounded_read.assert_not_called()
@@ -362,6 +384,7 @@ class ConversationContextPreviewTests(unittest.TestCase):
                 plugin_source_roots=PLUGIN_SOURCE_ROOTS,
                 text="seed",
                 command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+                storage_provider=SQLiteConversationStorageProvider(database_path(app_home)),
             )
             text = "\u00e9\U0001f642"
             content_bytes = raw_message_content_bytes(text)
@@ -396,6 +419,7 @@ class ConversationContextPreviewTests(unittest.TestCase):
                     text_character_budget=len(text),
                     command_origin=LOCAL_CLI_COMMAND_ORIGIN,
                     reveal_selected_text=True,
+                    storage_provider=SQLiteConversationStorageProvider(database_path(app_home)),
                 )
 
         self.assertEqual(result.included_count, 1)
@@ -412,6 +436,7 @@ class ConversationContextPreviewTests(unittest.TestCase):
                 plugin_source_roots=PLUGIN_SOURCE_ROOTS,
                 text="seed",
                 command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+                storage_provider=SQLiteConversationStorageProvider(database_path(app_home)),
             )
             secret_text = "private-\u00e9-text"
             content_bytes = raw_message_content_bytes(secret_text)
@@ -445,6 +470,7 @@ class ConversationContextPreviewTests(unittest.TestCase):
                     text_character_budget=100,
                     command_origin=LOCAL_CLI_COMMAND_ORIGIN,
                     reveal_selected_text=True,
+                    storage_provider=SQLiteConversationStorageProvider(database_path(app_home)),
                 )
 
         self.assertEqual(result.included_count, 0)
@@ -463,6 +489,7 @@ class ConversationContextPreviewTests(unittest.TestCase):
                 plugin_source_roots=PLUGIN_SOURCE_ROOTS,
                 text="older-private-text",
                 command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+                storage_provider=SQLiteConversationStorageProvider(database_path(app_home)),
             )
             appended = append_text_message(
                 home=app_home,
@@ -470,6 +497,7 @@ class ConversationContextPreviewTests(unittest.TestCase):
                 conversation_id=created.conversation_id,
                 text="newest-text",
                 command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+                storage_provider=SQLiteConversationStorageProvider(database_path(app_home)),
             )
             observed_object_ids: list[str] = []
             original_get_bounded = LocalObjectStore.get_bounded
@@ -498,6 +526,7 @@ class ConversationContextPreviewTests(unittest.TestCase):
                     text_character_budget=100,
                     command_origin=LOCAL_CLI_COMMAND_ORIGIN,
                     reveal_selected_text=True,
+                    storage_provider=SQLiteConversationStorageProvider(database_path(app_home)),
                 )
 
         self.assertEqual(observed_object_ids, [appended.content_object_id])
@@ -523,6 +552,7 @@ class ConversationContextPreviewTests(unittest.TestCase):
                 plugin_source_roots=PLUGIN_SOURCE_ROOTS,
                 text="first text",
                 command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+                storage_provider=SQLiteConversationStorageProvider(database_path(app_home)),
             )
             attach_extra_text_content_object(
                 app_home,
@@ -537,6 +567,7 @@ class ConversationContextPreviewTests(unittest.TestCase):
                 text_character_budget=100,
                 command_origin=LOCAL_CLI_COMMAND_ORIGIN,
                 reveal_selected_text=True,
+                storage_provider=SQLiteConversationStorageProvider(database_path(app_home)),
             )
 
         self.assertEqual(result.included_count, 0)
@@ -553,7 +584,7 @@ class ConversationContextPreviewTests(unittest.TestCase):
 
 def initialized_home(tmpdir: str) -> Path:
     app_home = ensure_home(Path(tmpdir) / ".branespace")
-    initialize_database(app_home)
+    initialize_selected_core(app_home)
     return app_home
 
 
@@ -563,6 +594,7 @@ def seed_four_messages(app_home: Path):
         plugin_source_roots=PLUGIN_SOURCE_ROOTS,
         text="zq0z",
         command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+        storage_provider=SQLiteConversationStorageProvider(database_path(app_home)),
     )
     for text in ("zq1z", "zq2z", "zq3z"):
         append_text_message(
@@ -571,6 +603,7 @@ def seed_four_messages(app_home: Path):
             conversation_id=created.conversation_id,
             text=text,
             command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+            storage_provider=SQLiteConversationStorageProvider(database_path(app_home)),
         )
     return created
 

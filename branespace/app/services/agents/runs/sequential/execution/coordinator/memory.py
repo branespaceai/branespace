@@ -23,12 +23,12 @@ from branespace.app.services.agents.runs.sequential.memory.execution.observation
     SequentialMemoryObservation,
 )
 from branespace.app.services.agents.runs.sequential.memory.execution.observation_adapter import (
-    SequentialSQLiteMemoryObservationLedger,
+    SequentialMemoryObservationLedger,
 )
-from branespace.data_layer.sqlite.extensions.runtime.store import SQLiteRuntimeStore
-from branespace.data_layer.sqlite.substrate.events.store import SQLiteEventStore
-from branespace.data_layer.sqlite.substrate.relations.store import SQLiteRelationStore
-from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
+from branespace.kernel.ports.agents.conversation_storage import ConversationEventStore
+from branespace.kernel.ports.extensions.runtime import RuntimeStore
+from branespace.kernel.ports.substrate.relations import RelationStore
+from branespace.kernel.ports.substrate.transactions import RollbackVerifyingTransactionManager
 from branespace.kernel.services.branes.service import BraneRegistryService
 
 
@@ -37,9 +37,9 @@ def _memory_callback(
     prepared: _SequentialPreparedExecution,
     metadata: Any,
     lifecycle: SequentialAgentMoveLifecycleOwner,
-    transactions: SQLiteUnitOfWork,
-    events: SQLiteEventStore,
-    relations: SQLiteRelationStore,
+    transactions: RollbackVerifyingTransactionManager,
+    events: ConversationEventStore,
+    relations: RelationStore,
     branes: BraneRegistryService,
 ) -> SequentialMemoryRecallCallback | None:
     claim = prepared.session
@@ -91,10 +91,12 @@ def _observation(
     *,
     prepared: _SequentialPreparedExecution,
     metadata: Any,
-    transactions: SQLiteUnitOfWork,
-    runtime_store: SQLiteRuntimeStore,
+    transactions: RollbackVerifyingTransactionManager,
+    runtime_store: RuntimeStore,
     clock: Callable[[], str],
-    events: SQLiteEventStore,
+    events: ConversationEventStore,
+    storage=None,
+    expected_history=None,
 ) -> SequentialMemoryObservation:
     claim = prepared.session
     binding = claim.binding.payload
@@ -132,10 +134,8 @@ def _observation(
         identity=identity,
         original_input=prepared.original_input,
         owner=owner,
-        ledger=SequentialSQLiteMemoryObservationLedger(
-            transactions=transactions,
-            runtime=runtime_store,
-            events=events,
+        ledger=(
+            SequentialMemoryObservationLedger(storage=storage, expected_history=expected_history)
         ),
         clock=clock,
     )

@@ -24,6 +24,9 @@ from branespace.app.services.agents.sequential_presets import (
     replace_sequential_agent_run_composition_preset_v5,
     set_default_sequential_agent_run_composition_preset,
 )
+from branespace.app.services.agents.sequential_presets.storage import (
+    select_sequential_profile_storage,
+)
 from branespace.app.services.computer_executions.direct.queries import (
     ComputerExecutionQueryUnavailableError,
     durable_quarantined_computer_resource_lock_ids,
@@ -68,8 +71,18 @@ class AppSequentialAgentRunCompositionPresetEndpoint:
         app_home: Path | None,
         plugin_source_roots: Iterable[str | Path],
         mounted_runtime: MountedPluginRuntime,
+        storage_provider=None,
+        storage_context=None,
     ) -> None:
         self._app_home = app_home
+        if storage_context is not None and storage_provider is not None:
+            raise ValueError("Profile storage composition is ambiguous.")
+        self._storage_context = (
+            select_sequential_profile_storage(app_home, storage_provider)
+            if storage_context is None
+            else storage_context
+        )
+        self._storage_provider = self._storage_context.provider
         self._plugin_source_roots = tuple(Path(root) for root in plugin_source_roots)
         self._mounted_runtime = mounted_runtime
 
@@ -82,6 +95,7 @@ class AppSequentialAgentRunCompositionPresetEndpoint:
         try:
             result = list_sequential_agent_run_composition_presets(
                 home=self._app_home,
+                storage_provider=self._storage_provider,
                 limit=limit,
                 after_preset_id=after_preset_id,
             )
@@ -107,6 +121,7 @@ class AppSequentialAgentRunCompositionPresetEndpoint:
         try:
             result = get_sequential_agent_run_composition_preset(
                 home=self._app_home,
+                storage_provider=self._storage_provider,
                 preset_id=preset_id,
             )
         except SequentialAgentRunCompositionPresetQueryNotFound:
@@ -124,6 +139,7 @@ class AppSequentialAgentRunCompositionPresetEndpoint:
         return self._mutation(
             lambda: create_sequential_agent_run_composition_preset_v5(
                 home=self._app_home,
+                storage_provider=self._storage_provider,
                 **_selection_document(document, selection_id=selection_id),
                 command_origin=LOCAL_HTTP_COMMAND_ORIGIN,
                 actor_id=LOCAL_OPERATOR_ACTOR_ID,
@@ -147,6 +163,7 @@ class AppSequentialAgentRunCompositionPresetEndpoint:
         return self._mutation(
             lambda: replace(
                 home=self._app_home,
+                storage_provider=self._storage_provider,
                 preset_id=preset_id,
                 expected_revision=expected_revision,
                 **_selection_document(document, selection_id=selection_id),
@@ -159,6 +176,7 @@ class AppSequentialAgentRunCompositionPresetEndpoint:
         try:
             return get_sequential_agent_run_composition_preset(
                 home=self._app_home,
+                storage_provider=self._storage_provider,
                 preset_id=preset_id,
             ).family
         except SequentialAgentRunCompositionPresetQueryNotFound:
@@ -180,7 +198,9 @@ class AppSequentialAgentRunCompositionPresetEndpoint:
                 "sequential composition preset computer resource was rejected."
             )
         try:
-            quarantine_ids = durable_quarantined_computer_resource_lock_ids(home=self._app_home)
+            quarantine_ids = durable_quarantined_computer_resource_lock_ids(
+                home=self._app_home, storage_provider=self._storage_provider
+            )
             return self._mounted_runtime.computer_resources.resolve_current_selection_id_for_resource_reference(
                 resource_reference=resource_reference,
                 durable_quarantined_physical_resource_lock_ids=quarantine_ids,
@@ -209,6 +229,7 @@ class AppSequentialAgentRunCompositionPresetEndpoint:
         return self._mutation(
             lambda: delete_sequential_agent_run_composition_preset(
                 home=self._app_home,
+                storage_provider=self._storage_provider,
                 preset_id=preset_id,
                 expected_revision=expected_revision,
                 command_origin=LOCAL_HTTP_COMMAND_ORIGIN,
@@ -225,6 +246,7 @@ class AppSequentialAgentRunCompositionPresetEndpoint:
         return self._default_mutation(
             lambda: set_default_sequential_agent_run_composition_preset(
                 home=self._app_home,
+                storage_provider=self._storage_provider,
                 preset_id=preset_id,
                 expected_revision=expected_revision,
                 command_origin=LOCAL_HTTP_COMMAND_ORIGIN,
@@ -241,6 +263,7 @@ class AppSequentialAgentRunCompositionPresetEndpoint:
         return self._default_mutation(
             lambda: clear_default_sequential_agent_run_composition_preset(
                 home=self._app_home,
+                storage_provider=self._storage_provider,
                 expected_preset_id=expected_preset_id,
                 expected_preset_revision=expected_preset_revision,
                 command_origin=LOCAL_HTTP_COMMAND_ORIGIN,
@@ -307,6 +330,7 @@ class AppSequentialAgentRunCompositionPresetEndpoint:
         availability = inspect_sequential_agent_run_composition_preset_availability(
             result,
             home=self._app_home,
+            storage_context=self._storage_context,
             plugin_source_roots=self._plugin_source_roots,
             mounted_runtime=self._mounted_runtime,
         )

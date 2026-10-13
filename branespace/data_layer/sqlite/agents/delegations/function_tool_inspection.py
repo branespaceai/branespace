@@ -8,12 +8,10 @@ from contextlib import closing
 from dataclasses import dataclass
 
 from branespace.data_layer.sqlite.agents.delegations.function_tool_turns import (
-    FunctionToolTurnRows,
     function_tool_turn_by_id,
     function_tool_turn_for_run,
 )
 from branespace.data_layer.sqlite.agents.delegations.inspection import (
-    SQLiteSequentialMoveFactRows,
     _caused_by_read_failure,
     _events_for_json_identity,
     _referenced_observation_memory_events,
@@ -21,9 +19,7 @@ from branespace.data_layer.sqlite.agents.delegations.inspection import (
 from branespace.data_layer.sqlite.agents.delegations.store import (
     SQLiteSequentialRunDelegationStore,
 )
-from branespace.data_layer.sqlite.agents.delegations.tool_invocations import ToolInvocationRecord
 from branespace.data_layer.sqlite.agents.delegations.tool_receipts import (
-    FunctionToolReceiptRows,
     SQLiteFunctionToolReceiptReader,
 )
 from branespace.data_layer.sqlite.database.manager import connect_readonly_database
@@ -42,7 +38,6 @@ from branespace.kernel.domain.extensions.runtime import (
     MOVE_STATE_CHANGED_EVENT_TYPE,
     RUN_STATE_CHANGED_EVENT_TYPE,
     Job,
-    Move,
     MoveState,
     Run,
 )
@@ -53,10 +48,15 @@ from branespace.kernel.domain.tools.agent.execution.artifact_acquisition_facts i
     COMPUTER_ARTIFACT_ACQUISITION_MOVE_TYPE,
 )
 from branespace.kernel.domain.tools.agent.execution.operations import TOOL_INVOCATION_MOVE_TYPE
-
-
-class FunctionToolRunReadError(RuntimeError):
-    """The snapshot could not be read; no raw persistence details are public."""
+from branespace.kernel.ports.tools.inspection import (
+    FunctionToolMoveRows as FunctionToolMoveRows,
+)
+from branespace.kernel.ports.tools.inspection import (
+    FunctionToolRunReadError as FunctionToolRunReadError,
+)
+from branespace.kernel.ports.tools.inspection import (
+    FunctionToolRunRows as FunctionToolRunRows,
+)
 
 
 @dataclass(frozen=True, slots=True, repr=False)
@@ -106,32 +106,6 @@ def read_function_tool_observation(*, database_path, job_id, run_id, invocation_
 
 class FunctionToolRunStructureError(RuntimeError):
     """Readable canonical metadata contradicts its recorded Run."""
-
-
-@dataclass(frozen=True, slots=True, repr=False)
-class FunctionToolMoveRows:
-    move: Move
-    runtime_events: tuple[Event, ...]
-    role: SQLiteSequentialMoveFactRows | None
-    tool: ToolInvocationRecord | None
-
-
-@dataclass(frozen=True, slots=True, repr=False)
-class FunctionToolRunRows:
-    receipts: FunctionToolReceiptRows
-    turn: FunctionToolTurnRows | None
-    move_count: int
-    completed_count: int
-    completed_computer_count: int
-    running_computer_count: int
-    move_state_counts: tuple[tuple[str, MoveState, int], ...]
-    page: tuple[FunctionToolMoveRows, ...]
-    tail: FunctionToolMoveRows | None
-    next_after_sequence: int | None
-    job_state_events: tuple[Event, ...]
-    run_state_events: tuple[Event, ...]
-    success_events: tuple[Event, ...]
-    closure_events: tuple[Event, ...]
 
 
 class SQLiteFunctionToolRunReader:

@@ -8,27 +8,15 @@ import json
 import threading
 from collections.abc import Callable
 from dataclasses import replace
-from pathlib import Path
 from typing import Protocol
 
-from branespace.data_layer.sqlite.database.manager import (
-    DatabaseConnection,
-    SQLiteDatabaseSessionFactory,
-    database_path,
-)
-from branespace.data_layer.sqlite.substrate.branes.store import SQLiteBraneStore
-from branespace.data_layer.sqlite.substrate.events.store import SQLiteEventStore
-from branespace.data_layer.sqlite.substrate.notifications.repository import (
-    SQLiteNotificationRepository,
-)
-from branespace.data_layer.sqlite.substrate.relations.store import SQLiteRelationStore
-from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
+from branespace.app.services.governance.notifications.storage import notification_session
 from branespace.kernel.domain.substrate.notifications import (
     Notification,
     NotificationDraft,
     NotificationEvidence,
 )
-from branespace.kernel.services.status.notifications import NotificationService
+from branespace.kernel.ports.agents.conversation_storage import ConversationStorageProvider
 
 MAX_LIFECYCLE_NOTIFICATION_ATTEMPTS = 16
 
@@ -48,37 +36,20 @@ class PluginNotificationPublisher(Protocol):
     ) -> str: ...
 
 
-def notification_service_for_connection(
-    connection: DatabaseConnection,
-) -> tuple[NotificationService, SQLiteUnitOfWork, SQLiteNotificationRepository]:
-    transactions = SQLiteUnitOfWork(connection)
-    store = SQLiteNotificationRepository(connection)
-    return (
-        NotificationService(
-            store=store,
-            events=SQLiteEventStore(connection),
-            branes=SQLiteBraneStore(connection),
-            relations=SQLiteRelationStore(connection),
-            transactions=transactions,
-        ),
-        transactions,
-        store,
-    )
-
-
 def publish_core_notification(
-    home: Path,
     source_id: str,
     source_key: str,
     title: str,
     body: str,
     severity: str = "info",
     evidence: tuple[NotificationEvidence, ...] = (),
+    *,
+    storage_provider: ConversationStorageProvider,
+    expected_history=None,
 ) -> Notification:
     """Publish an owner-authored fact; callers keep publication failure separate."""
     try:
         return _publish_draft(
-            home,
             NotificationDraft(
                 source_kind="kernel",
                 source_id=source_id,
@@ -88,6 +59,8 @@ def publish_core_notification(
                 severity=severity,
                 evidence=evidence,
             ),
+            storage_provider=storage_provider,
+            expected_history=expected_history,
         )
     except Exception:
         raise NotificationPublicationError("Local notification publication failed.") from None
@@ -95,13 +68,14 @@ def publish_core_notification(
 
 def create_lifecycle_notification_publisher(
     *,
-    home: Path,
+    storage_provider: ConversationStorageProvider,
     plugin_id: str,
     manifest_digest: str,
     runtime_artifact_revision: str,
     hook_id: str,
     signal_name: str,
     deadline: float,
+    expected_history=None,
 ) -> tuple[PluginNotificationPublisher, Callable[[], None]]:
     """Mint one host-owned publisher inside the dispatched hook's asyncio task."""
     loop = asyncio.get_running_loop()
@@ -157,7 +131,12 @@ def create_lifecycle_notification_publisher(
                 draft,
                 source_key=_identity_digest(release_id, hook_id, signal_name, source_key),
             )
-            return _publish_draft(home, draft, require_active=require_active).notification_id
+            return _publish_draft(
+                draft,
+                require_active=require_active,
+                storage_provider=storage_provider,
+                expected_history=expected_history,
+            ).notification_id
         except Exception:
             raise NotificationPublicationError("Local notification publication failed.") from None
 
@@ -170,21 +149,13 @@ def _identity_digest(*fields: str) -> str:
 
 
 def _publish_draft(
-    home: Path,
     draft: NotificationDraft,
     *,
     require_active: Callable[[], None] | None = None,
+    storage_provider: ConversationStorageProvider,
+    expected_history=None,
 ) -> Notification:
-    sessions = SQLiteDatabaseSessionFactory(database_path(home))
-    session = sessions.nonblocking_existing() if require_active is not None else sessions.existing()
-    with session as connection:
-        service, transactions, _ = notification_service_for_connection(connection)
-        if require_active is not None:
-            require_active()
-        with transactions.transaction() as scope:
-            if require_active is not None:
-                require_active()
-            notice = service.publish(draft, scope=scope)
-            if require_active is not None:
-                require_active()
-            return notice
+    with notification_session(
+        storage_provider, expected_history=expected_history, require_active=require_active
+    ) as (service, scope):
+        return service.publish(draft, scope=scope)

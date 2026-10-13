@@ -3,7 +3,7 @@
 from pathlib import Path
 from types import SimpleNamespace
 from unittest import TestCase
-from unittest.mock import patch
+from unittest.mock import patch, sentinel
 
 from branespace.app.runtime.computer.platforms import (
     LOCAL_COMPUTER_PLATFORM_PLUGIN_IDS,
@@ -26,6 +26,7 @@ from branespace.app.services.onboarding.provider_catalog import (
     onboarding_foundations,
 )
 from branespace.app.services.onboarding.queries import _onboarding_readiness
+from branespace.app.services.onboarding.storage import OnboardingStorage
 from branespace.kernel.domain.governance.commands import LOCAL_CLI_COMMAND_ORIGIN
 from tests.unit.app.services.plugin_runtime.test_onboarding_expansion import (
     OPENAI_PLUGIN_ID,
@@ -96,6 +97,9 @@ class OnboardingHostPlatformTests(TestCase):
                     self.assertRaises(OnboardingCommandError) as caught,
                 ):
                     apply_onboarding(
+                        storage_context=OnboardingStorage(
+                            sentinel.storage, _full_apply_allowed=True
+                        ),
                         home=None,
                         plugin_source_roots=(),
                         command_origin=LOCAL_CLI_COMMAND_ORIGIN,
@@ -155,12 +159,19 @@ class OnboardingHostPlatformTests(TestCase):
                 return_value=SimpleNamespace(default=None),
             ),
             patch(
+                f"{QUERIES}.resolve_global_default_connection",
+                return_value=SimpleNamespace(available=False),
+            ),
+            patch(
                 f"{QUERIES}.inspect_standard_memory_settings_currentness",
                 return_value=SimpleNamespace(state="missing"),
             ),
         ):
             status = inspect_onboarding(
-                home=None, plugin_source_roots=(), executable_lookup=lambda _: None
+                home=None,
+                plugin_source_roots=(),
+                executable_lookup=lambda _: None,
+                storage_provider=sentinel.storage,
             )
             self.assertEqual(status.readiness_state, "repair_required")
             self.assertEqual(status.readiness_blockers[0].code, "host_platform_unsupported")
@@ -172,6 +183,7 @@ class OnboardingHostPlatformTests(TestCase):
                 self.assertRaises(OnboardingCommandError) as caught,
             ):
                 apply_onboarding(
+                    storage_context=OnboardingStorage(sentinel.storage, _full_apply_allowed=True),
                     home=None,
                     plugin_source_roots=(),
                     command_origin=LOCAL_CLI_COMMAND_ORIGIN,
@@ -188,7 +200,10 @@ class OnboardingHostPlatformTests(TestCase):
                     return_value=runtime_with_loaded_plugin(OPENAI_PLUGIN_ID),
                 ) as load:
                     load_ephemeral_onboarding_runtime(
-                        home=None, plugin_source_roots=(), required_plugin_ids=(OPENAI_PLUGIN_ID,)
+                        storage_provider=sentinel.storage,
+                        home=None,
+                        plugin_source_roots=(),
+                        required_plugin_ids=(OPENAI_PLUGIN_ID,),
                     )
                 included = load.call_args.kwargs["included_plugin_ids"]
                 self.assertEqual(
@@ -203,6 +218,7 @@ class OnboardingHostPlatformTests(TestCase):
         ):
             with self.assertRaises(OnboardingRuntimeExpansionError):
                 load_ephemeral_onboarding_runtime(
+                    storage_provider=sentinel.storage,
                     home=Path("unused"),
                     plugin_source_roots=(),
                     required_plugin_ids=(LOCAL_COMPUTER_PLUGIN_ID,),

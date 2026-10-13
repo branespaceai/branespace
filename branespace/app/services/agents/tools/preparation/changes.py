@@ -9,11 +9,11 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from branespace.bootstrap.home.paths import resolve_home
-from branespace.data_layer.sqlite.database.manager import database_path
-from branespace.data_layer.sqlite.substrate.events.profile_preparation_changes import (
+from branespace.app.services.extensions.management.persistence.storage import (
+    plugin_configuration_storage,
+)
+from branespace.kernel.domain.extensions.preparation_changes import (
     ProfilePreparationChangeCursor,
-    ProfilePreparationChangeReader,
     ProfilePreparationChanges,
     ProfilePreparationChangesUnavailable,
     ProfilePreparationDependencyKey,
@@ -31,7 +31,14 @@ __all__ = (
 class ProfilePreparationChangeTracker:
     """Read-only, cross-process invalidation observations for one exact home."""
 
-    def __init__(self, home: Path, *, max_events: int = 512, runtime_only: bool = False) -> None:
+    def __init__(
+        self,
+        home: Path,
+        *,
+        max_events: int = 512,
+        runtime_only: bool = False,
+        storage_provider=None,
+    ) -> None:
         if (
             not isinstance(home, Path)
             or type(max_events) is not int
@@ -39,8 +46,9 @@ class ProfilePreparationChangeTracker:
             or type(runtime_only) is not bool
         ):
             raise ValueError("profile_preparation_change_tracker_invalid")
-        self._path = database_path(resolve_home(home))
-        self._reader = ProfilePreparationChangeReader(self._path)
+        self._reader = (
+            plugin_configuration_storage(home) if storage_provider is None else storage_provider
+        ).preparation_reader()
         self._max_events = max_events
         self._runtime_only = runtime_only
 

@@ -180,7 +180,9 @@ class HttpPermissionDecisionSurfaceTests(unittest.TestCase):
     def test_permission_decision_endpoint_reports_missing_database_without_creating_it(
         self,
     ) -> None:
-        from branespace.app.server.application.main import create_server_app
+        from tests.support.http.local_server import (
+            create_permission_inspection_app as create_server_app,
+        )
 
         with tempfile.TemporaryDirectory() as tmpdir:
             app_home = Path(tmpdir) / ".branespace"
@@ -204,7 +206,7 @@ class HttpPermissionDecisionSurfaceTests(unittest.TestCase):
             self.assertFalse(body["decision_available"])
             self.assertIsNone(body["allowed"])
             self.assertIsNone(body["reason"])
-            self.assertEqual(body["database_error"], "database missing")
+            self.assertEqual(body["database_error"], "Permission persistence is unavailable.")
             self.assertEqual(body["provider_status"], "none")
             self.assertEqual(body["provider_count"], 0)
             self.assertIsNone(body["provider_id"])

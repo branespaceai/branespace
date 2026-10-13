@@ -5,6 +5,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
+from branespace.app.runtime.storage.selection import initialize_selected_core
 from branespace.app.services.extensions.registry_sources import (
     PluginRegistrySourceCommandOutcomeUnknown,
 )
@@ -21,7 +22,6 @@ from branespace.app.services.extensions.registry_sources.dtos import (
     PluginRegistrySourceResult,
 )
 from branespace.bootstrap.home.paths import ensure_home
-from branespace.data_layer.sqlite.database.manager import initialize_database
 from branespace.kernel.domain.governance.commands import LOCAL_CLI_COMMAND_ORIGIN
 from tests.support.substrate.cli import LocalCliTestCase
 
@@ -38,7 +38,7 @@ class PluginRegistryCliTests(LocalCliTestCase):
     def test_real_list_reads_initialized_local_state_without_network_egress(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             app_home = ensure_home(Path(tmpdir) / ".branespace")
-            initialize_database(app_home)
+            initialize_selected_core(app_home)
             with patch(
                 "branespace.app.services.extensions.registry_sources.queries."
                 "UrllibRegistryReadTransport.get"

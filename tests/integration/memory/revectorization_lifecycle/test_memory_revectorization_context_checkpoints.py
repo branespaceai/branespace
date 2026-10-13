@@ -27,6 +27,9 @@ from branespace.app.services.memory.revectorizations.provider.checkpoints import
     _MemoryRevectorizationCheckpointUnavailable,
     _reserve_memory_revectorization_cutover,
 )
+from branespace.data_layer.sqlite.agents.conversation_turns.composition import (
+    SQLiteConversationStorageProvider,
+)
 from branespace.data_layer.sqlite.database.manager import (
     connect_existing_database,
     database_path,
@@ -51,6 +54,7 @@ from tests.support.memory.revectorization.start import (
     _revoke_target_grant,
     _settings_document,
 )
+from tests.support.substrate.home import sqlite_storage_provider
 
 _TRANSITION_TIME = "2026-07-18T13:00:00Z"
 _RESERVATION_TIME = "2026-07-18T13:01:00Z"
@@ -129,7 +133,7 @@ class MemoryRevectorizationContextCheckpointTests(unittest.TestCase):
         )
         self._replace_settings()
 
-        with patch.object(checkpoints, "SQLitePluginSettingsSchemaCurrentReader") as reader:
+        with patch.object(checkpoints, "_require_current_active_settings") as reader:
             checkpoint = self._checkpoint(attempt)
 
         reader.assert_not_called()
@@ -146,7 +150,7 @@ class MemoryRevectorizationContextCheckpointTests(unittest.TestCase):
 
         with patch.object(
             checkpoints,
-            "SQLitePluginSettingsSchemaCurrentReader",
+            "_require_current_active_settings",
             side_effect=AssertionError("cutover reconciliation inspected settings"),
         ) as reader:
             checkpoint = self._checkpoint(attempt)
@@ -178,7 +182,7 @@ class MemoryRevectorizationContextCheckpointTests(unittest.TestCase):
         original_settings = checkpoints._require_current_active_settings
 
         def settings(**kwargs: Any) -> None:
-            self.assertTrue(kwargs["connection"].in_transaction)
+            kwargs["session"].require_coherent_read()
             events.append("settings")
             return original_settings(**kwargs)
 
@@ -357,7 +361,7 @@ class MemoryRevectorizationContextCheckpointTests(unittest.TestCase):
             ) as reserve,
             patch.object(
                 checkpoints,
-                "SQLitePluginSettingsSchemaCurrentReader",
+                "_require_current_active_settings",
                 side_effect=AssertionError("cutover reconciliation inspected settings"),
             ) as reader,
         ):
@@ -391,6 +395,9 @@ class MemoryRevectorizationContextCheckpointTests(unittest.TestCase):
     ) -> _MemoryRevectorizationReacquiredProviderAttempt:
         self._prepare_lane(lane)
         result = _acquire_memory_revectorization_job(
+            storage_provider=SQLiteConversationStorageProvider(
+                database_path(self.fixture.app_home)
+            ),
             app_home=self.fixture.app_home,
             job_id=self.job_id,
             lane=lane,
@@ -516,6 +523,7 @@ class MemoryRevectorizationContextCheckpointTests(unittest.TestCase):
 
     def _replace_settings(self) -> None:
         replace_plugin_settings(
+            storage_provider=sqlite_storage_provider(self.fixture.app_home),
             home=self.fixture.app_home,
             plugin_source_roots=(self.fixture.source_root,),
             plugin_id=MEMORY_PLUGIN_ID,

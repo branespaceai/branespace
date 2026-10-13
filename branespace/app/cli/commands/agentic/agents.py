@@ -42,29 +42,22 @@ from branespace.app.services.agents.composition_presets import (
     set_default_agent_run_composition_preset,
 )
 from branespace.app.services.agents.runs.core import (
-    grant_agent_run_authority,
     invoke_agent_run,
     invoke_agent_run_from_local_operator,
-    revoke_agent_run_authority,
 )
-from branespace.app.services.agents.runs.memory_aware import (
-    grant_memory_aware_agent_run_observe_authority_in_foreground,
-    grant_memory_aware_agent_run_recall_authority_in_foreground,
-    invoke_memory_aware_agent_run_in_foreground_from_local_operator,
-    revoke_memory_aware_agent_run_observe_authority_in_foreground,
-    revoke_memory_aware_agent_run_recall_authority_in_foreground,
+from branespace.app.services.agents.runs.core.authority_commands import (
+    AgentRunAuthorityOutcomeUnknown,
 )
 from branespace.app.services.governance.capabilities.invocation_traces import TRACE_FAILED_STATE
-from branespace.app.services.models.embedding import (
-    grant_model_embedding_authority,
-    revoke_model_embedding_authority,
+from branespace.app.services.memory.operation_authority.authority_commands import (
+    MemoryOperationAuthorityOutcomeUnknown,
+)
+from branespace.app.services.models.embedding.authority_commands import (
+    ModelEmbeddingAuthorityOutcomeUnknown,
 )
 from branespace.app.services.models.inference import (
     LocalModelInferenceInvocationResult,
     ModelInferenceAuthorityCommandError,
-    grant_model_inference_authority,
-    invoke_local_model_inference,
-    revoke_model_inference_authority,
 )
 from branespace.kernel.domain.governance.commands import LOCAL_CLI_COMMAND_ORIGIN
 
@@ -616,12 +609,12 @@ def run_agent_runs_invoke(args: argparse.Namespace) -> int:
     return 0 if result.invocation_state == "succeeded" else 1
 
 
-def run_agent_runs_authority_grant(args: argparse.Namespace) -> int:
-    return run_agent_runs_authority_command(args, operation="grant")
+def run_agent_runs_authority_grant(args: argparse.Namespace, *, command) -> int:
+    return run_agent_runs_authority_command(args, operation="grant", command=command)
 
 
-def run_agent_runs_authority_revoke(args: argparse.Namespace) -> int:
-    return run_agent_runs_authority_command(args, operation="revoke")
+def run_agent_runs_authority_revoke(args: argparse.Namespace, *, command) -> int:
+    return run_agent_runs_authority_command(args, operation="revoke", command=command)
 
 
 def run_agent_run_presets_list(args: argparse.Namespace) -> int:
@@ -751,8 +744,8 @@ def run_agent_runs_authority_command(
     args: argparse.Namespace,
     *,
     operation: str,
+    command,
 ) -> int:
-    command = grant_agent_run_authority if operation == "grant" else revoke_agent_run_authority
     try:
         result = command(
             home=args.home,
@@ -764,6 +757,9 @@ def run_agent_runs_authority_command(
             plugin_source_roots=plugin_source_roots_from_args(args),
             actor_id=args.actor_id,
         )
+    except AgentRunAuthorityOutcomeUnknown:
+        print(f"Agent run authority {operation} outcome is unknown.", file=sys.stderr)
+        return 1
     except OSError, RuntimeError, ValueError:
         print(f"Agent run authority {operation} failed.", file=sys.stderr)
         return 1
@@ -772,7 +768,7 @@ def run_agent_runs_authority_command(
     return 0
 
 
-def run_memory_aware_agent_run_invoke(args: argparse.Namespace) -> int:
+def run_memory_aware_agent_run_invoke(args: argparse.Namespace, *, invoker) -> int:
     try:
         prompt = sys.stdin.read()
         if not prompt:
@@ -783,7 +779,7 @@ def run_memory_aware_agent_run_invoke(args: argparse.Namespace) -> int:
             "goal": [{"type": "text", "text": prompt}],
             "metadata": {},
         }
-        result = invoke_memory_aware_agent_run_in_foreground_from_local_operator(
+        result = invoker(
             home=args.home,
             request_payload=request_payload,
             profile_plan=profile_plan,
@@ -800,40 +796,22 @@ def run_memory_aware_agent_run_invoke(args: argparse.Namespace) -> int:
     return 0 if result.invocation_state == "succeeded" else 1
 
 
-def run_memory_aware_agent_run_authority_grant(args: argparse.Namespace) -> int:
-    return run_memory_aware_agent_run_authority_command(args, operation="grant")
+def run_memory_aware_agent_run_authority_grant(args: argparse.Namespace, *, command) -> int:
+    return run_memory_aware_agent_run_authority_command(args, operation="grant", command=command)
 
 
-def run_memory_aware_agent_run_authority_revoke(args: argparse.Namespace) -> int:
-    return run_memory_aware_agent_run_authority_command(args, operation="revoke")
+def run_memory_aware_agent_run_authority_revoke(args: argparse.Namespace, *, command) -> int:
+    return run_memory_aware_agent_run_authority_command(args, operation="revoke", command=command)
 
 
 def run_memory_aware_agent_run_authority_command(
     args: argparse.Namespace,
     *,
     operation: str,
+    command,
 ) -> int:
     try:
         profile_plan = memory_aware_agent_run_profile_from_args(args)
-        commands = {
-            (
-                "grant",
-                "recall",
-            ): grant_memory_aware_agent_run_recall_authority_in_foreground,
-            (
-                "grant",
-                "observe",
-            ): grant_memory_aware_agent_run_observe_authority_in_foreground,
-            (
-                "revoke",
-                "recall",
-            ): revoke_memory_aware_agent_run_recall_authority_in_foreground,
-            (
-                "revoke",
-                "observe",
-            ): revoke_memory_aware_agent_run_observe_authority_in_foreground,
-        }
-        command = commands[(operation, args.memory_role)]
         result = command(
             home=args.home,
             profile_plan=profile_plan,
@@ -844,6 +822,9 @@ def run_memory_aware_agent_run_authority_command(
             plugin_source_roots=plugin_source_roots_from_args(args),
             actor_id=args.actor_id,
         )
+    except MemoryOperationAuthorityOutcomeUnknown:
+        print(f"Memory-aware agent run authority {operation} outcome is unknown.", file=sys.stderr)
+        return 1
     except KeyError, OSError, RuntimeError, TypeError, ValueError:
         print(f"Memory-aware agent run authority {operation} failed.", file=sys.stderr)
         return 1
@@ -860,9 +841,9 @@ def run_model_provider_account_catalog_list(args: argparse.Namespace) -> int:
     return model_provider_catalog.run_model_provider_account_catalog_list(args)
 
 
-def run_model_inference_invoke(args: argparse.Namespace) -> int:
+def run_model_inference_invoke(args: argparse.Namespace, *, invoker) -> int:
     try:
-        result = invoke_local_model_inference(
+        result = invoker(
             home=args.home,
             caller_plugin_id=args.caller_plugin_id,
             provider_id=args.provider_id,
@@ -879,62 +860,7 @@ def run_model_inference_invoke(args: argparse.Namespace) -> int:
     return 0 if local_model_inference_cli_succeeded(result) else 1
 
 
-def run_model_inference_authority_grant(args: argparse.Namespace) -> int:
-    try:
-        result = grant_model_inference_authority(
-            home=args.home,
-            caller_plugin_id=args.caller_plugin_id,
-            provider_id=args.provider_id,
-            model_id=args.model_id,
-            command_origin=LOCAL_CLI_COMMAND_ORIGIN,
-            plugin_source_roots=plugin_source_roots_from_args(args),
-            actor_id=args.actor_id,
-        )
-    except ModelInferenceAuthorityCommandError as exc:
-        print(str(exc), file=sys.stderr)
-        return 1
-
-    print_model_inference_authority_command_result(result)
-    return 0
-
-
-def run_model_inference_authority_revoke(args: argparse.Namespace) -> int:
-    try:
-        result = revoke_model_inference_authority(
-            home=args.home,
-            caller_plugin_id=args.caller_plugin_id,
-            provider_id=args.provider_id,
-            model_id=args.model_id,
-            command_origin=LOCAL_CLI_COMMAND_ORIGIN,
-            plugin_source_roots=plugin_source_roots_from_args(args),
-            actor_id=args.actor_id,
-        )
-    except ModelInferenceAuthorityCommandError as exc:
-        print(str(exc), file=sys.stderr)
-        return 1
-
-    print_model_inference_authority_command_result(result)
-    return 0
-
-
-def run_model_embedding_authority_grant(args: argparse.Namespace) -> int:
-    return run_model_embedding_authority_command(args, operation="grant")
-
-
-def run_model_embedding_authority_revoke(args: argparse.Namespace) -> int:
-    return run_model_embedding_authority_command(args, operation="revoke")
-
-
-def run_model_embedding_authority_command(
-    args: argparse.Namespace,
-    *,
-    operation: str,
-) -> int:
-    command = (
-        grant_model_embedding_authority
-        if operation == "grant"
-        else revoke_model_embedding_authority
-    )
+def run_model_inference_authority_grant(args: argparse.Namespace, *, command) -> int:
     try:
         result = command(
             home=args.home,
@@ -945,6 +871,60 @@ def run_model_embedding_authority_command(
             plugin_source_roots=plugin_source_roots_from_args(args),
             actor_id=args.actor_id,
         )
+    except ModelInferenceAuthorityCommandError as exc:
+        print(str(exc), file=sys.stderr)
+        return 1
+
+    print_model_inference_authority_command_result(result)
+    return 0
+
+
+def run_model_inference_authority_revoke(args: argparse.Namespace, *, command) -> int:
+    try:
+        result = command(
+            home=args.home,
+            caller_plugin_id=args.caller_plugin_id,
+            provider_id=args.provider_id,
+            model_id=args.model_id,
+            command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+            plugin_source_roots=plugin_source_roots_from_args(args),
+            actor_id=args.actor_id,
+        )
+    except ModelInferenceAuthorityCommandError as exc:
+        print(str(exc), file=sys.stderr)
+        return 1
+
+    print_model_inference_authority_command_result(result)
+    return 0
+
+
+def run_model_embedding_authority_grant(args: argparse.Namespace, *, command) -> int:
+    return run_model_embedding_authority_command(args, operation="grant", command=command)
+
+
+def run_model_embedding_authority_revoke(args: argparse.Namespace, *, command) -> int:
+    return run_model_embedding_authority_command(args, operation="revoke", command=command)
+
+
+def run_model_embedding_authority_command(
+    args: argparse.Namespace,
+    *,
+    operation: str,
+    command,
+) -> int:
+    try:
+        result = command(
+            home=args.home,
+            caller_plugin_id=args.caller_plugin_id,
+            provider_id=args.provider_id,
+            model_id=args.model_id,
+            command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+            plugin_source_roots=plugin_source_roots_from_args(args),
+            actor_id=args.actor_id,
+        )
+    except ModelEmbeddingAuthorityOutcomeUnknown:
+        print(f"Model embedding authority {operation} outcome is unknown.", file=sys.stderr)
+        return 1
     except OSError, RuntimeError, TypeError, ValueError:
         print(f"Model embedding authority {operation} failed.", file=sys.stderr)
         return 1

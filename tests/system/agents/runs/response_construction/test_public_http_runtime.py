@@ -27,9 +27,6 @@ from branespace.app.services.agents.runs.sequential.http.commands.commands impor
 from branespace.app.services.agents.runs.sequential.http.commands.idempotency import (
     SequentialHttpIdempotencyCoordinator,
 )
-from branespace.app.services.agents.runs.sequential.http.commands.sqlite_metadata import (
-    SQLiteSequentialHttpDurableMetadataAdapter,
-)
 from branespace.app.services.agents.runs.sequential.http.construction import (
     production_owner as owner_module,
 )
@@ -38,9 +35,6 @@ from branespace.app.services.agents.runs.sequential.http.construction.commands i
 )
 from branespace.app.services.agents.runs.sequential.http.construction.production_owner import (
     ProductionSequentialHttpResponseConstructionChallengeOwnerFactory,
-)
-from branespace.app.services.agents.runs.sequential.http.construction.sqlite_metadata import (
-    SQLiteSequentialHttpResponseConstructionMetadataAdapter,
 )
 from branespace.app.services.computer_executions.custody.gates import (
     ComputerExecutionProcessGates,
@@ -79,8 +73,15 @@ from tests.integration.agents.runs.sequential.admission.test_http_preparation im
 from tests.support.agents.sequential.runtime import (
     sequential_runtime_fixture,
 )
+from tests.support.agents.storage_inspection.commands import (
+    SQLiteSequentialHttpDurableMetadataAdapter,
+)
+from tests.support.agents.storage_inspection.construction import (
+    SQLiteSequentialHttpResponseConstructionMetadataAdapter,
+)
 from tests.support.http.fakes import StaticStatusService
 from tests.support.secrets.recording_vault import RecordingReadWriteVault
+from tests.support.substrate.home import sqlite_storage_provider
 
 _AUTHORIZATION = "Bearer local-secret"
 _ORIGIN = "http://127.0.0.1:8766"
@@ -130,6 +131,8 @@ class SequentialResponseConstructionPublicHttpRuntimeTests(unittest.TestCase):
                     )
                     challenge = read_durable_sequential_run_response_construction_challenge(
                         app_home=fixture.app_home,
+                        storage_provider=sqlite_storage_provider(fixture.app_home),
+                        expected_history=None,
                         challenge_id=prepare_result.challenge_packet.challenge_id,
                     )
                     self.assertIsNotNone(challenge)
@@ -256,19 +259,24 @@ def _http_graph(fixture, *, presenter) -> _HttpGraph:
     )
     v1_commands = SequentialHttpAgentRunCommandCoordinator(
         custody_manager=custody,
-        idempotency_coordinator=SequentialHttpIdempotencyCoordinator(home=app_home),
+        idempotency_coordinator=SequentialHttpIdempotencyCoordinator(
+            storage_provider=sqlite_storage_provider(app_home)
+        ),
         metadata_classifier=metadata,
         start_preflight_reader=metadata,
         cancellation_preflight_reader=metadata,
     )
     response_commands = SequentialHttpResponseConstructionCommandCoordinator(
         custody_manager=custody,
-        idempotency_coordinator=SequentialHttpIdempotencyCoordinator(home=app_home),
+        idempotency_coordinator=SequentialHttpIdempotencyCoordinator(
+            storage_provider=sqlite_storage_provider(app_home)
+        ),
         metadata_reader=SQLiteSequentialHttpResponseConstructionMetadataAdapter(app_home=app_home),
     )
     lanes = SequentialHttpServerExecutionLanes()
     endpoint = AppSequentialAgentRunsHttpEndpoint(
         app_home=app_home,
+        storage_provider=sqlite_storage_provider(app_home),
         plugin_source_roots=(fixture.source_root,),
         mounted_runtime=fixture.mounted_runtime,
         authority_scope=authority_scope,

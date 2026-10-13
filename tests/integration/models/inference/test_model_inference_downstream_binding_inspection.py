@@ -24,12 +24,12 @@ from branespace.bootstrap.home.paths import ensure_home
 from branespace.data_layer.sqlite.database.manager import (
     connect_database,
     database_path,
-    initialize_database,
 )
 from branespace.data_layer.sqlite.extensions.plugins.store import SQLitePluginLifecycleStore
 from branespace.data_layer.sqlite.substrate.events.store import SQLiteEventStore
 from branespace.kernel.domain.governance.commands import LOCAL_CLI_COMMAND_ORIGIN
 from branespace.kernel.domain.models.model_inference import MODEL_INFER_CAPABILITY_NAME
+from tests.support.substrate.home import initialized_home, sqlite_storage_provider
 
 COMPOSITE_PLUGIN_ID = "ai.branespace.fixture.agentic_engine_runtime"
 COMPOSITE_PROVIDER_ID = "ai.branespace.fixture.agentic_engine_runtime.model_infer"
@@ -46,13 +46,14 @@ class ModelInferenceDownstreamBindingInspectionTests(unittest.TestCase):
 
             result = inspect_model_inference_downstream_binding(
                 home=app_home,
+                storage_provider=sqlite_storage_provider(app_home),
                 primary_provider_id=COMPOSITE_PROVIDER_ID,
                 downstream_provider_id=DOWNSTREAM_PROVIDER_ID,
                 plugin_source_roots=(Path(tmpdir) / "plugins",),
             )
 
             self.assertEqual(result.app_home, app_home.resolve())
-            self.assertEqual(result.database_error, "database missing")
+            self.assertEqual(result.database_error, "Model binding storage is unavailable.")
             self.assertIsNone(result.runtime_lifecycle_error)
             self.assertIsNone(result.runtime_activation_error)
             self.assertEqual(result.runtime_failed_import_count, 0)
@@ -79,6 +80,7 @@ class ModelInferenceDownstreamBindingInspectionTests(unittest.TestCase):
 
             result = inspect_model_inference_downstream_binding(
                 home=app_home,
+                storage_provider=sqlite_storage_provider(app_home),
                 primary_provider_id=COMPOSITE_PROVIDER_ID,
                 downstream_provider_id=DOWNSTREAM_PROVIDER_ID,
                 plugin_source_roots=(root / "missing-plugins",),
@@ -121,6 +123,7 @@ class ModelInferenceDownstreamBindingInspectionTests(unittest.TestCase):
 
             result = inspect_model_inference_downstream_binding(
                 home=app_home,
+                storage_provider=sqlite_storage_provider(app_home),
                 primary_provider_id=COMPOSITE_PROVIDER_ID,
                 downstream_provider_id=DOWNSTREAM_PROVIDER_ID,
                 plugin_source_roots=(plugin_source_root,),
@@ -184,6 +187,7 @@ class ModelInferenceDownstreamBindingInspectionTests(unittest.TestCase):
 
             result = inspect_model_inference_downstream_binding(
                 home=app_home,
+                storage_provider=sqlite_storage_provider(app_home),
                 primary_provider_id=COMPOSITE_PROVIDER_ID,
                 downstream_provider_id=None,
                 plugin_source_roots=(plugin_source_root,),
@@ -232,6 +236,7 @@ class ModelInferenceDownstreamBindingInspectionTests(unittest.TestCase):
 
             result = inspect_model_inference_downstream_binding(
                 home=app_home,
+                storage_provider=sqlite_storage_provider(app_home),
                 primary_provider_id=DOWNSTREAM_PROVIDER_ID,
                 downstream_provider_id=None,
                 plugin_source_roots=(plugin_source_root,),
@@ -282,6 +287,7 @@ class ModelInferenceDownstreamBindingInspectionTests(unittest.TestCase):
 
             result = inspect_model_inference_downstream_binding(
                 home=app_home,
+                storage_provider=sqlite_storage_provider(app_home),
                 primary_provider_id=DOWNSTREAM_PROVIDER_ID,
                 downstream_provider_id=COMPOSITE_PROVIDER_ID,
                 plugin_source_roots=(plugin_source_root,),
@@ -323,6 +329,7 @@ class ModelInferenceDownstreamBindingInspectionTests(unittest.TestCase):
 
             inspect_model_inference_downstream_binding(
                 home=app_home,
+                storage_provider=sqlite_storage_provider(app_home),
                 primary_provider_id=COMPOSITE_PROVIDER_ID,
                 downstream_provider_id=DOWNSTREAM_PROVIDER_ID,
                 plugin_source_roots=(plugin_source_root,),
@@ -330,12 +337,6 @@ class ModelInferenceDownstreamBindingInspectionTests(unittest.TestCase):
 
             self.assertEqual(event_types(app_home), before_events)
             self.assertEqual(lifecycle_states(app_home), before_lifecycle)
-
-
-def initialized_home(root: Path) -> Path:
-    app_home = ensure_home(root / ".branespace")
-    initialize_database(app_home)
-    return app_home
 
 
 def install_enable_activate_plugin(

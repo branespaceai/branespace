@@ -6,10 +6,8 @@ import hmac
 import json
 import secrets
 from collections.abc import Callable, Mapping
-from contextlib import closing
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
-from pathlib import Path
 from threading import Event, Lock
 from typing import Any
 from uuid import uuid4
@@ -17,28 +15,23 @@ from uuid import uuid4
 from branespace.app.services.agents.sessions.lifecycle.command_support import (
     _require_current_claim,
 )
+from branespace.app.services.agents.sessions.lifecycle.personal_storage import (
+    require_personal_scope,
+    require_private_turn_in_session,
+)
 from branespace.app.services.governance.local_access.web_shell_presenter import (
     InMemoryWebShellPresenterRegistry,
     WebShellPresenterProof,
     WebShellPresenterProofTarget,
 )
-from branespace.data_layer.sqlite.agents.conversation_turns.run_limits import (
-    read_sequential_conversation_run_limits,
-)
-from branespace.data_layer.sqlite.agents.conversation_turns.store import SQLiteAgentSessionTurnStore
-from branespace.data_layer.sqlite.database.manager import (
-    connect_existing_database,
-    connect_readonly_database,
-    database_path,
-)
-from branespace.data_layer.sqlite.substrate.events.store import SQLiteEventStore
-from branespace.data_layer.sqlite.transactions.snapshots import sqlite_read_snapshot
-from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
 from branespace.kernel.domain.agents.sequential.admission.sequential_run_challenges import (
     SEQUENTIAL_RUN_ACTOR_ID,
 )
 from branespace.kernel.domain.agents.sessions.response_construction import (
     validate_construction_display,
+)
+from branespace.kernel.domain.agents.sessions.session_run_limits import (
+    run_limits_from_accepted_event,
 )
 from branespace.kernel.domain.agents.sessions.session_turns import (
     AGENT_SESSION_SEQUENTIAL_CONTEXTUAL_TOOLS_EXECUTION_PROFILE,
@@ -49,6 +42,8 @@ from branespace.kernel.domain.agents.sessions.session_turns import (
 )
 from branespace.kernel.domain.capabilities.contract_encoding import canonical_json_bytes
 from branespace.kernel.domain.substrate.json_values import freeze_json_like
+from branespace.kernel.domain.substrate.storage import CoreHistoryAdmission
+from branespace.kernel.ports.agents.conversation_storage import ConversationStorageProvider
 
 REVIEW_SCHEMA_ID = "conversation.turn.response_construction_review.v1"
 PLAN_SCHEMA_ID = "conversation.turn.response_construction_plan.v1"
@@ -87,13 +82,15 @@ class ConversationConstructionReviews:
     def __init__(
         self,
         *,
-        home: Path,
+        storage_provider: ConversationStorageProvider,
+        expected_history: CoreHistoryAdmission,
         presenter_registry: InMemoryWebShellPresenterRegistry,
         authority_scope: str,
         shell_origin: str,
         host_generation_id: str,
     ) -> None:
-        self._home = home
+        self._storage_provider = storage_provider
+        self._expected_history = expected_history
         self._presenters = presenter_registry
         self._authority_scope = authority_scope
         self._shell_origin = shell_origin
@@ -141,10 +138,12 @@ class ConversationConstructionReviews:
         self._require_surface(authority_scope, shell_origin, presenter_session_id)
         with self._lock:
             pending = self._pending.get(turn_id)
-        with closing(connect_readonly_database(database_path(self._home))) as connection:
-            current = SQLiteAgentSessionTurnStore(connection).get(turn_id)
+        with self._storage_provider.session(readonly=True) as session, session.read_snapshot():
+            session.history.require_current(self._expected_history)
+            current = session.turns.get(turn_id)
             if current is None or current.conversation_id != session_id:
                 raise ConversationConstructionReviewError()
+            require_private_turn_in_session(session, current)
             terminal = current.state not in {
                 AgentSessionTurnState.QUEUED,
                 AgentSessionTurnState.RUNNING,
@@ -156,8 +155,8 @@ class ConversationConstructionReviews:
                     AGENT_SESSION_SEQUENTIAL_TOOLS_EXECUTION_PROFILE,
                     AGENT_SESSION_SEQUENTIAL_CONTEXTUAL_TOOLS_EXECUTION_PROFILE,
                 }
-                and read_sequential_conversation_run_limits(
-                    connection, claimed=current
+                and run_limits_from_accepted_event(
+                    session.events.get_event(current.accepted_event_id), claimed=current
                 ).response_operators
                 is not None
             )
@@ -219,21 +218,24 @@ class ConversationConstructionReviews:
                 pending.decision = "unavailable"
                 try:
                     with (
-                        closing(connect_existing_database(database_path(self._home))) as connection,
-                        SQLiteUnitOfWork(connection).transaction(),
+                        self._storage_provider.session() as session,
+                        session.transaction() as scope,
                     ):
-                        self._require_claim(pending.claimed, connection=connection)
-                        event = SQLiteEventStore(connection).append(
+                        session.require_participants(scope)
+                        self._require_claim(pending.claimed, session=session, scope=scope)
+                        event = session.events.append(
                             event_type=DECISION_EVENT_TYPE,
                             actor_id=SEQUENTIAL_RUN_ACTOR_ID,
                             source=AGENT_SESSION_TURN_EVENT_SOURCE,
                             payload=self._decision_payload(pending, exact.decision),
                         )
-                    with closing(
-                        connect_readonly_database(database_path(self._home))
-                    ) as connection:
-                        self._require_claim(pending.claimed, connection=connection)
-                        persisted = SQLiteEventStore(connection).get_event(event.id)
+                        session.require_participants(scope)
+                    with (
+                        self._storage_provider.session(readonly=True) as session,
+                        session.read_snapshot(),
+                    ):
+                        self._require_claim(pending.claimed, session=session)
+                        persisted = session.events.get_event(event.id)
                         if persisted != event:
                             raise ConversationConstructionReviewError()
                     pending.decision = exact.decision
@@ -281,10 +283,10 @@ class ConversationConstructionReviews:
                 raise ConversationConstructionReviewError()
         self._require_presenter(review.plan)
         with (
-            closing(connect_readonly_database(database_path(self._home))) as connection,
-            sqlite_read_snapshot(connection),
+            self._storage_provider.session(readonly=True) as session,
+            session.read_snapshot(),
         ):
-            self._require_approval_event(connection, pending, review)
+            self._require_approval_event(session, pending, review)
 
     def finish(self, *, turn_id: str) -> None:
         with self._lock:
@@ -295,9 +297,11 @@ class ConversationConstructionReviews:
 
     def _make_plan(self, claimed, prepare_result, construction_display):
         construction_display = validate_construction_display(construction_display)
-        with closing(connect_readonly_database(database_path(self._home))) as connection:
-            self._require_claim(claimed, connection=connection)
-            selected = read_sequential_conversation_run_limits(connection, claimed=claimed)
+        with self._storage_provider.session(readonly=True) as session, session.read_snapshot():
+            self._require_claim(claimed, session=session)
+            selected = run_limits_from_accepted_event(
+                session.events.get_event(claimed.accepted_event_id), claimed=claimed
+            )
         if (
             selected.response_operators is None
             or tuple(construction_display["selection"]["operator_provider_ids"])
@@ -377,13 +381,25 @@ class ConversationConstructionReviews:
             plan["authority_scope"], plan["shell_origin"], plan["presenter_session_id"]
         )
 
-    def _require_claim(self, claimed, *, connection=None):
-        if connection is None:
-            with closing(connect_readonly_database(database_path(self._home))) as opened:
-                self._require_claim(claimed, connection=opened)
+    def _require_claim(self, claimed, *, session=None, scope=None):
+        if session is None:
+            with self._storage_provider.session(readonly=True) as opened, opened.read_snapshot():
+                self._require_claim(claimed, session=opened)
             return
+        session.history.require_current(self._expected_history, scope=scope)
+        current = session.personal_turns.require_personal_turn(
+            claimed.turn_id,
+            principal_scope=require_personal_scope(session),
+            allowed_profiles=(
+                AGENT_SESSION_SEQUENTIAL_TOOLS_EXECUTION_PROFILE,
+                AGENT_SESSION_SEQUENTIAL_CONTEXTUAL_TOOLS_EXECUTION_PROFILE,
+            ),
+            scope=scope,
+        )
+        if current != claimed:
+            raise ConversationConstructionReviewError()
         _require_current_claim(
-            SQLiteAgentSessionTurnStore(connection).get(claimed.turn_id),
+            current,
             claimed=claimed,
             generation_id=self._generation,
         )
@@ -402,9 +418,9 @@ class ConversationConstructionReviews:
             "decision": decision,
         }
 
-    def _require_approval_event(self, connection, pending, review):
-        self._require_claim(pending.claimed, connection=connection)
-        event = SQLiteEventStore(connection).get_event(review.event_id)
+    def _require_approval_event(self, session, pending, review):
+        self._require_claim(pending.claimed, session=session)
+        event = session.events.get_event(review.event_id)
         if (
             event is None
             or event.event_type != DECISION_EVENT_TYPE

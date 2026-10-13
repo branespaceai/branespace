@@ -6,6 +6,12 @@ Date: 2026-08-26
 
 Accepted
 
+Amended by ADR-173 on 2026-10-05 to retain content-free private deletion authority
+after the owned conversation graph is removed, without widening deletion or access.
+
+Amended by ADR-175 on 2026-10-05 for same-deployment restored-history admission:
+known later deletions remain excluded; old-history cleanup does not renew itself.
+
 Amended by ADR-144 on 2026-08-26. Permanent conversation deletion removes the
 turn-to-generated-artifact grouping relation but does not silently delete the
 independent artifact/version/content graph. Artifact deletion requires its own
@@ -84,6 +90,31 @@ idempotency record proves the prior command. An unrelated missing identity is
 not found. A reused idempotency key with different intent is rejected. A commit
 whose outcome cannot be established remains `outcome_unknown`; clients inspect
 the archived inventory before any retry.
+
+For an ADR-173 private conversation, the deletion event retains the principal,
+security space and references to the original canonical conversation and ownership
+facts. A scope-indexed tombstone projection validates those facts after graph
+removal. It is limited to the exact completed prior-command receipt and pending
+cleanup; it grants no conversation read, restoration or success for a new key.
+User-facing receipt and cleanup requests require current membership and private
+scope before receipt, candidate or object access. Service restart may resume only
+already-authorized cleanup without a current user login: a bounded scan verifies
+each original canonical ownership and deletion fact under current service
+namespace admission before selecting any candidate. This grants no content or
+audit access. Cleanup uses the selected storage owner's writer exclusion while
+checking every remaining object reference. Unresolved managed attempt custody
+blocks deletion even when the conversation turn reports `outcome_unknown`;
+independent execution and retained-attempt facts remain under their existing owner.
+No prompt, output or object bytes enter this retained authority evidence.
+
+ADR-175 restoration captures the complete current deletion tail before replacing
+the database. Known deletions newer than the backup remain content-free exclusions
+from restored disclosure; generic captain disposition cannot undo permanent
+deletion. Missing-tail disaster restoration is outside this initial profile.
+Automatic restart cleanup above is limited to the same admitted history. A later
+current-history cleanup needs the exact deletion owner's explicit admission,
+original provenance, current object-reference checks and unresolved-work fences.
+Retaining exclusions imports no bodies and triggers no object deletion by itself.
 
 Conversation deletion advances the ADR-140 conversation-corpus revision and
 invalidates disposable semantic-neighborhood projections. A deleted message is

@@ -52,6 +52,13 @@ from branespace.kernel.domain.agents.runs.agent_run_primitives import (
     _validate_required_text_fields,
     agent_run_execution_profile_is_contextual,
 )
+from branespace.kernel.domain.agents.runs.managed_execution import (
+    MANAGED_AGENT_RUN_INITIATOR_KIND,
+    MANAGED_FAILURE_CLOSURE_SCHEMA_ID,
+    MANAGED_JOB_METADATA_SCHEMA_ID,
+    MANAGED_MODEL_INTENT_SCHEMA_ID,
+    ManagedAgentRunOrigin,
+)
 from branespace.kernel.domain.models.model_inference import (
     MODEL_INFER_REQUEST_SCHEMA_ID,
     MODEL_INFER_RESPONSE_SCHEMA_ID,
@@ -73,6 +80,15 @@ from branespace.kernel.domain.substrate.branes import (
     validate_relation_participants,
 )
 from branespace.kernel.domain.substrate.json_values import to_json_compatible
+
+
+def _require_managed_fact_identity(initiator, payload) -> None:
+    if initiator.kind != MANAGED_AGENT_RUN_INITIATOR_KIND:
+        raise AgentRunContractValidationError("managed fact requires a managed initiator.")
+    ManagedAgentRunOrigin.from_payload(initiator.payload["managed"]).require_operation(
+        operation_id=payload["agent_run_invocation_id"],
+        execution_profile=payload["execution_profile"],
+    )
 
 
 def agent_run_job_metadata_payload(
@@ -134,8 +150,12 @@ def agent_run_job_metadata_payload_for_initiator(
         )
     return parse_agent_run_job_metadata_payload(
         {
-            "schema_id": AGENT_RUN_JOB_METADATA_V2_SCHEMA_ID,
-            "schema_version": AGENT_RUN_JOB_METADATA_V2_SCHEMA_VERSION,
+            "schema_id": MANAGED_JOB_METADATA_SCHEMA_ID
+            if initiator.kind == MANAGED_AGENT_RUN_INITIATOR_KIND
+            else AGENT_RUN_JOB_METADATA_V2_SCHEMA_ID,
+            "schema_version": 1
+            if initiator.kind == MANAGED_AGENT_RUN_INITIATOR_KIND
+            else AGENT_RUN_JOB_METADATA_V2_SCHEMA_VERSION,
             "agent_run_invocation_id": agent_run_invocation_id,
             "initiator": initiator.payload,
             "agent_provider_id": agent_provider_id,
@@ -152,13 +172,16 @@ def agent_run_job_metadata_payload_for_initiator(
 
 def parse_agent_run_job_metadata_payload(payload: Any) -> Mapping[str, Any]:
     candidate = _json_object(payload, "agent run job metadata")
-    if candidate.get("schema_id") == AGENT_RUN_JOB_METADATA_V2_SCHEMA_ID:
+    managed = candidate.get("schema_id") == MANAGED_JOB_METADATA_SCHEMA_ID
+    if managed or candidate.get("schema_id") == AGENT_RUN_JOB_METADATA_V2_SCHEMA_ID:
         contract_payload = _closed_durable_payload(
             candidate,
             AGENT_RUN_JOB_METADATA_V2_FIELDS,
             "agent run job metadata",
-            schema_id=AGENT_RUN_JOB_METADATA_V2_SCHEMA_ID,
-            schema_version=AGENT_RUN_JOB_METADATA_V2_SCHEMA_VERSION,
+            schema_id=MANAGED_JOB_METADATA_SCHEMA_ID
+            if managed
+            else AGENT_RUN_JOB_METADATA_V2_SCHEMA_ID,
+            schema_version=1 if managed else AGENT_RUN_JOB_METADATA_V2_SCHEMA_VERSION,
         )
         _validate_required_text_fields(
             contract_payload,
@@ -169,7 +192,9 @@ def parse_agent_run_job_metadata_payload(payload: Any) -> Mapping[str, Any]:
             ),
         )
         initiator = AgentRunInitiator.from_payload(contract_payload["initiator"])
-        if initiator.kind != AGENT_RUN_LOCAL_OPERATOR_INITIATOR_KIND:
+        if managed:
+            _require_managed_fact_identity(initiator, contract_payload)
+        elif initiator.kind != AGENT_RUN_LOCAL_OPERATOR_INITIATOR_KIND:
             raise AgentRunContractValidationError(
                 "agent run job metadata v2 requires a local operator initiator."
             )
@@ -389,8 +414,12 @@ def agent_run_model_inference_intent_payload_for_initiator(
         )
     return parse_agent_run_model_inference_intent_payload(
         {
-            "schema_id": AGENT_RUN_MODEL_INFERENCE_INTENT_V2_SCHEMA_ID,
-            "schema_version": AGENT_RUN_MODEL_INFERENCE_INTENT_V2_SCHEMA_VERSION,
+            "schema_id": MANAGED_MODEL_INTENT_SCHEMA_ID
+            if initiator.kind == MANAGED_AGENT_RUN_INITIATOR_KIND
+            else AGENT_RUN_MODEL_INFERENCE_INTENT_V2_SCHEMA_ID,
+            "schema_version": 1
+            if initiator.kind == MANAGED_AGENT_RUN_INITIATOR_KIND
+            else AGENT_RUN_MODEL_INFERENCE_INTENT_V2_SCHEMA_VERSION,
             "initiator": initiator.payload,
             **common,
         }
@@ -399,16 +428,21 @@ def agent_run_model_inference_intent_payload_for_initiator(
 
 def parse_agent_run_model_inference_intent_payload(payload: Any) -> Mapping[str, Any]:
     candidate = _json_object(payload, "agent run model inference intent")
-    if candidate.get("schema_id") == AGENT_RUN_MODEL_INFERENCE_INTENT_V2_SCHEMA_ID:
+    managed = candidate.get("schema_id") == MANAGED_MODEL_INTENT_SCHEMA_ID
+    if managed or candidate.get("schema_id") == AGENT_RUN_MODEL_INFERENCE_INTENT_V2_SCHEMA_ID:
         contract_payload = _closed_durable_payload(
             candidate,
             AGENT_RUN_MODEL_INFERENCE_INTENT_V2_FIELDS,
             "agent run model inference intent",
-            schema_id=AGENT_RUN_MODEL_INFERENCE_INTENT_V2_SCHEMA_ID,
-            schema_version=AGENT_RUN_MODEL_INFERENCE_INTENT_V2_SCHEMA_VERSION,
+            schema_id=MANAGED_MODEL_INTENT_SCHEMA_ID
+            if managed
+            else AGENT_RUN_MODEL_INFERENCE_INTENT_V2_SCHEMA_ID,
+            schema_version=1 if managed else AGENT_RUN_MODEL_INFERENCE_INTENT_V2_SCHEMA_VERSION,
         )
         initiator = AgentRunInitiator.from_payload(contract_payload["initiator"])
-        if initiator.kind != AGENT_RUN_LOCAL_OPERATOR_INITIATOR_KIND:
+        if managed:
+            _require_managed_fact_identity(initiator, contract_payload)
+        elif initiator.kind != AGENT_RUN_LOCAL_OPERATOR_INITIATOR_KIND:
             raise AgentRunContractValidationError(
                 "agent run model inference intent v2 requires a local operator initiator."
             )
@@ -585,8 +619,12 @@ def agent_run_failure_closure_payload_for_initiator(
         )
     return parse_agent_run_failure_closure_payload(
         {
-            "schema_id": AGENT_RUN_FAILURE_CLOSURE_V2_SCHEMA_ID,
-            "schema_version": AGENT_RUN_FAILURE_CLOSURE_V2_SCHEMA_VERSION,
+            "schema_id": MANAGED_FAILURE_CLOSURE_SCHEMA_ID
+            if initiator.kind == MANAGED_AGENT_RUN_INITIATOR_KIND
+            else AGENT_RUN_FAILURE_CLOSURE_V2_SCHEMA_ID,
+            "schema_version": 1
+            if initiator.kind == MANAGED_AGENT_RUN_INITIATOR_KIND
+            else AGENT_RUN_FAILURE_CLOSURE_V2_SCHEMA_VERSION,
             "initiator": initiator.payload,
             **common,
         }
@@ -595,16 +633,21 @@ def agent_run_failure_closure_payload_for_initiator(
 
 def parse_agent_run_failure_closure_payload(payload: Any) -> Mapping[str, Any]:
     candidate = _json_object(payload, "agent run failure closure")
-    if candidate.get("schema_id") == AGENT_RUN_FAILURE_CLOSURE_V2_SCHEMA_ID:
+    managed = candidate.get("schema_id") == MANAGED_FAILURE_CLOSURE_SCHEMA_ID
+    if managed or candidate.get("schema_id") == AGENT_RUN_FAILURE_CLOSURE_V2_SCHEMA_ID:
         contract_payload = _closed_durable_payload(
             candidate,
             AGENT_RUN_FAILURE_CLOSURE_V2_FIELDS,
             "agent run failure closure",
-            schema_id=AGENT_RUN_FAILURE_CLOSURE_V2_SCHEMA_ID,
-            schema_version=AGENT_RUN_FAILURE_CLOSURE_V2_SCHEMA_VERSION,
+            schema_id=MANAGED_FAILURE_CLOSURE_SCHEMA_ID
+            if managed
+            else AGENT_RUN_FAILURE_CLOSURE_V2_SCHEMA_ID,
+            schema_version=1 if managed else AGENT_RUN_FAILURE_CLOSURE_V2_SCHEMA_VERSION,
         )
         initiator = AgentRunInitiator.from_payload(contract_payload["initiator"])
-        if initiator.kind != AGENT_RUN_LOCAL_OPERATOR_INITIATOR_KIND:
+        if managed:
+            _require_managed_fact_identity(initiator, contract_payload)
+        elif initiator.kind != AGENT_RUN_LOCAL_OPERATOR_INITIATOR_KIND:
             raise AgentRunContractValidationError(
                 "agent run failure closure v2 requires a local operator initiator."
             )

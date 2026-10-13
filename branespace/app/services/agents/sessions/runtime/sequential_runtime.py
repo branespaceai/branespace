@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable, Mapping
-from contextlib import closing, suppress
+from contextlib import suppress
 from dataclasses import dataclass, field
 from pathlib import Path
 from threading import Lock
@@ -68,6 +68,10 @@ from branespace.app.services.agents.sessions.context.turn_context import (
 from branespace.app.services.agents.sessions.context.turn_context import (
     turn_binding as _turn_binding,
 )
+from branespace.app.services.agents.sessions.lifecycle.personal_storage import (
+    require_personal_scope,
+)
+from branespace.app.services.agents.tools.preparation.storage import runtime_storage_provider
 from branespace.app.services.computer_executions.direct.queries import (
     ComputerExecutionQueryUnavailableError,
     durable_quarantined_computer_resource_lock_ids,
@@ -90,20 +94,6 @@ from branespace.app.services.governance.local_access.web_shell_presenter import 
     WebShellPresenterSessionBinding,
 )
 from branespace.bootstrap.home.paths import resolve_home
-from branespace.data_layer.sqlite.agents.conversation_turns.run_limits import (
-    read_sequential_conversation_run_limits,
-)
-from branespace.data_layer.sqlite.agents.conversation_turns.store import (
-    SQLiteAgentSessionTurnStore,
-)
-from branespace.data_layer.sqlite.agents.sequential_presets.store import (
-    SQLiteSequentialAgentRunCompositionPresetStore,
-)
-from branespace.data_layer.sqlite.database.manager import (
-    connect_existing_database,
-    connect_readonly_database,
-    database_path,
-)
 from branespace.kernel.domain.agents.presets.composition_presets import (
     AgentRunCompositionPresetStatus,
 )
@@ -134,6 +124,9 @@ from branespace.kernel.domain.agents.sequential.admission.sequential_run_challen
 )
 from branespace.kernel.domain.agents.sequential.contracts.sequential_contract_primitives import (
     AgentRunSequentialContractValidationError,
+)
+from branespace.kernel.domain.agents.sessions.session_run_limits import (
+    run_limits_from_accepted_event,
 )
 from branespace.kernel.domain.agents.sessions.session_turns import (
     AGENT_SESSION_SEQUENTIAL_CONTEXTUAL_TOOLS_EXECUTION_PROFILE,
@@ -254,6 +247,8 @@ class ProductionAgentSessionSequentialRunner:
         self._shell_origin = shell_origin
         self._presenter_registry = presenter_registry
         self._runtime_snapshot = runtime_snapshot
+        self._storage_provider = runtime_storage_provider(self._app_home, runtime_snapshot)
+        self._expected_history = runtime_snapshot._publication_metadata.history
         self._computer_resources = computer_resources
         self._challenge_custody = challenge_custody
         self._command_coordinator = command_coordinator
@@ -263,7 +258,8 @@ class ProductionAgentSessionSequentialRunner:
         self._mounted_runtime = mounted_runtime
         self._plugin_source_roots = tuple(plugin_source_roots)
         self._construction_reviews = ConversationConstructionReviews(
-            home=self._app_home,
+            storage_provider=self._storage_provider,
+            expected_history=self._expected_history,
             presenter_registry=presenter_registry,
             authority_scope=authority_scope,
             shell_origin=shell_origin,
@@ -357,7 +353,12 @@ class ProductionAgentSessionSequentialRunner:
                 state="unavailable",
                 reason_code="web_operation_presenter_unavailable",
             )
-        preset = self._current_preset(claimed)
+        try:
+            preset = self._current_preset(claimed)
+        except Exception:
+            return AgentSessionSequentialRunResult(
+                state="unavailable", reason_code="sequential_run_preparation_unavailable"
+            )
         request_payload: dict[str, Any] = {
             "schema_version": 1,
             "goal": [{"type": "text", "text": block} for block in goal_text_blocks],
@@ -455,6 +456,8 @@ class ProductionAgentSessionSequentialRunner:
         try:
             durable = read_durable_sequential_run_challenge(
                 app_home=self._app_home,
+                storage_provider=self._storage_provider,
+                expected_history=self._expected_history,
                 challenge_id=challenge_id,
             )
             if durable is None:
@@ -479,6 +482,8 @@ class ProductionAgentSessionSequentialRunner:
                     )
                     construction = ConversationTurnConstruction(
                         home=self._app_home,
+                        storage_provider=self._storage_provider,
+                        expected_history=self._expected_history,
                         claimed=claimed,
                         prepared=selected,
                         review=review,
@@ -492,10 +497,13 @@ class ProductionAgentSessionSequentialRunner:
                     )
             receipt = apply_implicit_per_operation_sequential_run_challenge_approval_with_receipt(
                 app_home=self._app_home,
+                storage_provider=self._storage_provider,
+                expected_history=self._expected_history,
                 expected=durable,
                 prepare_result=prepared,
-                authority_revalidator=lambda connection: self._revalidate_turn(
-                    connection,
+                storage_authority_revalidator=lambda session, scope: self._revalidate_turn(
+                    session,
+                    scope=scope,
                     claimed=claimed,
                     prepare_request=request,
                     conversation_history=conversation_history,
@@ -653,11 +661,33 @@ class ProductionAgentSessionSequentialRunner:
             ),
         )
 
-    def _run_limits(self, claimed, *, connection=None):
-        if connection is not None:
-            return read_sequential_conversation_run_limits(connection, claimed=claimed)
-        with closing(connect_readonly_database(database_path(self._app_home))) as connection:
-            return read_sequential_conversation_run_limits(connection, claimed=claimed)
+    def _run_limits(self, claimed, *, session=None):
+        if session is None:
+            with self._storage_provider.session(readonly=True) as opened, opened.read_snapshot():
+                opened.history.require_current(self._expected_history)
+                self._require_turn(opened, claimed)
+                return self._run_limits(claimed, session=opened)
+        return run_limits_from_accepted_event(
+            session.events.get_event(claimed.accepted_event_id), claimed=claimed
+        )
+
+    def _require_turn(self, session, claimed, *, scope=None):
+        current = session.personal_turns.require_personal_turn(
+            claimed.turn_id,
+            principal_scope=require_personal_scope(session),
+            allowed_profiles=(
+                AGENT_SESSION_SEQUENTIAL_TOOLS_EXECUTION_PROFILE,
+                AGENT_SESSION_SEQUENTIAL_CONTEXTUAL_TOOLS_EXECUTION_PROFILE,
+            ),
+            scope=scope,
+        )
+        if (
+            current != claimed
+            or current.state is not AgentSessionTurnState.RUNNING
+            or current.claimed_generation_id != self._host_generation_id
+        ):
+            raise RuntimeError("durable conversation turn selection changed")
+        return current
 
     def challenge_id_for_turn(self, *, turn_id: str) -> str | None:
         with self._lock:
@@ -684,6 +714,8 @@ class ProductionAgentSessionSequentialRunner:
         with suppress(Exception):
             invalidate_durable_sequential_run_challenge(
                 app_home=self._app_home,
+                storage_provider=self._storage_provider,
+                expected_history=self._expected_history,
                 expected=durable,
                 invalidation_code=SequentialRunSupervisedChallengeInvalidationCode.PRESENTER_DENIED,
                 transitioned_at=datetime.now(UTC)
@@ -708,10 +740,9 @@ class ProductionAgentSessionSequentialRunner:
         )
 
     def _current_preset(self, claimed: AgentSessionTurnRecord):
-        with closing(connect_existing_database(database_path(self._app_home))) as connection:
-            preset = SQLiteSequentialAgentRunCompositionPresetStore(connection).get(
-                claimed.selection.preset_id
-            )
+        with self._storage_provider.session(readonly=True) as session, session.read_snapshot():
+            session.history.require_current(self._expected_history)
+            preset = session.sequential_presets.get(claimed.selection.preset_id)
         if (
             preset is None
             or preset.status is not AgentRunCompositionPresetStatus.ACTIVE
@@ -733,7 +764,10 @@ class ProductionAgentSessionSequentialRunner:
             else self._computer_resources
         )
         document = preset.document
-        quarantine_ids = durable_quarantined_computer_resource_lock_ids(home=self._app_home)
+        quarantine_ids = durable_quarantined_computer_resource_lock_ids(
+            home=self._app_home,
+            storage_provider=self._storage_provider,
+        )
         if type(document) is SequentialAgentRunCompositionPresetDocumentV5:
             selection_id = document.computer_selection_id
         elif type(document) is SequentialAgentRunCompositionPresetDocumentV4:
@@ -746,7 +780,7 @@ class ProductionAgentSessionSequentialRunner:
                 )
             except MountedComputerResourcesUnavailable:
                 selection_id = resolve_legacy_v4_computer_selection_from_managed_lineage(
-                    home=self._app_home,
+                    storage_provider=self._storage_provider,
                     preset_id=preset.preset_id,
                     preset_revision=preset.revision,
                     computer_resource_reference=document.computer_resource_reference,
@@ -762,17 +796,18 @@ class ProductionAgentSessionSequentialRunner:
 
     def _revalidate_turn(
         self,
-        connection,
+        session,
         *,
+        scope,
         claimed: AgentSessionTurnRecord,
         prepare_request: SequentialRunPrepareRequest,
         conversation_history: AgentRunConversationHistorySource,
         workspace: AgentSessionOperationWorkspace,
     ) -> None:
-        current = SQLiteAgentSessionTurnStore(connection).get(claimed.turn_id)
-        preset = SQLiteSequentialAgentRunCompositionPresetStore(connection).get(
-            claimed.selection.preset_id
-        )
+        session.require_participants(scope)
+        session.history.require_current(self._expected_history, scope=scope)
+        current = self._require_turn(session, claimed, scope=scope)
+        preset = session.sequential_presets.get(claimed.selection.preset_id)
         if (
             current != claimed
             or current.state is not AgentSessionTurnState.RUNNING
@@ -791,7 +826,7 @@ class ProductionAgentSessionSequentialRunner:
                 name: prepare_request.payload[name]
                 for name in ("computer_allowance", "delegation_lifetime_seconds")
             }
-            != self._run_limits(claimed, connection=connection).payload()
+            != self._run_limits(claimed, session=session).payload()
             or prepare_request.payload["resource_reference"]
             != self._resolve_computer_resource_reference(preset)
             or (

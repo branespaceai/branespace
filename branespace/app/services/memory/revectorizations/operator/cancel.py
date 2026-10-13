@@ -1,26 +1,11 @@
 from __future__ import annotations
 
-from contextlib import closing
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
-from typing import Any
 from uuid import UUID
 
 from branespace.bootstrap.home.paths import resolve_home
-from branespace.data_layer.sqlite.database.manager import (
-    DATABASE_OPERATION_ERRORS,
-    connect_existing_database,
-    database_path,
-)
-from branespace.data_layer.sqlite.extensions.runtime.store import SQLiteRuntimeStore
-from branespace.data_layer.sqlite.governance.command_idempotency import (
-    SQLiteCommandIdempotencyRegistry,
-)
-from branespace.data_layer.sqlite.memory.revectorizations import (
-    SQLiteMemoryRevectorizeJobAuthorizationStore,
-)
-from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
 from branespace.kernel.domain.extensions.runtime import (
     Job,
     JobState,
@@ -52,8 +37,12 @@ from branespace.kernel.domain.memory.revectorization_primitives import (
     MEMORY_REVECTORIZE_JOB_TYPE,
     MemoryRevectorizationValidationError,
 )
+from branespace.kernel.ports.agents.conversation_storage import ConversationStorageProvider
+from branespace.kernel.ports.extensions.runtime import RuntimeStore
+from branespace.kernel.ports.governance.command_idempotency import CommandIdempotencyRegistry
 from branespace.kernel.ports.memory.memory_revectorizations import (
     MemoryRevectorizeJobAuthorizationRecord,
+    MemoryRevectorizeJobAuthorizationStore,
 )
 from branespace.kernel.ports.substrate.transactions import TransactionOutcomeUnknownError
 from branespace.kernel.services.commands import CommandPolicy, CommandPolicyDenied
@@ -132,6 +121,7 @@ def _utc_now() -> datetime:
 
 def cancel_memory_revectorization_from_local_operator(
     *,
+    storage_provider: ConversationStorageProvider,
     home: Path | None,
     job_id: str,
     actor_id: str | None = None,
@@ -139,6 +129,7 @@ def cancel_memory_revectorization_from_local_operator(
     """Request cancellation through the trusted local CLI without a retry key."""
 
     return _cancel_memory_revectorization(
+        storage_provider=storage_provider,
         home=home,
         job_id=job_id,
         actor_id=actor_id,
@@ -150,6 +141,7 @@ def cancel_memory_revectorization_from_local_operator(
 
 def _cancel_memory_revectorization_from_local_http(
     *,
+    storage_provider: ConversationStorageProvider,
     home: Path | None,
     job_id: str,
     verified_authority_scope: str,
@@ -159,6 +151,7 @@ def _cancel_memory_revectorization_from_local_http(
     """Request cancellation after the HTTP surface has verified its bearer."""
 
     return _cancel_memory_revectorization(
+        storage_provider=storage_provider,
         home=home,
         job_id=job_id,
         actor_id=actor_id,
@@ -170,6 +163,7 @@ def _cancel_memory_revectorization_from_local_http(
 
 def _cancel_memory_revectorization(
     *,
+    storage_provider: ConversationStorageProvider,
     home: Path | None,
     job_id: str,
     actor_id: str | None,
@@ -189,8 +183,6 @@ def _cancel_memory_revectorization(
         )
         exact_job_id = _require_job_id(job_id)
         app_home = resolve_home(home)
-        if not database_path(app_home).is_file():
-            raise _MemoryRevectorizationCancelUnavailable
         exact_http_scope, exact_idempotency_key = _validate_http_inputs(
             command_origin=decision.origin,
             verified_authority_scope=verified_authority_scope,
@@ -234,6 +226,7 @@ def _cancel_memory_revectorization(
         )
 
     persisted = _persist_cancel(
+        storage_provider=storage_provider,
         app_home=app_home,
         job_id=exact_job_id,
         command_origin=decision.origin,
@@ -250,6 +243,7 @@ def _cancel_memory_revectorization(
 
 def _persist_cancel(
     *,
+    storage_provider: ConversationStorageProvider,
     app_home: Path,
     job_id: str,
     command_origin: str,
@@ -267,10 +261,10 @@ def _persist_cancel(
         now_value = _utc_now()
         now = _timestamp_string(now_value)
         expires_at = _timestamp_string(now_value + IDEMPOTENCY_TTL)
-        with closing(connect_existing_database(database_path(app_home))) as connection:
-            transactions = SQLiteUnitOfWork(connection)
-            runtime_store = SQLiteRuntimeStore(connection)
-            authorization_store = SQLiteMemoryRevectorizeJobAuthorizationStore(connection)
+        with storage_provider.session() as session:
+            transactions = session
+            runtime_store = session.runtime
+            authorization_store = session.memory_authorizations
             try:
                 with transactions.transaction():
                     target = _load_exact_cancel_target(
@@ -284,7 +278,7 @@ def _persist_cancel(
                         target=target,
                     )
                     reservation = _reserve_http_idempotency(
-                        connection=connection,
+                        registry=session.idempotency,
                         scope=idempotency_scope,
                         idempotency_key=idempotency_key,
                         request_digest=request_digest,
@@ -303,7 +297,7 @@ def _persist_cancel(
                         now=now,
                     )
                     final_record = _complete_http_idempotency(
-                        connection=connection,
+                        registry=session.idempotency,
                         scope=idempotency_scope,
                         idempotency_key=idempotency_key,
                         target=target,
@@ -344,11 +338,6 @@ def _persist_cancel(
             state="outcome_unknown",
             reason=OUTCOME_UNKNOWN_REASON,
         )
-    except DATABASE_OPERATION_ERRORS:
-        return _PersistedMemoryRevectorizationCancel(
-            state="unavailable",
-            reason=UNAVAILABLE_REASON,
-        )
     except MemoryRevectorizationValidationError:
         return _PersistedMemoryRevectorizationCancel(
             state="unavailable",
@@ -363,8 +352,8 @@ def _persist_cancel(
 
 def _load_exact_cancel_target(
     *,
-    runtime_store: SQLiteRuntimeStore,
-    authorization_store: SQLiteMemoryRevectorizeJobAuthorizationStore,
+    runtime_store: RuntimeStore,
+    authorization_store: MemoryRevectorizeJobAuthorizationStore,
     job_id: str,
 ) -> _LoadedMemoryRevectorizationCancelTarget:
     job = runtime_store.get_job(job_id)
@@ -413,7 +402,7 @@ def _load_exact_cancel_target(
 
 def _apply_cancel_state(
     *,
-    store: SQLiteMemoryRevectorizeJobAuthorizationStore,
+    store: MemoryRevectorizeJobAuthorizationStore,
     target: _LoadedMemoryRevectorizationCancelTarget,
     now: str,
 ) -> tuple[str, str, MemoryRevectorizeJobAuthorizationRecord]:
@@ -465,7 +454,7 @@ def _http_idempotency_values(
 
 def _reserve_http_idempotency(
     *,
-    connection: Any,
+    registry: CommandIdempotencyRegistry,
     scope: CommandIdempotencyScope | None,
     idempotency_key: str | None,
     request_digest: str | None,
@@ -479,7 +468,7 @@ def _reserve_http_idempotency(
         return None
     if idempotency_key is None or request_digest is None:
         raise _MemoryRevectorizationCancelUnavailable
-    return SQLiteCommandIdempotencyRegistry(connection).reserve(
+    return registry.reserve(
         scope=scope,
         idempotency_key=idempotency_key,
         request_digest=request_digest,
@@ -492,7 +481,7 @@ def _reserve_http_idempotency(
 
 def _complete_http_idempotency(
     *,
-    connection: Any,
+    registry: CommandIdempotencyRegistry,
     scope: CommandIdempotencyScope | None,
     idempotency_key: str | None,
     target: _LoadedMemoryRevectorizationCancelTarget,
@@ -503,7 +492,7 @@ def _complete_http_idempotency(
         return None
     if idempotency_key is None or expected_reservation is None:
         raise _MemoryRevectorizationCancelUnavailable
-    return SQLiteCommandIdempotencyRegistry(connection).complete(
+    return registry.complete(
         expected_reservation=expected_reservation,
         scope=scope,
         idempotency_key=idempotency_key,

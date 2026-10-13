@@ -8,8 +8,9 @@ from branespace.kernel.domain.governance.remote_channels import (
 
 
 class SQLiteRemoteChannelRecords:
-    def __init__(self, connection):
+    def __init__(self, connection, transactions=None):
         self._connection = connection
+        self._transactions = transactions
 
     def latest(self, record_id):
         require_identity(record_id)

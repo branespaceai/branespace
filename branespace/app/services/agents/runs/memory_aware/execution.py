@@ -50,6 +50,7 @@ from branespace.kernel.domain.agents.runs.agent_run_contracts import (
     AgentRunInitiator,
     AgentRunRequest,
 )
+from branespace.kernel.ports.substrate.native_stats import NativeStatsRepository
 from branespace.kernel.ports.substrate.secrets import SecretVault
 from branespace.kernel.services.agent_runs import agent_run_terminal_readback_matches
 
@@ -194,6 +195,7 @@ class _PreparedAgentRunMemoryAwareExecution:
             )
             authority_states = (
                 _inspect_agent_run_memory_aware_outer_authority(
+                    storage_provider=mounted_runtime.loading_result._publication_metadata.storage_provider,
                     app_home=app_home,
                     binding=binding,
                     authority_scope=authority_scope,
@@ -281,6 +283,7 @@ class _PreparedAgentRunMemoryAwareExecution:
         def initialize() -> AgentRunInitializationResult:
             self.__revalidate_for_state("initializing")
             return initialize_memory_aware_agent_run_lifecycle(
+                storage_provider=self.__mounted_runtime.loading_result._publication_metadata.storage_provider,
                 app_home=self.__app_home,
                 agent_run_invocation_id=invocation_id,
                 initiator=self.__initiator,
@@ -326,6 +329,7 @@ class _PreparedAgentRunMemoryAwareExecution:
         request: AgentRunRequest,
         agent_run_invocation_id: str,
         vault: SecretVault | None,
+        native_stats_repository: NativeStatsRepository | None = None,
     ) -> Any:
         """Consume this exact owner through the Memory-aware coordinator."""
         from branespace.app.services.agents.runs.memory_aware.coordinator import (
@@ -354,6 +358,7 @@ class _PreparedAgentRunMemoryAwareExecution:
                 recall = self.__recall
                 observe = self.__observe
             result = _coordinate_owned_agent_run_memory_aware_execution(
+                native_stats_repository=native_stats_repository,
                 _guard=_MEMORY_AWARE_COORDINATOR_GUARD,
                 execution_owner=self,
                 app_home=app_home,
@@ -537,6 +542,7 @@ class _PreparedAgentRunMemoryAwareExecution:
                 raise _unavailable()
             custody._revalidate_currentness()
             first = _inspect_agent_run_memory_aware_outer_authority(
+                storage_provider=mounted_runtime.loading_result._publication_metadata.storage_provider,
                 app_home=app_home,
                 binding=binding,
                 authority_scope=authority_scope,
@@ -548,6 +554,7 @@ class _PreparedAgentRunMemoryAwareExecution:
                 return "unavailable"
             custody._revalidate_currentness()
             second = _inspect_agent_run_memory_aware_outer_authority(
+                storage_provider=mounted_runtime.loading_result._publication_metadata.storage_provider,
                 app_home=app_home,
                 binding=binding,
                 authority_scope=authority_scope,
@@ -665,6 +672,7 @@ class _PreparedAgentRunMemoryAwareExecution:
             ):
                 raise _unavailable()
             first_authority = _inspect_agent_run_memory_aware_outer_authority(
+                storage_provider=mounted_runtime.loading_result._publication_metadata.storage_provider,
                 app_home=app_home,
                 binding=binding,
                 authority_scope=authority_scope,
@@ -698,6 +706,7 @@ class _PreparedAgentRunMemoryAwareExecution:
             ):
                 raise _unavailable()
             second_authority = _inspect_agent_run_memory_aware_outer_authority(
+                storage_provider=mounted_runtime.loading_result._publication_metadata.storage_provider,
                 app_home=app_home,
                 binding=binding,
                 authority_scope=authority_scope,
@@ -823,6 +832,7 @@ def _prepare_agent_run_memory_aware_execution(
         )
         authority_states = (
             _inspect_agent_run_memory_aware_outer_authority(
+                storage_provider=mounted_runtime.loading_result._publication_metadata.storage_provider,
                 app_home=app_home,
                 binding=binding,
                 authority_scope=authority_scope,

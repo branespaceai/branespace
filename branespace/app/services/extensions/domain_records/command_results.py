@@ -4,16 +4,21 @@ from __future__ import annotations
 
 from branespace.app.services.extensions.domain_records.catalog import ActivatedDomainRecordType
 from branespace.app.services.extensions.domain_records.dtos import DomainRecordMutationResult
-from branespace.data_layer.sqlite.extensions.domain_records.store import (
+from branespace.kernel.domain.domain_records.projections import (
     DomainRecordCurrentRow,
     DomainRecordLifecycleState,
-    SQLiteDomainRecordProjectionStore,
+    DomainRecordProjectionConflict,
 )
-from branespace.data_layer.sqlite.substrate.events.store import SQLiteEventStore
 from branespace.kernel.domain.governance.command_idempotency import (
     CommandIdempotencyReservationResult,
     CommandIdempotencyReservationState,
 )
+from branespace.kernel.ports.extensions.domain_records import DomainRecordProjectionStore
+
+DOMAIN_RECORD_CREATE_COMMAND = "domain.record.create"
+DOMAIN_RECORD_REPLACE_COMMAND = "domain.record.replace"
+DOMAIN_RECORD_TOMBSTONE_COMMAND = "domain.record.tombstone"
+DOMAIN_RECORD_EVENT_SOURCE = "kernel.domain_records"
 
 _KNOWN_FAILURES = frozenset(("not_found", "revision_conflict", "already_tombstoned"))
 
@@ -23,8 +28,8 @@ def _duplicate_result(
     *,
     activated: ActivatedDomainRecordType,
     action_id: str,
-    events: SQLiteEventStore,
-    projections: SQLiteDomainRecordProjectionStore,
+    events,
+    projections: DomainRecordProjectionStore,
 ) -> DomainRecordMutationResult:
     record = reservation.record
     if reservation.state is CommandIdempotencyReservationState.CONFLICT:
@@ -42,6 +47,7 @@ def _duplicate_result(
     revision: int | None = None
     lifecycle_state: str | None = None
     corpus_revision: int | None = None
+    current = None
     if record.invocation_id is not None:
         current = projections.get(
             declaring_plugin_id=activated.declaring_plugin_id,
@@ -53,17 +59,39 @@ def _duplicate_result(
             lifecycle_state = current.lifecycle_state.value
             corpus_revision, _ = projections.corpus_revision()
     if record.trace_event_id is not None:
+        # Establish private custody before following a receipt's event pointer.
+        if current is None:
+            raise DomainRecordProjectionConflict("The private record receipt is unavailable.")
+        expected_type = {
+            DOMAIN_RECORD_CREATE_COMMAND: activated.declaration.created_event_type,
+            DOMAIN_RECORD_REPLACE_COMMAND: activated.declaration.replaced_event_type,
+            DOMAIN_RECORD_TOMBSTONE_COMMAND: activated.declaration.tombstoned_event_type,
+        }.get(record.scope.command_name)
         event = events.get_event(record.trace_event_id)
-        if event is not None:
-            if type(event.payload.get("revision")) is int:
-                revision = event.payload["revision"]
-            if event.event_type == activated.declaration.tombstoned_event_type:
-                lifecycle_state = DomainRecordLifecycleState.TOMBSTONED.value
-            elif event.event_type in {
-                activated.declaration.created_event_type,
-                activated.declaration.replaced_event_type,
-            }:
-                lifecycle_state = DomainRecordLifecycleState.ACTIVE.value
+        if (
+            event is None
+            or event.sequence != record.trace_event_sequence
+            or event.source != DOMAIN_RECORD_EVENT_SOURCE
+            or expected_type is None
+            or event.event_type != expected_type
+            or event.payload.get("schema_version") != 1
+            or event.payload.get("record_id") != current.record_id
+            or event.payload.get("action_id") != action_id
+            or event.payload.get("declaring_plugin_id") != activated.declaring_plugin_id
+            or event.payload.get("record_type_id") != activated.declaration.record_type_id
+            or event.payload.get("declaration_digest") != activated.declaration_digest
+            or type(event.payload.get("revision")) is not int
+            or not 1 <= event.payload["revision"] <= current.revision
+        ):
+            raise DomainRecordProjectionConflict("The record receipt does not match its fact.")
+        revision = event.payload["revision"]
+        lifecycle_state = (
+            DomainRecordLifecycleState.TOMBSTONED.value
+            if event.event_type == activated.declaration.tombstoned_event_type
+            else DomainRecordLifecycleState.ACTIVE.value
+        )
+    elif state == "duplicate_completed":
+        raise DomainRecordProjectionConflict("The completed record receipt has no fact.")
     return DomainRecordMutationResult(
         declaring_plugin_id=activated.declaring_plugin_id,
         record_type_id=activated.declaration.record_type_id,

@@ -63,15 +63,12 @@ class ComputerExecutionPhysicalResourceReservation:
             raise ValueError("physical resource reservation timestamp is invalid.") from exc
 
 
-class SequentialRunComputerExecutionStore(Protocol):
-    """Content-free projection store participating in an outer transaction."""
-
-    def create_intent_operation(
-        self,
-        *,
-        scope: TransactionScope,
-        operation: SequentialRunComputerOperationRecord,
-    ) -> SequentialRunComputerOperationRecord: ...
+class SequentialRunComputerExecutionReader(Protocol):
+    def read_operations_for_run(
+        self, *, run_id: str, limit: int, after_operation_id: str | None = None
+    ) -> tuple[SequentialRunComputerOperationRecord, ...]:
+        """Exact Run projection page, ordered by canonical operation ID."""
+        ...
 
     def get_operation(
         self,
@@ -82,6 +79,17 @@ class SequentialRunComputerExecutionStore(Protocol):
         self,
         physical_resource_lock_id: str,
     ) -> ComputerExecutionPhysicalResourceReservation | None: ...
+
+
+class SequentialRunComputerExecutionStore(SequentialRunComputerExecutionReader, Protocol):
+    """Content-free projection store participating in an outer transaction."""
+
+    def create_intent_operation(
+        self,
+        *,
+        scope: TransactionScope,
+        operation: SequentialRunComputerOperationRecord,
+    ) -> SequentialRunComputerOperationRecord: ...
 
     def terminalize_operation(
         self,

@@ -732,6 +732,7 @@ def _revalidate_profile_dependencies(
         _revalidate_desired_embedding_settings(
             home=home,
             plugin_source_roots=plugin_source_roots,
+            runtime_snapshot=runtime_snapshot,
             owner_activation=owner_activation,
             dependency=dependency,
         )
@@ -779,6 +780,7 @@ def _revalidate_dependencies(
         _revalidate_desired_embedding_settings(
             home=home,
             plugin_source_roots=plugin_source_roots,
+            runtime_snapshot=runtime_snapshot,
             owner_activation=owner_activation,
             dependency=dependency,
         )
@@ -797,6 +799,7 @@ def _revalidate_desired_embedding_settings(
     *,
     home: Path | None,
     plugin_source_roots: tuple[Path, ...],
+    runtime_snapshot: PluginRuntimeLoadingResult,
     owner_activation: ActivatedPluginManifestDigest,
     dependency: MemoryDependencyProfile,
 ) -> None:
@@ -806,14 +809,18 @@ def _revalidate_desired_embedding_settings(
         MemoryDocumentEmbeddingDependency
     ):
         raise _plan_unavailable()
+    publication = runtime_snapshot._publication_metadata
+    provider = None if publication is None else publication.storage_provider
     artifact = resolve_activated_plugin_settings_schema(
         home=home,
         plugin_source_roots=plugin_source_roots,
         plugin_id=owner_activation.plugin_id,
+        storage_provider=provider,
     )
     inspection = get_plugin_settings(
         home=home,
         plugin_id=owner_activation.plugin_id,
+        storage_provider=provider,
     )
     if (
         type(inspection) is not PluginSettingsInspectResult

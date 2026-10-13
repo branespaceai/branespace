@@ -118,8 +118,12 @@ class AcceptedNativeToolAdrTests(unittest.TestCase):
             with self.subTest(number=number):
                 self.assertIn("Amended by ADR-148 on 2026-08-29", records[number])
                 self.assertIn(clause, " ".join(records[number].split()))
-        for number in ("081", "159"):
-            self.assertIn("ADR-148's owner-approved 2026-10-03", records[number])
+        self.assertIn("ADR-148's owner-approved 2026-10-03", records["081"])
+        self.assertIn("Current amendment metadata (owner-approved", records["159"])
+        self.assertIn(
+            "| 2026-10-03, ADR-148 | Separate configurable Web request budget from result validation.",
+            records["159"],
+        )
 
     def test_register_and_security_policy_name_the_closed_boundary(self) -> None:
         register = (ADR_DIRECTORY / "README.md").read_text(encoding="utf-8")

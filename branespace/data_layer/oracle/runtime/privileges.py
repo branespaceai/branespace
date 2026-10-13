@@ -1,0 +1,180 @@
+"""Explicit Oracle object grants; the runtime principal cannot own or migrate Core."""
+
+from branespace.data_layer.oracle.database.connection import (
+    _NAME,
+    _SUBSTRATE_TABLES,
+    OracleDestination,
+    open_connection,
+)
+from branespace.data_layer.oracle.database.statements import execute, row, rows
+from branespace.kernel.domain.substrate.storage import CoreStorageUnavailable
+
+CORE_PROTECTED_TABLES = (
+    "CORE_WRITE_SERIALIZATION",
+    "MANAGED_NAMESPACE_HISTORY",
+    "MANAGED_MIGRATION_STEPS",
+    "CORE_INITIALIZATION_INTENT",
+    "CORE_SCHEMA_MIGRATIONS",
+    "CORE_STORAGE_IDENTITY",
+    "CORE_STORAGE_HISTORY_RECEIPTS",
+    "CORE_HISTORY_DELETION_EXCLUSIONS",
+    "ORACLE_STORAGE_CHANGES",
+)
+MANAGED_PROTECTED_TABLES = CORE_PROTECTED_TABLES
+
+
+def probe_initialization_credentials(operator, runtime):
+    """Authenticate the exact preprovisioned users without creating or granting anything."""
+    if type(operator) is not OracleDestination or type(runtime) is not OracleDestination:
+        raise CoreStorageUnavailable("Oracle setup target is invalid.")
+    coordinates = (
+        "host",
+        "port",
+        "service_name",
+        "sid",
+        "namespace",
+        "tls_ca_certificate",
+        "local_tcp",
+        "tls_root_certificate",
+        "tls_root_sha256",
+    )
+    if (
+        operator.user != operator.namespace
+        or runtime.user == operator.user
+        or any(getattr(operator, name) != getattr(runtime, name) for name in coordinates)
+    ):
+        raise CoreStorageUnavailable("Oracle setup requires separate exact-target users.")
+    with open_connection(operator, namespace_required=False) as connection:
+        if rows(connection, "SELECT object_name FROM user_objects FETCH FIRST 1 ROW ONLY"):
+            raise CoreStorageUnavailable("Oracle setup requires an empty dedicated owner schema.")
+        privileges = {
+            item["privilege"] for item in rows(connection, "SELECT privilege FROM session_privs")
+        }
+        if (
+            not {"CREATE SESSION", "CREATE TABLE", "CREATE TRIGGER", "CREATE SEQUENCE"}
+            <= privileges
+        ):
+            raise CoreStorageUnavailable("Oracle setup owner lacks required schema privileges.")
+        lock_grant = row(
+            connection,
+            (
+                "SELECT 1 FROM all_tab_privs WHERE table_schema='SYS' AND "
+                "table_name='DBMS_LOCK' AND privilege='EXECUTE' AND (grantee=USER OR "
+                "grantee='PUBLIC' OR grantee IN (SELECT role FROM session_roles)) FETCH "
+                "FIRST 1 ROW ONLY"
+            ),
+        )
+        if lock_grant is None:
+            raise CoreStorageUnavailable(
+                "Oracle setup owner requires its provisioned native lock capability."
+            )
+    with open_connection(runtime, namespace_required=False) as connection:
+        require_runtime_privileges(connection, runtime)
+
+
+def _identity(connection):
+    return row(
+        connection,
+        "SELECT SYS_CONTEXT('USERENV','SESSION_USER') AS principal, "
+        "SYS_CONTEXT('USERENV','CURRENT_SCHEMA') AS namespace FROM dual",
+    )
+
+
+def grant_runtime_access(connection, runtime, *, protected_tables=CORE_PROTECTED_TABLES):
+    actual = _identity(connection)
+    if (
+        actual["principal"] != runtime.namespace
+        or actual["namespace"] != runtime.namespace
+        or runtime.user == runtime.namespace
+        or not _NAME.fullmatch(runtime.user)
+    ):
+        raise CoreStorageUnavailable("Oracle grants require the exact dedicated schema owner.")
+    if connection.transaction_in_progress:
+        raise CoreStorageUnavailable("Oracle grants cannot commit an application transaction.")
+    present = {
+        item["table_name"] for item in rows(connection, "SELECT table_name FROM user_tables")
+    }
+    if not present >= _SUBSTRATE_TABLES:
+        raise CoreStorageUnavailable("Oracle runtime schema is incomplete.")
+    protected = set(protected_tables)
+    for table in sorted(present):
+        if table not in _SUBSTRATE_TABLES and table not in protected:
+            raise CoreStorageUnavailable("Oracle Core namespace contains an unrecognized table.")
+        # Revoke only existing direct grants, then install the exact selected
+        # profile. Inherited/public authority is independently rejected below.
+        grants = rows(
+            connection,
+            "SELECT privilege FROM user_tab_privs_made "
+            "WHERE grantee=:principal AND table_name=:table_name",
+            {"principal": runtime.user, "table_name": table},
+        )
+        if grants:
+            execute(connection, f'REVOKE ALL ON "{table}" FROM "{runtime.user}"')
+        privileges = "SELECT"
+        if table not in protected:
+            privileges = "SELECT, INSERT" if table == "EVENTS" else "SELECT, INSERT, UPDATE, DELETE"
+        execute(connection, f'GRANT {privileges} ON "{table}" TO "{runtime.user}"')
+
+
+def require_runtime_privileges(connection, runtime, *, protected_tables=CORE_PROTECTED_TABLES):
+    actual = _identity(connection)
+    if (
+        actual != {"principal": runtime.user, "namespace": runtime.namespace}
+        or runtime.user == runtime.namespace
+    ):
+        raise CoreStorageUnavailable("Oracle runtime principal differs or owns its schema.")
+    if any(
+        item["privilege"] != "CREATE SESSION"
+        for item in rows(connection, "SELECT privilege FROM session_privs")
+    ):
+        raise CoreStorageUnavailable("Oracle runtime has system maintenance authority.")
+    grants = rows(
+        connection,
+        "SELECT table_name, type AS object_type, privilege, grantable FROM all_tab_privs "
+        "WHERE table_schema=:owner AND (grantee=USER OR grantee='PUBLIC' "
+        "OR grantee IN (SELECT role FROM session_roles))",
+        {"owner": runtime.namespace},
+    )
+    protected = set(protected_tables)
+    for grant in grants:
+        # Oracle creates this PUBLIC grant on the USER object. It controls
+        # invoker-rights inheritance, not object DDL/DML in the Core schema.
+        if grant == {
+            "table_name": runtime.namespace,
+            "object_type": "USER",
+            "privilege": "INHERIT PRIVILEGES",
+            "grantable": "NO",
+        }:
+            continue
+        allowed = (
+            {"SELECT"}
+            if grant["table_name"] in protected
+            else {"SELECT", "INSERT", "UPDATE", "DELETE"}
+        )
+        if grant["table_name"] == "EVENTS":
+            allowed = {"SELECT", "INSERT"}
+        if grant["privilege"] not in allowed or grant["grantable"] != "NO":
+            raise CoreStorageUnavailable("Oracle runtime has native maintenance authority.")
+    columns = rows(
+        connection,
+        "SELECT table_name, privilege FROM all_col_privs "
+        "WHERE table_schema=:owner AND (grantee=USER OR grantee='PUBLIC' "
+        "OR grantee IN (SELECT role FROM session_roles))",
+        {"owner": runtime.namespace},
+    )
+    if any(
+        item["table_name"] in protected or item["privilege"] not in {"INSERT", "UPDATE"}
+        for item in columns
+    ):
+        raise CoreStorageUnavailable("Oracle runtime has protected column authority.")
+    lock_grant = row(
+        connection,
+        "SELECT 1 FROM all_tab_privs WHERE table_schema='SYS' "
+        "AND table_name='DBMS_LOCK' AND privilege='EXECUTE' "
+        "AND (grantee=USER OR grantee='PUBLIC' "
+        "OR grantee IN (SELECT role FROM session_roles)) FETCH FIRST 1 ROW ONLY",
+    )
+    if lock_grant is None:
+        raise CoreStorageUnavailable(
+            "Oracle runtime requires its provisioned native lock capability."
+        )

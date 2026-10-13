@@ -4,14 +4,18 @@ import inspect
 import tempfile
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import patch
+from uuid import uuid4
 
 from fastapi.testclient import TestClient
 
+from branespace.app.runtime.storage.selection import initialize_selected_core
 from branespace.app.server.application.main import (
     create_server_app,
     run_server,
 )
+from branespace.bootstrap.home.paths import ensure_home
 from branespace.data_layer.sqlite.database.manager import database_path
 from branespace.kernel.domain.substrate.status import (
     KernelStatus,
@@ -47,7 +51,7 @@ class StubMountedRuntime:
     def __init__(self) -> None:
         self.runtime_inspection = StubRuntimeInspection()
         self.loading_result = None
-        self.computer_resources = object()
+        self.computer_resources = SimpleNamespace(host_generation_id=str(uuid4()))
         self.started = False
 
     async def start(self) -> None:
@@ -283,17 +287,16 @@ class HttpShellAuthorityHandoffTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmpdir:
             app_home = Path(tmpdir) / ".branespace"
 
-            response = TestClient(
-                create_server_app_with_patched_generators(app_home=app_home)
-            ).post(
-                "/api/v1/shell/authority-handoff",
-                json={"handoff_code": "handoff-secret"},
-            )
+            client = TestClient(create_server_app_with_patched_generators(app_home=app_home))
+            with patch("sqlite3.connect", side_effect=AssertionError("unexpected database access")):
+                response = client.post(
+                    "/api/v1/shell/authority-handoff",
+                    json={"handoff_code": "handoff-secret"},
+                )
 
             self.assertEqual(response.status_code, 503)
             self.assertEqual(response.headers["cache-control"], "no-store")
-            self.assertFalse(app_home.exists())
-            self.assertFalse(database_path(app_home).exists())
+            self.assertTrue(database_path(app_home).exists())
             self.assertNotIn("handoff-secret", response.text)
             self.assertNotIn("local-secret", response.text)
 
@@ -330,26 +333,27 @@ class HttpShellAuthorityHandoffTests(unittest.TestCase):
             self.assertEqual(second.headers["cache-control"], "no-store")
             self.assertNotIn("local-secret", second.text)
 
-    def test_create_server_app_invalid_handoff_rejects_before_home_database_access(
+    def test_create_server_app_invalid_handoff_rejects_before_request_database_access(
         self,
     ) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             app_home = Path(tmpdir) / ".branespace"
 
-            response = TestClient(
+            client = TestClient(
                 create_server_app_with_patched_generators(
                     app_home=app_home,
                     enable_local_shell_authority_handoff=True,
                 )
-            ).post(
-                "/api/v1/shell/authority-handoff",
-                json={"handoff_code": "wrong-secret"},
             )
+            with patch("sqlite3.connect", side_effect=AssertionError("unexpected database access")):
+                response = client.post(
+                    "/api/v1/shell/authority-handoff",
+                    json={"handoff_code": "wrong-secret"},
+                )
 
             self.assertEqual(response.status_code, 401)
             self.assertEqual(response.headers["cache-control"], "no-store")
-            self.assertFalse(app_home.exists())
-            self.assertFalse(database_path(app_home).exists())
+            self.assertTrue(database_path(app_home).exists())
             self.assertNotIn("wrong-secret", response.text)
             self.assertNotIn("handoff-secret", response.text)
             self.assertNotIn("local-secret", response.text)
@@ -399,6 +403,7 @@ class HttpShellAuthorityHandoffTests(unittest.TestCase):
 
         with tempfile.TemporaryDirectory() as tmpdir:
             app_home = Path(tmpdir) / ".branespace"
+            initialize_selected_core(app_home)
 
             with (
                 patch(
@@ -411,17 +416,21 @@ class HttpShellAuthorityHandoffTests(unittest.TestCase):
                 ),
                 patch("branespace.app.server.application.main.AppMemoryManagerEndpoint"),
                 patch(
+                    "branespace.app.server.application.main.create_production_relevance_composition",
+                    return_value=None,
+                ),
+                patch(
                     "branespace.app.server.application.main.ProductionSequentialHttpChallengeOwnerFactory"
                 ),
                 patch(
                     "branespace.app.server.application.main.ProductionSequentialHttpResponseConstructionChallengeOwnerFactory"
                 ),
                 patch(
-                    "branespace.app.server.application.main.generate_local_http_command_authority_token",
+                    "branespace.app.server.application.main._generate_http_command_authority_secret",
                     side_effect=generate_authority_token,
                 ),
                 patch(
-                    "branespace.app.server.application.main.generate_shell_authority_handoff_code",
+                    "branespace.app.server.application.main._generate_shell_handoff_secret",
                     side_effect=generate_handoff_code,
                 ),
             ):
@@ -447,6 +456,7 @@ class HttpShellAuthorityHandoffTests(unittest.TestCase):
     def test_run_server_delegates_shell_launch_to_controlled_core_supervisor(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             app_home = Path(tmpdir) / "home"
+            ensure_home(app_home)
             plugin_source_root = Path(tmpdir) / "plugins"
             with (
                 patch(
@@ -773,13 +783,14 @@ class HttpShellAuthorityHandoffTests(unittest.TestCase):
 
 
 def create_server_app_with_patched_generators(**kwargs: object):
+    initialize_selected_core(kwargs["app_home"])
     with (
         patch(
-            "branespace.app.server.application.main.generate_local_http_command_authority_token",
+            "branespace.app.server.application.main._generate_http_command_authority_secret",
             return_value="local-secret",
         ),
         patch(
-            "branespace.app.server.application.main.generate_shell_authority_handoff_code",
+            "branespace.app.server.application.main._generate_shell_handoff_secret",
             return_value="handoff-secret",
         ),
     ):

@@ -15,20 +15,6 @@ from branespace.app.services.agents.sequential_presets.command_values import (
     _document_v5,
     _timestamp,
 )
-from branespace.bootstrap.home.paths import resolve_home
-from branespace.data_layer.sqlite.agents.conversation_turns.store import (
-    SQLiteAgentSessionTurnStore,
-)
-from branespace.data_layer.sqlite.agents.sequential_presets import (
-    SQLiteSequentialAgentRunCompositionPresetStore,
-)
-from branespace.data_layer.sqlite.database.manager import (
-    DATABASE_OPERATION_ERRORS,
-    connect_database,
-    database_path,
-)
-from branespace.data_layer.sqlite.substrate.events.store import SQLiteEventStore
-from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
 from branespace.kernel.domain.agents.presets.composition_presets import new_preset_id
 from branespace.kernel.domain.agents.presets.sequential_composition_presets import (
     SequentialAgentRunCompositionPresetAnyDocument,
@@ -37,59 +23,33 @@ from branespace.kernel.domain.agents.presets.sequential_composition_presets impo
 from branespace.kernel.domain.computer.resources.resource_selections import (
     ComputerSelectionId,
 )
-from branespace.kernel.domain.governance.commands import (
-    LOCAL_CLI_COMMAND_ORIGIN,
-    LOCAL_HTTP_COMMAND_ORIGIN,
-    CommandDescriptor,
-    CommandRequest,
-    CommandValidationError,
-)
 from branespace.kernel.ports.substrate.transactions import TransactionOutcomeUnknownError
-from branespace.kernel.services.commands import CommandPolicy, CommandPolicyDenied
 from branespace.kernel.services.composition_presets.sequential_agent_run import (
     SequentialAgentRunCompositionPresetDeleted,
     SequentialAgentRunCompositionPresetError,
     SequentialAgentRunCompositionPresetNotFound,
     SequentialAgentRunCompositionPresetRevisionConflict,
-    SequentialAgentRunCompositionPresetService,
 )
 
+from .command_values import (
+    CLEAR_DEFAULT_SEQUENTIAL_AGENT_RUN_COMPOSITION_PRESET_COMMAND,
+    CREATE_SEQUENTIAL_AGENT_RUN_COMPOSITION_PRESET_COMMAND,
+    DELETE_SEQUENTIAL_AGENT_RUN_COMPOSITION_PRESET_COMMAND,
+    REPLACE_SEQUENTIAL_AGENT_RUN_COMPOSITION_PRESET_COMMAND,
+    SET_DEFAULT_SEQUENTIAL_AGENT_RUN_COMPOSITION_PRESET_COMMAND,
+    _require_command,
+)
+from .command_values import (
+    SEQUENTIAL_AGENT_RUN_COMPOSITION_PRESET_COMMAND_POLICY as SEQUENTIAL_AGENT_RUN_COMPOSITION_PRESET_COMMAND_POLICY,
+)
 from .dtos import (
     SequentialAgentRunCompositionPresetDefaultMutationResult,
     SequentialAgentRunCompositionPresetMutationResult,
 )
 from .managed_standard_identity import standard_sequential_preset_id
 from .queries import default_result, preset_result
-
-CREATE_SEQUENTIAL_AGENT_RUN_COMPOSITION_PRESET_COMMAND = (
-    "kernel.agent_run.sequential_composition_presets.create"
-)
-REPLACE_SEQUENTIAL_AGENT_RUN_COMPOSITION_PRESET_COMMAND = (
-    "kernel.agent_run.sequential_composition_presets.replace"
-)
-DELETE_SEQUENTIAL_AGENT_RUN_COMPOSITION_PRESET_COMMAND = (
-    "kernel.agent_run.sequential_composition_presets.delete"
-)
-SET_DEFAULT_SEQUENTIAL_AGENT_RUN_COMPOSITION_PRESET_COMMAND = (
-    "kernel.agent_run.sequential_composition_presets.default_set"
-)
-CLEAR_DEFAULT_SEQUENTIAL_AGENT_RUN_COMPOSITION_PRESET_COMMAND = (
-    "kernel.agent_run.sequential_composition_presets.default_clear"
-)
-
-_ALLOWED_ORIGINS = (LOCAL_CLI_COMMAND_ORIGIN, LOCAL_HTTP_COMMAND_ORIGIN)
-SEQUENTIAL_AGENT_RUN_COMPOSITION_PRESET_COMMAND_POLICY = CommandPolicy(
-    descriptors=tuple(
-        CommandDescriptor(name=name, allowed_origins=_ALLOWED_ORIGINS)
-        for name in (
-            CREATE_SEQUENTIAL_AGENT_RUN_COMPOSITION_PRESET_COMMAND,
-            REPLACE_SEQUENTIAL_AGENT_RUN_COMPOSITION_PRESET_COMMAND,
-            DELETE_SEQUENTIAL_AGENT_RUN_COMPOSITION_PRESET_COMMAND,
-            SET_DEFAULT_SEQUENTIAL_AGENT_RUN_COMPOSITION_PRESET_COMMAND,
-            CLEAR_DEFAULT_SEQUENTIAL_AGENT_RUN_COMPOSITION_PRESET_COMMAND,
-        )
-    )
-)
+from .storage import SEQUENTIAL_PRESET_STORAGE_ERRORS
+from .storage import composition as _composition
 
 
 def _utc_now() -> datetime:
@@ -115,6 +75,7 @@ def create_sequential_agent_run_composition_preset(
     actor_id: str | None = None,
     preset_id_factory: Callable[[], str] = new_preset_id,
     clock: Callable[[], datetime] = _utc_now,
+    storage_provider=None,
 ) -> SequentialAgentRunCompositionPresetMutationResult:
     _require_command(
         CREATE_SEQUENTIAL_AGENT_RUN_COMPOSITION_PRESET_COMMAND,
@@ -137,6 +98,7 @@ def create_sequential_agent_run_composition_preset(
     )
     return _create_document(
         home=home,
+        storage_provider=storage_provider,
         document=document,
         command_origin=command_origin,
         actor_id=actor_id,
@@ -170,6 +132,7 @@ def create_sequential_agent_run_composition_preset_v3(
     actor_id: str | None = None,
     preset_id_factory: Callable[[], str] = new_preset_id,
     clock: Callable[[], datetime] = _utc_now,
+    storage_provider=None,
 ) -> SequentialAgentRunCompositionPresetMutationResult:
     _require_command(
         CREATE_SEQUENTIAL_AGENT_RUN_COMPOSITION_PRESET_COMMAND,
@@ -198,6 +161,7 @@ def create_sequential_agent_run_composition_preset_v3(
     )
     return _create_document(
         home=home,
+        storage_provider=storage_provider,
         document=document,
         command_origin=command_origin,
         actor_id=actor_id,
@@ -231,6 +195,7 @@ def create_sequential_agent_run_composition_preset_v4(
     actor_id: str | None = None,
     preset_id_factory: Callable[[], str] = new_preset_id,
     clock: Callable[[], datetime] = _utc_now,
+    storage_provider=None,
 ) -> SequentialAgentRunCompositionPresetMutationResult:
     _require_command(
         CREATE_SEQUENTIAL_AGENT_RUN_COMPOSITION_PRESET_COMMAND,
@@ -259,6 +224,7 @@ def create_sequential_agent_run_composition_preset_v4(
     )
     return _create_document(
         home=home,
+        storage_provider=storage_provider,
         document=document,
         command_origin=command_origin,
         actor_id=actor_id,
@@ -292,6 +258,7 @@ def create_sequential_agent_run_composition_preset_v5(
     actor_id: str | None = None,
     preset_id_factory: Callable[[], str] = new_preset_id,
     clock: Callable[[], datetime] = _utc_now,
+    storage_provider=None,
 ) -> SequentialAgentRunCompositionPresetMutationResult:
     _require_command(
         CREATE_SEQUENTIAL_AGENT_RUN_COMPOSITION_PRESET_COMMAND,
@@ -320,6 +287,7 @@ def create_sequential_agent_run_composition_preset_v5(
     )
     return _create_document(
         home=home,
+        storage_provider=storage_provider,
         document=document,
         command_origin=command_origin,
         actor_id=actor_id,
@@ -348,6 +316,7 @@ def replace_sequential_agent_run_composition_preset(
     command_origin: str | None,
     actor_id: str | None = None,
     clock: Callable[[], datetime] = _utc_now,
+    storage_provider=None,
 ) -> SequentialAgentRunCompositionPresetMutationResult:
     _require_command(
         REPLACE_SEQUENTIAL_AGENT_RUN_COMPOSITION_PRESET_COMMAND,
@@ -370,6 +339,7 @@ def replace_sequential_agent_run_composition_preset(
     )
     return _mutation(
         home=home,
+        storage_provider=storage_provider,
         operation=lambda service: service.replace(
             preset_id=preset_id,
             expected_revision=expected_revision,
@@ -407,6 +377,7 @@ def replace_sequential_agent_run_composition_preset_v3(
     command_origin: str | None,
     actor_id: str | None = None,
     clock: Callable[[], datetime] = _utc_now,
+    storage_provider=None,
 ) -> SequentialAgentRunCompositionPresetMutationResult:
     _require_command(
         REPLACE_SEQUENTIAL_AGENT_RUN_COMPOSITION_PRESET_COMMAND,
@@ -435,6 +406,7 @@ def replace_sequential_agent_run_composition_preset_v3(
     )
     return _mutation(
         home=home,
+        storage_provider=storage_provider,
         operation=lambda service: service.replace(
             preset_id=preset_id,
             expected_revision=expected_revision,
@@ -472,6 +444,7 @@ def replace_sequential_agent_run_composition_preset_v4(
     command_origin: str | None,
     actor_id: str | None = None,
     clock: Callable[[], datetime] = _utc_now,
+    storage_provider=None,
 ) -> SequentialAgentRunCompositionPresetMutationResult:
     _require_command(
         REPLACE_SEQUENTIAL_AGENT_RUN_COMPOSITION_PRESET_COMMAND,
@@ -500,6 +473,7 @@ def replace_sequential_agent_run_composition_preset_v4(
     )
     return _mutation(
         home=home,
+        storage_provider=storage_provider,
         operation=lambda service: service.replace(
             preset_id=preset_id,
             expected_revision=expected_revision,
@@ -537,6 +511,7 @@ def replace_sequential_agent_run_composition_preset_v5(
     command_origin: str | None,
     actor_id: str | None = None,
     clock: Callable[[], datetime] = _utc_now,
+    storage_provider=None,
 ) -> SequentialAgentRunCompositionPresetMutationResult:
     _require_command(
         REPLACE_SEQUENTIAL_AGENT_RUN_COMPOSITION_PRESET_COMMAND,
@@ -565,6 +540,7 @@ def replace_sequential_agent_run_composition_preset_v5(
     )
     return _mutation(
         home=home,
+        storage_provider=storage_provider,
         operation=lambda service: service.replace(
             preset_id=preset_id,
             expected_revision=expected_revision,
@@ -603,6 +579,7 @@ def replace_sequential_agent_run_composition_preset_family_v3(
     command_origin: str | None,
     actor_id: str | None = None,
     clock: Callable[[], datetime] = _utc_now,
+    storage_provider=None,
 ) -> SequentialAgentRunCompositionPresetMutationResult:
     _require_command(
         REPLACE_SEQUENTIAL_AGENT_RUN_COMPOSITION_PRESET_COMMAND,
@@ -635,6 +612,7 @@ def replace_sequential_agent_run_composition_preset_family_v3(
     )
     return _mutation(
         home=home,
+        storage_provider=storage_provider,
         operation=lambda service: service.replace_family(
             preset_id=preset_id,
             expected_revision=expected_revision,
@@ -673,6 +651,7 @@ def replace_sequential_agent_run_composition_preset_family_v4(
     command_origin: str | None,
     actor_id: str | None = None,
     clock: Callable[[], datetime] = _utc_now,
+    storage_provider=None,
 ) -> SequentialAgentRunCompositionPresetMutationResult:
     _require_command(
         REPLACE_SEQUENTIAL_AGENT_RUN_COMPOSITION_PRESET_COMMAND,
@@ -705,6 +684,7 @@ def replace_sequential_agent_run_composition_preset_family_v4(
     )
     return _mutation(
         home=home,
+        storage_provider=storage_provider,
         operation=lambda service: service.replace_family(
             preset_id=preset_id,
             expected_revision=expected_revision,
@@ -742,6 +722,7 @@ def replace_sequential_agent_run_composition_preset_family_v5(
     command_origin: str | None,
     actor_id: str | None = None,
     clock: Callable[[], datetime] = _utc_now,
+    storage_provider=None,
 ) -> SequentialAgentRunCompositionPresetMutationResult:
     _require_command(
         REPLACE_SEQUENTIAL_AGENT_RUN_COMPOSITION_PRESET_COMMAND,
@@ -770,6 +751,7 @@ def replace_sequential_agent_run_composition_preset_family_v5(
     )
     return _mutation(
         home=home,
+        storage_provider=storage_provider,
         operation=lambda service: service.replace_family(
             preset_id=preset_id,
             expected_revision=expected_revision,
@@ -789,6 +771,7 @@ def delete_sequential_agent_run_composition_preset(
     command_origin: str | None,
     actor_id: str | None = None,
     clock: Callable[[], datetime] = _utc_now,
+    storage_provider=None,
 ) -> SequentialAgentRunCompositionPresetMutationResult:
     _require_command(
         DELETE_SEQUENTIAL_AGENT_RUN_COMPOSITION_PRESET_COMMAND,
@@ -797,6 +780,7 @@ def delete_sequential_agent_run_composition_preset(
     )
     return _mutation(
         home=home,
+        storage_provider=storage_provider,
         operation=lambda service: service.delete(
             preset_id=preset_id,
             expected_revision=expected_revision,
@@ -815,6 +799,7 @@ def set_default_sequential_agent_run_composition_preset(
     command_origin: str | None,
     actor_id: str | None = None,
     clock: Callable[[], datetime] = _utc_now,
+    storage_provider=None,
 ) -> SequentialAgentRunCompositionPresetDefaultMutationResult:
     _require_command(
         SET_DEFAULT_SEQUENTIAL_AGENT_RUN_COMPOSITION_PRESET_COMMAND,
@@ -822,7 +807,7 @@ def set_default_sequential_agent_run_composition_preset(
         actor_id,
     )
     try:
-        with _composition(home, include_function_tools=True) as service:
+        with _composition(home, storage_provider, include_function_tools=True) as service:
             result = service.set_default(
                 preset_id=preset_id,
                 expected_revision=expected_revision,
@@ -843,7 +828,7 @@ def set_default_sequential_agent_run_composition_preset(
         SequentialAgentRunCompositionPresetValidationError,
     ) as exc:
         raise SequentialAgentRunCompositionPresetCommandError(str(exc)) from exc
-    except DATABASE_OPERATION_ERRORS as exc:
+    except SEQUENTIAL_PRESET_STORAGE_ERRORS as exc:
         raise SequentialAgentRunCompositionPresetCommandUnavailable(
             "sequential composition preset service is unavailable."
         ) from exc
@@ -861,6 +846,7 @@ def clear_default_sequential_agent_run_composition_preset(
     command_origin: str | None,
     actor_id: str | None = None,
     clock: Callable[[], datetime] = _utc_now,
+    storage_provider=None,
 ) -> SequentialAgentRunCompositionPresetDefaultMutationResult:
     _require_command(
         CLEAR_DEFAULT_SEQUENTIAL_AGENT_RUN_COMPOSITION_PRESET_COMMAND,
@@ -868,7 +854,7 @@ def clear_default_sequential_agent_run_composition_preset(
         actor_id,
     )
     try:
-        with _composition(home, include_function_tools=True) as service:
+        with _composition(home, storage_provider, include_function_tools=True) as service:
             result = service.clear_default(
                 expected_preset_id=expected_preset_id,
                 expected_preset_revision=expected_preset_revision,
@@ -887,7 +873,7 @@ def clear_default_sequential_agent_run_composition_preset(
         SequentialAgentRunCompositionPresetValidationError,
     ) as exc:
         raise SequentialAgentRunCompositionPresetCommandError(str(exc)) from exc
-    except DATABASE_OPERATION_ERRORS as exc:
+    except SEQUENTIAL_PRESET_STORAGE_ERRORS as exc:
         raise SequentialAgentRunCompositionPresetCommandUnavailable(
             "sequential composition preset service is unavailable."
         ) from exc
@@ -897,9 +883,9 @@ def clear_default_sequential_agent_run_composition_preset(
     )
 
 
-def _mutation(*, home: Path | None, operation):
+def _mutation(*, home: Path | None, operation, storage_provider=None):
     try:
-        with _composition(home) as service:
+        with _composition(home, storage_provider) as service:
             result = operation(service)
     except SequentialAgentRunCompositionPresetRevisionConflict as exc:
         raise SequentialAgentRunCompositionPresetCommandConflict(str(exc)) from exc
@@ -914,7 +900,7 @@ def _mutation(*, home: Path | None, operation):
         SequentialAgentRunCompositionPresetValidationError,
     ) as exc:
         raise SequentialAgentRunCompositionPresetCommandError(str(exc)) from exc
-    except DATABASE_OPERATION_ERRORS as exc:
+    except SEQUENTIAL_PRESET_STORAGE_ERRORS as exc:
         raise SequentialAgentRunCompositionPresetCommandUnavailable(
             "sequential composition preset service is unavailable."
         ) from exc
@@ -929,19 +915,19 @@ def _create_document(
     actor_id: str | None,
     preset_id_factory: Callable[[], str],
     clock: Callable[[], datetime],
+    storage_provider=None,
 ) -> SequentialAgentRunCompositionPresetMutationResult:
-    try:
-        with _composition(home) as service:
-            result = service.create(
-                preset_id=preset_id_factory(),
-                document=document,
-                timestamp=_timestamp(clock),
-                command_origin=command_origin,
-                actor_id=actor_id,
-            )
-    except SequentialAgentRunCompositionPresetRevisionConflict as exc:
-        raise SequentialAgentRunCompositionPresetCommandConflict(str(exc)) from exc
-    return _mutation_result(result)
+    return _mutation(
+        home=home,
+        storage_provider=storage_provider,
+        operation=lambda service: service.create(
+            preset_id=preset_id_factory(),
+            document=document,
+            timestamp=_timestamp(clock),
+            command_origin=command_origin,
+            actor_id=actor_id,
+        ),
+    )
 
 
 def _mutation_result(result) -> SequentialAgentRunCompositionPresetMutationResult:
@@ -949,45 +935,3 @@ def _mutation_result(result) -> SequentialAgentRunCompositionPresetMutationResul
         preset=preset_result(result.record),
         changed=result.changed,
     )
-
-
-def _require_command(
-    command_name: str,
-    command_origin: str | None,
-    actor_id: str | None,
-) -> None:
-    try:
-        SEQUENTIAL_AGENT_RUN_COMPOSITION_PRESET_COMMAND_POLICY.require_allowed(
-            CommandRequest(
-                command_name=command_name,
-                origin=command_origin,
-                actor_id=actor_id,
-            )
-        )
-    except (CommandValidationError, CommandPolicyDenied) as exc:
-        raise SequentialAgentRunCompositionPresetCommandError(str(exc)) from exc
-
-
-class _composition:
-    def __init__(self, home: Path | None, *, include_function_tools: bool = False) -> None:
-        self._include_function_tools = include_function_tools
-        path = database_path(resolve_home(home))
-        if not path.is_file():
-            raise SequentialAgentRunCompositionPresetCommandUnavailable(
-                "Branespace home is not initialized; run `branespace init` first."
-            )
-        self._connection = connect_database(path)
-
-    def __enter__(self) -> SequentialAgentRunCompositionPresetService:
-        connection = self._connection
-        return SequentialAgentRunCompositionPresetService(
-            presets=SQLiteSequentialAgentRunCompositionPresetStore(
-                connection, legacy_only=not self._include_function_tools
-            ),
-            revision_use=SQLiteAgentSessionTurnStore(connection),
-            events=SQLiteEventStore(connection),
-            transactions=SQLiteUnitOfWork(connection),
-        )
-
-    def __exit__(self, *_args: object) -> None:
-        self._connection.close()

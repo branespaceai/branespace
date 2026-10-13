@@ -124,7 +124,7 @@ class DurableAgentSessionServiceTests(unittest.TestCase):
             )
 
             with patch(
-                "branespace.app.services.agents.sessions.projections.queries.first_appearance_attachment_versions",
+                "branespace.app.services.agents.sessions.personal.storage.PersonalTurnAccess.first_appearance_attachment_versions",
                 side_effect=OSError("unavailable"),
             ):
                 unproved = reopened.get_turn(session_id=first_session, turn_id=first.turn_id)
@@ -139,10 +139,15 @@ class DurableAgentSessionServiceTests(unittest.TestCase):
                 authority_scope=AUTHORITY_SCOPE,
                 idempotency_key="artifact-create",
             )
-            with patch(
-                "branespace.app.services.agents.sessions.lifecycle.submission."
-                "AGENT_SESSION_CONVERSATION_HISTORY_EXECUTION_PROFILE",
-                AGENT_RUN_SINGLE_MOVE_CONVERSATION_ARTIFACTS_MODEL_ONLY_EXECUTION_PROFILE,
+            with (
+                patch(
+                    "branespace.app.services.agents.sessions.personal.submission.AGENT_SESSION_CONVERSATION_HISTORY_EXECUTION_PROFILE",
+                    AGENT_RUN_SINGLE_MOVE_CONVERSATION_ARTIFACTS_MODEL_ONLY_EXECUTION_PROFILE,
+                ),
+                patch(
+                    "branespace.app.services.agents.sessions.personal.submission.SELECTED_SINGLE_MOVE_PROFILES",
+                    (AGENT_RUN_SINGLE_MOVE_CONVERSATION_ARTIFACTS_MODEL_ONLY_EXECUTION_PROFILE,),
+                ),
             ):
                 submitted = service.submit_turn(
                     session_id=created.session.session_id,
@@ -165,7 +170,7 @@ class DurableAgentSessionServiceTests(unittest.TestCase):
             history = service.read_bounded_conversation_history(
                 claimed=claimed,
                 generation_id=generation_id,
-                authority_revalidator=lambda _permissions: None,
+                authority_revalidator=lambda _permissions, _scope: None,
             )
             with patch(
                 "branespace.app.services.agents.runs.core.bindings."
@@ -388,6 +393,7 @@ class DurableAgentSessionServiceTests(unittest.TestCase):
             self.assertIsNotNone(claimed)
             assert claimed is not None
             request_blocks = service.read_submitted_request_blocks(
+                authority_revalidator=lambda session, scope: session.require_participants(scope),
                 claimed=claimed,
                 generation_id=generation_id,
             )

@@ -170,16 +170,16 @@ def inspect_after_restart(
     from branespace.app.services.agents.runs.sequential.callbacks.computer.execution.inspection import (
         SequentialRunComputerOperationInspector,
     )
-    from branespace.app.services.agents.runs.sequential.callbacks.computer.execution.sqlite_inspection import (
-        SQLiteSequentialRunComputerOperationInspectionSnapshotReader,
-    )
     from branespace.app.services.agents.runs.sequential.inspection.inspection import (
         SequentialAgentRunInspector,
     )
-    from branespace.app.services.agents.runs.sequential.inspection.sqlite import (
+    from branespace.data_layer.sqlite.database.manager import database_path
+    from tests.support.agents.storage_inspection.computer import (
+        SQLiteSequentialRunComputerOperationInspectionSnapshotReader,
+    )
+    from tests.support.agents.storage_inspection.runs import (
         SQLiteSequentialInspectionSnapshotReader,
     )
-    from branespace.data_layer.sqlite.database.manager import database_path
 
     metadata = _read_metadata(metadata_path)
     app_home = Path(metadata["app_home"])

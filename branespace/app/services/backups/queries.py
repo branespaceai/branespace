@@ -9,6 +9,7 @@ from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 
+from branespace.app.services.backups.admission import snapshot_storage_revision
 from branespace.app.services.backups.dtos import (
     NodeSnapshotError,
     NodeSnapshotInspection,
@@ -429,6 +430,7 @@ def _hold_source_database_locks(
     try:
         with hold_stopped_node_databases(
             app_home=app_home,
+            core_revision=snapshot_storage_revision(app_home),
             durable_relative_paths=durable_relative_paths,
             coordination_database_paths=coordination_paths,
         ) as held:
@@ -471,6 +473,7 @@ def _verify_database_inventory(
             _database_entry_from_evidence(item)
             for item in inspect_snapshot_databases(
                 payload_root=payload_root,
+                core_revision=snapshot_storage_revision(payload_root),
                 durable_relative_paths=discovered,
             )
         )

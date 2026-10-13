@@ -3,11 +3,7 @@ from __future__ import annotations
 from enum import StrEnum
 from pathlib import Path
 
-from branespace.data_layer.sqlite.database.manager import database_path
-from branespace.data_layer.sqlite.governance.permissions.scoped_store import (
-    ScopedPermissionGrantReadError,
-    read_scoped_permission_grant_snapshot,
-)
+from branespace.app.services.governance.permissions.storage import permission_read_session
 from branespace.kernel.domain.agents.memory_aware.memory_aware_authority import (
     AgentRunMemoryAwareAuthorityScope,
     validate_agent_run_memory_aware_authority_scope_matches_binding,
@@ -30,6 +26,7 @@ from branespace.kernel.domain.models.model_inference import MODEL_INFER_CAPABILI
 from branespace.kernel.domain.models.model_inference_authority import (
     ModelInferenceAuthorityScope,
 )
+from branespace.kernel.ports.governance.permissions import ScopedPermissionGrantReadError
 
 __all__: tuple[str, ...] = ()
 
@@ -46,6 +43,7 @@ def _inspect_agent_run_memory_aware_outer_authority(
     binding: AgentRunMemoryAwareBinding,
     authority_scope: AgentRunMemoryAwareAuthorityScope,
     initiator: AgentRunInitiator,
+    storage_provider,
 ) -> _AgentRunMemoryAwareAuthorityState:
     """Inspect the exact outer agent/model grants in one content-free snapshot."""
     try:
@@ -93,10 +91,19 @@ def _inspect_agent_run_memory_aware_outer_authority(
                 model_scope.payload,
             )
         )
-        records = read_scoped_permission_grant_snapshot(
-            database_path(app_home),
-            grants=tuple(expectation[0] for expectation in expectations),
-        )
+        if storage_provider is None:
+            raise ScopedPermissionGrantReadError("Memory-aware storage is unavailable.")
+        with permission_read_session(app_home, storage_provider) as session:
+            records = tuple(
+                session.scoped_permissions.get(
+                    caller_plugin_id=grant.caller_plugin_id,
+                    capability_name=grant.capability_name,
+                    risk_class=grant.risk_class,
+                    authority_scope_schema_id=grant.authority_scope_schema_id,
+                    authority_scope_digest=grant.authority_scope_digest,
+                )
+                for grant, _ in expectations
+            )
         if type(records) is not tuple or len(records) != len(expectations):
             raise ValueError
     except ScopedPermissionGrantReadError:

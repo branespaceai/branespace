@@ -34,6 +34,7 @@ from branespace.plugin_api.contracts.connection_authorization_oauth_v1 import (
     OAuthClientRegistrationDeclaration,
 )
 from tests.contract.authorization.registrations.test_client_registrations import declaration_payload
+from tests.support.substrate.home import sqlite_session, sqlite_storage_provider
 
 from .test_discovery_attempt import OAuthDiscoveryScenario
 
@@ -116,6 +117,7 @@ class PluginMcpOAuthTests(OAuthDiscoveryScenario, unittest.TestCase):
 
     def selected(self):
         commands = OAuthClientRegistrationSelectionCommands(
+            storage_provider=sqlite_storage_provider(self.home),
             home=self.home,
             plugin_source_roots=self.roots,
             mounted_runtime=self.commands._mounted,
@@ -134,6 +136,7 @@ class PluginMcpOAuthTests(OAuthDiscoveryScenario, unittest.TestCase):
 
     def open_attempt(self, source, *, replace_existing=False):
         return discovery.open_oauth_metadata_discovery(
+            storage_provider=sqlite_storage_provider(self.home),
             home=self.home,
             plugin_source_roots=self.roots,
             mounted_runtime=self.commands._mounted,
@@ -153,8 +156,6 @@ class PluginMcpOAuthTests(OAuthDiscoveryScenario, unittest.TestCase):
                     transactions = SQLiteUnitOfWork(database)
                     with transactions.transaction() as scope:
                         return resolve_oauth_discovery_source(
-                            database=database,
-                            transactions=transactions,
                             scope=scope,
                             home=self.home,
                             plugin_source_roots=self.roots,
@@ -164,6 +165,7 @@ class PluginMcpOAuthTests(OAuthDiscoveryScenario, unittest.TestCase):
                             connection_id=connection_id or self.connection.connection_id,
                             consumer_class=getattr(self, "consumer_class", "remote_mcp"),
                             callback_uri="http://127.0.0.1:8765/api/v1/oauth/callback",
+                            storage_session=sqlite_session(database, transactions),
                         )
 
             return runtime_scope._run_while_active(read)

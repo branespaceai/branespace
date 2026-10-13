@@ -8,18 +8,16 @@ from branespace.app.services.governance.capabilities.invocation_preflights impor
     CapabilityInvocationPreflightInspectionResult,
     inspect_capability_invocation_preflight,
 )
-from branespace.data_layer.sqlite.database.manager import database_path
-from branespace.data_layer.sqlite.governance.permissions.store import (
-    PermissionGrantReadError,
-    read_permission_grants,
-)
 from branespace.kernel.domain.governance.commands import LOCAL_HTTP_COMMAND_ORIGIN
 from branespace.kernel.domain.governance.permissions import (
     PermissionGrantStatus,
     RiskClass,
 )
+from branespace.kernel.ports.agents.conversation_storage import ConversationStorageProvider
+from branespace.kernel.ports.governance.permissions import PermissionGrantReadError
 
 from .dtos import PermissionPromptabilityInspectionResult
+from .storage import read_permission_grants
 
 SYSTEM_PERMISSION_GATE_PROMPT_CALLER_PLUGIN_ID = "ai.branespace.system.permission_gate_probe_caller"
 SYSTEM_PERMISSION_GATE_PROMPT_CAPABILITY_NAME = "system.permission_gate_probe.observe"
@@ -48,6 +46,7 @@ def inspect_system_permission_gate_promptability(
     home: Path | None,
     plugin_source_roots: Iterable[Path] = (),
     runtime_loading_result: PluginRuntimeLoadingResult | None = None,
+    storage_provider: ConversationStorageProvider | None = None,
 ) -> PermissionPromptabilityInspectionResult:
     preflight = inspect_capability_invocation_preflight(
         home=home,
@@ -57,9 +56,11 @@ def inspect_system_permission_gate_promptability(
         provider_id=None,
         plugin_source_roots=plugin_source_roots,
         runtime_loading_result=runtime_loading_result,
+        storage_provider=storage_provider,
     )
     effective_grant_state, grant_read_error = effective_grant_state_for_preflight(
         preflight,
+        storage_provider=storage_provider,
     )
     missing_subject_facts = missing_prompt_subject_facts(
         preflight,
@@ -112,6 +113,8 @@ def inspect_system_permission_gate_promptability(
 
 def effective_grant_state_for_preflight(
     preflight: CapabilityInvocationPreflightInspectionResult,
+    *,
+    storage_provider: ConversationStorageProvider | None = None,
 ) -> tuple[str, str | None]:
     if preflight.database_error is not None:
         return EFFECTIVE_GRANT_UNAVAILABLE, None
@@ -126,7 +129,9 @@ def effective_grant_state_for_preflight(
 
     try:
         grant_records = read_permission_grants(
-            database_path(preflight.app_home),
+            preflight.app_home,
+            storage_provider=storage_provider,
+            runtime_loading_result=preflight.runtime_loading_result,
             caller_plugin_id=preflight.caller_plugin_id,
             capability_name=preflight.capability_name,
         )

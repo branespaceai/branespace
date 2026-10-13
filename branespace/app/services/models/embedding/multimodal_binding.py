@@ -170,6 +170,7 @@ def resolve_projection_embedding_binding(
     provider_id,
     model_id,
     _mounted_runtime=None,
+    storage_provider=None,
 ):
     """Choose a contract using validated model evidence, never a provider name."""
     plugin_source_roots = tuple(plugin_source_roots)
@@ -180,6 +181,7 @@ def resolve_projection_embedding_binding(
         provider_id=provider_id,
         model_id=model_id,
         _mounted_runtime=_mounted_runtime,
+        storage_provider=storage_provider,
     )
     if type(option.vector_space) is ModelEmbeddingVectorSpace:
         contract_id, contract_digest = MODEL_EMBED_CONTRACT_ID, MODEL_EMBED_CONTRACT_DIGEST
@@ -237,6 +239,7 @@ def resolve_projection_embedding_binding(
             home=home,
             plugin_source_roots=plugin_source_roots,
             connection_type_id=authority.connection_type_id,
+            storage_provider=storage_provider,
         )
         connection = resolved.connection
         if not resolved.available or connection is None:
@@ -276,6 +279,7 @@ def _resolve_compatible_projection_embedding_binding(
     runtime_snapshot: PluginRuntimeLoadingResult,
     resolution: ModelEmbeddingBindingResolution,
     expected_vector_space_digest: str,
+    _history_reader=None,
 ) -> ModelEmbeddingBindingResolution:
     """Prove historical coordinates from fresh metadata, without resolving it again.
 
@@ -327,9 +331,11 @@ def _resolve_compatible_projection_embedding_binding(
             raise ValueError
         vector = resolve_compatible_model_embedding_vector_space(
             app_home=resolve_home(home),
+            runtime_snapshot=runtime_snapshot,
             current_vector_space=binding.vector_space,
             artifact_facet=facet,
             expected_vector_space_digest=expected_vector_space_digest,
+            _history_reader=_history_reader,
         )
         compatible = replace(binding, vector_space=vector)
         return replace(resolution, binding=compatible, vector_space=compatible.vector_space)

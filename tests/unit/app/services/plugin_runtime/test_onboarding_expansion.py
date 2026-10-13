@@ -8,7 +8,7 @@ from dataclasses import replace
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from threading import Barrier
-from unittest.mock import patch
+from unittest.mock import patch, sentinel
 
 from branespace.app.services.extensions.runtime import (
     APP_LIFECYCLE_READY_SIGNAL,
@@ -37,7 +37,12 @@ from branespace.app.services.extensions.runtime.mounted.onboarding_expansion imp
     _host_onboarding_plugin_ids,
     current_onboarding_runtime_plugin_ids,
 )
+from branespace.app.services.extensions.runtime.mounted.publication_metadata import (
+    RuntimePublicationMetadata,
+)
+from branespace.kernel.domain.extensions.preparation_changes import ProfilePreparationChangeCursor
 from branespace.kernel.domain.governance.permissions import RiskClass
+from branespace.kernel.domain.substrate.storage import CoreHistoryAdmission, CoreStoreIdentity
 from branespace.kernel.domain.tools.capabilities.web_search import (
     WEB_SEARCH_CAPABILITY_NAME,
     WEB_SEARCH_CONTRACT_DIGEST,
@@ -59,6 +64,31 @@ INDEPENDENT_TOOL_PROVIDER_ID = "ai.branespace.search.fixture.web_search"
 INDEPENDENT_TOOL_CONNECTION_TYPE_ID = "ai.branespace.search.fixture.connection.account"
 
 
+# Synthetic publication for projection/concurrency tests; the selected native
+# storage contract exercises real history, loading and activation.
+_IDENTITY = CoreStoreIdentity(
+    "00000000-0000-0000-0000-000000000001",
+    "00000000-0000-0000-0000-000000000002",
+    "00000000-0000-0000-0000-000000000003",
+    "0" * 64,
+)
+_PUBLICATION = RuntimePublicationMetadata(
+    cursor=ProfilePreparationChangeCursor(
+        _IDENTITY.store_id, _IDENTITY.history_id, 0, None, None, None
+    ),
+    home=Path("synthetic"),
+    storage_provider=sentinel.storage,
+    native_stats_repository=sentinel.statistics,
+    history=CoreHistoryAdmission(_IDENTITY, _IDENTITY.history_id),
+    source_records=(),
+    source_errors=(),
+    source_conflicts=(),
+    releases=(),
+    activation_namespace=(),
+    activation_candidates=(),
+)
+
+
 class OnboardingRuntimeExpansionTests(unittest.TestCase):
     def setUp(self) -> None:
         # These synthetic runtime fixtures have no canonical event database.
@@ -69,6 +99,58 @@ class OnboardingRuntimeExpansionTests(unittest.TestCase):
         )
         self.currentness = currentness.start()
         self.addCleanup(currentness.stop)
+
+    def test_foreign_storage_or_history_candidate_does_not_replace_runtime(self):
+        for field, value in (
+            ("storage_provider", sentinel.other_storage),
+            ("native_stats_repository", sentinel.other_statistics),
+            ("history", None),
+            (
+                "history",
+                CoreHistoryAdmission(
+                    replace(_IDENTITY, store_id="00000000-0000-0000-0000-000000000004"),
+                    _IDENTITY.history_id,
+                ),
+            ),
+        ):
+            with self.subTest(field=field), TemporaryDirectory() as directory:
+                home = Path(directory) / "home"
+                roots = (Path(directory) / "plugins",)
+                current = runtime_with_loaded_plugins((), digest_character="a")
+                mounted = mount_plugin_runtime(
+                    home=home, loading_result=current, source_roots=roots
+                )
+                candidate = replace(
+                    runtime_with_loaded_plugin(OPENAI_PLUGIN_ID),
+                    _publication_metadata=replace(_PUBLICATION, **{field: value}),
+                )
+                with (
+                    patch(f"{EXPANSION}.load_plugin_runtime_providers", return_value=candidate),
+                    self.assertRaises(OnboardingRuntimeExpansionError),
+                ):
+                    expand_mounted_onboarding_runtime(
+                        home=home,
+                        plugin_source_roots=roots,
+                        mounted_runtime=mounted,
+                        required_plugin_ids=(OPENAI_PLUGIN_ID,),
+                    )
+                self.assertIs(mounted.loading_result, current)
+                asyncio.run(mounted.stop())
+
+    def test_ephemeral_runtime_requires_supplied_storage(self):
+        for arguments in ({}, {"storage_provider": None}):
+            with (
+                self.subTest(arguments=arguments),
+                patch(f"{EXPANSION}.load_plugin_runtime_providers") as loader,
+            ):
+                with self.assertRaises(TypeError):
+                    load_ephemeral_onboarding_runtime(
+                        home=Path("unused"),
+                        plugin_source_roots=(),
+                        required_plugin_ids=(OPENAI_PLUGIN_ID,),
+                        **arguments,
+                    )
+                loader.assert_not_called()
 
     def test_noop_rejects_changed_release_without_loading_replacement(self) -> None:
         with TemporaryDirectory() as directory:
@@ -123,7 +205,7 @@ class OnboardingRuntimeExpansionTests(unittest.TestCase):
         with TemporaryDirectory() as directory:
             home = Path(directory) / "home"
             roots = (Path(directory) / "plugins",)
-            current = PluginRuntimeLoadingResult.empty()
+            current = runtime_with_loaded_plugins((), digest_character="a")
             mounted = mount_plugin_runtime(
                 home=home,
                 loading_result=current,
@@ -157,6 +239,9 @@ class OnboardingRuntimeExpansionTests(unittest.TestCase):
                 home=home,
                 plugin_source_roots=roots,
                 included_plugin_ids=frozenset({OPENAI_PLUGIN_ID}),
+                storage_provider=sentinel.storage,
+                native_stats_repository=sentinel.statistics,
+                expected_history=_PUBLICATION.history,
             )
 
     def test_noop_does_not_fail_for_an_unrelated_broken_onboarding_plugin(self) -> None:
@@ -201,6 +286,7 @@ class OnboardingRuntimeExpansionTests(unittest.TestCase):
                 return_value=candidate,
             ) as load:
                 result = load_ephemeral_onboarding_runtime(
+                    storage_provider=sentinel.storage,
                     home=home,
                     plugin_source_roots=roots,
                     required_plugin_ids=(OPENAI_PLUGIN_ID,),
@@ -213,6 +299,7 @@ class OnboardingRuntimeExpansionTests(unittest.TestCase):
                 home=home,
                 plugin_source_roots=roots,
                 included_plugin_ids=_host_onboarding_plugin_ids(),
+                storage_provider=sentinel.storage,
             )
 
     def test_ephemeral_load_rejects_failure_of_required_plugin(self) -> None:
@@ -232,6 +319,7 @@ class OnboardingRuntimeExpansionTests(unittest.TestCase):
                 self.assertRaises(OnboardingRuntimeExpansionError),
             ):
                 load_ephemeral_onboarding_runtime(
+                    storage_provider=sentinel.storage,
                     home=home,
                     plugin_source_roots=roots,
                     required_plugin_ids=(OPENAI_PLUGIN_ID,),
@@ -243,7 +331,7 @@ class OnboardingRuntimeExpansionTests(unittest.TestCase):
             roots = (Path(directory) / "plugins",)
             mounted = mount_plugin_runtime(
                 home=home,
-                loading_result=PluginRuntimeLoadingResult.empty(),
+                loading_result=runtime_with_loaded_plugins((), digest_character="a"),
                 source_roots=roots,
             )
             candidate = runtime_with_loaded_plugin(OPENAI_PLUGIN_ID)
@@ -341,7 +429,7 @@ class OnboardingRuntimeExpansionTests(unittest.TestCase):
         with TemporaryDirectory() as directory:
             home = Path(directory) / "home"
             roots = (Path(directory) / "plugins",)
-            current = PluginRuntimeLoadingResult.empty()
+            current = runtime_with_loaded_plugins((), digest_character="a")
             mounted = mount_plugin_runtime(
                 home=home,
                 loading_result=current,
@@ -445,6 +533,9 @@ class OnboardingRuntimeExpansionTests(unittest.TestCase):
                 home=home,
                 plugin_source_roots=roots,
                 included_plugin_ids=frozenset({INDEPENDENT_TOOL_PLUGIN_ID, OPENAI_PLUGIN_ID}),
+                storage_provider=sentinel.storage,
+                native_stats_repository=sentinel.statistics,
+                expected_history=_PUBLICATION.history,
             )
 
     def test_unrelated_failed_plugin_does_not_block_requested_runtime_addition(self) -> None:
@@ -495,7 +586,7 @@ class OnboardingRuntimeExpansionTests(unittest.TestCase):
         with TemporaryDirectory() as directory:
             home = Path(directory) / "home"
             roots = (Path(directory) / "plugins",)
-            current = PluginRuntimeLoadingResult.empty()
+            current = runtime_with_loaded_plugins((), digest_character="a")
             mounted = mount_plugin_runtime(
                 home=home,
                 loading_result=current,
@@ -650,7 +741,7 @@ class OnboardingRuntimeExpansionTests(unittest.TestCase):
         with TemporaryDirectory() as directory:
             home = Path(directory) / "home"
             roots = (Path(directory) / "plugins",)
-            current = PluginRuntimeLoadingResult.empty()
+            current = runtime_with_loaded_plugins((), digest_character="a")
             mounted = mount_plugin_runtime(
                 home=home,
                 loading_result=current,
@@ -795,6 +886,7 @@ def runtime_with_loaded_and_failed_plugin(
 ) -> PluginRuntimeLoadingResult:
     loaded = runtime_with_loaded_plugin(loaded_plugin_id)
     return PluginRuntimeLoadingResult(
+        _publication_metadata=_PUBLICATION,
         plugin_results=(
             *loaded.plugin_results,
             PluginRuntimeLoadResult(
@@ -820,6 +912,7 @@ def runtime_with_loaded_plugins(
     )
     registry.seal()
     return PluginRuntimeLoadingResult(
+        _publication_metadata=_PUBLICATION,
         plugin_results=tuple(
             PluginRuntimeLoadResult(
                 plugin_id=plugin_id,

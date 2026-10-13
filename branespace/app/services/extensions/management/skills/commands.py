@@ -29,10 +29,13 @@ def install_skill_package(
     files: Mapping[str, bytes],
     command_origin: str,
     actor_id: str | None,
+    storage_provider,
     plugin_id: str | None = None,
     expected_manifest_digest: str | None = None,
 ) -> dict[str, str]:
     """Create/copy or update a managed skill plugin, then enable and activate it."""
+    if storage_provider is None:
+        raise TypeError("Skill installation requires selected storage.")
     require_plugin_command_allowed(PLUGIN_INSTALL_COMMAND, command_origin, actor_id, RuntimeError)
     with _IMPORT_LOCK:
         selected_id = plugin_id or f"local.skills.s{uuid4().hex}"
@@ -71,6 +74,7 @@ def install_skill_package(
         os.chmod(temporary, 0o600)
         temporary.replace(source)
         arguments = {
+            "storage_provider": storage_provider,
             "home": home,
             "plugin_id": selected_id,
             "plugin_source_roots": skill_source_roots(home, roots),

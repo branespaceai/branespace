@@ -41,7 +41,6 @@ from branespace.app.services.memory.revectorizations.execution.runner import (
     _MemoryRevectorizationRunnerResultState,
     _run_memory_revectorization_job_once,
 )
-from branespace.data_layer.sqlite.database.manager import database_path
 from branespace.data_layer.sqlite.extensions.plugins.active_generation_fences import (
     acquire_memory_active_generation_exclusive_provider_fence,
     acquire_memory_active_generation_exclusive_scope_fence,
@@ -513,7 +512,7 @@ class MemoryActiveGenerationWriterPathFenceTests(unittest.TestCase):
 
     def test_activation_migration_revalidates_plan_after_provider_fence_wait(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
-            root = Path(tmpdir)
+            root = Path(tmpdir).resolve()
             app_home = initialized_home(root)
             source_root = root / "plugins"
             plugin_id = "ai.branespace.fixture.memory_migration_fence"
@@ -585,7 +584,9 @@ class MemoryActiveGenerationWriterPathFenceTests(unittest.TestCase):
                     thread, finished, outcome = _start_thread(
                         lambda: lifecycle_commands.activation_migration_phase_result(
                             app_home=app_home,
-                            db_path=database_path(app_home),
+                            storage_provider=lifecycle_commands.select_core_storage(
+                                app_home
+                            ).conversation_storage(),
                             plugin_id=plugin_id,
                             activation_candidates=candidates,
                             source_conflicts=discovery.conflicts,

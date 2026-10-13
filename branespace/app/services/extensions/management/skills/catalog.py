@@ -13,8 +13,8 @@ from branespace.app.runtime.plugins.sources import (
     discover_source_plugins,
 )
 from branespace.app.services.extensions.management.lifecycle.queries import (
-    activation_statuses_for_home,
-    lifecycle_records_for_home,
+    configuration_facts_for_home,
+    configuration_facts_for_session,
 )
 from branespace.kernel.domain.extensions.skills import PluginSkillDeclaration
 from branespace.kernel.services.extensions.plugins.activated_contracts import (
@@ -51,11 +51,27 @@ class InstalledSkill:
         }
 
 
-def installed_skills(home: Path, roots: Iterable[str | Path]) -> tuple[InstalledSkill, ...]:
-    lifecycle, lifecycle_error = lifecycle_records_for_home(home)
-    statuses, activation_error = activation_statuses_for_home(home)
+def installed_skills(
+    home: Path, roots: Iterable[str | Path], *, storage_provider
+) -> tuple[InstalledSkill, ...]:
+    if storage_provider is None:
+        raise TypeError("Skill inspection requires selected storage.")
+    (lifecycle, lifecycle_error), (statuses, activation_error) = configuration_facts_for_home(
+        home, storage_provider=storage_provider
+    )
     if lifecycle_error or activation_error:
         raise ValueError("The plugin lifecycle is unavailable.")
+    return _installed_skills(home, roots, lifecycle, statuses)
+
+
+def installed_skills_in_session(home, roots, *, storage):
+    """Reuse turn acceptance's existing coherent reader and writer custody."""
+    storage.require_coherent_read()
+    lifecycle, statuses = configuration_facts_for_session(storage)
+    return _installed_skills(home, roots, lifecycle, statuses)
+
+
+def _installed_skills(home, roots, lifecycle, statuses):
     discovery = discover_source_plugins(skill_source_roots(home, roots))
     activated = currently_activated_plugin_manifests(
         lifecycle_records=lifecycle,

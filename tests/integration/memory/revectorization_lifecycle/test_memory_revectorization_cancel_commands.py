@@ -13,6 +13,9 @@ from branespace.app.services.memory.revectorizations.operator.cancel import (
     cancel_memory_revectorization_from_local_operator,
 )
 from branespace.bootstrap.home.paths import ensure_home
+from branespace.data_layer.sqlite.agents.conversation_turns.composition import (
+    SQLiteConversationStorageProvider,
+)
 from branespace.data_layer.sqlite.database.manager import (
     connect_existing_database,
     database_path,
@@ -86,6 +89,7 @@ class MemoryRevectorizationCancelCommandTests(unittest.TestCase):
         before = self._core_counts()
 
         result = cancel_memory_revectorization_from_local_operator(
+            storage_provider=SQLiteConversationStorageProvider(database_path(self.home)),
             home=self.home,
             job_id=job.id,
             actor_id="fixture.local.operator",
@@ -342,12 +346,14 @@ class MemoryRevectorizationCancelCommandTests(unittest.TestCase):
     def test_invalid_http_authority_or_key_creates_no_command_state(self) -> None:
         _, job, _ = self._create_job_authorization()
         bad_scope = _cancel_memory_revectorization_from_local_http(
+            storage_provider=SQLiteConversationStorageProvider(database_path(self.home)),
             home=self.home,
             job_id=job.id,
             verified_authority_scope=" padded ",
             idempotency_key=HTTP_IDEMPOTENCY_KEY,
         )
         bad_key = _cancel_memory_revectorization_from_local_http(
+            storage_provider=SQLiteConversationStorageProvider(database_path(self.home)),
             home=self.home,
             job_id=job.id,
             verified_authority_scope=HTTP_AUTHORITY_SCOPE,
@@ -399,12 +405,14 @@ class MemoryRevectorizationCancelCommandTests(unittest.TestCase):
 
     def _cli_cancel(self, job_id: str):
         return cancel_memory_revectorization_from_local_operator(
+            storage_provider=SQLiteConversationStorageProvider(database_path(self.home)),
             home=self.home,
             job_id=job_id,
         )
 
     def _http_cancel(self, job_id: str):
         return _cancel_memory_revectorization_from_local_http(
+            storage_provider=SQLiteConversationStorageProvider(database_path(self.home)),
             home=self.home,
             job_id=job_id,
             verified_authority_scope=HTTP_AUTHORITY_SCOPE,

@@ -26,12 +26,6 @@ from branespace.app.services.memory.operation_coordination.plans.models import (
 from branespace.app.services.models.inference.bound_invocations import (
     _PresealedModelInferenceChild,
 )
-from branespace.data_layer.sqlite.extensions.plugins.store import SQLitePluginLifecycleStore
-from branespace.data_layer.sqlite.governance.permissions.scoped_store import (
-    SQLiteScopedPermissionGrantStore,
-)
-from branespace.data_layer.sqlite.substrate.events.store import SQLiteEventStore
-from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
 from branespace.kernel.domain.agents.sequential.admission.sequential_run_challenges import (
     SequentialRunPrepareResult,
     SequentialRunSupervisedChallengeInvalidationCode,
@@ -46,6 +40,7 @@ from branespace.kernel.domain.governance.scoped_permissions import (
     ScopedPermissionGrantStatus,
 )
 from branespace.kernel.domain.models.model_inference import MODEL_INFER_CAPABILITY_NAME
+from branespace.kernel.ports.agents.conversation_storage import ConversationStorageSession
 from branespace.kernel.ports.substrate.transactions import TransactionScope
 from branespace.kernel.services.extensions.plugins.activation import activation_statuses_from_events
 
@@ -81,6 +76,7 @@ def _seal_sequential_run_consumption_authority(
     authority_scope: SequentialAgentRunAuthorityScope,
     model_child: _PresealedModelInferenceChild,
     memory_owner: SequentialBoundMemoryInitialOwner | None,
+    storage_provider,
 ) -> _SequentialRunConsumptionAuthoritySnapshot:
     """Seal every selected activation, grant, and physical-lock predicate."""
 
@@ -93,6 +89,7 @@ def _seal_sequential_run_consumption_authority(
     )
     return _capture_sequential_run_consumption_authority_snapshot(
         app_home=app_home,
+        storage_provider=storage_provider,
         activations=activations,
         grants=grants,
         binding_digest=binding.digest,
@@ -246,21 +243,19 @@ def _memory_consumption_authority_facts(
 
 def _memory_consumption_authority_is_current_in_current_transaction(
     *,
-    connection: object,
-    transactions: SQLiteUnitOfWork,
+    storage: ConversationStorageSession,
     scope: TransactionScope,
     facts: _SequentialMemoryConsumptionAuthorityFacts,
 ) -> bool:
     """Prove exact Memory activation/grant facts under one caller-owned write lock."""
 
     if (
-        type(transactions) is not SQLiteUnitOfWork
-        or type(facts) is not _SequentialMemoryConsumptionAuthorityFacts
+        type(facts) is not _SequentialMemoryConsumptionAuthorityFacts
         or not facts.activations
         or not facts.grants
     ):
         raise RuntimeError(_AUTHORITY_UNAVAILABLE)
-    transactions.require_active_for_connection(scope, connection=connection)
+    storage.require_participants(scope)
     expected_by_plugin: dict[str, ActivatedPluginManifestDigest] = {}
     for activation in facts.activations:
         if type(activation) is not ActivatedPluginManifestDigest:
@@ -269,9 +264,9 @@ def _memory_consumption_authority_is_current_in_current_transaction(
         if existing is not None and existing != activation:
             return False
         expected_by_plugin.setdefault(activation.plugin_id, activation)
-    lifecycle_store = SQLitePluginLifecycleStore(connection)
+    lifecycle_store = storage.lifecycle
     statuses = activation_statuses_from_events(
-        SQLiteEventStore(connection).list_events_by_type(
+        storage.events.list_events_by_type(
             event_types=_ACTIVATION_EVENT_TYPES,
         )
     )
@@ -288,7 +283,7 @@ def _memory_consumption_authority_is_current_in_current_transaction(
             )
         ):
             return False
-    grant_store = SQLiteScopedPermissionGrantStore(connection)
+    grant_store = storage.scoped_permissions
     for fact in facts.grants:
         if type(fact) is not _SequentialMemoryConsumptionGrantFact:
             raise RuntimeError(_AUTHORITY_UNAVAILABLE)
@@ -311,6 +306,7 @@ def _memory_consumption_authority_is_current_in_current_transaction(
             or record.status is not ScopedPermissionGrantStatus.ACTIVE
         ):
             return False
+    storage.require_participants(scope)
     return True
 
 

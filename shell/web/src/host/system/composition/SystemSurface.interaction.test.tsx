@@ -11,6 +11,7 @@ import { GRANT_PROFILE } from "../../../../test-support/functionToolGrants";
 import { defaultSequentialCatalog } from "../../../modules/agentic/interactionFixtures/profiles.test.fixture";
 import type { RunRequestControlsSource } from "../../../contracts/agents/runRequestControls";
 import type { ConnectionOperations } from "../../../contracts/connections/connections";
+import type { ManagedContextOperations } from "../../../contracts/onboarding/managedContexts";
 import type { RemoteToolOperations } from "../../../contracts/connections/remoteTools";
 import type { FunctionToolGrantOperations } from "../../../contracts/functionTools/functionToolGrants";
 import type { FunctionToolProfileOperations } from "../../../contracts/functionTools/functionTools";
@@ -44,6 +45,53 @@ import {
 
 describe("SystemSurface Core projection boundary", () => {
   setupSystemSurfaceFixtures();
+
+  test("loads the menu inventory but defers unopened settings panels", async () => {
+    const operations = onboardingOperations({});
+    const inventoryChanged = vi.fn();
+    const [visible, setVisible] = createSignal(false);
+    const [request, setRequest] = createSignal<SystemSectionRequest>();
+    const host = document.createElement("div"); document.body.append(host);
+    activeDisposers.push(render(() => <SystemSurface pluginLifecycle={undefined} pluginSettings={undefined}
+      compositionPresets={operations} visible={visible()} sectionRequest={request()}
+      onInventoryStateChange={inventoryChanged} />, host));
+    await waitFor(() => inventoryChanged.mock.calls.some(([state]) => state.inventory && !state.loading));
+    expect(operations.listCompositionPresets).not.toHaveBeenCalled();
+    expect(operations.listSequentialCompositionPresets).not.toHaveBeenCalled();
+    expect(host.querySelector("#system-panel-profiles")?.childElementCount).toBe(0);
+    setRequest({ id: 1, section: "profiles" });
+    await Promise.resolve();
+    expect(operations.listSequentialCompositionPresets).not.toHaveBeenCalled();
+    setVisible(true);
+    await waitFor(() => vi.mocked(operations.listSequentialCompositionPresets).mock.calls.length > 0);
+    const content = host.querySelector("#system-panel-profiles")!.firstElementChild;
+    expect(content).not.toBeNull();
+    setVisible(false);
+    setRequest({ id: 2, section: "health" });
+    expect(host.querySelector("#system-panel-profiles")!.firstElementChild).toBe(content);
+    setVisible(true);
+    setRequest({ id: 3, section: "profiles" });
+    expect(host.querySelector("#system-panel-profiles")!.firstElementChild).toBe(content);
+  });
+
+  test("managed settings query only while visible and never start sign-in on navigation", async () => {
+    const list = vi.fn(async () => []), start = vi.fn(), complete = vi.fn();
+    const selectorMount = vi.fn();
+    const operations = { list, start, complete } as unknown as ManagedContextOperations;
+    const [visible, setVisible] = createSignal(false);
+    const host = document.createElement("div"); document.body.append(host);
+    activeDisposers.push(render(() => <SystemSurface pluginLifecycle={undefined} pluginSettings={undefined}
+      managedContexts={operations} onWorkspaceSelectorMount={selectorMount} visible={visible()} sectionRequest={{ id: 1, section: "managed-hosts" }} />, host));
+    await Promise.resolve(); expect(list).not.toHaveBeenCalled();
+    setVisible(true); await waitFor(() => list.mock.calls.length === 1);
+    expect(document.getElementById("system-panel-managed-hosts")?.hidden).toBe(false);
+    expect(document.body.textContent).toContain("Personal uses your selected database");
+    expect(document.body.textContent).toContain("Active workspace");
+    expect(selectorMount).toHaveBeenCalledOnce();
+    expect(selectorMount.mock.calls[0]![0].closest("#system-panel-managed-hosts")).not.toBeNull();
+    expect(start).not.toHaveBeenCalled(); expect(complete).not.toHaveBeenCalled();
+    setVisible(false); await Promise.resolve(); expect(list).toHaveBeenCalledOnce();
+  });
 
   test.each([true, false])("separates update resume, full checks and the activated=%s plugin review", async activated => {
     fetchMock.mockImplementation(async input => {
@@ -129,7 +177,7 @@ describe("SystemSurface Core projection boundary", () => {
     await waitFor(() => document.body.textContent?.includes("Example plugin"));
     const overview = buttonByLabel(host, "Overview");
     const health = buttonByLabel(host, "Health");
-    const profiles = buttonByLabel(host, "Profiles");
+    const managed = buttonByLabel(host, "Managed Hosts");
     const press = (tab: HTMLElement, key: string) => tab.dispatchEvent(
       new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true }),
     );
@@ -145,11 +193,11 @@ describe("SystemSurface Core projection boundary", () => {
     expect(host.querySelectorAll('.system-tabs [tabindex="0"]')).toHaveLength(1);
 
     press(health, "End");
-    await waitFor(() => document.activeElement === profiles);
-    expect(document.getElementById("system-panel-profiles")?.hidden).toBe(false);
-    press(profiles, "Home");
+    await waitFor(() => document.activeElement === managed);
+    expect(document.getElementById("system-panel-managed-hosts")?.hidden).toBe(false);
+    press(managed, "Home");
     await waitFor(() => document.activeElement === overview);
-    expect(document.getElementById("system-panel-profiles")?.hidden).toBe(true);
+    expect(document.getElementById("system-panel-managed-hosts")?.hidden).toBe(true);
     expect(document.getElementById("system-tab-settings")).toBeNull();
     expect(document.getElementById("system-panel-settings")).toBeNull();
   });
@@ -451,6 +499,7 @@ describe("SystemSurface Core projection boundary", () => {
       "Data Authority",
       "Permissions",
       "Profiles",
+      "Managed Hosts",
     ]);
     expect(
       document.body.querySelector("#system-panel-overview .system-health"),
@@ -557,8 +606,8 @@ describe("SystemSurface Core projection boundary", () => {
       "/api/v1/plugins/runtime",
       "/api/v1/activated-plugin-contracts",
       "/api/v1/plugin-contracts",
-      "/api/v1/plugins/runtime",
       "/api/v1/status",
+      "/api/v1/plugins/runtime",
     ]);
     for (const [, init] of fetchMock.mock.calls) {
       expect(init).toMatchObject({ cache: "no-store", credentials: "omit" });
@@ -912,6 +961,7 @@ describe("SystemSurface Core projection boundary", () => {
       host.remove();
     });
 
+    clickButton(host, "Plugins");
     await waitFor(() => document.body.textContent?.includes("Example plugin"));
     const initialFetchCount = fetchMock.mock.calls.length;
     setAvailableOperations(undefined);

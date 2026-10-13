@@ -73,6 +73,7 @@ from branespace.kernel.services.extensions.plugins.activated_contracts import (
     ActivatedPluginManifest,
 )
 from branespace.kernel.services.extensions.plugins.activation import manifest_contract_digest
+from branespace.kernel.services.permissions.scoped_grants import ScopedPermissionGrantService
 from tests.contract.tools.agent.test_binding_authority import (
     DIGEST,
     model_scope,
@@ -87,6 +88,7 @@ from tests.integration.extensions.runtime_core import (
     test_function_tool_contributions as contributions,
 )
 from tests.support.extensions.contract_sidecars import base_manifest_data
+from tests.support.substrate.home import sqlite_session_arguments
 
 
 def registered_evidence(
@@ -385,14 +387,13 @@ class FunctionToolRunAdmissionTests(unittest.TestCase):
 
     def new_gate(self):
         return FunctionToolRunAdmission(
-            connection=self.connection,
-            transactions=self.transactions,
             binding=self.outer,
             job_id=self.prepared.payload["job_id"],
             run_id=self.prepared.payload["run_id"],
             worker_generation=self.prepared.payload["worker_generation"],
             leaf_scopes=(self.leaf,),
             read_current_boundary=self.current_boundary,
+            **sqlite_session_arguments(self.connection, self.transactions),
         )
 
     def current_boundary(self, scope, selected_bindings):
@@ -412,17 +413,21 @@ class FunctionToolRunAdmissionTests(unittest.TestCase):
         )
 
     def grant(self, *, omit=(), omit_scopes=(), caller=None):
-        with self.transactions.transaction():
+        with self.transactions.transaction() as transaction_scope:
+            grants = ScopedPermissionGrantService(
+                grants=self.grants, events=self.storage.events, transactions=self.transactions
+            )
             for capability, risk, authority in self.authority_rows():
                 if capability not in omit and authority.schema_id not in omit_scopes:
-                    self.grants.grant(
+                    grants.grant_in_current_transaction(
+                        scope=transaction_scope,
                         caller_plugin_id=caller or self.outer.payload["agent_provider_plugin_id"],
                         capability_name=capability,
                         risk_class=risk,
                         authority_scope_schema_id=authority.schema_id,
                         authority_scope=authority.payload,
                         authority_scope_digest=authority.digest,
-                        granted_by="fixture.operator",
+                        actor_id="fixture.operator",
                     )
 
     def derive(self):
@@ -438,8 +443,18 @@ class FunctionToolRunAdmissionTests(unittest.TestCase):
                     FunctionToolAdmissionError, "tool_scoped_grant_required"
                 ):
                     self.derive()
-                self.connection.execute("DELETE FROM scoped_permission_grants")
-                self.connection.commit()
+                service = ScopedPermissionGrantService(
+                    grants=self.grants, events=self.storage.events, transactions=self.transactions
+                )
+                for capability, risk, granted in self.authority_rows():
+                    service.revoke(
+                        caller_plugin_id=self.outer.payload["agent_provider_plugin_id"],
+                        capability_name=capability,
+                        risk_class=risk,
+                        authority_scope_schema_id=granted.schema_id,
+                        authority_scope_digest=granted.digest,
+                        actor_id="fixture.operator",
+                    )
         self.grant()
         (requirement,) = self.derive()
         self.assertEqual(
@@ -549,8 +564,6 @@ class FunctionToolRunAdmissionTests(unittest.TestCase):
         store_fixture.ToolOperationApprovalStoreTests.create(self)
         approved = store_fixture.ToolOperationApprovalStoreTests.approve(self)
         journal = FunctionToolInvocationJournal(
-            connection=self.connection,
-            transactions=self.transactions,
             bindings=self.bindings,
             limits=RunToolLimits.from_bindings(self.bindings, issued_at=ISSUED, deadline=DEADLINE),
             run_id=raw["run_id"],
@@ -561,19 +574,23 @@ class FunctionToolRunAdmissionTests(unittest.TestCase):
             model_scope=self.gate.model_scope,
             require_current=self.gate.require_current,
             utc_now=lambda: datetime.fromisoformat(NOW),
+            **sqlite_session_arguments(self.connection, self.transactions),
         )
         self.addCleanup(journal.close)
         return approved, journal
 
     def revoke_leaf(self):
-        with self.transactions.transaction():
-            self.grants.revoke(
+        with self.transactions.transaction() as scope:
+            ScopedPermissionGrantService(
+                grants=self.grants, events=self.storage.events, transactions=self.transactions
+            ).revoke_in_current_transaction(
+                scope=scope,
                 caller_plugin_id=self.outer.payload["agent_provider_plugin_id"],
                 capability_name="document.read",
                 risk_class=RiskClass.LOW,
                 authority_scope_schema_id=self.leaf.schema_id,
                 authority_scope_digest=self.leaf.digest,
-                revoked_by="fixture.operator",
+                actor_id="fixture.operator",
             )
 
     def test_approval_cannot_replace_a_revoked_leaf_grant_before_reservation(self):

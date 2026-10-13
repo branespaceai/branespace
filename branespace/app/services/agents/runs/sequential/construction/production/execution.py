@@ -51,6 +51,9 @@ from branespace.app.services.agents.runs.sequential.execution.coordinator.produc
 from branespace.app.services.agents.runs.sequential.execution.foreground.execution import (
     _SequentialAgentForegroundExecutionOwner,
 )
+from branespace.app.services.agents.runs.sequential.inspection.selected import (
+    SelectedSequentialInspectionReader,
+)
 from branespace.app.services.computer_executions.custody.gates import (
     ComputerExecutionProcessGates,
 )
@@ -505,7 +508,7 @@ def _execute_claimed_local_cli_sequential_response_construction_production_owner
         raise TypeError(_PRODUCTION_EXECUTION_UNAVAILABLE) from None
     live = custody
     launch = session = memory = None
-    challenge = app_home = execution = launched = None
+    challenge = inspection_reader = execution = launched = None
     production_cleanup = None
     try:
         custody._claim_for_worker_launch(destination=launch_owner)
@@ -515,7 +518,9 @@ def _execute_claimed_local_cli_sequential_response_construction_production_owner
         live = launch_owner._live_custody()
         custody = None
         challenge = launch.consumed_challenge
-        app_home = launch.app_home
+        inspection_reader = SelectedSequentialInspectionReader(
+            storage_provider=session._storage_provider, expected_history=session._history
+        )
         job_id = session.job.id
         run_id = session.run.id
         _launch_and_prepare_sequential_response_construction_execution(
@@ -590,7 +595,7 @@ def _execute_claimed_local_cli_sequential_response_construction_production_owner
                 run_id=run_id,
             )
         projection = project_sequential_response_construction_execution_result(
-            app_home=app_home,
+            inspection_reader=inspection_reader,
             consumed_challenge=challenge,
             execution=execution,
         )

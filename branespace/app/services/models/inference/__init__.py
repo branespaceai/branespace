@@ -1,5 +1,6 @@
 from branespace.app.services.models.inference.authority_commands import (
     ModelInferenceAuthorityCommandError,
+    ModelInferenceAuthorityOutcomeUnknown,
     grant_model_inference_authority,
     revoke_model_inference_authority,
 )
@@ -51,6 +52,7 @@ __all__ = [
     "MODEL_INFER_DOWNSTREAM_PROVIDER_ROLE",
     "MODEL_INFER_PRIMARY_PROVIDER_ROLE",
     "ModelInferenceAuthorityCommandError",
+    "ModelInferenceAuthorityOutcomeUnknown",
     "ModelInferenceAuthorityCommandResult",
     "ModelInferenceDownstreamBindingInspectionResult",
     "ModelInferenceDownstreamBindingPlanResult",

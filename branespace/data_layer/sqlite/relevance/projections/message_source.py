@@ -3,41 +3,21 @@
 from __future__ import annotations
 
 import sqlite3
-from dataclasses import dataclass
 
-MESSAGE_SOURCE_PLUGIN_ID = "ai.branespace.core.conversations"
-MESSAGE_SOURCE_AUTHORITY_ID = MESSAGE_SOURCE_PLUGIN_ID + "/local"
-MESSAGE_SOURCE_CORPUS_ID = "core.conversation.messages"
-MAX_MESSAGE_SOURCE_PAGE = 256
-
-
-@dataclass(frozen=True, slots=True)
-class MessageRelevanceSource:
-    message_id: str
-    conversation_id: str
-    turn_id: str
-    content_object_id: str
-    role: str
-    eligible: bool
-    source_event_sequence: int
-    changed_event_sequence: int
-
-    @property
-    def reference(self) -> dict[str, str]:
-        return {
-            "authority_id": MESSAGE_SOURCE_AUTHORITY_ID,
-            "brane_type_id": "core.message",
-            "brane_id": self.message_id,
-            "version_brane_type_id": "core.message",
-            "version_brane_id": self.message_id,
-        }
-
-
-@dataclass(frozen=True, slots=True)
-class MessageRelevanceChange:
-    corpus_revision: int
-    event_sequence: int
-    source: MessageRelevanceSource
+from branespace.kernel.domain.relevance.message_source import (
+    MAX_MESSAGE_SOURCE_PAGE,
+    MessageRelevanceChange,
+    MessageRelevanceSource,
+)
+from branespace.kernel.domain.relevance.message_source import (
+    MESSAGE_SOURCE_AUTHORITY_ID as MESSAGE_SOURCE_AUTHORITY_ID,
+)
+from branespace.kernel.domain.relevance.message_source import (
+    MESSAGE_SOURCE_CORPUS_ID as MESSAGE_SOURCE_CORPUS_ID,
+)
+from branespace.kernel.domain.relevance.message_source import (
+    MESSAGE_SOURCE_PLUGIN_ID as MESSAGE_SOURCE_PLUGIN_ID,
+)
 
 
 class SQLiteMessageRelevanceSource:

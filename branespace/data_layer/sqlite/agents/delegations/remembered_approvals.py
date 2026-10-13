@@ -5,6 +5,7 @@ from contextlib import nullcontext
 from branespace.data_layer.sqlite.substrate.branes.store import SQLiteBraneStore
 from branespace.data_layer.sqlite.substrate.events.store import SQLiteEventStore
 from branespace.data_layer.sqlite.transactions.snapshots import sqlite_read_snapshot
+from branespace.kernel.domain.governance.identity import PrincipalScope
 from branespace.kernel.domain.tools.agent.authority.approvals import (
     TOOL_APPROVAL_EVENT_SOURCE,
     TOOL_APPROVAL_EVENT_TYPE,
@@ -16,10 +17,9 @@ from branespace.kernel.domain.tools.agent.authority.remembered_approvals import 
 )
 from branespace.kernel.domain.tools.agent.values.json_values import parse_bounded_json
 from branespace.kernel.domain.tools.agent.values.primitives import require_correlation_id
-
-
-class RememberedToolApprovalUnavailable(RuntimeError):
-    """Content-free persistence or lineage failure; never permission to dispatch."""
+from branespace.kernel.ports.tools.approvals import (
+    RememberedToolApprovalUnavailable as RememberedToolApprovalUnavailable,
+)
 
 
 class SQLiteRememberedToolApprovalStore:
@@ -27,15 +27,23 @@ class SQLiteRememberedToolApprovalStore:
         self._db, self._tx = connection, transactions
         self._events, self._branes = SQLiteEventStore(connection), SQLiteBraneStore(connection)
 
-    def get(self, consent_id, *, revision=None):
+    def _snapshot(self):
+        return nullcontext() if self._db.in_transaction else sqlite_read_snapshot(self._db)
+
+    def get(self, consent_id, *, revision=None, principal_scope=None):
         require_correlation_id(consent_id)
-        with nullcontext() if self._db.in_transaction else sqlite_read_snapshot(self._db):
+        with self._snapshot():
+            private, arguments = self._private_filter(principal_scope)
             rows = self._db.execute(
-                """SELECT id, source, payload_json FROM events WHERE event_type = ?
-                   AND json_extract(payload_json, '$.consent_id') = ? ORDER BY sequence LIMIT 3""",
-                (REMEMBERED_TOOL_APPROVAL_EVENT, consent_id),
+                """SELECT e.id, e.source, e.payload_json FROM events e WHERE e.event_type = ?
+                   AND json_extract(e.payload_json, '$.consent_id') = ?"""
+                + private
+                + " ORDER BY e.sequence LIMIT 3",
+                (REMEMBERED_TOOL_APPROVAL_EVENT, consent_id, *arguments),
             ).fetchall()
             if not rows:
+                if principal_scope is not None:
+                    return None
                 if self._branes.get_brane(consent_id) is not None:
                     raise RememberedToolApprovalUnavailable("remembered_consent_lineage_missing")
                 return None
@@ -73,32 +81,59 @@ class SQLiteRememberedToolApprovalStore:
                 return versions[revision - 1]
             return versions[-1]
 
-    def list_for_profile(self, profile_id, *, limit=100, after_id=""):
-        rows = self._db.execute(
-            """SELECT DISTINCT json_extract(payload_json, '$.consent_id') AS consent_id
-               FROM events WHERE event_type = ? AND json_extract(payload_json, '$.record.profile_id') = ?
-               AND json_extract(payload_json, '$.consent_id') > ? ORDER BY consent_id LIMIT ?""",
-            (REMEMBERED_TOOL_APPROVAL_EVENT, profile_id, after_id, limit),
-        ).fetchall()
-        return tuple(self.get(row["consent_id"]) for row in rows)
+    def list_for_profile(self, profile_id, *, limit=100, after_id="", principal_scope=None):
+        with self._snapshot():
+            if type(limit) is not int or not 1 <= limit <= 100:
+                raise RememberedToolApprovalUnavailable("remembered_consent_limit_invalid")
+            private, arguments = self._private_filter(principal_scope)
+            rows = self._db.execute(
+                """SELECT DISTINCT json_extract(e.payload_json, '$.consent_id') AS consent_id
+                   FROM events e WHERE e.event_type = ? AND json_extract(e.payload_json, '$.record.profile_id') = ?
+                   AND json_extract(e.payload_json, '$.consent_id') > ?"""
+                + private
+                + " ORDER BY consent_id LIMIT ?",
+                (REMEMBERED_TOOL_APPROVAL_EVENT, profile_id, after_id, *arguments, limit),
+            ).fetchall()
+            return tuple(self.get(row["consent_id"]) for row in rows)
 
-    def find_active(self, *, profile_id, conversation_id, identity):
+    def find_active(self, *, profile_id, conversation_id, identity, principal_scope=None):
         # Select current matches directly; stale catalog snapshots need no rewrite.
-        rows = self._db.execute(
-            """SELECT DISTINCT json_extract(e.payload_json, '$.consent_id') AS consent_id
-               FROM events e WHERE e.event_type = ?
-               AND json_extract(e.payload_json, '$.record.profile_id') = ?
-               AND json_extract(e.payload_json, '$.record.tool_identity_digest') = ?
-               AND (json_extract(e.payload_json, '$.record.conversation_id') IS NULL
-                    OR json_extract(e.payload_json, '$.record.conversation_id') = ?)
-               AND NOT EXISTS (SELECT 1 FROM events r WHERE r.event_type = e.event_type
-                   AND json_extract(r.payload_json, '$.consent_id') = json_extract(e.payload_json, '$.consent_id')
-                   AND json_extract(r.payload_json, '$.record.state') = 'revoked')
-               ORDER BY consent_id LIMIT 3""",
-            (REMEMBERED_TOOL_APPROVAL_EVENT, profile_id, identity, conversation_id),
-        ).fetchall()
-        records = [self.get(row["consent_id"]) for row in rows]
-        return next((record for record in records if record.payload["state"] == "active"), None)
+        with self._snapshot():
+            private, arguments = self._private_filter(principal_scope)
+            rows = self._db.execute(
+                """SELECT DISTINCT json_extract(e.payload_json, '$.consent_id') AS consent_id
+                   FROM events e WHERE e.event_type = ?
+                   AND json_extract(e.payload_json, '$.record.profile_id') = ?
+                   AND json_extract(e.payload_json, '$.record.tool_identity_digest') = ?
+                   AND (json_extract(e.payload_json, '$.record.conversation_id') IS NULL
+                        OR json_extract(e.payload_json, '$.record.conversation_id') = ?)
+                   AND NOT EXISTS (SELECT 1 FROM events r WHERE r.event_type = e.event_type
+                       AND json_extract(r.payload_json, '$.consent_id') = json_extract(e.payload_json, '$.consent_id')
+                       AND json_extract(r.payload_json, '$.record.state') = 'revoked')"""
+                + private
+                + " ORDER BY consent_id LIMIT 3",
+                (REMEMBERED_TOOL_APPROVAL_EVENT, profile_id, identity, conversation_id, *arguments),
+            ).fetchall()
+            records = [self.get(row["consent_id"]) for row in rows]
+            return next((record for record in records if record.payload["state"] == "active"), None)
+
+    @staticmethod
+    def _private_filter(principal):
+        if principal is None:
+            return "", ()
+        if type(principal) is not PrincipalScope:
+            raise RememberedToolApprovalUnavailable("remembered_consent_scope_invalid")
+        return (
+            """ AND EXISTS (
+            SELECT 1 FROM conversation_agent_turns t
+            JOIN resource_ownerships o ON o.resource_id = t.conversation_id
+            WHERE t.job_id = json_extract(e.payload_json, '$.record.source_approval.job_id')
+              AND t.run_id = json_extract(e.payload_json, '$.record.source_approval.run_id')
+              AND t.preset_id = json_extract(e.payload_json, '$.record.profile_id')
+              AND o.principal_id = ? AND o.private_space_id = ?
+        )""",
+            (principal.principal_id, principal.private_space_id),
+        )
 
     def publish(self, *, scope, record):
         self._tx.require_active_for_connection(scope, connection=self._db)

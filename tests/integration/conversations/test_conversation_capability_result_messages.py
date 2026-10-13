@@ -16,6 +16,9 @@ from branespace.app.services.agents.conversations.contracts.identities import (
     CORE_MESSAGE_GENERATED_BY_CAPABILITY_INVOCATION_RELATION_TYPE,
     CORE_MESSAGE_GENERATED_BY_MODEL_INVOCATION_RELATION_TYPE,
 )
+from branespace.data_layer.sqlite.agents.conversation_turns.composition import (
+    SQLiteConversationStorageProvider,
+)
 from branespace.data_layer.sqlite.database.manager import database_path
 from branespace.data_layer.sqlite.substrate.relations.store import read_relations_for_target
 from branespace.kernel.domain.agents.runs.capability_invocation_traces import (
@@ -49,6 +52,9 @@ class ConversationCapabilityResultMessageTests(unittest.TestCase):
                 ),
             ):
                 append_capability_result_message(
+                    storage_provider=SQLiteConversationStorageProvider(
+                        database_path(Path("/unused"))
+                    ),
                     home=Path("/unused"),
                     plugin_source_roots=(),
                     conversation_id="unused-conversation",
@@ -68,10 +74,12 @@ class ConversationCapabilityResultMessageTests(unittest.TestCase):
                 plugin_source_roots=(CONVERSATION_PLUGIN_SOURCE_ROOT,),
                 text="seed",
                 command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+                storage_provider=SQLiteConversationStorageProvider(database_path(app_home)),
             )
             trace = append_capability_trace_event(app_home)
 
             result = append_capability_result_message(
+                storage_provider=SQLiteConversationStorageProvider(database_path(app_home)),
                 home=app_home,
                 plugin_source_roots=(CONVERSATION_PLUGIN_SOURCE_ROOT,),
                 conversation_id=seed.conversation_id,
@@ -86,6 +94,7 @@ class ConversationCapabilityResultMessageTests(unittest.TestCase):
                 conversation_id=seed.conversation_id,
                 limit=10,
                 include_content=True,
+                storage_provider=SQLiteConversationStorageProvider(database_path(app_home)),
             )
             relations = read_relations_for_target(
                 database_path(app_home),
@@ -153,6 +162,7 @@ class ConversationCapabilityResultMessageTests(unittest.TestCase):
                 plugin_source_roots=(CONVERSATION_PLUGIN_SOURCE_ROOT,),
                 text="seed",
                 command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+                storage_provider=SQLiteConversationStorageProvider(database_path(app_home)),
             )
 
             with self.assertRaisesRegex(
@@ -160,6 +170,7 @@ class ConversationCapabilityResultMessageTests(unittest.TestCase):
                 "capability invocation trace event was not found",
             ):
                 append_capability_result_message(
+                    storage_provider=SQLiteConversationStorageProvider(database_path(app_home)),
                     home=app_home,
                     plugin_source_roots=(CONVERSATION_PLUGIN_SOURCE_ROOT,),
                     conversation_id=seed.conversation_id,
@@ -173,6 +184,7 @@ class ConversationCapabilityResultMessageTests(unittest.TestCase):
                 conversation_id=seed.conversation_id,
                 limit=10,
                 include_content=True,
+                storage_provider=SQLiteConversationStorageProvider(database_path(app_home)),
             )
 
         self.assertEqual(window.returned_count, 1)
@@ -186,6 +198,7 @@ class ConversationCapabilityResultMessageTests(unittest.TestCase):
                 plugin_source_roots=(CONVERSATION_PLUGIN_SOURCE_ROOT,),
                 text="seed",
                 command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+                storage_provider=SQLiteConversationStorageProvider(database_path(app_home)),
             )
             event = append_event(app_home, event_type="kernel.unrelated", payload={"ok": True})
 
@@ -194,6 +207,7 @@ class ConversationCapabilityResultMessageTests(unittest.TestCase):
                 "expected kernel.capability.invocation.traced",
             ):
                 append_capability_result_message(
+                    storage_provider=SQLiteConversationStorageProvider(database_path(app_home)),
                     home=app_home,
                     plugin_source_roots=(CONVERSATION_PLUGIN_SOURCE_ROOT,),
                     conversation_id=seed.conversation_id,
@@ -207,6 +221,7 @@ class ConversationCapabilityResultMessageTests(unittest.TestCase):
                 conversation_id=seed.conversation_id,
                 limit=10,
                 include_content=True,
+                storage_provider=SQLiteConversationStorageProvider(database_path(app_home)),
             )
 
         self.assertEqual(window.returned_count, 1)
@@ -220,6 +235,7 @@ class ConversationCapabilityResultMessageTests(unittest.TestCase):
                 plugin_source_roots=(CONVERSATION_PLUGIN_SOURCE_ROOT,),
                 text="seed",
                 command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+                storage_provider=SQLiteConversationStorageProvider(database_path(app_home)),
             )
             event = append_event(
                 app_home,
@@ -233,6 +249,7 @@ class ConversationCapabilityResultMessageTests(unittest.TestCase):
                 "capability invocation trace event is invalid",
             ):
                 append_capability_result_message(
+                    storage_provider=SQLiteConversationStorageProvider(database_path(app_home)),
                     home=app_home,
                     plugin_source_roots=(CONVERSATION_PLUGIN_SOURCE_ROOT,),
                     conversation_id=seed.conversation_id,
@@ -246,6 +263,7 @@ class ConversationCapabilityResultMessageTests(unittest.TestCase):
                 conversation_id=seed.conversation_id,
                 limit=10,
                 include_content=True,
+                storage_provider=SQLiteConversationStorageProvider(database_path(app_home)),
             )
 
         self.assertEqual(window.returned_count, 1)
@@ -259,6 +277,7 @@ class ConversationCapabilityResultMessageTests(unittest.TestCase):
                 plugin_source_roots=(CONVERSATION_PLUGIN_SOURCE_ROOT,),
                 text="seed",
                 command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+                storage_provider=SQLiteConversationStorageProvider(database_path(app_home)),
             )
             event = append_event(
                 app_home,
@@ -271,6 +290,7 @@ class ConversationCapabilityResultMessageTests(unittest.TestCase):
                 "capability invocation trace event is invalid",
             ) as raised:
                 append_capability_result_message(
+                    storage_provider=SQLiteConversationStorageProvider(database_path(app_home)),
                     home=app_home,
                     plugin_source_roots=(CONVERSATION_PLUGIN_SOURCE_ROOT,),
                     conversation_id=seed.conversation_id,
@@ -284,6 +304,7 @@ class ConversationCapabilityResultMessageTests(unittest.TestCase):
                 conversation_id=seed.conversation_id,
                 limit=10,
                 include_content=True,
+                storage_provider=SQLiteConversationStorageProvider(database_path(app_home)),
             )
 
         self.assertNotIn("never leak this", str(raised.exception))
@@ -299,6 +320,7 @@ class ConversationCapabilityResultMessageTests(unittest.TestCase):
                 plugin_source_roots=(CONVERSATION_PLUGIN_SOURCE_ROOT,),
                 text="seed",
                 command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+                storage_provider=SQLiteConversationStorageProvider(database_path(app_home)),
             )
             trace = append_capability_trace_event(app_home)
             stale_source_root = write_stale_core_conversations_manifest(root)
@@ -308,6 +330,7 @@ class ConversationCapabilityResultMessageTests(unittest.TestCase):
                 "core conversations source contract is unavailable",
             ):
                 append_capability_result_message(
+                    storage_provider=SQLiteConversationStorageProvider(database_path(app_home)),
                     home=app_home,
                     plugin_source_roots=(stale_source_root,),
                     conversation_id=seed.conversation_id,
@@ -321,6 +344,7 @@ class ConversationCapabilityResultMessageTests(unittest.TestCase):
                 conversation_id=seed.conversation_id,
                 limit=10,
                 include_content=True,
+                storage_provider=SQLiteConversationStorageProvider(database_path(app_home)),
             )
 
         self.assertEqual(window.returned_count, 1)
@@ -334,6 +358,7 @@ class ConversationCapabilityResultMessageTests(unittest.TestCase):
                 plugin_source_roots=(CONVERSATION_PLUGIN_SOURCE_ROOT,),
                 text="seed",
                 command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+                storage_provider=SQLiteConversationStorageProvider(database_path(app_home)),
             )
             trace = append_capability_trace_event(app_home)
 
@@ -342,6 +367,7 @@ class ConversationCapabilityResultMessageTests(unittest.TestCase):
                 "message content is invalid",
             ):
                 append_capability_result_message(
+                    storage_provider=SQLiteConversationStorageProvider(database_path(app_home)),
                     home=app_home,
                     plugin_source_roots=(CONVERSATION_PLUGIN_SOURCE_ROOT,),
                     conversation_id=seed.conversation_id,
@@ -355,6 +381,7 @@ class ConversationCapabilityResultMessageTests(unittest.TestCase):
                 conversation_id=seed.conversation_id,
                 limit=10,
                 include_content=True,
+                storage_provider=SQLiteConversationStorageProvider(database_path(app_home)),
             )
 
         self.assertEqual(window.returned_count, 1)

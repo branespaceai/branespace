@@ -22,24 +22,11 @@ from branespace.app.services.agents.runs.sequential.execution.terminal.fact_inte
     SequentialTerminalIntegrityError,
 )
 from branespace.app.services.agents.runs.sequential.execution.terminal.integrity import (
-    SequentialAgentRunTerminalIntegrityFence,
     _mint_clean_sequential_worker_termination_proof,
     _mint_known_sequential_worker_termination_proof,
 )
-from branespace.app.services.agents.runs.sequential.execution.terminal.terminalization import (
-    SequentialAgentRunTerminalizer,
-)
 from branespace.app.services.governance.connections.network.policy import (
     RemoteNetworkPolicyUnavailable,
-)
-from branespace.data_layer.sqlite.agents.delegations.computer_operation_approvals import (
-    SQLiteSequentialComputerOperationApprovalStore,
-)
-from branespace.data_layer.sqlite.agents.delegations.store import (
-    SQLiteSequentialRunDelegationStore,
-)
-from branespace.data_layer.sqlite.computer_executions.sequential_operations import (
-    SQLiteSequentialRunComputerExecutionStore,
 )
 from branespace.kernel.domain.agents.runs.capability_invocation_traces import (
     CAPABILITY_INVOCATION_TRACED_EVENT_TYPE,
@@ -50,7 +37,6 @@ from branespace.kernel.domain.agents.sequential.admission.sequential_run_delegat
 from branespace.kernel.domain.extensions.runtime import JobState, MoveState, RunState
 from branespace.kernel.domain.governance.permissions import RiskClass
 from branespace.kernel.domain.tools.agent.authority.approvals import ToolOperationApproval
-from branespace.kernel.services.extensions.runtime.service import RuntimeService
 from branespace.kernel.services.permissions.scoped_grants import ScopedPermissionGrantService
 from tests.integration.agents.function_tool_approval.worker import test_host_session as host_fixture
 from tests.integration.agents.function_tool_approval.worker import (
@@ -67,30 +53,12 @@ class FunctionToolTerminalizationTests(unittest.TestCase):
         self.f, self.host = self.h.f, self.h.host
 
     def terminalizer(self):
-        h = self.f.h
-        self.delegations = SQLiteSequentialRunDelegationStore(
-            h.connection, transactions=h.transactions
+        from branespace.app.services.agents.runs.function_tools.execution.coordinator import (
+            _terminalizer,
         )
-        fence = SequentialAgentRunTerminalIntegrityFence(
-            transactions=h.transactions,
-            events=h.events,
-            relations=h.moves._relations,
-            computer_operations=SQLiteSequentialRunComputerExecutionStore(
-                h.connection, transactions=h.transactions
-            ),
-            computer_approvals=SQLiteSequentialComputerOperationApprovalStore(
-                h.connection, transactions=h.transactions
-            ),
-            currentness=self.h.live,
-        )
-        return SequentialAgentRunTerminalizer(
-            runtime_store=h.store,
-            runtime=RuntimeService(runtime=h.store, events=h.events, transactions=h.transactions),
-            events=h.events,
-            delegations=self.delegations,
-            transactions=h.transactions,
-            fence=fence,
-        )
+
+        self.delegations = self.h.live._selected.storage.sequential_delegations
+        return _terminalizer(self.h.live)
 
     def run_worker(self):
         self.host.mark_worker_execution_started()
@@ -160,7 +128,8 @@ class FunctionToolTerminalizationTests(unittest.TestCase):
         )
         with h.transactions.transaction() as scope:
             self.assertIs(
-                live.inspect_lifecycle_currentness(**values), SEQUENTIAL_EXECUTION_CURRENT
+                live.inspect_lifecycle_currentness(**values, transaction_scope=scope),
+                SEQUENTIAL_EXECUTION_CURRENT,
             )
             with self.assertRaises(FunctionToolSessionUnavailable):
                 live.read_current_boundary(scope, ())
@@ -170,22 +139,24 @@ class FunctionToolTerminalizationTests(unittest.TestCase):
                 return_value=SEQUENTIAL_EXECUTION_CURRENTNESS_UNAVAILABLE,
             ):
                 self.assertIs(
-                    live.inspect_lifecycle_currentness(**values),
+                    live.inspect_lifecycle_currentness(**values, transaction_scope=scope),
                     SEQUENTIAL_EXECUTION_CURRENTNESS_UNAVAILABLE,
                 )
         self.assertIs(
             live.inspect_lifecycle_currentness(**values),
             SEQUENTIAL_EXECUTION_CURRENTNESS_UNAVAILABLE,
         )
-        self.assertIs(
-            live.inspect_lifecycle_currentness(
-                **(
-                    values
-                    | {"phase": SequentialExecutionLifecycleCurrentnessPhase.TERMINAL_READBACK}
-                )
-            ),
-            SEQUENTIAL_EXECUTION_CURRENTNESS_DENIED,
-        )
+        with h.transactions.transaction() as scope:
+            self.assertIs(
+                live.inspect_lifecycle_currentness(
+                    **(
+                        values
+                        | {"phase": SequentialExecutionLifecycleCurrentnessPhase.TERMINAL_READBACK}
+                    ),
+                    transaction_scope=scope,
+                ),
+                SEQUENTIAL_EXECUTION_CURRENTNESS_DENIED,
+            )
         authority = h.admission.context_egress_scope
         service = ScopedPermissionGrantService(
             grants=h.grants, events=h.events, transactions=h.transactions
@@ -200,9 +171,9 @@ class FunctionToolTerminalizationTests(unittest.TestCase):
                 authority_scope_digest=authority.digest,
                 actor_id="local.node.operator",
             )
-        with h.transactions.transaction():
+        with h.transactions.transaction() as scope:
             self.assertIs(
-                live.inspect_lifecycle_currentness(**values),
+                live.inspect_lifecycle_currentness(**values, transaction_scope=scope),
                 SEQUENTIAL_EXECUTION_CURRENTNESS_DENIED,
             )
         self.assertIs(h.store.get_run(h.run.id).state, RunState.RUNNING)

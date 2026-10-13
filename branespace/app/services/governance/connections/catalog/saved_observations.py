@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import time
-from contextlib import closing, nullcontext
+from contextlib import contextmanager, nullcontext
 
 from branespace.app.services.extensions.runtime.mounted.mounted_currentness import (
     _borrow_published_runtime_sources,
@@ -11,21 +11,19 @@ from branespace.app.services.extensions.runtime.mounted.mounted_currentness impo
 from branespace.app.services.governance.authorizations.lifecycle.readiness import (
     _resolve_saved_catalog_snapshot,
 )
-from branespace.data_layer.sqlite.database.manager import connect_readonly_database
-from branespace.data_layer.sqlite.governance.connections.remote_catalog import (
-    CatalogObservationChanged,
-    SQLiteCatalogOperationStore,
-)
-from branespace.data_layer.sqlite.governance.connections.remote_client_selections import (
-    SQLiteRemoteClientSelectionStore,
-)
-from branespace.data_layer.sqlite.transactions.snapshots import sqlite_read_snapshot
-from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
 from branespace.kernel.domain.tools.remote.client_selections import remote_client_selection_id
+from branespace.kernel.ports.tools.catalog_operations import CatalogObservationChanged
 
 
 def saved_binding_observation(
-    owner, revision, snapshot_id, *, maintenance, readiness_revision, require_readiness
+    owner,
+    revision,
+    snapshot_id,
+    *,
+    maintenance,
+    readiness_revision,
+    require_readiness,
+    storage_session=None,
 ):
     """Validate a saved Profile's lineage without recovering discovery contents."""
     from .discovery import (
@@ -48,10 +46,8 @@ def saved_binding_observation(
                 # Anchor before materialization: a backward wall-clock jump
                 # must not extend the final witness's monotonic lifetime.
                 anchor_ms, anchor_ns = time.time_ns() // 1_000_000, time.monotonic_ns()
-                with closing(connect_readonly_database(owner._path)) as database:
-                    preliminary = SQLiteCatalogOperationStore(
-                        database, transactions=SQLiteUnitOfWork(database)
-                    ).historical_observation_at(revision)
+                with _selected_reader(owner, storage_session) as storage:
+                    preliminary = storage.catalog_operations.historical_observation_at(revision)
                 # Historical coordinates supply no currentness. Finish all
                 # runtime materialization before the final fresh read.
                 record = preliminary.record.payload
@@ -59,6 +55,7 @@ def saved_binding_observation(
                 saved = options.read_selection(
                     source_id=record["authority_scope"]["remote_source_id"],
                     connection_id=record["connection_id"],
+                    _storage_session=storage_session,
                 )
                 if saved is None:
                     raise ValueError
@@ -68,12 +65,14 @@ def saved_binding_observation(
                     snapshot_id,
                     record["authority_scope"]["remote_source_id"],
                     record["connection_id"],
+                    _storage_session=storage_session,
                 )
                 selected = next(
                     item for item in choices if item.option_id == saved.payload["option_id"]
                 )
                 if (
-                    options._require_saved_selection(selected) != saved
+                    options._require_saved_selection(selected, _storage_session=storage_session)
+                    != saved
                     or selected.connection_revision != record["connection_revision"]
                 ):
                     raise ValueError
@@ -93,61 +92,60 @@ def saved_binding_observation(
                 else:
                     source_fence = nullcontext(None)
                     authority, grant, recipient = owner._authority._derive_authority(
-                        selected, generation, admission=False, maintenance=maintenance
+                        selected,
+                        generation,
+                        admission=False,
+                        maintenance=maintenance,
+                        _storage_session=storage_session,
                     )
                 with (
                     source_fence as source_inputs,
-                    closing(connect_readonly_database(owner._path)) as database,
+                    _selected_reader(owner, storage_session) as storage,
                 ):
-                    transactions = SQLiteUnitOfWork(database)
-                    with sqlite_read_snapshot(database):
-                        if oauth:
-                            journal, current_revision, readiness, resource = (
-                                _resolve_saved_catalog_snapshot(
-                                    database=database,
-                                    transactions=transactions,
-                                    home=owner._authority._home,
-                                    roots=owner._authority._roots,
-                                    mounted=owner._mounted,
-                                    selection=selected,
-                                    revision=revision,
-                                    readiness_revision=readiness_revision,
-                                    maintenance=maintenance,
-                                    source_inputs=source_inputs,
-                                )
-                            )
-                        else:
-                            journal, current_revision, readiness, _ = SQLiteCatalogOperationStore(
-                                database, transactions=transactions
-                            ).saved_observation_with_readiness_and_authorization(
-                                revision, readiness_revision=readiness_revision
-                            )
-                        current_saved = SQLiteRemoteClientSelectionStore(
-                            database, transactions=transactions
-                        ).get(
-                            remote_client_selection_id(
-                                source_id=record["authority_scope"]["remote_source_id"],
-                                connection_id=record["connection_id"],
+                    if oauth:
+                        journal, current_revision, readiness, resource = (
+                            _resolve_saved_catalog_snapshot(
+                                storage=storage,
+                                home=owner._authority._home,
+                                roots=owner._authority._roots,
+                                mounted=owner._mounted,
+                                selection=selected,
+                                revision=revision,
+                                readiness_revision=readiness_revision,
+                                maintenance=maintenance,
+                                source_inputs=source_inputs,
                             )
                         )
-                        if journal != preliminary or current_saved != saved:
-                            raise ValueError
-                        if oauth:
-                            authority, grant, recipient = (
-                                owner._authority._catalog_scope_from_participants(
-                                    selected,
-                                    generation,
-                                    participants,
-                                    oauth=resource,
-                                    recipient=None,
-                                )
+                    else:
+                        journal, current_revision, readiness, _ = (
+                            storage.catalog_operations.saved_observation_with_readiness_and_authorization(
+                                revision, readiness_revision=readiness_revision
                             )
-                        fact = readiness.terminal_fact
-                        if (
-                            authority.payload != record["authority_scope"]
-                            or grant != journal.record.grant
-                        ):
-                            raise ValueError
+                        )
+                    current_saved = storage.remote_client_selections.get(
+                        remote_client_selection_id(
+                            source_id=record["authority_scope"]["remote_source_id"],
+                            connection_id=record["connection_id"],
+                        )
+                    )
+                    if journal != preliminary or current_saved != saved:
+                        raise ValueError
+                    if oauth:
+                        authority, grant, recipient = (
+                            owner._authority._catalog_scope_from_participants(
+                                selected,
+                                generation,
+                                participants,
+                                oauth=resource,
+                                recipient=None,
+                            )
+                        )
+                    fact = readiness.terminal_fact
+                    if (
+                        authority.payload != record["authority_scope"]
+                        or grant != journal.record.grant
+                    ):
+                        raise ValueError
                 # Successful snapshot and reader closure precede publication.
                 now = time.time_ns() // 1_000_000
                 cutoff = anchor_ns + (fact["expires_at_epoch_ms"] - anchor_ms) * 1_000_000
@@ -176,6 +174,20 @@ def saved_binding_observation(
         raise RemoteCatalogDiscoveryUnavailable("remote_catalog_observation_unavailable") from None
 
 
+@contextmanager
+def _selected_reader(owner, storage_session):
+    """Join the admitted Run's exact writer, or own a short metadata snapshot."""
+    with (
+        (
+            owner._provider.session(readonly=True)
+            if storage_session is None
+            else nullcontext(storage_session)
+        ) as storage,
+        storage.read_snapshot() if storage_session is None else nullcontext(),
+    ):
+        yield storage
+
+
 def selected_binding_observations(catalog, bindings):
     """Join exact saved lineage even when its readiness has expired; never renew it."""
     from .bindings import _require_saved_binding_metadata
@@ -185,10 +197,12 @@ def selected_binding_observations(catalog, bindings):
         value = binding.payload
         key = (value["observed_catalog_revision"], value["remote_client_options_snapshot_id"])
         if key not in observations:
-            with closing(connect_readonly_database(catalog._path)) as db:
-                _, readiness_revision, _, _ = SQLiteCatalogOperationStore(
-                    db, transactions=SQLiteUnitOfWork(db)
-                ).saved_observation_with_readiness_and_authorization(key[0])
+            with catalog._provider.session(readonly=True) as storage, storage.read_snapshot():
+                _, readiness_revision, _, _ = (
+                    storage.catalog_operations.saved_observation_with_readiness_and_authorization(
+                        key[0]
+                    )
+                )
             observations[key] = saved_binding_observation(
                 catalog,
                 key[0],

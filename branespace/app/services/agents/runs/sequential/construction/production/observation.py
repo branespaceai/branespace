@@ -2,8 +2,6 @@
 
 from __future__ import annotations
 
-from contextlib import closing
-
 from branespace.app.services.agents.runs.sequential.construction.memory.runtime_transfer import (
     _SequentialResponseConstructionBoundMemoryRuntimeTransfer,
 )
@@ -15,42 +13,38 @@ from branespace.app.services.agents.runs.sequential.memory.execution.observation
     SequentialMemoryObservationResult,
 )
 from branespace.app.services.agents.runs.sequential.memory.execution.observation_adapter import (
-    SequentialSQLiteMemoryObservationLedger,
+    SequentialMemoryObservationLedger,
 )
-from branespace.data_layer.sqlite.database.manager import (
-    connect_existing_database,
-    database_path,
+from branespace.app.services.agents.runs.sequential.preparation.session.initialization import (
+    InitializedSequentialAgentSessionClaim,
 )
-from branespace.data_layer.sqlite.extensions.runtime.store import SQLiteRuntimeStore
-from branespace.data_layer.sqlite.substrate.events.store import SQLiteEventStore
-from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
 
 
 def _observe_known_response_construction_launch_failure(
     *,
     launch: _SequentialRunResponseConstructionWorkerLaunchComposition,
+    session: InitializedSequentialAgentSessionClaim,
     memory_runtime: _SequentialResponseConstructionBoundMemoryRuntimeTransfer | None,
     clock,
 ) -> SequentialMemoryObservationResult:
     """Record the known terminal lane while cleanup ownership stays retryable."""
 
     try:
-        if type(launch) is not _SequentialRunResponseConstructionWorkerLaunchComposition:
+        if (
+            type(launch) is not _SequentialRunResponseConstructionWorkerLaunchComposition
+            or type(session) is not InitializedSequentialAgentSessionClaim
+        ):
             raise TypeError
+        session._require_thread()
         if memory_runtime is not None:
             if (
                 type(memory_runtime)
                 is not _SequentialResponseConstructionBoundMemoryRuntimeTransfer
             ):
                 raise TypeError
-            recall = memory_runtime.recall_owner
-            recall._revoke_for_sequential_response_construction_cleanup(
-                prepared_owner=memory_runtime._recall_prepared_owner,
-                pair_currentness=memory_runtime.currentness,
-            )
-        with closing(connect_existing_database(database_path(launch.app_home))) as connection:
-            runtime = SQLiteRuntimeStore(connection)
-            events = SQLiteEventStore(connection)
+            memory_runtime._retire_recall_before_known_terminal_observation()
+        with session._storage_provider.session() as storage:
+            storage.history.require_current(session._history)
             observation = SequentialMemoryObservation(
                 memory_mode=launch.binding.payload["memory_mode"],
                 identity=(
@@ -61,10 +55,9 @@ def _observe_known_response_construction_launch_failure(
                 ledger=(
                     None
                     if memory_runtime is None
-                    else SequentialSQLiteMemoryObservationLedger(
-                        transactions=SQLiteUnitOfWork(connection),
-                        runtime=runtime,
-                        events=events,
+                    else SequentialMemoryObservationLedger(
+                        storage=storage,
+                        expected_history=session._history,
                     )
                 ),
                 clock=clock,

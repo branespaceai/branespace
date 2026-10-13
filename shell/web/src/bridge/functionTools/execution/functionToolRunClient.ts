@@ -266,6 +266,7 @@ export function createFunctionToolConversationHost(
           if (scheduled) {
             const scheduledTurn = await scheduled.claim(options.sessionId, options.turnId, options.signal);
             requireCurrent();
+            if (scheduledTurn === "pending") return null;
             if (scheduledTurn) { adopt(scheduledTurn.submitted, scheduledTurn.selection); return turnFor(options); }
           }
           const base = `/api/v1/agent-sessions/${uuid(options.sessionId)}`;

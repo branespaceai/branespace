@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import os
 import shutil
 import tempfile
 import threading
@@ -500,6 +501,251 @@ class ChannelRecordTests(unittest.TestCase):
                     result_event_id=local.id,
                     scope=scope,
                 )
+
+
+class SelectedChannelRecordsContract:
+    enable = ChannelRecordTests.enable
+    begin = ChannelRecordTests.begin
+    finish = ChannelRecordTests.finish
+    test_pairing_is_inactive_and_only_local_revision_fenced_commands_enable = (
+        ChannelRecordTests.test_pairing_is_inactive_and_only_local_revision_fenced_commands_enable
+    )
+    test_creation_requires_transaction_and_canonical_targets = (
+        ChannelRecordTests.test_creation_requires_transaction_and_canonical_targets
+    )
+    test_changed_profile_revision_invalidates_an_enabled_route = (
+        ChannelRecordTests.test_changed_profile_revision_invalidates_an_enabled_route
+    )
+    test_only_one_enabled_route_can_own_an_exact_destination = (
+        ChannelRecordTests.test_only_one_enabled_route_can_own_an_exact_destination
+    )
+    test_unknown_send_stays_unknown_and_blocks_later_chunks = (
+        ChannelRecordTests.test_unknown_send_stays_unknown_and_blocks_later_chunks
+    )
+    test_ordered_chunks_require_prior_acceptance_and_never_replace_content = (
+        ChannelRecordTests.test_ordered_chunks_require_prior_acceptance_and_never_replace_content
+    )
+    test_inflight_delivery_can_settle_after_revocation_without_reactivation = (
+        ChannelRecordTests.test_inflight_delivery_can_settle_after_revocation_without_reactivation
+    )
+    test_approval_disclosure_is_independent_of_reply_disclosure = (
+        ChannelRecordTests.test_approval_disclosure_is_independent_of_reply_disclosure
+    )
+    test_admission_commits_or_rolls_back_with_original_event = (
+        ChannelRecordTests.test_admission_commits_or_rolls_back_with_original_event
+    )
+    test_delivery_facts_do_not_contain_reply_body = (
+        ChannelRecordTests.test_delivery_facts_do_not_contain_reply_body
+    )
+
+    def test_atomic_admission_rechecks_identity_freshness_and_original_remote_actor(self):
+        ChannelRecordTests.test_atomic_admission_rechecks_identity_freshness_and_original_remote_actor(
+            self
+        )
+
+    test_control_receipt_and_dedup_are_atomic_and_bound_to_original_action = (
+        ChannelRecordTests.test_control_receipt_and_dedup_are_atomic_and_bound_to_original_action
+    )
+
+    def prepare_records(self):
+        from branespace.app.services.governance.remote_channels.queries import _channel_records
+
+        self.service, self.uow = self.enterContext(_channel_records(self.provider, readonly=False))
+        self.configuration = ChannelRouteConfiguration(
+            "route-a",
+            "provider-a",
+            "plugin-a",
+            "release-a",
+            "account-a",
+            "chat-a",
+            "participant-a",
+            "session-a",
+            "profile-a",
+            "revision-a",
+            {},
+            True,
+            True,
+            True,
+            direction="incoming",
+        )
+        self.now = datetime.now(UTC)
+        self.message = ChannelIncomingText(
+            "external-message",
+            "account-a",
+            "chat-a",
+            "participant-a",
+            "incoming",
+            self.now.isoformat(),
+            "Private goal",
+        )
+        with self.uow.transaction():
+            self.source = self.service.events.append(
+                event_type="fixture.source",
+                source="fixture",
+                actor_id=self.configuration.binding(
+                    revision=1, host_generation="generation-a"
+                ).actor_id,
+                payload={"conversation_id": "session-a", "command_origin": "remote.channel"},
+            )
+            for brane_id in ("session-a",):
+                self.service.branes.create_brane(
+                    brane_id=brane_id,
+                    brane_type="fixture",
+                    source_event_id=self.source.id,
+                )
+            self.service.events.append(
+                event_type=SEQUENTIAL_AGENT_RUN_COMPOSITION_PRESET_CREATED_EVENT_TYPE,
+                source=SEQUENTIAL_AGENT_RUN_COMPOSITION_PRESET_EVENT_SOURCE,
+                actor_id=CHANNEL_LOCAL_ACTOR,
+                payload={"preset_id": "profile-a", "revision": "revision-a", "status": "active"},
+            )
+        with self.uow.transaction() as scope:
+            self.route = self.service.create_route(
+                self.configuration,
+                actor_id=CHANNEL_LOCAL_ACTOR,
+                scope=scope,
+            )
+
+    def test_foreign_participant_or_closed_scope_cannot_change_routes(self):
+        from branespace.kernel.ports.substrate.transactions import TransactionScopeError
+
+        with self.reopen().session() as other:
+            with self.uow.transaction() as scope:
+                participant = self.uow.channel_records
+                self.uow.channel_records = other.channel_records
+                with self.assertRaises(TransactionScopeError):
+                    self.uow.require_participants(scope)
+                self.uow.channel_records = participant
+            with self.assertRaises(TransactionScopeError):
+                self.service.transition_route(
+                    self.configuration.route_id,
+                    expected_revision=self.route.revision,
+                    state="enabled",
+                    actor_id=CHANNEL_LOCAL_ACTOR,
+                    scope=scope,
+                )
+        self.assertEqual(self.service.route(self.configuration.route_id), self.route)
+
+    def test_reopen_preserves_unknown_delivery_without_replay(self):
+        from branespace.app.services.governance.remote_channels.queries import _channel_records
+
+        self.enable()
+        first = self.begin()
+        self.finish(first.delivery.delivery_id, "outcome_unknown")
+        with _channel_records(self.reopen(), readonly=False) as (authority, tx):
+            again = self.begin(service=authority, uow=tx)
+            self.assertFalse(again.fresh)
+            self.assertEqual(again.delivery.state, "outcome_unknown")
+            with self.assertRaises(RemoteChannelUnavailable):
+                self.begin(service=authority, uow=tx, chunk=1)
+
+    def test_latest_route_pagination_and_exact_destination(self):
+        self.enable()
+        with self.uow.transaction() as scope:
+            other = self.service.create_route(
+                replace(self.configuration, route_id="other", chat_id="Chat-a"),
+                actor_id=CHANNEL_LOCAL_ACTOR,
+                scope=scope,
+            )
+            other = self.service.transition_route(
+                "other",
+                expected_revision=other.revision,
+                state="enabled",
+                actor_id=CHANNEL_LOCAL_ACTOR,
+                scope=scope,
+            )
+        page = self.service.routes(limit=1)
+        self.assertEqual(page, (other,))
+        cursor = self.service.records.event(other.source_event_id).sequence
+        self.assertEqual(self.service.routes(limit=1, before=cursor), (self.route,))
+        self.assertEqual(
+            self.service.records.enabled_destination("plugin-a", "account-a", "chat-a").id,
+            self.route.source_event_id,
+        )
+        with self.uow.transaction() as scope:
+            self.service.transition_route(
+                "other",
+                expected_revision=other.revision,
+                state="paused",
+                actor_id=CHANNEL_LOCAL_ACTOR,
+                scope=scope,
+            )
+        self.assertIsNone(
+            self.service.records.enabled_destination("plugin-a", "account-a", "Chat-a")
+        )
+        self.assertEqual(self.service.routes(limit=1, before=cursor), (self.route,))
+
+    def test_concurrent_duplicate_admission_retains_one_receipt(self):
+        from concurrent.futures import ThreadPoolExecutor
+
+        from branespace.app.services.governance.remote_channels.queries import _channel_records
+
+        self.enable()
+
+        def admit(_):
+            with (
+                _channel_records(self.reopen(), readonly=False) as (authority, tx),
+                tx.transaction() as scope,
+            ):
+                return authority.record_admission(
+                    self.configuration.binding(
+                        revision=self.route.revision, host_generation="generation-a"
+                    ),
+                    self.message,
+                    not_before=self.now - timedelta(seconds=1),
+                    now=self.now,
+                    result_event_id=self.source.id,
+                    scope=scope,
+                )
+
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            results = list(pool.map(admit, range(2)))
+        self.assertEqual(results, [self.source.id, self.source.id])
+        events = self.service.events.list_events()
+        self.assertEqual(
+            sum(
+                event.source == CHANNEL_EVENT_SOURCE and event.payload["kind"] == "admission"
+                for event in events
+            ),
+            1,
+        )
+
+
+class SQLiteSelectedChannelRecordsTests(SelectedChannelRecordsContract, unittest.TestCase):
+    def setUp(self):
+        from tests.integration.substrate.persistence.test_conversation_storage import (
+            SQLiteConversationStorageTests,
+        )
+
+        SQLiteConversationStorageTests.setUp(self)
+        self.prepare_records()
+
+    def reopen(self):
+        from tests.integration.substrate.persistence.test_conversation_storage import (
+            SQLiteConversationStorageTests,
+        )
+
+        return SQLiteConversationStorageTests.reopen(self)
+
+
+@unittest.skipUnless(
+    os.environ.get("BRANESPACE_TEST_POSTGRES_ENV"), "disposable PostgreSQL required"
+)
+class PostgreSQLSelectedChannelRecordsTests(SelectedChannelRecordsContract, unittest.TestCase):
+    def setUp(self):
+        from tests.integration.substrate.persistence.test_conversation_storage import (
+            PostgreSQLConversationStorageTests,
+        )
+
+        PostgreSQLConversationStorageTests.setUp(self)
+        self.prepare_records()
+
+    def reopen(self):
+        from tests.integration.substrate.persistence.test_conversation_storage import (
+            PostgreSQLConversationStorageTests,
+        )
+
+        return PostgreSQLConversationStorageTests.reopen(self)
 
 
 if __name__ == "__main__":

@@ -59,6 +59,7 @@ from branespace.kernel.domain.tools.capabilities.image_generation_v2 import (
     IMAGE_GENERATE_CAPABILITY_NAME,
 )
 from branespace.kernel.domain.tools.capabilities.web_search import WEB_SEARCH_CAPABILITY_NAME
+from branespace.kernel.ports.agents.conversation_storage import ConversationStorageProvider
 from branespace.kernel.services.commands import CommandPolicy
 
 from .dtos import (
@@ -151,6 +152,7 @@ def inspect_capability_invocation_preflight(
     provider_id: str | None = None,
     plugin_source_roots: Iterable[Path] = (),
     runtime_loading_result: PluginRuntimeLoadingResult | None = None,
+    storage_provider: ConversationStorageProvider | None = None,
 ) -> CapabilityInvocationPreflightInspectionResult:
     command_decision = decide_capability_invocation_command(
         command_origin=command_origin,
@@ -193,6 +195,7 @@ def inspect_capability_invocation_preflight(
         provider_id=route_request.provider_id,
         plugin_source_roots=plugin_source_roots,
         runtime_loading_result=runtime_loading_result,
+        storage_provider=storage_provider,
     )
     return result_from_admission(
         command_name=command_decision.command_name,
@@ -210,6 +213,7 @@ def inspect_local_http_capability_invocation_preflight(
     provider_id: str | None = None,
     plugin_source_roots: Iterable[Path] = (),
     runtime_loading_result: PluginRuntimeLoadingResult | None = None,
+    storage_provider: ConversationStorageProvider | None = None,
 ) -> CapabilityInvocationPreflightInspectionResult:
     if capability_name == MODEL_INFER_CAPABILITY_NAME:
         decision = decide_capability_invocation_command(
@@ -231,6 +235,7 @@ def inspect_local_http_capability_invocation_preflight(
         provider_id=provider_id,
         plugin_source_roots=plugin_source_roots,
         runtime_loading_result=runtime_loading_result,
+        storage_provider=storage_provider,
     )
 
 

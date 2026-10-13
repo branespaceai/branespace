@@ -150,7 +150,15 @@ class SequentialNativeToolFactLedger(Protocol):
 
     def get_event(self, event_id: str) -> Event | None: ...
 
-    def list_events_by_type(self, *, event_types: tuple[str, ...]) -> tuple[Event, ...]: ...
+    def list_events_by_type(
+        self,
+        *,
+        event_types: tuple[str, ...],
+        limit: int,
+        move_id: str | None = None,
+        invocation_id: str | None = None,
+        capability_name: str | None = None,
+    ) -> tuple[Event, ...]: ...
 
     def create_relation_in_current_transaction(
         self,
@@ -304,12 +312,8 @@ class SequentialNativeToolMoveFacts:
         evidence: SequentialMoveIntentEvidence,
     ) -> None:
         intent = self._captured_intent
-        matching = tuple(
-            event
-            for event in self._ledger.list_events_by_type(
-                event_types=(SEQUENTIAL_NATIVE_TOOL_INTENT_EVENT_TYPE,)
-            )
-            if event.payload.get("move_id") == move.id
+        matching = self._ledger.list_events_by_type(
+            event_types=(SEQUENTIAL_NATIVE_TOOL_INTENT_EVENT_TYPE,), limit=2, move_id=move.id
         )
         if (
             type(intent) is not Event
@@ -503,14 +507,11 @@ class SequentialNativeToolMoveFacts:
         if captured is None:
             raise SequentialMoveOutcomeUnknown("native-tool T2 readback is uncertain.")
         trace, relation = captured
-        matching = tuple(
-            event
-            for event in self._ledger.list_events_by_type(
-                event_types=(CAPABILITY_INVOCATION_TRACED_EVENT_TYPE,)
-            )
-            if event.payload.get("invocation_id") == move.id
-            and event.payload.get("capability_name")
-            == self._custody.prepared.binding.payload["capability_name"]
+        matching = self._ledger.list_events_by_type(
+            event_types=(CAPABILITY_INVOCATION_TRACED_EVENT_TYPE,),
+            limit=2,
+            invocation_id=move.id,
+            capability_name=self._custody.prepared.binding.payload["capability_name"],
         )
         expected_relation = None if relation is None else relation.id
         known = effect.value

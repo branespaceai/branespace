@@ -33,6 +33,7 @@ from tests.support.agents.sequential.http_cancellation import (
     FakeSequentialHttpCancellationPreflightReader,
 )
 from tests.support.substrate.command_idempotency import initialize_home
+from tests.support.substrate.home import sqlite_storage_provider
 
 _AUTHORITY_SCOPE = "app_home:/tmp/brane"
 _NOW = "2026-08-02T12:00:00Z"
@@ -119,7 +120,9 @@ class SequentialHttpCancellationReservationOrderTests(unittest.TestCase):
         )
         command = _cancellation_command()
         durable_reader = FakeSequentialHttpCancellationPreflightReader(delegation_id=custody._id(5))
-        idempotency = SequentialHttpIdempotencyCoordinator(home=home)
+        idempotency = SequentialHttpIdempotencyCoordinator(
+            storage_provider=sqlite_storage_provider(home)
+        )
         value = _cancellation_input(command)
         idempotency.reserve_cancellation(
             value=value,
@@ -195,7 +198,9 @@ class SequentialHttpCancellationReservationOrderTests(unittest.TestCase):
             delegation_id=custody._id(5),
             state=SequentialHttpCancellationDurablePreflightState.ALREADY_TERMINAL,
         )
-        idempotency = SequentialHttpIdempotencyCoordinator(home=home)
+        idempotency = SequentialHttpIdempotencyCoordinator(
+            storage_provider=sqlite_storage_provider(home)
+        )
         idempotency.reserve_cancellation(
             value=value,
             idempotency_key="retention-nonlive-duplicate",

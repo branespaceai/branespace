@@ -21,9 +21,6 @@ from branespace.app.services.agents.runs.sequential.construction.session import 
     failure_cleanup as failure_cleanup_service,
 )
 from branespace.app.services.agents.runs.sequential.construction.session import (
-    initialization as session_service,
-)
-from branespace.app.services.agents.runs.sequential.construction.session import (
     recovery as recovery_service,
 )
 from branespace.app.services.agents.runs.sequential.construction.session import (
@@ -45,6 +42,9 @@ from branespace.app.services.agents.runs.sequential.construction.session.initial
     _initialize_approved_sequential_response_construction_agent_session,
 )
 from branespace.app.services.computer_executions.custody import live_challenge_owners
+from branespace.data_layer.sqlite.agents.conversation_turns.composition import (
+    SQLiteConversationSession,
+)
 from tests.integration.agents.runs.response_construction.preparation.test_initial_challenge import (
     _arranged,
 )
@@ -185,8 +185,8 @@ class SequentialResponseConstructionSessionLineageTests(unittest.TestCase):
             try:
                 with (
                     patch.object(
-                        session_service,
-                        "_transaction_utc_timestamp",
+                        SQLiteConversationSession,
+                        "transaction_utc_timestamp",
                         return_value=arranged.postapproval_at,
                     ),
                     patch.object(
@@ -220,8 +220,8 @@ class SequentialResponseConstructionSessionLineageTests(unittest.TestCase):
             approved = _approved(arranged)
             with (
                 patch.object(
-                    session_service,
-                    "_transaction_utc_timestamp",
+                    SQLiteConversationSession,
+                    "transaction_utc_timestamp",
                     return_value=arranged.postapproval_at,
                 ),
                 patch.object(
@@ -345,8 +345,8 @@ class SequentialResponseConstructionSessionLineageTests(unittest.TestCase):
                 approved = _approved(arranged)
                 with (
                     patch.object(
-                        session_service,
-                        "_transaction_utc_timestamp",
+                        SQLiteConversationSession,
+                        "transaction_utc_timestamp",
                         return_value=arranged.postapproval_at,
                     ),
                     patch.object(
@@ -422,8 +422,8 @@ class SequentialResponseConstructionSessionLineageTests(unittest.TestCase):
             approved = _approved(arranged)
             with (
                 patch.object(
-                    session_service,
-                    "_transaction_utc_timestamp",
+                    SQLiteConversationSession,
+                    "transaction_utc_timestamp",
                     return_value=arranged.postapproval_at,
                 ),
                 patch.object(
@@ -536,8 +536,8 @@ class SequentialResponseConstructionSessionLineageTests(unittest.TestCase):
                 )
                 with (
                     patch.object(
-                        session_service,
-                        "_transaction_utc_timestamp",
+                        SQLiteConversationSession,
+                        "transaction_utc_timestamp",
                         return_value=arranged.postapproval_at,
                     ),
                     patch.object(
@@ -600,8 +600,8 @@ class SequentialResponseConstructionSessionLineageTests(unittest.TestCase):
             approved = _approved(arranged)
             with (
                 patch.object(
-                    session_service,
-                    "_transaction_utc_timestamp",
+                    SQLiteConversationSession,
+                    "transaction_utc_timestamp",
                     return_value=arranged.postapproval_at,
                 ),
                 patch.object(
@@ -665,8 +665,8 @@ class SequentialResponseConstructionSessionLineageTests(unittest.TestCase):
             approved = _approved(arranged)
             with (
                 patch.object(
-                    session_service,
-                    "_transaction_utc_timestamp",
+                    SQLiteConversationSession,
+                    "transaction_utc_timestamp",
                     return_value=arranged.postapproval_at,
                 ),
                 patch.object(
@@ -733,8 +733,8 @@ class SequentialResponseConstructionSessionLineageTests(unittest.TestCase):
 
             with (
                 patch.object(
-                    session_service,
-                    "_transaction_utc_timestamp",
+                    SQLiteConversationSession,
+                    "transaction_utc_timestamp",
                     return_value=arranged.postapproval_at,
                 ),
                 patch.object(aggregate_type, "_deposit", new=deposit_then_interrupt),

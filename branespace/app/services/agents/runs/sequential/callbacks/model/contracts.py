@@ -331,7 +331,14 @@ class SequentialAgentModelFactsLedger(Protocol):
 
     def get_event(self, event_id: str) -> Event | None: ...
 
-    def list_events_by_type(self, *, event_types: tuple[str, ...]) -> tuple[Event, ...]: ...
+    def list_events_by_type(
+        self,
+        *,
+        event_types: tuple[str, ...],
+        limit: int,
+        move_id: str | None = None,
+        invocation_id: str | None = None,
+    ) -> tuple[Event, ...]: ...
 
     def create_relation_in_current_transaction(
         self,

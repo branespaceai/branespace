@@ -2,15 +2,6 @@
 
 from __future__ import annotations
 
-from pathlib import Path
-
-from branespace.bootstrap.home.paths import resolve_home
-from branespace.data_layer.sqlite.database.manager import database_path
-from branespace.data_layer.sqlite.governance.permissions.scoped_store import (
-    ScopedPermissionGrantReadError,
-    read_scoped_permission_grant_snapshot,
-    read_scoped_permission_grants,
-)
 from branespace.kernel.domain.extensions.relevance_declarations import (
     MAX_ACTIVATED_RELEVANCE_SOURCES,
     RelevanceRouteKind,
@@ -28,6 +19,7 @@ from branespace.kernel.domain.relevance.host_projection_maintenance_authority im
     RelevanceHostProjectionMaintenanceAuthorityScope,
     relevance_host_projection_maintenance_grant,
 )
+from branespace.kernel.ports.governance.permissions import ScopedPermissionGrantReadError
 
 from ..sources.coordinates import RelevanceHostLocalSourceCoordinate
 from ..sources.routes import SealedRelevanceRoute
@@ -112,8 +104,8 @@ def build_relevance_host_projection_maintenance_authority_scope(
 
 def active_relevance_host_projection_maintenance_grant(
     *,
-    app_home: Path,
     authority_scope: RelevanceHostProjectionMaintenanceAuthorityScope,
+    storage,
 ) -> ScopedPermissionGrant | None:
     """Return the exact active grant, denying malformed or unreadable state."""
 
@@ -123,9 +115,12 @@ def active_relevance_host_projection_maintenance_grant(
         )
     expected = authority_scope.grant
     try:
-        (record,) = read_scoped_permission_grant_snapshot(
-            database_path(resolve_home(app_home)),
-            grants=(expected,),
+        record = storage.permission_record(
+            caller_plugin_id=expected.caller_plugin_id,
+            capability_name=expected.capability_name,
+            risk_class=expected.risk_class,
+            authority_scope_schema_id=expected.authority_scope_schema_id,
+            authority_scope_digest=expected.authority_scope_digest,
         )
     except (ScopedPermissionGrantReadError, TypeError, ValueError) as exc:
         raise RelevanceHostProjectionPermissionUnavailable(
@@ -141,8 +136,8 @@ def active_relevance_host_projection_maintenance_grant(
 
 def active_relevance_host_projection_maintenance_scope_for_digest(
     *,
-    app_home: Path,
     authority_scope_digest: str,
+    storage,
 ) -> RelevanceHostProjectionMaintenanceAuthorityScope | None:
     """Resolve one exact active persisted scope without running route planning."""
 
@@ -150,9 +145,12 @@ def active_relevance_host_projection_maintenance_scope_for_digest(
         authority_scope_digest=authority_scope_digest,
     )
     try:
-        (record,) = read_scoped_permission_grant_snapshot(
-            database_path(resolve_home(app_home)),
-            grants=(expected,),
+        record = storage.permission_record(
+            caller_plugin_id=expected.caller_plugin_id,
+            capability_name=expected.capability_name,
+            risk_class=expected.risk_class,
+            authority_scope_schema_id=expected.authority_scope_schema_id,
+            authority_scope_digest=expected.authority_scope_digest,
         )
     except (ScopedPermissionGrantReadError, TypeError, ValueError) as exc:
         raise RelevanceHostProjectionPermissionUnavailable(
@@ -168,19 +166,19 @@ def active_relevance_host_projection_maintenance_scope_for_digest(
 
 def list_active_relevance_host_projection_maintenance_scopes(
     *,
-    app_home: Path,
+    storage,
 ) -> tuple[RelevanceHostProjectionMaintenanceAuthorityScope, ...]:
     """Read a bounded exact active-scope snapshot before any provider planning."""
 
     try:
-        records = read_scoped_permission_grants(
-            database_path(resolve_home(app_home)),
+        filters = dict(
             caller_plugin_id=(RELEVANCE_HOST_PROJECTION_MAINTENANCE_CALLER_PLUGIN_ID),
             capability_name=(RELEVANCE_HOST_PROJECTION_MAINTENANCE_PERMISSION_NAME),
             risk_class=(RELEVANCE_HOST_PROJECTION_MAINTENANCE_REQUIRED_RISK_CLASS),
             status=ScopedPermissionGrantStatus.ACTIVE,
             limit=MAX_ACTIVATED_RELEVANCE_SOURCES + 1,
         )
+        records = storage.grants.list_current_grants(**filters)
     except (ScopedPermissionGrantReadError, TypeError, ValueError) as exc:
         raise RelevanceHostProjectionPermissionUnavailable(
             "relevance maintenance permission registry is unavailable"
@@ -313,12 +311,12 @@ def relevance_host_projection_maintenance_scope_from_record(
 
 def require_relevance_host_projection_maintenance_authorization(
     *,
-    app_home: Path,
     authority_scope: RelevanceHostProjectionMaintenanceAuthorityScope,
+    storage,
 ) -> ScopedPermissionGrant:
     grant = active_relevance_host_projection_maintenance_grant(
-        app_home=app_home,
         authority_scope=authority_scope,
+        storage=storage,
     )
     if grant is None:
         raise RelevanceHostProjectionMaintenanceUnavailable(

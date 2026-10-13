@@ -133,6 +133,7 @@ class AppServerLifespan:
         agent_debugger_close: Callable[[], None] | None = None,
         agent_debugger_prune: Callable[[], None] | None = None,
         oauth_setup_close: Callable[[], None] | None = None,
+        managed_context_close: Callable[[], Awaitable[None]] | None = None,
         computer_shutdown_timeout_seconds: float = (
             COMPUTER_EXECUTION_SERVER_SHUTDOWN_TIMEOUT_SECONDS
         ),
@@ -175,6 +176,8 @@ class AppServerLifespan:
         self._agent_debugger_prune = agent_debugger_prune
         self._agent_debugger_expiry_handle: asyncio.TimerHandle | None = None
         self._oauth_setup_close = oauth_setup_close
+        self._managed_context_close = managed_context_close
+        self._managed_context_closed = managed_context_close is None
         self._computer_shutdown_timeout_seconds = computer_shutdown_timeout_seconds
 
         self._shutdown_started = False
@@ -360,6 +363,17 @@ class AppServerLifespan:
             except BaseException as error:
                 _raise_stage_error(error=error, cancellation=cancellation)
             self._channel_hosts_stopped = True
+
+        if not self._managed_context_closed:
+            try:
+                _, step_cancellation = await _run_async_to_settlement(
+                    self._managed_context_close,
+                    task_name=f"managed-context-{task_context}",
+                )
+                cancellation = _first_cancellation(cancellation, step_cancellation)
+            except BaseException as error:
+                _raise_stage_error(error=error, cancellation=cancellation)
+            self._managed_context_closed = True
 
         if not self._oauth_setup_closed:
             try:

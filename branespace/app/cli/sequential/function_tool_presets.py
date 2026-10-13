@@ -12,7 +12,6 @@ from branespace.app.services.agents.sequential_presets.function_tools import (
     FunctionToolPresetError,
     FunctionToolPresetNotFound,
     FunctionToolPresetOutcomeUnknown,
-    FunctionToolPresetService,
     FunctionToolPresetUnavailable,
 )
 
@@ -44,8 +43,7 @@ def register_parsers(subcommands, *, add_home_argument) -> None:
     deleting.set_defaults(func=run)
 
 
-def run(args: argparse.Namespace) -> int:
-    service = FunctionToolPresetService(home=args.home)
+def run(args: argparse.Namespace, *, service) -> int:
     try:
         if args.function_tool_preset_command == "list":
             result = service.list(

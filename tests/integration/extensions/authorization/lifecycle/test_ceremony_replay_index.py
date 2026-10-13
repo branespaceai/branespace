@@ -12,12 +12,11 @@ from uuid import UUID, uuid4, uuid5
 from branespace.app.services.governance.authorizations.custody.credentials import (
     OAuthCredentialVault,
 )
+from branespace.data_layer.authorization_journal import ceremony_records, ceremony_replay
 from branespace.data_layer.sqlite.database.manager import connect_existing_database
 from branespace.data_layer.sqlite.governance.authorizations import (
     ceremony_graph,
     ceremony_read_memo,
-    ceremony_records,
-    ceremony_replay,
 )
 from branespace.data_layer.sqlite.governance.authorizations.ceremony_graph import (
     AuthorizationCeremonyGraph,

@@ -45,6 +45,11 @@ MAX_PLUGIN_VIEW_DESCRIPTION_BYTES = 1_024
 MAX_PLUGIN_VIEW_SCRIPT_BYTES = 4_194_304
 MAX_PLUGIN_VIEW_STYLE_BYTES = 1_048_576
 
+PLUGIN_VIEW_RESULT_EVENT = "plugin.view_result.captured.v1"
+PLUGIN_VIEW_RESULT_SOURCE = "kernel.plugin_view_results"
+PLUGIN_VIEW_RESULT_BRANE_TYPE = "core.plugin_view_result.v1"
+PLUGIN_VIEW_RESULT_RELATION_TYPE = "core.plugin_view_result.provenance.v1"
+
 PLUGIN_VIEW_TYPE_REQUIRED_FIELDS = frozenset(
     {
         "view_type_id",

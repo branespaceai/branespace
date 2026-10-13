@@ -103,10 +103,20 @@ from branespace.surfaces.http.features.governance.connections.remote_tool_contra
 from branespace.surfaces.http.features.governance.local_access.contracts import (
     BrowserBindingEndpoint,
     LocalHttpCommandAuthorityVerifier,
+    LocalIdentityReader,
     RuntimeRestartCommand,
     ShellAuthorityHandoffCommand,
     ShellSessionReattachmentCommand,
     WebShellPresenterBootstrapCommand,
+)
+from branespace.surfaces.http.features.governance.managed_contexts.contracts import (
+    ManagedContextEndpoint,
+)
+from branespace.surfaces.http.features.governance.managed_conversations.contracts import (
+    LocalManagedConversationEndpoint,
+)
+from branespace.surfaces.http.features.governance.managed_queue.contracts import (
+    LocalManagedQueueEndpoint,
 )
 from branespace.surfaces.http.features.governance.permissions.contracts import (
     PermissionDecisionReader,
@@ -143,6 +153,7 @@ from branespace.surfaces.http.features.relevance.spatial_semantic_record_neighbo
 )
 from branespace.surfaces.http.features.substrate_inspection.contracts import (
     BraneRegistryReader,
+    CoreStorageReader,
     EventLedgerReader,
     ObjectStoreReader,
     RelationRegistryReader,
@@ -174,6 +185,11 @@ class HttpServices:
     request_runtime_rollover: Callable[[], bool] | None = None
     runtime_restart_command: RuntimeRestartCommand | None = None
     local_http_command_authority_verifier: LocalHttpCommandAuthorityVerifier | None = None
+    local_identity_reader: LocalIdentityReader | None = None
+    core_storage_reader: CoreStorageReader | None = None
+    managed_context_endpoint: ManagedContextEndpoint | None = None
+    managed_conversation_endpoint: LocalManagedConversationEndpoint | None = None
+    managed_queue_endpoint: LocalManagedQueueEndpoint | None = None
     activated_plugin_contract_reader: ActivatedPluginContractReader | None = None
     agent_run_command: AgentRunCommand | None = None
     agent_run_policy_endpoint: AgentRunPolicyEndpoint | None = None

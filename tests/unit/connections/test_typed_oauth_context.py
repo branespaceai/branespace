@@ -5,6 +5,7 @@ import json
 import pickle
 import time
 import unittest
+from contextlib import nullcontext
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
@@ -74,10 +75,13 @@ class TypedOAuthContextTests(unittest.TestCase):
             side_effect=lambda seal: time.monotonic_ns() + 30_000_000_000
         )
         self.journal.mark_dispatch_started = Mock(side_effect=self.mark)
-        self.journal._store = SimpleNamespace(_connection=object())
-        self.journal._transactions = Mock()
-        self.journal._transactions.transaction.return_value.__enter__ = Mock(return_value=object())
-        self.journal._transactions.transaction.return_value.__exit__ = Mock(return_value=False)
+        self.journal._storage = None
+        self.journal._store = SimpleNamespace(
+            require_oauth_fence=Mock(),
+            invalidate_oauth_recipient=Mock(),
+            inspect_oauth_recipient_rejection=Mock(),
+        )
+        self.journal._transaction = Mock(side_effect=lambda: nullcontext(object()))
         endpoint = OAuthEndpointProjection(
             {
                 "schema_id": "connection.authorization.oauth.endpoint_projection.v1",
@@ -126,7 +130,7 @@ class TypedOAuthContextTests(unittest.TestCase):
         )
         self.read = Mock(side_effect=self.read_bearer)
         vault = SimpleNamespace(read_candidate=self.read)
-        self.use = self.enterContext(patch.object(owner, "require_resource_reservation"))
+        self.use = self.journal._store.require_oauth_fence
         self.enterContext(
             patch.object(protected_resource_context, "OAuthCredentialVault", return_value=vault)
         )
@@ -223,14 +227,18 @@ class TypedOAuthContextTests(unittest.TestCase):
         _, body = self.dispatch()
         self.context.admit_protected_response(body)
 
-        def invalidate(db, tx, *, scope, expected, require_evidence):
+        def invalidate(*, scope, expected, require_evidence):
             self.assertIs(expected, self.record)
             require_evidence(expected)
             return DIGEST
 
         with (
-            patch.object(owner, "invalidate_tool_recipient", side_effect=invalidate) as rejected,
-            patch.object(owner, "inspect_tool_recipient_rejection", return_value=DIGEST),
+            patch.object(
+                self.journal._store, "invalidate_oauth_recipient", side_effect=invalidate
+            ) as rejected,
+            patch.object(
+                self.journal._store, "inspect_oauth_recipient_rejection", return_value=DIGEST
+            ),
             self.assertRaises(CredentialReflectionBlocked),
         ):
             self.context.admit_normalized({"text": TOKEN})

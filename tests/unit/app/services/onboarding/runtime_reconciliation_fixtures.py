@@ -167,7 +167,7 @@ def _managed_memory_current() -> Iterator[None]:
             return_value=(),
         ),
         patch(
-            f"{MODULE}.has_nonterminal_agent_turn_for_sequential_preset_revision",
+            f"{MODULE}._revision_in_use",
             return_value=False,
         ),
     ):

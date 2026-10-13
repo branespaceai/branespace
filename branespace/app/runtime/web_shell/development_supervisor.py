@@ -7,12 +7,15 @@ import signal
 import socket
 import sys
 import threading
+import webbrowser
+from contextlib import ExitStack
 from dataclasses import dataclass
 from pathlib import Path
 from types import FrameType
 from urllib.parse import urlsplit, urlunsplit
 from uuid import uuid4
 
+from branespace.app.runtime.storage_setup.admission import is_storage_setup_launch
 from branespace.app.runtime.web_shell.core_child import (
     _CORE_OPERATOR_RESTART_EXIT_CODE,
     _CORE_RUNTIME_ROLLOVER_EXIT_CODE,
@@ -36,6 +39,9 @@ from branespace.app.runtime.web_shell.supervisor import (
     _spawn_core,
 )
 from branespace.app.server.application.shell_launch import shell_origin_from_launch_url
+from branespace.app.server.application.storage_setup import run_storage_setup_server
+from branespace.bootstrap.home.paths import ensure_home
+from branespace.bootstrap.storage.runtime import personal_storage_runtime
 
 
 @dataclass(frozen=True, slots=True)
@@ -55,6 +61,36 @@ def run_development_server(
     port: int,
     plugin_source_roots: tuple[Path, ...],
     shell_launch_url: str,
+    storage_setup: bool = False,
+) -> int:
+    if host != "127.0.0.1":
+        raise WebShellLaunchError("development Shell supervision requires 127.0.0.1.")
+    setup = is_storage_setup_launch(app_home, explicit=storage_setup)
+    if setup:
+        ensure_home(app_home)
+    with ExitStack() as runtime_stack:
+        if not setup:
+            runtime_stack.enter_context(personal_storage_runtime(app_home))
+        return _run_development_server(
+            app_home=app_home,
+            host=host,
+            port=port,
+            plugin_source_roots=plugin_source_roots,
+            shell_launch_url=shell_launch_url,
+            storage_setup=setup,
+            runtime_stack=runtime_stack,
+        )
+
+
+def _run_development_server(
+    *,
+    app_home: Path,
+    host: str,
+    port: int,
+    plugin_source_roots: tuple[Path, ...],
+    shell_launch_url: str,
+    storage_setup: bool,
+    runtime_stack: ExitStack,
 ) -> int:
     """Supervise Core only; the explicitly selected Vite process stays external.
 
@@ -62,8 +98,6 @@ def run_development_server(
     exit or failed replacement stops this launch without replay or rollback.
     """
 
-    if host != "127.0.0.1":
-        raise WebShellLaunchError("development Shell supervision requires 127.0.0.1.")
     shell_origin = shell_origin_from_launch_url(shell_launch_url)
     spec = DevelopmentCoreLaunchSpec(
         app_home=app_home.resolve(),
@@ -97,6 +131,22 @@ def run_development_server(
         lifetime_id = str(uuid4())
         for number in (signal.SIGINT, signal.SIGTERM):
             prior_handlers[number] = signal.signal(number, request_stop)
+        if storage_setup:
+            try:
+                continued = run_storage_setup_server(
+                    home=spec.app_home,
+                    listener=listener,
+                    shell_origin=shell_origin,
+                    launch_sink=lambda url: print(
+                        f"Trusted storage setup launch URL: {url}", flush=True
+                    ),
+                    is_alive=lambda: not stop.is_set(),
+                )
+            except RuntimeError:
+                raise WebShellLaunchError("Storage setup launch could not continue.") from None
+            if not continued or stop.is_set():
+                return 0
+            runtime_stack.enter_context(personal_storage_runtime(app_home))
         first_generation = True
         while not stop.is_set():
             child, ready_descriptor = _spawn_core(
@@ -106,7 +156,7 @@ def run_development_server(
                 installation_id=binding.installation_id,
                 supervisor_lifetime_id=lifetime_id,
                 issue_initial_pairing=first_generation,
-                listener_already_active=not first_generation,
+                listener_already_active=storage_setup or not first_generation,
                 development_mode=True,
             )
             children.append(child)
@@ -133,6 +183,19 @@ def run_development_server(
                     (launch.scheme, launch.netloc, selected.path, selected.query, launch.fragment)
                 )
                 print(f"Trusted Web Shell launch URL: {launch_url}", flush=True)
+                if storage_setup:
+                    # Setup has stopped. This independently issued normal launch
+                    # belongs to the native supervisor, never to setup authority.
+                    try:
+                        opened = webbrowser.open(launch_url, new=2, autoraise=True)
+                    except OSError, webbrowser.Error:
+                        opened = False
+                    if not opened:
+                        print(
+                            "The browser could not be opened. Use the trusted Web Shell "
+                            "launch URL above to continue.",
+                            file=sys.stderr,
+                        )
                 del launch, selected, launch_url
             elif ready.initial_trusted_launch is not None:
                 raise WebShellLaunchError("replacement Core issued an unexpected trusted launch.")

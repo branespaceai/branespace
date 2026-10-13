@@ -8,6 +8,12 @@ from dataclasses import replace
 from pathlib import Path
 from unittest.mock import patch
 
+from branespace.app.runtime.storage.selection import select_core_storage
+from branespace.app.services.extensions.management.lifecycle import (
+    activate_plugin,
+    enable_plugin,
+    install_plugin,
+)
 from branespace.app.services.extensions.runtime import load_plugin_runtime_providers
 from branespace.app.services.models.embedding import commands as model_embedding_commands
 from branespace.app.services.models.embedding import (
@@ -15,7 +21,12 @@ from branespace.app.services.models.embedding import (
     invoke_model_embedding_with_trace,
 )
 from branespace.app.services.models.embedding.bindings import (
+    ModelEmbeddingBindingError,
+    _resolve_compatible_model_embedding_operation_binding,
     resolve_model_embedding_operation_binding,
+)
+from branespace.app.services.models.embedding.invocation_events import (
+    record_model_embedding_started_event,
 )
 from branespace.data_layer.sqlite.database.manager import connect_database, database_path
 from branespace.data_layer.sqlite.governance.permissions.scoped_store import (
@@ -51,8 +62,20 @@ from branespace.kernel.domain.models.model_inference_authority import (
     ModelInferenceAuthorityScope,
 )
 from branespace.kernel.domain.substrate.json_values import to_json_compatible
+from branespace.kernel.ports.substrate.transactions import TransactionOutcomeUnknownError
 from branespace.kernel.services.permissions.scoped_grants import ScopedPermissionGrantService
+from tests.integration.models.embedding.test_bound_model_embedding_invocations import (
+    _child,
+    _invoke,
+)
+from tests.integration.models.embedding.test_model_embedding_invocation_events import event_context
+from tests.support.conversations.selected import (
+    PostgreSQLProvenanceFixture,
+    SQLiteProvenanceFixture,
+)
+from tests.support.models import embedding_provider as embedding_fixture
 from tests.support.models.embedding_invocations import (
+    EmbeddingFactFaultProvider,
     all_events,
     embedding_event_types,
     forbidden_payload_key_present,
@@ -589,6 +612,297 @@ def runtime_artifact_revision(fixture: ModelEmbeddingProviderFixture) -> str:
     assert sidecar.contract_digest == MODEL_EMBED_CONTRACT_DIGEST
     assert sidecar.runtime_artifact_revision == identity.runtime_artifact_revision
     return identity.runtime_artifact_revision
+
+
+class SelectedEmbeddingExecutionContract:
+    def configure(self):
+        self.provider = select_core_storage(self.home).conversation_storage()
+        plugins = self.root / "embedding-plugins"
+        calls = self.root / "embedding-calls"
+        embedding_fixture._copy_contract_steward(plugins)
+        provider_manifest = embedding_fixture._write_provider_plugin(
+            plugins, provider_call_log_path=calls, behavior="valid"
+        )
+        caller_manifest = embedding_fixture._write_caller_plugin(plugins)
+        self.fixture = ModelEmbeddingProviderFixture(
+            self.home, plugins, provider_manifest, caller_manifest, calls
+        )
+        for plugin_id in (FIXTURE_PROVIDER_PLUGIN_ID, FIXTURE_CALLER_PLUGIN_ID):
+            for command in (install_plugin, enable_plugin, activate_plugin):
+                arguments = dict(
+                    home=self.home,
+                    plugin_id=plugin_id,
+                    command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+                    storage_provider=self.provider,
+                )
+                if command is not enable_plugin:
+                    arguments["plugin_source_roots"] = (plugins,)
+                command(**arguments)
+        grant_embedding_authority(self.fixture)
+
+    def runtime(self, provider=None):
+        return load_plugin_runtime_providers(
+            home=self.home,
+            storage_provider=self.provider if provider is None else provider,
+            plugin_source_roots=(self.fixture.plugin_source_root,),
+        )
+
+    def facts(self):
+        with self.provider.session(readonly=True) as session, session.read_snapshot():
+            return session.events.list_events_by_type(
+                event_types=tuple(MODEL_EMBEDDING_EVENT_TYPES)
+            )
+
+    def assert_completed(self):
+        facts = self.facts()
+        self.assertEqual(
+            tuple(fact.event_type for fact in facts),
+            (MODEL_EMBEDDING_STARTED_EVENT_TYPE, MODEL_EMBEDDING_COMPLETED_EVENT_TYPE),
+        )
+        self.assertEqual(self.fixture.provider_call_count, 1)
+        for fact in facts:
+            self.assertFalse(fact.payload["payload_persisted"])
+            self.assertFalse(fact.payload["response_data_persisted"])
+        self.assertNotIn("private native embedding input", repr(facts))
+
+    def test_direct_embedding_completes_with_selected_facts_and_trace(self):
+        self.configure()
+        result = invoke_embedding(
+            self.fixture, model_embedding_request("private native embedding input")
+        )
+        self.assertEqual(result.invocation_result.invocation_state, "succeeded", result)
+        self.assertEqual(result.trace_state, "recorded", result)
+        self.assert_completed()
+
+    def test_bound_embedding_completes_with_selected_facts(self):
+        self.configure()
+        result = _invoke(
+            self.fixture,
+            child=_child(self.fixture, purpose="retrieval_query"),
+            text_inputs=("private native embedding input",),
+        )
+        self.assertEqual(result.invocation_state, "succeeded", result)
+        self.assert_completed()
+
+    def test_revoked_authority_prevents_direct_and_bound_dispatch(self):
+        self.configure()
+        child = _child(self.fixture, purpose="retrieval_query")
+        revoke_embedding_authority(self.fixture)
+        direct = invoke_embedding(self.fixture, model_embedding_request("private"))
+        bound = _invoke(self.fixture, child=child, text_inputs=("private",))
+        self.assertEqual(direct.invocation_result.invocation_state, "admission_denied")
+        self.assertEqual(bound.invocation_state, "authority_denied")
+        self.assertEqual(self.fixture.provider_call_count, 0)
+        self.assertEqual(self.facts(), ())
+
+    def historical_binding(self):
+        from tests.integration.models.embedding.test_model_embedding_provider_artifact_compatibility import (
+            _replace_provider_release,
+        )
+
+        self.configure()
+        self.historical_child = _child(self.fixture, purpose="retrieval_query")
+        _replace_provider_release(self.fixture, change_included_artifact=True)
+        runtime = self.runtime()
+        binding = resolve_model_embedding_operation_binding(
+            home=self.home,
+            plugin_source_roots=(self.fixture.plugin_source_root,),
+            runtime_snapshot=runtime,
+            caller_plugin_id=FIXTURE_CALLER_PLUGIN_ID,
+            provider_id=FIXTURE_PROVIDER_ID,
+            model_id=FIXTURE_MODEL_ID,
+            storage_provider=self.provider,
+        )
+        self.assertNotEqual(binding.vector_space, self.historical_child.binding.vector_space)
+        return runtime, binding
+
+    def compatible_binding(self, runtime, binding):
+        return _resolve_compatible_model_embedding_operation_binding(
+            home=self.home,
+            runtime_snapshot=runtime,
+            binding=binding,
+            expected_vector_space_digest=self.historical_child.binding.vector_space_digest,
+        )
+
+    def test_provider_upgrade_preserves_historical_vectors_through_bound_execution(self):
+        runtime, binding = self.historical_binding()
+        compatible = self.compatible_binding(runtime, binding)
+        self.assertEqual(compatible.vector_space, self.historical_child.binding.vector_space)
+        self.assertEqual(
+            compatible.provider_runtime_artifact_revision,
+            binding.provider_runtime_artifact_revision,
+        )
+        result = _invoke(
+            self.fixture,
+            child=replace(self.historical_child, binding=compatible),
+            text_inputs=("private native embedding input",),
+        )
+        self.assertEqual(result.invocation_state, "succeeded", result)
+        self.assert_completed()
+
+    def test_historical_compatibility_requires_runtime_publication(self):
+        runtime, binding = self.historical_binding()
+        with self.assertRaises(ModelEmbeddingBindingError):
+            self.compatible_binding(replace(runtime, _publication_metadata=None), binding)
+        self.assertEqual(self.fixture.provider_call_count, 0)
+        self.assertEqual(self.facts(), ())
+
+    def test_historical_compatibility_rejects_foreign_cursor(self):
+        runtime, binding = self.historical_binding()
+        publication = runtime._publication_metadata
+        foreign = replace(publication.cursor, history_id="00000000-0000-4000-8000-000000000001")
+        runtime = replace(runtime, _publication_metadata=replace(publication, cursor=foreign))
+        with self.assertRaises(ModelEmbeddingBindingError):
+            self.compatible_binding(runtime, binding)
+        self.assertEqual(self.fixture.provider_call_count, 0)
+        self.assertEqual(self.facts(), ())
+
+    def test_missing_historical_stage_prevents_vector_reuse(self):
+        from branespace.app.runtime.plugins.artifacts import verify_plugin_runtime_artifact_stage
+
+        runtime, binding = self.historical_binding()
+        stage = verify_plugin_runtime_artifact_stage(
+            app_home=self.home,
+            plugin_id=FIXTURE_PROVIDER_PLUGIN_ID,
+            runtime_artifact_revision=self.historical_child.binding.provider_runtime_artifact_revision,
+        )
+        stage.root_path.rename(stage.root_path.with_name("unavailable-embedding-history"))
+        with self.assertRaises(ModelEmbeddingBindingError):
+            self.compatible_binding(runtime, binding)
+        self.assertEqual(self.fixture.provider_call_count, 0)
+        self.assertEqual(self.facts(), ())
+
+    def test_historical_read_failure_closes_owned_reader(self):
+        self.check_history_reader_failure("read")
+
+    def test_historical_close_failure_withholds_compatibility(self):
+        self.check_history_reader_failure("close")
+
+    def test_publication_loss_during_history_read_withholds_compatibility(self):
+        self.check_history_reader_failure("publication")
+
+    def check_history_reader_failure(self, fault):
+        runtime, binding = self.historical_binding()
+        publication = runtime._publication_metadata
+        reader = publication.storage_provider.preparation_reader()
+        read, close = reader.read_runtime_history, reader.close
+
+        def observe(**selectors):
+            if fault == "read":
+                raise OSError("private history fault")
+            result = read(**selectors)
+            if fault == "publication":
+                object.__setattr__(runtime, "_publication_metadata", None)
+            return result
+
+        def finish():
+            close()
+            if fault == "close":
+                raise OSError("private history cleanup fault")
+
+        try:
+            with (
+                patch.object(
+                    type(publication.storage_provider), "preparation_reader", return_value=reader
+                ),
+                patch.object(reader, "read_runtime_history", side_effect=observe) as reads,
+                patch.object(reader, "close", side_effect=finish) as closes,
+                self.assertRaises(ModelEmbeddingBindingError) as error,
+            ):
+                self.compatible_binding(runtime, binding)
+            self.assertNotIn("private history", str(error.exception))
+            self.assertEqual(reads.call_count, 1)
+            closes.assert_called_once_with()
+        finally:
+            close()
+            object.__setattr__(runtime, "_publication_metadata", publication)
+        self.assertEqual(self.fixture.provider_call_count, 0)
+        self.assertEqual(self.facts(), ())
+
+    def test_missing_publication_cannot_record_embedding_facts(self):
+        self.configure()
+        runtime = self.runtime()
+        for missing in (None, replace(runtime, _publication_metadata=None)):
+            with self.subTest(runtime=type(missing)), self.assertRaises(ValueError):
+                record_model_embedding_started_event(
+                    app_home=self.home, runtime_snapshot=missing, context=event_context()
+                )
+        self.assertEqual(self.facts(), ())
+        self.assertEqual(self.fixture.provider_call_count, 0)
+
+    def test_missing_runtime_publication_is_unavailable_before_direct_dispatch(self):
+        self.configure()
+        inspect_admission = model_embedding_commands.inspect_capability_admission
+
+        def without_publication(**arguments):
+            admission = inspect_admission(**arguments)
+            runtime = replace(admission.runtime_loading_result, _publication_metadata=None)
+            return replace(admission, runtime_loading_result=runtime)
+
+        with patch.object(
+            model_embedding_commands, "inspect_capability_admission", without_publication
+        ):
+            result = invoke_embedding(self.fixture, model_embedding_request("private"))
+        self.assertEqual(result.invocation_result.invocation_state, "unavailable")
+        self.assertEqual(self.fixture.provider_call_count, 0)
+        self.assertEqual(self.facts(), ())
+
+    def test_embedding_fact_readback_failure_preserves_unknown_commit(self):
+        self.check_fact_uncertainty("readback")
+
+    def test_embedding_fact_cleanup_failure_preserves_unknown_commit(self):
+        self.check_fact_uncertainty("cleanup")
+
+    def test_missing_embedding_fact_readback_preserves_unknown_commit(self):
+        self.check_fact_uncertainty("missing")
+
+    def test_unconfirmed_started_fact_prevents_direct_dispatch(self):
+        self.check_direct_uncertainty("readback", MODEL_EMBEDDING_STARTED_EVENT_TYPE, 0)
+
+    def test_unconfirmed_terminal_fact_withholds_direct_response(self):
+        self.check_direct_uncertainty("cleanup", MODEL_EMBEDDING_COMPLETED_EVENT_TYPE, 1)
+
+    def check_direct_uncertainty(self, phase, event_type, calls):
+        self.configure()
+        provider = EmbeddingFactFaultProvider(self.provider, phase, event_type=event_type)
+        provider.enabled = True
+        result = invoke_model_embedding(
+            home=self.home,
+            caller_plugin_id=FIXTURE_CALLER_PLUGIN_ID,
+            command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+            payload=model_embedding_request("private native embedding input"),
+            provider_id=FIXTURE_PROVIDER_ID,
+            plugin_source_roots=(self.fixture.plugin_source_root,),
+            storage_provider=provider,
+        )
+        self.assertEqual(result.invocation_state, "outcome_unknown", result)
+        self.assertIsNone(result.response_envelope)
+        self.assertEqual(self.fixture.provider_call_count, calls)
+        self.assertEqual(len(self.facts()), calls + 1)
+
+    def check_fact_uncertainty(self, phase):
+        self.configure()
+        provider = EmbeddingFactFaultProvider(self.provider, phase)
+        runtime = self.runtime(provider)
+        provider.enabled = True
+        with self.assertRaises(TransactionOutcomeUnknownError):
+            record_model_embedding_started_event(
+                app_home=self.home, runtime_snapshot=runtime, context=event_context()
+            )
+        self.assertEqual(len(self.facts()), 1)
+        self.assertEqual(self.fixture.provider_call_count, 0)
+
+
+class SQLiteSelectedEmbeddingExecutionTests(
+    SelectedEmbeddingExecutionContract, SQLiteProvenanceFixture
+):
+    pass
+
+
+class PostgreSQLSelectedEmbeddingExecutionTests(
+    SelectedEmbeddingExecutionContract, PostgreSQLProvenanceFixture
+):
+    pass
 
 
 if __name__ == "__main__":

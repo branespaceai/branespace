@@ -1,0 +1,205 @@
+"""Selected personal lifecycle orchestration around existing canonical phases."""
+
+from branespace.app.services.agents.sessions.contracts.dtos import (
+    AgentSessionRecoveryResult,
+    AgentSessionTurnCancellationResult,
+)
+from branespace.app.services.agents.sessions.contracts.errors import (
+    AgentSessionNotFound,
+    AgentSessionOutcomeUnknown,
+    AgentSessionUnavailable,
+)
+from branespace.app.services.agents.sessions.lifecycle.command_support import (
+    _timestamp_milliseconds,
+)
+from branespace.app.services.agents.sessions.lifecycle.submission import (
+    claim_turn_in_current_transaction,
+)
+from branespace.app.services.agents.sessions.personal.lineage import ModelLineageParticipants
+from branespace.app.services.agents.sessions.personal.projections import (
+    inspect_turn,
+    require_session,
+    turn_view,
+)
+from branespace.app.services.agents.sessions.personal.storage import (
+    SELECTED_FUNCTION_TOOL_PROFILES,
+    personal_operation,
+    personal_turn_session,
+)
+from branespace.app.services.agents.sessions.personal.turn_state import (
+    cancel_turn_in_current_transaction,
+    reconcile_interrupted_turns_in_current_transaction,
+)
+
+
+def claim_next_turn(service, *, generation_id):
+    with personal_operation("next durable turn could not be claimed."):
+        with personal_turn_session(service._execution, readonly=True) as context:
+            if context.turns.next_queued() is None:
+                return None
+        with personal_turn_session(service._execution) as context:
+            queued = context.turns.next_queued()
+            if queued is None:
+                return None
+            return claim_turn_in_current_transaction(
+                turns=context.turns,
+                events=context.session.events,
+                record=queued,
+                generation_id=generation_id,
+                timestamp=_timestamp_milliseconds(service._clock()),
+            )
+
+
+def cancel_turn(service, *, session_id, turn_id, _remote_control=None, **kwargs):
+    if _remote_control is not None or kwargs["origin"] == "remote.channel":
+        from branespace.app.services.governance.remote_channels.control import (
+            _ChannelControlAdmission,
+        )
+
+        if type(_remote_control) is not _ChannelControlAdmission:
+            raise AgentSessionUnavailable("remote cancellation authority is unavailable.")
+        _remote_control.require_cancel(home=service.app_home, session_id=session_id, **kwargs)
+    with personal_operation("turn cancellation could not be recorded."):
+        with personal_turn_session(
+            service._execution, profiles=service._execution.view_profiles
+        ) as context:
+            require_session(context, session_id)
+            current = inspect_turn(service, context, turn_id)
+            if current is None or current.conversation_id != session_id:
+                raise AgentSessionNotFound("agent session turn was not found.")
+            if _remote_control is not None:
+                if (
+                    current.command_origin != "remote.channel"
+                    or current.selection.preset_id != _remote_control.binding.profile_id
+                    or current.selection.preset_revision != _remote_control.binding.profile_revision
+                ):
+                    raise AgentSessionUnavailable("remote cancellation target is unavailable.")
+                _remote_control.record_in_session(context.session, context.scope)
+            record, duplicate = cancel_turn_in_current_transaction(
+                events=context.session.events,
+                turns=(
+                    context.session.turns
+                    if current.command_origin == "remote.channel"
+                    else context.turns
+                ),
+                idempotency=context.session.idempotency,
+                clock=service._clock,
+                session_id=session_id,
+                turn_id=turn_id,
+                **kwargs,
+            )
+            view = (
+                None
+                if current.command_origin == "remote.channel"
+                else turn_view(service, context, record)
+            )
+        if view is None:
+            try:
+                view = service.get_turn(session_id=record.conversation_id, turn_id=record.turn_id)
+            except Exception:
+                raise AgentSessionOutcomeUnknown(
+                    "Turn cancellation was recorded but its response is unavailable. "
+                    "Inspect the turn before retrying."
+                ) from None
+        return AgentSessionTurnCancellationResult(turn=view, duplicate=duplicate)
+
+
+def run_turn_phase(
+    service, phase, *, lineage=False, sequential=False, expected_history=None, **kwargs
+):
+    from branespace.app.services.agents.sessions.personal.sequential_completion import (
+        sequential_turn_session,
+    )
+
+    owner = (
+        sequential_turn_session(
+            service._execution.provider,
+            claimed=kwargs["claimed"],
+            expected_history=expected_history,
+        )
+        if sequential
+        else personal_turn_session(service._execution)
+    )
+    with (
+        personal_operation("durable personal turn could not be settled."),
+        owner as context,
+    ):
+        claimed = kwargs["claimed"]
+        session = context.session
+        if not sequential:
+            session.history.require_current(expected_history, scope=context.scope)
+            require_session(context, claimed.conversation_id)
+            context.turns.require(claimed.turn_id)
+        if kwargs.get("response_payload", {}).get("artifacts"):
+            kwargs["artifact_ownership"] = session.ownership
+            kwargs["artifact_principal_scope"] = context.principal_scope
+        if lineage:
+            kwargs["lineage_participants"] = ModelLineageParticipants(
+                idempotency=session.idempotency,
+                runtime=session.runtime,
+                branes=session.branes,
+                relations=session.relations,
+            )
+        return phase(
+            events=session.events,
+            turns=context.turns,
+            registry=context.registry,
+            scope=context.scope,
+            app_home=service.app_home,
+            clock=service._clock,
+            **kwargs,
+        )
+
+
+def reconcile_interrupted_turns(service):
+    recovered = []
+    with personal_operation("interrupted personal turns could not be reconciled."):
+        while True:
+            # Startup recovery includes foreground owners; background dispatch
+            # retains its narrower profile selection in claim_next_turn.
+            with personal_turn_session(
+                service._execution, profiles=service._execution.view_profiles
+            ) as context:
+                batch = reconcile_interrupted_turns_in_current_transaction(
+                    clock=service._clock, events=context.session.events, turns=context.turns
+                )
+            recovered.extend(batch)
+            if len(batch) < 100:
+                break
+        recovered.extend(_reconcile_interrupted_remote_turns(service))
+    return AgentSessionRecoveryResult(outcome_unknown_turn_ids=tuple(recovered))
+
+
+class _InterruptedRemoteTurns:
+    """Historical recovery only; the separate remote owner handles dispatch."""
+
+    def __init__(self, turns, records):
+        self._turns, self._records = turns, records
+
+    def list_running(self, *, limit):
+        return self._records[:limit]
+
+    def mark_terminal(self, **kwargs):
+        return self._turns.mark_terminal(**kwargs)
+
+
+def _reconcile_interrupted_remote_turns(service):
+    recovered = []
+    while True:
+        with personal_turn_session(
+            service._execution, profiles=SELECTED_FUNCTION_TOOL_PROFILES
+        ) as context:
+            records = context.session.personal_turns.list_interrupted_remote_turns(
+                principal_scope=context.principal_scope,
+                allowed_profiles=SELECTED_FUNCTION_TOOL_PROFILES,
+                limit=100,
+                scope=context.scope,
+            )
+            batch = reconcile_interrupted_turns_in_current_transaction(
+                clock=service._clock,
+                events=context.session.events,
+                turns=_InterruptedRemoteTurns(context.session.turns, records),
+            )
+        recovered.extend(batch)
+        if len(batch) < 100:
+            return recovered

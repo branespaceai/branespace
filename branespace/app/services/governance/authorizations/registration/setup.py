@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import secrets
 import time
-from contextlib import closing
 from uuid import uuid4
 
 from branespace.app.runtime.oauth.client_setup_http import PUBLIC_REGISTRATION_POLICY_DIGEST
@@ -17,22 +16,11 @@ from branespace.app.services.extensions.runtime.loading.queries import (
     _revalidate_exact_provider_runtime_route,
     _seal_exact_provider_runtime_route,
 )
+from branespace.app.services.governance.connections.lifecycle.storage import connection_storage
 from branespace.app.services.governance.local_access.web_shell_presenter.client_setup_proof import (
     apply_client_setup_proof,
 )
-from branespace.data_layer.sqlite.database.manager import (
-    connect_existing_database,
-    connect_readonly_database,
-    database_path,
-)
-from branespace.data_layer.sqlite.governance.connections.oauth_client_setup import (
-    SQLiteOAuthClientSetupStore,
-)
-from branespace.data_layer.sqlite.governance.connections.oauth_registrations import (
-    SQLiteAuthorizationRegistrationStore,
-)
-from branespace.data_layer.sqlite.transactions.snapshots import sqlite_read_snapshot
-from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
+from branespace.bootstrap.home.paths import resolve_home
 from branespace.kernel.domain.external_authorizations.approvals import ExternalApprovalState
 from branespace.kernel.domain.external_authorizations.operations import ExternalAuthorizationLease
 from branespace.kernel.domain.governance.commands import CommandDescriptor, CommandRequest
@@ -63,6 +51,7 @@ from branespace.plugin_api.runtime.connection_authorization_v1.token import cano
 
 from .clients import OAuthClientRegistrationCommands, oauth_callback_uri
 from .effect import ClientSetupEffect
+from .observation import _observe_oauth_sources
 from .sources import resolve_oauth_source_origin
 
 _COMMAND = "connection.authorization.oauth.client.setup"
@@ -89,25 +78,55 @@ def _slot(source_id):
 
 class OAuthClientSetupCommands:
     def __init__(
-        self, *, home, plugin_source_roots, mounted_runtime, core_port, presenter_registry
+        self,
+        *,
+        home,
+        plugin_source_roots,
+        mounted_runtime,
+        core_port,
+        presenter_registry,
+        storage_provider,
     ):
-        self.home, self.roots, self.mounted = home, tuple(plugin_source_roots), mounted_runtime
+        self._storage_provider = connection_storage(storage_provider)
+        self.home, self.roots, self.mounted = (
+            resolve_home(home),
+            tuple(plugin_source_roots),
+            mounted_runtime,
+        )
         self.port, self.presenters = core_port, presenter_registry
         self.callback = oauth_callback_uri(core_port)
         self.resolver = OAuthPublicDnsResolver()
+        runtime = self._runtime()
+        publication = None if runtime is None else runtime._publication_metadata
+        self._history = None if publication is None else publication.history
 
     def _writer(self, work):
-        with closing(connect_existing_database(database_path(self.home))) as db:
-            tx = SQLiteUnitOfWork(db)
-            with tx.transaction() as scope:
-                return work(db, tx, scope, SQLiteOAuthClientSetupStore(db, tx))
+        with self._storage_provider.session() as storage, storage.transaction() as scope:
+            self._require_history(storage, scope)
+            result = work(storage, scope, storage.client_setups)
+            self._require_history(storage, scope)
+            return result
+
+    def _require_history(self, storage, scope=None):
+        history = storage.history.require_current(self._history, scope=scope)
+        runtime = self._runtime()
+        publication = None if runtime is None else runtime._publication_metadata
+        if publication is not None and publication.history != history:
+            raise ValueError("client_setup_history_changed")
+        self._history = history
 
     def _runtime(self):
         return self.mounted.loading_result_for_host(app_home=self.home, source_roots=self.roots)
 
-    def _origin(self, db, source_id, revision, connection_id):
+    def _origin(self, storage, source_id, revision, connection_id):
+        observation = _observe_oauth_sources(
+            home=self.home,
+            plugin_source_roots=self.roots,
+            storage_session=storage,
+        )
         return resolve_oauth_source_origin(
-            database=db,
+            _source_observation=observation,
+            storage_session=storage,
             home=self.home,
             plugin_source_roots=self.roots,
             runtime=self._runtime(),
@@ -116,13 +135,13 @@ class OAuthClientSetupCommands:
             connection_id=connection_id,
         )
 
-    def _parents(self, db, origin):
+    def _parents(self, storage, origin):
         if origin.allowed_secret_names:
             raise ValueError("public_client_required")
         source = origin.source
-        slot = SQLiteAuthorizationRegistrationStore(
-            db, transactions=SQLiteUnitOfWork(db), require_origin_current=lambda *_: None
-        ).get_slot(_slot(source.source_brane_id))
+        slot = storage.registration_store(require_origin_current=_inspection_only).get_slot(
+            _slot(source.source_brane_id)
+        )
         runtime = self._runtime()
         route = self._route(runtime)
         return {
@@ -156,19 +175,19 @@ class OAuthClientSetupCommands:
         )
 
     def inspect(self, connection_id):
-        with (
-            closing(connect_readonly_database(database_path(self.home))) as db,
-            sqlite_read_snapshot(db),
-        ):
-            return SQLiteOAuthClientSetupStore(db, SQLiteUnitOfWork(db)).current(connection_id)
+        with self._storage_provider.session(readonly=True) as storage, storage.read_snapshot():
+            self._require_history(storage)
+            return storage.client_setups.current(connection_id)
 
     def prepare(self, *, connection_id, source_id, revision, binding):
         _POLICY.require_allowed(CommandRequest(_COMMAND, "local.http", "local.node.operator"))
         self.recover(connection_id, binding=binding)
         with self.mounted.open_operation_scope() as runtime_scope:
 
-            def prepare(db, tx, scope, store):
-                parents = self._parents(db, self._origin(db, source_id, revision, connection_id))
+            def prepare(storage, scope, store):
+                parents = self._parents(
+                    storage, self._origin(storage, source_id, revision, connection_id)
+                )
                 previous = store.current(connection_id)
                 if previous and previous.payload["state"] not in (
                     "ready",
@@ -256,7 +275,7 @@ class OAuthClientSetupCommands:
                     if parents_changed
                     else "expired",
                 )
-                self._writer(lambda db, tx, scope, store: store.publish(scope, current, result))
+                self._writer(lambda storage, scope, store: store.publish(scope, current, result))
             finally:
                 owner.close()
 
@@ -285,7 +304,7 @@ class OAuthClientSetupCommands:
                     )
                     return runtime_scope._run_while_active(
                         lambda: self._writer(
-                            lambda db, tx, scope, store: store.publish(scope, current, result)
+                            lambda storage, scope, store: store.publish(scope, current, result)
                         )
                     )
 
@@ -349,7 +368,7 @@ class OAuthClientSetupCommands:
                         ),
                     )
                     return self._writer(
-                        lambda db, tx, scope, store: store.publish(scope, value, result)
+                        lambda storage, scope, store: store.publish(scope, value, result)
                     )
         finally:
             owner.close()
@@ -369,7 +388,9 @@ class OAuthClientSetupCommands:
         issuers = resource["authorization_servers"]
         if len(issuers) > 1 and choice["issuer"] is None:
             successor = value.transition("issuer_selection")
-            return self._writer(lambda db, tx, scope, store: store.publish(scope, value, successor))
+            return self._writer(
+                lambda storage, scope, store: store.publish(scope, value, successor)
+            )
         issuer = choice["issuer"] or issuers[0]
         uri = oauth_metadata_candidate_uri(issuer, metadata_role="authorization_server")
         value, metadata = self._effect(
@@ -395,7 +416,7 @@ class OAuthClientSetupCommands:
         )
         self._require_presenter(value, binding.shell_origin)
         self._require_parents(value)
-        return self._writer(lambda db, tx, scope, store: store.publish(scope, value, successor))
+        return self._writer(lambda storage, scope, store: store.publish(scope, value, successor))
 
     def configure(self, *, connection_id, request_id, binding, configuration):
         current = self.inspect(connection_id)
@@ -410,7 +431,7 @@ class OAuthClientSetupCommands:
         ):
             successor = current.transition("declined", reason="declined")
             return self._writer(
-                lambda db, tx, scope, store: store.publish(scope, current, successor)
+                lambda storage, scope, store: store.publish(scope, current, successor)
             )
         if state == "issuer_selection":
             if (
@@ -426,7 +447,7 @@ class OAuthClientSetupCommands:
                         "reading_metadata", selection={**choice, "issuer": configuration["issuer"]}
                     )
                     value = self._writer(
-                        lambda db, tx, scope, store: store.publish(scope, current, successor)
+                        lambda storage, scope, store: store.publish(scope, current, successor)
                     )
                     return self._discover(value, runtime_scope, owner, binding)
             finally:
@@ -461,14 +482,15 @@ class OAuthClientSetupCommands:
             issued_at_epoch_ms=now,
             deadline_epoch_ms=now + 120_000,
         )
-        return self._writer(lambda db, tx, scope, store: store.publish(scope, current, successor))
+        return self._writer(lambda storage, scope, store: store.publish(scope, current, successor))
 
     def _require_parents(self, value):
-        def check(db, tx, scope, store):
+        def check(storage, scope, store):
             p = value.payload["parents"]
             if (
                 self._parents(
-                    db, self._origin(db, p["source_id"], p["source_revision"], p["connection_id"])
+                    storage,
+                    self._origin(storage, p["source_id"], p["source_revision"], p["connection_id"]),
                 )
                 != p
             ):
@@ -566,7 +588,7 @@ class OAuthClientSetupCommands:
                 ],
             )
             active = self._writer(
-                lambda db, tx, scope, store: store.publish(scope, active, successor)
+                lambda storage, scope, store: store.publish(scope, active, successor)
             )
 
         p = value.payload["parents"]
@@ -592,7 +614,7 @@ class OAuthClientSetupCommands:
             ]
             successor = active.transition(active.payload["state"], effects=effects)
             active = self._writer(
-                lambda db, tx, scope, store: store.publish(scope, active, successor)
+                lambda storage, scope, store: store.publish(scope, active, successor)
             )
             return active, result
         finally:
@@ -603,6 +625,7 @@ class OAuthClientSetupCommands:
         requested = value.payload.get("selection", {}).get("scopes", m["scopes"])
         granted = result.get("scopes", requested)
         command = OAuthClientRegistrationCommands(
+            storage_provider=self._storage_provider,
             home=self.home,
             plugin_source_roots=self.roots,
             mounted_runtime=self.mounted,
@@ -635,10 +658,11 @@ class OAuthClientSetupCommands:
             }
         )
 
-        def publish(db, tx, scope, store):
+        def publish(storage, scope, store):
             if (
                 self._parents(
-                    db, self._origin(db, p["source_id"], p["source_revision"], p["connection_id"])
+                    storage,
+                    self._origin(storage, p["source_id"], p["source_revision"], p["connection_id"]),
                 )
                 != p
             ):
@@ -648,9 +672,13 @@ class OAuthClientSetupCommands:
                 or store.current(p["connection_id"]) != value
             ):
                 raise ValueError("client_setup_conflict")
-            registrations = SQLiteAuthorizationRegistrationStore(
-                db, transactions=tx, require_origin_current=lambda *_: None
-            )
+
+            def admit_registration(candidate, candidate_scope):
+                storage.require_participants(candidate_scope)
+                if candidate_scope is not scope or candidate != registration:
+                    raise ValueError("client_setup_registration_changed")
+
+            registrations = storage.registration_store(require_origin_current=admit_registration)
             registrations.publish(
                 scope=scope,
                 expected=expected,
@@ -663,3 +691,7 @@ class OAuthClientSetupCommands:
             return store.publish(scope, value, ready)
 
         return runtime_scope._run_while_active(lambda: self._writer(publish))
+
+
+def _inspection_only(*_args):
+    raise ValueError("client_setup_inspection_cannot_publish")

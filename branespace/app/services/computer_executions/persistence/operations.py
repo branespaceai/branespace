@@ -1,21 +1,8 @@
 from __future__ import annotations
 
 import hmac
-from contextlib import closing
 from pathlib import Path
 
-from branespace.data_layer.sqlite.computer_executions import (
-    SQLiteComputerExecutionStore,
-)
-from branespace.data_layer.sqlite.database.manager import (
-    connect_existing_database,
-    database_path,
-)
-from branespace.data_layer.sqlite.governance.command_idempotency import (
-    SQLiteCommandIdempotencyRegistry,
-)
-from branespace.data_layer.sqlite.substrate.events.store import SQLiteEventStore
-from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
 from branespace.kernel.domain.computer.executions.execution_fact_primitives import (
     COMPUTER_EXECUTION_EVENT_SOURCE,
     COMPUTER_EXECUTION_INTENT_RECORDED_EVENT_TYPE,
@@ -60,11 +47,16 @@ from branespace.kernel.domain.governance.command_idempotency import (
     CommandIdempotencyReservationState,
 )
 from branespace.kernel.domain.substrate.events import Event
+from branespace.kernel.ports.agents.conversation_storage import (
+    ConversationStorageProvider,
+    ConversationStorageSession,
+)
 from branespace.kernel.ports.computer.computer_executions import (
     ComputerChallengePreparationResult,
     ComputerChallengePreparationState,
     ComputerExecutionCompareAndSetError,
 )
+from branespace.kernel.ports.governance.command_idempotency import CommandIdempotencyRegistry
 from branespace.kernel.ports.substrate.transactions import (
     TransactionOutcomeUnknownError,
     TransactionScope,
@@ -73,9 +65,9 @@ from branespace.kernel.ports.substrate.transactions import (
 from ..custody.live_challenge_owners import revoke_direct_live_computer_challenge_owner
 from .challenge_access import (
     _app_home,
-    access_durable_challenge_from_sqlite,
-    invalidate_approved_challenge_in_sqlite,
-    read_durable_challenge_from_sqlite,
+    access_durable_challenge_from_storage,
+    invalidate_approved_challenge_in_storage,
+    read_durable_challenge_from_storage,
 )
 from .dtos import (
     PERSISTENCE_OUTCOME_UNKNOWN_REASON as PERSISTENCE_OUTCOME_UNKNOWN_REASON,
@@ -142,6 +134,7 @@ class _ChallengeNotApprovedDuringT1(RuntimeError):
 def prepare_durable_challenge(
     *,
     app_home: Path,
+    storage_provider: ConversationStorageProvider,
     challenge: ComputerSupervisedChallenge,
     now: str,
 ) -> ComputerChallengePreparationPersistenceResult:
@@ -155,16 +148,13 @@ def prepare_durable_challenge(
         if exact.state is not ComputerSupervisedChallengeState.PREPARED:
             raise ValueError("challenge preparation requires a prepared challenge.")
         exact_now, _ = _canonical_timestamp("now", now)
-        with closing(connect_existing_database(database_path(home))) as connection:
-            transactions = SQLiteUnitOfWork(connection)
-            store = SQLiteComputerExecutionStore(connection, transactions=transactions)
+        with storage_provider.session() as session:
+            transactions = session
+            store = session.computer_executions
             try:
                 with transactions.transaction() as scope:
                     rollback_scope = scope
-                    transactions.require_active_for_connection(
-                        scope,
-                        connection=connection,
-                    )
+                    session.require_participants(scope)
                     prepared = store.prepare_challenge(
                         scope=scope,
                         challenge=exact,
@@ -177,10 +167,7 @@ def prepare_durable_challenge(
                             raise ValueError("prepared challenge transaction result did not match.")
                     elif prepared.challenge is not None:
                         raise ValueError("non-prepared challenge transaction result was not empty.")
-                    transactions.require_active_for_connection(
-                        scope,
-                        connection=connection,
-                    )
+                    session.require_participants(scope)
                 transaction_committed = True
             except TransactionOutcomeUnknownError:
                 raise ComputerExecutionPersistenceOutcomeUnknownError(
@@ -213,6 +200,7 @@ def prepare_durable_challenge(
     try:
         readback = read_durable_challenge(
             app_home=home,
+            storage_provider=storage_provider,
             challenge_id=exact.challenge_id,
         )
         if prepared.state is ComputerChallengePreparationState.PREPARED:
@@ -236,6 +224,7 @@ def prepare_durable_challenge(
 def apply_presenter_decision(
     *,
     app_home: Path,
+    storage_provider: ConversationStorageProvider,
     expected: ComputerSupervisedChallenge,
     presenter_approved: bool,
     transitioned_at: str,
@@ -256,16 +245,13 @@ def apply_presenter_decision(
             "transitioned_at",
             transitioned_at,
         )
-        with closing(connect_existing_database(database_path(home))) as connection:
-            transactions = SQLiteUnitOfWork(connection)
-            store = SQLiteComputerExecutionStore(connection, transactions=transactions)
+        with storage_provider.session() as session:
+            transactions = session
+            store = session.computer_executions
             try:
                 with transactions.transaction() as scope:
                     rollback_scope = scope
-                    transactions.require_active_for_connection(
-                        scope,
-                        connection=connection,
-                    )
+                    session.require_participants(scope)
                     accessed = store.access_challenge(
                         scope=scope,
                         challenge_id=exact.challenge_id,
@@ -308,10 +294,7 @@ def apply_presenter_decision(
                         )
                         if confirmation != replacement:
                             raise ValueError("presenter-decision transaction result did not match.")
-                    transactions.require_active_for_connection(
-                        scope,
-                        connection=connection,
-                    )
+                    session.require_participants(scope)
                 transaction_committed = True
             except ComputerExecutionCompareAndSetError:
                 try:
@@ -354,6 +337,7 @@ def apply_presenter_decision(
     try:
         readback = read_durable_challenge(
             app_home=home,
+            storage_provider=storage_provider,
             challenge_id=exact.challenge_id,
         )
         if exact_confirmation_required and readback != confirmation:
@@ -391,28 +375,28 @@ def apply_presenter_decision(
 def read_durable_challenge(
     *,
     app_home: Path,
+    storage_provider: ConversationStorageProvider,
     challenge_id: str,
 ) -> ComputerSupervisedChallenge | None:
-    return read_durable_challenge_from_sqlite(
+    return read_durable_challenge_from_storage(
         app_home=app_home,
         challenge_id=challenge_id,
-        connect=connect_existing_database,
-        path_for_home=database_path,
+        storage_provider=storage_provider,
     )
 
 
 def access_durable_challenge(
     *,
     app_home: Path,
+    storage_provider: ConversationStorageProvider,
     challenge_id: str,
     now: str,
 ) -> ComputerSupervisedChallenge | None:
-    return access_durable_challenge_from_sqlite(
+    return access_durable_challenge_from_storage(
         app_home=app_home,
         challenge_id=challenge_id,
         now=now,
-        connect=connect_existing_database,
-        path_for_home=database_path,
+        storage_provider=storage_provider,
         readback=read_durable_challenge,
         revoke_expired=revoke_direct_live_computer_challenge_owner,
     )
@@ -421,18 +405,18 @@ def access_durable_challenge(
 def invalidate_approved_challenge(
     *,
     app_home: Path,
+    storage_provider: ConversationStorageProvider,
     expected: ComputerSupervisedChallenge,
     transitioned_at: str,
     invalidation_code: ComputerSupervisedChallengeInvalidationCode,
 ) -> ComputerSupervisedChallenge:
-    return invalidate_approved_challenge_in_sqlite(
+    return invalidate_approved_challenge_in_storage(
         app_home=app_home,
         expected=expected,
         transitioned_at=transitioned_at,
         invalidation_code=invalidation_code,
         admitted_codes=_DRIFT_INVALIDATION_CODES,
-        connect=connect_existing_database,
-        path_for_home=database_path,
+        storage_provider=storage_provider,
         readback=read_durable_challenge,
     )
 
@@ -440,26 +424,24 @@ def invalidate_approved_challenge(
 def classify_http_duplicate(
     *,
     app_home: Path,
+    storage_provider: ConversationStorageProvider,
     challenge: ComputerSupervisedChallenge,
     idempotency: ComputerExecutionHttpIdempotency,
 ) -> ComputerExecutionDuplicateClassificationResult:
     try:
-        home = _app_home(app_home)
+        _app_home(app_home)
         exact_challenge = revalidate_computer_supervised_challenge(challenge)
         require_http_idempotency(
             challenge=exact_challenge,
             idempotency=idempotency,
         )
-        with closing(connect_existing_database(database_path(home))) as connection:
-            transactions = SQLiteUnitOfWork(connection)
-            registry = SQLiteCommandIdempotencyRegistry(connection)
-            store = SQLiteComputerExecutionStore(
-                connection,
-                transactions=transactions,
-            )
-            events = SQLiteEventStore(connection)
+        with storage_provider.session() as session:
+            transactions = session
+            registry = session.idempotency
+            store = session.computer_executions
+            events = session.events
             with transactions.transaction() as scope:
-                transactions.require_active_for_connection(scope, connection=connection)
+                session.require_participants(scope)
                 record = registry.get(
                     scope=idempotency.scope,
                     idempotency_key=idempotency.idempotency_key,
@@ -501,7 +483,7 @@ def classify_http_duplicate(
                         record=record,
                         inspection=inspection,
                     )
-                transactions.require_active_for_connection(scope, connection=connection)
+                session.require_participants(scope)
             return result
     except ComputerExecutionPersistenceUnavailableError:
         raise
@@ -512,6 +494,7 @@ def classify_http_duplicate(
 def persist_t1(
     *,
     app_home: Path,
+    storage_provider: ConversationStorageProvider,
     approved_challenge: ComputerSupervisedChallenge,
     authority_id: str,
     operation_id: str,
@@ -523,7 +506,7 @@ def persist_t1(
 ) -> ComputerExecutionT1PersistenceResult:
     hint: ComputerExecutionQuarantineHint | None = None
     scope_for_rollback: TransactionScope | None = None
-    transactions: SQLiteUnitOfWork | None = None
+    transactions: ConversationStorageSession | None = None
     duplicate_requires_classification = False
     expired_during_t1 = False
     write_committed = False
@@ -549,15 +532,15 @@ def persist_t1(
             operation_id=operation_id,
             physical_resource_lock_id=exact_binding.physical_resource_lock_id,
         )
-        with closing(connect_existing_database(database_path(home))) as connection:
-            transactions = SQLiteUnitOfWork(connection)
-            store = SQLiteComputerExecutionStore(connection, transactions=transactions)
-            events = SQLiteEventStore(connection)
-            registry = SQLiteCommandIdempotencyRegistry(connection)
+        with storage_provider.session() as session:
+            transactions = session
+            store = session.computer_executions
+            events = session.events
+            registry = session.idempotency
             try:
                 with transactions.transaction() as scope:
                     scope_for_rollback = scope
-                    transactions.require_active_for_connection(scope, connection=connection)
+                    session.require_participants(scope)
                     reservation: CommandIdempotencyRecord | None = None
                     if exact_http is not None:
                         reservation_result = registry.reserve(
@@ -575,7 +558,7 @@ def persist_t1(
                         ):
                             raise _IdempotencyNotReserved
                         reservation = reservation_result.record
-                    transactions.require_active_for_connection(scope, connection=connection)
+                    session.require_participants(scope)
                     accessed = store.access_challenge(
                         scope=scope,
                         challenge_id=challenge.challenge_id,
@@ -619,7 +602,7 @@ def persist_t1(
                         scope=scope,
                         authority=authority,
                     )
-                    transactions.require_active_for_connection(scope, connection=connection)
+                    session.require_participants(scope)
                     intent_event = events.append(
                         event_type=COMPUTER_EXECUTION_INTENT_RECORDED_EVENT_TYPE,
                         actor_id=intent_fact.actor_id,
@@ -652,7 +635,7 @@ def persist_t1(
                         receipt=receipt,
                         idempotency_record=None,
                     )
-                    transactions.require_active_for_connection(scope, connection=connection)
+                    session.require_participants(scope)
                 write_committed = True
             except _IdempotencyNotReserved:
                 try:
@@ -683,6 +666,7 @@ def persist_t1(
                 raise ComputerExecutionPersistenceUnavailableError from None
             classification = classify_http_duplicate(
                 app_home=home,
+                storage_provider=storage_provider,
                 challenge=challenge,
                 idempotency=exact_http,
             )
@@ -690,6 +674,7 @@ def persist_t1(
         if expired_during_t1:
             expired = access_durable_challenge(
                 app_home=home,
+                storage_provider=storage_provider,
                 challenge_id=challenge.challenge_id,
                 now=recorded_at,
             )
@@ -718,33 +703,31 @@ def persist_t1(
 def confirm_t1(
     *,
     app_home: Path,
+    storage_provider: ConversationStorageProvider,
     receipt: ComputerExecutionT1WriteReceipt,
 ) -> ComputerExecutionT1Confirmation:
     hint = hint_from_receipt(receipt)
     try:
-        home = _app_home(app_home)
+        _app_home(app_home)
         if type(receipt) is not ComputerExecutionT1WriteReceipt:
             raise TypeError("T1 receipt is invalid.")
-        with closing(connect_existing_database(database_path(home))) as connection:
-            transactions = SQLiteUnitOfWork(connection)
-            store = SQLiteComputerExecutionStore(
-                connection,
-                transactions=transactions,
-            )
+        with storage_provider.session() as session:
+            transactions = session
+            store = session.computer_executions
             with transactions.transaction() as scope:
-                transactions.require_active_for_connection(scope, connection=connection)
+                session.require_participants(scope)
                 challenge = store.get_challenge(receipt.challenge.challenge_id)
                 authority = store.get_authority(receipt.authority.authority_id)
                 inspection = store.inspect_operation(receipt.operation.operation_id)
-                intent_event = SQLiteEventStore(connection).get_event(receipt.intent_event.id)
+                intent_event = session.events.get_event(receipt.intent_event.id)
                 idempotency_record = read_receipt_idempotency(
-                    connection=connection,
+                    registry=session.idempotency,
                     receipt=receipt,
                 )
                 physical_reservation = store.get_physical_resource_reservation(
                     receipt.operation.physical_resource_lock_id
                 )
-                transactions.require_active_for_connection(scope, connection=connection)
+                session.require_participants(scope)
         return confirm_t1_readback(
             receipt=receipt,
             challenge=challenge,
@@ -763,6 +746,7 @@ def confirm_t1(
 def persist_t2(
     *,
     app_home: Path,
+    storage_provider: ConversationStorageProvider,
     t1: ComputerExecutionT1Confirmation,
     response: ComputerExecutionResponse,
     recorded_at: str,
@@ -772,7 +756,7 @@ def persist_t2(
     try:
         if type(t1) is not ComputerExecutionT1Confirmation:
             raise TypeError("T1 confirmation is invalid.")
-        home = _app_home(app_home)
+        _app_home(app_home)
         try:
             terminal_fact = build_computer_execution_terminal_fact(
                 intent=t1.receipt.intent_fact,
@@ -782,13 +766,13 @@ def persist_t2(
             )
         finally:
             response = None  # type: ignore[assignment]
-        with closing(connect_existing_database(database_path(home))) as connection:
-            transactions = SQLiteUnitOfWork(connection)
-            store = SQLiteComputerExecutionStore(connection, transactions=transactions)
-            events = SQLiteEventStore(connection)
-            registry = SQLiteCommandIdempotencyRegistry(connection)
+        with storage_provider.session() as session:
+            transactions = session
+            store = session.computer_executions
+            events = session.events
+            registry = session.idempotency
             with transactions.transaction() as scope:
-                transactions.require_active_for_connection(scope, connection=connection)
+                session.require_participants(scope)
                 terminal_event = events.append(
                     event_type=COMPUTER_EXECUTION_TERMINAL_RECORDED_EVENT_TYPE,
                     actor_id=t1.receipt.operation.actor_id,
@@ -819,7 +803,7 @@ def persist_t2(
                     operation=persisted_operation,
                     completed_idempotency=completed_idempotency,
                 )
-                transactions.require_active_for_connection(scope, connection=connection)
+                session.require_participants(scope)
         return receipt
     except TransactionOutcomeUnknownError:
         terminal_fact = None
@@ -838,31 +822,29 @@ def persist_t2(
 def confirm_t2(
     *,
     app_home: Path,
+    storage_provider: ConversationStorageProvider,
     receipt: ComputerExecutionT2WriteReceipt,
 ) -> ComputerExecutionT2Confirmation:
     hint = hint_from_t2_receipt(receipt)
     try:
-        home = _app_home(app_home)
+        _app_home(app_home)
         if type(receipt) is not ComputerExecutionT2WriteReceipt:
             raise TypeError("T2 receipt is invalid.")
-        with closing(connect_existing_database(database_path(home))) as connection:
-            transactions = SQLiteUnitOfWork(connection)
-            store = SQLiteComputerExecutionStore(
-                connection,
-                transactions=transactions,
-            )
+        with storage_provider.session() as session:
+            transactions = session
+            store = session.computer_executions
             with transactions.transaction() as scope:
-                transactions.require_active_for_connection(scope, connection=connection)
+                session.require_participants(scope)
                 inspection = store.inspect_operation(receipt.operation.operation_id)
-                terminal_event = SQLiteEventStore(connection).get_event(receipt.terminal_event.id)
+                terminal_event = session.events.get_event(receipt.terminal_event.id)
                 completed_idempotency = read_completed_idempotency(
-                    connection=connection,
+                    registry=session.idempotency,
                     receipt=receipt,
                 )
                 physical_reservation = store.get_physical_resource_reservation(
                     receipt.operation.physical_resource_lock_id
                 )
-                transactions.require_active_for_connection(scope, connection=connection)
+                session.require_participants(scope)
         return confirm_t2_readback(
             receipt=receipt,
             inspection=inspection,
@@ -911,7 +893,7 @@ def _t1_values(
 
 def _complete_idempotency(
     *,
-    registry: SQLiteCommandIdempotencyRegistry,
+    registry: CommandIdempotencyRegistry,
     receipt: ComputerExecutionT1WriteReceipt,
     terminal_event: Event,
     now: str,

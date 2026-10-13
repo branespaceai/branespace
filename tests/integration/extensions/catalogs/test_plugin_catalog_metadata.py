@@ -15,6 +15,10 @@ from branespace.app.runtime.plugins.catalog_metadata import read_plugin_catalog_
 from branespace.app.server.features.extensions.plugin_management.composition import (
     AppPluginListReader,
 )
+from branespace.data_layer.sqlite.agents.conversation_turns.composition import (
+    SQLiteConversationStorageProvider,
+)
+from branespace.data_layer.sqlite.database.manager import database_path
 from tests.integration.extensions.lifecycle.test_http_plugin_lifecycle import route_app
 from tests.support.architecture.paths import PROJECT_ROOT
 
@@ -45,7 +49,9 @@ class PluginCatalogMetadataTests(unittest.TestCase):
 
     def test_http_inspection_changes_prose_without_release_or_lifecycle_changes(self):
         reader = AppPluginListReader(
-            app_home=self.root / "home", plugin_source_roots=(self.root / "plugins",)
+            storage_provider=SQLiteConversationStorageProvider(database_path(self.root / "home")),
+            app_home=self.root / "home",
+            plugin_source_roots=(self.root / "plugins",),
         )
         with TestClient(route_app(command=object(), reader=reader)) as client:
             before = client.get("/api/v1/plugins").json()["entries"][0]
@@ -71,7 +77,9 @@ class PluginCatalogMetadataTests(unittest.TestCase):
                 self.assertEqual(self.read(), {})
                 native.open.assert_not_called()
         reader = AppPluginListReader(
-            app_home=self.root / "home", plugin_source_roots=(self.root / "plugins",)
+            storage_provider=SQLiteConversationStorageProvider(database_path(self.root / "home")),
+            app_home=self.root / "home",
+            plugin_source_roots=(self.root / "plugins",),
         )
         with (
             patch.object(catalog_metadata, "os", native),

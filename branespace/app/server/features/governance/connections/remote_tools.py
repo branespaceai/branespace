@@ -60,21 +60,34 @@ from branespace.surfaces.http.features.governance.connections.remote_tool_contra
 
 
 class AppRemoteToolEndpoint:
-    def __init__(self, *, app_home, plugin_source_roots, mounted_runtime, presenter_registry=None):
+    def __init__(
+        self,
+        *,
+        app_home,
+        plugin_source_roots,
+        mounted_runtime,
+        presenter_registry=None,
+        storage_provider=None,
+    ):
         self._authority = RemoteCatalogAuthority(
             home=app_home,
             plugin_source_roots=plugin_source_roots,
             mounted_runtime=mounted_runtime,
             presenter_registry=presenter_registry,
+            storage_provider=storage_provider,
         )
         self.catalog = RemoteCatalogDiscovery(authority=self._authority)
         self._sources = RemoteSourceInventory(
-            home=app_home, plugin_source_roots=plugin_source_roots, mounted_runtime=mounted_runtime
+            home=app_home,
+            plugin_source_roots=plugin_source_roots,
+            mounted_runtime=mounted_runtime,
+            storage_provider=storage_provider,
         )
         self._source_commands = CustomRemoteSourceCommands(
             home=app_home,
             plugin_source_roots=plugin_source_roots,
             mounted_runtime=mounted_runtime,
+            storage_provider=storage_provider,
         )
 
     def list_sources(self, **query):

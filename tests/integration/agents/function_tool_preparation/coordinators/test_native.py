@@ -45,6 +45,7 @@ from tests.integration.agents.function_tool_preparation.submissions import (
 from tests.integration.agents.runs.sequential.computer import (
     web_operation_fixtures as computer_proof,
 )
+from tests.support.substrate.home import sqlite_storage_provider
 
 HANDLER = """
 import base64
@@ -92,6 +93,7 @@ class FunctionToolNativeCoordinatorTests(unittest.TestCase):
         self.addCleanup(lanes.close_after_custody_settlement)
         endpoint = AppSequentialAgentRunsHttpEndpoint(
             app_home=fixture.h.home,
+            storage_provider=sqlite_storage_provider(fixture.h.home),
             plugin_source_roots=fixture.f.roles.profile.source_roots,
             mounted_runtime=fixture.f.roles.profile.mounted_runtime,
             authority_scope=fixture.surface["authority_scope"],
@@ -133,7 +135,9 @@ class FunctionToolNativeCoordinatorTests(unittest.TestCase):
                     idempotency_key=str(uuid4()),
                 )
                 inspected = inspect_function_tool_run(
-                    home=fixture.h.home, job_id=packet.plan.payload["job_id"]
+                    storage_provider=sqlite_storage_provider(fixture.h.home),
+                    home=fixture.h.home,
+                    job_id=packet.plan.payload["job_id"],
                 )
                 self.assertIn(
                     inspected["record"]["delegation_state"], ("revoked", "closed"), inspected
@@ -240,7 +244,9 @@ class FunctionToolNativeCoordinatorTests(unittest.TestCase):
             fixture.f.owner.harness.computer_calls.read_text(), "computer.execute called\n"
         )
         observed = inspect_function_tool_run(
-            home=fixture.f.prepared.profile.home, job_id=result.job_id
+            storage_provider=sqlite_storage_provider(fixture.f.prepared.profile.home),
+            home=fixture.f.prepared.profile.home,
+            job_id=result.job_id,
         )
         self.assertEqual(observed["record"]["move_count"], 4)
         self.assertEqual(observed["record"]["run_state"], "completed")
@@ -302,7 +308,9 @@ class FunctionToolNativeCoordinatorTests(unittest.TestCase):
             result.generated_artifacts[0].content, b"\x89PNG\r\n\x1a\nfixture-native-image"
         )
         observed = inspect_function_tool_run(
-            home=fixture.f.prepared.profile.home, job_id=result.job_id
+            storage_provider=sqlite_storage_provider(fixture.f.prepared.profile.home),
+            home=fixture.f.prepared.profile.home,
+            job_id=result.job_id,
         )
         self.assertEqual(observed["record"]["move_count"], 5)
         self.assertEqual(observed["record"]["run_state"], "completed")

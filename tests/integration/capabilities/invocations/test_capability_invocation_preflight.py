@@ -81,7 +81,9 @@ class CapabilityInvocationPreflightTests(unittest.TestCase):
                     preflight = inspect_capability_invocation_preflight(**values)
                     self.assertEqual(preflight.preflight_state, "command_denied")
                     result = invoke_capability_provider(
-                        **values, payload={"schema_version": 1, "path": "/synthetic/image.png"}
+                        storage_provider=object(),
+                        **values,
+                        payload={"schema_version": 1, "path": "/synthetic/image.png"},
                     )
                     self.assertEqual(result.invocation_state, "command_denied")
                     self.assertIn("generic capability invocation", result.invocation_reason)
@@ -237,7 +239,7 @@ class CapabilityInvocationPreflightTests(unittest.TestCase):
             self.assertEqual(result.preflight_reason, "capability admission unavailable.")
             self.assertEqual(result.admission_state, "unavailable")
             self.assertIsNone(result.admission_reason)
-            self.assertEqual(result.database_error, "database missing")
+            self.assertEqual(result.database_error, "Permission persistence is unavailable.")
             self.assertIsNone(result.route_state)
             self.assertEqual(result.provider_count, 0)
             self.assertEqual(result.providers, ())
@@ -263,7 +265,7 @@ class CapabilityInvocationPreflightTests(unittest.TestCase):
             self.assertTrue(result.command_allowed)
             self.assertEqual(result.command_origin, LOCAL_HTTP_COMMAND_ORIGIN)
             self.assertEqual(result.preflight_state, "unavailable")
-            self.assertEqual(result.database_error, "database missing")
+            self.assertEqual(result.database_error, "Permission persistence is unavailable.")
             self.assertFalse(database_path(app_home).exists())
 
     def test_repo_local_provider_and_caller_probe_are_ready(self) -> None:
@@ -644,7 +646,10 @@ class CapabilityInvocationPreflightTests(unittest.TestCase):
             self.assertEqual(result.preflight_state, "unavailable")
             self.assertEqual(result.admission_state, "unavailable")
             self.assertIsNotNone(result.grant_read_error)
-            self.assertIn("permission_grants", result.grant_read_error or "")
+            self.assertEqual(
+                result.grant_read_error,
+                "Permission grants contradict canonical authority or are unavailable.",
+            )
             self.assertIsNone(result.route_state)
             self.assertIsNone(result.permission_allowed)
 

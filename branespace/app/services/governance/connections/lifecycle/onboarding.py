@@ -1,21 +1,18 @@
 from __future__ import annotations
 
 from collections.abc import Iterable, Mapping
-from contextlib import closing
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Literal
 
 from branespace.app.services.governance.secrets import (
     SecretCommandError,
+    SecretCommandOutcomeUnknown,
     SecretStoragePreconditionUnavailable,
 )
+from branespace.app.services.governance.secrets.commands import capture_secret_history
 from branespace.bootstrap.adapters.secrets.registry import default_secret_vault_registry
 from branespace.bootstrap.home.paths import resolve_home
-from branespace.data_layer.sqlite.database.manager import connect_database, database_path
-from branespace.data_layer.sqlite.governance.connections.store import SQLiteConnectionStore
-from branespace.data_layer.sqlite.substrate.events.store import SQLiteEventStore
-from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
 from branespace.kernel.domain.governance.commands import (
     LOCAL_CLI_COMMAND_ORIGIN,
     LOCAL_HTTP_COMMAND_ORIGIN,
@@ -31,7 +28,6 @@ from branespace.kernel.domain.substrate.connections import (
     new_connection_id,
     validate_secret_requirement_name,
 )
-from branespace.kernel.domain.substrate.events import EventValidationError
 from branespace.kernel.domain.substrate.secrets import (
     SECRET_EVENT_SOURCE,
     SECRET_STORED_EVENT_TYPE,
@@ -44,32 +40,38 @@ from branespace.kernel.domain.substrate.secrets import (
     secret_stored_payload,
     secret_updated_payload,
 )
+from branespace.kernel.domain.substrate.storage import CoreHistoryAdmission
+from branespace.kernel.ports.agents.conversation_storage import (
+    ConversationEventStore,
+    ConversationStorageProvider,
+)
 from branespace.kernel.ports.substrate.secrets import (
     SecretBackendPreconditionUnavailable,
     SecretVault,
     SecretVaultError,
 )
+from branespace.kernel.ports.substrate.transactions import (
+    TransactionError,
+    TransactionOutcomeUnknownError,
+)
 from branespace.kernel.services.commands import CommandPolicy, CommandPolicyDenied
-from branespace.kernel.services.connections.service import ConnectionLifecycleService
 from branespace.kernel.services.secrets.service import SecretService
 
 from .commands import (
-    CONNECTION_COMMAND_OPERATION_ERRORS,
     ConnectionCommandError,
-    _require_initialized_database,
     _resolve_connection_type,
     _validate_settings,
     connection_command_result,
 )
+from .contract_resolution import (
+    ConnectionContractResolutionError,
+    resolve_activated_connection_type,
+)
 from .dtos import ConnectionOnboardingResult
+from .storage import selected_lifecycle_service
 
 CONNECTION_ONBOARD_COMMAND = "kernel.connections.onboard"
 READ_ONLY_SECRET_NAMESPACES = frozenset({"env", "dotenv"})
-SECRET_EVENT_RECORD_ERRORS = (
-    EventValidationError,
-    SecretLifecycleValidationError,
-    *CONNECTION_COMMAND_OPERATION_ERRORS,
-)
 CONNECTION_ONBOARD_COMMAND_ALLOWED_ORIGINS = (
     LOCAL_CLI_COMMAND_ORIGIN,
     LOCAL_HTTP_COMMAND_ORIGIN,
@@ -85,6 +87,10 @@ CONNECTION_ONBOARD_COMMAND_POLICY = CommandPolicy(
 )
 
 type SecretOperation = Literal["store", "update"]
+
+
+class ConnectionOnboardingOutcomeUnknown(SecretCommandOutcomeUnknown):
+    """Metadata may have committed; generated credentials must remain in custody."""
 
 
 @dataclass(frozen=True)
@@ -116,6 +122,9 @@ def onboard_connection(
     command_origin: str | None,
     actor_id: str | None = None,
     vault: SecretVault | None = None,
+    storage_provider: ConversationStorageProvider,
+    expected_history: CoreHistoryAdmission | None = None,
+    _require_default_absent: bool = False,
 ) -> ConnectionOnboardingResult:
     require_connection_onboard_command_allowed(
         CONNECTION_ONBOARD_COMMAND,
@@ -125,12 +134,20 @@ def onboard_connection(
     connection_origin = _connection_origin(command_origin)
     secret_origin = _secret_origin(command_origin)
     app_home = resolve_home(home)
-    _require_initialized_database(app_home)
-    resolved = _resolve_connection_type(
-        app_home=app_home,
-        plugin_source_roots=plugin_source_roots,
-        connection_type_id=connection_type_id,
-    )
+    provider = storage_provider
+    history = capture_secret_history(provider, expected_history)
+    if _require_default_absent and not set_default:
+        raise ValueError("default absence custody requires setting the default.")
+    plugin_source_roots = tuple(plugin_source_roots)
+    try:
+        resolved = resolve_activated_connection_type(
+            app_home=app_home,
+            plugin_source_roots=plugin_source_roots,
+            connection_type_id=connection_type_id,
+            storage_provider=provider,
+        )
+    except ConnectionContractResolutionError as exc:
+        raise ConnectionCommandError(str(exc)) from None
     validated_settings = _validate_settings(settings, resolved.settings_schema)
     connection_id = new_connection_id()
     secret_service = SecretService(
@@ -156,43 +173,65 @@ def onboard_connection(
         origin=connection_origin,
     )
 
+    capture_secret_history(provider, history)
     generated_written_refs = _write_secret_values(secret_service, prepared.plans)
 
+    scope = None
+    session = None
     try:
-        with closing(connect_database(database_path(app_home))) as connection:
-            event_store = SQLiteEventStore(connection)
-            lifecycle_service = ConnectionLifecycleService(
-                connections=SQLiteConnectionStore(connection),
-                events=event_store,
-                transactions=SQLiteUnitOfWork(connection),
-            )
-            with SQLiteUnitOfWork(connection).transaction():
-                secret_event_types = _append_secret_lifecycle_events(
-                    event_store=event_store,
-                    plans=prepared.plans,
-                    origin=secret_origin,
-                    actor_id=actor_id,
+        with provider.session() as session, session.transaction() as scope:
+            session.history.require_current(history, scope=scope)
+            if (
+                _require_default_absent
+                and session.connections.get_global_default(connection_type_id) is not None
+            ):
+                raise ConnectionCommandError(
+                    "a default connection was created during credential storage."
                 )
-                record = lifecycle_service.create_in_current_transaction(
-                    connection_id=connection_id,
-                    display_name=display_name,
+            current = _resolve_connection_type(
+                app_home=app_home,
+                plugin_source_roots=plugin_source_roots,
+                connection_type_id=connection_type_id,
+                storage_session=session,
+            )
+            if current != resolved:
+                raise ConnectionCommandError("connection type changed during credential storage.")
+            lifecycle_service = selected_lifecycle_service(session, scope)
+            secret_event_types = _append_secret_lifecycle_events(
+                event_store=session.events,
+                plans=prepared.plans,
+                origin=secret_origin,
+                actor_id=actor_id,
+            )
+            record = lifecycle_service.create_in_current_transaction(
+                connection_id=connection_id,
+                display_name=display_name,
+                connection_type_id=resolved.connection_type_id,
+                declaring_plugin_id=resolved.plugin_id,
+                connection_type_digest=resolved.digest,
+                settings=validated_settings,
+                secret_refs=prepared.secret_refs,
+                origin=connection_origin,
+                actor_id=actor_id,
+            )
+            if set_default:
+                lifecycle_service.set_global_default_in_current_transaction(
                     connection_type_id=resolved.connection_type_id,
-                    declaring_plugin_id=resolved.plugin_id,
-                    connection_type_digest=resolved.digest,
-                    settings=validated_settings,
-                    secret_refs=prepared.secret_refs,
+                    connection_id=connection_id,
                     origin=connection_origin,
                     actor_id=actor_id,
                 )
-                if set_default:
-                    lifecycle_service.set_global_default_in_current_transaction(
-                        connection_type_id=resolved.connection_type_id,
-                        connection_id=connection_id,
-                        origin=connection_origin,
-                        actor_id=actor_id,
-                    )
-    except SECRET_EVENT_RECORD_ERRORS:
+    except TransactionOutcomeUnknownError:
+        raise ConnectionOnboardingOutcomeUnknown() from None
+    except Exception:
+        if scope is not None:
+            try:
+                session.transactions.require_rolled_back(scope)
+            except TransactionError:
+                raise ConnectionOnboardingOutcomeUnknown() from None
         _cleanup_generated_refs(secret_service, generated_written_refs)
+        if any(plan.operation is not None for plan in prepared.plans):
+            raise ConnectionOnboardingOutcomeUnknown() from None
         raise SecretCommandError("connection onboarding metadata could not be recorded.") from None
 
     result = connection_command_result(record, event_type=CONNECTION_CREATED_EVENT_TYPE)
@@ -391,17 +430,17 @@ def _write_secret_values(
             completed_mutations += 1
             if plan.generated:
                 generated_written_refs.append(plan.secret_ref)
-    except SecretVaultError as error:
+    except Exception as error:
         _cleanup_generated_refs(service, tuple(generated_written_refs))
         if isinstance(error, SecretBackendPreconditionUnavailable) and completed_mutations == 0:
             raise SecretStoragePreconditionUnavailable() from None
-        raise SecretCommandError("secret vault operation failed.") from None
+        raise ConnectionOnboardingOutcomeUnknown() from None
     return tuple(generated_written_refs)
 
 
 def _append_secret_lifecycle_events(
     *,
-    event_store: SQLiteEventStore,
+    event_store: ConversationEventStore,
     plans: tuple[SecretOnboardingPlan, ...],
     origin: SecretOrigin,
     actor_id: str | None,
@@ -445,7 +484,7 @@ def _cleanup_generated_refs(service: SecretService, refs: tuple[SecretRef, ...])
     for secret_ref in refs:
         try:
             service.delete_secret(secret_ref)
-        except SecretVaultError:
+        except Exception:
             continue
 
 

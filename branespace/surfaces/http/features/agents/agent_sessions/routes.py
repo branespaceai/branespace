@@ -490,7 +490,7 @@ async def read_agent_session_turn_submission(
     idempotency_key: Annotated[list[str] | None, Header(alias="Idempotency-Key")] = None,
 ) -> JSONResponse:
     authority_scope = require_authority(services, authorization)
-    key = require_exact_idempotency_key(services, idempotency_key)
+    key = require_exact_idempotency_key(services, idempotency_key, pending_input_receipt=True)
     require_supported_query_parameters(request, {"agent_provider_id"})
     providers = request.query_params.getlist("agent_provider_id")
     if len(providers) != 1 or not providers[0] or len(providers[0]) > 255:

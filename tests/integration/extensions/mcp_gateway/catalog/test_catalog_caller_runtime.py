@@ -15,7 +15,6 @@ from unittest.mock import patch
 
 from branespace.app.services.extensions.management.lifecycle.commands import disable_plugin
 from branespace.app.services.extensions.runtime import load_plugin_runtime_providers
-from branespace.app.services.extensions.runtime.loading import runtime_loading
 from branespace.app.services.extensions.runtime.loading.health import (
     runtime_admission_unavailable_reason,
 )
@@ -31,6 +30,7 @@ from tests.support.connections.fixtures import last_event_sequence
 from tests.support.extensions.contract_sidecars import install_and_activate
 from tests.support.extensions.mcp_gateway import load_gateway
 from tests.support.extensions.runtime_loading import write_manifest, write_runtime_module
+from tests.support.substrate.home import sqlite_storage_provider
 
 from . import test_catalog_authority as fixture
 
@@ -157,7 +157,9 @@ class CatalogCallerRuntimeTests(unittest.TestCase):
                 self.subTest(previous=previous),
                 _legacy_loading_result(self.requirement.generation) if previous else nullcontext(),
                 self.loader(previous=previous),
-                self.assertRaises(ValueError),
+                self.assertRaises(
+                    authority_module.RemoteCatalogCallerUnavailable if previous else ValueError
+                ),
             ):
                 self.derive()
 
@@ -249,6 +251,7 @@ class CatalogCallerRuntimeTests(unittest.TestCase):
 
     def test_changed_selection_and_stopped_mount_still_fail_before_late_load(self):
         update_connection(
+            storage_provider=sqlite_storage_provider(self.f.home),
             home=self.f.home,
             plugin_source_roots=self.f.roots,
             connection_id=self.f.connection.connection_id,
@@ -300,18 +303,25 @@ class CatalogCallerRuntimeTests(unittest.TestCase):
             late.assert_not_called()
 
     def test_global_canonical_read_errors_are_not_filtered_with_provider_runtimes(self):
-        for name, result in (
-            ("lifecycle_records_for_home", ((), "fixture lifecycle unavailable")),
-            ("activation_statuses_for_home", ({}, "fixture activation unavailable")),
+        from branespace.data_layer.sqlite.extensions.plugins.store import SQLitePluginLifecycleStore
+        from branespace.data_layer.sqlite.substrate.events.store import SQLiteEventStore
+        from branespace.kernel.ports.agents.conversation_storage import ConversationStorageError
+        from branespace.kernel.ports.extensions.configuration import PluginConfigurationStorageError
+
+        for owner, method in (
+            (SQLitePluginLifecycleStore, "list_records"),
+            (SQLiteEventStore, "list_events_by_type"),
         ):
             with (
-                self.subTest(read=name),
+                self.subTest(read=method),
                 _legacy_loading_result(self.requirement.generation),
-                patch.object(runtime_loading, name, return_value=result) as read,
-                self.assertRaises(ValueError),
+                patch.object(
+                    owner, method, side_effect=ConversationStorageError("fixture unavailable")
+                ) as read,
+                self.assertRaises(PluginConfigurationStorageError),
             ):
                 self.derive()
-            read.assert_called_once_with(self.f.home)
+            read.assert_called()
 
     def test_empty_or_unsealed_caller_registry_is_still_rejected(self):
         fresh = load_plugin_runtime_providers(

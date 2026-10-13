@@ -9,6 +9,7 @@ from branespace.app.services.artifacts import (
     ArtifactImportResult,
     import_artifact_from_local_http,
 )
+from branespace.kernel.ports.agents.conversation_storage import ConversationStorageProvider
 from branespace.surfaces.http.features.artifacts.contracts import (
     ArtifactImportProjection,
     ArtifactImportRecordProjection,
@@ -23,9 +24,11 @@ class AppArtifactImportEndpoint:
         *,
         app_home: Path | None,
         plugin_source_roots: Iterable[Path],
+        storage_provider: ConversationStorageProvider | None = None,
     ) -> None:
         self._app_home = app_home
         self._plugin_source_roots = tuple(Path(root) for root in plugin_source_roots)
+        self._storage_provider = storage_provider
 
     def import_artifact(
         self,
@@ -46,6 +49,7 @@ class AppArtifactImportEndpoint:
                 display_name=display_name,
                 media_type=media_type,
                 actor_id="local.node.operator",
+                storage_provider=self._storage_provider,
             )
         except ArtifactImportOutcomeUnknown as exc:
             raise ArtifactImportUnavailable(str(exc)) from None

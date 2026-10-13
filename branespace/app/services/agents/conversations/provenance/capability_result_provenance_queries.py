@@ -4,18 +4,6 @@ from pathlib import Path
 from typing import Any
 
 from branespace.bootstrap.home.paths import resolve_home
-from branespace.data_layer.sqlite.database.manager import database_path
-from branespace.data_layer.sqlite.substrate.branes.store import BraneReadError, read_brane
-from branespace.data_layer.sqlite.substrate.events.store import (
-    EventReadError,
-    EventReadResult,
-    read_event_result_by_id,
-)
-from branespace.data_layer.sqlite.substrate.relations.store import (
-    RelationReadError,
-    RelationReadResult,
-    read_relation_results_for_target_by_types,
-)
 from branespace.kernel.domain.agents.runs.capability_invocation_traces import (
     CAPABILITY_INVOCATION_TRACE_EVENT_SOURCE,
     CAPABILITY_INVOCATION_TRACED_EVENT_TYPE,
@@ -23,11 +11,18 @@ from branespace.kernel.domain.agents.runs.capability_invocation_traces import (
     parse_capability_invocation_trace_payload,
 )
 from branespace.kernel.domain.substrate.branes import (
-    Brane,
     Relation,
     RelationTargetType,
 )
-from branespace.kernel.domain.substrate.events import require_non_empty
+from branespace.kernel.domain.substrate.events import EventValidationError, require_non_empty
+from branespace.kernel.ports.agents.conversation_storage import (
+    ConversationEventStore,
+    ConversationStorageProvider,
+    ConversationStorageSession,
+)
+from branespace.kernel.ports.substrate.events import EventReadError, EventReadResult
+from branespace.kernel.ports.substrate.transactions import TransactionError
+from branespace.kernel.services.branes.identity_facts import require_relation_fact
 
 from ..contracts.dtos import (
     CapabilityInvocationMessageLinksInspectResult,
@@ -36,10 +31,10 @@ from ..contracts.dtos import (
     MessageCapabilityResultProvenanceRelationResult,
 )
 from ..contracts.identities import (
-    CORE_MESSAGE_BRANE_TYPE,
     CORE_MESSAGE_GENERATED_BY_CAPABILITY_INVOCATION_RELATION_TYPE,
 )
-from ..messages.queries import MAX_CONVERSATION_LIMIT
+from ..messages.queries import MAX_CONVERSATION_LIMIT, QUERY_ERRORS
+from ..messages.storage import owned_message_parent, personal_scope
 from .relation_shapes import (
     RelationParticipantShape,
     participant_for_shape,
@@ -54,163 +49,129 @@ CAPABILITY_RESULT_PROVENANCE_RELATION_TYPES = (
 def inspect_message_capability_result_provenance(
     *,
     home: Path | None,
+    storage_provider: ConversationStorageProvider,
     message_id: str,
 ) -> MessageCapabilityResultProvenanceInspectResult:
     app_home = resolve_home(home)
-    normalized_message_id = require_non_empty("message_id", message_id)
-    db_path = database_path(app_home)
-    if not db_path.is_file():
-        return empty_message_capability_result_provenance(
-            app_home=app_home,
-            message_id=normalized_message_id,
-            database_error="database missing",
-        )
-
+    message_id = require_non_empty("message_id", message_id)
     try:
-        brane = read_brane(db_path, normalized_message_id)
-    except BraneReadError as exc:
+        with storage_provider.session(readonly=True) as session, session.read_snapshot():
+            if owned_message_parent(session, message_id) is None:
+                return empty_message_capability_result_provenance(
+                    app_home=app_home, message_id=message_id, database_error=None
+                )
+            brane = session.branes.get_brane(message_id)
+            relations = session.relations.list_relations_for_target_by_types(
+                target_type="brane",
+                target_id=message_id,
+                relation_types=CAPABILITY_RESULT_PROVENANCE_RELATION_TYPES,
+                limit=MAX_CONVERSATION_LIMIT,
+            )
+            results = []
+            for relation in relations:
+                require_relation_fact(
+                    relation,
+                    session.events.get_event(relation.source_event_id),
+                    relation_type=CORE_MESSAGE_GENERATED_BY_CAPABILITY_INVOCATION_RELATION_TYPE,
+                    participants=relation.participants,
+                )
+                results.append(
+                    message_anchor_capability_result_relation(
+                        relation, events=session.events, message_id=message_id
+                    )
+                )
+            return MessageCapabilityResultProvenanceInspectResult(
+                app_home=app_home,
+                database_error=None,
+                message_id=message_id,
+                found=True,
+                brane_type=brane.brane_type,
+                source_event_id=brane.source_event_id,
+                created_at=brane.created_at,
+                type_error=None,
+                relation_count=len(results),
+                relations=tuple(results),
+            )
+    except (*QUERY_ERRORS, EventReadError, EventValidationError, TransactionError):
         return empty_message_capability_result_provenance(
             app_home=app_home,
-            message_id=normalized_message_id,
-            database_error=str(exc),
+            message_id=message_id,
+            database_error="Conversation storage is unavailable.",
         )
-    if brane is None:
-        return empty_message_capability_result_provenance(
-            app_home=app_home,
-            message_id=normalized_message_id,
-            database_error=None,
-        )
-    if brane.brane_type != CORE_MESSAGE_BRANE_TYPE:
-        return message_capability_result_provenance_type_mismatch(
-            app_home,
-            brane,
-            CORE_MESSAGE_BRANE_TYPE,
-        )
-
-    try:
-        relation_results = read_relation_results_for_target_by_types(
-            db_path,
-            target_type=RelationTargetType.BRANE.value,
-            target_id=normalized_message_id,
-            relation_types=CAPABILITY_RESULT_PROVENANCE_RELATION_TYPES,
-            limit=MAX_CONVERSATION_LIMIT,
-        )
-    except RelationReadError as exc:
-        return MessageCapabilityResultProvenanceInspectResult(
-            app_home=app_home,
-            database_error=str(exc),
-            message_id=normalized_message_id,
-            found=True,
-            brane_type=brane.brane_type,
-            source_event_id=brane.source_event_id,
-            created_at=brane.created_at,
-            type_error=None,
-            relation_count=0,
-            relations=(),
-        )
-
-    provenance_relations = tuple(
-        message_anchor_capability_result_relation_result(
-            result,
-            db_path=db_path,
-            message_id=normalized_message_id,
-        )
-        for result in relation_results
-    )
-    return MessageCapabilityResultProvenanceInspectResult(
-        app_home=app_home,
-        database_error=None,
-        message_id=normalized_message_id,
-        found=True,
-        brane_type=brane.brane_type,
-        source_event_id=brane.source_event_id,
-        created_at=brane.created_at,
-        type_error=None,
-        relation_count=len(provenance_relations),
-        relations=provenance_relations,
-    )
 
 
 def inspect_capability_invocation_message_links(
     *,
     home: Path | None,
+    storage_provider: ConversationStorageProvider,
     trace_event_id: str,
 ) -> CapabilityInvocationMessageLinksInspectResult:
     app_home = resolve_home(home)
-    normalized_trace_event_id = require_non_empty("trace_event_id", trace_event_id)
-    db_path = database_path(app_home)
-    if not db_path.is_file():
-        return CapabilityInvocationMessageLinksInspectResult(
-            app_home=app_home,
-            database_error="database missing",
-            trace_event_id=normalized_trace_event_id,
-            trace_event=capability_trace_event_not_found(normalized_trace_event_id),
-            relation_count=0,
-            relations=(),
-        )
-
-    trace_event = inspect_capability_invocation_trace_event(
-        db_path,
-        event_id=normalized_trace_event_id,
-    )
+    trace_event_id = require_non_empty("trace_event_id", trace_event_id)
     try:
-        relation_results = read_relation_results_for_target_by_types(
-            db_path,
-            target_type=RelationTargetType.EVENT.value,
-            target_id=normalized_trace_event_id,
-            relation_types=CAPABILITY_RESULT_PROVENANCE_RELATION_TYPES,
-            limit=MAX_CONVERSATION_LIMIT,
-        )
-    except RelationReadError as exc:
+        with storage_provider.session(readonly=True) as session, session.read_snapshot():
+            return capability_invocation_message_links_in_session(
+                app_home=app_home,
+                session=session,
+                trace_event_id=trace_event_id,
+            )
+    except (*QUERY_ERRORS, EventReadError, EventValidationError, TransactionError):
         return CapabilityInvocationMessageLinksInspectResult(
             app_home=app_home,
-            database_error=str(exc),
-            trace_event_id=normalized_trace_event_id,
-            trace_event=trace_event,
+            database_error="Conversation storage is unavailable.",
+            trace_event_id=trace_event_id,
+            trace_event=capability_trace_event_not_found(trace_event_id),
             relation_count=0,
             relations=(),
         )
 
-    provenance_relations = tuple(
-        capability_invocation_anchor_provenance_relation_result(
-            result,
-            trace_event=trace_event,
-            trace_event_id=normalized_trace_event_id,
-        )
-        for result in relation_results
+
+def capability_invocation_message_links_in_session(
+    *,
+    app_home: Path,
+    session: ConversationStorageSession,
+    trace_event_id: str,
+) -> CapabilityInvocationMessageLinksInspectResult:
+    """Compose private links in the caller's already admitted read snapshot."""
+    principal = personal_scope(session)
+    relation_ids = session.conversations.private_message_relation_ids(
+        principal,
+        event_id=trace_event_id,
+        relation_type=CORE_MESSAGE_GENERATED_BY_CAPABILITY_INVOCATION_RELATION_TYPE,
+        limit=MAX_CONVERSATION_LIMIT,
     )
+    trace_event = inspect_capability_invocation_trace_event(session.events, event_id=trace_event_id)
+    results = []
+    for relation_id in relation_ids:
+        relation = session.relations.get_relation(relation_id)
+        if relation is None:
+            continue
+        require_relation_fact(
+            relation,
+            session.events.get_event(relation.source_event_id),
+            relation_type=CORE_MESSAGE_GENERATED_BY_CAPABILITY_INVOCATION_RELATION_TYPE,
+            participants=relation.participants,
+        )
+        result = capability_invocation_anchor_provenance_relation(
+            relation, trace_event=trace_event, trace_event_id=trace_event_id
+        )
+        if result.message_id is None or owned_message_parent(session, result.message_id) is None:
+            continue
+        results.append(result)
     return CapabilityInvocationMessageLinksInspectResult(
         app_home=app_home,
         database_error=None,
-        trace_event_id=normalized_trace_event_id,
+        trace_event_id=trace_event_id,
         trace_event=trace_event,
-        relation_count=len(provenance_relations),
-        relations=provenance_relations,
-    )
-
-
-def message_anchor_capability_result_relation_result(
-    result: RelationReadResult,
-    *,
-    db_path: Path,
-    message_id: str,
-) -> MessageCapabilityResultProvenanceRelationResult:
-    if result.relation is None:
-        return invalid_message_anchor_capability_result_relation(
-            result,
-            message_id=message_id,
-        )
-    return message_anchor_capability_result_relation(
-        result.relation,
-        db_path=db_path,
-        message_id=message_id,
+        relation_count=len(results),
+        relations=tuple(results),
     )
 
 
 def message_anchor_capability_result_relation(
     relation: Relation,
     *,
-    db_path: Path,
+    events: ConversationEventStore,
     message_id: str,
 ) -> MessageCapabilityResultProvenanceRelationResult:
     message_shape = RelationParticipantShape(
@@ -231,11 +192,15 @@ def message_anchor_capability_result_relation(
     message_participant = participant_for_shape(relation, message_shape)
     event_participant = participant_for_shape(relation, event_shape)
 
-    trace_event_id = None if event_participant is None else event_participant.target_id
+    trace_event_id = (
+        None
+        if relation_error is not None or event_participant is None
+        else event_participant.target_id
+    )
     trace_event = (
         capability_trace_event_not_found("")
         if trace_event_id is None
-        else inspect_capability_invocation_trace_event(db_path, event_id=trace_event_id)
+        else inspect_capability_invocation_trace_event(events, event_id=trace_event_id)
     )
     return MessageCapabilityResultProvenanceRelationResult(
         relation_id=relation.id,
@@ -246,25 +211,6 @@ def message_anchor_capability_result_relation(
         trace_event_id=trace_event_id,
         relation_error=relation_error,
         trace_event=trace_event,
-    )
-
-
-def capability_invocation_anchor_provenance_relation_result(
-    result: RelationReadResult,
-    *,
-    trace_event: CapabilityInvocationTraceInspectResult,
-    trace_event_id: str,
-) -> MessageCapabilityResultProvenanceRelationResult:
-    if result.relation is None:
-        return invalid_capability_invocation_anchor_provenance_relation(
-            result,
-            trace_event=trace_event,
-            trace_event_id=trace_event_id,
-        )
-    return capability_invocation_anchor_provenance_relation(
-        result.relation,
-        trace_event=trace_event,
-        trace_event_id=trace_event_id,
     )
 
 
@@ -307,57 +253,29 @@ def capability_invocation_anchor_provenance_relation(
     )
 
 
-def invalid_message_anchor_capability_result_relation(
-    result: RelationReadResult,
-    *,
-    message_id: str,
-) -> MessageCapabilityResultProvenanceRelationResult:
-    return MessageCapabilityResultProvenanceRelationResult(
-        relation_id=result.relation_id,
-        relation_type=result.relation_type,
-        source_event_id=result.source_event_id,
-        created_at=result.created_at,
-        message_id=message_id,
-        trace_event_id=None,
-        relation_error=result.error or "relation invalid",
-        trace_event=capability_trace_event_not_found(""),
-    )
-
-
-def invalid_capability_invocation_anchor_provenance_relation(
-    result: RelationReadResult,
-    *,
-    trace_event: CapabilityInvocationTraceInspectResult,
-    trace_event_id: str,
-) -> MessageCapabilityResultProvenanceRelationResult:
-    return MessageCapabilityResultProvenanceRelationResult(
-        relation_id=result.relation_id,
-        relation_type=result.relation_type,
-        source_event_id=result.source_event_id,
-        created_at=result.created_at,
-        message_id=None,
-        trace_event_id=trace_event_id,
-        relation_error=result.error or "relation invalid",
-        trace_event=trace_event,
-    )
-
-
 def inspect_capability_invocation_trace_event(
-    db_path: Path,
+    events: ConversationEventStore,
     *,
     event_id: str,
 ) -> CapabilityInvocationTraceInspectResult:
     try:
-        result = read_event_result_by_id(db_path, event_id=event_id)
-    except EventReadError:
+        event = events.get_event(event_id)
+    except EventReadError, EventValidationError:
         return capability_trace_event_error(
-            event_id=event_id,
-            found=False,
-            event_error="trace event unavailable",
+            event_id=event_id, found=False, event_error="trace event unavailable"
         )
-    if result is None:
+    if event is None:
         return capability_trace_event_not_found(event_id)
-    return capability_trace_event_from_read_result(result)
+    return capability_trace_event_from_read_result(
+        EventReadResult(
+            sequence=event.sequence,
+            event_id=event.id,
+            event_type=event.event_type,
+            created_at=event.created_at,
+            event=event,
+            error=None,
+        )
+    )
 
 
 def capability_trace_event_from_read_result(
@@ -489,25 +407,6 @@ def empty_message_capability_result_provenance(
         source_event_id=None,
         created_at=None,
         type_error=None,
-        relation_count=0,
-        relations=(),
-    )
-
-
-def message_capability_result_provenance_type_mismatch(
-    app_home: Path,
-    brane: Brane,
-    expected_type: str,
-) -> MessageCapabilityResultProvenanceInspectResult:
-    return MessageCapabilityResultProvenanceInspectResult(
-        app_home=app_home,
-        database_error=None,
-        message_id=brane.id,
-        found=True,
-        brane_type=brane.brane_type,
-        source_event_id=brane.source_event_id,
-        created_at=brane.created_at,
-        type_error=f"expected {expected_type}",
         relation_count=0,
         relations=(),
     )

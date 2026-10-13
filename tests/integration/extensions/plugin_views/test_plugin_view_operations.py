@@ -13,6 +13,10 @@ from fastapi.testclient import TestClient
 from branespace.app.server.features.extensions.plugin_views.composition import AppPluginViewEndpoint
 from branespace.app.services.extensions.management.lifecycle.commands import disable_plugin
 from branespace.app.services.extensions.runtime import load_and_mount_plugin_runtime
+from branespace.data_layer.sqlite.database.manager import (
+    SQLiteDatabaseSessionFactory,
+    database_path,
+)
 from branespace.kernel.domain.capabilities.contract_declarations import (
     parse_capability_contract_packages,
 )
@@ -27,6 +31,7 @@ from tests.integration.extensions.plugin_views.test_http_plugin_views import (
 )
 from tests.integration.extensions.plugin_views.test_plugin_view_catalog import _activate
 from tests.support.plugins.lifecycle import initialized_home
+from tests.support.substrate.home import sqlite_storage_provider
 
 
 class PluginViewOperationTests(unittest.TestCase):
@@ -51,7 +56,10 @@ class PluginViewOperationTests(unittest.TestCase):
         asyncio.run(self.runtime.start())
         self.addCleanup(lambda: asyncio.run(self.runtime.stop()))
         self.endpoint = AppPluginViewEndpoint(
-            app_home=self.home, plugin_source_roots=(self.sources,), mounted_runtime=self.runtime
+            app_home=self.home,
+            plugin_source_roots=(self.sources,),
+            mounted_runtime=self.runtime,
+            storage_provider=sqlite_storage_provider(self.home),
         )
         self.client = TestClient(_route_app(self.endpoint))
         self.addCleanup(self.client.close)
@@ -118,7 +126,6 @@ class PluginViewOperationTests(unittest.TestCase):
         self.assertEqual(self.calls(), 0)
 
     def test_response_schema_failure_and_provider_exception_preserve_unknown_without_replay(self):
-        from branespace.app.services.operational_failures.commands import operational_connection
         from branespace.data_layer.sqlite.operational_failures.store import (
             SQLiteOperationalFailureStore,
         )
@@ -128,7 +135,7 @@ class PluginViewOperationTests(unittest.TestCase):
             self.assertEqual(self.invoke(request), {"outcome": "outcome_unknown"})
             self.assertEqual(self.invoke(request), {"outcome": "outcome_unknown"})
         self.assertEqual(self.calls(), 2)
-        with operational_connection(self.home, readonly=True) as connection:
+        with SQLiteDatabaseSessionFactory(database_path(self.home)).readonly() as connection:
             active = SQLiteOperationalFailureStore(connection).list_active()
         self.assertEqual(len(active), 2)
         self.assertEqual({item.observation.outcome for item in active}, {"outcome_unknown"})
@@ -167,7 +174,10 @@ class PluginViewOperationTests(unittest.TestCase):
         asyncio.run(runtime.start())
         self.addCleanup(lambda: asyncio.run(runtime.stop()))
         endpoint = AppPluginViewEndpoint(
-            app_home=self.home, plugin_source_roots=(self.sources,), mounted_runtime=runtime
+            app_home=self.home,
+            plugin_source_roots=(self.sources,),
+            mounted_runtime=runtime,
+            storage_provider=sqlite_storage_provider(self.home),
         )
         view = next(
             view

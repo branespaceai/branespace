@@ -265,6 +265,8 @@ def _deposit_response_construction_worker_launch_claim_from_session(
             if retained is False:
                 claim = InitializedSequentialAgentSessionClaim(
                     _guard=_SESSION_CLAIM_GUARD,
+                    storage_provider=source._storage_provider,
+                    expected_history=source._history,
                     job=source._job,
                     run=source._run,
                     delegation=source._delegation,

@@ -26,10 +26,9 @@ from branespace.kernel.domain.tools.agent.values.primitives import (
     MAX_TOOL_CALLS,
     require_correlation_id,
 )
-
-
-class ToolDelegationPersistenceError(RuntimeError):
-    """Content-free failure, never replacement consent or retry authority."""
+from branespace.kernel.ports.tools.approvals import (
+    ToolDelegationPersistenceError as ToolDelegationPersistenceError,
+)
 
 
 class SQLiteToolDelegationStore:
@@ -37,9 +36,12 @@ class SQLiteToolDelegationStore:
         self._db, self._tx = connection, transactions
         self._events, self._branes = SQLiteEventStore(connection), SQLiteBraneStore(connection)
 
+    def _snapshot(self):
+        return nullcontext() if self._db.in_transaction else sqlite_read_snapshot(self._db)
+
     def get(self, allowance_id):
         require_correlation_id(allowance_id)
-        with nullcontext() if self._db.in_transaction else sqlite_read_snapshot(self._db):
+        with self._snapshot():
             rows = self._db.execute(
                 """SELECT id, source, payload_json FROM events WHERE event_type = ?
                    AND json_extract(payload_json, '$.allowance_id') = ? ORDER BY sequence LIMIT 2""",
@@ -99,24 +101,27 @@ class SQLiteToolDelegationStore:
             return publication
 
     def require_operation(self, approval):
-        publication = self.get(approval.payload["delegation_allowance_id"])
-        if publication is None:
-            raise ToolDelegationPersistenceError("tool_allowance_missing")
-        publication.require_operation(approval)
-        self._consumed(publication)
-        return publication
+        with self._snapshot():
+            publication = self.get(approval.payload["delegation_allowance_id"])
+            if publication is None:
+                raise ToolDelegationPersistenceError("tool_allowance_missing")
+            publication.require_operation(approval)
+            self._consumed(publication)
+            return publication
 
     def require_available(self, approval, *, now):
-        publication = self.require_operation(approval)
-        self.request_ordinal(publication, approval.payload["canonical_request_digest"], now=now)
+        with self._snapshot():
+            publication = self.require_operation(approval)
+            self.request_ordinal(publication, approval.payload["canonical_request_digest"], now=now)
 
     def request_ordinal(self, publication, commitment, *, now):
-        if self.get(publication.payload["allowance_id"]) != publication:
-            raise ToolDelegationPersistenceError("tool_allowance_changed")
-        consumed = self._consumed(publication)
-        return publication.allowance.request_ordinal(
-            commitment, now=now, consumed_call_count=consumed
-        )
+        with self._snapshot():
+            if self.get(publication.payload["allowance_id"]) != publication:
+                raise ToolDelegationPersistenceError("tool_allowance_changed")
+            consumed = self._consumed(publication)
+            return publication.allowance.request_ordinal(
+                commitment, now=now, consumed_call_count=consumed
+            )
 
     def _consumed(self, publication):
         rows = self._db.execute(

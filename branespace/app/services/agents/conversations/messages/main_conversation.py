@@ -1,35 +1,11 @@
 from __future__ import annotations
 
 from collections.abc import Iterable, Sequence
-from contextlib import closing
 from pathlib import Path
 
 from branespace.bootstrap.adapters.object_store.local.store import LocalObjectStore
 from branespace.bootstrap.home.paths import resolve_home
-from branespace.data_layer.sqlite.database.manager import (
-    DATABASE_OPERATION_ERRORS,
-    connect_database,
-    database_path,
-    inspect_database,
-)
-from branespace.data_layer.sqlite.substrate.branes.store import (
-    BraneReadError,
-    SQLiteBraneStore,
-    read_brane,
-)
-from branespace.data_layer.sqlite.substrate.events.store import SQLiteEventStore
-from branespace.data_layer.sqlite.substrate.relations.store import (
-    RelationAdjacencyEntry,
-    RelationReadError,
-    SQLiteRelationStore,
-    read_relation_adjacency_before_window,
-    read_relation_adjacency_latest_window,
-    read_relation_results_by_types,
-)
-from branespace.data_layer.sqlite.transactions.unit_of_work import (
-    SQLiteUnitOfWork,
-    TransactionError,
-)
+from branespace.kernel.domain.governance.identity import ResourceAuthorityError
 from branespace.kernel.domain.substrate.branes import (
     Brane,
     BraneValidationError,
@@ -38,7 +14,18 @@ from branespace.kernel.domain.substrate.branes import (
     RelationTargetType,
 )
 from branespace.kernel.domain.substrate.events import EventValidationError
-from branespace.kernel.services.branes.service import BraneRegistryService
+from branespace.kernel.ports.agents.conversation_storage import (
+    ConversationStorageProvider,
+    ConversationStorageSession,
+)
+from branespace.kernel.ports.substrate.branes import BraneReadError
+from branespace.kernel.ports.substrate.relations import RelationAdjacencyEntry, RelationReadError
+from branespace.kernel.ports.substrate.transactions import (
+    TransactionCommitOutcomeUnknownError,
+    TransactionError,
+    TransactionRollbackOutcomeUnknownError,
+)
+from branespace.kernel.services.branes.identity_facts import require_relation_fact
 
 from ..contracts.dtos import LocalMainConversationResult, LocalMainConversationWindowResult
 from ..contracts.identities import (
@@ -53,7 +40,8 @@ from .commands import (
     _require_core_conversations_source_contract,
     require_conversation_command_allowed,
 )
-from .queries import conversation_window_message, validate_cursor, validate_limit
+from .queries import QUERY_ERRORS, conversation_window_message, validate_cursor, validate_limit
+from .storage import create_owned_conversation, owned_conversation, personal_scope, registry_for
 
 LOCAL_MAIN_WINDOW_LATEST_MODE = "latest"
 LOCAL_MAIN_WINDOW_OLDER_BEFORE_MODE = "older_before"
@@ -64,13 +52,14 @@ MAIN_CONVERSATION_OPERATION_ERRORS = (
     EventValidationError,
     RelationReadError,
     TransactionError,
-    *DATABASE_OPERATION_ERRORS,
+    *QUERY_ERRORS,
 )
 
 
 def ensure_local_main_conversation(
     *,
     home: Path | None,
+    storage_provider: ConversationStorageProvider,
     plugin_source_roots: Iterable[Path],
     command_origin: str | None,
     actor_id: str | None = None,
@@ -81,23 +70,18 @@ def ensure_local_main_conversation(
         actor_id,
     )
     app_home = resolve_home(home)
-    _require_initialized_database(app_home)
     _require_core_conversations_source_contract(
         plugin_source_roots,
         extra_required_relation_types=(CORE_CONVERSATIONS_LOCAL_MAIN_CONVERSATION_RELATION_TYPE,),
     )
 
     try:
-        with closing(connect_database(database_path(app_home))) as connection:
-            transactions = SQLiteUnitOfWork(connection)
-            registry = BraneRegistryService(
-                branes=SQLiteBraneStore(connection),
-                relations=SQLiteRelationStore(connection),
-                events=SQLiteEventStore(connection),
-                transactions=transactions,
-            )
-            with transactions.transaction() as scope:
-                current = _inspect_local_main_conversation(app_home)
+        with storage_provider.session() as session:
+            registry = registry_for(session)
+            with session.transaction() as scope:
+                session.require_participants(scope)
+                personal_scope(session)
+                current = _inspect_local_main_conversation(app_home, session)
                 if current.state != "missing":
                     return _main_result(
                         app_home=app_home,
@@ -115,11 +99,7 @@ def ensure_local_main_conversation(
                         diagnostic=current.diagnostic,
                     )
 
-                conversation = registry.create_brane_in_current_transaction(
-                    scope=scope,
-                    brane_type=CORE_CONVERSATION_BRANE_TYPE,
-                    actor_id=actor_id,
-                )
+                conversation = create_owned_conversation(session, scope, actor_id=actor_id)
                 designation = registry.create_relation_in_current_transaction(
                     scope=scope,
                     relation_type=CORE_CONVERSATIONS_LOCAL_MAIN_CONVERSATION_RELATION_TYPE,
@@ -139,6 +119,10 @@ def ensure_local_main_conversation(
                     ),
                     actor_id=actor_id,
                 )
+    except TransactionCommitOutcomeUnknownError, TransactionRollbackOutcomeUnknownError:
+        raise ConversationCommandError(
+            "Conversation change is unconfirmed; inspect before retrying."
+        ) from None
     except MAIN_CONVERSATION_OPERATION_ERRORS:
         raise ConversationCommandError("local main conversation could not be recorded.") from None
 
@@ -159,163 +143,129 @@ def ensure_local_main_conversation(
     )
 
 
-def inspect_local_main_conversation(*, home: Path | None) -> LocalMainConversationResult:
+def inspect_local_main_conversation(
+    *, home: Path | None, storage_provider: ConversationStorageProvider
+) -> LocalMainConversationResult:
     app_home = resolve_home(home)
-    db_path = database_path(app_home)
-    if not db_path.is_file():
+    try:
+        with storage_provider.session(readonly=True) as session, session.read_snapshot():
+            personal_scope(session)
+            return _inspect_local_main_conversation(app_home, session)
+    except QUERY_ERRORS:
         return _main_result(
             app_home=app_home,
             command_name=None,
             command_origin=None,
-            state="database_missing",
-            database_error="database missing",
-            diagnostic="database missing",
+            state="storage_unavailable",
+            database_error="Conversation storage is unavailable.",
+            diagnostic="Conversation storage is unavailable.",
         )
-    return _inspect_local_main_conversation(app_home)
 
 
 def read_local_main_conversation_latest_window(
     *,
     home: Path | None,
+    storage_provider: ConversationStorageProvider,
     limit: int = 50,
     include_content: bool = False,
 ) -> LocalMainConversationWindowResult:
-    app_home = resolve_home(home)
-    normalized_limit = validate_limit(limit)
-    main = inspect_local_main_conversation(home=app_home)
-    if main.state != "found" or main.conversation_id is None:
-        return _empty_window(
-            app_home=app_home,
-            database_error=main.database_error,
-            state=main.state,
-            conversation_id=main.conversation_id,
-            mode=LOCAL_MAIN_WINDOW_LATEST_MODE,
-            limit=normalized_limit,
-            before_cursor=None,
-            include_content=include_content,
-        )
-
-    db_path = database_path(app_home)
-    try:
-        entries = read_relation_adjacency_latest_window(
-            db_path,
-            anchor_target_type=RelationTargetType.BRANE.value,
-            anchor_target_id=main.conversation_id,
-            relation_type=CORE_CONVERSATION_HAS_MESSAGE_RELATION_TYPE,
-            limit=normalized_limit + 1,
-        )
-    except RelationReadError as exc:
-        return _empty_window(
-            app_home=app_home,
-            database_error=str(exc),
-            state="relation_read_error",
-            conversation_id=main.conversation_id,
-            mode=LOCAL_MAIN_WINDOW_LATEST_MODE,
-            limit=normalized_limit,
-            before_cursor=None,
-            include_content=include_content,
-        )
-
-    return _window_from_descending_entries(
-        app_home=app_home,
-        db_path=db_path,
-        database_error=None,
-        state=main.state,
-        conversation_id=main.conversation_id,
-        mode=LOCAL_MAIN_WINDOW_LATEST_MODE,
-        limit=normalized_limit,
-        before_cursor=None,
+    return _read_window(
+        home=home,
+        storage_provider=storage_provider,
+        limit=validate_limit(limit),
         include_content=include_content,
-        entries=entries,
+        before_cursor=None,
+        mode=LOCAL_MAIN_WINDOW_LATEST_MODE,
     )
 
 
 def read_local_main_conversation_older_window(
     *,
     home: Path | None,
+    storage_provider: ConversationStorageProvider,
     before_cursor: int,
     limit: int = 50,
     include_content: bool = False,
 ) -> LocalMainConversationWindowResult:
-    app_home = resolve_home(home)
-    normalized_limit = validate_limit(limit)
-    normalized_before_cursor = validate_cursor(before_cursor)
-    if normalized_before_cursor is None or normalized_before_cursor == 0:
+    limit = validate_limit(limit)
+    cursor = validate_cursor(before_cursor)
+    if cursor is None or cursor == 0:
         raise ValueError("before_cursor must be positive.")
-
-    main = inspect_local_main_conversation(home=app_home)
-    if main.state != "found" or main.conversation_id is None:
-        return _empty_window(
-            app_home=app_home,
-            database_error=main.database_error,
-            state=main.state,
-            conversation_id=main.conversation_id,
-            mode=LOCAL_MAIN_WINDOW_OLDER_BEFORE_MODE,
-            limit=normalized_limit,
-            before_cursor=normalized_before_cursor,
-            include_content=include_content,
-        )
-
-    db_path = database_path(app_home)
-    try:
-        entries = read_relation_adjacency_before_window(
-            db_path,
-            anchor_target_type=RelationTargetType.BRANE.value,
-            anchor_target_id=main.conversation_id,
-            relation_type=CORE_CONVERSATION_HAS_MESSAGE_RELATION_TYPE,
-            before_sequence=normalized_before_cursor,
-            limit=normalized_limit + 1,
-        )
-    except RelationReadError as exc:
-        return _empty_window(
-            app_home=app_home,
-            database_error=str(exc),
-            state="relation_read_error",
-            conversation_id=main.conversation_id,
-            mode=LOCAL_MAIN_WINDOW_OLDER_BEFORE_MODE,
-            limit=normalized_limit,
-            before_cursor=normalized_before_cursor,
-            include_content=include_content,
-        )
-
-    return _window_from_descending_entries(
-        app_home=app_home,
-        db_path=db_path,
-        database_error=None,
-        state=main.state,
-        conversation_id=main.conversation_id,
-        mode=LOCAL_MAIN_WINDOW_OLDER_BEFORE_MODE,
-        limit=normalized_limit,
-        before_cursor=normalized_before_cursor,
+    return _read_window(
+        home=home,
+        storage_provider=storage_provider,
+        limit=limit,
         include_content=include_content,
-        entries=entries,
+        before_cursor=cursor,
+        mode=LOCAL_MAIN_WINDOW_OLDER_BEFORE_MODE,
     )
 
 
-def _require_initialized_database(app_home: Path) -> None:
-    inspection = inspect_database(database_path(app_home))
-    if not inspection.exists or not inspection.reachable or inspection.migration_problem:
-        raise ConversationCommandError(
-            "Branespace home is not initialized; run `branespace init` first."
+def _read_window(*, home, storage_provider, limit, include_content, before_cursor, mode):
+    app_home = resolve_home(home)
+    try:
+        with storage_provider.session(readonly=True) as session, session.read_snapshot():
+            personal_scope(session)
+            main = _inspect_local_main_conversation(app_home, session)
+            if main.state != "found" or main.conversation_id is None:
+                return _empty_window(
+                    app_home=app_home,
+                    database_error=main.database_error,
+                    state=main.state,
+                    conversation_id=main.conversation_id,
+                    mode=mode,
+                    limit=limit,
+                    before_cursor=before_cursor,
+                    include_content=include_content,
+                )
+            entries = session.relations.read_adjacency_window(
+                anchor_target_type="brane",
+                anchor_target_id=main.conversation_id,
+                relation_type=CORE_CONVERSATION_HAS_MESSAGE_RELATION_TYPE,
+                limit=limit + 1,
+                before_sequence=before_cursor,
+            )
+            return _window_from_descending_entries(
+                app_home=app_home,
+                session=session,
+                database_error=None,
+                state=main.state,
+                conversation_id=main.conversation_id,
+                mode=mode,
+                limit=limit,
+                before_cursor=before_cursor,
+                include_content=include_content,
+                entries=entries,
+            )
+    except QUERY_ERRORS:
+        return _empty_window(
+            app_home=app_home,
+            database_error="Conversation storage is unavailable.",
+            state="storage_unavailable",
+            conversation_id=None,
+            mode=mode,
+            limit=limit,
+            before_cursor=before_cursor,
+            include_content=include_content,
         )
 
 
-def _inspect_local_main_conversation(app_home: Path) -> LocalMainConversationResult:
-    db_path = database_path(app_home)
+def _inspect_local_main_conversation(
+    app_home: Path, session: ConversationStorageSession
+) -> LocalMainConversationResult:
     try:
-        results = read_relation_results_by_types(
-            db_path,
+        results = session.relations.read_results_by_types(
             relation_types=(CORE_CONVERSATIONS_LOCAL_MAIN_CONVERSATION_RELATION_TYPE,),
             limit=LOCAL_MAIN_DESIGNATION_READ_LIMIT,
         )
-    except RelationReadError as exc:
+    except RelationReadError:
         return _main_result(
             app_home=app_home,
             command_name=None,
             command_origin=None,
             state="relation_read_error",
-            database_error=str(exc),
-            diagnostic=str(exc),
+            database_error="Conversation storage is unavailable.",
+            diagnostic="Conversation storage is unavailable.",
         )
 
     if not results:
@@ -343,7 +293,7 @@ def _inspect_local_main_conversation(app_home: Path) -> LocalMainConversationRes
                 diagnostic=result.error or "relation invalid",
             )
 
-        state, brane = _conversation_for_designation(db_path, result.relation)
+        state, brane = _conversation_for_designation(session, result.relation)
         if state != "found" or brane is None:
             return _main_result(
                 app_home=app_home,
@@ -387,7 +337,9 @@ def _inspect_local_main_conversation(app_home: Path) -> LocalMainConversationRes
     )
 
 
-def _conversation_for_designation(db_path: Path, relation: Relation) -> tuple[str, Brane | None]:
+def _conversation_for_designation(
+    session: ConversationStorageSession, relation: Relation
+) -> tuple[str, Brane | None]:
     if len(relation.participants) != 2:
         return ("designation_invalid", None)
 
@@ -407,8 +359,21 @@ def _conversation_for_designation(db_path: Path, relation: Relation) -> tuple[st
 
     conversation = conversations[0]
     try:
-        brane = read_brane(db_path, conversation.target_id)
-    except BraneReadError, BraneValidationError:
+        require_relation_fact(
+            relation,
+            session.events.get_event(relation.source_event_id),
+            relation_type=CORE_CONVERSATIONS_LOCAL_MAIN_CONVERSATION_RELATION_TYPE,
+            participants=(
+                RelationParticipant(
+                    "scope", RelationTargetType.PLUGIN, CORE_CONVERSATIONS_PLUGIN_ID, 1
+                ),
+                RelationParticipant(
+                    "conversation", RelationTargetType.BRANE, conversation.target_id, 2
+                ),
+            ),
+        )
+        brane = owned_conversation(session, conversation.target_id)
+    except BraneReadError, BraneValidationError, ResourceAuthorityError:
         return ("designation_invalid", None)
 
     if brane is None:
@@ -439,7 +404,7 @@ def _participants(
 def _window_from_descending_entries(
     *,
     app_home: Path,
-    db_path: Path,
+    session: ConversationStorageSession,
     database_error: str | None,
     state: str,
     conversation_id: str,
@@ -455,7 +420,7 @@ def _window_from_descending_entries(
     messages = tuple(
         conversation_window_message(
             entry,
-            db_path=db_path,
+            session=session,
             conversation_id=conversation_id,
             object_store=object_store,
             include_content=include_content,

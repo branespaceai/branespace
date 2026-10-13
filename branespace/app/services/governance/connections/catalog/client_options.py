@@ -6,7 +6,7 @@ import threading
 import time
 import uuid
 from collections.abc import Callable
-from contextlib import closing, nullcontext
+from contextlib import contextmanager, nullcontext
 from dataclasses import asdict, dataclass, field
 from datetime import UTC, datetime, timedelta
 from itertools import islice
@@ -34,26 +34,10 @@ from branespace.app.services.governance.connections.catalog.runtime_observation 
     _CatalogRuntimeObservation,
 )
 from branespace.app.services.governance.connections.lifecycle.contract_resolution import (
-    resolve_activated_connection_type,
+    resolve_activated_connection_type_in_session,
 )
+from branespace.app.services.governance.connections.lifecycle.storage import connection_storage
 from branespace.bootstrap.home.paths import resolve_home
-from branespace.data_layer.sqlite.database.manager import (
-    connect_existing_database,
-    connect_readonly_database,
-    database_path,
-)
-from branespace.data_layer.sqlite.governance.command_idempotency.store import (
-    SQLiteCommandIdempotencyRegistry,
-)
-from branespace.data_layer.sqlite.governance.connections.remote_client_selections import (
-    RemoteClientSelectionConflict,
-    SQLiteRemoteClientSelectionStore,
-)
-from branespace.data_layer.sqlite.governance.connections.remote_sources import (
-    SQLiteRemoteSourceStore,
-)
-from branespace.data_layer.sqlite.governance.connections.store import SQLiteConnectionStore
-from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
 from branespace.kernel.domain.capabilities.contract_manifests import capability_contract_digest
 from branespace.kernel.domain.governance.command_idempotency import (
     CommandIdempotencyRecordState,
@@ -87,6 +71,7 @@ from branespace.kernel.domain.tools.remote.client_selections import (
     remote_client_selection_id,
 )
 from branespace.kernel.ports.substrate.transactions import TransactionOutcomeUnknownError
+from branespace.kernel.ports.tools.remote_client_selections import RemoteClientSelectionConflict
 from branespace.kernel.services.commands import CommandPolicy
 from branespace.kernel.services.extensions.plugins.activated_contracts import (
     ActivatedPluginManifest,
@@ -183,8 +168,10 @@ class RemoteToolClientOptionsCatalog:
         plugin_source_roots: tuple[Path, ...],
         mounted_runtime: MountedPluginRuntime,
         monotonic: Callable[[], float] = time.monotonic,
+        storage_provider=None,
     ) -> None:
         self._home = resolve_home(home)
+        self._provider = connection_storage(storage_provider)
         self._roots = tuple(Path(root).resolve() for root in plugin_source_roots)
         self._mounted = mounted_runtime
         self._clock = monotonic
@@ -215,6 +202,7 @@ class RemoteToolClientOptionsCatalog:
         source_id: str,
         connection_id: str,
         _runtime_observation=None,
+        _storage_session=None,
     ) -> RemoteToolClientSelection:
         with self._lock:
             self._expire()
@@ -238,6 +226,7 @@ class RemoteToolClientOptionsCatalog:
                     source_id,
                     connection_id,
                     _runtime_observation=_runtime_observation,
+                    _storage_session=_storage_session,
                 )
             except RemoteToolClientOptionsUnavailable:
                 self._snapshots.pop(remote_client_options_snapshot_id, None)
@@ -251,14 +240,19 @@ class RemoteToolClientOptionsCatalog:
                 raise RemoteToolClientOptionsConflict("remote_client_options_stale")
             return selected[0]
 
-    def read_selection(self, *, source_id: str, connection_id: str):
+    def read_selection(self, *, source_id: str, connection_id: str, _storage_session=None):
         """Inspect durable intent, including a cleared or currently stale choice."""
         try:
             identity = remote_client_selection_id(connection_id=connection_id, source_id=source_id)
-            with closing(connect_readonly_database(database_path(self._home))) as database:
-                return SQLiteRemoteClientSelectionStore(
-                    database, transactions=SQLiteUnitOfWork(database)
-                ).get(identity)
+            with (
+                (
+                    self._provider.session(readonly=True)
+                    if _storage_session is None
+                    else nullcontext(_storage_session)
+                ) as storage,
+                storage.read_snapshot() if _storage_session is None else nullcontext(),
+            ):
+                return storage.remote_client_selections.get(identity)
         except Exception:
             raise RemoteToolClientOptionsUnavailable(
                 "remote_client_selection_unavailable"
@@ -360,22 +354,27 @@ class RemoteToolClientOptionsCatalog:
 
     def _completed_selection(self, action, origin, key, payload):
         scope, digest = self._selection_intent(action, origin, payload)
-        with closing(connect_readonly_database(database_path(self._home))) as database:
-            record = SQLiteCommandIdempotencyRegistry(database).get(
-                scope=scope, idempotency_key=key
+        with self._provider.session(readonly=True) as storage, storage.read_snapshot():
+            record = storage.idempotency.get(scope=scope, idempotency_key=key)
+            if record is None:
+                return None
+            if record.request_digest != digest:
+                raise RemoteToolClientOptionsConflict(
+                    "remote_client_selection_idempotency_conflict"
+                )
+            if record.state is not CommandIdempotencyRecordState.COMPLETED:
+                raise RemoteToolClientSelectionOutcomeUnknown(
+                    "remote_client_selection_outcome_unknown"
+                )
+            identity = remote_client_selection_id(
+                source_id=payload["source_id"], connection_id=payload["connection_id"]
             )
-        if record is None:
-            return None
-        if record.request_digest != digest:
-            raise RemoteToolClientOptionsConflict("remote_client_selection_idempotency_conflict")
-        if record.state is not CommandIdempotencyRecordState.COMPLETED:
-            raise RemoteToolClientSelectionOutcomeUnknown("remote_client_selection_outcome_unknown")
-        selected = self.read_selection(
-            source_id=payload["source_id"], connection_id=payload["connection_id"]
-        )
-        if selected is None:
-            raise RemoteToolClientSelectionOutcomeUnknown("remote_client_selection_outcome_unknown")
-        return RemoteClientSelectionMutation(selected, True)
+            selected = storage.remote_client_selections.get(identity)
+            if selected is None:
+                raise RemoteToolClientSelectionOutcomeUnknown(
+                    "remote_client_selection_outcome_unknown"
+                )
+            return RemoteClientSelectionMutation(selected, True)
 
     def _mutate_selection(self, action, origin, key, payload):
         identity = remote_client_selection_id(
@@ -384,63 +383,59 @@ class RemoteToolClientOptionsCatalog:
         command_scope, digest = self._selection_intent(action, origin, payload)
         now = datetime.now(UTC)
         timestamp = now.strftime("%Y-%m-%dT%H:%M:%SZ")
-        with closing(connect_existing_database(database_path(self._home))) as database:
-            transactions = SQLiteUnitOfWork(database)
-            store = SQLiteRemoteClientSelectionStore(database, transactions=transactions)
-            commands = SQLiteCommandIdempotencyRegistry(database)
-            with transactions.transaction() as scope:
-                reservation = commands.reserve(
-                    scope=command_scope,
-                    idempotency_key=key,
-                    request_digest=digest,
-                    selected_provider_id=None,
-                    invocation_id=None,
-                    now=timestamp,
-                    expires_at=(now + timedelta(days=1)).strftime("%Y-%m-%dT%H:%M:%SZ"),
+        with _selection_writer(self._provider) as (storage, scope):
+            store, commands = storage.remote_client_selections, storage.idempotency
+            reservation = commands.reserve(
+                scope=command_scope,
+                idempotency_key=key,
+                request_digest=digest,
+                selected_provider_id=None,
+                invocation_id=None,
+                now=timestamp,
+                expires_at=(now + timedelta(days=1)).strftime("%Y-%m-%dT%H:%M:%SZ"),
+            )
+            current = store.get(identity)
+            if reservation.state is CommandIdempotencyReservationState.DUPLICATE_COMPLETED:
+                if current is None:
+                    raise ValueError
+                return RemoteClientSelectionMutation(current, True)
+            if reservation.state is not CommandIdempotencyReservationState.RESERVED:
+                raise RemoteToolClientOptionsConflict(
+                    "remote_client_selection_idempotency_conflict"
                 )
-                current = store.get(identity)
-                if reservation.state is CommandIdempotencyReservationState.DUPLICATE_COMPLETED:
-                    if current is None:
-                        raise ValueError
-                    return RemoteClientSelectionMutation(current, True)
-                if reservation.state is not CommandIdempotencyReservationState.RESERVED:
-                    raise RemoteToolClientOptionsConflict(
-                        "remote_client_selection_idempotency_conflict"
-                    )
-                if (0 if current is None else current.payload["revision"]) != payload[
-                    "expected_revision"
-                ]:
+            if (0 if current is None else current.payload["revision"]) != payload[
+                "expected_revision"
+            ]:
+                raise RemoteToolClientOptionsConflict("remote_client_selection_revision_conflict")
+            if action == "select":
+                replacement = self._save_selection(storage, scope, current, payload, identity)
+            else:
+                if current is None or current.payload["state"] != "selected":
                     raise RemoteToolClientOptionsConflict(
                         "remote_client_selection_revision_conflict"
                     )
-                if action == "select":
-                    replacement = self._save_selection(store, scope, current, payload, identity)
-                else:
-                    if current is None or current.payload["state"] != "selected":
-                        raise RemoteToolClientOptionsConflict(
-                            "remote_client_selection_revision_conflict"
-                        )
-                    replacement = SavedRemoteClientSelection(
-                        dict(
-                            current.payload,
-                            state="cleared",
-                            revision=current.payload["revision"] + 1,
-                        )
+                replacement = SavedRemoteClientSelection(
+                    dict(
+                        current.payload,
+                        state="cleared",
+                        revision=current.payload["revision"] + 1,
                     )
-                    store.compare_and_set(scope=scope, expected=current, replacement=replacement)
-                commands.complete(
-                    expected_reservation=reservation.record,
-                    scope=command_scope,
-                    idempotency_key=key,
-                    selected_provider_id=None,
-                    invocation_id=None,
-                    trace_event_id=None,
-                    trace_event_sequence=None,
-                    now=timestamp,
                 )
+                store.compare_and_set(scope=scope, expected=current, replacement=replacement)
+            commands.complete(
+                expected_reservation=reservation.record,
+                scope=command_scope,
+                idempotency_key=key,
+                selected_provider_id=None,
+                invocation_id=None,
+                trace_event_id=None,
+                trace_event_sequence=None,
+                now=timestamp,
+            )
         return RemoteClientSelectionMutation(replacement, False)
 
-    def _save_selection(self, store, scope, current, payload, identity):
+    def _save_selection(self, storage, scope, current, payload, identity):
+        store = storage.remote_client_selections
         query = {
             key: payload[key]
             for key in (
@@ -450,7 +445,7 @@ class RemoteToolClientOptionsCatalog:
                 "option_id",
             )
         }
-        selected = self.resolve(**query)
+        selected = self.resolve(**query, _storage_session=storage)
         replacement = SavedRemoteClientSelection(
             {
                 "schema_id": REMOTE_CLIENT_SELECTION_SCHEMA_ID,
@@ -470,16 +465,17 @@ class RemoteToolClientOptionsCatalog:
             }
         )
         store.compare_and_set(scope=scope, expected=current, replacement=replacement)
-        if self.resolve(**query) is not selected:
+        if self.resolve(**query, _storage_session=storage) is not selected:
             raise RemoteToolClientOptionsConflict("remote_client_options_stale")
         return replacement
 
-    def _require_saved_selection(self, selected):
+    def _require_saved_selection(self, selected, *, _storage_session=None):
         if type(selected) is not RemoteToolClientSelection:
             raise RemoteToolClientOptionsConflict("remote_client_selection_conflict")
         record = self.read_selection(
             source_id=selected.source_binding.payload["source_id"],
             connection_id=selected.connection_id,
+            _storage_session=_storage_session,
         )
         expected = {
             "source_binding": selected.source_binding.payload,
@@ -524,7 +520,15 @@ class RemoteToolClientOptionsCatalog:
                 raise RemoteToolClientOptionsConflict("remote_client_selection_conflict")
             return snapshot.deadline
 
-    def _capture(self, identity, source_id, connection_id, *, _runtime_observation=None):
+    def _capture(
+        self,
+        identity,
+        source_id,
+        connection_id,
+        *,
+        _runtime_observation=None,
+        _storage_session=None,
+    ):
         try:
             validate_connection_id(connection_id)
             if type(self._mounted) is not MountedPluginRuntime:
@@ -532,13 +536,15 @@ class RemoteToolClientOptionsCatalog:
             with self._mounted.open_operation_scope() as scope:
                 return scope._run_while_active(
                     lambda: self._capture_active(
-                        identity, source_id, connection_id, _runtime_observation
+                        identity, source_id, connection_id, _runtime_observation, _storage_session
                     )
                 )
         except Exception:
             raise RemoteToolClientOptionsUnavailable("remote_client_options_unavailable") from None
 
-    def _capture_active(self, identity, source_id, connection_id, runtime_observation=None):
+    def _capture_active(
+        self, identity, source_id, connection_id, runtime_observation=None, storage_session=None
+    ):
         generation = self._mounted.loading_result_for_host(
             app_home=self._home, source_roots=self._roots
         )
@@ -554,18 +560,39 @@ class RemoteToolClientOptionsCatalog:
             if runtime_observation is None
             else nullcontext(None)
         )
-        with sources as published_inputs:
-            return self._capture_inputs(
+        with (
+            sources as published_inputs,
+            (
+                self._provider.session(readonly=True)
+                if storage_session is None
+                else nullcontext(storage_session)
+            ) as storage,
+            storage.read_snapshot() if storage_session is None else nullcontext(),
+        ):
+            metadata = generation._publication_metadata
+            history = None if metadata is None else metadata.history
+            storage.history.require_current(history)
+            result = self._capture_inputs(
                 identity,
                 source_id,
                 connection_id,
                 generation,
                 runtime_observation,
                 published_inputs,
+                storage,
             )
+            storage.history.require_current(history)
+            return result
 
     def _capture_inputs(
-        self, identity, source_id, connection_id, generation, runtime_observation, published_inputs
+        self,
+        identity,
+        source_id,
+        connection_id,
+        generation,
+        runtime_observation,
+        published_inputs,
+        storage,
     ):
         fresh = None
         if runtime_observation is not None:
@@ -583,25 +610,23 @@ class RemoteToolClientOptionsCatalog:
             raise ValueError
         manifests = {record.manifest.id: record.manifest for record in discovery.records}
         _require_remote_catalog_packages(manifests)
-        with closing(connect_readonly_database(database_path(self._home))) as database:
-            connection, connection_revision = SQLiteConnectionStore(
-                database
-            ).get_active_with_event_revision(connection_id)
-            try:
-                require_correlation_id(source_id)
-            except ValueError:
-                custom_source = None
-            else:
-                custom_source = SQLiteRemoteSourceStore(
-                    database, transactions=SQLiteUnitOfWork(database)
-                ).get(source_id)
-                if custom_source is None:
-                    raise ValueError
+        connection, connection_revision = storage.connections.get_active_with_event_revision(
+            connection_id
+        )
+        try:
+            require_correlation_id(source_id)
+        except ValueError:
+            custom_source = None
+        else:
+            custom_source = storage.remote_sources.get(source_id)
+            if custom_source is None:
+                raise ValueError
         declaration = self._connection_declaration(
             generation if published_inputs is not None else None,
             connection.connection_type_id,
             discovery,
             activation_candidates,
+            storage,
         )
         mounted_source = resolve_remote_tool_source(
             generation,
@@ -715,7 +740,9 @@ class RemoteToolClientOptionsCatalog:
             ) as inputs:
                 return inputs
 
-    def _connection_declaration(self, generation, connection_type_id, discovery, candidates):
+    def _connection_declaration(
+        self, generation, connection_type_id, discovery, candidates, storage
+    ):
         """Private declaration facts; every reuse is inside the strict release borrow."""
         with self._lock:
             self._expire()
@@ -728,12 +755,13 @@ class RemoteToolClientOptionsCatalog:
                     raise ValueError("remote_client_published_source_changed")
                 if connection_type_id in retained[2]:
                     return retained[2][connection_type_id]
-            declaration = resolve_activated_connection_type(
+            declaration = resolve_activated_connection_type_in_session(
                 self._home,
                 self._roots,
                 connection_type_id,
                 _source_discovery=discovery,
                 _activation_candidates=candidates,
+                storage_session=storage,
             )
             if generation is not None:
                 self._published_declarations[2][connection_type_id] = declaration
@@ -798,7 +826,9 @@ class RemoteToolClientOptionsCatalog:
         # A changed/loose/failed runtime can introduce another compatible
         # client or a global provider collision. Keep the complete original
         # loader in those cases, including an empty custom-source catalog.
-        return load_plugin_runtime_providers(home=self._home, plugin_source_roots=self._roots)
+        return load_plugin_runtime_providers(
+            home=self._home, plugin_source_roots=self._roots, storage_provider=self._provider
+        )
 
     def _expire(self):
         if self._closed:
@@ -831,3 +861,30 @@ def _require_remote_catalog_packages(manifests):
             != REMOTE_PACKAGE_COORDINATES[f"{role}_contract_digest"]
         ):
             raise ValueError
+
+
+@contextmanager
+def _selection_writer(provider):
+    committed = False
+    try:
+        with provider.session() as storage:
+            scope = None
+            try:
+                with storage.transaction() as scope:
+                    yield storage, scope
+            except Exception:
+                if scope is not None:
+                    try:
+                        storage.require_rolled_back(scope)
+                    except Exception:
+                        raise RemoteToolClientSelectionOutcomeUnknown(
+                            "remote_client_selection_outcome_unknown"
+                        ) from None
+                raise
+            committed = True
+    except Exception:
+        if committed:
+            raise RemoteToolClientSelectionOutcomeUnknown(
+                "remote_client_selection_outcome_unknown"
+            ) from None
+        raise

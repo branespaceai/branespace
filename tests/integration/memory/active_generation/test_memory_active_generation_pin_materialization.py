@@ -70,6 +70,7 @@ from tests.support.memory.providers.plugin import (
     _recall_selection,
     _replace_embedding_provider_release,
 )
+from tests.support.substrate.home import sqlite_storage_provider
 
 OPERATION_NONCES = (
     "10000000-0000-4000-8000-000000000001",
@@ -584,6 +585,7 @@ class MemoryActiveGenerationPinMaterializationTests(unittest.TestCase):
         def prepare_after_revision_drift(**kwargs: Any) -> Any:
             nonlocal replacement_revision
             replacement = replace_plugin_settings(
+                storage_provider=sqlite_storage_provider(fixture.app_home),
                 home=fixture.app_home,
                 plugin_source_roots=(fixture.source_root,),
                 plugin_id=MEMORY_PLUGIN_ID,

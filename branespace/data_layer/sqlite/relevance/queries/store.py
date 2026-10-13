@@ -1,13 +1,27 @@
 from __future__ import annotations
 
 import sqlite3
+from contextlib import nullcontext
 from dataclasses import dataclass
+from functools import wraps
 
+from branespace.data_layer.sqlite.relevance.queries.journal import (
+    SQLiteQueryJournal,
+    query_mutation,
+)
+from branespace.data_layer.sqlite.transactions.snapshots import sqlite_read_snapshot
+from branespace.kernel.domain.relevance.query_history import invalid_query_history
 from branespace.kernel.domain.relevance.query_operations import (
     RelevanceQueryOperationKind,
     RelevanceQueryOperationRecord,
     RelevanceQueryOperationState,
     RelevanceQueryOperationValidationError,
+)
+from branespace.kernel.ports.relevance.relevance_queries import (
+    RelevanceQueryOperationConflict as RelevanceQueryOperationConflict,
+)
+from branespace.kernel.ports.relevance.relevance_queries import (
+    RelevanceQueryRouteBusy as RelevanceQueryRouteBusy,
 )
 
 _COLUMNS = """
@@ -19,12 +33,17 @@ provider_plugin_id
 """
 
 
-class RelevanceQueryOperationConflict(RuntimeError):
-    """Raised when durable query-operation custody loses an exact CAS fence."""
+def _journaled(method):
+    @wraps(method)
+    def mutate(self, **kwargs):
+        with query_mutation(self._connection):
+            previous = self.get(kwargs["operation_id"])
+            record = method(self, **kwargs)
+            if record != previous:
+                self._journal.append(record, previous)
+            return record
 
-
-class RelevanceQueryRouteBusy(RelevanceQueryOperationConflict):
-    """Another active operation owns this route; this insert did not occur."""
+    return mutate
 
 
 @dataclass(frozen=True, slots=True)
@@ -37,6 +56,7 @@ class _AvailabilityRevision:
 class SQLiteRelevanceQueryOperationStore:
     def __init__(self, connection: sqlite3.Connection) -> None:
         self._connection = connection
+        self._journal = SQLiteQueryJournal(connection)
 
     def capture_availability_revision(self) -> _AvailabilityRevision:
         """Fence local availability reads without retaining the SQLite writer.
@@ -74,6 +94,7 @@ class SQLiteRelevanceQueryOperationStore:
             raise RelevanceQueryOperationConflict("Query availability revision is unavailable.")
         return row[0]
 
+    @_journaled
     def create(
         self,
         *,
@@ -151,12 +172,16 @@ class SQLiteRelevanceQueryOperationStore:
         return _required_record(row)
 
     def get(self, operation_id: str) -> RelevanceQueryOperationRecord | None:
-        row = self._connection.execute(
-            f"SELECT {_COLUMNS} FROM relevance_query_operations WHERE operation_id = ?",
-            (operation_id,),
-        ).fetchone()
-        return None if row is None else _record(row)
+        with self._snapshot():
+            row = self._connection.execute(
+                f"SELECT {_COLUMNS} FROM relevance_query_operations WHERE operation_id = ?",
+                (operation_id,),
+            ).fetchone()
+            return self._journal.require_projection(
+                operation_id, None if row is None else _record(row)
+            )
 
+    @_journaled
     def bind_authority_scope(
         self,
         *,
@@ -189,6 +214,7 @@ class SQLiteRelevanceQueryOperationStore:
             )
         return _required_record(row)
 
+    @_journaled
     def consume_nonce(
         self,
         *,
@@ -223,6 +249,7 @@ class SQLiteRelevanceQueryOperationStore:
             raise RelevanceQueryOperationConflict("relevance query operation nonce is unavailable.")
         return _required_record(row)
 
+    @_journaled
     def terminalize(
         self,
         *,
@@ -303,24 +330,22 @@ class SQLiteRelevanceQueryOperationStore:
     ) -> tuple[int, int]:
         # Recovery only records the absence of the prior process. It never
         # retries an invocation and never calls a provider.
-        prepared = self._connection.execute(
-            """
-            UPDATE relevance_query_operations
-            SET state = 'failed', failure_code = 'relevance.runtime_restarted',
-                terminal_at = ?, updated_at = ?
-            WHERE runtime_generation != ? AND state = 'prepared'
-            """,
-            (now, now, runtime_generation),
-        ).rowcount
-        unknown = self._connection.execute(
-            """
-            UPDATE relevance_query_operations
-            SET state = 'outcome_unknown', failure_code = 'relevance.runtime_restarted',
-                terminal_at = ?, updated_at = ?
-            WHERE runtime_generation != ? AND state = 'in_flight'
-            """,
-            (now, now, runtime_generation),
-        ).rowcount
+        prepared, unknown = 0, 0
+        with query_mutation(self._connection):
+            while records := self.list_prior_runtime_pending(runtime_generation=runtime_generation):
+                for record in records:
+                    before_dispatch = record.state is RelevanceQueryOperationState.PREPARED
+                    self.terminalize(
+                        operation_id=record.operation_id,
+                        expected_state=record.state,
+                        terminal_state=RelevanceQueryOperationState.FAILED
+                        if before_dispatch
+                        else RelevanceQueryOperationState.OUTCOME_UNKNOWN,
+                        failure_code="relevance.runtime_restarted",
+                        now=now,
+                    )
+                    prepared += int(before_dispatch)
+                    unknown += int(not before_dispatch)
         return prepared, unknown
 
     def list_prior_runtime_pending(
@@ -328,15 +353,23 @@ class SQLiteRelevanceQueryOperationStore:
     ) -> tuple[RelevanceQueryOperationRecord, ...]:
         if type(limit) is not int or not 1 <= limit <= 100:
             raise RelevanceQueryOperationValidationError("recovery batch limit is invalid.")
-        rows = self._connection.execute(
-            f"""
-            SELECT {_COLUMNS} FROM relevance_query_operations
-            WHERE runtime_generation != ? AND state IN ('prepared', 'in_flight')
-            ORDER BY operation_id LIMIT ?
-            """,
-            (runtime_generation, limit),
-        ).fetchall()
-        return tuple(_record(row) for row in rows)
+        with self._snapshot():
+            identities = self._journal.pending_ids(
+                runtime_generation=runtime_generation, limit=limit
+            )
+            if any(type(identity) is not str for identity in identities):
+                invalid_query_history()
+            records = tuple(self.get(identity) for identity in identities)
+            if any(record is None for record in records):
+                invalid_query_history()
+            return records
+
+    def _snapshot(self):
+        return (
+            nullcontext()
+            if self._connection.in_transaction
+            else sqlite_read_snapshot(self._connection)
+        )
 
 
 def _required_record(row: sqlite3.Row | None) -> RelevanceQueryOperationRecord:

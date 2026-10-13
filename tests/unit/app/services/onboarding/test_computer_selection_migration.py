@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from types import SimpleNamespace
 from unittest import TestCase
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 from branespace.app.services.agents.sequential_presets.legacy_computer_selection import (
     LegacyV4ComputerSelectionLineageUnavailable,
@@ -24,6 +24,12 @@ from tests.unit.app.services.onboarding.runtime_reconciliation_fixtures import (
 
 
 class SequentialPresetComputerSelectionMigrationTests(TestCase):
+    def setUp(self):
+        self.storage = SimpleNamespace(provider=Mock(), _legacy_local_reads_allowed=True)
+        selected = patch(f"{MODULE}.select_sequential_profile_storage", return_value=self.storage)
+        selected.start()
+        self.addCleanup(selected.stop)
+
     def test_live_reference_migrates_once_and_second_restart_is_idempotent(self) -> None:
         legacy = _sequential(
             computer_resource_reference=_uuid("1"),
@@ -57,7 +63,7 @@ class SequentialPresetComputerSelectionMigrationTests(TestCase):
                 side_effect=pages,
             ),
             patch(
-                f"{MODULE}.has_nonterminal_agent_turn_for_sequential_preset_revision",
+                f"{MODULE}._revision_in_use",
                 return_value=False,
             ),
             patch(f"{MODULE}.resolve_legacy_v4_computer_selection_from_managed_lineage") as lineage,
@@ -110,7 +116,7 @@ class SequentialPresetComputerSelectionMigrationTests(TestCase):
                 ),
             ),
             patch(
-                f"{MODULE}.has_nonterminal_agent_turn_for_sequential_preset_revision",
+                f"{MODULE}._revision_in_use",
                 return_value=False,
             ),
             patch(
@@ -129,7 +135,7 @@ class SequentialPresetComputerSelectionMigrationTests(TestCase):
 
         self.assertTrue(changed)
         lineage.assert_called_once_with(
-            home=None,
+            storage_provider=self.storage.provider,
             preset_id=legacy.preset_id,
             preset_revision=legacy.revision,
             computer_resource_reference=legacy.computer_resource_reference,
@@ -155,7 +161,7 @@ class SequentialPresetComputerSelectionMigrationTests(TestCase):
                 ),
             ),
             patch(
-                f"{MODULE}.has_nonterminal_agent_turn_for_sequential_preset_revision",
+                f"{MODULE}._revision_in_use",
                 return_value=True,
             ),
             patch(f"{MODULE}.resolve_legacy_v4_computer_selection_from_managed_lineage") as lineage,
@@ -204,7 +210,7 @@ class SequentialPresetComputerSelectionMigrationTests(TestCase):
                 ),
             ),
             patch(
-                f"{MODULE}.has_nonterminal_agent_turn_for_sequential_preset_revision",
+                f"{MODULE}._revision_in_use",
                 return_value=False,
             ),
             patch(

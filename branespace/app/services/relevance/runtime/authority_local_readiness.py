@@ -26,6 +26,7 @@ from branespace.app.services.governance.connection_context import (
     RuntimeConnection,
     RuntimeConnectionResolutionError,
 )
+from branespace.app.services.relevance.sources.connection_authority import bind_relevance_connection
 from branespace.bootstrap.adapters.secrets.registry import default_secret_vault_registry
 from branespace.bootstrap.home.paths import resolve_home
 from branespace.kernel.domain.capabilities.contract_encoding import canonical_json_bytes
@@ -614,9 +615,17 @@ def _invoke_exact_facet(
             and clock() < binding.deadline_unix_ms
         )
 
+    storage_provider, validate_connection = bind_relevance_connection(
+        mounted_runtime,
+        app_home,
+        expected_digest=binding.connection_binding_digest,
+        require_authority=operation_authority_guard,
+    )
     generic_context = ProviderInvocationContext(
         app_home=app_home,
         plugin_source_roots=source_roots,
+        storage_provider=storage_provider,
+        connection_record_validator=validate_connection,
         selected_provider_plugin_id=binding.provider_plugin_id,
         vault=vault if vault is not None else default_secret_vault_registry(),
         secret_value_recorder=record_secret,

@@ -13,6 +13,7 @@ from pathlib import Path
 from branespace.app.runtime.plugins.sources import discover_source_plugins
 from branespace.app.services.agents.tools.preparation.selection import tool_selection_metadata
 from branespace.app.services.agents.tools.preparation.services import prepare_tool_services
+from branespace.app.services.agents.tools.preparation.storage import runtime_storage_provider
 from branespace.app.services.agents.tools.preparation.tools import (
     resolve_model_tool_contract_compatibility,
     resolve_typed_tool_projection,
@@ -291,7 +292,10 @@ class FunctionToolOptionsCatalog:
         )
         if generation is None:
             raise ValueError
-        fresh = load_plugin_runtime_providers(home=self._home, plugin_source_roots=self._roots)
+        storage = runtime_storage_provider(self._home, generation)
+        fresh = load_plugin_runtime_providers(
+            home=self._home, plugin_source_roots=self._roots, storage_provider=storage
+        )
         current_owner, current_compatibility = resolve_model_tool_contract_compatibility(
             generation,
             provider_id=query.model_provider_id,
@@ -320,6 +324,7 @@ class FunctionToolOptionsCatalog:
             home=self._home,
             plugin_source_roots=self._roots,
             runtime_snapshot=fresh,
+            storage_provider=storage,
             provider_id=query.model_provider_id,
             model_id=query.model_id,
         )
@@ -339,6 +344,7 @@ class FunctionToolOptionsCatalog:
             plugin_source_roots=self._roots,
             mounted_runtime=self._mounted,
             maximum=MAX_OPTIONS,
+            storage_provider=storage,
         )
         bindings = _typed_bindings(
             fresh,
@@ -350,6 +356,7 @@ class FunctionToolOptionsCatalog:
             home=self._home,
             roots=self._roots,
             mounted=self._mounted,
+            storage_provider=storage,
         )
         mounted_bindings = _typed_bindings(
             generation,
@@ -361,6 +368,7 @@ class FunctionToolOptionsCatalog:
             home=self._home,
             roots=self._roots,
             mounted=self._mounted,
+            storage_provider=storage,
         )
         if (
             bindings != mounted_bindings
@@ -445,6 +453,7 @@ def _typed_bindings(
     secretless_manifests: Mapping[str, str],
     oauth_authorizations=(),
     *,
+    storage_provider,
     home=None,
     roots=(),
     mounted=None,
@@ -471,6 +480,7 @@ def _typed_bindings(
                     plugin_source_roots=roots,
                     mounted_runtime=mounted,
                     resolved=resolved,
+                    storage_provider=storage_provider,
                 )
                 bindings.append(
                     resolved.saved_execution_binding(

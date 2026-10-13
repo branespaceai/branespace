@@ -69,3 +69,60 @@ class PendingInput:
         if changes.get("state", self.state) not in TRANSITIONS[self.state]:
             raise PendingInputConflict("This input is no longer editable or dispatchable.")
         return replace(self, revision=self.revision + 1, **changes)
+
+
+def require_personal_input_change(record, previous):
+    """Validate local intent updates without importing managed origin authority."""
+    if type(record) is not PendingInput:
+        raise PendingInputConflict("Invalid personal input.")
+    if previous is None:
+        if record.revision != 1 or record.state != "pending" or record.turn_id is not None:
+            raise PendingInputConflict("Invalid initial personal input.")
+        return
+    if (
+        record.revision != previous.revision + 1
+        or record.state not in TRANSITIONS[previous.state]
+        or any(
+            getattr(record, key) != getattr(previous, key)
+            for key in ("input_id", "session_id", "mode", "request_digest", "target_turn_id")
+        )
+        or (
+            previous.state != "pending"
+            and (
+                record.command_object_id != previous.command_object_id
+                or record.position != previous.position
+            )
+        )
+        or (previous.turn_id is not None and record.turn_id != previous.turn_id)
+        or (record.turn_id != previous.turn_id and record.state not in {"running", "applied"})
+    ):
+        raise PendingInputConflict("Invalid personal input transition.")
+
+
+def require_personal_input_facts(record, events):
+    """Stream the existing lifecycle before using an input projection.
+
+    Pending edits may be unbounded. Only the previous record and event endpoints
+    are retained; a terminal head cannot conceal an invalid intermediate step.
+    """
+    first = latest = previous = None
+    try:
+        for event in events:
+            current = PendingInput(**dict(event.payload))
+            if (
+                event.event_type != INPUT_EVENT
+                or event.source != INPUT_SOURCE
+                or event.actor_id != "local.node.operator"
+                or current.payload() != dict(event.payload)
+                or (latest is not None and event.sequence <= latest.sequence)
+            ):
+                raise ValueError
+            require_personal_input_change(current, previous)
+            if first is None:
+                first = event
+            latest, previous = event, current
+        if latest is None or record != previous or record.payload() != dict(latest.payload):
+            raise ValueError
+        return first, latest
+    except AttributeError, TypeError, ValueError:
+        raise PendingInputConflict("Personal input contradicts canonical facts.") from None

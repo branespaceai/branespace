@@ -131,6 +131,7 @@ def _build_fixture(root: Path) -> _Fixture:
         selection=selection,
     )
     grant_memory_recall_authority(
+        storage_provider=runtime._publication_metadata.storage_provider,
         home=app_home,
         caller_plugin_id=CALLER_PLUGIN_ID,
         selection=selection,

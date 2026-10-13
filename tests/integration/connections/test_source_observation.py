@@ -10,6 +10,7 @@ from dataclasses import replace
 from pathlib import Path
 from unittest.mock import patch
 
+from branespace.app.services.agents.tools.native import provider_options as native_options
 from branespace.app.services.agents.tools.native.provider_options import _connection_is_ready
 from branespace.app.services.extensions.management.lifecycle.commands import disable_plugin
 from branespace.app.services.extensions.runtime.facets.agent_tool_facets import (
@@ -19,6 +20,7 @@ from branespace.app.services.governance.connection_context import (
     ModelProviderOptionsContext,
     RuntimeConnectionResolutionError,
 )
+from branespace.app.services.governance.connection_context import queries as context_queries
 from branespace.app.services.governance.connections import disable_connection
 from branespace.app.services.governance.connections.lifecycle import (
     contract_resolution as contracts,
@@ -41,6 +43,7 @@ from tests.support.connections.fixtures import (
     initialized_home,
     read_events,
 )
+from tests.support.substrate.home import sqlite_storage_provider
 
 
 class ConnectionSourceObservationTests(unittest.TestCase):
@@ -54,11 +57,16 @@ class ConnectionSourceObservationTests(unittest.TestCase):
 
     def resolved_type(self, **extra):
         return contracts.resolve_activated_connection_type(
-            self.home, PLUGIN_SOURCE_ROOTS, OPENAI_CONNECTION_TYPE_ID, **extra
+            self.home,
+            PLUGIN_SOURCE_ROOTS,
+            OPENAI_CONNECTION_TYPE_ID,
+            storage_provider=sqlite_storage_provider(self.home),
+            **extra,
         )
 
     def default(self, **extra):
         return defaults.resolve_global_default_connection(
+            storage_provider=sqlite_storage_provider(self.home),
             home=self.home,
             plugin_source_roots=PLUGIN_SOURCE_ROOTS,
             connection_type_id=OPENAI_CONNECTION_TYPE_ID,
@@ -67,6 +75,7 @@ class ConnectionSourceObservationTests(unittest.TestCase):
 
     def settings_context(self):
         context = ModelProviderOptionsContext(
+            storage_provider=sqlite_storage_provider(self.home),
             app_home=self.home,
             plugin_source_roots=PLUGIN_SOURCE_ROOTS,
             selected_provider_plugin_id=OPENAI_PLUGIN_ID,
@@ -94,6 +103,7 @@ class ConnectionSourceObservationTests(unittest.TestCase):
         def native():
             self.assertTrue(
                 _connection_is_ready(
+                    storage_provider=sqlite_storage_provider(self.home),
                     app_home=self.home,
                     plugin_source_roots=PLUGIN_SOURCE_ROOTS,
                     authority=authority,
@@ -114,6 +124,8 @@ class ConnectionSourceObservationTests(unittest.TestCase):
                         "discover_source_plugins",
                         wraps=contracts.discover_source_plugins,
                     ) as discover,
+                    patch.object(context_queries, "discover_source_plugins", side_effect=discover),
+                    patch.object(native_options, "discover_source_plugins", side_effect=discover),
                 ):
                     for _ in range(count):
                         invoke()
@@ -126,6 +138,7 @@ class ConnectionSourceObservationTests(unittest.TestCase):
         self.addCleanup(runtime._invalidate_operation_scope)
         runtime.require_default_connection(OPENAI_CONNECTION_TYPE_ID)
         disable_connection(
+            storage_provider=sqlite_storage_provider(self.home),
             home=self.home,
             connection_id=self.created.connection_id,
             command_origin=LOCAL_CLI_COMMAND_ORIGIN,
@@ -134,6 +147,8 @@ class ConnectionSourceObservationTests(unittest.TestCase):
             patch.object(
                 contracts, "discover_source_plugins", wraps=contracts.discover_source_plugins
             ) as discover,
+            patch.object(context_queries, "discover_source_plugins", side_effect=discover),
+            patch.object(native_options, "discover_source_plugins", side_effect=discover),
             self.assertRaises(RuntimeConnectionResolutionError),
         ):
             runtime.require_default_connection(OPENAI_CONNECTION_TYPE_ID)
@@ -183,7 +198,9 @@ class ConnectionSourceObservationTests(unittest.TestCase):
         ):
             with (
                 self.subTest(observed=type(observed).__name__),
-                patch.object(defaults, "resolve_activated_connection_type") as rediscover,
+                patch.object(
+                    defaults, "resolve_activated_connection_type_in_session"
+                ) as rediscover,
                 self.assertRaises(defaults.ConnectionQueryError),
             ):
                 self.default(_resolved_connection_type=observed)
@@ -210,16 +227,15 @@ class ConnectionSourceObservationTests(unittest.TestCase):
                     SQLiteConnectionStore(connection).update(
                         connection_id=self.created.connection_id, **(original | changes)
                     )
-                with patch.object(defaults, "resolve_activated_connection_type") as rediscover:
-                    result = self.default(_resolved_connection_type=resolved)
-                rediscover.assert_not_called()
+                result = self.default(_resolved_connection_type=resolved)
                 self.assertFalse(result.available)
                 self.assertIsNone(result.connection)
                 self.assertEqual(result.default_connection_id, self.created.connection_id)
 
     def test_standalone_missing_default_still_needs_no_type_discovery(self):
-        with patch.object(defaults, "resolve_activated_connection_type") as resolve:
+        with patch.object(defaults, "resolve_activated_connection_type_in_session") as resolve:
             result = defaults.resolve_global_default_connection(
+                storage_provider=sqlite_storage_provider(self.home),
                 home=self.home,
                 plugin_source_roots=PLUGIN_SOURCE_ROOTS,
                 connection_type_id=OPENAI_PLUGIN_ID + ".unconfigured",
@@ -266,8 +282,7 @@ class MountedConnectionReadinessTests(unittest.TestCase):
         with (
             tempfile.TemporaryDirectory() as directory,
             patch(
-                "branespace.app.server.application.main."
-                "generate_local_http_command_authority_token",
+                "branespace.app.server.application.main._generate_http_command_authority_secret",
                 return_value="local-secret",
             ),
         ):

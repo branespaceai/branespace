@@ -13,9 +13,9 @@ from unittest.mock import patch
 from uuid import uuid4
 
 from branespace.app.runtime.plugins.artifacts import stage_plugin_runtime_artifacts
+from branespace.app.runtime.storage.selection import initialize_selected_core
 from branespace.app.services.extensions.runtime import load_plugin_runtime_providers
 from branespace.bootstrap.home.paths import ensure_home
-from branespace.data_layer.sqlite.database.manager import initialize_database
 from branespace.kernel.domain.extensions.plugins import PluginManifest
 from branespace.plugin_api.contracts.agent_tools_v1 import (
     AgentToolArgumentsSchema,
@@ -128,7 +128,7 @@ class Context:
 def stage_gateway(root, *, include_sources=False, include_catalog_caller=False):
     root = root.resolve()
     home = ensure_home(root / "home")
-    initialize_database(home)
+    initialize_selected_core(home)
     plugins = root / "plugins"
     for name in (
         "provider.mcp",

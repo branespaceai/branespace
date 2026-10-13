@@ -2,13 +2,12 @@ from __future__ import annotations
 
 import unittest
 from types import MappingProxyType, SimpleNamespace
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 from branespace.app.services.extensions.domain_records.authority import (
     DomainRecordAuthorityUnavailable,
     resolve_domain_record_authority,
 )
-from branespace.app.services.extensions.management.settings import PluginSettingsNotFoundError
 from branespace.kernel.domain.extensions.domain_record_authorities import (
     DomainRecordAuthorityDeclaration,
     DomainRecordAuthorityKind,
@@ -17,9 +16,14 @@ from branespace.kernel.domain.extensions.domain_record_authorities import (
 
 
 class DomainRecordAuthoritySelectionTests(unittest.TestCase):
+    def setUp(self):
+        self.settings = Mock()
+        self.session = SimpleNamespace(settings=self.settings)
+
     def test_manifest_without_authority_preserves_local_default(self) -> None:
         resolved = resolve_domain_record_authority(
             app_home=SimpleNamespace(),
+            storage_session=self.session,
             activated=_activated(authority=None),
         )
 
@@ -28,12 +32,10 @@ class DomainRecordAuthoritySelectionTests(unittest.TestCase):
         self.assertIsNone(resolved.settings_revision)
 
     def test_missing_settings_uses_required_local_default(self) -> None:
-        with patch(
-            "branespace.app.services.extensions.domain_records.authority.get_plugin_settings",
-            side_effect=PluginSettingsNotFoundError("missing"),
-        ):
+        with patch.object(self.settings, "get", return_value=None):
             resolved = resolve_domain_record_authority(
                 app_home=SimpleNamespace(),
+                storage_session=self.session,
                 activated=_activated(),
             )
 
@@ -49,12 +51,10 @@ class DomainRecordAuthoritySelectionTests(unittest.TestCase):
                 settings=MappingProxyType({"storage_mode": "remote"}),
             )
         )
-        with patch(
-            "branespace.app.services.extensions.domain_records.authority.get_plugin_settings",
-            return_value=inspected,
-        ):
+        with patch.object(self.settings, "get", return_value=inspected.snapshot):
             resolved = resolve_domain_record_authority(
                 app_home=SimpleNamespace(),
+                storage_session=self.session,
                 activated=_activated(),
             )
 
@@ -75,12 +75,10 @@ class DomainRecordAuthoritySelectionTests(unittest.TestCase):
                 ),
             ),
         )
-        with patch(
-            "branespace.app.services.extensions.domain_records.authority.get_plugin_settings",
-            side_effect=PluginSettingsNotFoundError("missing"),
-        ):
+        with patch.object(self.settings, "get", return_value=None):
             resolved = resolve_domain_record_authority(
                 app_home=SimpleNamespace(),
+                storage_session=self.session,
                 activated=_activated(authority=authority),
             )
 
@@ -99,10 +97,7 @@ class DomainRecordAuthoritySelectionTests(unittest.TestCase):
             )
         )
         with (
-            patch(
-                "branespace.app.services.extensions.domain_records.authority.get_plugin_settings",
-                return_value=inspected,
-            ),
+            patch.object(self.settings, "get", return_value=inspected.snapshot),
             self.assertRaisesRegex(
                 DomainRecordAuthorityUnavailable,
                 "do not match",
@@ -110,6 +105,7 @@ class DomainRecordAuthoritySelectionTests(unittest.TestCase):
         ):
             resolve_domain_record_authority(
                 app_home=SimpleNamespace(),
+                storage_session=self.session,
                 activated=_activated(),
             )
 

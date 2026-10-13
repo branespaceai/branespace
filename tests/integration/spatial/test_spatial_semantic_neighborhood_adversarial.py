@@ -9,12 +9,14 @@ from threading import Event
 from time import monotonic
 from unittest.mock import patch
 
+from branespace.app.runtime.storage.selection import initialize_selected_core
 from branespace.app.services.extensions.management.lifecycle.commands import (
     activate_plugin,
     enable_plugin,
     install_plugin,
 )
 from branespace.app.services.extensions.runtime import (
+    load_plugin_runtime_providers,
     mount_plugin_runtime,
 )
 from branespace.app.services.governance.capabilities.invocation_preflights import (
@@ -27,7 +29,6 @@ from branespace.app.services.relevance.spatial_neighborhoods import (
     SpatialSemanticNeighborhoodQuery,
     SpatialSemanticNeighborhoodService,
 )
-from branespace.data_layer.sqlite.database.manager import initialize_database
 from branespace.data_layer.sqlite.relevance.spatial_neighborhoods import (
     SpatialSemanticCandidateSnapshot,
     SpatialSemanticCandidateStore,
@@ -51,6 +52,7 @@ from tests.integration.spatial.spatial_adversarial_fixtures import (
     _provider_returning,
     _run_branespace_cli,
     _service_with_admitted_test_provider,
+    _spatial_storage,
     _stored_record,
 )
 from tests.support.plugins.catalog import CONFORMANCE_PLUGIN_SOURCE_ROOT
@@ -165,7 +167,12 @@ class SpatialSemanticNeighborhoodProjectionAdversarialTests(unittest.TestCase):
                 command_origin=LOCAL_HTTP_COMMAND_ORIGIN,
             )
 
-            with patch.object(service, "_read_snapshot", return_value=snapshot):
+            with (
+                patch.object(service, "_read_snapshot", return_value=snapshot),
+                patch(
+                    "branespace.app.services.relevance.spatial_neighborhoods.candidates.SpatialCandidateAccess.require_disclosure"
+                ),
+            ):
                 first = service.query(query)
                 second = service.query(query)
 
@@ -216,7 +223,12 @@ class SpatialSemanticNeighborhoodProjectionAdversarialTests(unittest.TestCase):
                 candidate_records=(candidate,),
             )
 
-            with patch.object(service, "_read_snapshot", return_value=snapshot):
+            with (
+                patch.object(service, "_read_snapshot", return_value=snapshot),
+                patch(
+                    "branespace.app.services.relevance.spatial_neighborhoods.candidates.SpatialCandidateAccess.require_disclosure"
+                ),
+            ):
                 result = service.query(
                     SpatialSemanticNeighborhoodQuery(
                         focus_session_id=focus_session_id,
@@ -270,7 +282,12 @@ class SpatialSemanticNeighborhoodProjectionAdversarialTests(unittest.TestCase):
                             provider_plugin_id=provider_plugin_id,
                         ),
                     )
-                    with patch.object(service, "_read_snapshot", return_value=snapshot):
+                    with (
+                        patch.object(service, "_read_snapshot", return_value=snapshot),
+                        patch(
+                            "branespace.app.services.relevance.spatial_neighborhoods.candidates.SpatialCandidateAccess.require_disclosure"
+                        ),
+                    ):
                         result = service.query(
                             SpatialSemanticNeighborhoodQuery(
                                 focus_session_id=focus_session_id,
@@ -290,7 +307,7 @@ class SpatialSemanticNeighborhoodProjectionAdversarialTests(unittest.TestCase):
     def test_pre_provider_empty_records_the_exact_selected_provider(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             app_home = Path(tmpdir)
-            initialize_database(app_home)
+            initialize_selected_core(app_home)
             source_roots = (CORE_PLUGIN_SOURCE_ROOT, CONFORMANCE_PLUGIN_SOURCE_ROOT)
             install_plugin(
                 home=app_home,
@@ -325,6 +342,7 @@ class SpatialSemanticNeighborhoodProjectionAdversarialTests(unittest.TestCase):
                 raise AssertionError("provider must not run for an empty bounded input")
 
             service = SpatialSemanticNeighborhoodService(
+                storage_provider=_spatial_storage(app_home, None),
                 app_home=app_home,
                 plugin_source_roots=source_roots,
                 provider_invoker=unexpected_provider,
@@ -346,9 +364,19 @@ class SpatialSemanticNeighborhoodProjectionAdversarialTests(unittest.TestCase):
                 candidate_records=(),
             )
 
-            with patch.object(service, "_read_snapshot", return_value=no_focus):
+            with (
+                patch.object(service, "_read_snapshot", return_value=no_focus),
+                patch(
+                    "branespace.app.services.relevance.spatial_neighborhoods.candidates.SpatialCandidateAccess.require_disclosure"
+                ),
+            ):
                 empty_focus = service.query(query)
-            with patch.object(service, "_read_snapshot", return_value=no_candidates):
+            with (
+                patch.object(service, "_read_snapshot", return_value=no_candidates),
+                patch(
+                    "branespace.app.services.relevance.spatial_neighborhoods.candidates.SpatialCandidateAccess.require_disclosure"
+                ),
+            ):
                 empty_candidates = service.query(query)
 
         self.assertEqual(invocations, [])
@@ -377,12 +405,13 @@ class SpatialSemanticNeighborhoodProjectionAdversarialTests(unittest.TestCase):
             root = Path(tmpdir)
             clean_home = root / "clean-home"
             inactive_home = root / "inactive-home"
-            initialize_database(inactive_home)
+            initialize_selected_core(inactive_home)
 
             cases = (
                 (
                     "clean home",
                     SpatialSemanticNeighborhoodService(
+                        storage_provider=_spatial_storage(clean_home, None),
                         app_home=clean_home,
                         plugin_source_roots=(),
                     ),
@@ -390,6 +419,7 @@ class SpatialSemanticNeighborhoodProjectionAdversarialTests(unittest.TestCase):
                 (
                     "source present but inactive",
                     SpatialSemanticNeighborhoodService(
+                        storage_provider=_spatial_storage(inactive_home, None),
                         app_home=inactive_home,
                         plugin_source_roots=(
                             CORE_PLUGIN_SOURCE_ROOT,
@@ -405,6 +435,9 @@ class SpatialSemanticNeighborhoodProjectionAdversarialTests(unittest.TestCase):
                         service,
                         "_read_snapshot",
                         return_value=no_focus,
+                    ),
+                    patch(
+                        "branespace.app.services.relevance.spatial_neighborhoods.candidates.SpatialCandidateAccess.require_disclosure"
                     ),
                 ):
                     result = service.query(query)
@@ -470,12 +503,18 @@ class SpatialSemanticNeighborhoodProjectionAdversarialTests(unittest.TestCase):
                     self.assertTrue(generic.handler_ready)
 
                     service = SpatialSemanticNeighborhoodService(
+                        storage_provider=_spatial_storage(app_home, malformed_runtime),
                         app_home=app_home,
                         plugin_source_roots=source_roots,
                         runtime_loading_result=malformed_runtime,
                         provider_invoker=unexpected_provider,
                     )
-                    with patch.object(service, "_read_snapshot", return_value=snapshot):
+                    with (
+                        patch.object(service, "_read_snapshot", return_value=snapshot),
+                        patch(
+                            "branespace.app.services.relevance.spatial_neighborhoods.candidates.SpatialCandidateAccess.require_disclosure"
+                        ),
+                    ):
                         result = service.query(
                             SpatialSemanticNeighborhoodQuery(
                                 focus_session_id=_id(1),
@@ -539,6 +578,7 @@ class SpatialSemanticNeighborhoodProjectionAdversarialTests(unittest.TestCase):
                 return successful_provider(**kwargs)
 
             service = SpatialSemanticNeighborhoodService(
+                storage_provider=_spatial_storage(app_home, mounted),
                 app_home=app_home,
                 plugin_source_roots=source_roots,
                 runtime_loading_result=mounted,
@@ -550,7 +590,12 @@ class SpatialSemanticNeighborhoodProjectionAdversarialTests(unittest.TestCase):
                 focus_records=(focus_record,),
                 candidate_records=(candidate,),
             )
-            with patch.object(service, "_read_snapshot", return_value=snapshot):
+            with (
+                patch.object(service, "_read_snapshot", return_value=snapshot),
+                patch(
+                    "branespace.app.services.relevance.spatial_neighborhoods.candidates.SpatialCandidateAccess.require_disclosure"
+                ),
+            ):
                 result = service.query(
                     SpatialSemanticNeighborhoodQuery(
                         focus_session_id=focus_session_id,
@@ -603,6 +648,7 @@ class SpatialSemanticNeighborhoodProjectionAdversarialTests(unittest.TestCase):
                 return successful_provider(**kwargs)
 
             service = SpatialSemanticNeighborhoodService(
+                storage_provider=_spatial_storage(app_home, runtime),
                 app_home=app_home,
                 plugin_source_roots=source_roots,
                 runtime_loading_result=runtime,
@@ -619,7 +665,12 @@ class SpatialSemanticNeighborhoodProjectionAdversarialTests(unittest.TestCase):
                 command_origin=LOCAL_HTTP_COMMAND_ORIGIN,
             )
 
-            with patch.object(service, "_read_snapshot", return_value=snapshot):
+            with (
+                patch.object(service, "_read_snapshot", return_value=snapshot),
+                patch(
+                    "branespace.app.services.relevance.spatial_neighborhoods.candidates.SpatialCandidateAccess.require_disclosure"
+                ),
+            ):
                 admitted = service.query(query)
                 disabled = _run_branespace_cli(
                     "plugins",
@@ -647,14 +698,32 @@ class SpatialSemanticNeighborhoodProjectionAdversarialTests(unittest.TestCase):
                     str(source_roots[1]),
                     SPATIAL_SEMANTIC_NEIGHBORHOOD_RANK_CALLER_PLUGIN_ID,
                 )
-                readmitted = service.query(query)
+                still_stale = service.query(query)
+                reloaded = load_plugin_runtime_providers(
+                    home=app_home,
+                    plugin_source_roots=source_roots,
+                    storage_provider=service._storage.provider,
+                )
+                remounted = SpatialSemanticNeighborhoodService(
+                    storage_provider=service._storage.provider,
+                    app_home=app_home,
+                    plugin_source_roots=source_roots,
+                    runtime_loading_result=reloaded,
+                    provider_invoker=recording_provider,
+                )
+                with (
+                    patch.object(remounted, "_read_snapshot", return_value=snapshot),
+                ):
+                    readmitted = remounted.query(query)
 
         self.assertEqual(admitted.state, "ready")
         self.assertIn("Disabled plugin", disabled.stdout)
         self.assertEqual(revoked.state, "unavailable")
-        self.assertEqual(revoked.reason_code, "provider_runtime_drifted")
+        # The selected preflight observes durable disablement before route invocation.
+        self.assertEqual(revoked.reason_code, "provider_unavailable")
         self.assertIn("Enabled plugin", enabled.stdout)
         self.assertIn("activated: yes", reactivated.stdout)
+        self.assertEqual(still_stale.state, "unavailable")
         self.assertEqual(readmitted.state, "ready")
         self.assertEqual(len(provider_calls), 2)
 
@@ -712,7 +781,12 @@ class SpatialSemanticNeighborhoodProjectionAdversarialTests(unittest.TestCase):
 
             try:
                 started_at = monotonic()
-                with patch.object(service, "_read_snapshot", return_value=snapshot):
+                with (
+                    patch.object(service, "_read_snapshot", return_value=snapshot),
+                    patch(
+                        "branespace.app.services.relevance.spatial_neighborhoods.candidates.SpatialCandidateAccess.require_disclosure"
+                    ),
+                ):
                     timed_out = service.query(query)
                     still_settling = service.query(query)
                 elapsed = monotonic() - started_at
@@ -787,10 +861,15 @@ class SpatialSemanticNeighborhoodProjectionAdversarialTests(unittest.TestCase):
                 plugin_source_roots=(),
                 provider_invoker=_provider_returning(relation),
             )
-            with patch.object(
-                archival_service,
-                "_read_snapshot",
-                side_effect=(snapshot, snapshot, archived),
+            with (
+                patch.object(
+                    archival_service,
+                    "_read_snapshot",
+                    side_effect=(snapshot, snapshot, archived),
+                ),
+                patch(
+                    "branespace.app.services.relevance.spatial_neighborhoods.candidates.SpatialCandidateAccess.require_disclosure"
+                ),
             ):
                 archival_result = archival_service.query(query)
 
@@ -799,10 +878,15 @@ class SpatialSemanticNeighborhoodProjectionAdversarialTests(unittest.TestCase):
                 plugin_source_roots=(),
                 provider_invoker=_provider_returning(relation),
             )
-            with patch.object(
-                completion_service,
-                "_read_snapshot",
-                side_effect=(snapshot, snapshot, completed),
+            with (
+                patch.object(
+                    completion_service,
+                    "_read_snapshot",
+                    side_effect=(snapshot, snapshot, completed),
+                ),
+                patch(
+                    "branespace.app.services.relevance.spatial_neighborhoods.candidates.SpatialCandidateAccess.require_disclosure"
+                ),
             ):
                 completion_result = completion_service.query(query)
 
@@ -820,7 +904,12 @@ class SpatialSemanticNeighborhoodProjectionAdversarialTests(unittest.TestCase):
                 plugin_source_roots=(),
                 provider_invoker=corrupting_provider,
             )
-            with patch.object(content_service, "_read_snapshot", return_value=snapshot):
+            with (
+                patch.object(content_service, "_read_snapshot", return_value=snapshot),
+                patch(
+                    "branespace.app.services.relevance.spatial_neighborhoods.candidates.SpatialCandidateAccess.require_disclosure"
+                ),
+            ):
                 content_result = content_service.query(query)
 
         for result in (archival_result, completion_result, content_result):

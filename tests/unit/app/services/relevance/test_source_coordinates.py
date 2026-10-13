@@ -1,10 +1,10 @@
 from __future__ import annotations
 
-import sqlite3
 import tempfile
 import unittest
 from dataclasses import replace
 from pathlib import Path
+from types import SimpleNamespace
 
 from branespace.app.services.relevance.maintenance.authorization import (
     relevance_host_projection_maintenance_scope_matches_route,
@@ -17,10 +17,6 @@ from branespace.app.services.relevance.sources.coordinates import (
     resolve_core_local_domain_record_relevance_source_coordinate,
 )
 from branespace.app.services.relevance.sources.routes import resolve_relevance_route
-from branespace.data_layer.sqlite.database.manager import (
-    SQLiteDatabaseSessionFactory,
-    database_path,
-)
 from branespace.kernel.domain.extensions.relevance_declarations import (
     RelevanceQueryMode,
     RelevanceRouteKind,
@@ -64,7 +60,10 @@ class RelevanceSourceCoordinateTests(unittest.TestCase):
     def test_core_local_coordinate_names_global_feed_and_revision_is_not_identity(self) -> None:
         with tempfile.TemporaryDirectory() as raw_home:
             home = Path(raw_home)
-            _seed_corpus_revision(home, revision=7)
+            revision = 7
+            storage = SimpleNamespace(
+                domain_records=SimpleNamespace(corpus_revision=lambda: (revision, revision))
+            )
             authority = authority_declaration()
             activated_source = source(authority=authority)
             selected_authority = selected(authority, "local", None)
@@ -93,14 +92,14 @@ class RelevanceSourceCoordinateTests(unittest.TestCase):
             assert resolved.sealed_route is not None
 
             first = resolve_core_local_domain_record_relevance_source_coordinate(
-                database_sessions=SQLiteDatabaseSessionFactory(database_path(home)),
+                source_storage=storage,
                 source=activated_source,
                 selected_authority=selected_authority,
                 sealed_route=resolved.sealed_route,
             )
-            _seed_corpus_revision(home, revision=8)
+            revision = 8
             second = resolve_core_local_domain_record_relevance_source_coordinate(
-                database_sessions=SQLiteDatabaseSessionFactory(database_path(home)),
+                source_storage=storage,
                 source=activated_source,
                 selected_authority=selected_authority,
                 sealed_route=resolved.sealed_route,
@@ -179,36 +178,6 @@ class RelevanceSourceCoordinateTests(unittest.TestCase):
                 source_coordinate=first,
             )
         )
-
-
-def _seed_corpus_revision(home: Path, *, revision: int) -> None:
-    path = home / "data" / "branespace.sqlite3"
-    path.parent.mkdir(parents=True, exist_ok=True)
-    connection = sqlite3.connect(path)
-    try:
-        connection.execute(
-            """
-            CREATE TABLE IF NOT EXISTS plugin_domain_record_corpus_revision (
-                singleton INTEGER PRIMARY KEY,
-                revision INTEGER NOT NULL,
-                latest_event_sequence INTEGER NOT NULL
-            )
-            """
-        )
-        connection.execute(
-            """
-            INSERT INTO plugin_domain_record_corpus_revision (
-                singleton, revision, latest_event_sequence
-            ) VALUES (1, ?, ?)
-            ON CONFLICT(singleton) DO UPDATE SET
-                revision = excluded.revision,
-                latest_event_sequence = excluded.latest_event_sequence
-            """,
-            (revision, revision),
-        )
-        connection.commit()
-    finally:
-        connection.close()
 
 
 if __name__ == "__main__":

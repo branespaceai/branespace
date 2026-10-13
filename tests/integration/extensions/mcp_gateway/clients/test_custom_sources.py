@@ -49,6 +49,7 @@ from branespace.kernel.domain.tools.remote.sources import (
 )
 from tests.support.connections.fixtures import last_event_sequence
 from tests.support.extensions.mcp_gateway import load_gateway
+from tests.support.substrate.home import sqlite_storage_provider
 
 
 class CustomRemoteSourceTests(unittest.TestCase):
@@ -73,12 +74,17 @@ class CustomRemoteSourceTests(unittest.TestCase):
 
     def setUp(self):
         self.connection = self.new_connection()
-        self.base = {"home": self.home, "command_origin": "local.cli"}
+        self.base = {
+            "storage_provider": sqlite_storage_provider(self.home),
+            "home": self.home,
+            "command_origin": "local.cli",
+        }
         self.content = dict(self.contents["none"])
 
     def new_connection(self, *, static=False):
         content = self.contents["static_bearer" if static else "none"]
         return create_connection(
+            storage_provider=sqlite_storage_provider(self.home),
             home=self.home,
             plugin_source_roots=self.roots,
             connection_type_id=content["connection_type_id"],
@@ -119,7 +125,11 @@ class CustomRemoteSourceTests(unittest.TestCase):
         )
 
     def read(self, source):
-        return read_custom_remote_source(home=self.home, source_brane_id=source.source_brane_id)
+        return read_custom_remote_source(
+            storage_provider=sqlite_storage_provider(self.home),
+            home=self.home,
+            source_brane_id=source.source_brane_id,
+        )
 
     def database(self):
         return closing(connect_database(database_path(self.home)))
@@ -333,7 +343,10 @@ class CustomRemoteSourceTests(unittest.TestCase):
             home=self.home, loading_result=self.runtime, source_roots=self.roots
         )
         catalog = RemoteToolClientOptionsCatalog(
-            home=self.home, plugin_source_roots=self.roots, mounted_runtime=mounted
+            storage_provider=sqlite_storage_provider(self.home),
+            home=self.home,
+            plugin_source_roots=self.roots,
+            mounted_runtime=mounted,
         )
         self.addCleanup(lambda: asyncio.run(mounted.stop()))
         self.addCleanup(catalog.close)

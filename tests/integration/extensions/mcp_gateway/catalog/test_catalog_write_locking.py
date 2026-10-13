@@ -1,6 +1,6 @@
 """Catalog settlement cannot own the writer while awaiting catalog authority."""
 
-from contextlib import closing
+from contextlib import closing, contextmanager
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from threading import Event, RLock, Thread, current_thread
@@ -40,7 +40,6 @@ class CatalogWriteLockingTests(TestCase):
                 database.execute("CREATE TABLE ordering (value TEXT)")
             lock = _ObservedAuthorityLock()
             owner = object.__new__(discovery.RemoteCatalogDiscovery)
-            owner._path = path
             owner._authority = SimpleNamespace(_lock=lock, _require_operation_current=Mock())
             journal = SimpleNamespace(record=SimpleNamespace(payload={"operation_id": "op"}))
             context = SimpleNamespace(
@@ -61,6 +60,18 @@ class CatalogWriteLockingTests(TestCase):
 
                 return SimpleNamespace(observe=observe)
 
+            class Provider:
+                @contextmanager
+                def session(self, *, readonly=False):
+                    with closing(connect_existing_database(path)) as database:
+                        transactions = SQLiteUnitOfWork(database)
+                        yield SimpleNamespace(
+                            catalog_operations=store(database, transactions=transactions),
+                            transaction=transactions.transaction,
+                        )
+
+            owner._provider = Provider()
+
             def settle():
                 try:
                     owner._write("observe", context=context, expected=journal)
@@ -68,7 +79,6 @@ class CatalogWriteLockingTests(TestCase):
                     errors.append(error)
 
             with (
-                patch.object(discovery, "SQLiteCatalogOperationStore", side_effect=store),
                 patch.object(discovery, "_revalidate_exact_provider_runtime_route"),
             ):
                 worker = Thread(target=settle, name="catalog-settlement")

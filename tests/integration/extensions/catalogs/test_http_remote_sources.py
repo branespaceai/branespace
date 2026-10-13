@@ -25,6 +25,7 @@ from tests.integration.extensions.mcp_gateway.commands import (
     test_http_client_selection as http_fixture,
 )
 from tests.support.connections.fixtures import last_event_sequence
+from tests.support.substrate.home import sqlite_storage_provider
 
 PATH = "/api/v1/agent-tool-remote-sources"
 
@@ -47,7 +48,10 @@ class RemoteSourceHttpTests(unittest.TestCase):
         )
         self.addCleanup(lambda: asyncio.run(mounted.stop()))
         self.profiles = AppFunctionToolPresetEndpoint(
-            app_home=self.f.home, plugin_source_roots=self.f.roots, mounted_runtime=mounted
+            storage_provider=sqlite_storage_provider(self.f.home),
+            app_home=self.f.home,
+            plugin_source_roots=self.f.roots,
+            mounted_runtime=mounted,
         )
         self.addCleanup(self.profiles.close)
         self.client = self.http()
@@ -78,15 +82,16 @@ class RemoteSourceHttpTests(unittest.TestCase):
             raise ClientDisconnect()
 
         before = last_event_sequence(self.f.home)
-        with patch.object(Request, "stream", disconnected), patch.object(
-            self.profiles.remote_tools, "list_sources"
-        ) as owner:
+        with (
+            patch.object(Request, "stream", disconnected),
+            patch.object(self.profiles.remote_tools, "list_sources") as owner,
+        ):
             response = self.client.get(PATH)
         self.assertEqual(response.status_code, 400, response.text)
         self.assertEqual(response.headers["cache-control"], "no-store")
-        self.assertEqual(response.json(), {
-            "detail": "Request disconnected before validation completed."
-        })
+        self.assertEqual(
+            response.json(), {"detail": "Request disconnected before validation completed."}
+        )
         owner.assert_not_called()
         self.assertEqual(last_event_sequence(self.f.home), before)
         self.assertEqual(self.client.get(PATH).status_code, 200)

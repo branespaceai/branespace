@@ -47,6 +47,7 @@ from branespace.kernel.domain.spatial.semantic_record_neighborhood_rank import (
 from branespace.kernel.domain.substrate.message_content import (
     message_content_bytes_from_text,
 )
+from tests.support.conversations.fixtures import ProjectionOnlyStorage
 
 _PLUGIN_ID = "example.neutral_records"
 _PROVIDER_PLUGIN_ID = "ai.branespace.spatial.local_lexical"
@@ -82,6 +83,7 @@ class SpatialSemanticRecordNeighborhoodTests(unittest.TestCase):
                 return_value=record_snapshot,
             ) as reader:
                 service = SpatialSemanticRecordNeighborhoodService(
+                    storage_provider=ProjectionOnlyStorage((_id(1),)),
                     app_home=home,
                     plugin_source_roots=(),
                     runtime_loading_result=mounted_runtime,
@@ -240,6 +242,7 @@ def _service(
     activated_record_catalog_reader=None,
 ) -> SpatialSemanticRecordNeighborhoodService:
     return SpatialSemanticRecordNeighborhoodService(
+        storage_provider=ProjectionOnlyStorage((_id(1),)),
         app_home=home,
         plugin_source_roots=(),
         runtime_loading_result=_RUNTIME,

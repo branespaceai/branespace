@@ -30,6 +30,9 @@ from branespace.app.services.agents.runs.sequential.construction.session.initial
     _initialize_approved_sequential_response_construction_agent_session,
 )
 from branespace.app.services.computer_executions.custody import live_challenge_owners
+from branespace.data_layer.sqlite.agents.conversation_turns.composition import (
+    SQLiteConversationSession,
+)
 from tests.integration.agents.runs.response_construction.preparation.test_initial_challenge import (
     _arranged,
     _lifecycle_counts,
@@ -129,8 +132,8 @@ class SequentialResponseConstructionSessionRecoveryEntryTests(unittest.TestCase)
             handoff = SequentialResponseConstructionSessionInitializationHandoff()
             approved = _approved(arranged)
             with patch.object(
-                session_service,
-                "_transaction_utc_timestamp",
+                SQLiteConversationSession,
+                "transaction_utc_timestamp",
                 return_value=arranged.postapproval_at,
             ):
                 first = _initialize_approved_sequential_response_construction_agent_session(
@@ -269,8 +272,8 @@ class SequentialResponseConstructionSessionRecoveryEntryTests(unittest.TestCase)
 
             with (
                 patch.object(
-                    session_service,
-                    "_transaction_utc_timestamp",
+                    SQLiteConversationSession,
+                    "transaction_utc_timestamp",
                     return_value=arranged.postapproval_at,
                 ),
                 patch.object(
@@ -510,8 +513,8 @@ class SequentialResponseConstructionSessionRecoveryEntryTests(unittest.TestCase)
 
             with (
                 patch.object(
-                    session_service,
-                    "_transaction_utc_timestamp",
+                    SQLiteConversationSession,
+                    "transaction_utc_timestamp",
                     return_value=arranged.postapproval_at,
                 ),
                 patch.object(
@@ -738,8 +741,8 @@ class SequentialResponseConstructionSessionRecoveryEntryTests(unittest.TestCase)
 
             with (
                 patch.object(
-                    session_service,
-                    "_transaction_utc_timestamp",
+                    SQLiteConversationSession,
+                    "transaction_utc_timestamp",
                     return_value=arranged.postapproval_at,
                 ),
                 patch.object(

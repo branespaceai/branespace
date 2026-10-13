@@ -2,7 +2,8 @@
 
 Children use separate keys and are absent from the ordinary presenter registry.
 They cannot authorize computer, launch, browser-binding, or generic decisions.
-The parent's retirement, expiry, or provenance loss invalidates its children.
+Unavailable parent verification denies use. Parent retirement, expiry, or
+changed provenance destroys its children.
 """
 
 from __future__ import annotations
@@ -26,6 +27,10 @@ MAX_TOOL_OPERATION_PRESENTER_SESSIONS = 32
 MAX_ISSUED_TOOL_OPERATION_PRESENTER_SESSIONS = 4096
 TOOL_OPERATION_SESSION_SCHEMA_ID = "agent.run.web_shell_tool_operation_session.v1"
 TOOL_OPERATION_SESSION_KEY_PROTOCOL = "agent.run.web_shell_tool_operation_session_key.v1"
+
+
+class WebShellPresenterVerificationUnavailableError(RuntimeError):
+    """The exact retained session has no currently verified authority."""
 
 
 @dataclass(slots=True, repr=False)
@@ -120,11 +125,13 @@ class _ToolOperationPresenterSessions:
             self._issued.add(identity)
             return session
 
-    def resolve(self, *, job_id, presenter_session_id):
+    def resolve(self, *, job_id, presenter_session_id, for_review=False):
         job_id = _uuid("job_id", job_id)
         identity = _uuid("presenter_session_id", presenter_session_id)
         with self._owner._lock:
-            record = self._active_locked(identity, job_id, self._owner._utc_snapshot())
+            record = self._active_locked(
+                identity, job_id, self._owner._utc_snapshot(), for_review=for_review
+            )
             return None if record is None else record.binding
 
     def public_metadata(self, *, job_id, presenter_session_id):
@@ -146,13 +153,16 @@ class _ToolOperationPresenterSessions:
             self._retire_locked(identity)
             return True
 
-    def run_while_active(self, *, job_id, binding, operation):
+    def run_while_active(self, *, job_id, binding, operation, for_review=False):
         if type(binding) is not WebShellPresenterSessionBinding or not callable(operation):
             raise _unavailable()
         job_id = _uuid("job_id", job_id)
         with self._owner._lock:
             record = self._active_locked(
-                binding.presenter_session_id, job_id, self._owner._utc_snapshot()
+                binding.presenter_session_id,
+                job_id,
+                self._owner._utc_snapshot(),
+                for_review=for_review,
             )
             if record is None or record.binding != binding:
                 raise _unavailable()
@@ -168,14 +178,13 @@ class _ToolOperationPresenterSessions:
             and owner._presenter_authority_is_active(parent)
         )
 
-    def _active_locked(self, identity, job_id, now):
+    def _active_locked(self, identity, job_id, now, *, for_review=False):
         record = self._records.get(identity)
         if record is None or record.job_id != job_id:
             return None
         monotonic = self._owner._monotonic_snapshot()
         if (
-            not self._parent_current_locked(record.parent, now)
-            or not _timestamp("issued_at", record.binding.issued_at)
+            not _timestamp("issued_at", record.binding.issued_at)
             <= now
             < _timestamp("expires_at", record.binding.expires_at)
             or not record.last_monotonic <= monotonic < record.deadline
@@ -183,6 +192,17 @@ class _ToolOperationPresenterSessions:
             self._retire_locked(identity)
             return None
         record.last_monotonic = monotonic
+        if not self._parent_current_locked(record.parent, now):
+            # A failed binding read denies this use without proving retirement.
+            # Keep the original deadline and nonces; never follow a new parent.
+            parent = self._owner._sessions.get(record.parent.presenter_session_id)
+            if parent is None or parent.binding != record.parent:
+                self._retire_locked(identity)
+            elif for_review:
+                raise WebShellPresenterVerificationUnavailableError(
+                    "tool_operation_presenter_verification_unavailable"
+                )
+            return None
         return record
 
     def _apply_locked(self, *, proof, approval, host_generation_id, approval_cas, now):

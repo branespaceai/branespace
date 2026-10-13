@@ -15,8 +15,6 @@ from branespace.app.services.artifacts.publication import (
     CORE_ARTIFACT_VERSION_BRANE_TYPE,
 )
 from branespace.bootstrap.adapters.object_store.local.store import LocalObjectStore
-from branespace.data_layer.sqlite.substrate.branes.store import SQLiteBraneStore
-from branespace.data_layer.sqlite.substrate.relations.store import SQLiteRelationStore
 from branespace.kernel.domain.agents.sessions.session_turns import (
     CORE_CONVERSATION_TURN_BRANE_TYPE,
     CORE_CONVERSATION_TURN_GENERATED_ARTIFACT_VERSION_RELATION_TYPE,
@@ -36,15 +34,15 @@ from branespace.kernel.domain.substrate.objects import (
 
 
 def _require_current_attachment_graph(
-    connection,
+    storage,
     *,
     app_home: Path,
     attachments: tuple[AgentSessionTurnAttachment, ...],
 ) -> None:
     if not attachments:
         return
-    branes = SQLiteBraneStore(connection)
-    relations = SQLiteRelationStore(connection)
+    branes = storage.branes
+    relations = storage.relations
     objects = LocalObjectStore(root=app_home / "objects")
     for attachment in attachments:
         artifact = branes.get_brane(attachment.artifact_id)
@@ -98,13 +96,13 @@ def _require_current_attachment_graph(
 
 
 def _require_output_artifact_graph(
-    connection,
+    storage,
     *,
     turn_id: str,
     artifact: AgentSessionTurnOutputArtifact,
 ) -> None:
-    branes = SQLiteBraneStore(connection)
-    relations = SQLiteRelationStore(connection)
+    branes = storage.branes
+    relations = storage.relations
     turn = branes.get_brane(turn_id)
     artifact_brane = branes.get_brane(artifact.artifact_id)
     version = branes.get_brane(artifact.artifact_version_id)
@@ -182,14 +180,14 @@ def _require_output_artifact_graph(
 
 
 def _require_input_artifact_graph(
-    connection,
+    storage,
     *,
     app_home: Path,
     turn_id: str,
     attachment: AgentSessionTurnAttachment,
 ) -> None:
-    branes = SQLiteBraneStore(connection)
-    relations = SQLiteRelationStore(connection)
+    branes = storage.branes
+    relations = storage.relations
     turn = branes.get_brane(turn_id)
     if turn is None or turn.brane_type != CORE_CONVERSATION_TURN_BRANE_TYPE:
         raise AgentSessionUnavailable("Agent session attachment turn is unavailable.")
@@ -211,7 +209,7 @@ def _require_input_artifact_graph(
         raise AgentSessionUnavailable("Agent session attachment graph is unavailable.")
     try:
         _require_current_attachment_graph(
-            connection,
+            storage,
             app_home=app_home,
             attachments=(attachment,),
         )

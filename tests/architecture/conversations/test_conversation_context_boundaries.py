@@ -8,6 +8,7 @@ from unittest.mock import patch
 from tests.support.architecture.http_routes import (
     registered_http_route_path_methods,
 )
+from tests.support.architecture.import_references import imported_module_names
 from tests.support.architecture.paths import (
     HTTP_SURFACE_ROOT,
     PACKAGE_ROOT,
@@ -21,8 +22,107 @@ from tests.support.architecture.web_shell import (
     shell_web_source_map,
 )
 
+_MANAGED_IDENTITY_PREFIX = "/api/v1/managed/contexts/{context_id}"
+_MANAGED_IDENTITY_ROUTES = {
+    HTTP_SURFACE_ROOT / "features/governance/managed_conversations/routes.py": frozenset(
+        (_MANAGED_IDENTITY_PREFIX + "/conversations" + suffix, "post")
+        for suffix in (
+            "/create",
+            "/query",
+            "/presets/query",
+            "/operations/{operation_id}/inspect",
+            "/metadata-operations/{operation_id}/inspect",
+            "/{conversation_id}/archive",
+            "/{conversation_id}/delete",
+            "/{conversation_id}/history",
+            "/{conversation_id}/inspect",
+            "/{conversation_id}/rename",
+            "/{conversation_id}/restore",
+            "/{conversation_id}/turns",
+        )
+    ),
+    HTTP_SURFACE_ROOT / "features/governance/managed_queue/routes.py": frozenset(
+        (
+            _MANAGED_IDENTITY_PREFIX + "/conversations/{conversation_id}/inputs" + suffix,
+            "post",
+        )
+        for suffix in (
+            "/query",
+            "/enqueue",
+            "/control",
+            "/{input_id}/inspect",
+            "/{input_id}/edit",
+            "/{input_id}/reorder",
+            "/{input_id}/remove",
+        )
+    ),
+}
+
+
+def _without_managed_identity_selector(path: Path, route: str, method: str) -> str:
+    # ADR-173/174's exact managed resource routes use a workspace identity
+    # selector. ADR-134 queue controls add no model-context preview authority.
+    # Keep every suffix visible and do not admit other owner/method/path triples.
+    if (route, method) in _MANAGED_IDENTITY_ROUTES.get(path, frozenset()):
+        return route.removeprefix(_MANAGED_IDENTITY_PREFIX)
+    return route
+
 
 class ArchitectureBoundaryTests(unittest.TestCase):
+    def test_invocation_provenance_workflows_require_supplied_storage_ports(self):
+        from inspect import Parameter, signature
+
+        from branespace.app.services.agents.conversations.messages import (
+            capability_result_messages,
+            message_graph,
+        )
+        from branespace.app.services.agents.conversations.provenance import (
+            capability_result_provenance_queries,
+            model_capability_causality,
+            model_provenance_queries,
+            turn_step_chain,
+        )
+
+        for module, names in (
+            (capability_result_messages, ("append_capability_result_message",)),
+            (
+                message_graph,
+                (
+                    "record_text_blocks_message_with_capability_invocation_relation_for_conversation",
+                ),
+            ),
+            (
+                capability_result_provenance_queries,
+                (
+                    "inspect_message_capability_result_provenance",
+                    "inspect_capability_invocation_message_links",
+                ),
+            ),
+            (
+                model_provenance_queries,
+                ("inspect_message_model_provenance", "inspect_model_invocation_message_links"),
+            ),
+            (
+                model_capability_causality,
+                (
+                    "record_model_capability_request_causality",
+                    "inspect_model_invocation_capability_request_links",
+                    "inspect_capability_invocation_model_request_links",
+                ),
+            ),
+            (turn_step_chain, ("inspect_turn_step_chain",)),
+        ):
+            for name in names:
+                self.assertIs(
+                    signature(getattr(module, name)).parameters["storage_provider"].default,
+                    Parameter.empty,
+                )
+            for imported in imported_module_names(Path(module.__file__)):
+                self.assertFalse(imported.startswith("branespace.data_layer"), imported)
+                self.assertFalse(
+                    imported.startswith("branespace.app.runtime.storage.selection"), imported
+                )
+
     def test_trusted_local_conversation_commands_have_no_http_shell_or_plugin_runtime_surface(
         self,
     ) -> None:
@@ -35,7 +135,6 @@ class ArchitectureBoundaryTests(unittest.TestCase):
             "create_text_message",
             "inspect_conversation",
             "inspect_message",
-            "list_conversations",
             "CONVERSATION_CREATE_TEXT_MESSAGE_COMMAND",
             "kernel.conversations.create_text_message",
             "core.message.content.v1",
@@ -47,6 +146,18 @@ class ArchitectureBoundaryTests(unittest.TestCase):
                 relative = str(path.relative_to(PROJECT_ROOT))
                 checked_files.append(relative)
                 source = path.read_text(encoding="utf-8")
+                if path.suffix == ".py":
+                    # The generic name list_conversations is also a private
+                    # managed metadata operation. Forbid the actual legacy
+                    # service family (including aliased imports) instead.
+                    legacy = "branespace.app.services.agents.conversations"
+                    self.assertFalse(
+                        any(
+                            name == legacy or name.startswith(legacy + ".")
+                            for name in imported_module_names(path)
+                        ),
+                        relative,
+                    )
                 for symbol in forbidden_symbols:
                     with self.subTest(path=relative, symbol=symbol):
                         self.assertNotIn(symbol, source)
@@ -400,7 +511,9 @@ class ArchitectureBoundaryTests(unittest.TestCase):
                 if term in source:
                     offenders.append(f"{path.relative_to(PROJECT_ROOT)} contains {term}")
             for route_path, method in sorted(registered_http_route_path_methods(path)):
-                normalized_route_path = route_path.casefold()
+                normalized_route_path = _without_managed_identity_selector(
+                    path, route_path, method
+                ).casefold()
                 if "conversation" in normalized_route_path and "context" in normalized_route_path:
                     offenders.append(
                         f"{path.relative_to(PROJECT_ROOT)} registers {method} {route_path}"
@@ -469,7 +582,9 @@ class ArchitectureBoundaryTests(unittest.TestCase):
                 if term in source:
                     offenders.append(f"{path.relative_to(PROJECT_ROOT)} contains {term}")
             for route_path, method in sorted(registered_http_route_path_methods(path)):
-                normalized_route_path = route_path.casefold()
+                normalized_route_path = _without_managed_identity_selector(
+                    path, route_path, method
+                ).casefold()
                 if "conversation" in normalized_route_path and "context" in normalized_route_path:
                     offenders.append(
                         f"{path.relative_to(PROJECT_ROOT)} registers {method} {route_path}"
@@ -484,6 +599,61 @@ class ArchitectureBoundaryTests(unittest.TestCase):
                     offenders.append(f"{relative} contains {term}")
 
         self.assertEqual(offenders, [])
+
+    def test_managed_identity_selector_matches_exact_registered_route_identities(self):
+        for owner, admitted in _MANAGED_IDENTITY_ROUTES.items():
+            with self.subTest(owner=owner.relative_to(PROJECT_ROOT)):
+                self.assertEqual(registered_http_route_path_methods(owner), admitted)
+                for route, method in admitted:
+                    self.assertEqual(
+                        _without_managed_identity_selector(owner, route, method),
+                        route.removeprefix(_MANAGED_IDENTITY_PREFIX),
+                    )
+
+    def test_managed_identity_selector_keeps_unadmitted_routes_visible(self):
+        for owner, admitted in _MANAGED_IDENTITY_ROUTES.items():
+            for route, _ in admitted:
+                for path, candidate, method in (
+                    (owner, route, "get"),
+                    (owner.parent / "schemas.py", route, "post"),
+                    (owner, route + "/context/preview", "post"),
+                    (owner, route + "/unknown", "post"),
+                ):
+                    with self.subTest(owner=owner.name, route=candidate, method=method):
+                        self.assertEqual(
+                            _without_managed_identity_selector(path, candidate, method), candidate
+                        )
+
+    def test_both_context_guards_reject_unadmitted_managed_route_extensions(self):
+        guards = (
+            self.test_context_preview_adds_no_kernel_http_shell_provider_or_model_turn_drift,
+            self.test_context_bound_conversation_model_turn_has_no_http_shell_or_runtime_context_surface,
+        )
+        original = registered_http_route_path_methods
+        owners = tuple(_MANAGED_IDENTITY_ROUTES)
+        conversation_prefix = _MANAGED_IDENTITY_PREFIX + "/conversations/{conversation_id}"
+        cases = (
+            (owners[0], conversation_prefix + "/context/preview", "post"),
+            (owners[1], conversation_prefix + "/inputs/context/preview", "post"),
+            (owners[1], conversation_prefix + "/inputs/promote", "post"),
+            (owners[1], conversation_prefix + "/inputs/query", "get"),
+            (owners[1].parent / "schemas.py", conversation_prefix + "/inputs/query", "post"),
+        )
+        for owner, route, method in cases:
+
+            def with_unadmitted_route(path, *, owner=owner, route=route, method=method):
+                registered = original(path)
+                return registered | {(route, method)} if path == owner else registered
+
+            for guard in guards:
+                with (
+                    self.subTest(
+                        guard=guard.__name__, owner=owner.name, route=route, method=method
+                    ),
+                    patch(__name__ + ".registered_http_route_path_methods", with_unadmitted_route),
+                    self.assertRaisesRegex(AssertionError, "registers"),
+                ):
+                    guard()
 
     def test_context_bound_conversation_model_turn_does_not_add_profile_or_runtime_context_terms(
         self,
@@ -565,6 +735,19 @@ class ArchitectureBoundaryTests(unittest.TestCase):
             for path in (PACKAGE_ROOT / "data_layer" / "sqlite" / "migrations").rglob("*.sql")
         )
 
+        # ADR-134's conversation_turns_by_run index is execution custody, not a
+        # second transcript table. Check table declarations rather than substrings
+        # in indexes, triggers or comments.
+        table_names = tuple(
+            match.group("name").casefold()
+            for match in re.finditer(
+                r"\bCREATE\s+TABLE\s+(?:IF\s+NOT\s+EXISTS\s+)?(?P<name>[a-z][a-z0-9_]*)",
+                migration_text,
+                flags=re.IGNORECASE,
+            )
+        )
+        self.assertTrue(table_names)
+
         forbidden_terms = (
             "conversation_messages",
             "conversation_timeline",
@@ -577,7 +760,7 @@ class ArchitectureBoundaryTests(unittest.TestCase):
         )
         for term in forbidden_terms:
             with self.subTest(term=term):
-                self.assertNotIn(term, migration_text)
+                self.assertEqual([name for name in table_names if term in name], [])
 
     def test_conversation_model_turn_does_not_add_transcript_or_history_tables(
         self,

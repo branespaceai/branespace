@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import json
-from contextlib import closing
 from dataclasses import dataclass
 from threading import current_thread
 from time import monotonic_ns
@@ -16,13 +15,11 @@ from branespace.app.services.extensions.runtime import runtime_admission_unavail
 from branespace.app.services.governance.capabilities.invocation_preflights.queries import (
     decide_capability_invocation_command,
 )
+from branespace.app.services.governance.permissions.storage import runtime_authority_snapshot
 from branespace.app.services.models.inference.bound_invocations import (
     _invoke_presealed_structured_model_inference,
     _preseal_model_inference_child,
 )
-from branespace.data_layer.sqlite.agents.routing_presets.store import SQLiteRoutingProfileStore
-from branespace.data_layer.sqlite.database.manager import connect_readonly_database, database_path
-from branespace.data_layer.sqlite.extensions.plugin_settings.store import SQLitePluginSettingsStore
 from branespace.kernel.domain.agents.routing.contract import (
     ProfileRoutingRequest,
     ProfileRoutingResponse,
@@ -31,6 +28,7 @@ from branespace.kernel.domain.agents.routing.contract import (
 )
 from branespace.kernel.domain.capabilities.capability_routing import CapabilityRouteRequest
 from branespace.kernel.domain.governance.commands import LOCAL_HTTP_COMMAND_ORIGIN
+from branespace.kernel.ports.agents.conversation_storage import ConversationStorageProvider
 from branespace.kernel.services.capabilities.routing import CapabilityRoutePolicy
 
 from .inspection import inspect_router_binding
@@ -58,6 +56,7 @@ def invoke_profile_route(
     *,
     app_home,
     mounted_runtime,
+    storage_provider: ConversationStorageProvider,
     profile,
     task_text_blocks,
     context_text_blocks,
@@ -76,7 +75,11 @@ def invoke_profile_route(
         if type(deadline_ns) is not int or mounted_runtime is None:
             raise ValueError
         binding = inspect_router_binding(
-            app_home, profile.document.router_provider_id, plugin_source_roots, mounted_runtime
+            app_home,
+            profile.document.router_provider_id,
+            plugin_source_roots,
+            mounted_runtime,
+            storage_provider=storage_provider,
         )
         request = ProfileRoutingRequest(
             {
@@ -98,6 +101,7 @@ def invoke_profile_route(
                 mounted=mounted_runtime,
                 profile=profile,
                 binding=binding,
+                storage_provider=storage_provider,
                 request=request,
                 deadline=deadline_ns,
                 cancellation=cancellation,
@@ -153,6 +157,7 @@ class _RoutingContext:
         mounted,
         profile,
         binding,
+        storage_provider,
         request,
         deadline,
         cancellation,
@@ -162,6 +167,7 @@ class _RoutingContext:
     ):
         self.home, self.roots, self.mounted = home, roots, mounted
         self.profile, self.binding, self.request = profile, binding, request
+        self.storage_provider = storage_provider
         self.deadline, self.cancellation, self.scope = deadline, cancellation, scope
         self.child_id, self.vault = classifier_invocation_id(invocation_id), vault
         self.owner = current_thread()
@@ -204,13 +210,20 @@ class _RoutingContext:
             is not None
         ):
             self._fail("failed", "routing_runtime_changed")
-        with closing(connect_readonly_database(database_path(self.home))) as connection:
-            if SQLiteRoutingProfileStore(connection).get(self.profile.profile_id) != self.profile:
+        with runtime_authority_snapshot(
+            home=self.home,
+            runtime_loading_result=binding.runtime,
+            storage_provider=self.storage_provider,
+        ) as session:
+            if session.routing_profiles.get(self.profile.profile_id) != self.profile:
                 self._fail("failed", "routing_profile_changed")
-            settings = SQLitePluginSettingsStore(connection).get(plugin_id=binding.plugin_id)
+            settings = session.settings.get(plugin_id=binding.plugin_id)
             if (None if settings is None else settings.revision) != binding.settings_revision:
                 self._fail("failed", "routing_settings_changed")
-            require_routing_profile_authority(connection, record=self.profile, binding=binding)
+            binding.require_session_current(session)
+            require_routing_profile_authority(
+                session.scoped_permissions, record=self.profile, binding=binding
+            )
         # Dedicated host admission uses the original caller's exact disclosure
         # grant. Optional routing is not a dependency of ordinary conversations.
         decision = CapabilityRoutePolicy(binding.runtime.active_capabilities).decide(
@@ -248,6 +261,7 @@ class _RoutingContext:
                 app_home=self.home,
                 plugin_source_roots=self.roots,
                 mounted_runtime=self.mounted,
+                storage_provider=self.storage_provider,
             )
             result = _invoke_presealed_structured_model_inference(
                 app_home=self.home,

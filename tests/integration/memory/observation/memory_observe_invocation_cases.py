@@ -410,6 +410,7 @@ class _MemoryObserveInvocationCases:
                 outer_calls += 1
                 if outer_calls == 3:
                     revoke_memory_observe_authority(
+                        storage_provider=fixture.mounted_runtime.loading_result._publication_metadata.storage_provider,
                         home=fixture.app_home,
                         caller_plugin_id=CALLER_PLUGIN_ID,
                         selection=fixture.participant.selection,

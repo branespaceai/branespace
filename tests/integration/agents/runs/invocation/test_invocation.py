@@ -8,6 +8,7 @@ from dataclasses import replace
 from pathlib import Path
 from unittest.mock import patch
 
+from branespace.app.runtime.storage.selection import select_core_storage
 from branespace.app.services.agents.runs.core import (
     AgentRunHandlerMissingError,
     invoke_agent_run,
@@ -477,11 +478,12 @@ class AgentRunInvocationTests(unittest.TestCase):
             app_home = initialized_home(root)
             activate_fixture_plugins(app_home, source_root)
             grant_fixture_authority(app_home, source_root)
+            runtime = load_plugin_runtime_providers(
+                home=app_home,
+                plugin_source_roots=(source_root,),
+            )
             prepared = prepare_agent_run_binding(
-                runtime_snapshot=load_plugin_runtime_providers(
-                    home=app_home,
-                    plugin_source_roots=(source_root,),
-                ),
+                runtime_snapshot=runtime,
                 caller_plugin_id=CALLER_PLUGIN_ID,
                 agent_provider_id=AGENT_PROVIDER_ID,
                 model_provider_id=MODEL_PROVIDER_ID,
@@ -553,6 +555,7 @@ class AgentRunInvocationTests(unittest.TestCase):
                     agent_run_invocation.require_exact_agent_run_grants(
                         app_home=app_home,
                         prepared=prepared,
+                        runtime_loading_result=runtime,
                     )
             finally:
                 start_authority_swap.set()
@@ -735,6 +738,7 @@ class AgentRunInvocationTests(unittest.TestCase):
                 event = original_append(**kwargs)
                 if kwargs["event_type"] == AGENT_RUN_MODEL_INFERENCE_INTENT_EVENT_TYPE:
                     revoke_agent_run_authority(
+                        storage_provider=select_core_storage(app_home).conversation_storage(),
                         home=app_home,
                         caller_plugin_id=CALLER_PLUGIN_ID,
                         agent_provider_id=AGENT_PROVIDER_ID,

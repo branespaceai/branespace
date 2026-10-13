@@ -133,20 +133,28 @@ class NotificationHttpTests(unittest.TestCase):
 
 class NotificationPersistenceHttpTests(unittest.TestCase):
     def test_real_store_pagination_attention_and_reopen(self):
+        from branespace.app.runtime.storage.selection import (
+            initialize_selected_core,
+            select_core_storage,
+        )
         from branespace.app.server.features.substrate_inspection.notifications import (
             AppNotificationCenterEndpoint,
         )
         from branespace.app.services.governance.notifications.publication import (
             publish_core_notification,
         )
-        from branespace.data_layer.sqlite.database.manager import initialize_database
 
         with tempfile.TemporaryDirectory() as directory:
             home = Path(directory)
-            initialize_database(home)
+            initialize_selected_core(home)
+            provider = select_core_storage(home).conversation_storage()
             notices = [
                 publish_core_notification(
-                    home, "test.owner", f"fact-{index}", "Work completed", "Safe owner fact."
+                    "test.owner",
+                    f"fact-{index}",
+                    "Work completed",
+                    "Safe owner fact.",
+                    storage_provider=provider,
                 )
                 for index in range(3)
             ]

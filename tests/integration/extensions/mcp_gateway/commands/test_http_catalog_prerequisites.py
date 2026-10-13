@@ -26,6 +26,7 @@ from branespace.app.services.extensions.runtime import (
 from branespace.app.services.governance.connections import create_connection
 from tests.support.connections.fixtures import last_event_sequence
 from tests.support.extensions.mcp_gateway import stage_gateway
+from tests.support.substrate.home import sqlite_storage_provider
 from tools.repository.repository_paths import REPOSITORY_ROOT
 
 from . import test_http_client_selection as http_fixture
@@ -63,6 +64,7 @@ class CatalogPrerequisiteHttpTests(unittest.TestCase):
             self.assertTrue(activate_plugin(**self.lifecycle).activated)
         self.remount()
         connection = create_connection(
+            storage_provider=sqlite_storage_provider(self.home),
             home=self.home,
             plugin_source_roots=self.roots,
             connection_type_id=SOURCE + ".public",
@@ -102,7 +104,10 @@ class CatalogPrerequisiteHttpTests(unittest.TestCase):
         self.addCleanup(lambda: asyncio.run(mounted.stop()))
         self.mounted = mounted
         self.profiles = AppFunctionToolPresetEndpoint(
-            app_home=self.home, plugin_source_roots=self.roots, mounted_runtime=mounted
+            storage_provider=sqlite_storage_provider(self.home),
+            app_home=self.home,
+            plugin_source_roots=self.roots,
+            mounted_runtime=mounted,
         )
         self.addCleanup(self.profiles.close)
         self.client = http_fixture.RemoteClientHttpTests.http(self, self.profiles)

@@ -9,7 +9,7 @@ from pathlib import Path
 from branespace.app.services.agents.runs.sequential.memory.execution.callback_contracts import (
     _CALLBACK_FAILURE_REASONS,
 )
-from branespace.data_layer.sqlite.database.manager import database_error_identity
+from branespace.kernel.ports.substrate.storage import storage_error_identity
 
 _LOGGER = logging.getLogger(__name__)
 _CORE_PREFIX = str(Path(__file__).resolve().parents[7]) + "/"
@@ -69,7 +69,7 @@ def report_run_failure(
             if current is None or id(current) in seen:
                 break
             seen.add(id(current))
-            identity = database_error_identity(current)
+            identity = storage_error_identity(current)
             if identity is not None:
                 name, code = identity
                 diagnostic = name if code is None else f"{name}:{code}"

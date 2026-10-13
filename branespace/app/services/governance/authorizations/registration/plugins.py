@@ -9,12 +9,6 @@ from branespace.app.runtime.plugins.sources import (
     discover_activation_manifest_candidates,
     discover_source_plugins,
 )
-from branespace.data_layer.sqlite.extensions.plugins.store import SQLitePluginLifecycleStore
-from branespace.data_layer.sqlite.governance.connections.oauth_registrations import (
-    SQLiteAuthorizationRegistrationStore,
-)
-from branespace.data_layer.sqlite.substrate.events.store import SQLiteEventStore
-from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
 from branespace.kernel.domain.extensions.plugins import (
     PLUGIN_ACTIVATION_FAILED_EVENT_TYPE,
     PLUGIN_ACTIVATION_SUCCEEDED_EVENT_TYPE,
@@ -145,7 +139,8 @@ def registration_from_declaration(manifest, declaration, registration_id):
 
 def current_registration_manifest(
     *,
-    database,
+    database=None,
+    storage,
     plugin_source_roots,
     plugin_id,
     expected_runtime_artifact_revision=None,
@@ -154,11 +149,15 @@ def current_registration_manifest(
     discovery = discover_source_plugins(plugin_source_roots)
     if any(item.canonical_id == plugin_id for item in discovery.conflicts):
         raise PluginRegistrationUnavailable
+    if database is not None:
+        raise PluginRegistrationUnavailable
+    lifecycle = storage.lifecycle
+    events = storage.events
     activated = currently_activated_plugin_manifests(
-        lifecycle_records=SQLitePluginLifecycleStore(database).list_records(),
+        lifecycle_records=lifecycle.list_records(),
         activation_candidates=discover_activation_manifest_candidates(discovery),
         activation_statuses=activation_statuses_from_events(
-            SQLiteEventStore(database).list_events_by_type(
+            events.list_events_by_type(
                 event_types=(
                     PLUGIN_ACTIVATION_SUCCEEDED_EVENT_TYPE,
                     PLUGIN_ACTIVATION_FAILED_EVENT_TYPE,
@@ -181,16 +180,19 @@ def _registration_manifest_from_activated(activated, plugin_id, expected_runtime
     return matches[0].manifest
 
 
-def publish_activated_registrations(*, database, plugin_source_roots, manifest):
+def publish_activated_registrations(*, database=None, storage, plugin_source_roots, manifest):
     """One post-activation transaction. No read path can publish or revive a slot."""
     if not manifest.connection_authorization_declarations:
         return ()
-    transactions = SQLiteUnitOfWork(database)
+    if database is not None:
+        raise PluginRegistrationUnavailable
+    transactions = storage
 
     def require_origin(registration, scope):
-        transactions.require_active_for_connection(scope, connection=database)
+        storage.require_active(scope)
         current = current_registration_manifest(
             database=database,
+            storage=storage,
             plugin_source_roots=plugin_source_roots,
             plugin_id=manifest.id,
         )
@@ -200,15 +202,12 @@ def publish_activated_registrations(*, database, plugin_source_roots, manifest):
         ):
             raise PluginRegistrationUnavailable
 
-    store = SQLiteAuthorizationRegistrationStore(
-        database,
-        transactions=transactions,
-        require_origin_current=require_origin,
-    )
+    store = storage.registration_store(require_origin_current=require_origin)
     results = []
     with transactions.transaction() as scope:
         current = current_registration_manifest(
             database=database,
+            storage=storage,
             plugin_source_roots=plugin_source_roots,
             plugin_id=manifest.id,
         )

@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-from contextlib import suppress
 from dataclasses import replace
 from pathlib import Path
 from threading import RLock, get_ident
@@ -22,9 +21,6 @@ from branespace.app.services.agents.runs.sequential.callbacks.computer.execution
 )
 from branespace.app.services.agents.runs.sequential.execution.host.custody import (
     _sequential_exact_host_loading_result,
-)
-from branespace.app.services.computer_executions.direct.queries import (
-    durable_quarantined_computer_resource_lock_ids,
 )
 from branespace.app.services.extensions.runtime import (
     MountedPluginRuntime,
@@ -48,22 +44,6 @@ from branespace.app.services.governance.computer_delegation_policy import (
     inspect_computer_delegation_policy,
 )
 from branespace.bootstrap.home.paths import resolve_home
-from branespace.data_layer.sqlite.computer_executions.sequential_operations import (
-    SQLiteSequentialRunComputerExecutionStore,
-)
-from branespace.data_layer.sqlite.computer_executions.shared_quarantine_evidence import (
-    list_shared_quarantining_physical_resource_lock_ids_excluding_exact_run_operation,
-)
-from branespace.data_layer.sqlite.database.manager import (
-    connect_readonly_database,
-    database_path,
-)
-from branespace.data_layer.sqlite.extensions.runtime.store import SQLiteRuntimeStore
-from branespace.data_layer.sqlite.substrate.events.store import SQLiteEventStore
-from branespace.data_layer.sqlite.transactions.snapshots import (
-    begin_sqlite_read_snapshot,
-    rollback_sqlite_read_snapshot,
-)
 from branespace.kernel.domain.agents.sequential.admission.sequential_run_delegations import (
     SEQUENTIAL_RUN_COMPUTER_OUTPUT_FLOW_ID,
     SequentialRunDelegation,
@@ -283,7 +263,9 @@ class SequentialFixtureComputerCurrentnessProof:
             return SEQUENTIAL_EXECUTION_CURRENTNESS_DENIED
         with plugin_runtime_callback_gate(), self._lock:
             try:
-                inspect_computer_delegation_policy(home=self._app_home).policy.require_permits(
+                inspect_computer_delegation_policy(
+                    storage_provider=self._run_resource._storage_provider
+                ).policy.require_permits(
                     computer_allowance=self._run_policy.payload["computer_allowance"],
                     delegation_lifetime_seconds=(
                         self._run_policy.payload["delegation_lifetime_seconds"]
@@ -381,6 +363,7 @@ class SequentialFixtureComputerCurrentnessProof:
                     fresh_runtime = load_plugin_runtime_providers(
                         home=self._app_home,
                         plugin_source_roots=self._source_roots,
+                        storage_provider=self._run_resource._storage_provider,
                     )
                 if (
                     type(fresh_runtime) is not PluginRuntimeLoadingResult
@@ -415,7 +398,7 @@ class SequentialFixtureComputerCurrentnessProof:
                         operation_id=owned_active_operation_id,
                     )
                     if owned_active_operation_id is not None
-                    else durable_quarantined_computer_resource_lock_ids(home=self._app_home)
+                    else self._quarantine_snapshot()
                     if enforce_shared_quarantine
                     else ()
                 )
@@ -469,17 +452,17 @@ class SequentialFixtureComputerCurrentnessProof:
             or delegation.active_operation_id != operation_id
         ):
             raise ValueError("active computer operation lineage is unavailable.")
-        connection = connect_readonly_database(database_path(self._app_home))
-        try:
-            begin_sqlite_read_snapshot(connection)
-            operations = SQLiteSequentialRunComputerExecutionStore(connection)
+        resource = self._run_resource
+        with resource._storage_provider.session(readonly=True) as session, session.read_snapshot():
+            session.history.require_current(resource._storage_history)
+            operations = session.sequential_computer_operations
             operation = operations.get_operation(operation_id)
             if (
                 operation is None
                 or operation.state is not SequentialRunComputerOperationState.INTENT_RECORDED
             ):
                 raise ValueError("active computer operation projection is unavailable.")
-            event_store = SQLiteEventStore(connection)
+            event_store = session.events
             event = event_store.get_event(operation.payload["intent_event_id"])
             if (
                 event is None
@@ -517,28 +500,17 @@ class SequentialFixtureComputerCurrentnessProof:
                 != expected_reservation
             ):
                 raise ValueError("active computer operation reservation is inconsistent.")
-            move = SQLiteRuntimeStore(connection).get_move(operation.payload["move_id"])
+            move = session.runtime.get_move(operation.payload["move_id"])
             self._require_exact_active_operation_move(
                 move,
                 intent=intent,
                 delegation=delegation,
                 run_id=run_id,
             )
-            snapshot = (
-                list_shared_quarantining_physical_resource_lock_ids_excluding_exact_run_operation(
-                    connection,
-                    operation=operation,
-                )
+            quarantine = session.computer_quarantine
+            return quarantine.list_quarantining_physical_resource_lock_ids_excluding_exact_run_operation(
+                operation=operation,
             )
-            rollback_sqlite_read_snapshot(connection)
-            return snapshot
-        except BaseException:
-            with suppress(Exception):
-                if connection.in_transaction:
-                    rollback_sqlite_read_snapshot(connection)
-            raise
-        finally:
-            connection.close()
 
     def _require_exact_active_operation_move(
         self,
@@ -609,7 +581,7 @@ class SequentialFixtureComputerCurrentnessProof:
         durable_quarantine_ids: tuple[str, ...] | None = None,
     ) -> PreparedComputerResource:
         quarantine_ids = (
-            durable_quarantined_computer_resource_lock_ids(home=self._app_home)
+            self._quarantine_snapshot()
             if durable_quarantine_ids is None
             else durable_quarantine_ids
         )
@@ -618,6 +590,12 @@ class SequentialFixtureComputerCurrentnessProof:
             identity=self._identity,
             durable_quarantined_physical_resource_lock_ids=quarantine_ids,
         )
+
+    def _quarantine_snapshot(self):
+        resource = self._run_resource
+        with resource._storage_provider.session(readonly=True) as session, session.read_snapshot():
+            session.history.require_current(resource._storage_history)
+            return session.computer_quarantine.list_quarantining_physical_resource_lock_ids()
 
 
 _FIXTURE_COMPUTER_PROOF_GUARD = object()

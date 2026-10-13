@@ -10,8 +10,7 @@ from threading import Event, Lock, Thread
 from typing import Any, Literal, Protocol
 
 from branespace.app.services.extensions.management.lifecycle.queries import (
-    activation_statuses_for_home,
-    lifecycle_records_for_home,
+    configuration_facts_for_home,
 )
 from branespace.app.services.extensions.runtime import (
     PluginRuntimeLoadingResult,
@@ -113,6 +112,7 @@ class _ProviderInvoker(Protocol):
         capability_name: str,
         command_origin: str,
         payload: Any,
+        storage_provider,
         provider_id: str | None = None,
         plugin_source_roots: Iterable[Path] = (),
         runtime_loading_result: Any | None = None,
@@ -127,6 +127,7 @@ class _ProviderPreflightInspector(Protocol):
         caller_plugin_id: str,
         capability_name: str,
         command_origin: str,
+        storage_provider,
         provider_id: str | None = None,
         plugin_source_roots: Iterable[Path] = (),
         runtime_loading_result: Any | None = None,
@@ -189,8 +190,9 @@ def _inspect_durable_plugin_runtime_identity(
     loaded artifact identity so a query fails closed immediately on drift.
     """
 
-    lifecycle_records, lifecycle_error = lifecycle_records_for_home(app_home)
-    activation_statuses, activation_error = activation_statuses_for_home(app_home)
+    (lifecycle_records, lifecycle_error), (activation_statuses, activation_error) = (
+        configuration_facts_for_home(app_home)
+    )
     if lifecycle_error is not None or activation_error is not None:
         return None
     records = tuple(record for record in lifecycle_records if record.plugin_id == plugin_id)

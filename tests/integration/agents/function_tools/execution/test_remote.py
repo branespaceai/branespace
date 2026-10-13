@@ -95,6 +95,7 @@ class RemoteFunctionToolExecutionTests(unittest.TestCase):
         session_initializer=None,
         static_bearer=False,
         base=None,
+        selected_storage=False,
     ):
         self.base = base
         if self.base is None:
@@ -139,9 +140,9 @@ class RemoteFunctionToolExecutionTests(unittest.TestCase):
         )
         if worker_initializer is not None:
             h.worker = worker_initializer(h, prepared, computer)
+        self.persistence = dict(storage=h.storage, expected_history=h.history)
         h.admission = FunctionToolRunAdmission(
-            connection=h.connection,
-            transactions=h.transactions,
+            **self.persistence,
             binding=h.binding,
             job_id=h.job.id,
             run_id=h.run.id,
@@ -204,9 +205,13 @@ class RemoteFunctionToolExecutionTests(unittest.TestCase):
                 else {}
             ),
         )
-        h.bound = _BoundFunctionToolModel(**h.bound_arguments())
+        model_arguments = h.bound_arguments()
+        model_arguments.update(self.persistence, configured_profile=prepared)
+        h.bound = _BoundFunctionToolModel(**model_arguments)
         h.moves = FunctionToolModelMoves(
-            connection=h.connection, bound=h.bound, deadline=h.deadline, utc_now=lambda: h.now
+            bound=h.bound,
+            deadline=h.deadline,
+            utc_now=lambda: h.now,
         )
         self.addCleanup(h.moves.close)
 
@@ -320,8 +325,7 @@ class RemoteFunctionToolExecutionTests(unittest.TestCase):
                     transitioned_at=raw["issued_at"],
                 )
         self.journal = FunctionToolInvocationJournal(
-            connection=h.connection,
-            transactions=h.transactions,
+            **self.persistence,
             bindings=h.bindings,
             limits=RunToolLimits.from_bindings(
                 h.bindings, issued_at=raw["issued_at"], deadline=h.deadline
@@ -469,26 +473,20 @@ class RemoteFunctionToolExecutionTests(unittest.TestCase):
 
     def test_lost_marker_ack_keeps_dispatched_prefix_even_when_no_request_was_sent(self):
         command = self.proposal()
-        h = self.harness
-        read = self.journal._store.get
+        read = self.journal._read_record
         lost = False
 
-        def lose_ack(identity):
+        def lose_ack(identity, *, scope=None):
             nonlocal lost
-            value = read(identity)
-            if (
-                not lost
-                and value
-                and value.dispatch is not None
-                and not h.connection.in_transaction
-            ):
+            value = read(identity, scope=scope)
+            if not lost and value and value.dispatch is not None and scope is None:
                 lost = True
                 return None
             return value
 
         with (
             fault_server(self.base.http, lambda body, _: reply(body, {"content": []})) as seen,
-            patch.object(self.journal._store, "get", side_effect=lose_ack),
+            patch.object(self.journal, "_read_record", side_effect=lose_ack),
             self.assertRaises(ToolInvocationOutcomeUnknown),
         ):
             self.executor.invoke(**command)
@@ -651,9 +649,7 @@ class RemoteFunctionToolExecutionTests(unittest.TestCase):
         self.assert_unknown_prefix(command)
 
     def test_no_dispatch_settlement_failure_reports_original_database_cause(self):
-        from branespace.data_layer.sqlite.transactions.write_queue import (
-            SQLiteWriterAdmissionTimeout,
-        )
+        from branespace.kernel.ports.substrate.transactions import TransactionAdmissionBusy
 
         command = self.proposal()
         with (
@@ -662,7 +658,7 @@ class RemoteFunctionToolExecutionTests(unittest.TestCase):
                 self.base.http, "prepare_endpoint", side_effect=ValueError("private host")
             ),
             patch.object(
-                self.journal, "settle", side_effect=SQLiteWriterAdmissionTimeout("private database")
+                self.journal, "settle", side_effect=TransactionAdmissionBusy("private database")
             ),
             self.assertLogs(
                 "branespace.app.services.agents.runs.sequential.preparation.session.diagnostics",
@@ -676,7 +672,7 @@ class RemoteFunctionToolExecutionTests(unittest.TestCase):
         self.assertIsNone(self.invocation().settlement)
         message = " ".join(captured.output)
         self.assertIn("tool_phase=settlement", message)
-        self.assertIn("database_errors=SQLiteWriterAdmissionTimeout", message)
+        self.assertIn("database_errors=storage_admission_busy", message)
         self.assertNotIn("private", message)
 
     def test_host_destination_change_before_marker_settles_only_proven_no_effect(self):
@@ -697,15 +693,11 @@ class RemoteFunctionToolExecutionTests(unittest.TestCase):
     def test_successful_response_with_lost_settlement_ack_is_not_released_or_replayed(self):
         command = self.proposal()
         h = self.harness
-        read = self.journal._store.get
+        read = self.journal._read_record
 
-        def lose_ack(identity):
-            value = read(identity)
-            return (
-                None
-                if value and value.settlement is not None and not h.connection.in_transaction
-                else value
-            )
+        def lose_ack(identity, *, scope=None):
+            value = read(identity, scope=scope)
+            return None if value and value.settlement is not None and scope is None else value
 
         with (
             fault_server(
@@ -714,7 +706,7 @@ class RemoteFunctionToolExecutionTests(unittest.TestCase):
                     body, {"content": [{"type": "text", "text": "private-unacknowledged-result"}]}
                 ),
             ) as seen,
-            patch.object(self.journal._store, "get", side_effect=lose_ack),
+            patch.object(self.journal, "_read_record", side_effect=lose_ack),
             self.assertRaises(RemoteToolSettlementUnavailable),
         ):
             self.executor.invoke(**command)
@@ -783,14 +775,14 @@ class RemoteFunctionToolExecutionTests(unittest.TestCase):
 class OAuthRemoteCustodyClosureTests(unittest.TestCase):
     """Actual callback cleanup releases credential use, never uncertain effects."""
 
-    def prepare(self):
+    def prepare(self, *, selected_storage=False):
         from tests.integration.agents.function_tools.execution import (
             test_oauth_remote_execution as oauth,
         )
 
         self.fixture = oauth.OAuthRemoteToolExecutionTests()
         self.addCleanup(self.fixture.doCleanups)
-        self.fixture.prepare()
+        self.fixture.prepare(selected_storage=selected_storage)
         self.f, self.h, self.oauth = self.fixture.f, self.fixture.h, self.fixture.base
         return self.f.proposal(index=0)
 

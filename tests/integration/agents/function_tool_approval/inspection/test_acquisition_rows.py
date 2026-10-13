@@ -11,10 +11,6 @@ from uuid import uuid4
 from branespace.app.services.agents.runs.sequential.inspection.inspection import (
     SequentialInspectionStructuralInvalid,
 )
-from branespace.app.services.agents.runs.sequential.inspection.sqlite import (
-    SEQUENTIAL_SQLITE_INSPECTION_VOCABULARY,
-    _move_evidence,
-)
 from branespace.bootstrap.home.paths import ensure_home
 from branespace.data_layer.sqlite.agents.delegations.function_tool_inspection import (
     FunctionToolRunStructureError,
@@ -46,6 +42,10 @@ from branespace.kernel.domain.tools.agent.execution.artifact_acquisition_facts i
     acquisition_relation_participants,
 )
 from branespace.kernel.services.branes.service import BraneRegistryService
+from tests.support.agents.storage_inspection.runs import (
+    SEQUENTIAL_SQLITE_INSPECTION_VOCABULARY,
+    _move_evidence,
+)
 
 
 class ComputerArtifactAcquisitionRowsTests(unittest.TestCase):

@@ -129,6 +129,7 @@ class ExternalAgenticEngineConversationHistoryIntegrationTests(unittest.TestCase
                 plugin_source_roots=source_roots,
             )
             granted = grant_agent_run_model_authority(
+                storage_provider=runtime._publication_metadata.storage_provider,
                 home=app_home,
                 runtime_snapshot=runtime,
                 command_origin=LOCAL_HTTP_COMMAND_ORIGIN,
@@ -156,32 +157,30 @@ class ExternalAgenticEngineConversationHistoryIntegrationTests(unittest.TestCase
             def read_history(authority_revalidator) -> AgentRunConversationHistorySource:
                 nonlocal history_read_count
                 history_read_count += 1
-                with closing(connect_database(database_path(app_home))) as connection:
-                    connection.execute("BEGIN")
-                    try:
-                        authority_revalidator(SQLiteScopedPermissionGrantStore(connection))
-                        source = AgentRunConversationHistorySource(
-                            messages=(
-                                AgentRunConversationHistorySourceMessage(
-                                    message_id=PRIOR_USER_MESSAGE_ID,
-                                    role="user",
-                                    text_blocks=("Previous user question.",),
-                                ),
-                                AgentRunConversationHistorySourceMessage(
-                                    message_id=PRIOR_ASSISTANT_MESSAGE_ID,
-                                    role="assistant",
-                                    text_blocks=("Previous assistant answer.",),
-                                ),
+                with (
+                    runtime._publication_metadata.storage_provider.session() as session,
+                    session.transaction() as scope,
+                ):
+                    authority_revalidator(session, scope)
+                    source = AgentRunConversationHistorySource(
+                        messages=(
+                            AgentRunConversationHistorySourceMessage(
+                                message_id=PRIOR_USER_MESSAGE_ID,
+                                role="user",
+                                text_blocks=("Previous user question.",),
                             ),
-                            truncated=False,
-                        )
-                        connection.execute("COMMIT")
-                    except Exception:
-                        connection.execute("ROLLBACK")
-                        raise
+                            AgentRunConversationHistorySourceMessage(
+                                message_id=PRIOR_ASSISTANT_MESSAGE_ID,
+                                role="assistant",
+                                text_blocks=("Previous assistant answer.",),
+                            ),
+                        ),
+                        truncated=False,
+                    )
                 return source
 
             result = _invoke_agent_run_from_local_http_with_id(
+                storage_provider=runtime._publication_metadata.storage_provider,
                 home=app_home,
                 request_payload={
                     "schema_version": 1,
@@ -282,6 +281,7 @@ class ExternalAgenticEngineConversationHistoryIntegrationTests(unittest.TestCase
                 AGENT_RUN_SINGLE_MOVE_CONVERSATION_HISTORY_CONTEXTUAL_EXECUTION_PROFILE,
             ):
                 granted = grant_agent_run_model_authority(
+                    storage_provider=runtime._publication_metadata.storage_provider,
                     home=app_home,
                     runtime_snapshot=runtime,
                     command_origin=LOCAL_HTTP_COMMAND_ORIGIN,

@@ -119,6 +119,85 @@ This creates a disposable local home and its SQLite database. It does not
 activate plugins, contact a model provider, or grant execution authority. Use
 a private persistent path instead of `/tmp` when you are ready to retain data.
 
+New personal instances use bundled SQLite by default and create a local identity
+without a braneID account. The current R&D storage profile admits the exact Core
+artifact used at initialization. After changing Core code or installing an updated
+artifact, stop Core, its Web Shell supervisor and other commands using that home,
+then run:
+
+```sh
+branespace storage-maintain --home "$BRANESPACE_DEMO_HOME"
+```
+
+This explicitly admits the new artifact and applies its checksummed forward
+migrations while preserving the store, local principal and existing data. If
+interrupted, retain those exact artifact bytes and rerun the command; reinstalling
+older bytes does not roll back schema changes. Managed namespaces require their
+separate drain and maintenance authority and are refused by this personal command.
+This fresh-instance R&D path does not adopt earlier unbound development databases.
+An independent Core can also select PostgreSQL through the CLI. Install the
+`postgres` extra, provision a dedicated namespace destination with separate
+operator/runtime credentials and verified TLS, and supply the private non-secret
+[destination file](docs/design/platforms/managed-core-storage-rd.md):
+
+```sh
+branespace init --home "$BRANESPACE_DEMO_HOME" \
+  --storage-engine postgresql --destination /private/path/core-destination.json
+branespace doctor --home "$BRANESPACE_DEMO_HOME"
+```
+
+Use a fresh home for this selection. Credential values remain in the referenced
+vault; ordinary startup needs only the runtime credential. Subsequent `init`,
+`dev`, `serve` and `storage-maintain` retain the selected provider. Independent
+PostgreSQL is also available as a Personal Core choice in native database setup.
+The form accepts separate runtime and migration passwords, saves them in the OS
+vault, and records only owned references. Review the exact TLS destination before
+creation; interrupted attempts offer explicit reconciliation without repeating an
+uncertain password write. Continue opens normal Core with fresh Shell authority.
+Model/foundation onboarding uses the ordinary Core interfaces. This is focused
+R&D support, not release or enterprise qualification.
+
+Oracle is available in native database setup for personal Core and the bounded
+managed model service. Install the `oracle` extra, then provision a dedicated
+schema owner, a separate runtime account and verified TCPS as described in the
+[Oracle setup instructions](docs/design/platforms/managed-core-storage-rd.md#oracle-destination).
+Personal CLI initialization accepts `--storage-engine oracle` with that adapter's
+destination file. SQLite remains the default; personal Oracle requires no braneID
+account. The [native evidence](docs/design/platforms/core-storage-coverage.md#oracle-implementation-batch-in-progress--2026-10-11)
+covers Oracle 23 with python-oracledb 26.0.1 in R&D, not production qualification.
+
+MySQL and SQL Server are also available for these two Core profiles. Install the
+`mysql` or `sqlserver` extra and provision the adapter's restricted runtime and
+separate migration accounts. The current native profiles target **MySQL 8.4** and
+**SQL Server 2025**; SQL Server additionally requires registered **Microsoft ODBC
+Driver 18.1 or later** and its native driver manager. See the
+[MySQL destination](docs/design/platforms/managed-core-storage-rd.md#mysql-destination)
+and [SQL Server destination](docs/design/platforms/managed-core-storage-rd.md#sql-server-destination)
+instructions for TLS, database privileges and CLI coordinates. These are focused
+R&D implementations; the [adapter evidence](docs/design/platforms/core-storage-coverage.md#mysql-and-sql-server-implementation-batch--2026-10-12)
+does not qualify every deployment or the complete managed/ID product.
+
+Personal Core can also select an explicitly admitted, separately packaged adapter
+through `storage-provider inspect`, `storage-provider admit` and
+`init --storage-provider`. The [storage package R&D guide](docs/design/platforms/core-storage-packages-rd.md)
+describes exact artifact review, host compatibility, destination input and forward
+replacement. Admission is separate from ordinary feature-plugin activation.
+An admitted adapter that declares native setup fields also appears in database
+setup. After admission, launch `serve --shell-url` with `--storage-setup` (or use
+`shell launch --storage-setup`), review the exact adapter, and choose Create.
+The form keeps credential values in the OS vault. Packages without setup field
+declarations remain available through the CLI.
+
+Teammates join a designated managed service instead of independently initializing
+its namespace. A separate
+[managed model-only R&D profile](docs/design/platforms/managed-core-storage-rd.md)
+provides explicit PostgreSQL or Oracle service initialization and drained maintenance.
+The [PostgreSQL managed restore rehearsal](docs/design/platforms/managed-core-restore-rd.md)
+adds explicit captain backups and same-deployment restoration with a new history,
+preserved deletion exclusions and renewed authority. It requires the exact native
+PostgreSQL tool profile and independent admission custody; missing-tail disaster
+recovery and production backup qualification remain unsupported.
+
 ### Inspect the plugin catalog
 
 ```sh
@@ -228,6 +307,21 @@ initial trusted launch, the paired browser can reopen the root bookmark and
 recover across Core restarts. The `serve --shell-url` launcher owns controlled
 Core replacement after plugin changes while retaining its listener and browser
 binding. Vite and the Registry remain separately started processes.
+On a new, empty home, this explicit native launch opens database setup before
+Core starts. Review the default local SQLite selection, choose Create, then
+Continue to Branespace; no ID account is required. In this separate Vite topology,
+follow the new trusted Shell launch URL printed by Core after Continue. Running
+`init` first remains the headless way to select SQLite. To reopen an interrupted setup or inspect
+storage maintenance, stop the existing launcher and add `--storage-setup` to
+`serve --shell-url` (or to an installed `shell launch`). A bookmark cannot grant
+setup authority. With the corresponding `postgres`, `oracle`, `mysql` or `sqlserver`
+extra installed, setup also offers personal remote Core and the bounded managed
+model-service profile. SQL Server additionally requires Microsoft ODBC Driver 18
+on the computer running Core. When that prerequisite is unavailable, its setup
+choices remain visible but disabled, with the missing requirement shown.
+Personal remote Core needs its own Core namespace and database connectivity; it
+requires no braneID registration. Managed teammates join their administrator's
+Core service rather than initializing that shared namespace themselves.
 The Registry uses a strict port: if a second launch reports that `5179` is
 already in use, verify and reuse the expected healthy Registry instead of
 moving it to an arbitrary port.
@@ -287,8 +381,8 @@ without a Shell URL does not supervise runtime replacement.
 
 ### Create and verify a stopped-node snapshot
 
-After stopping every process that uses the home, choose a destination that
-does not already exist:
+For the bundled personal SQLite profile, stop every process that uses the home
+and choose a destination that does not already exist:
 
 ```sh
 branespace backup create \
@@ -299,6 +393,12 @@ branespace backup create \
 branespace backup verify --snapshot /tmp/branespace-demo-snapshot
 ```
 
+This local-file format checks the selected store's canonical identity and excludes
+supported Core runtimes throughout capture. It cannot back up a remote database
+by copying the home. Managed deployments use the separate
+[captain backup and restore workflow](docs/design/platforms/managed-core-restore-rd.md);
+Branespace-coordinated backup/restore for personal remote Core is deferred from
+the current delivery. The local-file command rejects that unsupported configuration.
 Snapshots deliberately exclude secret values, logs, and ephemeral run
 coordination. Read the [backup, restore, and rollback
 runbook](docs/release/runbooks/0.1.0rc1-backup-restore-rollback.md) before using this for

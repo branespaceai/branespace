@@ -1,14 +1,23 @@
 from __future__ import annotations
 
 import importlib
+import importlib.resources
 import sys
 import tempfile
 import unittest
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+from threading import Barrier
 from types import ModuleType
 from unittest.mock import patch
 
 from branespace.app.runtime.plugins import snapshot_imports as runtime_imports
+from branespace.app.runtime.plugins.artifact_filesystem import PluginRuntimeArtifactIntegrityError
+from branespace.app.runtime.plugins.artifacts import (
+    snapshot_plugin_runtime_artifact_stage,
+    stage_plugin_runtime_artifacts,
+)
+from branespace.bootstrap.home.paths import ensure_home
 
 
 class _EqualityEvasiveModuleName(str):
@@ -301,6 +310,144 @@ class PluginRuntimeSnapshotImportTests(unittest.TestCase):
                 original_registry[owned_name] = previous_owned
             else:
                 original_registry.pop(owned_name, None)
+
+
+class SnapshotResourceTests(unittest.TestCase):
+    def setUp(self):
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.root = Path(temporary.name)
+
+    def load(self, name, content, code):
+        source = self.root / name / "source"
+        package = source / "resource_fixture"
+        (package / "data").mkdir(parents=True)
+        (package / "__init__.py").write_text("")
+        (package / "entry.py").write_text(code)
+        (package / "data" / "migration.sql").write_text(content)
+        (package / "unlisted.txt").write_text("not in the admitted artifact")
+        home = ensure_home(self.root / name / "home")
+        artifact = stage_plugin_runtime_artifacts(
+            app_home=home,
+            plugin_id="fixture.resources",
+            source_root=source,
+            artifact_paths=(
+                "resource_fixture/__init__.py",
+                "resource_fixture/entry.py",
+                "resource_fixture/data/migration.sql",
+            ),
+        )
+        snapshot = snapshot_plugin_runtime_artifact_stage(
+            app_home=home,
+            plugin_id=artifact.plugin_id,
+            runtime_artifact_revision=artifact.runtime_artifact_revision,
+        )
+        with runtime_imports.runtime_entrypoint_target(
+            "resource_fixture.entry:read",
+            manifest_path=str(snapshot.root_path / "plugin.json"),
+            runtime_artifact_snapshot=snapshot,
+        ) as (target, _):
+            return target, snapshot
+
+    def test_resource_imports_and_anchors_remain_usable_after_loading(self):
+        original_files = importlib.resources.files
+        target, _ = self.load(
+            "forms",
+            "SELECT 1;\n",
+            """
+from importlib import resources
+from importlib import import_module
+import importlib.resources as dotted
+from importlib.resources import files, read_text
+import resource_fixture
+
+def read():
+    inferred = files().joinpath('data/migration.sql')
+    named = resources.files('resource_fixture').joinpath('data', 'migration.sql')
+    module = dotted.files(resource_fixture) / 'data' / 'migration.sql'
+    with resources.as_file(named) as extracted:
+        extracted_bytes = extracted.read_bytes()
+    return (
+        inferred.read_bytes(), named.read_bytes(), module.read_bytes(),
+        read_text('resource_fixture', 'data/migration.sql').encode(),
+        extracted_bytes,
+        import_module('importlib.resources').files('resource_fixture').joinpath('data/migration.sql').read_bytes(),
+        resources.files('branespace').joinpath('__init__.py').is_file(),
+    )
+""",
+        )
+        self.assertEqual(target(), (b"SELECT 1;\n",) * 6 + (True,))
+        self.assertIs(importlib.resources.files, original_files)
+        self.assertNotIn("resource_fixture", sys.modules)
+
+    def test_resources_keep_captured_bytes_and_exclude_unlisted_files(self):
+        target, snapshot = self.load(
+            "captured",
+            "admitted bytes",
+            """
+def read():
+    from importlib.resources import files
+    return files('resource_fixture')
+""",
+        )
+        path = snapshot.root_path / "resource_fixture/data/migration.sql"
+        path.chmod(0o600)
+        path.write_text("later filesystem bytes")
+        path.chmod(0o400)
+        captured = target()
+        self.assertEqual((captured / "data/migration.sql").read_text(), "admitted bytes")
+        self.assertEqual(
+            {child.name for child in captured.iterdir()}, {"__init__.py", "entry.py", "data"}
+        )
+        self.assertFalse((captured / "unlisted.txt").is_file())
+        with self.assertRaises(FileNotFoundError):
+            (captured / "unlisted.txt").read_bytes()
+        with self.assertRaises(PluginRuntimeArtifactIntegrityError):
+            snapshot_plugin_runtime_artifact_stage(
+                app_home=snapshot.root_path.parent.parent,
+                plugin_id=snapshot.plugin_id,
+                runtime_artifact_revision=snapshot.runtime_artifact_revision,
+            )
+
+    def test_concurrent_snapshots_resolve_their_own_resource_names(self):
+        code = """
+def read(barrier):
+    from importlib import resources
+    barrier.wait(timeout=5)
+    return resources.read_text('resource_fixture', 'data/migration.sql')
+"""
+        first, _ = self.load("one", "first", code)
+        second, _ = self.load("two", "second", code)
+        barrier = Barrier(2)
+        host_module = ModuleType("resource_fixture")
+        with (
+            patch.dict(sys.modules, {"resource_fixture": host_module}),
+            ThreadPoolExecutor(max_workers=2) as executor,
+        ):
+            futures = (executor.submit(first, barrier), executor.submit(second, barrier))
+            self.assertEqual(
+                tuple(future.result(timeout=10) for future in futures), ("first", "second")
+            )
+            self.assertIs(sys.modules["resource_fixture"], host_module)
+        self.assertNotIn("resource_fixture", sys.modules)
+
+    def test_resource_paths_are_read_only_and_cannot_escape_the_snapshot(self):
+        target, _ = self.load(
+            "paths",
+            "bytes",
+            "def read():\n    from importlib.resources import files\n    return files()\n",
+        )
+        root = target()
+        with self.assertRaises(ValueError):
+            root.joinpath("../outside.txt")
+        with self.assertRaises(ValueError):
+            root.joinpath(str(self.root / "outside.txt"))
+        with self.assertRaises(ValueError):
+            (root / "data/migration.sql").open("w")
+        with self.assertRaises(IsADirectoryError):
+            (root / "data").open("rb")
+        with self.assertRaises(NotADirectoryError):
+            tuple((root / "data/migration.sql").iterdir())
 
 
 if __name__ == "__main__":

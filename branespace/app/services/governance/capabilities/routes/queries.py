@@ -10,12 +10,14 @@ from branespace.app.services.extensions.runtime import (
     load_plugin_runtime_providers,
 )
 from branespace.bootstrap.home.paths import resolve_home
-from branespace.data_layer.sqlite.database.manager import database_path
 from branespace.kernel.domain.capabilities.capability_routing import (
     CapabilityRouteDecision,
     CapabilityRouteProvider,
     CapabilityRouteRequest,
 )
+from branespace.kernel.domain.substrate.storage import CoreStorageUnavailable
+from branespace.kernel.ports.agents.conversation_storage import ConversationStorageProvider
+from branespace.kernel.ports.extensions.configuration import PluginConfigurationStorageError
 from branespace.kernel.services.capabilities.routing import CapabilityRoutePolicy
 
 from .dtos import CapabilityRouteInspectionResult, CapabilityRouteProviderResult
@@ -52,6 +54,7 @@ def inspect_capability_route(
     capability_name: str,
     provider_id: str | None = None,
     plugin_source_roots: Iterable[Path] = (),
+    storage_provider: ConversationStorageProvider | None = None,
 ) -> CapabilityRouteInspectionResult:
     request = CapabilityRouteRequest(
         capability_name=capability_name,
@@ -59,12 +62,17 @@ def inspect_capability_route(
     )
 
     app_home = resolve_home(home)
-    db_path = database_path(app_home)
-    if not db_path.is_file():
+    try:
+        runtime_result = load_plugin_runtime_providers(
+            home=app_home,
+            plugin_source_roots=plugin_source_roots,
+            storage_provider=storage_provider,
+        )
+    except CoreStorageUnavailable, PluginConfigurationStorageError:
         return unavailable_result(
             app_home=app_home,
             request=request,
-            database_error="database missing",
+            database_error="Selected runtime storage facts are unavailable.",
             runtime_lifecycle_error=None,
             runtime_activation_error=None,
             runtime_failures=RuntimeFailureDiagnostics.none(),
@@ -72,10 +80,6 @@ def inspect_capability_route(
             source_conflict_count=0,
         )
 
-    runtime_result = load_plugin_runtime_providers(
-        home=app_home,
-        plugin_source_roots=plugin_source_roots,
-    )
     runtime_failures = runtime_failure_diagnostics(runtime_result.plugin_results)
 
     if runtime_result.source_error_count > 0 or runtime_result.source_conflict_count > 0:

@@ -19,8 +19,11 @@ from branespace.surfaces.http.features.extensions.plugin_management.skills_contr
 
 
 class AppSkillManagementEndpoint:
-    def __init__(self, *, home: Path, roots):
+    def __init__(self, *, home: Path, roots, storage_provider):
+        if storage_provider is None:
+            raise TypeError("Skill management requires selected storage.")
         self.home, self.roots = home, tuple(Path(root) for root in roots)
+        self._provider = storage_provider
 
     def requires_runtime_reconciliation(self, plugin_id):
         if not plugin_id.startswith("local.skills.") or "/" in plugin_id or "\\" in plugin_id:
@@ -35,13 +38,21 @@ class AppSkillManagementEndpoint:
     def list_skills(self):
         try:
             return {
-                "skills": [skill.descriptor() for skill in installed_skills(self.home, self.roots)]
+                "skills": [
+                    skill.descriptor()
+                    for skill in installed_skills(
+                        self.home, self.roots, storage_provider=self._provider
+                    )
+                ]
             }
         except ValueError:
             raise SkillManagementRejected("The skills catalog is unavailable.") from None
 
     def read_package(self, skill_id):
-        skills = installed_skills(self.home, self.roots)
+        try:
+            skills = installed_skills(self.home, self.roots, storage_provider=self._provider)
+        except ValueError:
+            raise SkillManagementRejected("The skills catalog is unavailable.") from None
         skill = next((skill for skill in skills if skill.id == skill_id), None)
         if skill is None:
             raise SkillManagementRejected("The skill is unavailable; enable its plugin first.")
@@ -73,6 +84,7 @@ class AppSkillManagementEndpoint:
             raise SkillManagementRejected("Skill files must use valid base64 encoding.") from None
         try:
             return install_skill_package(
+                storage_provider=self._provider,
                 home=self.home,
                 roots=self.roots,
                 files=files,

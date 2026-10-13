@@ -8,12 +8,16 @@ uses only the exact immutable release tuples, never a caller-visible DTO graph.
 from __future__ import annotations
 
 import json
-from dataclasses import dataclass
+from dataclasses import dataclass, field
+from pathlib import Path
 
-from branespace.data_layer.sqlite.substrate.events.profile_preparation_changes import (
+from branespace.kernel.domain.extensions.plugins import PluginManifest
+from branespace.kernel.domain.extensions.preparation_changes import (
     ProfilePreparationChangeCursor,
 )
-from branespace.kernel.domain.extensions.plugins import PluginManifest
+from branespace.kernel.domain.substrate.storage import CoreHistoryAdmission
+from branespace.kernel.ports.extensions.runtime_storage import PluginRuntimeStorageProvider
+from branespace.kernel.ports.substrate.native_stats import NativeStatsRepository
 from branespace.kernel.services.extensions.plugins.activated_contracts import (
     ActivatedPluginManifest,
 )
@@ -36,12 +40,16 @@ type PublishedActivationCandidate = tuple[str, str, str | None, str | None, tupl
 @dataclass(frozen=True, slots=True, repr=False)
 class RuntimePublicationMetadata:
     cursor: ProfilePreparationChangeCursor
+    home: Path
+    storage_provider: PluginRuntimeStorageProvider
     source_records: tuple[tuple[str, str, str], ...]
     source_errors: tuple[tuple[str, str, str], ...]
     source_conflicts: tuple[tuple[str, tuple[str, ...]], ...]
     releases: tuple[PublishedPluginRelease, ...]
     activation_namespace: tuple[tuple[str, str, str | None], ...]
     activation_candidates: tuple[PublishedActivationCandidate, ...]
+    history: CoreHistoryAdmission | None = None
+    native_stats_repository: NativeStatsRepository | None = field(default=None, compare=False)
 
     def source_discovery(self) -> SourcePluginDiscovery:
         return SourcePluginDiscovery(
@@ -73,12 +81,18 @@ def capture_runtime_publication_metadata(
     discovery: SourcePluginDiscovery,
     activated: tuple[ActivatedPluginManifest, ...],
     *,
+    home: Path,
+    storage_provider: PluginRuntimeStorageProvider,
+    history: CoreHistoryAdmission,
     activation_namespace: tuple[ActivatedPluginManifest, ...],
     activation_candidates: tuple[ActivationManifestCandidate, ...],
+    native_stats_repository: NativeStatsRepository | None = None,
 ) -> RuntimePublicationMetadata:
     """Called by the host loader before executing any registration callback."""
     if (
         type(cursor) is not ProfilePreparationChangeCursor
+        or type(history) is not CoreHistoryAdmission
+        or (cursor.store_id, cursor.history_id) != (history.identity.store_id, history.history_id)
         or type(discovery) is not SourcePluginDiscovery
         or type(activated) is not tuple
         or any(type(item) is not ActivatedPluginManifest for item in activated)
@@ -91,6 +105,10 @@ def capture_runtime_publication_metadata(
         raise ValueError("runtime_publication_metadata_invalid")
     return RuntimePublicationMetadata(
         cursor=cursor,
+        home=home.expanduser().resolve(),
+        storage_provider=storage_provider,
+        native_stats_repository=native_stats_repository,
+        history=history,
         source_records=tuple(
             (
                 item.source_root,

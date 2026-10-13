@@ -1,10 +1,10 @@
 from __future__ import annotations
 
 from collections.abc import Callable, Iterable
-from contextlib import closing
 from datetime import UTC, datetime
 from pathlib import Path
 
+from branespace.app.services.agents.tools.preparation.storage import runtime_storage_provider
 from branespace.app.services.extensions.management.settings.commands import (
     _settings_schema_activation_resolver,
 )
@@ -14,21 +14,6 @@ from branespace.app.services.models.embedding.bindings import (
     resolve_model_embedding_operation_binding,
 )
 from branespace.bootstrap.home.paths import resolve_home
-from branespace.data_layer.sqlite.database.manager import (
-    connect_existing_database,
-    database_path,
-)
-from branespace.data_layer.sqlite.extensions.plugin_settings.schema_current import (
-    SQLitePluginSettingsSchemaCurrentReader,
-)
-from branespace.data_layer.sqlite.extensions.plugin_settings.store import (
-    SQLitePluginSettingsStore,
-)
-from branespace.data_layer.sqlite.extensions.runtime.store import SQLiteRuntimeStore
-from branespace.data_layer.sqlite.memory.revectorizations import (
-    SQLiteMemoryRevectorizeJobAuthorizationStore,
-)
-from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
 from branespace.kernel.domain.extensions.plugin_settings import (
     PluginSettingsModelSelector,
     PluginSettingsSchemaArtifact,
@@ -53,6 +38,7 @@ from branespace.kernel.domain.memory.revectorization_primitives import (
     MEMORY_REVECTORIZE_JOB_TYPE,
 )
 from branespace.kernel.domain.models.model_embedding import MODEL_EMBED_CAPABILITY_NAME
+from branespace.kernel.ports.agents.conversation_storage import ConversationStorageSession
 from branespace.kernel.ports.memory.memory_revectorizations import (
     MemoryRevectorizeJobAuthorizationRecord,
 )
@@ -105,10 +91,13 @@ def _checkpoint_memory_revectorization_provider_attempt(
             plugin_source_roots=plugin_source_roots,
             attempt=attempt,
         )
-        with closing(connect_existing_database(database_path(exact_home))) as connection:
-            transactions = SQLiteUnitOfWork(connection)
-            runtime_store = SQLiteRuntimeStore(connection)
-            authorization_store = SQLiteMemoryRevectorizeJobAuthorizationStore(connection)
+        provider = runtime_storage_provider(
+            exact_home, exact_attempt.prepared_database._mounted_runtime.loading_result
+        )
+        with provider.session() as session:
+            transactions = session
+            runtime_store = session.runtime
+            authorization_store = session.memory_authorizations
             with transactions.transaction():
                 job = runtime_store.get_job(exact_attempt.acquisition.job.id)
                 record = authorization_store.get(exact_attempt.acquisition.job.id)
@@ -121,7 +110,7 @@ def _checkpoint_memory_revectorization_provider_attempt(
                     raise ValueError
                 if record.state is MemoryRevectorizeJobAuthorizationState.ACTIVE:
                     _require_current_active_settings(
-                        connection=connection,
+                        session=session,
                         app_home=exact_home,
                         source_roots=source_roots,
                         attempt=exact_attempt,
@@ -181,10 +170,13 @@ def _reserve_memory_revectorization_cutover(
         )
         now = _timestamp_string(clock())
 
-        with closing(connect_existing_database(database_path(exact_home))) as connection:
-            transactions = SQLiteUnitOfWork(connection)
-            runtime_store = SQLiteRuntimeStore(connection)
-            authorization_store = SQLiteMemoryRevectorizeJobAuthorizationStore(connection)
+        provider = runtime_storage_provider(
+            exact_home, exact_attempt.prepared_database._mounted_runtime.loading_result
+        )
+        with provider.session() as session:
+            transactions = session
+            runtime_store = session.runtime
+            authorization_store = session.memory_authorizations
             with transactions.transaction():
                 job = runtime_store.get_job(exact_attempt.acquisition.job.id)
                 record = authorization_store.get(exact_attempt.acquisition.job.id)
@@ -200,7 +192,7 @@ def _reserve_memory_revectorization_cutover(
                     if record.state is not MemoryRevectorizeJobAuthorizationState.ACTIVE:
                         raise ValueError
                     _require_current_active_settings(
-                        connection=connection,
+                        session=session,
                         app_home=exact_home,
                         source_roots=source_roots,
                         attempt=exact_attempt,
@@ -334,24 +326,20 @@ def _allowed_current_states(
 
 def _require_current_active_settings(
     *,
-    connection: object,
+    session: ConversationStorageSession,
     app_home: Path,
     source_roots: tuple[Path, ...],
     attempt: _MemoryRevectorizationReacquiredProviderAttempt,
 ) -> None:
-    if not getattr(connection, "in_transaction", False):
-        raise ValueError
+    session.require_coherent_read()
     provider_database_binding = attempt.prepared_database.binding
-    artifact = SQLitePluginSettingsSchemaCurrentReader(
-        connection=connection,
+    artifact = session.settings_schema_reader(
         resolver=_settings_schema_activation_resolver(
             plugin_source_roots=source_roots,
             plugin_id=attempt.binding.provider_plugin_id,
         ),
     )()
-    snapshot = SQLitePluginSettingsStore(connection).get(
-        plugin_id=attempt.binding.provider_plugin_id
-    )
+    snapshot = session.settings.get(plugin_id=attempt.binding.provider_plugin_id)
     if (
         type(artifact) is not PluginSettingsSchemaArtifact
         or type(snapshot) is not PluginSettingsSnapshot
@@ -399,6 +387,7 @@ def _require_current_target(
         attempt=attempt,
     )
     current_binding = resolve_model_embedding_operation_binding(
+        storage_provider=runtime_storage_provider(app_home, mounted_runtime.loading_result),
         home=app_home,
         plugin_source_roots=source_roots,
         runtime_snapshot=mounted_runtime.loading_result,
@@ -429,6 +418,7 @@ def _require_current_target(
     if current_grant != attempt.child_grant:
         raise ValueError
     _require_active_child_grant(
+        storage_provider=runtime_storage_provider(app_home, mounted_runtime.loading_result),
         app_home=app_home,
         grant=current_grant,
         target_scope=current_scope,

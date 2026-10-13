@@ -1,12 +1,12 @@
 from __future__ import annotations
 
-import sqlite3
 import tempfile
 import unittest
 from contextlib import closing
 from pathlib import Path
 from unittest.mock import patch
 
+from branespace.app.runtime.storage.selection import initialize_selected_core, select_core_storage
 from branespace.app.services.agents.runs.core import authority_commands
 from branespace.app.services.agents.runs.core.authority_commands import (
     AUTHORITY_GRANT_FAILED_REASON,
@@ -18,10 +18,12 @@ from branespace.app.services.agents.runs.core.authority_commands import (
     require_agent_run_authority_command_allowed,
     revoke_agent_run_authority,
 )
+from branespace.app.services.extensions.runtime.mounted.publication_metadata import (
+    RuntimePublicationMetadata,
+)
 from branespace.data_layer.sqlite.database.manager import (
     connect_database,
     database_path,
-    initialize_database,
 )
 from branespace.data_layer.sqlite.governance.permissions.scoped_store import (
     SQLiteScopedPermissionGrantStore,
@@ -41,6 +43,7 @@ from branespace.kernel.domain.governance.scoped_permissions import (
     ScopedPermissionGrantStatus,
 )
 from branespace.kernel.domain.models.model_inference import MODEL_INFER_CAPABILITY_NAME
+from branespace.kernel.ports.agents.conversation_storage import ConversationStorageError
 from branespace.kernel.ports.substrate.transactions import TransactionCommitOutcomeUnknownError
 from branespace.kernel.services.permissions.grants import PermissionGrantService
 from branespace.kernel.services.permissions.scoped_grants import ScopedPermissionGrantService
@@ -68,7 +71,7 @@ class AgentRunAuthorityCommandTests(unittest.TestCase):
             with patch.object(
                 authority_commands,
                 "load_plugin_runtime_providers",
-                return_value=snapshot,
+                side_effect=published_runtime(app_home, snapshot),
             ) as load_runtime:
                 result = grant_agent_run_authority(**command_arguments(app_home))
 
@@ -122,7 +125,7 @@ class AgentRunAuthorityCommandTests(unittest.TestCase):
             with patch.object(
                 authority_commands,
                 "load_plugin_runtime_providers",
-                return_value=runtime_snapshot(),
+                side_effect=published_runtime(app_home, runtime_snapshot()),
             ):
                 first = grant_agent_run_authority(**command_arguments(app_home))
                 second = grant_agent_run_authority(**command_arguments(app_home))
@@ -158,7 +161,7 @@ class AgentRunAuthorityCommandTests(unittest.TestCase):
             with patch.object(
                 authority_commands,
                 "load_plugin_runtime_providers",
-                return_value=runtime_snapshot(),
+                side_effect=published_runtime(app_home, runtime_snapshot()),
             ):
                 exact = grant_agent_run_authority(**command_arguments(app_home))
                 other = grant_agent_run_authority(
@@ -195,7 +198,7 @@ class AgentRunAuthorityCommandTests(unittest.TestCase):
             with patch.object(
                 authority_commands,
                 "load_plugin_runtime_providers",
-                return_value=runtime_snapshot(),
+                side_effect=published_runtime(app_home, runtime_snapshot()),
             ):
                 result = revoke_agent_run_authority(**command_arguments(app_home))
 
@@ -218,14 +221,17 @@ class AgentRunAuthorityCommandTests(unittest.TestCase):
             with patch.object(
                 authority_commands,
                 "load_plugin_runtime_providers",
-                return_value=runtime_snapshot(),
+                side_effect=published_runtime(app_home, runtime_snapshot()),
             ):
                 original = grant_agent_run_authority(**command_arguments(app_home))
             with patch.object(
                 authority_commands,
                 "load_plugin_runtime_providers",
-                return_value=runtime_snapshot(
-                    agent_manifest_digest="sha256:" + ("9" * 64),
+                side_effect=published_runtime(
+                    app_home,
+                    runtime_snapshot(
+                        agent_manifest_digest="sha256:" + ("9" * 64),
+                    ),
                 ),
             ):
                 drifted = grant_agent_run_authority(**command_arguments(app_home))
@@ -259,6 +265,7 @@ class AgentRunAuthorityCommandTests(unittest.TestCase):
             ):
                 command(
                     home=None,
+                    storage_provider=object(),
                     caller_plugin_id="",
                     agent_provider_id="",
                     model_provider_id="",
@@ -292,12 +299,12 @@ class AgentRunAuthorityCommandTests(unittest.TestCase):
             for command, method_name, expected_reason in (
                 (
                     grant_agent_run_authority,
-                    "grant",
+                    "grant_in_current_transaction",
                     AUTHORITY_GRANT_OUTCOME_UNKNOWN_REASON,
                 ),
                 (
                     revoke_agent_run_authority,
-                    "revoke",
+                    "revoke_in_current_transaction",
                     AUTHORITY_REVOKE_OUTCOME_UNKNOWN_REASON,
                 ),
             ):
@@ -306,7 +313,7 @@ class AgentRunAuthorityCommandTests(unittest.TestCase):
                     patch.object(
                         authority_commands,
                         "load_plugin_runtime_providers",
-                        return_value=runtime_snapshot(),
+                        side_effect=published_runtime(app_home, runtime_snapshot()),
                     ),
                     patch.object(
                         ScopedPermissionGrantService,
@@ -328,21 +335,29 @@ class AgentRunAuthorityCommandTests(unittest.TestCase):
     def test_database_failures_are_fixed_and_do_not_expose_driver_details(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             app_home = initialized_home(tmpdir)
-            for command, expected_reason in (
-                (grant_agent_run_authority, AUTHORITY_GRANT_FAILED_REASON),
-                (revoke_agent_run_authority, AUTHORITY_REVOKE_FAILED_REASON),
+            for command, method, expected_reason in (
+                (
+                    grant_agent_run_authority,
+                    "grant_in_current_transaction",
+                    AUTHORITY_GRANT_FAILED_REASON,
+                ),
+                (
+                    revoke_agent_run_authority,
+                    "revoke_in_current_transaction",
+                    AUTHORITY_REVOKE_FAILED_REASON,
+                ),
             ):
                 with (
                     self.subTest(command=command.__name__),
                     patch.object(
                         authority_commands,
                         "load_plugin_runtime_providers",
-                        return_value=runtime_snapshot(),
+                        side_effect=published_runtime(app_home, runtime_snapshot()),
                     ),
                     patch.object(
-                        authority_commands,
-                        "connect_database",
-                        side_effect=sqlite3.OperationalError("PRIVATE_DATABASE_DETAIL"),
+                        ScopedPermissionGrantService,
+                        method,
+                        side_effect=ConversationStorageError("PRIVATE_DATABASE_DETAIL"),
                     ),
                     self.assertRaises(AgentRunAuthorityCommandError) as raised,
                 ):
@@ -352,15 +367,43 @@ class AgentRunAuthorityCommandTests(unittest.TestCase):
                 self.assertNotIn("PRIVATE_DATABASE_DETAIL", str(raised.exception))
 
 
+def published_runtime(home, snapshot):
+    def load(*, storage_provider, **arguments):
+        from dataclasses import replace
+
+        with storage_provider.session(readonly=True) as session, session.read_snapshot():
+            history = session.history.require_current(None)
+            cursor = session.preparation_changes.read(runtime_only=True).cursor
+        snapshot.active_capabilities.seal()
+        return replace(
+            snapshot,
+            _publication_metadata=RuntimePublicationMetadata(
+                cursor=cursor,
+                home=home.resolve(),
+                storage_provider=storage_provider,
+                source_records=(),
+                source_errors=(),
+                source_conflicts=(),
+                releases=(),
+                activation_namespace=(),
+                activation_candidates=(),
+                history=history,
+            ),
+        )
+
+    return load
+
+
 def initialized_home(tmpdir: str) -> Path:
     app_home = Path(tmpdir) / "home"
-    initialize_database(app_home)
+    initialize_selected_core(app_home)
     return app_home
 
 
 def command_arguments(app_home: Path, *, model_id: str = MODEL_ID) -> dict[str, object]:
     return {
         "home": app_home,
+        "storage_provider": select_core_storage(app_home).conversation_storage(),
         "caller_plugin_id": CALLER_PLUGIN_ID,
         "agent_provider_id": AGENT_PROVIDER_ID,
         "model_provider_id": MODEL_PROVIDER_ID,

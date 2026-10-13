@@ -6,8 +6,6 @@ from typing import Protocol
 
 from branespace.app.services.governance.secrets import SecretCommandError
 from branespace.bootstrap.adapters.secrets.registry import default_secret_vault_registry
-from branespace.data_layer.sqlite.substrate.events.store import SQLiteEventStore
-from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
 from branespace.kernel.domain.substrate.connections import (
     ConnectionOrigin,
     ConnectionRecord,
@@ -28,6 +26,7 @@ from branespace.kernel.domain.substrate.secrets import (
 from branespace.kernel.domain.substrate.secrets import (
     validate_requirement_name as validate_secret_requirement_name,
 )
+from branespace.kernel.ports.agents.conversation_storage import ConversationEventStore
 from branespace.kernel.ports.substrate.secrets import SecretVaultError
 from branespace.kernel.services.connections.service import (
     ConnectionDeleteResult,
@@ -62,7 +61,7 @@ def is_generated_connection_secret_ref_shape(*, connection_id: str, secret_ref: 
 def owned_generated_secret_refs_for_record(
     record: ConnectionRecord,
     *,
-    event_store: SQLiteEventStore,
+    event_store: ConversationEventStore,
 ) -> tuple[OwnedGeneratedSecretRef, ...]:
     provenances = bound_stored_secret_provenances(event_store)
     owned_refs: list[OwnedGeneratedSecretRef] = []
@@ -113,7 +112,7 @@ def generated_connection_secret_ref_candidate(
 
 
 def bound_stored_secret_provenances(
-    event_store: SQLiteEventStore,
+    event_store: ConversationEventStore,
 ) -> frozenset[tuple[str, str, str]]:
     provenances: set[tuple[str, str, str]] = set()
     for event in event_store.list_events_by_type(event_types=(SECRET_STORED_EVENT_TYPE,)):
@@ -153,34 +152,30 @@ def delete_owned_generated_secret_refs(
 
 def delete_connection_with_secret_events(
     *,
-    connection,
+    storage_session,
+    scope,
     service: ConnectionLifecycleService,
     owned_secret_refs: Iterable[OwnedGeneratedSecretRef],
     connection_id: str,
     connection_origin: ConnectionOrigin,
     secret_origin: SecretOrigin,
     actor_id: str | None,
-    require_local_cleanup=None,
 ) -> ConnectionDeleteResult:
-    event_store = SQLiteEventStore(connection)
-    transactions = SQLiteUnitOfWork(connection)
-    with transactions.transaction():
-        if require_local_cleanup is not None and require_local_cleanup() is not None:
-            raise SecretCommandError("connection credential cleanup is incomplete.")
-        for owned_ref in owned_secret_refs:
-            event_store.append(
-                event_type=SECRET_DELETED_EVENT_TYPE,
-                actor_id=actor_id,
-                source=SECRET_EVENT_SOURCE,
-                payload=secret_deleted_payload(
-                    secret_ref=str(owned_ref.secret_ref),
-                    connection_id=connection_id,
-                    requirement_name=owned_ref.requirement_name,
-                    origin=secret_origin,
-                ),
-            )
-        return service.delete_in_current_transaction(
-            connection_id=connection_id,
-            origin=connection_origin,
+    storage_session.require_participants(scope)
+    for owned_ref in owned_secret_refs:
+        storage_session.events.append(
+            event_type=SECRET_DELETED_EVENT_TYPE,
             actor_id=actor_id,
+            source=SECRET_EVENT_SOURCE,
+            payload=secret_deleted_payload(
+                secret_ref=str(owned_ref.secret_ref),
+                connection_id=connection_id,
+                requirement_name=owned_ref.requirement_name,
+                origin=secret_origin,
+            ),
         )
+    return service.delete_in_current_transaction(
+        connection_id=connection_id,
+        origin=connection_origin,
+        actor_id=actor_id,
+    )

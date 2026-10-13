@@ -1,0 +1,446 @@
+"""Admit a complete startup profile, never infer eligibility from a driver proof."""
+
+import hashlib
+from dataclasses import dataclass
+from functools import lru_cache
+from importlib import resources
+from pathlib import Path
+from uuid import uuid4
+
+from branespace.bootstrap.home.paths import ensure_home, resolve_home
+from branespace.bootstrap.storage.binding import CoreStorageBinding
+from branespace.bootstrap.storage.credential_resolver import BootCredentialResolver
+from branespace.bootstrap.storage.destination import publish_destination, read_destination
+from branespace.bootstrap.storage.files import publish_binding, read_bindings
+from branespace.bootstrap.storage.maintenance import (
+    capture_settled_binding,
+    require_settled_maintenance,
+)
+from branespace.bootstrap.storage.runtime import (
+    StorageMaintenanceCustody,
+    personal_storage_runtime,
+    require_storage_maintenance,
+)
+from branespace.kernel.domain.substrate.storage import CoreStorageUnavailable
+from branespace.kernel.ports.agents.conversation_storage import ConversationStorageProvider
+from branespace.kernel.ports.extensions.configuration import PluginConfigurationProvider
+from branespace.kernel.ports.governance.browser_bindings import LocalShellBrowserBindingStore
+from branespace.kernel.ports.substrate.native_stats import NativeStatsRepository
+from branespace.kernel.ports.substrate.storage import CoreStorageBootstrap
+from branespace.plugin_api.infrastructure.core_storage_v1 import (
+    CORE_STORAGE_CONTRACT,
+    CoreStorageContext,
+    CoreStorageFactory,
+    CoreStorageServices,
+)
+
+from .providers import CoreStorageOperationResult, StorageProviderEligibility
+
+BUNDLED_SQLITE_PROVIDER = "branespace.storage.sqlite.bundled"
+FULL_CORE_PROFILE = "personal-core.v1"
+MANAGED_MODEL_PROFILE = "managed-core.model-only.v1"
+BUNDLED_POSTGRESQL_PROVIDER = "branespace.storage.postgresql.bundled"
+BUNDLED_ORACLE_PROVIDER = "branespace.storage.oracle.bundled"
+BUNDLED_MYSQL_PROVIDER = "branespace.storage.mysql.bundled"
+BUNDLED_SQLSERVER_PROVIDER = "branespace.storage.sqlserver.bundled"
+
+
+@dataclass(frozen=True, slots=True)
+class _AdmittedProvider:
+    eligibility: StorageProviderEligibility
+    factory: CoreStorageFactory
+
+    def compose(self, home, binding, vault, *, destination_bytes=None):
+        if binding.destination_digest is None:
+            destination = home / binding.destination
+        elif destination_bytes is not None:
+            destination = destination_bytes
+        else:
+            destination = read_destination(home, binding.destination_digest)
+        credentials = BootCredentialResolver(home, None) if vault is None else vault
+        credentials.require_home(home)
+        return self.factory(CoreStorageContext(binding.admitted_revision, destination, credentials))
+
+
+def _binding_descriptor(binding: CoreStorageBinding, home: Path) -> StorageProviderEligibility:
+    engines = {
+        BUNDLED_SQLITE_PROVIDER: "sqlite",
+        BUNDLED_POSTGRESQL_PROVIDER: "postgresql",
+        BUNDLED_ORACLE_PROVIDER: "oracle",
+        BUNDLED_MYSQL_PROVIDER: "mysql",
+        BUNDLED_SQLSERVER_PROVIDER: "sqlserver",
+    }
+    engine = engines.get(binding.provider_id)
+    if binding.profile != FULL_CORE_PROFILE:
+        raise CoreStorageUnavailable(
+            "Selected storage provider is not admitted for this Core profile."
+        )
+    if engine is None:
+        from .packages import admitted_package
+
+        descriptor, _ = admitted_package(home, binding.provider_id)
+    else:
+        descriptor = admitted_provider(engine=engine)
+    if (binding.provider_id, binding.profile, binding.contract_id, binding.destination) != (
+        descriptor.provider_id,
+        descriptor.profile,
+        descriptor.contract_id,
+        descriptor.destination,
+    ):
+        raise CoreStorageUnavailable(
+            "Selected storage provider is not admitted for this Core profile."
+        )
+    if (descriptor.destination_kind == "local-path") != (binding.destination_digest is None):
+        raise CoreStorageUnavailable("Selected Core destination binding is invalid.")
+    return descriptor
+
+
+def _selected_provider(binding: CoreStorageBinding, home: Path) -> _AdmittedProvider:
+    # Deliberate host allow-list: a binding never supplies a module/import path.
+    descriptor = _binding_descriptor(binding, home)
+    if binding.artifact_digest != descriptor.artifact_digest:
+        raise CoreStorageUnavailable(
+            "Selected storage artifact changed; stop Core and run branespace storage-maintain "
+            "for this home to admit the new artifact explicitly."
+        )
+    if descriptor.provider_id not in (
+        BUNDLED_SQLITE_PROVIDER,
+        BUNDLED_POSTGRESQL_PROVIDER,
+        BUNDLED_ORACLE_PROVIDER,
+        BUNDLED_MYSQL_PROVIDER,
+        BUNDLED_SQLSERVER_PROVIDER,
+    ):
+        from .packages import admitted_package
+
+        admitted, factory = admitted_package(home, descriptor.provider_id)
+        if admitted != descriptor:
+            raise CoreStorageUnavailable("Storage package admission changed during selection.")
+        return _AdmittedProvider(descriptor, factory)
+    if descriptor.provider_id == BUNDLED_SQLITE_PROVIDER:
+        from branespace.data_layer.sqlite.runtime.provider import compose_core_storage
+
+        return _AdmittedProvider(descriptor, compose_core_storage)
+    if descriptor.provider_id == BUNDLED_ORACLE_PROVIDER:
+        from branespace.data_layer.oracle.runtime.provider import compose_core_storage
+
+        return _AdmittedProvider(descriptor, compose_core_storage)
+    if descriptor.provider_id == BUNDLED_MYSQL_PROVIDER:
+        from branespace.data_layer.mysql.runtime.provider import compose_core_storage
+
+        return _AdmittedProvider(descriptor, compose_core_storage)
+    if descriptor.provider_id == BUNDLED_SQLSERVER_PROVIDER:
+        from branespace.data_layer.sqlserver.runtime.provider import compose_core_storage
+
+        return _AdmittedProvider(descriptor, compose_core_storage)
+    from branespace.data_layer.postgresql.runtime.provider import compose_core_storage
+
+    return _AdmittedProvider(descriptor, compose_core_storage)
+
+
+def _artifact_digest(root) -> str:
+    """Hash admitted package resources identically from a source tree or wheel.
+
+    The bundled provider imports host kernel/plugin contracts. Include the whole
+    Core Python/resource package, not merely its driver entrypoint. Package paths
+    and bytes count; filesystem roots, pycache and build outputs do not.
+    """
+    digest = hashlib.sha256()
+
+    def visit(directory, prefix=""):
+        for item in sorted(directory.iterdir(), key=lambda entry: entry.name):
+            if item.name in {"__pycache__", ".git", "dist", "build"}:
+                continue
+            if isinstance(item, Path) and item.is_symlink():
+                raise CoreStorageUnavailable("Bundled storage artifact contains an indirect path.")
+            relative = prefix + item.name
+            if item.is_dir():
+                visit(item, relative + "/")
+            elif item.is_file() and item.name.endswith((".py", ".sql", ".json")):
+                name, content = relative.encode(), item.read_bytes()
+                digest.update(len(name).to_bytes(8))
+                digest.update(name)
+                digest.update(len(content).to_bytes(8))
+                digest.update(content)
+
+    visit(root)
+    return digest.hexdigest()
+
+
+@lru_cache(maxsize=8)
+def admitted_provider(
+    profile: str = FULL_CORE_PROFILE, *, engine: str | None = None
+) -> StorageProviderEligibility:
+    if engine is None:
+        engine = "postgresql" if profile == MANAGED_MODEL_PROFILE else "sqlite"
+    remote = {
+        "postgresql": BUNDLED_POSTGRESQL_PROVIDER,
+        "oracle": BUNDLED_ORACLE_PROVIDER,
+        "mysql": BUNDLED_MYSQL_PROVIDER,
+        "sqlserver": BUNDLED_SQLSERVER_PROVIDER,
+    }
+    if engine in remote and profile in (FULL_CORE_PROFILE, MANAGED_MODEL_PROFILE):
+        from branespace.bootstrap.storage.destination import DESTINATION_REFERENCE
+
+        return StorageProviderEligibility(
+            remote[engine],
+            engine,
+            profile,
+            CORE_STORAGE_CONTRACT,
+            _artifact_digest(resources.files("branespace")),
+            DESTINATION_REFERENCE,
+            "coordinates",
+        )
+    if engine != "sqlite" or profile != FULL_CORE_PROFILE:
+        raise CoreStorageUnavailable("Requested Core storage profile is not admitted.")
+    from branespace.data_layer.sqlite.database.manager import DEFAULT_DB_FILENAME
+
+    return StorageProviderEligibility(
+        BUNDLED_SQLITE_PROVIDER,
+        "sqlite",
+        FULL_CORE_PROFILE,
+        CORE_STORAGE_CONTRACT,
+        _artifact_digest(resources.files("branespace")),
+        f"data/{DEFAULT_DB_FILENAME}",
+    )
+
+
+@dataclass(frozen=True, slots=True)
+class SelectedCoreStorage:
+    home: Path
+    binding: CoreStorageBinding
+    bootstrap: CoreStorageBootstrap
+    _services: CoreStorageServices
+    engine: str
+
+    def native_statistics_repository(self) -> NativeStatsRepository:
+        return self._services.statistics
+
+    def browser_binding_storage(self) -> LocalShellBrowserBindingStore:
+        return self._services.browser_bindings
+
+    def conversation_storage(self) -> ConversationStorageProvider:
+        return self._services.conversations
+
+    def plugin_configuration_storage(self) -> PluginConfigurationProvider:
+        return self._services.configuration
+
+
+def select_core_storage(
+    home: Path, *, vault: BootCredentialResolver | None = None
+) -> SelectedCoreStorage:
+    home = resolve_home(home)
+    try:
+        _, current = read_bindings(home)
+        if current is None:
+            raise CoreStorageUnavailable(
+                "Core storage initialization is incomplete; run branespace init for this home."
+            )
+        provider = _selected_provider(current, home)
+        require_settled_maintenance(home, current)
+        services = provider.compose(home, current, vault)
+        services.bootstrap.require_ready(current.identity)
+        services.require_revision()
+        return SelectedCoreStorage(
+            home, current, services.bootstrap, services, provider.eligibility.engine
+        )
+    except CoreStorageUnavailable:
+        raise
+    except Exception as exc:
+        raise CoreStorageUnavailable(
+            "Selected Core storage is unavailable; recovery is required."
+        ) from exc
+
+
+def capture_native_statistics_repository(home: Path) -> NativeStatsRepository:
+    """Pin optional reporting before an effect without opening its database.
+
+    This captures a configured destination, not storage readiness. The adapter
+    must validate the exact canonical identity and admission inside each later
+    operation, so optional recording never follows a replacement selection.
+    """
+    home = resolve_home(home)
+    current = capture_settled_binding(home)
+    provider = _selected_provider(current, home)
+    return provider.compose(home, current, None).statistics
+
+
+def initialize_selected_core(
+    home: Path,
+    *,
+    engine: str | None = None,
+    destination: Path | None = None,
+    provider_id: str | None = None,
+) -> CoreStorageOperationResult:
+    """Select once for a fresh home or settle its exact retained initialization."""
+    try:
+        home = resolve_home(home)
+        config = home / "config"
+        staged, current = (
+            read_bindings(home, initializing=True)
+            if config.exists() or config.is_symlink()
+            else (None, None)
+        )
+        retained = current or staged
+        if retained is not None:
+            descriptor = _binding_descriptor(retained, home)
+            if engine is not None and engine != descriptor.engine:
+                raise CoreStorageUnavailable(
+                    "An initialized home cannot select another storage engine."
+                )
+            if provider_id is not None and provider_id != descriptor.provider_id:
+                raise CoreStorageUnavailable("An initialized home cannot select another provider.")
+        elif provider_id is not None:
+            from .packages import admitted_package
+
+            descriptor, _ = admitted_package(home, provider_id)
+            if engine is not None and descriptor.engine != engine:
+                raise CoreStorageUnavailable(
+                    "Storage provider does not implement the requested engine."
+                )
+        else:
+            descriptor = admitted_provider(engine=engine)
+        contents = None
+        if descriptor.destination_kind == "coordinates":
+            if destination is not None:
+                from .destination_input import load_destination_bytes
+
+                contents = load_destination_bytes(destination)
+            elif retained is not None:
+                contents = read_destination(home, retained.destination_digest)
+            else:
+                raise CoreStorageUnavailable(
+                    "Selected storage initialization requires a private destination file."
+                )
+        elif destination is not None:
+            raise CoreStorageUnavailable(
+                "Selected local storage does not accept remote destination coordinates."
+            )
+        home = ensure_home(home)
+        with personal_storage_runtime(home):
+            return _initialize_admitted_core(home, descriptor, destination=contents)
+    except CoreStorageUnavailable:
+        raise
+    except Exception as exc:
+        raise CoreStorageUnavailable(
+            "Core storage initialization is unsettled; inspect the staged intent before retrying."
+        ) from exc
+
+
+def _initialize_admitted_core(
+    home: Path,
+    descriptor: StorageProviderEligibility,
+    *,
+    expected_binding: CoreStorageBinding | None = None,
+    destination: bytes | None = None,
+    vault: BootCredentialResolver | None = None,
+) -> CoreStorageOperationResult:
+    if expected_binding is None:
+        from branespace.bootstrap.storage.credential_intents import read_setup_custody
+
+        active = read_setup_custody(home).active
+        if active is not None and active.state != "published":
+            raise CoreStorageUnavailable(
+                "Native setup requires explicit reconciliation of its saved intent."
+            )
+    staged, current = read_bindings(home, initializing=True)
+    retained = current or staged
+    if retained is not None and _binding_descriptor(retained, home) != descriptor:
+        raise CoreStorageUnavailable(
+            "Core storage selection differs from the requested initialization."
+        )
+    if expected_binding is not None:
+        _selected_provider(expected_binding, home)
+        destination_digest = (
+            None if destination is None else hashlib.sha256(destination).hexdigest()
+        )
+        if destination_digest != expected_binding.destination_digest:
+            raise CoreStorageUnavailable("Core destination differs from its exact setup intent.")
+        if (
+            expected_binding.selection_revision != 1
+            or (staged is not None and staged != expected_binding)
+            or (current is not None and current != expected_binding)
+        ):
+            raise CoreStorageUnavailable("Core initialization differs from its setup intent.")
+    if current is not None:
+        if (
+            destination is not None
+            and read_destination(home, current.destination_digest) != destination
+        ):
+            raise CoreStorageUnavailable("Core destination differs from its admitted binding.")
+        selected = select_core_storage(home, vault=vault)
+        return CoreStorageOperationResult(descriptor.engine, selected._services.location, 0)
+    if (
+        destination is None
+        and staged is None
+        and (
+            (home / descriptor.destination).exists() or (home / descriptor.destination).is_symlink()
+        )
+    ):
+        staged, current = read_bindings(home)
+        if staged is None:
+            raise CoreStorageUnavailable(
+                "Existing data has no Core storage binding; refusing adoption."
+            )
+    digest = None if destination is None else hashlib.sha256(destination).hexdigest()
+    if staged is None:
+        candidate = expected_binding or CoreStorageBinding(
+            provider_id=descriptor.provider_id,
+            profile=descriptor.profile,
+            contract_id=descriptor.contract_id,
+            artifact_digest=descriptor.artifact_digest,
+            initial_artifact_digest=descriptor.artifact_digest,
+            destination=descriptor.destination,
+            destination_digest=digest,
+            store_id=str(uuid4()),
+            history_id=str(uuid4()),
+            initialization_id=str(uuid4()),
+        )
+        # A factory validates its own closed non-secret destination schema before
+        # the host persists coordinates. Composition cannot open a DB or read credentials.
+        _selected_provider(candidate, home).compose(
+            home, candidate, vault, destination_bytes=destination
+        )
+        if destination is not None:
+            publish_destination(home, destination)
+        staged = publish_binding(home, candidate)
+    if _binding_descriptor(staged, home) != descriptor or staged.destination_digest != digest:
+        raise CoreStorageUnavailable("Core selection differs from its staged initialization.")
+    provider = _selected_provider(staged, home)
+    services = provider.compose(home, staged, vault)
+    applied = services.bootstrap.initialize(staged.identity)
+    from branespace.app.services.governance.identity.local import (
+        initialize_local_identity_in_session,
+    )
+
+    with services.conversations.session() as session, session.transaction() as scope:
+        initialize_local_identity_in_session(session, scope=scope)
+    services.bootstrap.require_ready(staged.identity)
+    services.require_revision()
+    if publish_binding(home, staged, current=True) != staged:
+        raise CoreStorageUnavailable("Core storage selection changed during initialization.")
+    select_core_storage(home, vault=vault)
+    return CoreStorageOperationResult(descriptor.engine, services.location, applied)
+
+
+def initialize_selected_core_under_maintenance(
+    home: Path,
+    *,
+    custody: StorageMaintenanceCustody,
+    expected_binding: CoreStorageBinding,
+    destination: bytes | None = None,
+    vault: BootCredentialResolver | None = None,
+) -> CoreStorageOperationResult:
+    """Use the same initializer while a native setup owner retains exclusion."""
+    require_storage_maintenance(custody, home)
+    try:
+        return _initialize_admitted_core(
+            home,
+            _binding_descriptor(expected_binding, home),
+            expected_binding=expected_binding,
+            destination=destination,
+            vault=vault,
+        )
+    except CoreStorageUnavailable:
+        raise
+    except Exception as exc:
+        raise CoreStorageUnavailable("Core initialization requires exact setup recovery.") from exc

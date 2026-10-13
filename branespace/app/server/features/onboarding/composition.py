@@ -7,6 +7,9 @@ from pathlib import Path
 from branespace.app.services.agents.tools.native.provider_options import (
     list_available_agent_tool_provider_options,
 )
+from branespace.app.services.extensions.management.lifecycle.activity import (
+    selected_agent_activity_reader,
+)
 from branespace.app.services.extensions.management.lifecycle.admission import (
     PluginLifecycleAdmission,
     PluginLifecycleAdmissionUnavailable,
@@ -21,9 +24,9 @@ from branespace.app.services.onboarding import (
     inspect_onboarding,
     prepare_onboarding_provider,
 )
-from branespace.data_layer.sqlite.database.manager import database_path
-from branespace.data_layer.sqlite.extensions.plugins.agent_activity import (
-    has_pending_agent_activity,
+from branespace.app.services.onboarding.storage import (
+    OnboardingStorage,
+    select_onboarding_storage,
 )
 from branespace.kernel.domain.governance.commands import LOCAL_HTTP_COMMAND_ORIGIN
 from branespace.kernel.domain.tools.capabilities.image_generation_v2 import (
@@ -61,7 +64,17 @@ class AppOnboardingReader:
         plugin_source_roots: Iterable[str | Path],
         runtime_loaded_plugin_ids: Iterable[str] = (),
         mounted_runtime: MountedPluginRuntime | None = None,
+        storage_provider=None,
+        storage_context: OnboardingStorage | None = None,
     ) -> None:
+        if storage_provider is not None and storage_context is not None:
+            raise ValueError("onboarding storage sources are mutually exclusive")
+        self._storage = (
+            select_onboarding_storage(app_home, storage_provider)
+            if storage_context is None
+            else storage_context
+        )
+        self._storage_provider = self._storage.provider
         self._app_home = app_home
         self._plugin_source_roots = tuple(Path(root) for root in plugin_source_roots)
         self._runtime_loaded_plugin_ids = tuple(runtime_loaded_plugin_ids)
@@ -72,11 +85,13 @@ class AppOnboardingReader:
             discover_native_tool_options,
         )
 
+        self._require_native_tool_storage()
         if self._mounted_runtime is None:
             raise OnboardingReaderUnavailable
         return tuple(
             NativeToolCandidateProjection(**asdict(item))
             for item in discover_native_tool_options(
+                storage_provider=self._storage_provider,
                 app_home=self._app_home,
                 source_roots=self._plugin_source_roots,
                 mounted_runtime=self._mounted_runtime,
@@ -88,9 +103,11 @@ class AppOnboardingReader:
             check_native_tool_compatibility,
         )
 
+        self._require_native_tool_storage()
         if self._mounted_runtime is None:
             raise OnboardingReaderUnavailable
         state = check_native_tool_compatibility(
+            storage_provider=self._storage_provider,
             app_home=self._app_home,
             source_roots=self._plugin_source_roots,
             mounted_runtime=self._mounted_runtime,
@@ -100,6 +117,7 @@ class AppOnboardingReader:
 
     def list_native_tool_options(self) -> tuple[NativeToolOptionProjection, ...]:
         """Project current provider-owned targets; listing grants no tool authority."""
+        self._require_native_tool_storage()
         mounted = self._mounted_runtime
         if mounted is None:
             raise OnboardingReaderUnavailable
@@ -161,9 +179,16 @@ class AppOnboardingReader:
             )
         )
 
+    def _require_native_tool_storage(self):
+        try:
+            self._storage.require_full_apply()
+        except OnboardingCommandError:
+            raise OnboardingReaderUnavailable from None
+
     def inspect(self) -> OnboardingProjection:
         try:
             result = inspect_onboarding(
+                storage_provider=self._storage_provider,
                 home=self._app_home,
                 plugin_source_roots=self._plugin_source_roots,
                 runtime_loaded_plugin_ids=self._runtime_loaded_plugin_ids,
@@ -215,9 +240,16 @@ class AppOnboardingCommand:
         runtime_loaded_plugin_ids: Iterable[str] = (),
         mounted_runtime: MountedPluginRuntime | None = None,
         lifecycle_admission: PluginLifecycleAdmission | None = None,
+        storage_context: OnboardingStorage,
     ) -> None:
+        if storage_context is None:
+            raise TypeError("Onboarding commands require a storage context.")
+        self._storage = storage_context
         self._lifecycle_admission = lifecycle_admission or PluginLifecycleAdmission(
-            has_pending_activity=lambda: has_pending_agent_activity(database_path(app_home)),
+            has_pending_activity=selected_agent_activity_reader(
+                app_home,
+                storage_provider=self._storage.provider,
+            ),
         )
         self._app_home = app_home
         self._plugin_source_roots = tuple(Path(root) for root in plugin_source_roots)
@@ -234,6 +266,7 @@ class AppOnboardingCommand:
         try:
             result = self._lifecycle_admission.change_plugin(
                 prepare_onboarding_provider,
+                storage_context=self._storage,
                 home=self._app_home,
                 plugin_source_roots=self._plugin_source_roots,
                 provider_key=provider_key,
@@ -247,6 +280,12 @@ class AppOnboardingCommand:
             raise OnboardingCommandRejected(failure_code="plugin_agent_activity") from None
         except PluginLifecycleAdmissionUnavailable:
             raise OnboardingCommandRejected(failure_code="plugin_activity_unavailable") from None
+        except OnboardingCommandOutcomeUnknown as exc:
+            raise HttpOnboardingCommandOutcomeUnknown(
+                failure_code=exc.failure_code,
+                completed_steps=exc.completed_steps,
+                repair_plugin_ids=exc.repair_plugin_ids,
+            ) from None
         except OnboardingCommandError as exc:
             raise OnboardingCommandRejected(
                 failure_code=exc.failure_code,
@@ -276,6 +315,7 @@ class AppOnboardingCommand:
         try:
             result = self._lifecycle_admission.change_plugin(
                 apply_onboarding,
+                storage_context=self._storage,
                 home=self._app_home,
                 plugin_source_roots=self._plugin_source_roots,
                 inference_provider_key=inference_provider_key,

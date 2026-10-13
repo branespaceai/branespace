@@ -1,21 +1,18 @@
 from __future__ import annotations
 
+from contextlib import contextmanager
 from pathlib import Path
 
+from branespace.app.runtime.storage.selection import select_core_storage
 from branespace.bootstrap.home.paths import resolve_home
-from branespace.data_layer.sqlite.database.manager import database_path
-from branespace.data_layer.sqlite.extensions.runtime.store import (
-    RuntimeReadError,
-    read_jobs,
-    read_moves_for_run,
-    read_runs_for_job,
-)
 from branespace.kernel.domain.extensions.runtime import (
     Job,
     Move,
     Run,
     require_non_empty,
 )
+from branespace.kernel.ports.agents.conversation_storage import ConversationStorageProvider
+from branespace.kernel.ports.extensions.runtime import RUNTIME_READ_FAILED_REASON, RuntimeReadError
 
 from .dtos import JobListResult, JobResult, MoveListResult, MoveResult, RunListResult, RunResult
 
@@ -27,26 +24,17 @@ def list_jobs(
     *,
     home: Path | None,
     limit: int = DEFAULT_RUNTIME_LIMIT,
+    storage_provider: ConversationStorageProvider | None = None,
 ) -> JobListResult:
     app_home = resolve_home(home)
     normalized_limit = validate_limit(limit)
-    db_path = database_path(app_home)
-
-    if not db_path.is_file():
-        return JobListResult(
-            app_home=app_home,
-            database_error="database missing",
-            limit=normalized_limit,
-            returned_count=0,
-            jobs=(),
-        )
-
     try:
-        jobs = read_jobs(db_path, limit=normalized_limit)
-    except RuntimeReadError as exc:
+        with _runtime_reader(app_home, storage_provider) as store:
+            jobs = store.read_jobs(limit=normalized_limit)
+    except Exception as exc:
         return JobListResult(
             app_home=app_home,
-            database_error=str(exc),
+            database_error=_read_error(exc),
             limit=normalized_limit,
             returned_count=0,
             jobs=(),
@@ -67,32 +55,18 @@ def list_runs(
     home: Path | None,
     job_id: str,
     limit: int = DEFAULT_RUNTIME_LIMIT,
+    storage_provider: ConversationStorageProvider | None = None,
 ) -> RunListResult:
     app_home = resolve_home(home)
     normalized_job_id = require_non_empty("job_id", job_id)
     normalized_limit = validate_limit(limit)
-    db_path = database_path(app_home)
-
-    if not db_path.is_file():
-        return RunListResult(
-            app_home=app_home,
-            database_error="database missing",
-            job_id=normalized_job_id,
-            limit=normalized_limit,
-            returned_count=0,
-            runs=(),
-        )
-
     try:
-        runs = read_runs_for_job(
-            db_path,
-            job_id=normalized_job_id,
-            limit=normalized_limit,
-        )
-    except RuntimeReadError as exc:
+        with _runtime_reader(app_home, storage_provider) as store:
+            runs = store.read_runs_for_job(job_id=normalized_job_id, limit=normalized_limit)
+    except Exception as exc:
         return RunListResult(
             app_home=app_home,
-            database_error=str(exc),
+            database_error=_read_error(exc),
             job_id=normalized_job_id,
             limit=normalized_limit,
             returned_count=0,
@@ -115,32 +89,18 @@ def list_moves(
     home: Path | None,
     run_id: str,
     limit: int = DEFAULT_RUNTIME_LIMIT,
+    storage_provider: ConversationStorageProvider | None = None,
 ) -> MoveListResult:
     app_home = resolve_home(home)
     normalized_run_id = require_non_empty("run_id", run_id)
     normalized_limit = validate_limit(limit)
-    db_path = database_path(app_home)
-
-    if not db_path.is_file():
-        return MoveListResult(
-            app_home=app_home,
-            database_error="database missing",
-            run_id=normalized_run_id,
-            limit=normalized_limit,
-            returned_count=0,
-            moves=(),
-        )
-
     try:
-        moves = read_moves_for_run(
-            db_path,
-            run_id=normalized_run_id,
-            limit=normalized_limit,
-        )
-    except RuntimeReadError as exc:
+        with _runtime_reader(app_home, storage_provider) as store:
+            moves = store.read_moves_for_run(run_id=normalized_run_id, limit=normalized_limit)
+    except Exception as exc:
         return MoveListResult(
             app_home=app_home,
-            database_error=str(exc),
+            database_error=_read_error(exc),
             run_id=normalized_run_id,
             limit=normalized_limit,
             returned_count=0,
@@ -156,6 +116,27 @@ def list_moves(
         returned_count=len(move_results),
         moves=move_results,
     )
+
+
+@contextmanager
+def _runtime_reader(home, storage_provider):
+    provider = (
+        select_core_storage(home).conversation_storage()
+        if storage_provider is None
+        else storage_provider
+    )
+    with provider.session(readonly=True) as session, session.read_snapshot():
+        yield session.runtime
+
+
+def _read_error(error):
+    if isinstance(error, RuntimeReadError) and str(error) in {
+        "runtime jobs contain invalid data.",
+        "runtime runs contain invalid data.",
+        "runtime moves contain invalid data.",
+    }:
+        return str(error)
+    return RUNTIME_READ_FAILED_REASON
 
 
 def validate_limit(value: int) -> int:

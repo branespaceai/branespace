@@ -8,6 +8,9 @@ from unittest.mock import patch
 
 from branespace.app.services.computer_executions.persistence import operations as persistence
 from branespace.bootstrap.home.paths import ensure_home
+from branespace.data_layer.sqlite.agents.conversation_turns.composition import (
+    SQLiteConversationStorageProvider,
+)
 from branespace.data_layer.sqlite.computer_executions import (
     SQLiteComputerExecutionStore,
 )
@@ -54,6 +57,7 @@ class ComputerExecutionReservationPersistenceTests(unittest.TestCase):
 
     def _persist_t1_receipt(self) -> persistence.ComputerExecutionT1WriteReceipt:
         result = persistence.persist_t1(
+            storage_provider=SQLiteConversationStorageProvider(database_path(self.app_home)),
             app_home=self.app_home,
             approved_challenge=self.approved,
             authority_id=AUTHORITY_ID,
@@ -73,6 +77,7 @@ class ComputerExecutionReservationPersistenceTests(unittest.TestCase):
         self,
     ) -> persistence.ComputerExecutionT1Confirmation:
         return persistence.confirm_t1(
+            storage_provider=SQLiteConversationStorageProvider(database_path(self.app_home)),
             app_home=self.app_home,
             receipt=self._persist_t1_receipt(),
         )
@@ -95,6 +100,7 @@ class ComputerExecutionReservationPersistenceTests(unittest.TestCase):
             self.assertRaises(persistence.ComputerExecutionPersistenceUnavailableError),
         ):
             persistence.persist_t1(
+                storage_provider=SQLiteConversationStorageProvider(database_path(self.app_home)),
                 app_home=self.app_home,
                 approved_challenge=self.approved,
                 authority_id=AUTHORITY_ID,
@@ -134,6 +140,7 @@ class ComputerExecutionReservationPersistenceTests(unittest.TestCase):
             persistence.ComputerExecutionPersistenceOutcomeUnknownError
         ) as captured:
             persistence.confirm_t1(
+                storage_provider=SQLiteConversationStorageProvider(database_path(self.app_home)),
                 app_home=self.app_home,
                 receipt=receipt,
             )
@@ -160,6 +167,7 @@ class ComputerExecutionReservationPersistenceTests(unittest.TestCase):
             persistence.ComputerExecutionPersistenceOutcomeUnknownError
         ) as captured:
             persistence.persist_t2(
+                storage_provider=SQLiteConversationStorageProvider(database_path(self.app_home)),
                 app_home=self.app_home,
                 t1=t1,
                 response=_response(),
@@ -201,6 +209,7 @@ class ComputerExecutionReservationPersistenceTests(unittest.TestCase):
     def test_t2_fresh_readback_rejects_reintroduced_physical_reservation(self) -> None:
         t1 = self._persist_and_confirm_t1()
         receipt = persistence.persist_t2(
+            storage_provider=SQLiteConversationStorageProvider(database_path(self.app_home)),
             app_home=self.app_home,
             t1=t1,
             response=_response(),
@@ -229,6 +238,7 @@ class ComputerExecutionReservationPersistenceTests(unittest.TestCase):
             persistence.ComputerExecutionPersistenceOutcomeUnknownError
         ) as captured:
             persistence.confirm_t2(
+                storage_provider=SQLiteConversationStorageProvider(database_path(self.app_home)),
                 app_home=self.app_home,
                 receipt=receipt,
             )
@@ -244,6 +254,7 @@ class ComputerExecutionReservationPersistenceTests(unittest.TestCase):
     def test_t2_fresh_readback_accepts_newer_foreign_reservation(self) -> None:
         t1 = self._persist_and_confirm_t1()
         receipt = persistence.persist_t2(
+            storage_provider=SQLiteConversationStorageProvider(database_path(self.app_home)),
             app_home=self.app_home,
             t1=t1,
             response=_response(),
@@ -269,6 +280,7 @@ class ComputerExecutionReservationPersistenceTests(unittest.TestCase):
             )
 
         confirmation = persistence.confirm_t2(
+            storage_provider=SQLiteConversationStorageProvider(database_path(self.app_home)),
             app_home=self.app_home,
             receipt=receipt,
         )

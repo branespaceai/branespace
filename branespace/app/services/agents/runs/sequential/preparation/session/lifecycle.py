@@ -2,12 +2,6 @@
 
 from __future__ import annotations
 
-from branespace.data_layer.sqlite.agents.delegations.store import (
-    SQLiteSequentialInitializationRuntimeStore,
-    SQLiteSequentialRunDelegationStore,
-)
-from branespace.data_layer.sqlite.substrate.events.store import SQLiteEventStore
-from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
 from branespace.kernel.domain.agents.runs.agent_run_contracts import AgentRunInitiator
 from branespace.kernel.domain.agents.sequential.admission.sequential_run_delegations import (
     SequentialRunDelegation,
@@ -21,7 +15,11 @@ from branespace.kernel.domain.agents.sequential.contracts.sequential_session_met
 )
 from branespace.kernel.domain.extensions.runtime import Job, JobState, Run, RunState
 from branespace.kernel.domain.governance.agent_run_policy import AgentRunPolicySnapshot
-from branespace.kernel.ports.substrate.transactions import TransactionScope
+from branespace.kernel.ports.agents.conversation_storage import ConversationStorageSession
+from branespace.kernel.ports.substrate.transactions import (
+    ScopedTransactionManager,
+    TransactionScope,
+)
 from branespace.kernel.services.extensions.runtime.service import RuntimeService
 
 from .contracts import SequentialRunDelegationScopeSeed
@@ -29,8 +27,9 @@ from .contracts import SequentialRunDelegationScopeSeed
 
 def _create_zero_move_lifecycle_in_current_transaction(
     *,
-    connection: object,
-    transactions: SQLiteUnitOfWork,
+    connection: object = None,
+    transactions: ScopedTransactionManager | None = None,
+    storage: ConversationStorageSession,
     scope: TransactionScope,
     initiator: AgentRunInitiator,
     binding: SequentialAgentRunBinding,
@@ -41,20 +40,15 @@ def _create_zero_move_lifecycle_in_current_transaction(
     delegation_id: str,
     agent_run_policy: AgentRunPolicySnapshot | None = None,
 ) -> tuple[Job, Run, SequentialRunDelegation]:
-    runtime_store = SQLiteSequentialInitializationRuntimeStore(
-        connection,
-        job_id=job_id,
-        run_id=run_id,
+    if connection is not None or transactions is not None:
+        raise TypeError("Selected sequential lifecycle cannot mix storage participants.")
+    storage.require_participants(scope)
+    runtime_store = storage.sequential_initialization_runtime(
+        scope=scope, job_id=job_id, run_id=run_id
     )
-    runtime = RuntimeService(
-        runtime=runtime_store,
-        events=SQLiteEventStore(connection),
-        transactions=transactions,
-    )
-    delegation_store = SQLiteSequentialRunDelegationStore(
-        connection,
-        transactions=transactions,
-    )
+    transactions, events = storage.transactions, storage.events
+    delegation_store = storage.sequential_delegations
+    runtime = RuntimeService(runtime=runtime_store, events=events, transactions=transactions)
     exact_scope = seed.materialize(
         delegation_id=delegation_id,
         job_id=job_id,
@@ -94,4 +88,5 @@ def _create_zero_move_lifecycle_in_current_transaction(
         actor_id=binding.payload["agent_provider_plugin_id"],
     )
     delegation = delegation_store.create(scope=scope, delegation=delegation)
+    storage.require_participants(scope)
     return job, run, delegation

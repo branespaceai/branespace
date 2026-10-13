@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 from collections.abc import Callable
-from contextlib import closing
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -13,20 +12,6 @@ from branespace.app.services.extensions.registry import (
     RegistryTransportError,
     canonicalize_registry_base_url,
 )
-from branespace.bootstrap.home.paths import resolve_home
-from branespace.data_layer.sqlite.database.manager import (
-    DATABASE_OPERATION_ERRORS,
-    connect_database,
-    database_path,
-)
-from branespace.data_layer.sqlite.extensions.plugin_registry_sources import (
-    PluginRegistrySourceProjectionError,
-    PluginRegistrySourceReadError,
-    SQLitePluginRegistrySourceStore,
-    read_plugin_registry_source,
-)
-from branespace.data_layer.sqlite.substrate.events.store import SQLiteEventStore
-from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
 from branespace.kernel.domain.extensions.registry_sources import (
     PluginRegistrySourceDocument,
     PluginRegistrySourceValidationError,
@@ -49,7 +34,18 @@ from branespace.kernel.domain.governance.commands import (
     CommandRequest,
     CommandValidationError,
 )
-from branespace.kernel.ports.substrate.transactions import TransactionOutcomeUnknownError
+from branespace.kernel.ports.extensions.configuration import (
+    PluginConfigurationProvider,
+    PluginConfigurationStorageError,
+)
+from branespace.kernel.ports.extensions.plugin_registry_sources import (
+    PluginRegistrySourceProjectionError,
+    PluginRegistrySourceReadError,
+)
+from branespace.kernel.ports.substrate.transactions import (
+    TransactionError,
+    TransactionOutcomeUnknownError,
+)
 from branespace.kernel.services.commands import CommandPolicy, CommandPolicyDenied
 from branespace.kernel.services.extensions.plugin_registry_sources import (
     PluginRegistrySourceCapacityExceeded,
@@ -73,6 +69,7 @@ from .recommendations import (
     OFFICIAL_PLUGIN_REGISTRY_BASE_URL,
     OFFICIAL_PLUGIN_REGISTRY_ID,
 )
+from .storage import read_source, source_storage
 
 CREATE_PLUGIN_REGISTRY_SOURCE_COMMAND = "kernel.plugin_registry_sources.create"
 REPLACE_PLUGIN_REGISTRY_SOURCE_COMMAND = "kernel.plugin_registry_sources.replace"
@@ -112,7 +109,11 @@ class PluginRegistrySourceCommandUnavailable(PluginRegistrySourceCommandError):
 
 
 class PluginRegistrySourceCommandOutcomeUnknown(PluginRegistrySourceCommandUnavailable):
-    pass
+    def __init__(
+        self, message: str, *, storage_provider: PluginConfigurationProvider | None = None
+    ) -> None:
+        super().__init__(message)
+        self.storage_provider = storage_provider
 
 
 def _utc_now() -> datetime:
@@ -135,6 +136,7 @@ def create_plugin_registry_source(
     transport: RegistryReadTransport | None = None,
     source_id_factory: Callable[[], str] = new_plugin_registry_source_id,
     clock: Callable[[], datetime] = _utc_now,
+    storage_provider: PluginConfigurationProvider | None = None,
 ) -> PluginRegistrySourceMutationResult:
     _require_command(
         CREATE_PLUGIN_REGISTRY_SOURCE_COMMAND,
@@ -160,7 +162,7 @@ def create_plugin_registry_source(
         expected_registry_id=expected_registry_id,
         expected_identity_digest=expected_identity_digest,
     )
-    path = _initialized_database_path(home)
+    provider = _selected_storage(home, storage_provider)
     try:
         discovery = _discover_plugin_registry(
             base_url=base_url,
@@ -203,7 +205,7 @@ def create_plugin_registry_source(
         allow_insecure_http=allow_insecure_http,
     )
     return _apply_mutation(
-        path=path,
+        provider=provider,
         operation=lambda service: service.create(
             source_id=source_id_factory(),
             document=document,
@@ -225,6 +227,7 @@ def replace_plugin_registry_source(
     command_origin: str | None,
     actor_id: str | None = None,
     clock: Callable[[], datetime] = _utc_now,
+    storage_provider: PluginConfigurationProvider | None = None,
 ) -> PluginRegistrySourceMutationResult:
     _require_command(
         REPLACE_PLUGIN_REGISTRY_SOURCE_COMMAND,
@@ -239,10 +242,16 @@ def replace_plugin_registry_source(
         priority = validate_plugin_registry_priority(priority)
     except PluginRegistrySourceValidationError as exc:
         raise PluginRegistrySourceCommandError(str(exc)) from None
-    path = _initialized_database_path(home)
+    provider = _selected_storage(home, storage_provider)
     try:
-        existing = read_plugin_registry_source(path, source_id=source_id)
-    except (PluginRegistrySourceReadError, ValueError, *DATABASE_OPERATION_ERRORS):
+        existing = read_source(provider, source_id)
+    except (
+        PluginRegistrySourceReadError,
+        PluginRegistrySourceProjectionError,
+        PluginConfigurationStorageError,
+        TransactionError,
+        ValueError,
+    ):
         raise PluginRegistrySourceCommandUnavailable(
             "plugin registry source state is unavailable."
         ) from None
@@ -267,7 +276,7 @@ def replace_plugin_registry_source(
     except PluginRegistrySourceValidationError as exc:
         raise PluginRegistrySourceCommandError(str(exc)) from exc
     return _apply_mutation(
-        path=path,
+        provider=provider,
         operation=lambda service: service.replace(
             source_id=source_id,
             expected_revision=expected_revision,
@@ -287,6 +296,7 @@ def delete_plugin_registry_source(
     command_origin: str | None,
     actor_id: str | None = None,
     clock: Callable[[], datetime] = _utc_now,
+    storage_provider: PluginConfigurationProvider | None = None,
 ) -> PluginRegistrySourceMutationResult:
     _require_command(
         DELETE_PLUGIN_REGISTRY_SOURCE_COMMAND,
@@ -298,9 +308,9 @@ def delete_plugin_registry_source(
         expected_revision = validate_plugin_registry_source_revision(expected_revision)
     except PluginRegistrySourceValidationError as exc:
         raise PluginRegistrySourceCommandError(str(exc)) from None
-    path = _initialized_database_path(home)
+    provider = _selected_storage(home, storage_provider)
     return _apply_mutation(
-        path=path,
+        provider=provider,
         operation=lambda service: service.delete(
             source_id=source_id,
             expected_revision=expected_revision,
@@ -441,13 +451,16 @@ def _require_curated_kind(
         )
 
 
-def _apply_mutation(*, path: Path, operation) -> PluginRegistrySourceMutationResult:
+def _apply_mutation(
+    *, provider: PluginConfigurationProvider, operation
+) -> PluginRegistrySourceMutationResult:
+    result = None
     try:
-        with closing(connect_database(path)) as connection:
+        with provider.session() as session:
             service = PluginRegistrySourceService(
-                sources=SQLitePluginRegistrySourceStore(connection),
-                events=SQLiteEventStore(connection),
-                transactions=SQLiteUnitOfWork(connection),
+                sources=session.registry_sources,
+                events=session.events,
+                transactions=session,
             )
             result = operation(service)
     except (
@@ -459,7 +472,8 @@ def _apply_mutation(*, path: Path, operation) -> PluginRegistrySourceMutationRes
         raise PluginRegistrySourceCommandConflict(str(exc)) from exc
     except TransactionOutcomeUnknownError as exc:
         raise PluginRegistrySourceCommandOutcomeUnknown(
-            "plugin registry source outcome is unknown; refetch before another command."
+            "plugin registry source outcome is unknown; refetch before another command.",
+            storage_provider=provider,
         ) from exc
     except PluginRegistrySourceNotFound as exc:
         raise PluginRegistrySourceCommandNotFound("plugin registry source was not found.") from exc
@@ -469,7 +483,19 @@ def _apply_mutation(*, path: Path, operation) -> PluginRegistrySourceMutationRes
         PluginRegistrySourceValidationError,
     ) as exc:
         raise PluginRegistrySourceCommandError(str(exc)) from exc
-    except (PluginRegistrySourceProjectionError, *DATABASE_OPERATION_ERRORS) as exc:
+    except (
+        PluginRegistrySourceProjectionError,
+        PluginRegistrySourceReadError,
+        PluginConfigurationStorageError,
+        TransactionError,
+    ) as exc:
+        if result is not None:
+            # The command already returned after its transaction completed.
+            # A session-cleanup failure cannot establish that it did not commit.
+            raise PluginRegistrySourceCommandOutcomeUnknown(
+                "plugin registry source outcome is unknown; refetch before another command.",
+                storage_provider=provider,
+            ) from exc
         raise PluginRegistrySourceCommandUnavailable(
             "plugin registry source state is unavailable."
         ) from exc
@@ -496,13 +522,13 @@ def _require_command(
         raise PluginRegistrySourceCommandError(str(exc)) from exc
 
 
-def _initialized_database_path(home: Path | None) -> Path:
-    path = database_path(resolve_home(home))
-    if not path.is_file():
+def _selected_storage(home: Path | None, provider: PluginConfigurationProvider | None):
+    try:
+        return source_storage(home, provider)
+    except PluginConfigurationStorageError:
         raise PluginRegistrySourceCommandUnavailable(
-            "Branespace home is not initialized; run `branespace init` first."
-        )
-    return path
+            "Selected registry source storage is unavailable."
+        ) from None
 
 
 def _timestamp(clock: Callable[[], datetime]) -> str:

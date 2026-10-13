@@ -10,6 +10,7 @@ from typing import Any
 
 from branespace.kernel.domain.agents.sequential.admission.sequential_run_delegations import (
     SequentialRunDelegation,
+    SequentialRunDelegationState,
 )
 from branespace.kernel.domain.agents.sequential.computer.sequential_computer_execution_approval_plans import (
     SEQUENTIAL_COMPUTER_OPERATION_APPROVAL_LIFETIME_SECONDS,
@@ -37,6 +38,7 @@ from branespace.kernel.domain.agents.sequential.contracts.sequential_contract_pr
     strict_json_snapshot,
     uuid,
 )
+from branespace.kernel.domain.extensions.runtime import Job, Run
 from branespace.kernel.domain.governance.computer_delegation_policy import MAX_EXACT_INTEGER
 
 __all__ = (
@@ -49,6 +51,7 @@ __all__ = (
     "expire_sequential_computer_operation_approval",
     "invalidate_sequential_computer_operation_approval",
     "new_prepared_sequential_computer_operation_approval",
+    "pending_computer_approval_matches_root",
     "validate_sequential_computer_operation_approval_for_t1",
     "validate_sequential_computer_operation_approval_packet_record",
     "validate_sequential_computer_operation_approval_payload",
@@ -684,3 +687,37 @@ def _optional_invalidation_code(
         raise SequentialComputerOperationApprovalValidationError(
             "operation approval invalidation code is unsupported."
         ) from exc
+
+
+def pending_computer_approval_matches_root(
+    approval: SequentialComputerOperationApproval,
+    *,
+    job: Job,
+    run: Run,
+    delegation: SequentialRunDelegation,
+    next_callback_ordinal: int,
+) -> bool:
+    if (
+        type(approval) is not SequentialComputerOperationApproval
+        or approval.state
+        not in {
+            SequentialComputerOperationApprovalState.PREPARED,
+            SequentialComputerOperationApprovalState.APPROVED,
+        }
+        or type(next_callback_ordinal) is not int
+        or next_callback_ordinal < 1
+    ):
+        return False
+    payload = approval.payload
+    scope = delegation.scope.payload
+    return (
+        payload["invocation_id"] == scope["invocation_id"]
+        and payload["job_id"] == job.id
+        and payload["run_id"] == run.id
+        and payload["delegation_id"] == delegation.delegation_id
+        and payload["expected_delegation_revision"] == delegation.revision
+        and payload["callback_ordinal"] == next_callback_ordinal
+        and payload["prospective_allowance_ordinal"] == delegation.next_allowance_ordinal
+        and delegation.state is SequentialRunDelegationState.ACTIVE
+        and delegation.active_operation_id is None
+    )

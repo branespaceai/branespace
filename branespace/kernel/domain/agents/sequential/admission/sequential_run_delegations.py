@@ -751,3 +751,63 @@ def _require_timestamp(field_name: str, value: Any) -> datetime:
             f"{field_name} must be a canonical UTC timestamp."
         )
     return parsed
+
+
+def require_sequential_run_delegation_replacement(
+    *,
+    current: SequentialRunDelegation,
+    replacement: SequentialRunDelegation,
+) -> None:
+    if (
+        replacement.scope != current.scope
+        or replacement.delegation_scope_digest != current.delegation_scope_digest
+        or replacement.revision != current.revision + 1
+        or replacement.state_changed_at < current.state_changed_at
+    ):
+        raise SequentialRunDelegationValidationError(
+            "delegation replacement does not preserve exact CAS lineage."
+        )
+    if current.state in {
+        SequentialRunDelegationState.CLOSED,
+        SequentialRunDelegationState.QUARANTINED,
+    }:
+        raise SequentialRunDelegationValidationError("terminal delegation cannot be replaced.")
+    if replacement.state is SequentialRunDelegationState.REVOKED:
+        if current.state is SequentialRunDelegationState.REVOKED:
+            if (
+                current.active_operation_id is None
+                or replacement.active_operation_id is not None
+                or replacement.allowance_reserved != current.allowance_reserved
+                or replacement.next_allowance_ordinal != current.next_allowance_ordinal
+                or replacement.terminal_at != current.terminal_at
+                or replacement.terminal_reason is not current.terminal_reason
+            ):
+                raise SequentialRunDelegationValidationError(
+                    "revoked delegation replacement is not an exact active-operation clearance."
+                )
+        elif current.state not in {
+            SequentialRunDelegationState.ACTIVE,
+            SequentialRunDelegationState.EXHAUSTED,
+            SequentialRunDelegationState.EXPIRED,
+        }:
+            raise SequentialRunDelegationValidationError("delegation revocation source is invalid.")
+    if replacement.state is SequentialRunDelegationState.CLOSED and (
+        (
+            replacement.terminal_reason is SequentialRunDelegationTerminalReason.RUN_CANCELLED
+            and current.state is not SequentialRunDelegationState.REVOKED
+        )
+        or (
+            replacement.terminal_reason
+            in {
+                SequentialRunDelegationTerminalReason.RUN_COMPLETED,
+                SequentialRunDelegationTerminalReason.RUN_FAILED,
+            }
+            and current.state
+            not in {
+                SequentialRunDelegationState.ACTIVE,
+                SequentialRunDelegationState.EXHAUSTED,
+                SequentialRunDelegationState.EXPIRED,
+            }
+        )
+    ):
+        raise SequentialRunDelegationValidationError("delegation closure source is invalid.")

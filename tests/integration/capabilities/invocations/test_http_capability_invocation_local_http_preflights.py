@@ -33,7 +33,9 @@ from tests.support.capabilities.admission import (
 )
 from tests.support.capabilities.local_http_surface import command_idempotency_rows
 from tests.support.http.fakes import StaticStatusService
-from tests.support.http.local_server import create_server_app_with_local_secret
+from tests.support.http.local_server import (
+    create_permission_inspection_app as create_server_app_with_local_secret,
+)
 from tests.support.plugins.lifecycle import install_enable_activate_plugin
 from tests.support.substrate.home import initialized_home
 
@@ -225,7 +227,7 @@ class HttpCapabilityInvocationLocalHttpPreflightSurfaceTests(unittest.TestCase):
             self.assertEqual(body["command_origin"], LOCAL_HTTP_COMMAND_ORIGIN)
             self.assertEqual(body["preflight_state"], "unavailable")
             self.assertEqual(body["admission_state"], "unavailable")
-            self.assertEqual(body["database_error"], "database missing")
+            self.assertEqual(body["database_error"], "Permission persistence is unavailable.")
             self.assertFalse(app_home.exists())
             self.assertFalse(database_path(app_home).exists())
             self.assertEqual(command_idempotency_rows(app_home), ())

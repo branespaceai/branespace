@@ -1,21 +1,9 @@
 from __future__ import annotations
 
 from collections.abc import Callable
-from contextlib import closing
 from pathlib import Path
 
-from branespace.bootstrap.adapters.secrets.registry import default_secret_vault_registry
 from branespace.bootstrap.home.paths import resolve_home
-from branespace.data_layer.sqlite.database.manager import (
-    DATABASE_OPERATION_ERRORS,
-    connect_database,
-    database_path,
-)
-from branespace.data_layer.sqlite.substrate.events.store import SQLiteEventStore
-from branespace.data_layer.sqlite.transactions.unit_of_work import (
-    SQLiteUnitOfWork,
-    TransactionError,
-)
 from branespace.kernel.domain.governance.commands import (
     LOCAL_CLI_COMMAND_ORIGIN,
     LOCAL_HTTP_COMMAND_ORIGIN,
@@ -23,7 +11,10 @@ from branespace.kernel.domain.governance.commands import (
     CommandRequest,
     CommandValidationError,
 )
-from branespace.kernel.domain.substrate.events import EventValidationError
+from branespace.kernel.domain.substrate.events import (
+    EventValidationError,
+    validate_optional_actor_id,
+)
 from branespace.kernel.domain.substrate.secrets import (
     SECRET_DELETED_EVENT_TYPE,
     SECRET_EVENT_SOURCE,
@@ -34,11 +25,17 @@ from branespace.kernel.domain.substrate.secrets import (
     SecretRef,
     SecretRefValidationError,
     SecretValue,
+    SecretValueValidationError,
     secret_deleted_payload,
     secret_stored_payload,
     secret_updated_payload,
 )
-from branespace.kernel.ports.substrate.secrets import SecretVault, SecretVaultError
+from branespace.kernel.domain.substrate.storage import CoreHistoryAdmission
+from branespace.kernel.ports.agents.conversation_storage import ConversationStorageProvider
+from branespace.kernel.ports.substrate.secrets import (
+    SecretBackendPreconditionUnavailable,
+    SecretVault,
+)
 from branespace.kernel.services.commands import CommandPolicy, CommandPolicyDenied
 from branespace.kernel.services.secrets.service import SecretService
 
@@ -49,11 +46,24 @@ class SecretCommandError(RuntimeError):
     """Raised when a trusted local secret command cannot be applied."""
 
 
+class SecretMetadataUnavailable(SecretCommandError):
+    """Selected metadata cannot admit this command before its vault effect."""
+
+
+class SecretCommandOutcomeUnknown(SecretCommandError):
+    """A vault mutation was entered without a confirmed matching metadata result."""
+
+    def __init__(self) -> None:
+        super().__init__("secret command outcome is unknown; inspect before another command.")
+
+
 class SecretStoragePreconditionUnavailable(SecretCommandError):
     """Credential storage failed before any write in this secret sequence."""
 
     def __init__(self) -> None:
-        super().__init__("OS credential storage is unavailable. Check the native credential service.")
+        super().__init__(
+            "OS credential storage is unavailable. Check the native credential service."
+        )
 
 
 SECRET_STORE_COMMAND = "kernel.secrets.store"
@@ -87,13 +97,7 @@ type SecretPayloadBuilder = Callable[..., dict[str, object]]
 SECRET_COMMAND_DOMAIN_ERRORS = (
     SecretLifecycleValidationError,
     SecretRefValidationError,
-)
-
-SECRET_EVENT_RECORD_ERRORS = (
-    EventValidationError,
-    SecretLifecycleValidationError,
-    TransactionError,
-    *DATABASE_OPERATION_ERRORS,
+    SecretValueValidationError,
 )
 
 
@@ -103,7 +107,9 @@ def store_secret(
     secret_ref: str,
     secret_value: SecretValue | str,
     command_origin: str | None,
-    vault: SecretVault | None = None,
+    vault: SecretVault,
+    storage_provider: ConversationStorageProvider,
+    expected_history: CoreHistoryAdmission | None = None,
     actor_id: str | None = None,
 ) -> SecretCommandResult:
     return _apply_secret_command(
@@ -114,6 +120,8 @@ def store_secret(
         secret_ref=secret_ref,
         command_origin=command_origin,
         vault=vault,
+        storage_provider=storage_provider,
+        expected_history=expected_history,
         actor_id=actor_id,
         operation=lambda service: service.store_secret(secret_ref, secret_value),
     )
@@ -125,7 +133,9 @@ def update_secret(
     secret_ref: str,
     secret_value: SecretValue | str,
     command_origin: str | None,
-    vault: SecretVault | None = None,
+    vault: SecretVault,
+    storage_provider: ConversationStorageProvider,
+    expected_history: CoreHistoryAdmission | None = None,
     actor_id: str | None = None,
 ) -> SecretCommandResult:
     return _apply_secret_command(
@@ -136,6 +146,8 @@ def update_secret(
         secret_ref=secret_ref,
         command_origin=command_origin,
         vault=vault,
+        storage_provider=storage_provider,
+        expected_history=expected_history,
         actor_id=actor_id,
         operation=lambda service: service.update_secret(secret_ref, secret_value),
     )
@@ -146,7 +158,9 @@ def delete_secret(
     home: Path | None,
     secret_ref: str,
     command_origin: str | None,
-    vault: SecretVault | None = None,
+    vault: SecretVault,
+    storage_provider: ConversationStorageProvider,
+    expected_history: CoreHistoryAdmission | None = None,
     actor_id: str | None = None,
 ) -> SecretCommandResult:
     return _apply_secret_command(
@@ -157,9 +171,29 @@ def delete_secret(
         secret_ref=secret_ref,
         command_origin=command_origin,
         vault=vault,
+        storage_provider=storage_provider,
+        expected_history=expected_history,
         actor_id=actor_id,
         operation=lambda service: service.delete_secret(secret_ref),
     )
+
+
+def capture_secret_history(
+    storage_provider: ConversationStorageProvider,
+    expected_history: CoreHistoryAdmission | None = None,
+) -> CoreHistoryAdmission:
+    """Capture this command's admitted history without retaining an open session."""
+    if storage_provider is None:
+        raise TypeError("secret commands require a storage provider.")
+    try:
+        with storage_provider.session(readonly=True) as session, session.read_snapshot():
+            if expected_history is not None:
+                return session.history.require_current(expected_history)
+            return session.history.current()
+    except Exception:
+        raise SecretMetadataUnavailable(
+            "selected secret metadata storage is unavailable."
+        ) from None
 
 
 def _apply_secret_command(
@@ -170,33 +204,47 @@ def _apply_secret_command(
     home: Path | None,
     secret_ref: str,
     command_origin: str | None,
-    vault: SecretVault | None,
+    vault: SecretVault,
+    storage_provider: ConversationStorageProvider,
+    expected_history: CoreHistoryAdmission | None,
     actor_id: str | None,
     operation: SecretOperation,
 ) -> SecretCommandResult:
     require_secret_command_allowed(command_name, command_origin, actor_id)
+    if vault is None:
+        raise TypeError("secret commands require a vault.")
     app_home = resolve_home(home)
-    _require_initialized_database(app_home)
-    service = SecretService(vault=vault if vault is not None else default_secret_vault_registry())
+    service = SecretService(vault=vault)
+    try:
+        normalized_ref = service.normalize_ref(secret_ref)
+        payload_builder(secret_ref=str(normalized_ref), origin=_command_origin(command_origin))
+        validate_optional_actor_id(actor_id)
+    except (*SECRET_COMMAND_DOMAIN_ERRORS, EventValidationError) as exc:
+        raise SecretCommandError(str(exc)) from None
+    history = capture_secret_history(storage_provider, expected_history)
 
+    # The vault is an external effect: no database session/transaction spans it.
     try:
         normalized_ref = operation(service)
     except SECRET_COMMAND_DOMAIN_ERRORS as exc:
-        raise SecretCommandError(str(exc)) from exc
-    except SecretVaultError:
-        raise SecretCommandError("secret vault operation failed.") from None
+        raise SecretCommandError(str(exc)) from None
+    except SecretBackendPreconditionUnavailable:
+        raise SecretStoragePreconditionUnavailable() from None
+    except Exception:
+        raise SecretCommandOutcomeUnknown() from None
 
     try:
         _append_secret_lifecycle_event(
-            app_home=app_home,
+            storage_provider=storage_provider,
+            expected_history=history,
             secret_ref=normalized_ref,
             event_type=event_type,
             payload_builder=payload_builder,
             command_origin=command_origin,
             actor_id=actor_id,
         )
-    except SECRET_EVENT_RECORD_ERRORS:
-        raise SecretCommandError("secret metadata event could not be recorded.") from None
+    except Exception:
+        raise SecretCommandOutcomeUnknown() from None
 
     return SecretCommandResult(
         app_home=app_home,
@@ -226,7 +274,8 @@ def require_secret_command_allowed(
 
 def _append_secret_lifecycle_event(
     *,
-    app_home: Path,
+    storage_provider: ConversationStorageProvider,
+    expected_history: CoreHistoryAdmission,
     secret_ref: SecretRef,
     event_type: str,
     payload_builder: SecretPayloadBuilder,
@@ -234,20 +283,14 @@ def _append_secret_lifecycle_event(
     actor_id: str | None,
 ) -> None:
     payload = payload_builder(secret_ref=str(secret_ref), origin=_command_origin(command_origin))
-    with closing(connect_database(database_path(app_home))) as connection:
-        transactions = SQLiteUnitOfWork(connection)
-        with transactions.transaction():
-            SQLiteEventStore(connection).append(
-                event_type=event_type,
-                actor_id=actor_id,
-                source=SECRET_EVENT_SOURCE,
-                payload=payload,
-            )
-
-
-def _require_initialized_database(app_home: Path) -> None:
-    if not database_path(app_home).is_file():
-        raise SecretCommandError("Branespace home is not initialized; run `branespace init` first.")
+    with storage_provider.session() as session, session.transaction() as scope:
+        session.history.require_current(expected_history, scope=scope)
+        session.events.append(
+            event_type=event_type,
+            actor_id=actor_id,
+            source=SECRET_EVENT_SOURCE,
+            payload=payload,
+        )
 
 
 def _command_origin(command_origin: str | None) -> SecretOrigin:

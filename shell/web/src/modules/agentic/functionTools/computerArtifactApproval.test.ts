@@ -93,6 +93,26 @@ test("lost acknowledgement has a read-only recovery action and never repeats a d
   expect(f.operations.decideComputerArtifact).toHaveBeenCalledTimes(1);
 });
 
+test.each(["read", "disclose"] as const)("explicit refresh restores the unchanged %s review without waiting for a new revision", async stage => {
+  vi.useFakeTimers();
+  const f = fixture(), current = pending(stage, 7);
+  f.operations.observeComputerArtifact.mockResolvedValueOnce(current)
+    .mockRejectedValueOnce(new Error("storage read unavailable"))
+    .mockImplementation(options => options.waitMilliseconds === 0
+      ? Promise.resolve(current) : untilAborted(options.signal));
+  f.controls.start("turn");
+  await vi.advanceTimersByTimeAsync(0);
+  expect(f.root.textContent).toContain("status could not be confirmed");
+  f.button("Refresh status").click();
+  await vi.advanceTimersByTimeAsync(0);
+  expect(f.operations.observeComputerArtifact.mock.calls[2]![0]).toMatchObject({ afterRevision: 7, waitMilliseconds: 0 });
+  expect(f.root.textContent).toContain(stage === "read" ? "Read this file?" : "Send this file to the model?");
+  expect(f.root.textContent).toContain(`Fingerprint ${current.review!.fingerprint} · Expires ${current.review!.expiresAt}`);
+  expect(f.button(stage === "read" ? "Read file once" : "Send file once").disabled).toBe(false);
+  expect(f.operations.observeComputerArtifact.mock.calls[3]![0]).toMatchObject({ afterRevision: 7, waitMilliseconds: 20_000 });
+  expect(f.operations.decideComputerArtifact).not.toHaveBeenCalled();
+});
+
 test("inactive view cannot approve and disposal ignores a late observation", async () => {
   const f = fixture();
   const next = deferred<ComputerArtifactObservation>();

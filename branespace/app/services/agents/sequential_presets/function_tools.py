@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
-from contextlib import closing, contextmanager
+from contextlib import contextmanager
 from dataclasses import fields
 from datetime import UTC, datetime
 from pathlib import Path
@@ -14,6 +14,7 @@ from branespace.app.services.agents.tools.preparation.options import (
     FunctionToolOptionsResult,
     FunctionToolOptionsUnavailable,
 )
+from branespace.app.services.agents.tools.preparation.storage import runtime_storage_provider
 from branespace.app.services.computer_executions.direct.queries import (
     durable_quarantined_computer_resource_lock_ids,
 )
@@ -29,19 +30,6 @@ from branespace.app.services.governance.connections.catalog.bindings import (
 )
 from branespace.app.services.governance.connections.catalog.discovery import RemoteCatalogDiscovery
 from branespace.bootstrap.home.paths import resolve_home
-from branespace.data_layer.sqlite.agents.conversation_turns.store import SQLiteAgentSessionTurnStore
-from branespace.data_layer.sqlite.agents.sequential_presets.store import (
-    SQLiteSequentialAgentRunCompositionPresetStore,
-)
-from branespace.data_layer.sqlite.database.manager import (
-    DATABASE_OPERATION_ERRORS,
-    connect_existing_database,
-    connect_readonly_database,
-    database_path,
-)
-from branespace.data_layer.sqlite.substrate.events.store import SQLiteEventStore
-from branespace.data_layer.sqlite.transactions.snapshots import sqlite_read_snapshot
-from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
 from branespace.kernel.domain.agents.presets.composition_presets import (
     new_preset_id,
     validate_preset_revision,
@@ -57,11 +45,19 @@ from branespace.kernel.domain.agents.sequential.contracts.sequential_requirement
     OPTIONAL_CONTEXT_FUNCTION_TOOLS_PROFILE,
     UNIFIED_FUNCTION_TOOLS_PROFILE,
 )
+from branespace.kernel.domain.extensions.preparation_changes import (
+    ProfilePreparationChangesUnavailable,
+)
 from branespace.kernel.domain.governance.commands import CommandDescriptor, CommandRequest
 from branespace.kernel.domain.governance.permissions import RiskClass
 from branespace.kernel.domain.governance.scoped_permissions import ScopedPermissionGrant
+from branespace.kernel.domain.substrate.storage import CoreStorageUnavailable
 from branespace.kernel.domain.tools.agent.values.primitives import require_correlation_id
-from branespace.kernel.ports.substrate.transactions import TransactionOutcomeUnknownError
+from branespace.kernel.ports.agents.conversation_storage import ConversationStorageError
+from branespace.kernel.ports.substrate.transactions import (
+    TransactionError,
+    TransactionOutcomeUnknownError,
+)
 from branespace.kernel.services.commands import CommandPolicy
 from branespace.kernel.services.composition_presets.sequential_agent_run import (
     SequentialAgentRunCompositionPresetRevisionConflict,
@@ -125,10 +121,15 @@ class FunctionToolPresetService:
         self,
         *,
         home: Path | None,
+        storage_provider,
+        expected_history=None,
         plugin_source_roots: tuple[Path, ...] = (),
         mounted_runtime: MountedPluginRuntime | None = None,
         remote_catalog: RemoteCatalogDiscovery | None = None,
     ) -> None:
+        if storage_provider is None:
+            raise TypeError("Profile configuration requires selected storage.")
+        self._storage, self._history = storage_provider, expected_history
         self._home = resolve_home(home)
         self._roots = tuple(Path(root).resolve() for root in plugin_source_roots)
         self._mounted = mounted_runtime
@@ -178,10 +179,8 @@ class FunctionToolPresetService:
             )
 
     def get(self, preset_id: str) -> SequentialAgentRunFunctionToolPresetResult:
-        with _errors(), closing(connect_readonly_database(database_path(self._home))) as connection:
-            return preset_result(
-                _required(SQLiteSequentialAgentRunCompositionPresetStore(connection), preset_id)
-            )
+        with _errors(), self._read() as storage:
+            return preset_result(_required(storage.agent_profile_presets, preset_id))
 
     def list(
         self, *, limit: int = 50, after_preset_id: str | None = None
@@ -189,8 +188,8 @@ class FunctionToolPresetService:
         with _errors():
             if type(limit) is not int or not 1 <= limit <= 100:
                 raise ValueError
-            with closing(connect_readonly_database(database_path(self._home))) as connection:
-                records = SQLiteSequentialAgentRunCompositionPresetStore(connection).list_records(
+            with self._read() as storage:
+                records = storage.agent_profile_presets.list_records(
                     limit=limit + 1,
                     after_preset_id=after_preset_id,
                     include_deleted=False,
@@ -214,14 +213,10 @@ class FunctionToolPresetService:
         after_preset_id: str | None = None,
     ) -> FunctionToolSavedLeafDependents:
         """Inspect a saved MCP permission key without runtime or catalog custody."""
-        with (
-            _errors(),
-            closing(connect_readonly_database(database_path(self._home))) as connection,
-            sqlite_read_snapshot(connection),
-        ):
+        with _errors(), self._read() as storage:
             require_correlation_id(tool_binding_id)
             revision = validate_preset_revision(expected_revision)
-            store = SQLiteSequentialAgentRunCompositionPresetStore(connection)
+            store = storage.agent_profile_presets
             record = _required(store, preset_id)
             if record.revision != revision:
                 raise FunctionToolPresetConflict
@@ -363,11 +358,12 @@ class FunctionToolPresetService:
         command_origin,
         actor_id,
     ):
-        with closing(connect_existing_database(database_path(self._home))) as connection:
-            store = SQLiteSequentialAgentRunCompositionPresetStore(connection)
+        with self._mutation() as (storage, history):
+            store = storage.agent_profile_presets
             predecessor = None
             if operation == "replace":
-                predecessor = store.get(preset_id)
+                with storage.read_snapshot():
+                    predecessor = store.get(preset_id)
                 if predecessor is None or type(predecessor.document) not in {
                     SequentialAgentRunCompositionPresetDocumentV5,
                     SequentialAgentRunFunctionToolPresetDocument,
@@ -395,7 +391,9 @@ class FunctionToolPresetService:
                     preset_id=preset_id,
                     preset_revision=expected_revision,
                 )
-                quarantine = durable_quarantined_computer_resource_lock_ids(home=self._home)
+                quarantine = durable_quarantined_computer_resource_lock_ids(
+                    home=self._home, storage_provider=runtime_storage_provider(self._home, runtime)
+                )
                 selection = self._mounted.computer_resources.resolve_current_selection_id_for_resource_reference(
                     resource_reference=values["computer_resource_reference"],
                     durable_quarantined_physical_resource_lock_ids=quarantine,
@@ -413,14 +411,12 @@ class FunctionToolPresetService:
                 )
 
             document = materialize()
-            transactions = _SelectionTransactions(
-                SQLiteUnitOfWork(connection), materialize, document
-            )
+            transactions = _ProfileTransactions(storage, history, materialize, document)
             service = SequentialAgentRunCompositionPresetService(
                 presets=store,
-                events=SQLiteEventStore(connection),
+                events=storage.events,
                 transactions=transactions,
-                revision_use=SQLiteAgentSessionTurnStore(connection),
+                revision_use=storage.sequential_revision_use,
             )
             timestamp = datetime.now(UTC).isoformat(timespec="milliseconds").replace("+00:00", "Z")
             arguments = dict(
@@ -438,9 +434,7 @@ class FunctionToolPresetService:
                     else service.replace
                 )(preset_id=preset_id, expected_revision=expected_revision, **arguments)
             )
-            return SequentialAgentRunCompositionPresetMutationResult(
-                preset_result(result.record), result.changed
-            )
+            return _mutation_result(result)
 
     def delete(
         self,
@@ -452,14 +446,15 @@ class FunctionToolPresetService:
     ) -> SequentialAgentRunCompositionPresetMutationResult:
         with _errors():
             _require_command("delete", command_origin, actor_id)
-            with closing(connect_existing_database(database_path(self._home))) as connection:
-                store = SQLiteSequentialAgentRunCompositionPresetStore(connection)
-                _required(store, preset_id)
+            with self._mutation() as (storage, history):
+                store = storage.agent_profile_presets
+                with storage.read_snapshot():
+                    _required(store, preset_id)
                 service = SequentialAgentRunCompositionPresetService(
                     presets=store,
-                    events=SQLiteEventStore(connection),
-                    transactions=SQLiteUnitOfWork(connection),
-                    revision_use=SQLiteAgentSessionTurnStore(connection),
+                    events=storage.events,
+                    transactions=_ProfileTransactions(storage, history),
+                    revision_use=storage.sequential_revision_use,
                 )
                 result = service.delete(
                     preset_id=preset_id,
@@ -470,9 +465,7 @@ class FunctionToolPresetService:
                     command_origin=command_origin,
                     actor_id=actor_id,
                 )
-                return SequentialAgentRunCompositionPresetMutationResult(
-                    preset_result(result.record), result.changed
-                )
+                return _mutation_result(result)
 
     def _require_mounted(self):
         if self._catalog is None or type(self._mounted) is not MountedPluginRuntime:
@@ -482,7 +475,39 @@ class FunctionToolPresetService:
         )
         if runtime is None:
             raise FunctionToolPresetUnavailable("function_tool_preset_mounted_host_required")
+        publication = runtime._publication_metadata
+        if publication is None or publication.home != self._home:
+            raise FunctionToolPresetUnavailable("function_tool_preset_mounted_host_required")
+        with self._read() as storage:
+            changes = storage.preparation_changes.read(cursor=publication.cursor, runtime_only=True)
+            if changes.invalidate_all or changes.changed_keys:
+                raise FunctionToolPresetUnavailable("function_tool_preset_runtime_changed")
         return runtime
+
+    @contextmanager
+    def _read(self):
+        with self._storage.session(readonly=True) as storage, storage.read_snapshot():
+            history = storage.history.require_current(self._history)
+            yield storage
+            storage.history.require_current(history)
+
+    @contextmanager
+    def _mutation(self):
+        completed = False
+        try:
+            with self._storage.session() as storage:
+                with storage.read_snapshot():
+                    history = storage.history.require_current(self._history)
+                yield storage, history
+                completed = True
+        except TransactionOutcomeUnknownError:
+            raise
+        except Exception:
+            if completed:
+                raise TransactionOutcomeUnknownError(
+                    "Profile acknowledgement is unavailable."
+                ) from None
+            raise
 
     def close(self) -> None:
         if self._catalog is not None:
@@ -495,18 +520,31 @@ def _model_contract(execution_profile: object) -> str:
     return _MODEL_CONTRACTS[execution_profile]
 
 
-class _SelectionTransactions:
+class _ProfileTransactions:
     """Recheck the complete non-authorizing selection after taking the write lock."""
 
-    def __init__(self, transactions, materialize, expected):
-        self._transactions, self._materialize, self._expected = transactions, materialize, expected
+    def __init__(self, storage, history, materialize=None, expected=None):
+        self._storage, self._history = storage, history
+        self._materialize, self._expected = materialize, expected
 
     @contextmanager
     def transaction(self):
-        with self._transactions.transaction() as scope:
-            if self._materialize() != self._expected:
+        with self._storage.transaction() as scope:
+            self._storage.history.require_current(self._history, scope=scope)
+            if self._materialize is not None and self._materialize() != self._expected:
                 raise FunctionToolPresetConflict("function_tool_preset_selection_changed")
             yield scope
+            self._storage.history.require_current(self._history, scope=scope)
+
+
+def _mutation_result(result):
+    """The kernel transaction already settled; a lost response cannot reject it."""
+    try:
+        return SequentialAgentRunCompositionPresetMutationResult(
+            preset_result(result.record), result.changed
+        )
+    except Exception:
+        raise TransactionOutcomeUnknownError("Profile acknowledgement is unavailable.") from None
 
 
 def _required(store, preset_id):
@@ -531,7 +569,10 @@ def _errors():
     except TransactionOutcomeUnknownError:
         raise FunctionToolPresetOutcomeUnknown("function_tool_preset_outcome_unknown") from None
     except (
-        *DATABASE_OPERATION_ERRORS,
+        ConversationStorageError,
+        CoreStorageUnavailable,
+        TransactionError,
+        ProfilePreparationChangesUnavailable,
         FunctionToolOptionsUnavailable,
         MountedComputerResourcesUnavailable,
         PluginRuntimeOperationScopeUnavailable,

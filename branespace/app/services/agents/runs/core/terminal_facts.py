@@ -3,9 +3,6 @@ from __future__ import annotations
 from collections.abc import Mapping
 from typing import Any
 
-from branespace.data_layer.sqlite.extensions.runtime.store import SQLiteRuntimeStore
-from branespace.data_layer.sqlite.substrate.events.store import SQLiteEventStore
-from branespace.data_layer.sqlite.substrate.relations.store import SQLiteRelationStore
 from branespace.kernel.domain.agents.memory_aware.memory_aware_facts import (
     agent_run_memory_aware_failure_closure_payload,
 )
@@ -18,6 +15,10 @@ from branespace.kernel.domain.agents.runs.agent_run_facts import (
 from branespace.kernel.domain.agents.runs.agent_run_outcomes import (
     select_agent_run_failure_reason,
 )
+from branespace.kernel.domain.agents.runs.agent_run_primitives import (
+    AGENT_RUN_PLUGIN_INITIATOR_KIND,
+)
+from branespace.kernel.ports.extensions.runtime import RuntimeStore
 from branespace.kernel.services.agent_runs import (
     AgentRunFactValidationResult,
     AgentRunRelationTargetAlreadyUsed,
@@ -26,6 +27,10 @@ from branespace.kernel.services.agent_runs import (
     classify_agent_run_terminal_eligibility,
     require_agent_run_relation_targets_unused,
     validate_agent_run_running_prefix,
+)
+from branespace.kernel.services.agent_runs.fact_contracts import (
+    AgentRunEventReader,
+    AgentRunRelationReader,
 )
 
 from .context import AgentRunBoundModelAttemptResult
@@ -52,15 +57,20 @@ def _terminalization_profile_matches_durable_parent(
     profile: _AgentRunTerminalizationProfile,
     facts: AgentRunFactValidationResult,
 ) -> bool:
-    if not profile.is_memory_aware:
-        return True
     if facts.job is None or facts.move is None:
         return False
     job_payload = facts.job.payload
     move_payload = facts.move.payload
+    if "initiator" in job_payload:
+        initiator_matches = job_payload["initiator"] == profile.initiator.payload
+    else:
+        initiator_matches = (
+            profile.initiator.kind == AGENT_RUN_PLUGIN_INITIATOR_KIND
+            and job_payload.get("caller_plugin_id") == profile.caller_plugin_id
+        )
     return all(
         (
-            job_payload.get("initiator") == profile.initiator.payload,
+            initiator_matches,
             job_payload.get("agent_provider_id") == profile.agent_provider_id,
             job_payload.get("agent_provider_plugin_id") == profile.agent_provider_plugin_id,
             job_payload.get("binding_digest") == profile.binding_digest,
@@ -143,9 +153,9 @@ def relation_participants_from_attempt(
 
 def require_closure_eligible_running_facts(
     *,
-    runtime: SQLiteRuntimeStore,
-    events: SQLiteEventStore,
-    relations: SQLiteRelationStore,
+    runtime: RuntimeStore,
+    events: AgentRunEventReader,
+    relations: AgentRunRelationReader,
     lifecycle: AgentRunLifecycle,
     agent_run_invocation_id: str,
 ) -> tuple[AgentRunFactValidationResult, bool]:
@@ -162,9 +172,9 @@ def require_closure_eligible_running_facts(
 def _require_closure_eligible_running_facts_for_terminalization_profile(
     *,
     profile: _AgentRunTerminalizationProfile,
-    runtime: SQLiteRuntimeStore,
-    events: SQLiteEventStore,
-    relations: SQLiteRelationStore,
+    runtime: RuntimeStore,
+    events: AgentRunEventReader,
+    relations: AgentRunRelationReader,
     lifecycle: AgentRunLifecycle,
     agent_run_invocation_id: str,
 ) -> tuple[AgentRunFactValidationResult, AgentRunTerminalEligibility]:
@@ -191,9 +201,9 @@ def _require_closure_eligible_running_facts_for_terminalization_profile(
 
 def _require_closure_eligible_running_facts(
     *,
-    runtime: SQLiteRuntimeStore,
-    events: SQLiteEventStore,
-    relations: SQLiteRelationStore,
+    runtime: RuntimeStore,
+    events: AgentRunEventReader,
+    relations: AgentRunRelationReader,
     lifecycle: AgentRunLifecycle,
     agent_run_invocation_id: str,
 ) -> tuple[AgentRunFactValidationResult, AgentRunTerminalEligibility]:
@@ -219,7 +229,7 @@ def _require_closure_eligible_running_facts(
 
 def require_relation_targets_unused(
     *,
-    relations: SQLiteRelationStore,
+    relations: AgentRunRelationReader,
     participants: Any,
 ) -> None:
     try:

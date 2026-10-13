@@ -1,34 +1,17 @@
 from __future__ import annotations
 
 from collections.abc import Iterable, Mapping
-from contextlib import closing
 from pathlib import Path
 from types import MappingProxyType
 from typing import Any
 
 from branespace.app.services.governance.authorizations.lifecycle.disconnect import (
+    OAuthDisconnectOutcomeUnknown,
     OAuthDisconnectUnavailable,
     disconnect_oauth_authorization,
 )
 from branespace.app.services.governance.secrets import SecretCommandError
 from branespace.bootstrap.home.paths import resolve_home
-from branespace.data_layer.sqlite.database.manager import (
-    DATABASE_OPERATION_ERRORS,
-    connect_database,
-    database_path,
-)
-from branespace.data_layer.sqlite.governance.authorizations.ceremony_records import (
-    AuthorizationCeremonyConflict,
-)
-from branespace.data_layer.sqlite.governance.authorizations.disconnect import (
-    require_connection_custody_removed,
-)
-from branespace.data_layer.sqlite.governance.connections.store import SQLiteConnectionStore
-from branespace.data_layer.sqlite.substrate.events.store import SQLiteEventStore
-from branespace.data_layer.sqlite.transactions.unit_of_work import (
-    SQLiteUnitOfWork,
-    TransactionError,
-)
 from branespace.kernel.domain.governance.commands import (
     LOCAL_CLI_COMMAND_ORIGIN,
     LOCAL_HTTP_COMMAND_ORIGIN,
@@ -57,12 +40,24 @@ from branespace.kernel.domain.substrate.secrets import (
     SecretLifecycleValidationError,
     SecretOrigin,
 )
+from branespace.kernel.domain.substrate.storage import CoreStorageUnavailable
+from branespace.kernel.ports.agents.conversation_storage import (
+    ConversationStorageError,
+    ConversationStorageProvider,
+    ConversationStorageSession,
+)
+from branespace.kernel.ports.external_authorizations.ceremonies import (
+    AuthorizationCeremonyConflict,
+)
+from branespace.kernel.ports.substrate.transactions import (
+    TransactionError,
+    TransactionOutcomeUnknownError,
+)
 from branespace.kernel.services.commands import CommandPolicy, CommandPolicyDenied
-from branespace.kernel.services.connections.service import ConnectionLifecycleService
 
 from .contract_resolution import (
     ConnectionContractResolutionError,
-    resolve_activated_connection_type,
+    resolve_activated_connection_type_in_session,
     validate_connection_settings_against_schema,
 )
 from .dtos import (
@@ -76,10 +71,15 @@ from .secret_cleanup import (
     owned_generated_secret_refs_for_record,
     resolve_secret_cleanup_vault,
 )
+from .storage import connection_storage, selected_lifecycle_service
 
 
 class ConnectionCommandError(RuntimeError):
     """Raised when a connection command cannot be applied."""
+
+
+class ConnectionCommandOutcomeUnknown(ConnectionCommandError):
+    """The command's durable transaction outcome was not confirmed."""
 
 
 CONNECTION_CREATE_COMMAND = "kernel.connections.create"
@@ -89,8 +89,9 @@ CONNECTION_DELETE_COMMAND = "kernel.connections.delete"
 CONNECTION_DEFAULT_SET_COMMAND = "kernel.connections.default_set"
 CONNECTION_COMMAND_OPERATION_ERRORS = (
     ConnectionValidationError,
+    CoreStorageUnavailable,
+    ConversationStorageError,
     TransactionError,
-    *DATABASE_OPERATION_ERRORS,
 )
 CONNECTION_SECRET_DELETE_METADATA_ERRORS = (
     EventValidationError,
@@ -138,26 +139,28 @@ def create_connection(
     secret_refs: Mapping[str, str],
     command_origin: str | None,
     actor_id: str | None = None,
+    storage_provider: ConversationStorageProvider,
 ) -> ConnectionCommandResult:
     require_connection_command_allowed(CONNECTION_CREATE_COMMAND, command_origin, actor_id)
     app_home = resolve_home(home)
-    _require_initialized_database(app_home)
-    resolved = _resolve_connection_type(
-        app_home=app_home,
-        plugin_source_roots=plugin_source_roots,
-        connection_type_id=connection_type_id,
-    )
-    validated_settings = _validate_settings(settings, resolved.settings_schema)
-    validated_secret_refs = _validate_secret_refs(
-        secret_refs,
-        required_names=resolved.required_secret_names,
-        allowed_names=resolved.allowed_secret_names,
-    )
+    provider = connection_storage(storage_provider)
 
     try:
-        with closing(connect_database(database_path(app_home))) as connection:
-            service = _lifecycle_service(connection)
-            record = service.create(
+        with provider.session() as session, session.transaction() as scope:
+            resolved = _resolve_connection_type(
+                app_home=app_home,
+                plugin_source_roots=plugin_source_roots,
+                connection_type_id=connection_type_id,
+                storage_session=session,
+            )
+            validated_settings = _validate_settings(settings, resolved.settings_schema)
+            validated_secret_refs = _validate_secret_refs(
+                secret_refs,
+                required_names=resolved.required_secret_names,
+                allowed_names=resolved.allowed_secret_names,
+            )
+            service = selected_lifecycle_service(session, scope)
+            record = service.create_in_current_transaction(
                 connection_id=new_connection_id(),
                 display_name=display_name,
                 connection_type_id=resolved.connection_type_id,
@@ -168,6 +171,8 @@ def create_connection(
                 origin=_command_origin(command_origin),
                 actor_id=actor_id,
             )
+    except TransactionOutcomeUnknownError:
+        raise ConnectionCommandOutcomeUnknown("connection command outcome is unknown.") from None
     except CONNECTION_COMMAND_OPERATION_ERRORS as exc:
         raise ConnectionCommandError(str(exc)) from exc
 
@@ -184,15 +189,16 @@ def update_connection(
     secret_refs: Mapping[str, str],
     command_origin: str | None,
     actor_id: str | None = None,
+    storage_provider: ConversationStorageProvider,
 ) -> ConnectionCommandResult:
     require_connection_command_allowed(CONNECTION_UPDATE_COMMAND, command_origin, actor_id)
     app_home = resolve_home(home)
-    _require_initialized_database(app_home)
+    provider = connection_storage(storage_provider)
     normalized_connection_id = _validate_connection_id_for_command(connection_id)
 
     try:
-        with closing(connect_database(database_path(app_home))) as connection:
-            store = SQLiteConnectionStore(connection)
+        with provider.session() as session, session.transaction() as scope:
+            store = session.connections
             existing = store.get(normalized_connection_id)
             if existing is None:
                 raise ConnectionCommandError(f"connection not found: {normalized_connection_id}.")
@@ -200,6 +206,7 @@ def update_connection(
                 app_home=app_home,
                 plugin_source_roots=plugin_source_roots,
                 connection_type_id=existing.connection_type_id,
+                storage_session=session,
             )
             validated_settings = _validate_settings(settings, resolved.settings_schema)
             validated_secret_refs = _validate_secret_refs(
@@ -207,7 +214,7 @@ def update_connection(
                 required_names=resolved.required_secret_names,
                 allowed_names=resolved.allowed_secret_names,
             )
-            service = _lifecycle_service_with_store(connection, store)
+            service = selected_lifecycle_service(session, scope)
             record = service.update(
                 connection_id=normalized_connection_id,
                 display_name=display_name,
@@ -221,6 +228,8 @@ def update_connection(
             )
     except ConnectionCommandError:
         raise
+    except TransactionOutcomeUnknownError:
+        raise ConnectionCommandOutcomeUnknown("connection command outcome is unknown.") from None
     except CONNECTION_COMMAND_OPERATION_ERRORS as exc:
         raise ConnectionCommandError(str(exc)) from exc
 
@@ -233,19 +242,21 @@ def disable_connection(
     connection_id: str,
     command_origin: str | None,
     actor_id: str | None = None,
+    storage_provider: ConversationStorageProvider,
 ) -> ConnectionCommandResult:
     require_connection_command_allowed(CONNECTION_DISABLE_COMMAND, command_origin, actor_id)
-    app_home = resolve_home(home)
-    _require_initialized_database(app_home)
+    provider = connection_storage(storage_provider)
 
     try:
-        with closing(connect_database(database_path(app_home))) as connection:
-            service = _lifecycle_service(connection)
+        with provider.session() as session:
+            service = selected_lifecycle_service(session)
             result = service.disable(
                 connection_id=connection_id,
                 origin=_command_origin(command_origin),
                 actor_id=actor_id,
             )
+    except TransactionOutcomeUnknownError:
+        raise ConnectionCommandOutcomeUnknown("connection command outcome is unknown.") from None
     except CONNECTION_COMMAND_OPERATION_ERRORS as exc:
         raise ConnectionCommandError(str(exc)) from exc
 
@@ -269,79 +280,74 @@ def delete_connection(
     command_origin: str | None,
     vault: SecretCleanupVault | None = None,
     actor_id: str | None = None,
+    storage_provider: ConversationStorageProvider,
 ) -> ConnectionCommandResult:
     require_connection_command_allowed(CONNECTION_DELETE_COMMAND, command_origin, actor_id)
     app_home = resolve_home(home)
-    _require_initialized_database(app_home)
+    provider = connection_storage(storage_provider)
     normalized_connection_id = _validate_connection_id_for_command(connection_id)
 
+    def prohibited(*_):
+        raise ConnectionCommandError("connection deletion cannot admit authorization.")
+
     try:
-        with closing(connect_database(database_path(app_home))) as connection:
-            store = SQLiteConnectionStore(connection)
-            existing = store.get(normalized_connection_id)
+        with provider.session(readonly=True) as session, session.read_snapshot():
+            existing = session.connections.get(normalized_connection_id)
             if existing is None:
                 raise ConnectionCommandError(f"connection not found: {normalized_connection_id}.")
-            try:
-                authorization = disconnect_oauth_authorization(
-                    home=app_home, connection_id=normalized_connection_id
-                )
-            except OAuthDisconnectUnavailable:
-                raise ConnectionCommandError(
-                    "OAuth credential cleanup could not be completed."
-                ) from None
-            if authorization is not None and authorization.lifecycle.state != "disconnected":
-                raise ConnectionCommandError(
-                    "OAuth cleanup is pending; the connection has not been deleted."
-                )
-            existing = store.get(normalized_connection_id)
-            owned_secret_refs = owned_generated_secret_refs_for_record(
-                existing,
-                event_store=SQLiteEventStore(connection),
+        try:
+            authorization = disconnect_oauth_authorization(
+                home=app_home, connection_id=normalized_connection_id, storage_provider=provider
             )
+        except OAuthDisconnectOutcomeUnknown:
+            raise ConnectionCommandOutcomeUnknown("OAuth cleanup outcome is unknown.") from None
+        except OAuthDisconnectUnavailable:
+            raise ConnectionCommandError(
+                "OAuth credential cleanup could not be completed."
+            ) from None
+        if authorization is not None and authorization.lifecycle.state != "disconnected":
+            raise ConnectionCommandError(
+                "OAuth cleanup is pending; the connection has not been deleted."
+            )
+        with provider.session() as session, session.transaction() as scope:
+            existing = session.connections.get(normalized_connection_id)
+            if existing is None:
+                raise ConnectionCommandError(f"connection not found: {normalized_connection_id}.")
+            journal = session.authorization_ceremony_store(
+                require_parents_current=prohibited,
+                require_presenter_decision=prohibited,
+                require_coordinator_start=prohibited,
+            )
+            journal.require_connection_custody_removed(
+                scope=scope, connection_id=normalized_connection_id
+            )
+            owned_secret_refs = owned_generated_secret_refs_for_record(
+                existing, event_store=session.events
+            )
+            service = selected_lifecycle_service(session, scope)
             if existing.status is ConnectionStatus.DELETED:
-                if owned_secret_refs:
-                    delete_owned_generated_secret_refs(
-                        owned_secret_refs,
-                        vault=resolve_secret_cleanup_vault(vault),
-                    )
-                return connection_command_result(
-                    existing,
-                    event_type=None,
-                    already_deleted=True,
-                )
-
-            if owned_secret_refs:
-                service = _lifecycle_service_with_store(connection, store)
-                try:
-                    result = delete_connection_with_secret_events(
-                        connection=connection,
-                        service=service,
-                        owned_secret_refs=owned_secret_refs,
-                        connection_id=normalized_connection_id,
-                        connection_origin=_command_origin(command_origin),
-                        secret_origin=_secret_command_origin(command_origin),
-                        actor_id=actor_id,
-                        require_local_cleanup=lambda: require_connection_custody_removed(
-                            connection, normalized_connection_id
-                        ),
-                    )
-                except CONNECTION_SECRET_DELETE_METADATA_ERRORS:
-                    raise ConnectionCommandError(
-                        "connection delete metadata could not be recorded."
-                    ) from None
-                delete_owned_generated_secret_refs(
-                    owned_secret_refs,
-                    vault=resolve_secret_cleanup_vault(vault),
+                result = service.delete_in_current_transaction(
+                    connection_id=normalized_connection_id,
+                    origin=_command_origin(command_origin),
+                    actor_id=actor_id,
                 )
             else:
-                service = _lifecycle_service_with_store(connection, store)
-                with SQLiteUnitOfWork(connection).transaction():
-                    require_connection_custody_removed(connection, normalized_connection_id)
-                    result = service.delete_in_current_transaction(
-                        connection_id=normalized_connection_id,
-                        origin=_command_origin(command_origin),
-                        actor_id=actor_id,
-                    )
+                result = delete_connection_with_secret_events(
+                    storage_session=session,
+                    scope=scope,
+                    service=service,
+                    owned_secret_refs=owned_secret_refs,
+                    connection_id=normalized_connection_id,
+                    connection_origin=_command_origin(command_origin),
+                    secret_origin=_secret_command_origin(command_origin),
+                    actor_id=actor_id,
+                )
+        if owned_secret_refs:
+            delete_owned_generated_secret_refs(
+                owned_secret_refs, vault=resolve_secret_cleanup_vault(vault)
+            )
+    except TransactionOutcomeUnknownError:
+        raise ConnectionCommandOutcomeUnknown("connection delete outcome is unknown.") from None
     except AuthorizationCeremonyConflict:
         raise ConnectionCommandError(
             "OAuth custody changed; connection deletion remains pending."
@@ -350,8 +356,8 @@ def delete_connection(
         raise ConnectionCommandError(str(exc)) from None
     except ConnectionCommandError:
         raise
-    except CONNECTION_COMMAND_OPERATION_ERRORS as exc:
-        raise ConnectionCommandError(str(exc)) from exc
+    except CONNECTION_SECRET_DELETE_METADATA_ERRORS:
+        raise ConnectionCommandError("connection delete metadata could not be recorded.") from None
 
     if result.record is None:
         raise ConnectionCommandError(f"connection not found: {normalized_connection_id}.")
@@ -369,20 +375,22 @@ def set_global_default_connection(
     connection_id: str,
     command_origin: str | None,
     actor_id: str | None = None,
+    storage_provider: ConversationStorageProvider,
 ) -> ConnectionDefaultResult:
     require_connection_command_allowed(CONNECTION_DEFAULT_SET_COMMAND, command_origin, actor_id)
-    app_home = resolve_home(home)
-    _require_initialized_database(app_home)
+    provider = connection_storage(storage_provider)
 
     try:
-        with closing(connect_database(database_path(app_home))) as connection:
-            service = _lifecycle_service(connection)
+        with provider.session() as session:
+            service = selected_lifecycle_service(session)
             record = service.set_global_default(
                 connection_type_id=connection_type_id,
                 connection_id=connection_id,
                 origin=_command_origin(command_origin),
                 actor_id=actor_id,
             )
+    except TransactionOutcomeUnknownError:
+        raise ConnectionCommandOutcomeUnknown("connection command outcome is unknown.") from None
     except CONNECTION_COMMAND_OPERATION_ERRORS as exc:
         raise ConnectionCommandError(str(exc)) from exc
 
@@ -412,12 +420,14 @@ def _resolve_connection_type(
     app_home: Path,
     plugin_source_roots: Iterable[Path],
     connection_type_id: str,
+    storage_session: ConversationStorageSession,
 ):
     try:
-        return resolve_activated_connection_type(
+        return resolve_activated_connection_type_in_session(
             app_home=app_home,
             plugin_source_roots=plugin_source_roots,
             connection_type_id=connection_type_id,
+            storage_session=storage_session,
         )
     except ConnectionContractResolutionError as exc:
         raise ConnectionCommandError(str(exc)) from exc
@@ -505,27 +515,6 @@ def json_object_result(value: Mapping[str, Any]) -> Mapping[str, Any]:
 
 def string_mapping_result(value: Mapping[str, str]) -> Mapping[str, str]:
     return MappingProxyType({key: str(nested_value) for key, nested_value in value.items()})
-
-
-def _require_initialized_database(app_home: Path) -> None:
-    if not database_path(app_home).is_file():
-        raise ConnectionCommandError(
-            "Branespace home is not initialized; run `branespace init` first."
-        )
-
-
-def _lifecycle_service(connection) -> ConnectionLifecycleService:
-    return _lifecycle_service_with_store(connection, SQLiteConnectionStore(connection))
-
-
-def _lifecycle_service_with_store(
-    connection, store: SQLiteConnectionStore
-) -> ConnectionLifecycleService:
-    return ConnectionLifecycleService(
-        connections=store,
-        events=SQLiteEventStore(connection),
-        transactions=SQLiteUnitOfWork(connection),
-    )
 
 
 def _command_origin(command_origin: str | None) -> ConnectionOrigin:

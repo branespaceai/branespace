@@ -9,6 +9,7 @@ from branespace.app.services.extensions.domain_records.authority import (
     DomainRecordAuthorityConflict,
     DomainRecordAuthorityUnavailable,
     ResolvedDomainRecordAuthority,
+    core_local_record_storage,
     require_expected_domain_record_authority,
     resolve_domain_record_authority,
 )
@@ -83,16 +84,31 @@ class AppDomainRecordEndpoint:
     ) -> None:
         self._app_home = Path(app_home)
         self._plugin_source_roots = tuple(Path(root) for root in plugin_source_roots)
+        self._record_storage = None
         self._mounted_runtime = mounted_runtime
         self._vault = vault if vault is not None else default_secret_vault_registry()
+
+    def _storage(self):
+        if self._record_storage is None:
+            self._record_storage = core_local_record_storage(
+                self._app_home,
+                mounted_runtime=self._mounted_runtime,
+                source_roots=self._plugin_source_roots,
+            )
+        return self._record_storage
 
     def list_record_types(self) -> DomainRecordTypeCatalogProjection:
         try:
             activated = list_domain_record_types(
+                storage=self._storage(),
                 app_home=self._app_home,
                 plugin_source_roots=self._plugin_source_roots,
             )
-        except (DomainRecordCatalogUnavailable, DomainRecordValidationError) as exc:
+        except (
+            DomainRecordCatalogUnavailable,
+            DomainRecordValidationError,
+            DomainRecordAuthorityUnavailable,
+        ) as exc:
             raise DomainRecordEndpointUnavailable(str(exc)) from None
         return DomainRecordTypeCatalogProjection(
             record_types=tuple(activated_domain_record_type_value(item) for item in activated)
@@ -142,6 +158,7 @@ class AppDomainRecordEndpoint:
             )
         try:
             result = query_domain_records(
+                storage=self._storage(),
                 app_home=self._app_home,
                 plugin_source_roots=self._plugin_source_roots,
                 declaring_plugin_id=declaring_plugin_id,
@@ -222,6 +239,7 @@ class AppDomainRecordEndpoint:
             )
         try:
             result = read_domain_record(
+                storage=self._storage(),
                 app_home=self._app_home,
                 plugin_source_roots=self._plugin_source_roots,
                 declaring_plugin_id=declaring_plugin_id,
@@ -448,18 +466,21 @@ class AppDomainRecordEndpoint:
         expected_authority: Mapping[str, Any] | None = None,
     ) -> tuple[ActivatedDomainRecordType, ResolvedDomainRecordAuthority]:
         try:
-            activated = resolve_activated_domain_record_type(
-                app_home=self._app_home,
-                plugin_source_roots=self._plugin_source_roots,
-                declaring_plugin_id=declaring_plugin_id,
-                record_type_id=record_type_id,
-                declaration_digest=declaration_digest,
-            )
-            authority = resolve_domain_record_authority(
-                app_home=self._app_home,
-                activated=activated,
-            )
-            require_expected_domain_record_authority(authority, expected_authority)
+            with self._storage().snapshot() as session:
+                activated = resolve_activated_domain_record_type(
+                    storage_session=session,
+                    app_home=self._app_home,
+                    plugin_source_roots=self._plugin_source_roots,
+                    declaring_plugin_id=declaring_plugin_id,
+                    record_type_id=record_type_id,
+                    declaration_digest=declaration_digest,
+                )
+                authority = resolve_domain_record_authority(
+                    storage_session=session,
+                    app_home=self._app_home,
+                    activated=activated,
+                )
+                require_expected_domain_record_authority(authority, expected_authority)
         except DomainRecordAuthorityConflict as exc:
             raise DomainRecordEndpointConflict(str(exc)) from None
         except DomainRecordValidationError as exc:
@@ -474,23 +495,26 @@ class AppDomainRecordEndpoint:
         declaring_plugin_id: str,
     ) -> tuple[ActivatedDomainRecordType, ResolvedDomainRecordAuthority]:
         try:
-            activated_records = tuple(
-                item
-                for item in list_activated_domain_record_types(
+            with self._storage().snapshot() as session:
+                activated_records = tuple(
+                    item
+                    for item in list_activated_domain_record_types(
+                        storage_session=session,
+                        app_home=self._app_home,
+                        plugin_source_roots=self._plugin_source_roots,
+                    )
+                    if item.declaring_plugin_id == declaring_plugin_id
+                )
+                if not activated_records:
+                    raise DomainRecordCatalogUnavailable(
+                        "The exact activated domain-record plugin is unavailable."
+                    )
+                activated = activated_records[0]
+                authority = resolve_domain_record_authority(
+                    storage_session=session,
                     app_home=self._app_home,
-                    plugin_source_roots=self._plugin_source_roots,
+                    activated=activated,
                 )
-                if item.declaring_plugin_id == declaring_plugin_id
-            )
-            if not activated_records:
-                raise DomainRecordCatalogUnavailable(
-                    "The exact activated domain-record plugin is unavailable."
-                )
-            activated = activated_records[0]
-            authority = resolve_domain_record_authority(
-                app_home=self._app_home,
-                activated=activated,
-            )
         except DomainRecordValidationError as exc:
             raise DomainRecordEndpointInvalid(str(exc)) from None
         except (DomainRecordCatalogUnavailable, DomainRecordAuthorityUnavailable) as exc:
@@ -638,6 +662,7 @@ class AppDomainRecordEndpoint:
     def _command(self, command, **values: Any) -> DomainRecordMutationProjection:
         try:
             result = command(
+                storage=self._storage(),
                 app_home=self._app_home,
                 plugin_source_roots=self._plugin_source_roots,
                 **values,

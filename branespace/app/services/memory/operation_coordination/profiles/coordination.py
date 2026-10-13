@@ -494,7 +494,10 @@ class _PreparedMemoryProfileCoordination(_ProfileCoordinationMetadata):
                     raise _unavailable()
                 plan = self.__plan
             state = _inspect_memory_plan_snapshot_authority(
-                app_home=app_home, snapshot=self._plan_snapshot(), plan=plan
+                app_home=app_home,
+                snapshot=self._plan_snapshot(),
+                plan=plan,
+                runtime_snapshot=self.__mounted_runtime.loading_result,
             )
             if type(state) is not _MemoryOperationAuthorityInspectionState:
                 raise _unavailable()

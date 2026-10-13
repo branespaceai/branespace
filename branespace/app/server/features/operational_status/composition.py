@@ -3,18 +3,17 @@
 from collections.abc import Callable
 from datetime import UTC, datetime
 
-from branespace.app.services.operational_failures.commands import operational_connection
 from branespace.app.services.operational_failures.query import reconcile_existing_query_failures
 from branespace.app.services.operational_failures.recovery import OperationalRecovery
+from branespace.app.services.operational_failures.storage import (
+    operational_storage,
+)
 from branespace.app.services.operational_failures.uncertainty import (
     reconcile_existing_tool_failures,
 )
-from branespace.data_layer.sqlite.extensions.plugins.store import SQLitePluginLifecycleStore
 from branespace.data_layer.sqlite.operational_failures.reporting_health import (
     require_reporting_complete,
 )
-from branespace.data_layer.sqlite.operational_failures.store import SQLiteOperationalFailureStore
-from branespace.data_layer.sqlite.transactions.snapshots import sqlite_read_snapshot
 from branespace.kernel.domain.substrate.operational_failures import (
     OperationalFailureConflict,
     OperationalStatusUnavailable,
@@ -62,7 +61,7 @@ _LABELS = {
 }
 
 
-def _binding_unavailable(action, connection, runtime):
+def _binding_unavailable(action, owner, runtime):
     """Project retained binding metadata only; invocation still rechecks authority."""
     try:
         if action.action_id == "check_request_outcome":
@@ -70,7 +69,7 @@ def _binding_unavailable(action, connection, runtime):
                 tool_recovery_binding,
             )
 
-            binding = tool_recovery_binding(connection=connection, action=action)
+            binding = tool_recovery_binding(journal=owner.tools, action=action)
             current = tuple(
                 (item.plugin_id, item.manifest_digest, item.runtime_artifact_revision)
                 for item in runtime.activated_manifest_digests
@@ -78,13 +77,7 @@ def _binding_unavailable(action, connection, runtime):
             )
             available = current == (binding,)
         elif action.action_id in ("retry_indexing", "check_indexing_outcome", "rebuild_index"):
-            from branespace.data_layer.sqlite.relevance.projections.store import (
-                SQLiteRelevanceHostProjectionCoordinationStore,
-            )
-
-            record = SQLiteRelevanceHostProjectionCoordinationStore(connection).get(
-                action.target_id
-            )
+            record = owner.relevance_storage().projections.get(action.target_id)
             available = record is not None and record.authorization_digest == action.binding_id
             if available:
                 payload = record.authorization.payload
@@ -107,10 +100,15 @@ def _binding_unavailable(action, connection, runtime):
     return "The original recovery binding is unavailable or has changed. Review plugin settings."
 
 
-def _failure_view(failure, *, connection, mounted_runtime):
-    lifecycle = SQLitePluginLifecycleStore(connection).get(failure.plugin_id)
+def _failure_view(failure, *, owner, mounted_runtime):
+    lifecycle = owner.lifecycle.get(failure.plugin_id)
     runtime = None if mounted_runtime is None else mounted_runtime.loading_result
     mounted = runtime is not None and runtime.active_capabilities.has_plugin(failure.plugin_id)
+    if mounted:
+        try:
+            owner.require_runtime_history(mounted_runtime)
+        except OperationalStatusUnavailable:
+            mounted = False
     unavailable = None
     if lifecycle is None:
         unavailable = "This plugin is no longer installed. Its history remains available."
@@ -148,7 +146,7 @@ def _failure_view(failure, *, connection, mounted_runtime):
         detail += " " + unavailable
     actions = []
     for action in failure.actions:
-        action_unavailable = unavailable or _binding_unavailable(action, connection, runtime)
+        action_unavailable = unavailable or _binding_unavailable(action, owner, runtime)
         actions.append(
             {
                 "id": action.action_id,
@@ -230,7 +228,7 @@ def _history_item(event):
             "failed": "Recovery failed. The original problem remains active.",
             "outcome_unknown": "Recovery outcome is unconfirmed. It will not be repeated.",
             "inconclusive": "No confirmed resolution is available.",
-            "succeeded": "Recovery completed, but newer failure evidence still requires attention.",
+            "succeeded": "Recovery completed; this issue still needs attention.",
         }[request["status"]]
     return {"id": event.id, "timestamp": event.created_at, "kind": kind, "detail": detail}
 
@@ -244,21 +242,24 @@ class AppOperationalEndpoint:
         plugin_source_roots=(),
         maintenance_service=None,
         reporting_complete: Callable[[], object] | None = None,
+        storage_provider,
+        expected_history=None,
     ):
         self.home = app_home
         self.mounted = mounted_runtime
         self._reporting_complete = reporting_complete
+        self._provider = storage_provider
+        self._history = expected_history
         # Reconcile retained tool/query facts and audit once before this host starts
         # work, outside status reads. Failure must not block unrelated Core work.
         self._projection_audit_failed = False
         try:
-            reconcile_existing_tool_failures(self.home)
-            reconcile_existing_query_failures(self.home)
-            with (
-                operational_connection(self.home, readonly=True) as connection,
-                sqlite_read_snapshot(connection),
-            ):
-                SQLiteOperationalFailureStore(connection).audit()
+            with self._storage(readonly=True) as owner:
+                self._history = owner.history
+            for reconcile in (reconcile_existing_tool_failures, reconcile_existing_query_failures):
+                reconcile(storage_provider=self._provider, expected_history=self._history)
+            with self._storage(readonly=True) as owner, owner.snapshot():
+                owner.store.audit()
         except Exception:
             self._projection_audit_failed = True
         self.recovery = OperationalRecovery(
@@ -266,6 +267,13 @@ class AppOperationalEndpoint:
             mounted_runtime=mounted_runtime,
             plugin_source_roots=plugin_source_roots,
             maintenance_service=maintenance_service,
+            storage_provider=self._provider,
+            expected_history=self._history,
+        )
+
+    def _storage(self, *, readonly=False):
+        return operational_storage(
+            provider=self._provider, readonly=readonly, expected_history=self._history
         )
 
     def status(self, *, after="", limit=50):
@@ -273,11 +281,8 @@ class AppOperationalEndpoint:
             raise OperationalStatusUnavailable("operational status projection is incomplete")
         require_reporting_complete(self.home)
         revision = None if self._reporting_complete is None else self._reporting_complete()
-        with (
-            operational_connection(self.home, readonly=True) as connection,
-            sqlite_read_snapshot(connection),
-        ):
-            store = SQLiteOperationalFailureStore(connection)
+        with self._storage(readonly=True) as owner, owner.snapshot():
+            store = owner.store
             store.require_ready()
             total = store.active_count()
             failures = store.list_active(limit=limit, after=after)
@@ -289,8 +294,7 @@ class AppOperationalEndpoint:
                 "unresolved_count": total,
                 "observed_at": datetime.now(UTC).isoformat(),
                 "failures": [
-                    _failure_view(f, connection=connection, mounted_runtime=self.mounted)
-                    for f in failures
+                    _failure_view(f, owner=owner, mounted_runtime=self.mounted) for f in failures
                 ],
                 "next_cursor": failures[-1].failure_id if more else None,
             }
@@ -302,11 +306,8 @@ class AppOperationalEndpoint:
             return result
 
     def history(self, *, failure_id, after="", limit=50):
-        with (
-            operational_connection(self.home, readonly=True) as connection,
-            sqlite_read_snapshot(connection),
-        ):
-            store = SQLiteOperationalFailureStore(connection)
+        with self._storage(readonly=True) as owner, owner.snapshot():
+            store = owner.store
             store.require_ready()
             if store.get(failure_id) is None:
                 raise OperationalNotFound
@@ -331,10 +332,8 @@ class AppOperationalEndpoint:
             raise OperationalRequestConflict from None
         except KeyError:
             raise OperationalNotFound from None
-        with operational_connection(self.home, readonly=True) as connection:
-            view = _failure_view(
-                outcome.failure, connection=connection, mounted_runtime=self.mounted
-            )
+        with self._storage(readonly=True) as owner, owner.snapshot():
+            view = _failure_view(outcome.failure, owner=owner, mounted_runtime=self.mounted)
         return {
             "failure": view,
             "resolved": outcome.resolved,

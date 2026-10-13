@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from contextlib import closing, suppress
+from contextlib import suppress
 from dataclasses import dataclass
 from pathlib import Path
 from threading import Condition, Lock
@@ -62,6 +62,9 @@ from branespace.app.services.agents.runs.sequential.http.commands.projections im
     project_sequential_http_cancellation_control_result,
     project_sequential_http_outcome_unknown,
 )
+from branespace.app.services.agents.runs.sequential.inspection.selected import (
+    SelectedSequentialInspectionReader,
+)
 from branespace.app.services.agents.runs.sequential.preparation.initial.currentness import (
     SequentialRunConsumedLiveCustody,
 )
@@ -69,17 +72,6 @@ from branespace.app.services.computer_executions.custody.gates import (
     ComputerExecutionProcessGates,
 )
 from branespace.bootstrap.home.paths import resolve_home
-from branespace.data_layer.sqlite.agents.delegations.computer_operation_approvals import (
-    SQLiteSequentialComputerOperationApprovalStore,
-)
-from branespace.data_layer.sqlite.agents.delegations.store import (
-    SQLiteSequentialRunDelegationStore,
-)
-from branespace.data_layer.sqlite.database.manager import (
-    connect_existing_database,
-    database_path,
-)
-from branespace.data_layer.sqlite.substrate.events.store import SQLiteEventStore
 from branespace.kernel.domain.agents.construction.sequential_response_construction_command_results import (
     AgentRunSequentialResponseConstructionCommandResult,
     AgentRunSequentialResponseConstructionCommandResultState,
@@ -93,15 +85,6 @@ from branespace.kernel.domain.agents.sequential.admission.sequential_command_res
 )
 from branespace.kernel.domain.agents.sequential.admission.sequential_http_idempotency import (
     SequentialHttpCancelIdempotencyInput,
-)
-from branespace.kernel.domain.agents.sequential.admission.sequential_run_delegations import (
-    SequentialRunDelegation,
-    SequentialRunDelegationState,
-)
-from branespace.kernel.domain.agents.sequential.computer.sequential_computer_operation_approvals import (
-    SequentialComputerOperationApproval,
-    SequentialComputerOperationApprovalInvalidationCode,
-    SequentialComputerOperationApprovalState,
 )
 
 from .authority_scope import (
@@ -590,31 +573,9 @@ class _ProductionSequentialHttpLiveRunControl:
         presenter = self._presenter
         if presenter is None:
             return
-        query = presenter.get_computer_operation_approval(
-            presenter_session_id=presenter.presenter_session_id
+        presenter.notify_durable_run_cancellation(
+            expected_delegation_revision=raw.delegation_revision
         )
-        if query.state is SequentialHttpOperationApprovalQueryState.NONE:
-            return
-        if (
-            query.state is not SequentialHttpOperationApprovalQueryState.PENDING
-            or query.approval_id is None
-            or type(raw.delegation_revision) is not int
-        ):
-            raise RuntimeError(HTTP_OWNER_UNAVAILABLE)
-        with closing(connect_existing_database(database_path(self._app_home))) as connection:
-            approval = SQLiteSequentialComputerOperationApprovalStore(connection).get_by_id(
-                query.approval_id
-            )
-            delegation = SQLiteSequentialRunDelegationStore(connection).get(self.delegation_id)
-        if not _exact_run_cancellation(
-            approval=approval,
-            delegation=delegation,
-            identity=self._identity,
-            expected_revision=raw.delegation_revision,
-        ):
-            raise RuntimeError(HTTP_OWNER_UNAVAILABLE)
-        assert approval is not None
-        presenter.notify_durable_run_cancellation(approval)
 
     def _project(
         self,
@@ -646,6 +607,8 @@ class ProductionSequentialHttpConsumedRunExecutor:
 
     __slots__ = (
         "_app_home",
+        "_storage_provider",
+        "_history",
         "_authority_scope",
         "_classifier",
         "_computer_process_gates",
@@ -657,6 +620,8 @@ class ProductionSequentialHttpConsumedRunExecutor:
         self,
         *,
         app_home: Path,
+        storage_provider,
+        expected_history=None,
         verified_authority_scope: str,
         computer_process_gates: ComputerExecutionProcessGates,
         metadata_classifier: SequentialHttpDurableMetadataClassifier,
@@ -674,6 +639,8 @@ class ProductionSequentialHttpConsumedRunExecutor:
             or type(generated_artifact_handoff) is not SequentialGeneratedArtifactHandoff
         ):
             raise TypeError(HTTP_OWNER_UNAVAILABLE)
+        self._storage_provider = storage_provider
+        self._history = expected_history
         self._app_home = resolve_home(app_home)
         self._authority_scope = verified_authority_scope
         self._computer_process_gates = computer_process_gates
@@ -711,7 +678,6 @@ class ProductionSequentialHttpConsumedRunExecutor:
             nonlocal presenter
             try:
                 presenter = build_sequential_web_computer_operation_approval_presenter(
-                    app_home=self._app_home,
                     challenge_id=identity.challenge_id,
                     identity=approval_identity,
                     computer=prepared.computer,
@@ -737,14 +703,16 @@ class ProductionSequentialHttpConsumedRunExecutor:
             live_control.publish(composite)
 
         try:
-            with closing(connect_existing_database(database_path(self._app_home))) as connection:
+            with self._storage_provider.session(readonly=True) as storage:
+                with storage.read_snapshot():
+                    history = storage.history.require_current(self._history)
                 operation_workspace = self._generated_artifact_handoff.expected_operation_workspace(
                     invocation_id=identity.invocation_id,
                 )
                 execution = _execute_consumed_sequential_agent_run_foreground(
                     live_custody=live_custody,
                     computer_process_gates=self._computer_process_gates,
-                    event_reader=SQLiteEventStore(connection),
+                    event_reader=storage.events,
                     cancellation_slot=cancellation_slot,
                     approval_presenter_factory=approval_presenter_factory,
                     live_control_ready=publish_live_control,
@@ -755,7 +723,10 @@ class ProductionSequentialHttpConsumedRunExecutor:
             if execution.job_id != identity.job_id or execution.run_id != identity.run_id:
                 raise RuntimeError(HTTP_OWNER_UNAVAILABLE)
             projected = project_sequential_execution_start_result(
-                app_home=self._app_home,
+                inspection_reader=SelectedSequentialInspectionReader(
+                    storage_provider=self._storage_provider,
+                    expected_history=history,
+                ),
                 challenge_id=identity.challenge_id,
                 invocation_id=identity.invocation_id,
                 memory_mode=identity.memory_mode,
@@ -783,34 +754,6 @@ class ProductionSequentialHttpConsumedRunExecutor:
                     presenter.close()
             with suppress(Exception):
                 cancellation_slot._close_from_owner()
-
-
-def _exact_run_cancellation(
-    *,
-    approval: SequentialComputerOperationApproval | None,
-    delegation: SequentialRunDelegation | None,
-    identity: SequentialHttpConsumedRunIdentity,
-    expected_revision: int,
-) -> bool:
-    if (
-        type(approval) is not SequentialComputerOperationApproval
-        or type(delegation) is not SequentialRunDelegation
-        or approval.state is not SequentialComputerOperationApprovalState.INVALIDATED
-        or approval.invalidation_code
-        is not SequentialComputerOperationApprovalInvalidationCode.RUN_CANCELLED
-        or delegation.state is not SequentialRunDelegationState.REVOKED
-        or delegation.revision != expected_revision
-    ):
-        return False
-    record = approval.payload
-    return (
-        record["job_id"] == identity.job_id
-        and record["run_id"] == identity.run_id
-        and record["delegation_id"] == identity.delegation_id
-        and delegation.scope.job_id == identity.job_id
-        and delegation.scope.run_id == identity.run_id
-        and delegation.delegation_id == identity.delegation_id
-    )
 
 
 def _query_result(

@@ -74,6 +74,7 @@ from branespace.surfaces.http.features.agents.agent_runs.sequential.contracts im
     SequentialRunChallengePreparationState,
 )
 from tests.support.computer.resources.descriptors import _descriptor
+from tests.support.substrate.home import initialized_home, sqlite_storage_provider
 
 _AUTHORITY_SCOPE = "app_home:/private/tmp/brane"
 _SHELL_ORIGIN = "http://127.0.0.1:8766"
@@ -690,7 +691,7 @@ class SequentialHttpEndpointCompositionTests(unittest.TestCase):
 
     def test_server_composes_one_runtime_custody_metadata_and_process_gate_graph(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
-            app_home = Path(directory) / ".branespace"
+            app_home = initialized_home(Path(directory))
             app = create_server_app(app_home=app_home)
 
         services = app.state.services
@@ -744,7 +745,7 @@ class SequentialHttpEndpointCompositionTests(unittest.TestCase):
     def test_server_shares_exact_web_presenter_registry_and_origin(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             app = create_server_app(
-                app_home=Path(directory) / ".branespace",
+                app_home=initialized_home(Path(directory)),
                 local_shell_authority_handoff_shell_url=_SHELL_ORIGIN,
             )
 
@@ -946,6 +947,7 @@ def _endpoint(
 ) -> AppSequentialAgentRunsHttpEndpoint:
     return AppSequentialAgentRunsHttpEndpoint(
         app_home=Path("/private/tmp/brane"),
+        storage_provider=sqlite_storage_provider(Path("/private/tmp/brane")),
         plugin_source_roots=(),
         mounted_runtime=cast(MountedPluginRuntime, object()),
         authority_scope=_AUTHORITY_SCOPE,

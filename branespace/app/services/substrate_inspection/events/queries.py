@@ -2,14 +2,11 @@ from __future__ import annotations
 
 from pathlib import Path
 
+from branespace.app.runtime.storage.selection import select_core_storage
 from branespace.bootstrap.home.paths import resolve_home
-from branespace.data_layer.sqlite.database.manager import database_path
-from branespace.data_layer.sqlite.substrate.events.store import (
-    EventReadError,
-    EventReadResult,
-    read_event_results_after,
-)
 from branespace.kernel.domain.substrate.events import Event
+from branespace.kernel.ports.agents.conversation_storage import ConversationStorageProvider
+from branespace.kernel.ports.substrate.events import EVENT_READ_FAILED_REASON, EventReadResult
 
 from .dtos import EventListResult, EventResult, InvalidEventResult
 
@@ -22,34 +19,27 @@ def list_events(
     home: Path | None,
     after_sequence: int = 0,
     limit: int = DEFAULT_EVENT_LIMIT,
+    storage_provider: ConversationStorageProvider | None = None,
 ) -> EventListResult:
     app_home = resolve_home(home)
     normalized_after_sequence = validate_after_sequence(after_sequence)
     normalized_limit = validate_limit(limit)
-    db_path = database_path(app_home)
-
-    if not db_path.is_file():
-        return EventListResult(
-            app_home=app_home,
-            database_error="database missing",
-            after_sequence=normalized_after_sequence,
-            limit=normalized_limit,
-            returned_count=0,
-            invalid_event_count=0,
-            events=(),
-            invalid_events=(),
-        )
-
     try:
-        event_results = read_event_results_after(
-            db_path,
-            after_sequence=normalized_after_sequence,
-            limit=normalized_limit,
+        provider = (
+            select_core_storage(app_home).conversation_storage()
+            if storage_provider is None
+            else storage_provider
         )
-    except EventReadError as exc:
+        with provider.session(readonly=True) as session, session.read_snapshot():
+            event_results = session.events.read_results_after(
+                after_sequence=normalized_after_sequence,
+                limit=normalized_limit,
+            )
+        # Publish no partial read if snapshot or provider close fails.
+    except Exception:
         return EventListResult(
             app_home=app_home,
-            database_error=str(exc),
+            database_error=EVENT_READ_FAILED_REASON,
             after_sequence=normalized_after_sequence,
             limit=normalized_limit,
             returned_count=0,
@@ -79,8 +69,8 @@ def list_events(
 def validate_after_sequence(value: int) -> int:
     if isinstance(value, bool) or not isinstance(value, int):
         raise ValueError("after_sequence must be an integer.")
-    if value < 0:
-        raise ValueError("after_sequence must not be negative.")
+    if not 0 <= value < 2**63:
+        raise ValueError("after_sequence must be between zero and 2**63 - 1.")
     return value
 
 

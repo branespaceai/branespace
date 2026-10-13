@@ -6,6 +6,12 @@ Date: 2026-09-05
 
 Accepted
 
+Amended by ADR-175 on 2026-10-05 for separate temporary native pre-Core setup authority.
+Ordinary `shell.open`, pairing and renewal cannot grant it. Installation/origin and
+listener custody may span both modes, but setup authority retires before fresh normal
+authority. No external durable binding registry or restored-history shortcut is added;
+the normal v2 proof contract is unchanged.
+
 Accepted on 2026-09-05 after the owner approved the stable installed-origin, durable browser-profile
 credential, explicit pairing, bearer-free renewal, binding-specific revocation, and transient-composition-lock boundaries.
 
@@ -109,19 +115,15 @@ evidence.
 
 ### Core-Generated One-Use Signing Inputs
 
-Core issues short-lived process-local challenges and stores their exact
-authoritative signing bytes. The response exposes those bytes as
-`signing_input_base64url`; the browser decodes and signs them without
-reconstructing JSON or authoring installation, origin, scope, nonce, expiry, or
-operation facts.
-
-Each challenge binds protocol and operation identity, challenge and binding
-identities, installation, exact Shell origin, Core-derived current authority
-scope, expiry, a 32-byte nonce, and operation-specific request facts. Challenge
-lifetime is approximately thirty seconds. Consumption is atomic and precedes
-proof verification, so a malformed or invalid proof burns that challenge.
-Replay is the stable versioned `challenge_consumed` result; process restart
-makes outstanding challenges `challenge_unknown`.
+Core retains exact signing bytes for short-lived process-local challenges and
+exposes them as `signing_input_base64url`. The browser decodes and signs those
+bytes; it neither reconstructs JSON nor authors the bound facts: protocol,
+operation, challenge and binding identities, installation, exact Shell origin,
+Core-derived scope, expiry, a 32-byte nonce and operation-specific request facts.
+Challenges live approximately thirty seconds. Atomic consumption precedes proof
+verification, so malformed or invalid proofs burn their challenge. Replay returns
+the stable versioned `challenge_consumed` result; process restart makes outstanding
+challenges `challenge_unknown`.
 
 ### Initial Registration Uses Dual Proof
 
@@ -133,15 +135,13 @@ session. Registration proves the exact same Core-generated signing bytes twice:
 1. ECDSA under the proposed browser key; and
 2. HMAC-SHA-256 under the one-time launch-presenter key.
 
-One launch may commit at most one durable binding. The registration request and
-launch grant are durable idempotency identities: an exact duplicate returns the
-same committed binding, while any conflicting reuse fails. Before Core commit,
-an uncertain browser outcome retains the pending key and its stable binding and
-registration identities. A later explicit pairing may bind a fresh one-time
-launch grant to that exact unchanged pending intent only after any prior
-challenge is consumed or expired; it never generates a replacement key. After
-Core commit, the browser recognizes the binding through renewal, including when
-the registration response was lost.
+One launch may commit at most one binding. Registration request and launch grant
+are durable idempotency identities: exact duplicates return that binding; conflicting
+reuse fails. Pre-commit uncertainty retains the pending key, binding and registration
+identities. After any prior challenge is consumed or expired, explicit pairing may
+bind a fresh launch grant to that unchanged intent, never a replacement key.
+After commit, renewal recognizes the binding even when the registration response
+was lost.
 
 ### Bearer-Free Renewal And Page Presenters
 
@@ -175,13 +175,11 @@ or eviction of another live page. Durable browser-profile binding quotas remain 
 
 ### Additional Pairing And Binding-Specific Revocation
 
-An already paired browser may create one additional trusted launch only after
-presenting the current bearer, exact Origin and Host, and a fresh ECDSA binding
-proof. Bearer possession alone never authorizes pairing. The same proof gate
-protects binding inventory and revocation management. A same-user protected
-local control socket provides the primary native `shell.pair` path; macOS and
-Linux use a permission-restricted Unix-domain socket first, with the Windows
-equivalent deferred to its platform slice.
+Additional trusted launches, binding inventory and revocation require the current
+bearer, exact Origin and Host, and fresh ECDSA binding proof. Bearer possession alone
+never authorizes pairing. Native `shell.pair` primarily uses a same-user protected
+local control socket: permission-restricted Unix-domain IPC on macOS/Linux, with
+the Windows equivalent deferred to its platform slice.
 
 Revocation targets one `binding_id` and serializes against challenge,
 presenter, and pairing issuance through one binding-authority coordinator.
@@ -228,12 +226,11 @@ kernel.local_shell_browser_binding.registered.v1
 kernel.local_shell_browser_binding.revoked.v1
 ```
 
-Each binding also has one brane. The SQLite current-state table is a projection
-updated in the same transaction as its brane and event facts. Lifecycle
-timestamps come from event envelopes. `last_used_at` is observational,
-non-authorizing, and may rebuild as null. Challenges, signatures, private keys,
-bearers, presenter keys, HMAC material, and path-derived scope are never
-persisted.
+Each binding has one brane; its SQLite projection changes atomically with brane
+and event facts. Event envelopes supply lifecycle timestamps. Observational,
+non-authorizing `last_used_at` may rebuild as null. Challenges, signatures,
+private keys, bearers, presenter keys, HMAC material and path-derived scope
+are never persisted.
 
 Projection rebuild runs under exclusive maintenance and coordinator fencing:
 it validates the event stream, clears the derived rows inside one transaction,
@@ -241,13 +238,11 @@ replays registered and revoked facts, verifies the rebuilt projection, and
 publishes only on commit. The schema therefore has no unconditional trigger
 that makes its required controlled delete impossible.
 
-The bootstrap file contains only installation id, loopback host and port,
-schema version, and an optional non-authorizing initial-pairing marker. Binding
-truth stays in Core SQLite. The existing stopped-node whole-home snapshot copies
-configuration and data together and is disaster recovery, not selective
-portable export. A same-machine whole-home restore may preserve identity and
-bindings; future portable import creates a destination identity and requires
-pairing.
+The installation bootstrap file holds only installation id, loopback host/port,
+schema version and an optional non-authorizing initial-pairing marker; binding
+truth stays in Core SQLite. Stopped-node whole-home snapshots copy configuration
+and data together for disaster recovery, not selective export. Same-machine restore
+may preserve identity/bindings; portable import needs a new identity and pairing.
 
 ### HTTP And Compatibility Boundary
 

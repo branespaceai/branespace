@@ -6,6 +6,7 @@ from contextlib import closing
 from datetime import UTC, datetime
 from pathlib import Path
 
+from branespace.app.runtime.storage.selection import initialize_selected_core
 from branespace.app.services.agents.composition_presets import (
     AgentRunCompositionPresetCommandError,
     create_agent_run_composition_preset,
@@ -22,7 +23,6 @@ from branespace.data_layer.sqlite.agents.composition_presets import (
 from branespace.data_layer.sqlite.database.manager import (
     connect_database,
     database_path,
-    initialize_database,
     load_migrations,
 )
 from branespace.data_layer.sqlite.substrate.events.store import SQLiteEventStore
@@ -32,6 +32,7 @@ from branespace.kernel.domain.agents.presets.composition_presets import (
     AGENT_RUN_COMPOSITION_PRESET_DEFAULT_CLEARED_EVENT_TYPE,
     AGENT_RUN_COMPOSITION_PRESET_DEFAULT_SET_EVENT_TYPE,
     AGENT_RUN_COMPOSITION_PRESET_DELETED_EVENT_TYPE,
+    AGENT_RUN_COMPOSITION_PRESET_EVENT_SOURCE,
     AGENT_RUN_COMPOSITION_PRESET_REPLACED_EVENT_TYPE,
     AgentRunCompositionPresetDocument,
 )
@@ -130,7 +131,7 @@ class AgentRunCompositionPresetPersistenceTests(unittest.TestCase):
             )
 
             with closing(connect_database(database_path(app_home))) as connection:
-                events = SQLiteEventStore(connection).list_events()
+                events = preset_events(connection)
                 idempotency_count = connection.execute(
                     "SELECT count(*) FROM command_idempotency"
                 ).fetchone()[0]
@@ -188,7 +189,7 @@ class AgentRunCompositionPresetPersistenceTests(unittest.TestCase):
                 )
 
             with closing(connect_database(database_path(app_home))) as connection:
-                events = SQLiteEventStore(connection).list_events()
+                events = preset_events(connection)
 
         self.assertEqual(len(events), 2)
 
@@ -197,6 +198,7 @@ class AgentRunCompositionPresetPersistenceTests(unittest.TestCase):
             app_home = initialized_home(Path(tmpdir))
             with closing(connect_database(database_path(app_home))) as connection:
                 real_store = SQLiteAgentRunCompositionPresetStore(connection)
+                before = SQLiteEventStore(connection).list_events()
                 service = AgentRunCompositionPresetService(
                     presets=_FailingCreateStore(real_store),
                     events=SQLiteEventStore(connection),
@@ -214,7 +216,7 @@ class AgentRunCompositionPresetPersistenceTests(unittest.TestCase):
                     )
 
                 self.assertIsNone(real_store.get(PRESET_ID))
-                self.assertEqual(SQLiteEventStore(connection).list_events(), ())
+                self.assertEqual(SQLiteEventStore(connection).list_events(), before)
                 self.assertFalse(connection.in_transaction)
 
     def test_migration_is_discovered_once_with_family_specific_tables(self) -> None:
@@ -252,8 +254,16 @@ class _FailingCreateStore:
 
 def initialized_home(root: Path) -> Path:
     app_home = ensure_home(root / ".branespace")
-    initialize_database(app_home)
+    initialize_selected_core(app_home)
     return app_home
+
+
+def preset_events(connection):
+    return tuple(
+        event
+        for event in SQLiteEventStore(connection).list_events()
+        if event.source == AGENT_RUN_COMPOSITION_PRESET_EVENT_SOURCE
+    )
 
 
 def document_values(display_name: str, *, model_id: str = "llama3.2") -> dict[str, str]:

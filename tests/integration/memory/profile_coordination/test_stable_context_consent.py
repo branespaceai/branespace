@@ -47,6 +47,7 @@ from tests.integration.agents.function_tool_preparation.profiles import (
 from tests.integration.agents.function_tool_preparation.profiles import test_preparation as profile
 from tests.support.memory.providers import plugin as pin_fixture
 from tests.support.models import embedding_provider as embedding_fixture
+from tests.support.substrate.home import sqlite_storage_provider
 
 
 def _install_empty_memory(harness):
@@ -153,7 +154,8 @@ class StableMemoryContextConsentTests(unittest.TestCase):
 
     def _require_context(self, roles):
         require_function_tool_context_authority(
-            self.fixture.connection,
+            None,
+            storage=self.fixture.storage,
             profile=roles.profile,
             binding=roles.binding,
             memory=roles.memory,
@@ -181,7 +183,9 @@ class StableMemoryContextConsentTests(unittest.TestCase):
     def _settings(self, *, label, retention_model=None, embedding_model=None):
         harness = self.fixture
         selected = get_plugin_settings(
-            home=harness.home, plugin_id=memory_fixture.memory.PROVIDER_ONE_PLUGIN_ID
+            storage_provider=sqlite_storage_provider(harness.home),
+            home=harness.home,
+            plugin_id=memory_fixture.memory.PROVIDER_ONE_PLUGIN_ID,
         ).snapshot
         settings = {
             "retention_target": {
@@ -195,6 +199,7 @@ class StableMemoryContextConsentTests(unittest.TestCase):
             "label": label,
         }
         replace_plugin_settings(
+            storage_provider=sqlite_storage_provider(harness.home),
             home=harness.home,
             plugin_source_roots=(harness.root,),
             plugin_id=memory_fixture.memory.PROVIDER_ONE_PLUGIN_ID,

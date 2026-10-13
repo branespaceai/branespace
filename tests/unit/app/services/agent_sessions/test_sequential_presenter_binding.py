@@ -7,7 +7,7 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 from branespace.app.services.agents.runs.core.context import (
     AgentRunConversationHistorySource,
@@ -120,7 +120,13 @@ class SequentialPresenterBindingTests(unittest.TestCase):
             host_generation_id=HOST_GENERATION_ID,
             shell_origin=SHELL_ORIGIN,
             presenter_registry=self.registry,
-            runtime_snapshot=None,  # type: ignore[arg-type]
+            runtime_snapshot=SimpleNamespace(
+                _publication_metadata=SimpleNamespace(
+                    home=Path("/tmp/unused-branespace-presenter-test").resolve(),
+                    storage_provider=Mock(),
+                    history=Mock(),
+                )
+            ),
             computer_resources=_ComputerResources(),  # type: ignore[arg-type]
             challenge_custody=None,  # type: ignore[arg-type]
             command_coordinator=None,  # type: ignore[arg-type]
@@ -605,7 +611,7 @@ class SequentialPresenterBindingTests(unittest.TestCase):
             CURRENT_COMPUTER_RESOURCE_REFERENCE,
         )
         resolve_lineage.assert_called_once_with(
-            home=Path("/tmp/unused-branespace-presenter-test").resolve(),
+            storage_provider=self.runner._storage_provider,
             preset_id=claimed.selection.preset_id,
             preset_revision=claimed.selection.preset_revision,
             computer_resource_reference="40000000-0000-4000-8000-000000000001",
@@ -674,20 +680,12 @@ class SequentialPresenterBindingTests(unittest.TestCase):
                     workspace=workspace,
                     activity_sink=lambda _kind, _payload: None,
                 )
-            with (
-                patch(
-                    "branespace.app.services.agents.sessions.runtime.sequential_runtime."
-                    "SQLiteAgentSessionTurnStore",
-                    return_value=SimpleNamespace(get=lambda _turn_id: claimed),
-                ),
-                patch(
-                    "branespace.app.services.agents.sessions.runtime.sequential_runtime."
-                    "SQLiteSequentialAgentRunCompositionPresetStore",
-                    return_value=SimpleNamespace(get=lambda _preset_id: preset),
-                ),
-            ):
+            session = Mock()
+            session.sequential_presets.get.return_value = preset
+            with patch.object(self.runner, "_require_turn", return_value=claimed):
                 self.runner._revalidate_turn(
-                    object(),
+                    session,
+                    scope=object(),
                     claimed=claimed,  # type: ignore[arg-type]
                     prepare_request=custody.request,
                     conversation_history=history,
@@ -698,7 +696,8 @@ class SequentialPresenterBindingTests(unittest.TestCase):
                     RuntimeError, "durable conversation turn selection changed"
                 ):
                     self.runner._revalidate_turn(
-                        object(),
+                        session,
+                        scope=object(),
                         claimed=claimed,
                         prepare_request=custody.request,
                         conversation_history=history,
@@ -711,7 +710,8 @@ class SequentialPresenterBindingTests(unittest.TestCase):
                     "durable conversation turn selection changed",
                 ):
                     self.runner._revalidate_turn(
-                        object(),
+                        session,
+                        scope=object(),
                         claimed=claimed,  # type: ignore[arg-type]
                         prepare_request=custody.request,
                         conversation_history=history,
@@ -720,7 +720,8 @@ class SequentialPresenterBindingTests(unittest.TestCase):
                 self.runner._computer_resources = _UnavailableComputerResources()
                 with self.assertRaises(MountedComputerResourcesUnavailable):
                     self.runner._revalidate_turn(
-                        object(),
+                        session,
+                        scope=object(),
                         claimed=claimed,  # type: ignore[arg-type]
                         prepare_request=custody.request,
                         conversation_history=history,

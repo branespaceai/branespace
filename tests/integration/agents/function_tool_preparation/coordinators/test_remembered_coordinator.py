@@ -36,6 +36,7 @@ from tests.integration.agents.function_tool_preparation.profiles import (
     test_remote_preparation as remote_fixture,
 )
 from tests.support.extensions.mcp_gateway import reply
+from tests.support.substrate.home import sqlite_storage_provider
 
 
 def two_requests(responses):
@@ -88,7 +89,8 @@ class RememberedCliCoordinatorTests(unittest.TestCase):
         self.assertEqual(len(seen), 1)
         self.assertEqual(second.displays, [])
         records = list_remembered_tool_consents(
-            home=source.harness.home, profile_id=source.profile.record.preset_id
+            storage_provider=sqlite_storage_provider(source.harness.home),
+            profile_id=source.profile.record.preset_id,
         )["approvals"]
         self.assertEqual(len(records), 1)
         self.assertEqual(records[0]["scope"], "profile")
@@ -102,11 +104,11 @@ class RememberedCliCoordinatorTests(unittest.TestCase):
         def behavior(body, _):
             calls.append(body)
             if len(calls) == 1:
-                record = list_remembered_tool_consents(home=home, profile_id=profile)["approvals"][
-                    0
-                ]
+                record = list_remembered_tool_consents(
+                    storage_provider=sqlite_storage_provider(home), profile_id=profile
+                )["approvals"][0]
                 revoked = revoke_remembered_tool_consent(
-                    home=home,
+                    storage_provider=sqlite_storage_provider(home),
                     profile_id=profile,
                     consent_id=record["consent_id"],
                     expected_revision=record["revision"],
@@ -119,7 +121,9 @@ class RememberedCliCoordinatorTests(unittest.TestCase):
         self.assertEqual(result.state, "succeeded", result.reason_code)
         self.assertEqual(len(seen), 2)
         self.assertEqual(len(self.displays), 2)
-        records = list_remembered_tool_consents(home=home, profile_id=profile)["approvals"]
+        records = list_remembered_tool_consents(
+            storage_provider=sqlite_storage_provider(home), profile_id=profile
+        )["approvals"]
         self.assertEqual(sorted(item["state"] for item in records), ["active", "revoked"])
 
     def test_conversation_choice_covers_later_arguments_with_one_prompt(self):
@@ -190,6 +194,7 @@ class RememberedWebCoordinatorTests(unittest.TestCase):
         profile = self.f.prepared.profile
         parent = self.f.session
         endpoint = AppFunctionToolWebEndpoint(
+            storage_provider=sqlite_storage_provider(profile.home),
             app_home=profile.home,
             plugin_source_roots=profile.source_roots,
             mounted_runtime=profile.mounted_runtime,
@@ -228,6 +233,8 @@ class RememberedWebCoordinatorTests(unittest.TestCase):
             self.assertEqual(revoked.json()["state"], "revoked")
             self.assertEqual(client.post(path, json=body, headers=headers).json(), revoked.json())
         inspected = inspect_function_tool_run(
-            home=profile.home, job_id=record["source_approval"]["job_id"]
+            storage_provider=sqlite_storage_provider(profile.home),
+            home=profile.home,
+            job_id=record["source_approval"]["job_id"],
         )
         self.assertEqual(inspected["classification"], "completed")

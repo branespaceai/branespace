@@ -12,20 +12,18 @@ from branespace.app.services.models.embedding_presets import (
     get_model_embedding_target_preset,
     list_model_embedding_target_presets,
 )
-from branespace.bootstrap.home.paths import ensure_home
 from branespace.data_layer.sqlite.database.manager import (
     connect_database,
     database_path,
-    initialize_database,
 )
 from branespace.data_layer.sqlite.substrate.events.store import SQLiteEventStore
+from tests.support.substrate.home import initialized_home
 
 
 class CliModelEmbeddingTargetPresetTests(unittest.TestCase):
     def test_cli_exposes_family_specific_embedding_target_commands(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
-            app_home = ensure_home(Path(tmpdir) / ".branespace")
-            initialize_database(app_home)
+            app_home = initialized_home(Path(tmpdir))
 
             create_code, create_stdout, create_stderr = run_cli(
                 [
@@ -124,7 +122,11 @@ class CliModelEmbeddingTargetPresetTests(unittest.TestCase):
             )
 
             with closing(connect_database(database_path(app_home))) as connection:
-                events = SQLiteEventStore(connection).list_events()
+                events = tuple(
+                    event
+                    for event in SQLiteEventStore(connection).list_events()
+                    if event.event_type.startswith("kernel.model.embedding_target_preset.")
+                )
 
         self.assertEqual(create_code, 0, create_stderr)
         self.assertIn('display_name: "Local embeddings"', create_stdout)

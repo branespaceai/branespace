@@ -1,9 +1,9 @@
-"""Concrete ADR-121 and SQLite adapters for ADR-123 post-terminal Observe."""
+"""ADR-121 post-terminal Observe custody and its selected Core persistence."""
 
 from __future__ import annotations
 
 from collections.abc import Mapping
-from contextlib import suppress
+from contextlib import contextmanager, suppress
 from pathlib import Path
 from threading import RLock, get_ident
 from typing import Any
@@ -35,9 +35,6 @@ from branespace.app.services.memory.operation_invocations.fanout_validation impo
 from branespace.app.services.memory.operation_invocations.observe_execution import (
     _invoke_memory_observe_profile_participant,
 )
-from branespace.data_layer.sqlite.extensions.runtime.store import SQLiteRuntimeStore
-from branespace.data_layer.sqlite.substrate.events.store import SQLiteEventStore
-from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
 from branespace.kernel.domain.agents.runs.agent_run_primitives import AGENT_RUN_JOB_TYPE
 from branespace.kernel.domain.agents.sequential.contracts.sequential_contracts import (
     validate_agent_run_sequential_observation_claim_payload,
@@ -54,6 +51,8 @@ from branespace.kernel.domain.memory.memory_operation_invocations import (
 )
 from branespace.kernel.domain.memory.memory_operations import MEMORY_OBSERVE_CAPABILITY_NAME
 from branespace.kernel.domain.substrate.events import Event
+from branespace.kernel.domain.substrate.storage import CoreHistoryAdmission
+from branespace.kernel.ports.agents.conversation_storage import ConversationEventStore
 from branespace.kernel.ports.substrate.transactions import (
     TransactionOutcomeUnknownError,
     TransactionScope,
@@ -72,7 +71,7 @@ from .observation import (
 
 __all__ = (
     "SequentialADR121MemoryObserveOwner",
-    "SequentialSQLiteMemoryObservationLedger",
+    "SequentialMemoryObservationLedger",
 )
 
 _OBSERVATION_UNAVAILABLE_REASON = "sequential Memory observation unavailable."
@@ -338,29 +337,47 @@ class SequentialADR121MemoryObserveOwner:
                 raise SequentialMemoryObservationUnavailable(_OBSERVATION_UNAVAILABLE_REASON)
 
 
-class SequentialSQLiteMemoryObservationLedger:
-    """Same-connection terminal-Run and one-shot observation fact owner."""
+class SequentialMemoryObservationLedger:
+    """Terminal-Run and one-shot observation facts in one captured Core session."""
 
-    __slots__ = ("_events", "_runtime", "_transactions")
+    __slots__ = ("_events", "_runtime", "_transactions", "_storage", "_history", "_participants")
 
-    def __init__(
-        self,
-        *,
-        transactions: SQLiteUnitOfWork,
-        runtime: SQLiteRuntimeStore,
-        events: SQLiteEventStore,
-    ) -> None:
-        if (
-            type(transactions) is not SQLiteUnitOfWork
-            or type(runtime) is not SQLiteRuntimeStore
-            or type(events) is not SQLiteEventStore
-            or transactions._connection is not runtime._connection
-            or transactions._connection is not events._connection
-        ):
-            raise TypeError("observation ledger requires one exact SQLite connection.")
-        self._transactions = transactions
-        self._runtime = runtime
-        self._events = events
+    def __init__(self, *, storage, expected_history):
+        if type(expected_history) is not CoreHistoryAdmission:
+            raise TypeError("observation ledger requires captured Core history.")
+        self._storage, self._history = storage, expected_history
+        self._transactions, self._runtime, self._events = storage, storage.runtime, storage.events
+        self._participants = (
+            storage.transactions,
+            storage.history,
+            storage.runtime,
+            storage.events,
+        )
+        with self._snapshot():
+            pass
+
+    def _require_storage(self, scope=None):
+        storage = self._storage
+        current = (storage.transactions, storage.history, storage.runtime, storage.events)
+        if any(a is not b for a, b in zip(current, self._participants, strict=True)):
+            raise ValueError("observation ledger participants changed.")
+        if scope is not None:
+            storage.require_participants(scope)
+        storage.history.require_current(self._history, scope=scope)
+
+    @contextmanager
+    def _transaction(self):
+        with runtime_currentness_transaction(self._transactions) as scope:
+            self._require_storage(scope)
+            yield scope
+            self._require_storage(scope)
+
+    @contextmanager
+    def _snapshot(self):
+        with self._storage.read_snapshot():
+            self._require_storage()
+            yield
+            self._require_storage()
 
     def append_claim_and_readback(
         self,
@@ -376,7 +393,7 @@ class SequentialSQLiteMemoryObservationLedger:
         written: Event | None = None
         scope: TransactionScope | None = None
         try:
-            with runtime_currentness_transaction(self._transactions) as scope:
+            with self._transaction() as scope:
                 self._require_terminal(identity, agent_terminal_state)
                 claims, terminals = self._observation_facts(identity)
                 if claims or terminals:
@@ -394,17 +411,18 @@ class SequentialSQLiteMemoryObservationLedger:
         if written is None:
             return SequentialMemoryObservationWrite(state="outcome_unknown")
         try:
-            self._require_terminal(identity, agent_terminal_state)
-            claims, terminals = self._observation_facts(identity)
-            if claims != (written,) or terminals:
-                raise ValueError
-            _require_exact_observation_event(
-                self._events.get_event(written.id),
-                written,
-                event_type=SEQUENTIAL_OBSERVATION_CLAIM_EVENT_TYPE,
-                actor_id=identity.agent_provider_plugin_id,
-                payload=exact_payload,
-            )
+            with self._snapshot():
+                self._require_terminal(identity, agent_terminal_state)
+                claims, terminals = self._observation_facts(identity)
+                if claims != (written,) or terminals:
+                    raise ValueError
+                _require_exact_observation_event(
+                    self._events.get_event(written.id),
+                    written,
+                    event_type=SEQUENTIAL_OBSERVATION_CLAIM_EVENT_TYPE,
+                    actor_id=identity.agent_provider_plugin_id,
+                    payload=exact_payload,
+                )
         except Exception:
             return SequentialMemoryObservationWrite(state="outcome_unknown")
         return SequentialMemoryObservationWrite(state="confirmed", event=written)
@@ -417,7 +435,7 @@ class SequentialSQLiteMemoryObservationLedger:
         claim_event: Event,
     ) -> str | None:
         try:
-            with runtime_currentness_transaction(self._transactions) as scope:
+            with self._transaction() as scope:
                 self._transactions.require_active(scope)
                 self._require_terminal(identity, agent_terminal_state)
                 claims, terminals = self._observation_facts(identity)
@@ -445,13 +463,14 @@ class SequentialSQLiteMemoryObservationLedger:
     ) -> SequentialMemoryObservationWrite:
         try:
             exact_payload = validate_agent_run_sequential_observation_terminal_payload(payload)
-            _require_effect_memory_facts(self._events, identity=identity, effect=effect)
+            with self._snapshot():
+                _require_effect_memory_facts(self._events, identity=identity, effect=effect)
         except Exception:
             return SequentialMemoryObservationWrite(state="unavailable")
         written: Event | None = None
         scope: TransactionScope | None = None
         try:
-            with runtime_currentness_transaction(self._transactions) as scope:
+            with self._transaction() as scope:
                 self._require_terminal(identity, agent_terminal_state)
                 claims, terminals = self._observation_facts(identity)
                 if claims != (claim_event,) or terminals:
@@ -469,17 +488,18 @@ class SequentialSQLiteMemoryObservationLedger:
         if written is None:
             return SequentialMemoryObservationWrite(state="outcome_unknown")
         try:
-            self._require_terminal(identity, agent_terminal_state)
-            claims, terminals = self._observation_facts(identity)
-            if claims != (claim_event,) or terminals != (written,):
-                raise ValueError
-            _require_exact_observation_event(
-                self._events.get_event(written.id),
-                written,
-                event_type=SEQUENTIAL_OBSERVATION_TERMINAL_EVENT_TYPE,
-                actor_id=identity.agent_provider_plugin_id,
-                payload=exact_payload,
-            )
+            with self._snapshot():
+                self._require_terminal(identity, agent_terminal_state)
+                claims, terminals = self._observation_facts(identity)
+                if claims != (claim_event,) or terminals != (written,):
+                    raise ValueError
+                _require_exact_observation_event(
+                    self._events.get_event(written.id),
+                    written,
+                    event_type=SEQUENTIAL_OBSERVATION_TERMINAL_EVENT_TYPE,
+                    actor_id=identity.agent_provider_plugin_id,
+                    payload=exact_payload,
+                )
         except Exception:
             return SequentialMemoryObservationWrite(state="outcome_unknown")
         return SequentialMemoryObservationWrite(state="confirmed", event=written)
@@ -513,7 +533,9 @@ class SequentialSQLiteMemoryObservationLedger:
             event_types=(
                 SEQUENTIAL_OBSERVATION_CLAIM_EVENT_TYPE,
                 SEQUENTIAL_OBSERVATION_TERMINAL_EVENT_TYPE,
-            )
+            ),
+            run_id=identity.run_id,
+            limit=3,
         )
         for fact in facts:
             if fact.event_type == SEQUENTIAL_OBSERVATION_CLAIM_EVENT_TYPE:
@@ -524,13 +546,13 @@ class SequentialSQLiteMemoryObservationLedger:
                 target = terminals
             else:
                 raise ValueError
-            if parsed["run_id"] == identity.run_id:
-                if (
-                    fact.source != SEQUENTIAL_AGENT_EVENT_SOURCE
-                    or fact.actor_id != identity.agent_provider_plugin_id
-                ):
-                    raise ValueError
-                target.append(fact)
+            if (
+                parsed["run_id"] != identity.run_id
+                or fact.source != SEQUENTIAL_AGENT_EVENT_SOURCE
+                or fact.actor_id != identity.agent_provider_plugin_id
+            ):
+                raise ValueError
+            target.append(fact)
         return tuple(claims), tuple(terminals)
 
     def _rollback_write(self, scope: TransactionScope | None) -> SequentialMemoryObservationWrite:
@@ -548,7 +570,11 @@ def _operation_fact_pair(
     participant: PreparedMemoryObserveParticipant,
     parent_operation_id: str,
 ) -> tuple[Event | None, Event | None]:
-    facts = events.list_events_by_type(event_types=_MEMORY_FACT_TYPES)
+    # Do not filter provider/parent coordinates: conflicting same-operation
+    # facts must remain visible. Two facts plus one witness bound the read.
+    facts = events.list_events_by_type(
+        event_types=_MEMORY_FACT_TYPES, operation_id=operation_id, limit=3
+    )
     intents: list[Event] = []
     outcomes: list[Event] = []
     for fact in facts:
@@ -561,7 +587,7 @@ def _operation_fact_pair(
         else:
             raise ValueError
         if parsed["operation_id"] != operation_id:
-            continue
+            raise ValueError
         if (
             fact.source != MEMORY_OPERATION_EVENT_SOURCE
             or fact.actor_id != participant.binding.caller_plugin_id
@@ -616,7 +642,7 @@ def _observe_lane_state(
 
 
 def _require_effect_memory_facts(
-    events: SQLiteEventStore,
+    events: ConversationEventStore,
     *,
     identity: SequentialMemoryObservationIdentity,
     effect: SequentialMemoryObserveEffectResult,

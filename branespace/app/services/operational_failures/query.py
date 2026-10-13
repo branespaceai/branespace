@@ -3,10 +3,7 @@
 import hashlib
 from contextlib import suppress
 from dataclasses import dataclass, replace
-from pathlib import Path
 
-from branespace.data_layer.sqlite.operational_failures.store import SQLiteOperationalFailureStore
-from branespace.data_layer.sqlite.relevance.queries.store import SQLiteRelevanceQueryOperationStore
 from branespace.kernel.domain.capabilities.contract_encoding import canonical_json_bytes
 from branespace.kernel.domain.extensions.relevance_declarations import RelevanceRouteKind
 from branespace.kernel.domain.relevance.query_operations import (
@@ -20,8 +17,6 @@ from branespace.kernel.domain.substrate.operational_failures import (
     OperationalFailure,
     OperationalFailureConflict,
 )
-
-from .commands import operational_connection
 
 
 @dataclass(frozen=True, slots=True)
@@ -44,9 +39,15 @@ def query_availability_key(record: RelevanceQueryOperationRecord) -> str | None:
 
 
 def capture_query_failure(
-    home: Path, record: RelevanceQueryOperationRecord, *, route=None
+    record: RelevanceQueryOperationRecord,
+    *,
+    route=None,
+    storage_provider,
+    expected_history=None,
 ) -> QueryAvailabilityCapture | None:
     """Capture before dispatch; this is inspection, never query or model execution."""
+    from .storage import operational_storage
+
     key = query_availability_key(record)
     if key is None:
         return None
@@ -59,12 +60,16 @@ def capture_query_failure(
         and record.operation_kind is RelevanceQueryOperationKind.QUERY
     )
     try:
-        with operational_connection(home, readonly=True) as connection:
-            store = SQLiteOperationalFailureStore(connection)
+        with (
+            operational_storage(
+                provider=storage_provider, readonly=True, expected_history=expected_history
+            ) as owner,
+            owner.snapshot(),
+        ):
+            store = owner.store
             known = store.get_active(key)
             failures = () if known is None else (known,)
             if host_local_read_only and record.provider_plugin_id is not None:
-                queries = SQLiteRelevanceQueryOperationStore(connection)
                 failures += tuple(
                     failure
                     for failure in store.list_active_for_scope(
@@ -72,7 +77,7 @@ def capture_query_failure(
                         scope_id=key,
                         plugin_id=record.provider_plugin_id,
                     )
-                    if _same_uncertain_query_scope(failure, record, queries)
+                    if _same_uncertain_query_scope(failure, record, owner.queries)
                 )
             return (
                 QueryAvailabilityCapture(record.operation_id, failures, host_local_read_only)
@@ -168,13 +173,12 @@ def publish_query_settlement(service, record, provider_plugin_id, *, captured=No
     )
 
 
-def reconcile_existing_query_failures(home: Path) -> None:
+def reconcile_existing_query_failures(*, storage_provider, expected_history=None) -> None:
     """Correct old generic labels from exact owner evidence, without resolving them."""
-    from .commands import operational_connection, service_for_connection
+    from .storage import operational_storage
 
-    with operational_connection(home) as connection:
-        service, transactions, store = service_for_connection(connection)
-        queries = SQLiteRelevanceQueryOperationStore(connection)
+    with operational_storage(provider=storage_provider, expected_history=expected_history) as owner:
+        service, transactions, store = owner.service, owner.transactions, owner.store
         after = ""
         while True:
             with transactions.transaction() as scope:
@@ -191,7 +195,7 @@ def reconcile_existing_query_failures(home: Path) -> None:
                     prefix = "capability-invocation:"
                     if not evidence[0].target_id.startswith(prefix):
                         continue
-                    record = queries.get(evidence[0].target_id[len(prefix) :])
+                    record = owner.queries.get(evidence[0].target_id[len(prefix) :])
                     if (
                         record is not None
                         and record.operation_kind is RelevanceQueryOperationKind.QUERY

@@ -6,6 +6,7 @@ from dataclasses import FrozenInstanceError, fields, replace
 from pathlib import Path
 from unittest.mock import patch
 
+from branespace.app.services.agents.tools.preparation.storage import runtime_storage_provider
 from branespace.app.services.extensions.runtime import (
     ModelEmbeddingProviderAuthorityDescriptor,
     ModelProviderOptionsResolverReference,
@@ -192,6 +193,7 @@ class MemoryRevectorizationTargetInspectionTests(unittest.TestCase):
                         app_home,
                         PLUGIN_SOURCE_ROOTS,
                         OLLAMA_CONNECTION_TYPE_ID,
+                        storage_provider=runtime_storage_provider(app_home, runtime),
                     )
 
         self.assertEqual(resolver_calls, [])

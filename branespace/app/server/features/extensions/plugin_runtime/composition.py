@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
-from pathlib import Path
 from typing import Any
 
 from branespace.app.services.extensions.runtime import (
@@ -12,6 +11,7 @@ from branespace.app.services.extensions.runtime import (
     PluginRuntimeObservationResult,
     record_plugin_runtime_observation,
 )
+from branespace.kernel.ports.agents.conversation_storage import ConversationStorageProvider
 from branespace.surfaces.http.features.extensions.plugin_runtime.contracts import (
     ActivatedPluginRuntimeIdentityProjection,
     ActiveProviderRuntimeProjection,
@@ -50,8 +50,13 @@ class AppPluginRuntimeInspectionReader:
 
 
 class AppPluginRuntimeObservationRecorder:
-    def __init__(self, *, app_home: Path) -> None:
-        self._app_home = app_home
+    def __init__(self, *, storage_provider: ConversationStorageProvider) -> None:
+        if storage_provider is None:
+            raise TypeError("Runtime observation requires supplied storage.")
+        self._storage_provider = storage_provider
+        with storage_provider.session(readonly=True) as session, session.read_snapshot():
+            session.require_coherent_read()
+            self._history = session.history.require_current(None)
 
     def record_observation(
         self,
@@ -63,7 +68,8 @@ class AppPluginRuntimeObservationRecorder:
         data: Mapping[str, Any],
     ) -> PluginRuntimeObservationResult:
         return record_plugin_runtime_observation(
-            home=self._app_home,
+            storage_provider=self._storage_provider,
+            expected_history=self._history,
             plugin_id=plugin_id,
             hook_id=hook_id,
             signal_name=signal_name,

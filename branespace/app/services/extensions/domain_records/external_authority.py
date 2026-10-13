@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from collections.abc import Iterable
-from contextlib import suppress
+from contextlib import nullcontext, suppress
 from pathlib import Path
 from threading import Lock, get_ident
 from typing import Any, Literal
@@ -26,7 +26,9 @@ from branespace.kernel.ports.substrate.secrets import SecretVault
 
 from .external_authority_admission import (
     _authority_coordinate,
+    _bind_invocation_grant,
     _current_invocation_state,
+    _external_record_storage,
     _matches_expected_inspection_scope,
     _preseal_external_domain_record_route,
     _provider_record_declarations,
@@ -252,25 +254,31 @@ def _invoke_external_domain_record(
     scope_resolver: ExternalDomainRecordScopeResolver,
 ) -> ExternalDomainRecordInvocationResult:
     try:
-        selected, activated_catalog = _selected_external_domain_record_authority(
-            app_home=app_home,
-            plugin_source_roots=plugin_source_roots,
-            declaring_plugin_id=declaring_plugin_id,
-            authority_mode_id=authority_mode_id,
-        )
-    except _AuthoritySelectionDenied:
-        return _invocation_result("authority_denied")
-    except Exception:
-        return _invocation_result("unavailable")
-    try:
-        preseal = _preseal_external_domain_record_route(
+        storage = _external_record_storage(
             app_home=app_home,
             plugin_source_roots=plugin_source_roots,
             mounted_runtime=mounted_runtime,
-            declaring_plugin_id=declaring_plugin_id,
-            authority_mode_id=authority_mode_id,
-            activated_catalog=activated_catalog,
         )
+        with nullcontext(None) if storage is None else storage.snapshot() as session:
+            selected, activated_catalog = _selected_external_domain_record_authority(
+                app_home=app_home,
+                plugin_source_roots=plugin_source_roots,
+                declaring_plugin_id=declaring_plugin_id,
+                authority_mode_id=authority_mode_id,
+                storage_session=session,
+            )
+            preseal = _preseal_external_domain_record_route(
+                app_home=app_home,
+                plugin_source_roots=plugin_source_roots,
+                mounted_runtime=mounted_runtime,
+                declaring_plugin_id=declaring_plugin_id,
+                authority_mode_id=authority_mode_id,
+                activated_catalog=activated_catalog,
+                record_storage=storage,
+                storage_session=session,
+            )
+    except _AuthoritySelectionDenied:
+        return _invocation_result("authority_denied")
     except Exception:
         return _invocation_result("unavailable")
     try:
@@ -279,6 +287,7 @@ def _invoke_external_domain_record(
             settings_revision=selected.settings_revision,
             scope_resolver=scope_resolver,
         )
+        preseal = _bind_invocation_grant(preseal, scope=scope)
     except Exception:
         return _invocation_result("unavailable")
     if (

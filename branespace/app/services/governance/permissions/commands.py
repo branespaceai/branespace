@@ -1,17 +1,7 @@
 from __future__ import annotations
 
-from contextlib import closing
 from pathlib import Path
 
-from branespace.bootstrap.home.paths import resolve_home
-from branespace.data_layer.sqlite.database.manager import (
-    DATABASE_OPERATION_ERRORS,
-    connect_database,
-    database_path,
-)
-from branespace.data_layer.sqlite.governance.permissions.store import SQLitePermissionGrantStore
-from branespace.data_layer.sqlite.substrate.events.store import SQLiteEventStore
-from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
 from branespace.kernel.domain.governance.commands import (
     LOCAL_CLI_COMMAND_ORIGIN,
     CommandDescriptor,
@@ -23,14 +13,34 @@ from branespace.kernel.domain.governance.permissions import (
     PermissionValidationError,
     validate_risk_class,
 )
+from branespace.kernel.domain.substrate.storage import CoreStorageUnavailable
+from branespace.kernel.ports.agents.conversation_storage import ConversationStorageError
+from branespace.kernel.ports.governance.permissions import PermissionGrantReadError
+from branespace.kernel.ports.substrate.transactions import (
+    TransactionError,
+    TransactionOutcomeUnknownError,
+)
 from branespace.kernel.services.commands import CommandPolicy, CommandPolicyDenied
 from branespace.kernel.services.permissions.grants import PermissionGrantService
 
 from .dtos import PermissionGrantCommandResult, PermissionRevokeCommandResult
+from .storage import select_permission_storage
 
 
 class PermissionGrantCommandError(RuntimeError):
     """Raised when a permission grant command cannot be attempted."""
+
+
+class PermissionGrantCommandOutcomeUnknown(PermissionGrantCommandError):
+    """The durable grant transition is unconfirmed; do not retry automatically."""
+
+
+_PERMISSION_STORAGE_ERRORS = (
+    PermissionGrantReadError,
+    CoreStorageUnavailable,
+    ConversationStorageError,
+    TransactionError,
+)
 
 
 PERMISSION_GRANTS_GRANT_COMMAND = "kernel.permission_grants.grant"
@@ -76,6 +86,7 @@ def grant_permission(
     risk_class: str,
     command_origin: str | None,
     actor_id: str | None = None,
+    storage_provider=None,
 ) -> PermissionGrantCommandResult:
     require_permission_grant_command_allowed(
         PERMISSION_GRANTS_GRANT_COMMAND,
@@ -89,6 +100,7 @@ def grant_permission(
         capability_name=capability_name,
         risk_class=risk_class,
         actor_id=actor_id,
+        storage_provider=storage_provider,
     )
 
 
@@ -99,19 +111,13 @@ def _grant_permission_through_lifecycle(
     capability_name: str,
     risk_class: str,
     actor_id: str | None = None,
+    storage_provider=None,
 ) -> PermissionGrantCommandResult:
-    app_home = resolve_home(home)
-    db_path = database_path(app_home)
-    if not db_path.is_file():
-        raise PermissionGrantCommandError(
-            "Branespace home is not initialized; run `branespace init` first."
-        )
-
     try:
         normalized_risk_class = validate_risk_class(risk_class)
-        with closing(connect_database(db_path)) as connection:
-            grant_store = SQLitePermissionGrantStore(connection)
-            existing = grant_store.get(
+        provider = select_permission_storage(home, storage_provider)
+        with provider.session() as session, session.transaction() as scope:
+            existing = session.permissions.get(
                 caller_plugin_id=caller_plugin_id,
                 capability_name=capability_name,
                 risk_class=normalized_risk_class,
@@ -121,19 +127,24 @@ def _grant_permission_through_lifecycle(
             )
             reactivated = existing is not None and existing.status is PermissionGrantStatus.REVOKED
             record = PermissionGrantService(
-                grants=grant_store,
-                events=SQLiteEventStore(connection),
-                transactions=SQLiteUnitOfWork(connection),
-            ).grant(
+                grants=session.permissions,
+                events=session.events,
+                transactions=session,
+            ).grant_in_current_transaction(
+                scope=scope,
                 caller_plugin_id=caller_plugin_id,
                 capability_name=capability_name,
                 risk_class=normalized_risk_class,
                 actor_id=actor_id,
             )
+    except TransactionOutcomeUnknownError:
+        raise PermissionGrantCommandOutcomeUnknown(
+            "Permission grant outcome is unconfirmed; inspect before retrying."
+        ) from None
     except PermissionValidationError as exc:
-        raise PermissionGrantCommandError(str(exc)) from exc
-    except DATABASE_OPERATION_ERRORS as exc:
-        raise PermissionGrantCommandError(f"Permission grant command failed: {exc}") from exc
+        raise PermissionGrantCommandError(str(exc)) from None
+    except _PERMISSION_STORAGE_ERRORS:
+        raise PermissionGrantCommandError("Permission persistence is unavailable.") from None
 
     return PermissionGrantCommandResult(
         caller_plugin_id=record.caller_plugin_id,
@@ -157,6 +168,7 @@ def revoke_permission(
     risk_class: str,
     command_origin: str | None,
     actor_id: str | None = None,
+    storage_provider=None,
 ) -> PermissionRevokeCommandResult:
     require_permission_grant_command_allowed(
         PERMISSION_GRANTS_REVOKE_COMMAND,
@@ -164,30 +176,29 @@ def revoke_permission(
         actor_id,
         PermissionGrantCommandError,
     )
-    app_home = resolve_home(home)
-    db_path = database_path(app_home)
-    if not db_path.is_file():
-        raise PermissionGrantCommandError(
-            "Branespace home is not initialized; run `branespace init` first."
-        )
-
     try:
         normalized_risk_class = validate_risk_class(risk_class)
-        with closing(connect_database(db_path)) as connection:
+        provider = select_permission_storage(home, storage_provider)
+        with provider.session() as session, session.transaction() as scope:
             result = PermissionGrantService(
-                grants=SQLitePermissionGrantStore(connection),
-                events=SQLiteEventStore(connection),
-                transactions=SQLiteUnitOfWork(connection),
-            ).revoke(
+                grants=session.permissions,
+                events=session.events,
+                transactions=session,
+            ).revoke_in_current_transaction(
+                scope=scope,
                 caller_plugin_id=caller_plugin_id,
                 capability_name=capability_name,
                 risk_class=normalized_risk_class,
                 actor_id=actor_id,
             )
+    except TransactionOutcomeUnknownError:
+        raise PermissionGrantCommandOutcomeUnknown(
+            "Permission revoke outcome is unconfirmed; inspect before retrying."
+        ) from None
     except PermissionValidationError as exc:
-        raise PermissionGrantCommandError(str(exc)) from exc
-    except DATABASE_OPERATION_ERRORS as exc:
-        raise PermissionGrantCommandError(f"Permission revoke command failed: {exc}") from exc
+        raise PermissionGrantCommandError(str(exc)) from None
+    except _PERMISSION_STORAGE_ERRORS:
+        raise PermissionGrantCommandError("Permission persistence is unavailable.") from None
 
     record = result.record
     return PermissionRevokeCommandResult(

@@ -23,6 +23,7 @@ from fastapi.testclient import TestClient
 
 from branespace.app.runtime.plugins.artifacts import verify_plugin_runtime_artifact_stage
 from branespace.app.server.application.main import create_server_app
+from branespace.app.services.agents.sessions.lifecycle.commands import AgentSessionService
 from branespace.app.services.extensions.management.settings import replace_plugin_settings
 from branespace.app.services.relevance.maintenance.worker_protocol import (
     validate_relevance_host_projection_worker_recovery,
@@ -36,6 +37,7 @@ from tests.integration.relevance.maintenance.test_service import _unknown_effect
 from tests.support.models import embedding_provider as embedding
 from tests.support.plugins.catalog import CORE_PLUGIN_SOURCE_ROOT
 from tests.support.plugins.lifecycle import install_enable_activate_plugin
+from tests.support.substrate.home import sqlite_storage_provider
 
 VECTOR = "ai.branespace.relevance.local_vector"
 MESSAGES = "ai.branespace.core.conversations"
@@ -76,7 +78,7 @@ class EmbeddingReleaseReuseWorkflowTests(unittest.TestCase):
         ):
             self.fixture = embedding.build_model_embedding_fixture(self.root)
         self.home, self.catalog = self.fixture.app_home, self.fixture.plugin_source_root
-        for name in ("core.conversations", "core.relevance"):
+        for name in ("core.conversations", "core.artifacts", "core.relevance"):
             shutil.copytree(CORE_PLUGIN_SOURCE_ROOT / name, self.catalog / name)
         shutil.copytree(
             source,
@@ -86,6 +88,7 @@ class EmbeddingReleaseReuseWorkflowTests(unittest.TestCase):
         for plugin in (VECTOR, MESSAGES):
             install_enable_activate_plugin(self.home, plugin, self.catalog)
         self.settings = replace_plugin_settings(
+            storage_provider=sqlite_storage_provider(self.home),
             home=self.home,
             plugin_source_roots=(self.catalog,),
             plugin_id=VECTOR,
@@ -99,7 +102,15 @@ class EmbeddingReleaseReuseWorkflowTests(unittest.TestCase):
             command_origin="local.cli",
         )
         self.objects = LocalObjectStore(root=self.home / "objects")
-        self.focus, self.other = str(uuid4()), str(uuid4())
+        sessions = AgentSessionService(app_home=self.home, plugin_source_roots=(self.catalog,))
+        self.focus, self.other = (
+            sessions.create_session(
+                command_origin="local.cli",
+                authority_scope="test.embedding-reuse",
+                idempotency_key=key,
+            ).session.session_id
+            for key in ("focus", "other")
+        )
         self.message(self.focus, "Focus topic")
         self.message(self.other, "Related topic")
         self.token = str(uuid4()) + str(uuid4())
@@ -321,6 +332,7 @@ class EmbeddingReleaseReuseWorkflowTests(unittest.TestCase):
         self.upgrade(transform)
         if model_id is not None:
             self.settings = replace_plugin_settings(
+                storage_provider=sqlite_storage_provider(self.home),
                 home=self.home,
                 plugin_source_roots=(self.catalog,),
                 plugin_id=VECTOR,
@@ -389,6 +401,7 @@ class EmbeddingReleaseReuseWorkflowTests(unittest.TestCase):
                 self.route()["reason_code"], "relevance.maintenance.settings_release_stale"
             )
             self.settings = replace_plugin_settings(
+                storage_provider=sqlite_storage_provider(self.home),
                 home=self.home,
                 plugin_source_roots=(self.catalog,),
                 plugin_id=VECTOR,
@@ -481,6 +494,7 @@ class EmbeddingReleaseReuseWorkflowTests(unittest.TestCase):
             item for item in self.embedding_batches() if item[0] == "retrieval_document"
         )
         saved = replace_plugin_settings(
+            storage_provider=sqlite_storage_provider(self.home),
             home=self.home,
             plugin_source_roots=(self.catalog,),
             plugin_id=crm,

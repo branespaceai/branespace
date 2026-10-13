@@ -17,6 +17,7 @@ from branespace.kernel.domain.governance.commands import LOCAL_CLI_COMMAND_ORIGI
 from branespace.surfaces.http.application.asgi import create_asgi_app
 from tests.integration.agents.function_tools.profiles import test_http_presets as http_fixture
 from tests.integration.agents.function_tools.profiles import test_preset_commands as fixture
+from tests.support.substrate.home import sqlite_storage_provider
 
 PATH = "/api/v1/agent-run-sequential-function-tool-composition-options"
 
@@ -27,6 +28,7 @@ class FunctionToolChoiceContinuityTests(unittest.TestCase):
         self.addCleanup(self.fixture.doCleanups)
         self.fixture.setUp()
         endpoint = AppFunctionToolPresetEndpoint(
+            storage_provider=sqlite_storage_provider(self.fixture.home),
             app_home=self.fixture.home,
             plugin_source_roots=(self.fixture.root,),
             mounted_runtime=self.fixture.mounted,

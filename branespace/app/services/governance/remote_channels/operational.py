@@ -10,12 +10,9 @@ from datetime import UTC, datetime
 
 from branespace.app.services.operational_failures.commands import (
     mark_reporting_unavailable,
-    operational_connection,
     read_active_failure,
     record_observation,
 )
-from branespace.data_layer.sqlite.governance.permissions.store import SQLitePermissionGrantStore
-from branespace.data_layer.sqlite.operational_failures.store import SQLiteOperationalFailureStore
 from branespace.kernel.domain.capabilities.contract_encoding import canonical_json_bytes
 from branespace.kernel.domain.capabilities.provider_failures import (
     CAPABILITY_PROVIDER_FAILURE_CODES,
@@ -37,12 +34,9 @@ from branespace.kernel.domain.substrate.operational_failures import (
 from branespace.kernel.services.status.operational import OperationalFailureService
 
 
-def _scope_key(transport, connection):
+def _scope_key(transport, permissions, provider):
     config = transport.route.configuration
-    provider = transport.calls.require_current(
-        CHANNEL_RECEIVE_CAPABILITY, runtime_revision=config.runtime_revision
-    )
-    grant = SQLitePermissionGrantStore(connection).get(
+    grant = permissions.get(
         caller_plugin_id=config.plugin_id,
         capability_name=CHANNEL_RECEIVE_CAPABILITY,
         risk_class=RiskClass.HIGH,
@@ -77,9 +71,21 @@ class ChannelReceiveObservation:
     def __init__(self, transport):
         self.transport = transport
         self.home = transport.calls.home
-        with operational_connection(self.home, readonly=True) as connection:
-            self.key = _scope_key(transport, connection)
-            self.prior = read_active_failure(self.home, self.key, connection)
+        self.provider = transport.calls._storage_provider
+        self.history = transport.calls.runtime._publication_metadata.history
+        # Live runtime validation may open its own storage sessions. Finish it
+        # before holding a read snapshot, so a waiting writer cannot make that
+        # nested reader wait for the snapshot it would itself need to release.
+        provider = transport.calls.require_current(
+            CHANNEL_RECEIVE_CAPABILITY,
+            runtime_revision=transport.route.configuration.runtime_revision,
+        )
+        with self.provider.session(readonly=True) as session, session.read_snapshot():
+            session.history.require_current(self.history)
+            self.key = _scope_key(transport, session.permissions, provider)
+        self.prior = read_active_failure(
+            self.key, storage_provider=self.provider, expected_history=self.history
+        )
 
     def reporter(self, invocation_id):
         """Bind one actual receive invocation; success comes from admission instead."""
@@ -124,13 +130,15 @@ class ChannelReceiveObservation:
                         evidence=evidence,
                         outcome="outcome_unknown" if unknown else "failed",
                     ),
+                    storage_provider=self.provider,
+                    expected_history=self.history,
                 )
             except Exception:
                 mark_reporting_unavailable(self.home)
 
         return report
 
-    def admitted(self, connection, authority, message, scope):
+    def admitted(self, session, authority, message, scope):
         """Publish with the original receipt; rollback rolls back resolution too."""
         prior = self.prior
         if (
@@ -143,11 +151,19 @@ class ChannelReceiveObservation:
             return
         try:
             transport, binding = self.transport, self.transport.binding
-            authority.transactions.require_active_for_connection(scope, connection=connection)
+            session.require_participants(scope)
             transport.require_current(CHANNEL_RECEIVE_CAPABILITY)
             if authority.require_active(binding.route_id, binding.revision) != transport.route:
                 return
-            if _scope_key(transport, connection) != self.key:
+            from .queries import _channel_provider
+
+            provider = _channel_provider(
+                transport.calls.runtime,
+                transport.route.configuration.plugin_id,
+                CHANNEL_RECEIVE_CAPABILITY,
+                runtime_revision=binding.runtime_revision,
+            )
+            if _scope_key(transport, session.permissions, provider) != self.key:
                 return
             require_channel_message(
                 message,
@@ -167,7 +183,7 @@ class ChannelReceiveObservation:
             ):
                 return
             service = OperationalFailureService(
-                store=SQLiteOperationalFailureStore(connection),
+                store=session.operational_failures,
                 events=authority.events,
                 branes=authority.branes,
                 relations=authority.relations,

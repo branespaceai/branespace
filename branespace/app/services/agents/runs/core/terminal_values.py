@@ -10,6 +10,7 @@ from branespace.kernel.domain.agents.memory_aware.memory_aware_bindings import (
     AgentRunMemoryAwareBinding,
 )
 from branespace.kernel.domain.agents.runs.agent_run_contracts import AgentRunInitiator
+from branespace.kernel.domain.agents.runs.binding_facts import AgentRunBindingFacts
 from branespace.kernel.domain.substrate.events import Event
 from branespace.kernel.services.agent_runs import (
     AgentRunLifecycleIdentity,
@@ -38,7 +39,7 @@ class AgentRunTerminalWriteResult:
 class _AgentRunTerminalizationProfile:
     """Retain one exact model-only or Memory-aware terminalization identity."""
 
-    model_only_prepared: PreparedAgentRunBinding | None = field(
+    model_only_prepared: AgentRunBindingFacts | PreparedAgentRunBinding | None = field(
         default=None,
         repr=False,
         compare=False,
@@ -60,7 +61,9 @@ class _AgentRunTerminalizationProfile:
     )
 
     def __post_init__(self) -> None:
-        model_only = isinstance(self.model_only_prepared, PreparedAgentRunBinding)
+        if isinstance(self.model_only_prepared, PreparedAgentRunBinding):
+            object.__setattr__(self, "model_only_prepared", self.model_only_prepared.facts)
+        model_only = type(self.model_only_prepared) is AgentRunBindingFacts
         memory_aware = (
             type(self.memory_aware_initiator) is AgentRunInitiator
             and type(self.memory_aware_binding) is AgentRunMemoryAwareBinding
@@ -168,7 +171,7 @@ class _AgentRunTerminalizationProfile:
 
 
 def _model_only_terminalization_profile(
-    prepared: PreparedAgentRunBinding,
+    prepared: AgentRunBindingFacts | PreparedAgentRunBinding,
 ) -> _AgentRunTerminalizationProfile:
     return _AgentRunTerminalizationProfile(model_only_prepared=prepared)
 

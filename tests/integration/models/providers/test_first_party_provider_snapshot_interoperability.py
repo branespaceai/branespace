@@ -4,6 +4,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
+from branespace.app.runtime.storage.selection import select_core_storage
 from branespace.app.services.extensions.management.lifecycle.commands import (
     activate_plugin,
     enable_plugin,
@@ -132,6 +133,7 @@ class FirstPartyProviderSnapshotInteroperabilityTests(unittest.TestCase):
                     plugin_source_roots=PLUGIN_SOURCE_ROOTS,
                 )
             grant = grant_model_inference_authority(
+                storage_provider=select_core_storage(app_home).conversation_storage(),
                 home=app_home,
                 caller_plugin_id=LOCAL_MODEL_CALLER_PLUGIN_ID,
                 provider_id=provider_id,

@@ -3,12 +3,8 @@ from __future__ import annotations
 from collections import OrderedDict
 from collections.abc import Mapping, Sequence
 from dataclasses import replace
-from pathlib import Path
 from threading import Lock
 
-from branespace.app.services.agents.runs.core.terminalization import (
-    read_agent_run_facts,
-)
 from branespace.app.services.agents.runs.sequential.execution.lifecycle.lifecycle_types import (
     SEQUENTIAL_MODEL_INFERENCE_MOVE_TYPE,
 )
@@ -17,15 +13,13 @@ from branespace.app.services.agents.runs.sequential.inspection.inspection import
     SequentialAgentRunInspector,
     SequentialInspectionSnapshot,
 )
-from branespace.app.services.agents.runs.sequential.inspection.sqlite import (
-    SEQUENTIAL_SQLITE_INSPECTION_VOCABULARY,
-    sequential_inspection_snapshot_from_sqlite_rows,
+from branespace.app.services.agents.runs.sequential.inspection.snapshot import (
+    sequential_inspection_snapshot_from_rows,
+)
+from branespace.app.services.agents.runs.sequential.inspection.vocabulary import (
+    SEQUENTIAL_INSPECTION_VOCABULARY,
 )
 from branespace.app.services.agents.sessions.contracts.dtos import AgentSessionTurnView
-from branespace.data_layer.sqlite.agents.delegations.inspection import (
-    SQLiteSequentialInspectionReader,
-)
-from branespace.data_layer.sqlite.database.manager import database_path
 from branespace.kernel.domain.agents.runs.capability_invocation_traces import (
     CAPABILITY_INVOCATION_PROVIDER_ERROR_TYPE,
     CAPABILITY_INVOCATION_PROVIDER_FAILED_REASON,
@@ -46,21 +40,26 @@ from branespace.kernel.domain.models.model_invocations import (
     parse_model_invocation_terminal_payload,
 )
 from branespace.kernel.domain.substrate.events import Event
-from branespace.kernel.services.agent_runs import AgentRunFactValidationResult
+from branespace.kernel.services.agent_runs import (
+    AgentRunFactValidationResult,
+    validate_agent_run_facts,
+)
 
 _BOUND_MODEL_FAILED_REASON = "bound_model_failed"
 _SEQUENTIAL_MODEL_FAILED_REASON = "model_inference_failed"
-_SIGNED_64_MAX = (1 << 63) - 1
 _PROVIDER_FAILURE_CACHE_CAPACITY = 512
 
 
 class AgentSessionProviderFailureCodeReader:
     """Bound repeated terminal-turn diagnostics without weakening their proof."""
 
-    __slots__ = ("_app_home", "_cache", "_lock")
+    __slots__ = ("_storage_provider", "_history", "_cache", "_lock")
 
-    def __init__(self, *, app_home: Path) -> None:
-        self._app_home = app_home
+    def __init__(self, *, storage_provider, expected_history=None) -> None:
+        if storage_provider is None:
+            raise TypeError("provider failure inspection requires a storage provider.")
+        self._storage_provider = storage_provider
+        self._history = expected_history
         self._cache: OrderedDict[tuple[object, ...], str | None] = OrderedDict()
         self._lock = Lock()
 
@@ -70,20 +69,33 @@ class AgentSessionProviderFailureCodeReader:
             or _turn_has_sequential_model_failure_provenance(turn)
         ):
             return None
-        key = _provider_failure_cache_key(app_home=self._app_home, turn=turn)
         with self._lock:
-            if key in self._cache:
-                code = self._cache.pop(key)
-                self._cache[key] = code
-                return code
-            code = read_agent_session_turn_provider_failure_code(
-                app_home=self._app_home,
-                turn=turn,
-            )
-            self._cache[key] = code
-            if len(self._cache) > _PROVIDER_FAILURE_CACHE_CAPACITY:
-                self._cache.popitem(last=False)
-            return code
+            try:
+                with (
+                    self._storage_provider.session(readonly=True) as storage,
+                    storage.read_snapshot(),
+                ):
+                    history = storage.history.require_current(self._history)
+                    head = storage.events.head_sequence()
+                    if type(head) is not int or head < 0:
+                        raise ValueError("provider diagnostic event head is invalid.")
+                    key = (head, *_provider_failure_cache_key(history=history, turn=turn))
+                    if key in self._cache:
+                        code = self._cache.pop(key)
+                    else:
+                        code = read_agent_session_turn_provider_failure_code(
+                            storage_session=storage, turn=turn
+                        )
+                    storage.history.require_current(history)
+                    self._history = history
+                    self._cache[key] = code
+                    if len(self._cache) > _PROVIDER_FAILURE_CACHE_CAPACITY:
+                        self._cache.popitem(last=False)
+                    return code
+            except Exception:
+                # Optional diagnostics never hide the durable session projection.
+                # Failed reads are not cached as a permanent absence of evidence.
+                return None
 
 
 class _ExactSequentialInspectionSnapshotReader:
@@ -109,26 +121,27 @@ class _ExactSequentialInspectionSnapshotReader:
 
 def read_agent_session_turn_provider_failure_code(
     *,
-    app_home: Path,
+    storage_session,
     turn: AgentSessionTurnView,
 ) -> str | None:
     """Read one optional safe failure code from validated durable Agent Run facts."""
 
     if _turn_has_complete_failed_run_provenance(turn):
         assert turn.job_id is not None
-        try:
-            facts = read_agent_run_facts(app_home=app_home, job_id=turn.job_id)
-        except Exception:
-            # This diagnostic is optional. A failed or unavailable read must not make
-            # the durable session projection unavailable or invent a classification.
-            return None
+        storage_session.require_coherent_read()
+        facts = validate_agent_run_facts(
+            runtime=storage_session.runtime,
+            events=storage_session.events,
+            relations=storage_session.relations,
+            job_id=turn.job_id,
+        )
         return provider_failure_code_from_validated_agent_run_facts(
             turn=turn,
             facts=facts,
         )
     if not _turn_has_sequential_model_failure_provenance(turn):
         return None
-    return _read_sequential_turn_provider_failure_code(app_home=app_home, turn=turn)
+    return _read_sequential_turn_provider_failure_code(storage_session=storage_session, turn=turn)
 
 
 def provider_failure_code_from_validated_agent_run_facts(
@@ -249,57 +262,45 @@ def provider_failure_code_from_validated_sequential_inspection(
 
 def _read_sequential_turn_provider_failure_code(
     *,
-    app_home: Path,
+    storage_session,
     turn: AgentSessionTurnView,
 ) -> str | None:
     assert turn.job_id is not None
-    try:
-        rows = SQLiteSequentialInspectionReader(
-            database_path(app_home),
-            vocabulary=SEQUENTIAL_SQLITE_INSPECTION_VOCABULARY,
-        ).read(
-            job_id=turn.job_id,
-            after_sequence=_SIGNED_64_MAX,
-            page_limit=1,
-            # This projection proves only the terminal model tail. The aggregate,
-            # lifecycle root, terminal closure, outer cardinality, and exact tail
-            # facts remain checked below; replaying every prior Move here would
-            # make a hot session read quadratic in the Run's Move count.
-            move_chunk_validator=None,
-        )
-        if rows is None:
-            return None
-        snapshot = sequential_inspection_snapshot_from_sqlite_rows(rows)
-        tail = snapshot.moves.failed_tail
-        move_count = snapshot.moves.observed_total
-        if tail is None or move_count < 1 or tail.move.sequence != move_count:
-            return None
-        tail_snapshot = replace(
-            snapshot,
-            moves=replace(
-                snapshot.moves,
-                items=(tail,),
-                next_after_sequence=None,
-            ),
-        )
-        inspection = SequentialAgentRunInspector(
-            _ExactSequentialInspectionSnapshotReader(tail_snapshot)
-        ).inspect(
-            job_id=turn.job_id,
-            after_sequence=move_count - 1,
-            page_limit=1,
-        )
-        event_ids = _sequential_model_failure_event_ids(turn=turn, inspection=inspection)
-        if event_ids is None or rows.tail is None:
-            return None
-        matched_events = tuple(event for event in rows.tail.events if event.id in event_ids)
-        events_by_id = {event.id: event for event in matched_events}
-        if len(matched_events) != 2 or set(events_by_id) != set(event_ids):
-            return None
-        terminal_event = events_by_id[event_ids[0]]
-        trace_event = events_by_id[event_ids[1]]
-    except Exception:
+    storage_session.require_coherent_read()
+    rows = storage_session.sequential_diagnostics.read_failed_model_tail(
+        job_id=turn.job_id, vocabulary=SEQUENTIAL_INSPECTION_VOCABULARY
+    )
+    if rows is None:
         return None
+    snapshot = sequential_inspection_snapshot_from_rows(rows)
+    tail = snapshot.moves.failed_tail
+    move_count = snapshot.moves.observed_total
+    if tail is None or move_count < 1 or tail.move.sequence != move_count:
+        return None
+    tail_snapshot = replace(
+        snapshot,
+        moves=replace(
+            snapshot.moves,
+            items=(tail,),
+            next_after_sequence=None,
+        ),
+    )
+    inspection = SequentialAgentRunInspector(
+        _ExactSequentialInspectionSnapshotReader(tail_snapshot)
+    ).inspect(
+        job_id=turn.job_id,
+        after_sequence=move_count - 1,
+        page_limit=1,
+    )
+    event_ids = _sequential_model_failure_event_ids(turn=turn, inspection=inspection)
+    if event_ids is None or rows.tail is None:
+        return None
+    matched_events = tuple(event for event in rows.tail.events if event.id in event_ids)
+    events_by_id = {event.id: event for event in matched_events}
+    if len(matched_events) != 2 or set(events_by_id) != set(event_ids):
+        return None
+    terminal_event = events_by_id[event_ids[0]]
+    trace_event = events_by_id[event_ids[1]]
     return provider_failure_code_from_validated_sequential_inspection(
         turn=turn,
         inspection=inspection,
@@ -418,20 +419,10 @@ def _turn_has_sequential_model_failure_provenance(turn: AgentSessionTurnView) ->
     )
 
 
-def _provider_failure_cache_key(
-    *,
-    app_home: Path,
-    turn: AgentSessionTurnView,
-) -> tuple[object, ...]:
-    path = database_path(app_home).resolve()
-    try:
-        stat = path.stat()
-        database_identity: tuple[object, ...] = (str(path), stat.st_dev, stat.st_ino)
-    except OSError:
-        database_identity = (str(path), None, None)
+def _provider_failure_cache_key(*, history, turn: AgentSessionTurnView) -> tuple[object, ...]:
     selection = turn.selection
     return (
-        *database_identity,
+        history,
         turn.session_id,
         turn.turn_id,
         turn.revision,

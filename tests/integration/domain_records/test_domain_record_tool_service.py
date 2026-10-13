@@ -14,6 +14,7 @@ from branespace.app.services.extensions.domain_records import (
 from branespace.app.services.extensions.domain_records import tool_service
 from branespace.app.services.extensions.domain_records.authority import (
     ResolvedDomainRecordAuthority,
+    core_local_record_storage,
 )
 from branespace.app.services.extensions.domain_records.commands import (
     DOMAIN_RECORD_CREATE_COMMAND,
@@ -33,6 +34,7 @@ from branespace.data_layer.sqlite.governance.command_idempotency.store import (
     SQLiteCommandIdempotencyRegistry,
 )
 from branespace.data_layer.sqlite.substrate.events.store import SQLiteEventStore
+from branespace.kernel.domain.capabilities.contract_encoding import canonical_json_bytes
 from branespace.kernel.domain.governance.command_idempotency import CommandIdempotencyScope
 from branespace.kernel.domain.substrate.json_values import freeze_json_like
 from branespace.plugin_api.runtime.domain_records.service_v1 import (
@@ -55,6 +57,7 @@ from tests.integration.domain_records.test_domain_record_commands import (
     _write_plugin,
 )
 from tests.support.plugins.lifecycle import initialized_home, install_enable_activate_plugin
+from tests.support.substrate.home import sqlite_storage_provider
 
 _ALL_OPERATIONS = ("describe", "query", "read", "create", "replace", "tombstone")
 _ENGINE = "core.fixture_engine"
@@ -108,6 +111,7 @@ class DomainRecordToolServiceTests(unittest.TestCase):
             mounted_runtime=None,
             provider_plugin_id=PLUGIN_ID,
             scope=scope or _scope(),
+            storage_provider=sqlite_storage_provider(self.home),
         )
 
     def test_frozen_sdk_descriptor_scope_prepares_the_same_exact_service(self):
@@ -166,12 +170,19 @@ class DomainRecordToolServiceTests(unittest.TestCase):
             adapter.effects[1]["action_id"],
             str(uuid5(UUID(invocation), DOMAIN_RECORD_SERVICE_ID + ":2")),
         )
+        principal = core_local_record_storage(self.home).principal
         with closing(connect_readonly_database(database_path(self.home))) as connection:
             journal = SQLiteCommandIdempotencyRegistry(connection).get(
                 scope=CommandIdempotencyScope(
                     command_name=DOMAIN_RECORD_CREATE_COMMAND,
                     command_origin=_ORIGIN,
-                    authority_scope=f"agent.tool.service:{_ENGINE}:{invocation}",
+                    authority_scope=canonical_json_bytes(
+                        [
+                            f"agent.tool.service:{_ENGINE}:{invocation}",
+                            principal.principal_id,
+                            principal.private_space_id,
+                        ]
+                    ).decode("utf-8"),
                     caller_plugin_id=_ENGINE,
                     capability_name=RECORD_TYPE_ID,
                 ),
@@ -295,6 +306,12 @@ class DomainRecordToolServiceTests(unittest.TestCase):
 
 
 class ExternalDomainRecordToolServiceTests(_ExternalAuthorityInvocationFixture):
+    def setUp(self):
+        super().setUp()
+        from branespace.app.runtime.storage.selection import initialize_selected_core
+
+        initialize_selected_core(self.app_home)
+
     def _prepare_service(self):
         self._patches.enter_context(
             patch.object(
@@ -317,14 +334,12 @@ class ExternalDomainRecordToolServiceTests(_ExternalAuthorityInvocationFixture):
             provider_plugin_id=EXTERNAL_PLUGIN_ID,
             scope=_scope(self.declarations[0].record_type_id),
             vault=self.vault,
+            storage_provider=sqlite_storage_provider(self.app_home),
         )
 
     def test_remote_route_floors_read_and_mutation_use_existing_authority(self):
         prepared = self._prepare_service()
-        with patch.object(
-            tool_service.SQLitePluginSettingsStore, "history", side_effect=AssertionError
-        ):
-            self.assertFalse(prepared.accepts_binding_fingerprint("sha256:" + "f" * 64))
+        self.assertFalse(prepared.accepts_binding_fingerprint("sha256:" + "f" * 64))
         self.assertEqual(prepared.data_egress_class, "user_owned_remote")
         self.assertEqual(prepared.risk_floor, "high")
         self.assertIn(("connection_type", CONNECTION_TYPE_ID), prepared.dependencies)
@@ -388,7 +403,9 @@ class ExternalDomainRecordToolServiceTests(_ExternalAuthorityInvocationFixture):
             default_connection_id=connection.connection_id,
             connection=connection,
         )
-        with patch.object(admission, "resolve_global_default_connection", return_value=changed):
+        with patch.object(
+            admission, "resolve_global_default_connection_in_session", return_value=changed
+        ):
             with self.assertRaises(DomainRecordServiceUnavailable):
                 sdk.read(record_type_id=self.declarations[0].record_type_id, record_id=RECORD_ID)
             with self.assertRaises(DomainRecordServiceUnavailable):

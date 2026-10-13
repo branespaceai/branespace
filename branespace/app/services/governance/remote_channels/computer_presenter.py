@@ -1,6 +1,5 @@
 """Phone ceremony for the original computer approval CAS, never a caller Boolean."""
 
-from contextlib import closing
 from datetime import UTC, datetime
 
 from branespace.app.services.agents.runs.sequential.callbacks.computer.approval.approval import (
@@ -13,11 +12,6 @@ from branespace.app.services.agents.runs.sequential.callbacks.computer.approval.
 from branespace.app.services.computer_executions.approvals.rendering import (
     quote_trusted_presenter_value,
 )
-from branespace.data_layer.sqlite.agents.delegations.computer_operation_approvals import (
-    SQLiteSequentialComputerOperationApprovalStore,
-)
-from branespace.data_layer.sqlite.database.manager import connect_existing_database, database_path
-from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
 from branespace.kernel.domain.agents.sequential.admission.sequential_run_delegations import (
     SEQUENTIAL_RUN_COMPUTER_OUTPUT_FLOW_ID,
 )
@@ -38,7 +32,7 @@ from branespace.kernel.domain.governance.remote_channels import (
 )
 from branespace.kernel.ports.substrate.transactions import TransactionOutcomeUnknownError
 
-from .queries import _channel_authority
+from .queries import _authority_from_session
 from .run import _RemoteTurnAuthority
 
 
@@ -88,20 +82,17 @@ class _RemoteComputerPresenter:
         )
         committed = False
         try:
-            with closing(connect_existing_database(database_path(remote.home))) as connection:
-                tx = SQLiteUnitOfWork(connection)
-                approvals = SQLiteSequentialComputerOperationApprovalStore(
-                    connection, transactions=tx
-                )
-                with tx.transaction() as scope:
-                    remote.require_in_connection(connection)
+            with remote._storage_provider.session() as storage:
+                approvals = storage.sequential_computer_approvals
+                with storage.transaction() as scope:
+                    remote.require_in_session(storage)
                     current = approvals.get_by_id(packet.plan.approval_id)
                     if current is None or current.state.value != "prepared":
                         raise ValueError
                     validate_sequential_computer_operation_approval_packet_record(
                         current, packet=packet
                     )
-                    event = _channel_authority(connection, tx).record_review(
+                    event = _authority_from_session(storage).record_review(
                         action,
                         source_event_id=remote.claimed.accepted_event_id,
                         scope=scope,
@@ -112,8 +103,8 @@ class _RemoteComputerPresenter:
                     deadline=plan["expires_at"],
                     source_event_id=event.id,
                 )
-                with tx.transaction() as scope:
-                    remote.require_in_connection(connection)
+                with storage.transaction() as scope:
+                    remote.require_in_session(storage)
                     current = approvals.access_by_id(
                         scope=scope,
                         approval_id=packet.plan.approval_id,
@@ -122,8 +113,7 @@ class _RemoteComputerPresenter:
                     if current is None or current.state.value != "prepared":
                         raise ValueError
                     proof = remote.presenter.computer_decision_proof(
-                        connection,
-                        tx,
+                        storage,
                         scope,
                         approval=current,
                         packet=packet,
@@ -150,8 +140,9 @@ class _RemoteComputerPresenter:
                     ):
                         raise ValueError
                 committed = True
-                if approvals.get_by_id(current.approval_id) != replacement:
-                    raise ValueError
+                with storage.read_snapshot():
+                    if approvals.get_by_id(current.approval_id) != replacement:
+                        raise ValueError
         except TransactionOutcomeUnknownError:
             raise SequentialComputerOperationApprovalOutcomeUnknown(
                 "remote computer decision outcome unknown"
@@ -217,17 +208,16 @@ def require_remote_computer_approval(computer, *, transactions, scope, approval,
         SequentialRunComputerResourcePreparation,
     )
 
-    if (
-        type(computer) is not SequentialRunComputerResourcePreparation
-        or type(transactions) is not SQLiteUnitOfWork
+    if type(computer) is not SequentialRunComputerResourcePreparation or not callable(
+        getattr(transactions, "require_participants", None)
     ):
         raise RemoteChannelUnavailable("remote_computer_approval_unavailable")
     remote = computer._remote_presenter_context_for_operation_approval()
     if type(remote) is not _RemoteTurnAuthority or remote.presenter is None:
         raise RemoteChannelUnavailable("remote_computer_approval_unavailable")
-    remote.require_in_connection(transactions._connection)
+    transactions.require_participants(scope)
+    remote.require_in_session(transactions)
     remote.presenter.computer_decision_proof(
-        transactions._connection,
         transactions,
         scope,
         approval=approval,

@@ -271,6 +271,7 @@ def mounted_runtime(
     readiness_corpus_id: str = "example.records.corpus",
     app_home: Path = Path("/tmp/branespace-relevance-route-tests"),
     source_roots: tuple[Path, ...] = (),
+    storage_provider=None,
 ) -> MountedPluginRuntime:
     provider = ActiveCapabilityProviderDescriptor(
         provider_id=provider_id,
@@ -341,7 +342,20 @@ def mounted_runtime(
         _relevance_provider_runtime_facets=(facet,),
         _relevance_authority_local_readiness_runtime_facets=readiness_facets,
     )
+    publication = None
+    if storage_provider is not None:
+        from branespace.app.services.extensions.runtime.loading.runtime_loading import (
+            load_plugin_runtime_providers,
+        )
+
+        publication = load_plugin_runtime_providers(
+            home=app_home,
+            plugin_source_roots=(),
+            storage_provider=storage_provider,
+            expected_history=storage_provider.expected_history,
+        )._publication_metadata
     loading_result = PluginRuntimeLoadingResult(
+        _publication_metadata=publication,
         plugin_results=(load_result,),
         active_capabilities=registry,
         activated_manifest_digests=(

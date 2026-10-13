@@ -2,10 +2,16 @@ from __future__ import annotations
 
 from pathlib import Path
 
+from branespace.app.runtime.storage.selection import select_core_storage
 from branespace.bootstrap.home.paths import resolve_home
-from branespace.data_layer.sqlite.database.manager import database_path
-from branespace.data_layer.sqlite.substrate.branes.store import BraneReadError, read_branes
 from branespace.kernel.domain.substrate.branes import Brane
+from branespace.kernel.domain.substrate.storage import CoreStorageUnavailable
+from branespace.kernel.ports.agents.conversation_storage import (
+    ConversationStorageError,
+    ConversationStorageProvider,
+)
+from branespace.kernel.ports.substrate.branes import BraneReadError
+from branespace.kernel.ports.substrate.transactions import TransactionError
 
 from .dtos import BraneListResult, BraneResult
 
@@ -17,26 +23,31 @@ def list_branes(
     *,
     home: Path | None,
     limit: int = DEFAULT_BRANE_LIMIT,
+    storage_provider: ConversationStorageProvider | None = None,
 ) -> BraneListResult:
     app_home = resolve_home(home)
     normalized_limit = validate_limit(limit)
-    db_path = database_path(app_home)
-
-    if not db_path.is_file():
-        return BraneListResult(
-            app_home=app_home,
-            database_error="database missing",
-            limit=normalized_limit,
-            returned_count=0,
-            branes=(),
-        )
-
+    error = None
     try:
-        branes = read_branes(db_path, limit=normalized_limit)
+        provider = (
+            select_core_storage(app_home).conversation_storage()
+            if storage_provider is None
+            else storage_provider
+        )
+        with provider.session(readonly=True) as session, session.read_snapshot():
+            branes = session.branes.list_branes(limit=normalized_limit)
     except BraneReadError as exc:
+        error = (
+            "brane registry contains invalid data."
+            if str(exc) == "brane registry contains invalid data."
+            else "brane registry could not be read."
+        )
+    except CoreStorageUnavailable, ConversationStorageError, TransactionError:
+        error = "brane registry could not be read."
+    if error is not None:
         return BraneListResult(
             app_home=app_home,
-            database_error=str(exc),
+            database_error=error,
             limit=normalized_limit,
             returned_count=0,
             branes=(),

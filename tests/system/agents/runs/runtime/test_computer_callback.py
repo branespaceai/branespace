@@ -24,17 +24,11 @@ from branespace.app.services.agents.runs.sequential.callbacks.computer.execution
 from branespace.app.services.agents.runs.sequential.callbacks.computer.execution.inspection import (
     SequentialRunComputerOperationInspector,
 )
-from branespace.app.services.agents.runs.sequential.callbacks.computer.execution.sqlite_inspection import (
-    SQLiteSequentialRunComputerOperationInspectionSnapshotReader,
-)
 from branespace.app.services.agents.runs.sequential.execution.coordinator.coordinator import (
     SequentialAgentRunCoordinator,
 )
 from branespace.app.services.agents.runs.sequential.inspection.inspection import (
     SequentialAgentRunInspector,
-)
-from branespace.app.services.agents.runs.sequential.inspection.sqlite import (
-    SQLiteSequentialInspectionSnapshotReader,
 )
 from branespace.app.services.computer_executions.custody.primitives import (
     PhysicalResourceGateAcquireState,
@@ -63,6 +57,12 @@ from branespace.kernel.domain.agents.sequential.computer.sequential_computer_exe
 )
 from branespace.kernel.domain.extensions.runtime import MoveState
 from tests.support.agents.sequential.runtime import sequential_runtime_fixture
+from tests.support.agents.storage_inspection.computer import (
+    SQLiteSequentialRunComputerOperationInspectionSnapshotReader,
+)
+from tests.support.agents.storage_inspection.runs import (
+    SQLiteSequentialInspectionSnapshotReader,
+)
 
 _PRIVATE_ARGUMENT = "computer-private-argument-f8206a11"
 

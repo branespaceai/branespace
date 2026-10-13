@@ -38,6 +38,7 @@ from branespace.kernel.domain.governance.commands import (
     LOCAL_HTTP_COMMAND_ORIGIN,
 )
 from branespace.kernel.domain.models.model_embedding import MODEL_EMBED_CAPABILITY_NAME
+from tests.support.substrate.home import sqlite_storage_provider
 
 GENERIC_MODEL_EMBED_UNSUPPORTED_REASON = (
     "model.embed is not available through generic capability invocation."
@@ -182,6 +183,7 @@ class ModelEmbeddingGenericExclusionTests(unittest.TestCase):
             return_value=fallback,
         ) as prepare:
             result = invoke_capability_provider(
+                storage_provider=object(),
                 home=Path("/must/not/be/resolved"),
                 caller_plugin_id=CALLER_PLUGIN_ID,
                 capability_name=MODEL_EMBED_CAPABILITY_NAME,
@@ -203,6 +205,7 @@ class ModelEmbeddingGenericExclusionTests(unittest.TestCase):
             "branespace.app.services.governance.capabilities.admissions.queries.load_plugin_runtime_providers"
         ) as load_runtime:
             prepared = prepare_capability_provider_invocation(
+                storage_provider=object(),
                 home=Path("/must/not/be/resolved"),
                 caller_plugin_id=CALLER_PLUGIN_ID,
                 capability_name=MODEL_EMBED_CAPABILITY_NAME,
@@ -362,6 +365,7 @@ class ModelEmbeddingGenericExclusionTests(unittest.TestCase):
             ) as trace,
         ):
             result = invoke_capability_provider_with_trace(
+                storage_provider=sqlite_storage_provider(Path("/must/not/be/resolved")),
                 home=Path("/must/not/be/resolved"),
                 caller_plugin_id=CALLER_PLUGIN_ID,
                 capability_name=MODEL_EMBED_CAPABILITY_NAME,
@@ -406,6 +410,7 @@ class ModelEmbeddingGenericExclusionTests(unittest.TestCase):
                 capability_name=MODEL_EMBED_CAPABILITY_NAME,
                 payload=object(),
                 provider_id=PROVIDER_ID,
+                storage_provider=sqlite_storage_provider(Path("/must/not/be/resolved")),
             )
 
         self.assertEqual(result.command_origin, LOCAL_HTTP_COMMAND_ORIGIN)
@@ -422,6 +427,7 @@ class ModelEmbeddingGenericExclusionTests(unittest.TestCase):
 
     def test_invalid_origin_wins_before_generic_embedding_rejection(self) -> None:
         result = invoke_capability_provider(
+            storage_provider=object(),
             home=Path("/must/not/be/resolved"),
             caller_plugin_id=" padded caller ",
             capability_name=MODEL_EMBED_CAPABILITY_NAME,

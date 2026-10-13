@@ -2,8 +2,8 @@ from __future__ import annotations
 
 import threading
 
-from branespace.data_layer.sqlite.governance.local_shell_browser_bindings import (
-    SQLiteLocalShellBrowserBindingStore,
+from branespace.kernel.ports.governance.browser_bindings import (
+    LocalShellBrowserBindingStore,
 )
 
 
@@ -13,7 +13,7 @@ class BrowserBindingAuthorityGate:
     def __init__(
         self,
         *,
-        store: SQLiteLocalShellBrowserBindingStore,
+        store: LocalShellBrowserBindingStore,
         installation_id: str,
         shell_origin: str,
     ) -> None:

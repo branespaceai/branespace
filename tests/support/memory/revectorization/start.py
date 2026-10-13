@@ -9,6 +9,12 @@ from typing import Any
 from unittest.mock import patch
 
 import branespace.app.services.memory.revectorizations.operator.start as start_commands
+from branespace.app.runtime.storage.selection import select_core_storage
+from branespace.app.services.extensions.management.lifecycle.commands import (
+    activate_plugin,
+    enable_plugin,
+    install_plugin,
+)
 from branespace.app.services.extensions.management.settings import replace_plugin_settings
 from branespace.app.services.extensions.runtime import (
     MountedPluginRuntime,
@@ -30,13 +36,11 @@ from branespace.app.services.models.embedding.bindings import (
     ModelEmbeddingOperationBindingContext,
     resolve_model_embedding_operation_binding,
 )
+from branespace.bootstrap.home.paths import ensure_home
 from branespace.data_layer.sqlite.database.manager import connect_existing_database, database_path
 from branespace.data_layer.sqlite.extensions.plugins.migrations import (
     connect_plugin_database,
     plugin_database_path,
-)
-from branespace.data_layer.sqlite.governance.permissions.scoped_store import (
-    SQLiteScopedPermissionGrantStore,
 )
 from branespace.kernel.domain.governance.commands import LOCAL_CLI_COMMAND_ORIGIN
 from branespace.kernel.domain.memory.memory_operations import (
@@ -52,6 +56,8 @@ from branespace.kernel.domain.models.model_embedding import (
     MODEL_EMBED_VECTOR_SPACE_SCHEMA_ID,
 )
 from branespace.kernel.domain.models.model_embedding_authority import ModelEmbeddingAuthorityScope
+from branespace.kernel.ports.agents.conversation_storage import ConversationStorageProvider
+from branespace.kernel.services.permissions.scoped_grants import ScopedPermissionGrantService
 from tests.support.memory.providers.plugin import _base_manifest, model_selector_schema
 from tests.support.models import embedding_provider as embedding_fixtures
 from tests.support.models.embedding_provider import (
@@ -63,7 +69,6 @@ from tests.support.models.embedding_provider import FIXTURE_PROVIDER_ID as EMBED
 from tests.support.models.embedding_provider import (
     FIXTURE_PROVIDER_PLUGIN_ID as EMBEDDING_PROVIDER_PLUGIN_ID,
 )
-from tests.support.plugins.lifecycle import install_enable_activate_plugin
 from tests.support.substrate.home import initialized_home
 from tools.repository.repository_paths import REPOSITORY_ROOT as PROJECT_ROOT
 
@@ -84,6 +89,7 @@ CONNECTION_TYPE_DIGEST = "sha256:" + ("b" * 64)
 
 @dataclass(frozen=True, slots=True)
 class _Fixture:
+    storage_provider: ConversationStorageProvider
     app_home: Path
     source_root: Path
     runtime: PluginRuntimeLoadingResult
@@ -97,8 +103,10 @@ class _Fixture:
     pin_read_log: Path
 
 
-def _build_fixture(root: Path) -> _Fixture:
-    app_home = initialized_home(root)
+def _build_fixture(root: Path, *, app_home: Path | None = None, storage_provider=None) -> _Fixture:
+    app_home = initialized_home(root) if app_home is None else ensure_home(app_home)
+    if storage_provider is None:
+        storage_provider = select_core_storage(app_home).conversation_storage()
     source_root = root / "plugins"
     source_root.mkdir(parents=True, exist_ok=True)
     memory_steward_dir = source_root / "core.memory"
@@ -131,9 +139,20 @@ def _build_fixture(root: Path) -> _Fixture:
         EMBEDDING_PROVIDER_PLUGIN_ID,
         MEMORY_PLUGIN_ID,
     ):
-        install_enable_activate_plugin(app_home, plugin_id, source_root)
+        arguments = dict(
+            home=app_home,
+            plugin_id=plugin_id,
+            storage_provider=storage_provider,
+            command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+        )
+        install_plugin(**arguments, plugin_source_roots=(source_root,))
+        enable_plugin(**arguments)
+        activated = activate_plugin(**arguments, plugin_source_roots=(source_root,))
+        if not activated.activated:
+            raise AssertionError("fixture activation failed")
 
     runtime = load_plugin_runtime_providers(
+        storage_provider=storage_provider,
         home=app_home,
         plugin_source_roots=(source_root,),
     )
@@ -146,6 +165,7 @@ def _build_fixture(root: Path) -> _Fixture:
     }:
         raise AssertionError("source-only contract steward acquired lifecycle authority")
     settings_snapshot = replace_plugin_settings(
+        storage_provider=storage_provider,
         home=app_home,
         plugin_source_roots=(source_root,),
         plugin_id=MEMORY_PLUGIN_ID,
@@ -155,6 +175,7 @@ def _build_fixture(root: Path) -> _Fixture:
         runtime_snapshot=runtime,
     )
     actual_binding = resolve_model_embedding_operation_binding(
+        storage_provider=storage_provider,
         home=app_home,
         plugin_source_roots=(source_root,),
         runtime_snapshot=runtime,
@@ -194,6 +215,7 @@ def _build_fixture(root: Path) -> _Fixture:
         source_roots=(source_root,),
     )
     fixture = _Fixture(
+        storage_provider=storage_provider,
         app_home=app_home,
         source_root=source_root,
         runtime=runtime,
@@ -402,27 +424,31 @@ def _insert_active_generation(
 
 
 def _grant_target(fixture: _Fixture) -> None:
-    with closing(connect_existing_database(database_path(fixture.app_home))) as connection:
-        SQLiteScopedPermissionGrantStore(connection).grant(
+    with fixture.storage_provider.session() as session:
+        ScopedPermissionGrantService(
+            grants=session.scoped_permissions, events=session.events, transactions=session
+        ).grant(
             caller_plugin_id=MEMORY_PLUGIN_ID,
             capability_name=MODEL_EMBED_CAPABILITY_NAME,
             risk_class=MODEL_EMBED_REQUIRED_RISK_CLASS,
             authority_scope_schema_id=fixture.target_scope.schema_id,
             authority_scope=fixture.target_scope.payload,
             authority_scope_digest=fixture.target_scope.digest,
-            granted_by="fixture",
+            actor_id="fixture",
         )
 
 
 def _revoke_target_grant(fixture: _Fixture) -> None:
-    with closing(connect_existing_database(database_path(fixture.app_home))) as connection:
-        SQLiteScopedPermissionGrantStore(connection).revoke(
+    with fixture.storage_provider.session() as session:
+        ScopedPermissionGrantService(
+            grants=session.scoped_permissions, events=session.events, transactions=session
+        ).revoke(
             caller_plugin_id=MEMORY_PLUGIN_ID,
             capability_name=MODEL_EMBED_CAPABILITY_NAME,
             risk_class=MODEL_EMBED_REQUIRED_RISK_CLASS,
             authority_scope_schema_id=fixture.target_scope.schema_id,
             authority_scope_digest=fixture.target_scope.digest,
-            revoked_by="fixture",
+            actor_id="fixture",
         )
 
 

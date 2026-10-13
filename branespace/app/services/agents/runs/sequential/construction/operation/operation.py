@@ -644,6 +644,7 @@ def _prepare_admitted_sequential_response_construction_operation(
             if origin_admission is _LOCAL_HTTP_ADMISSION
             else None
         )
+        inspection_reader = operation_facts.inspection_reader
         app_home = operation_facts.app_home
         preflight = operation_facts.preflight
         binding = operation_facts.binding
@@ -682,7 +683,7 @@ def _prepare_admitted_sequential_response_construction_operation(
         )
         ceremony = currentness._challenge.payload
         source_custody = _claim_strict_successful_sequential_response_construction_source(
-            app_home=app_home,
+            inspection_reader=inspection_reader,
             invocation_id=ceremony["invocation_id"],
             memory_mode=ceremony["memory_mode"],
             consumed_challenge=consumed_challenge,

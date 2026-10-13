@@ -1,0 +1,63 @@
+"""Observation of a retained tool review, without retrying a decision or write."""
+
+from branespace.app.services.agents.tools.authority.admission import FunctionToolAdmissionError
+from branespace.app.services.governance.local_access.web_shell_presenter.tool_operation_sessions import (
+    WebShellPresenterVerificationUnavailableError,
+)
+from branespace.kernel.ports.substrate.transactions import TransactionOutcomeUnknownError
+
+
+class FunctionToolApprovalObservationUnavailable(RuntimeError):
+    """An observation failed; no decision or retry authority is supplied."""
+
+
+def refresh_approval(owner):
+    from .operation_approval import FunctionToolOperationApprovalUnavailable
+
+    pending = owner._pending
+    approval = pending.review.approval
+    try:
+        current = owner._read_approval(approval.payload["approval_id"])
+    except TransactionOutcomeUnknownError:
+        owner._uncertain()
+    except Exception:
+        _observation_unavailable(owner, pending)
+    if current != approval:
+        owner._uncertain()
+    owner._last_acknowledged = current
+    try:
+        presenter = owner._resolve_presenter(for_review=True)
+    except WebShellPresenterVerificationUnavailableError:
+        _observation_unavailable(owner, pending)
+    if presenter != owner._presenter:
+        return owner._terminate("invalidated", "presenter_unavailable")
+    if expiry := owner._pending_expiry(pending):
+        return owner._terminate(expiry, "approval_expired")
+    try:
+        with owner._journal._transaction() as scope:
+            owner._require_pending(pending, scope=scope)
+    except FunctionToolAdmissionError:
+        # Revalidation can cross the original deadline. Keep that distinct
+        # from a changed binding; neither outcome permits dispatch.
+        expiry = owner._pending_expiry(pending)
+        return owner._terminate(
+            expiry or "invalidated", "approval_expired" if expiry else "binding_drifted"
+        )
+    except TransactionOutcomeUnknownError:
+        owner._uncertain()
+    except FunctionToolOperationApprovalUnavailable:
+        raise
+    except Exception:
+        _observation_unavailable(owner, pending)
+    return pending.review
+
+
+def _observation_unavailable(owner, pending):
+    from .operation_approval import FunctionToolOperationApprovalUnavailable
+
+    if owner._pending_expiry(pending):
+        owner._closed.set()
+        raise FunctionToolOperationApprovalUnavailable("tool_operation_review_expired") from None
+    raise FunctionToolApprovalObservationUnavailable(
+        "tool_operation_observation_unavailable"
+    ) from None

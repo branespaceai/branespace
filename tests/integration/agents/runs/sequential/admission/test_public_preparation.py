@@ -41,9 +41,6 @@ from branespace.app.services.agents.runs.sequential.execution.terminal.terminali
 from branespace.app.services.agents.runs.sequential.inspection.inspection import (
     SequentialAgentRunInspector,
 )
-from branespace.app.services.agents.runs.sequential.inspection.sqlite import (
-    SQLiteSequentialInspectionSnapshotReader,
-)
 from branespace.app.services.agents.runs.sequential.memory.execution.observation import (
     SequentialMemoryObservationResult,
 )
@@ -70,6 +67,9 @@ from branespace.data_layer.sqlite.database.manager import (
 from branespace.data_layer.sqlite.extensions.plugin_settings.store import SQLitePluginSettingsStore
 from branespace.data_layer.sqlite.extensions.runtime.store import SQLiteRuntimeStore
 from branespace.data_layer.sqlite.substrate.events.store import SQLiteEventStore
+from branespace.kernel.domain.agents.runs.agent_run_artifacts import (
+    AgentRunNativeImageArtifactDrafts,
+)
 from branespace.kernel.domain.agents.sequential.contracts.sequential_session_metadata import (
     validate_sequential_agent_run_job_metadata,
 )
@@ -84,6 +84,9 @@ from tests.support.agents.sequential.runtime import (
     AGENT_VERSION,
     SequentialRuntimeFixture,
     sequential_runtime_fixture,
+)
+from tests.support.agents.storage_inspection.runs import (
+    SQLiteSequentialInspectionSnapshotReader,
 )
 from tests.support.memory.operations.operation_plan_dependencies import (
     MODEL_INFER_PROVIDER_ID,
@@ -408,7 +411,9 @@ class SequentialAgentPublicPreparationTests(unittest.TestCase):
                 coordination_state="outcome_unknown",
             )
 
-            def unsafe_internal_result(_custody: object) -> SequentialAgentRunExecutionResult:
+            def unsafe_internal_result(
+                _custody: object, **_options
+            ) -> SequentialAgentRunExecutionResult:
                 with closing(
                     connect_existing_database(database_path(fixture.app_home))
                 ) as connection:
@@ -436,6 +441,7 @@ class SequentialAgentPublicPreparationTests(unittest.TestCase):
                         ),
                     ),
                     ("observation", observation),
+                    ("generated_artifacts", AgentRunNativeImageArtifactDrafts()),
                     ("_cancellation_continuation", object()),
                 ):
                     object.__setattr__(value, field_name, field_value)

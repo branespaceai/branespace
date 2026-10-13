@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import secrets
 import time
-from contextlib import closing, contextmanager
+from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 from uuid import uuid4
@@ -19,16 +19,8 @@ from branespace.app.services.governance.authorizations.registration.sources impo
     oauth_selection_parents,
     resolve_oauth_source_registration,
 )
+from branespace.app.services.governance.connections.lifecycle.storage import connection_storage
 from branespace.bootstrap.home.paths import resolve_home
-from branespace.data_layer.sqlite.database.manager import (
-    connect_existing_database,
-    connect_readonly_database,
-    database_path,
-)
-from branespace.data_layer.sqlite.governance.connections.oauth_registration_selections import (
-    SQLiteAuthorizationRegistrationSelectionStore,
-)
-from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
 from branespace.kernel.domain.governance.commands import (
     LOCAL_CLI_COMMAND_ORIGIN,
     LOCAL_HTTP_COMMAND_ORIGIN,
@@ -84,12 +76,13 @@ def _inspection_only(*_args):
 
 
 class OAuthClientRegistrationSelectionCommands:
-    def __init__(self, *, home, plugin_source_roots, mounted_runtime, core_port):
+    def __init__(self, *, home, plugin_source_roots, mounted_runtime, core_port, storage_provider):
         self._home = resolve_home(home)
         self._roots = tuple(Path(root).resolve() for root in plugin_source_roots)
         if type(mounted_runtime) is not MountedPluginRuntime:
             raise ClientSelectionUnavailable
         self._mounted, self._callback = mounted_runtime, oauth_callback_uri(core_port)
+        self._provider = connection_storage(storage_provider)
 
     def select_from_controlling_terminal(
         self,
@@ -196,14 +189,13 @@ class OAuthClientRegistrationSelectionCommands:
             prepared.closed = True
 
             def publish():
-                with closing(connect_existing_database(database_path(self._home))) as database:
-                    transactions = SQLiteUnitOfWork(database)
+                with self._provider.session() as storage:
 
                     def admitted(proposed, scope):
-                        transactions.require_active_for_connection(scope, connection=database)
+                        storage.require_active(scope)
                         prepared.require_time()
                         if proposed != selection or self._parents(
-                            database,
+                            storage,
                             prepared.source_id,
                             prepared.revision,
                             prepared.connection_id,
@@ -212,12 +204,8 @@ class OAuthClientRegistrationSelectionCommands:
                             raise ClientSelectionUnavailable
                         prepared.require_time()
 
-                    store = SQLiteAuthorizationRegistrationSelectionStore(
-                        database,
-                        transactions=transactions,
-                        require_choice_current=admitted,
-                    )
-                    with transactions.transaction() as scope:
+                    store = storage.registration_selection_store(require_choice_current=admitted)
+                    with storage.transaction() as scope:
                         return store.publish(scope=scope, expected=expected, selection=selection)
 
             try:
@@ -229,6 +217,7 @@ class OAuthClientRegistrationSelectionCommands:
                     inspect_oauth_registration_selection(
                         home=self._home,
                         selection_id=selection.payload["selection_id"],
+                        storage_provider=self._provider,
                     )
                     != result
                 ):
@@ -245,73 +234,69 @@ class OAuthClientRegistrationSelectionCommands:
         presenter_session_id=None,
         consumer_class="remote_mcp",
     ):
-        with closing(connect_existing_database(database_path(self._home))) as database:
-            transactions = SQLiteUnitOfWork(database)
-            with transactions.transaction():
-                origin, registration = self._parents(
-                    database, source_id, revision, connection_id, consumer_class
-                )
-                slot_digest = registration_selection_slot(
-                    oauth_selection_parents(origin, registration)
-                )
-                selections = SQLiteAuthorizationRegistrationSelectionStore(
-                    database, transactions=transactions, require_choice_current=_inspection_only
-                )
-                expected = selections.get_slot(slot_digest)
-                current = selections.get_current(slot_digest)
-                snapshot = bounded_value(
-                    {
-                        "schema_id": _OPTIONS_ID,
-                        "schema_version": 1,
-                        "snapshot_id": str(uuid4()),
-                        "consumer_class": origin.consumer_class,
-                        "consumer_binding": origin.consumer_binding,
-                        "connection_id": origin.connection_id,
-                        "connection_revision": origin.connection_revision,
-                        "connection_binding_digest": origin.connection_digest,
-                        "protected_resource_endpoint": origin.endpoint,
-                        **{
-                            name: registration.payload[name]
-                            for name in (
-                                "connection_type_id",
-                                "connection_type_declaration_digest",
-                                "authorization_profile_id",
-                                "authorization_profile_digest",
-                            )
-                        },
-                        "presenter_origin": "local.cli"
-                        if presenter_session_id is None
-                        else "local.http",
-                        "presenter_session_id": presenter_session_id,
-                        "expires_at_epoch_ms": time.time_ns() // 1_000_000 + 120_000,
-                        "nonce": secrets.token_hex(32),
-                        "expected_slot": {
-                            "slot_digest": expected.slot_digest,
-                            "revision": expected.revision,
-                            "current": None
-                            if expected.current is None
-                            else {
-                                "selection_id": expected.current.registration_id,
-                                "record_digest": expected.current.record_digest,
-                            },
-                        },
-                        "options": [
-                            {
-                                "option_id": str(uuid4()),
-                                "registration_record": registration.payload,
-                                "registration_record_digest": registration.digest,
-                            }
-                        ],
+        with self._provider.session() as storage, storage.transaction():
+            origin, registration = self._parents(
+                storage, source_id, revision, connection_id, consumer_class
+            )
+            slot_digest = registration_selection_slot(oauth_selection_parents(origin, registration))
+            selections = storage.registration_selection_store(
+                require_choice_current=_inspection_only
+            )
+            expected = selections.get_slot(slot_digest)
+            current = selections.get_current(slot_digest)
+            snapshot = bounded_value(
+                {
+                    "schema_id": _OPTIONS_ID,
+                    "schema_version": 1,
+                    "snapshot_id": str(uuid4()),
+                    "consumer_class": origin.consumer_class,
+                    "consumer_binding": origin.consumer_binding,
+                    "connection_id": origin.connection_id,
+                    "connection_revision": origin.connection_revision,
+                    "connection_binding_digest": origin.connection_digest,
+                    "protected_resource_endpoint": origin.endpoint,
+                    **{
+                        name: registration.payload[name]
+                        for name in (
+                            "connection_type_id",
+                            "connection_type_declaration_digest",
+                            "authorization_profile_id",
+                            "authorization_profile_digest",
+                        )
                     },
-                    maximum_bytes=65536,
-                )
-                return origin, registration, expected, snapshot, current
+                    "presenter_origin": "local.cli"
+                    if presenter_session_id is None
+                    else "local.http",
+                    "presenter_session_id": presenter_session_id,
+                    "expires_at_epoch_ms": time.time_ns() // 1_000_000 + 120_000,
+                    "nonce": secrets.token_hex(32),
+                    "expected_slot": {
+                        "slot_digest": expected.slot_digest,
+                        "revision": expected.revision,
+                        "current": None
+                        if expected.current is None
+                        else {
+                            "selection_id": expected.current.registration_id,
+                            "record_digest": expected.current.record_digest,
+                        },
+                    },
+                    "options": [
+                        {
+                            "option_id": str(uuid4()),
+                            "registration_record": registration.payload,
+                            "registration_record_digest": registration.digest,
+                        }
+                    ],
+                },
+                maximum_bytes=65536,
+            )
+            return origin, registration, expected, snapshot, current
 
     def _parents(
-        self, database, source_id, revision, connection_id=None, consumer_class="remote_mcp"
+        self, storage, source_id, revision, connection_id=None, consumer_class="remote_mcp"
     ):
         return resolve_oauth_source_registration(
-            database=database,
+            storage_session=storage,
             home=self._home,
             plugin_source_roots=self._roots,
             runtime=self._mounted.loading_result_for_host(
@@ -360,15 +345,14 @@ class _PreparedSelection:
         )
 
 
-def inspect_oauth_registration_selection(*, home, selection_id):
+def inspect_oauth_registration_selection(*, home, selection_id, storage_provider):
     with (
         _boundary(),
-        closing(connect_readonly_database(database_path(resolve_home(home)))) as database,
+        connection_storage(storage_provider).session(readonly=True) as storage,
+        storage.read_snapshot(),
     ):
-        return SQLiteAuthorizationRegistrationSelectionStore(
-            database,
-            transactions=SQLiteUnitOfWork(database),
-            require_choice_current=_inspection_only,
+        return storage.registration_selection_store(
+            require_choice_current=_inspection_only
         ).get_selection(selection_id)
 
 

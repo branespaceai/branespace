@@ -1,24 +1,55 @@
 from __future__ import annotations
 
-from branespace.data_layer.sqlite.substrate.branes.store import SQLiteBraneStore
-from branespace.data_layer.sqlite.substrate.events.store import SQLiteEventStore
-from branespace.data_layer.sqlite.substrate.relations.store import SQLiteRelationStore
 from branespace.kernel.domain.substrate.branes import RelationParticipant, RelationTargetType
+from branespace.kernel.domain.substrate.storage import CoreHistoryAdmission
+from branespace.kernel.ports.substrate.transactions import TransactionOutcomeUnknownError
 from branespace.kernel.services.branes.service import BraneRegistryService
 
 
-def skill_provenance_recorder(*, connection, transactions, run_id: str, actor_id: str):
-    events = SQLiteEventStore(connection)
+def skill_provenance_recorder(
+    *,
+    storage,
+    expected_history: CoreHistoryAdmission,
+    run_id: str,
+    actor_id: str,
+):
+    if storage is None or type(expected_history) is not CoreHistoryAdmission:
+        raise ValueError("skill_provenance_storage_invalid")
+    transactions, events = storage, storage.events
+    brane_store, relations = storage.branes, storage.relations
+
+    def require_storage(scope):
+        storage.require_participants(scope)
+        storage.history.require_current(expected_history)
+        if (
+            events is not storage.events
+            or brane_store is not storage.branes
+            or relations is not storage.relations
+        ):
+            raise ValueError("skill_provenance_storage_changed")
+
     branes = BraneRegistryService(
-        branes=SQLiteBraneStore(connection),
-        relations=SQLiteRelationStore(connection),
+        branes=brane_store,
+        relations=relations,
         events=events,
         transactions=transactions,
     )
     bindings = {}
+    unknown = False
 
     def record(kind, payload):
+        nonlocal unknown
+        if unknown:
+            raise TransactionOutcomeUnknownError("skill_provenance_outcome_unknown")
+        try:
+            publish(kind, payload)
+        except TransactionOutcomeUnknownError:
+            unknown = True
+            raise
+
+    def publish(kind, payload):
         with transactions.transaction() as scope:
+            require_storage(scope)
             key = payload.get("skill_id", "catalog")
             brane_id = bindings.get(key)
             if brane_id is None:
@@ -45,6 +76,7 @@ def skill_provenance_recorder(*, connection, transactions, run_id: str, actor_id
                 source="kernel.agent_skills",
                 payload={"schema_version": 1, "run_id": run_id, "brane_id": brane_id, **payload},
             )
+            require_storage(scope)
         bindings[key] = brane_id
 
     return record

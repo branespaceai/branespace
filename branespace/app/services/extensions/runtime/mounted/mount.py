@@ -11,6 +11,8 @@ from branespace.app.services.governance.authorizations.lifecycle.refresh_waiters
     OAuthRefreshCoordinator,
 )
 from branespace.bootstrap.home.paths import resolve_home
+from branespace.kernel.ports.extensions.runtime_storage import PluginRuntimeStorageProvider
+from branespace.kernel.ports.substrate.native_stats import NativeStatsRepository
 
 from ..computer.computer_mounts import (
     MountedComputerResourceCatalog,
@@ -236,6 +238,11 @@ class MountedPluginRuntime:
             if retained is None or retained[0] is not generation:
                 index = ProfilePreparationIndex(
                     self._host_identity.app_home,
+                    storage_provider=(
+                        None
+                        if generation._publication_metadata is None
+                        else generation._publication_metadata.storage_provider
+                    ),
                     is_current=lambda: (
                         self.loading_result_for_host(
                             app_home=self._host_identity.app_home,
@@ -418,6 +425,16 @@ class MountedPluginRuntime:
                     loading_result,
                     home=self._host_identity.app_home,
                     observation_recorder=self._observation_recorder,
+                    storage_provider=(
+                        None
+                        if loading_result._publication_metadata is None
+                        else loading_result._publication_metadata.storage_provider
+                    ),
+                    expected_history=(
+                        None
+                        if loading_result._publication_metadata is None
+                        else loading_result._publication_metadata.history
+                    ),
                 )
             return self._app_lifecycle_ready_delivery
 
@@ -640,12 +657,16 @@ def load_and_mount_plugin_runtime(
     home: Path | None,
     plugin_source_roots: Iterable[Path],
     observation_recorder: PluginRuntimeObservationRecorder | None = None,
+    storage_provider: PluginRuntimeStorageProvider | None = None,
+    native_stats_repository: NativeStatsRepository | None = None,
 ) -> MountedPluginRuntime:
     app_home = resolve_home(home)
     source_roots = _snapshot_source_roots(plugin_source_roots)
     return mount_plugin_runtime(
         home=app_home,
         loading_result=load_plugin_runtime_providers(
+            storage_provider=storage_provider,
+            native_stats_repository=native_stats_repository,
             home=app_home,
             plugin_source_roots=source_roots,
         ),

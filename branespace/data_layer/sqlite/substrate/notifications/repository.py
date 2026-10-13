@@ -159,12 +159,12 @@ class SQLiteNotificationRepository:
                 revision=marker["event_sequence"],
             )
 
-    def put(self, notice: Notification, *, event: Event) -> None:
+    def put(self, notification: Notification, *, event: Event) -> None:
         if not self._connection.in_transaction:
             raise ValueError("notification projection requires a transaction")
-        current = self.get(notice.notification_id)
+        current = self.get(notification.notification_id)
         expected = notification_from_event(event, current)
-        if expected != notice:
+        if expected != notification:
             raise ValueError("notification projection differs from its canonical event")
         if event.event_type == PUBLISHED:
             self._connection.execute(
@@ -173,23 +173,23 @@ class SQLiteNotificationRepository:
                    title,body,severity,evidence_json,published_event_sequence)
                   VALUES(?,?,?,?,?,?,?,?,?,?,?)""",
                 (
-                    notice.notification_id,
-                    notice.source_kind,
-                    notice.source_id,
-                    notice.source_key,
-                    notice.source_scope,
-                    notice.release_id,
-                    notice.title,
-                    notice.body,
-                    notice.severity,
-                    json.dumps(notice.payload()["evidence"], sort_keys=True),
-                    notice.published_sequence,
+                    notification.notification_id,
+                    notification.source_kind,
+                    notification.source_id,
+                    notification.source_key,
+                    notification.source_scope,
+                    notification.release_id,
+                    notification.title,
+                    notification.body,
+                    notification.severity,
+                    json.dumps(notification.payload()["evidence"], sort_keys=True),
+                    notification.published_sequence,
                 ),
             )
             self._connection.execute(
                 "INSERT INTO notification_attention"
                 "(notification_id,recipient_scope,revision,last_event_sequence) VALUES(?,?,1,?)",
-                (notice.notification_id, NOTIFICATION_SCOPE, event.sequence),
+                (notification.notification_id, NOTIFICATION_SCOPE, event.sequence),
             )
         else:
             self._connection.execute(
@@ -199,9 +199,9 @@ class SQLiteNotificationRepository:
                 (
                     event.sequence,
                     event.sequence if event.event_type == DISMISSED else None,
-                    notice.revision,
+                    notification.revision,
                     event.sequence,
-                    notice.notification_id,
+                    notification.notification_id,
                 ),
             )
         self._connection.execute(

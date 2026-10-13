@@ -7,7 +7,9 @@ import pickle
 import traceback
 import unittest
 from collections.abc import Mapping, Sequence
+from contextlib import contextmanager, nullcontext
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
 from branespace.app.services.computer_executions.direct import dtos, queries
@@ -62,6 +64,32 @@ class _FakeConnection:
 
     def close(self) -> None:
         self.closed = True
+
+
+@contextmanager
+def _storage_scope(connection, store):
+    @contextmanager
+    def read_snapshot():
+        connection.in_transaction = True
+        try:
+            yield
+        finally:
+            connection.in_transaction = False
+
+    @contextmanager
+    def open_session(*, readonly):
+        if readonly is not True:
+            raise AssertionError("query must request a read-only storage session")
+        try:
+            yield SimpleNamespace(
+                computer_quarantine=store,
+                computer_executions=store,
+                read_snapshot=read_snapshot,
+            )
+        finally:
+            connection.close()
+
+    yield SimpleNamespace(session=Mock(side_effect=open_session))
 
 
 class _Catalog:
@@ -283,14 +311,16 @@ class ComputerExecutionServiceQueryTests(unittest.TestCase):
         store.list_quarantining_physical_resource_lock_ids.return_value = locks
 
         with (
-            patch.object(queries, "connect_existing_database", return_value=connection) as connect,
-            patch.object(queries, "SQLiteComputerExecutionStore", return_value=store),
+            _storage_scope(connection, store) as storage_provider,
         ):
-            result = durable_quarantined_computer_resource_lock_ids(home=_APP_HOME)
+            result = durable_quarantined_computer_resource_lock_ids(
+                storage_provider=storage_provider,
+                home=_APP_HOME,
+            )
 
         self.assertIs(result, locks)
         self.assertTrue(connection.closed)
-        connect.assert_called_once()
+        storage_provider.session.assert_called_once_with(readonly=True)
         store.list_quarantining_physical_resource_lock_ids.assert_called_once_with()
 
     def test_durable_quarantine_query_rejects_malformed_and_duplicate_snapshots(
@@ -306,19 +336,13 @@ class ComputerExecutionServiceQueryTests(unittest.TestCase):
                 store = Mock()
                 store.list_quarantining_physical_resource_lock_ids.return_value = snapshot
                 with (
-                    patch.object(
-                        queries,
-                        "connect_existing_database",
-                        return_value=connection,
-                    ),
-                    patch.object(
-                        queries,
-                        "SQLiteComputerExecutionStore",
-                        return_value=store,
-                    ),
+                    _storage_scope(connection, store) as storage_provider,
                     self.assertRaises(ComputerExecutionQueryUnavailableError) as caught,
                 ):
-                    durable_quarantined_computer_resource_lock_ids(home=_APP_HOME)
+                    durable_quarantined_computer_resource_lock_ids(
+                        storage_provider=storage_provider,
+                        home=_APP_HOME,
+                    )
 
                 self.assertTrue(connection.closed)
                 self._assert_fixed_error(caught.exception)
@@ -333,11 +357,13 @@ class ComputerExecutionServiceQueryTests(unittest.TestCase):
         )
 
         with (
-            patch.object(queries, "connect_existing_database", return_value=connection),
-            patch.object(queries, "SQLiteComputerExecutionStore", return_value=store),
+            _storage_scope(connection, store) as storage_provider,
             self.assertRaises(ComputerExecutionQueryUnavailableError) as caught,
         ):
-            durable_quarantined_computer_resource_lock_ids(home=_APP_HOME)
+            durable_quarantined_computer_resource_lock_ids(
+                storage_provider=storage_provider,
+                home=_APP_HOME,
+            )
 
         self.assertTrue(connection.closed)
         self._assert_fixed_error(caught.exception)
@@ -353,10 +379,10 @@ class ComputerExecutionServiceQueryTests(unittest.TestCase):
         catalog = _Catalog(connection=connection, records=(record,))
 
         with (
-            patch.object(queries, "connect_existing_database", return_value=connection),
-            patch.object(queries, "SQLiteComputerExecutionStore", return_value=store),
+            _storage_scope(connection, store) as storage_provider,
         ):
             result = list_mounted_computer_resources(
+                storage_provider=storage_provider,
                 home=_APP_HOME,
                 catalog=catalog,  # type: ignore[arg-type]
             )
@@ -375,10 +401,10 @@ class ComputerExecutionServiceQueryTests(unittest.TestCase):
         catalog = _Catalog(connection=connection, records=(record,))
 
         with (
-            patch.object(queries, "connect_existing_database", return_value=connection),
-            patch.object(queries, "SQLiteComputerExecutionStore", return_value=store),
+            _storage_scope(connection, store) as storage_provider,
         ):
             (safe_record,) = list_mounted_computer_resources(
+                storage_provider=storage_provider,
                 home=_APP_HOME,
                 catalog=catalog,  # type: ignore[arg-type]
             )
@@ -412,11 +438,11 @@ class ComputerExecutionServiceQueryTests(unittest.TestCase):
         catalog = Mock()
 
         with (
-            patch.object(queries, "connect_existing_database", return_value=connection),
-            patch.object(queries, "SQLiteComputerExecutionStore", return_value=store),
+            _storage_scope(connection, store) as storage_provider,
             self.assertRaises(ComputerExecutionQueryUnavailableError) as caught,
         ):
             list_mounted_computer_resources(
+                storage_provider=storage_provider,
                 home=_APP_HOME,
                 catalog=catalog,
             )
@@ -434,11 +460,14 @@ class ComputerExecutionServiceQueryTests(unittest.TestCase):
         catalog = Mock()
 
         with (
-            patch.object(queries, "connect_existing_database", return_value=connection),
-            patch.object(queries, "SQLiteComputerExecutionStore", return_value=store),
+            _storage_scope(connection, store) as storage_provider,
             self.assertRaises(ComputerExecutionQueryUnavailableError) as caught,
         ):
-            list_mounted_computer_resources(home=_APP_HOME, catalog=catalog)
+            list_mounted_computer_resources(
+                storage_provider=storage_provider,
+                home=_APP_HOME,
+                catalog=catalog,
+            )
 
         catalog.inspection_records.assert_not_called()
         self._assert_fixed_error(caught.exception)
@@ -458,8 +487,7 @@ class ComputerExecutionServiceQueryTests(unittest.TestCase):
             return safe_inspection
 
         with (
-            patch.object(queries, "connect_existing_database", return_value=connection),
-            patch.object(queries, "SQLiteComputerExecutionStore", return_value=store),
+            _storage_scope(connection, store) as storage_provider,
             patch.object(
                 queries,
                 "revalidate_computer_execution_operation_inspection",
@@ -467,6 +495,7 @@ class ComputerExecutionServiceQueryTests(unittest.TestCase):
             ),
         ):
             result = inspect_computer_execution_operation(
+                storage_provider=storage_provider,
                 home=_APP_HOME,
                 operation_id=_OPERATION_ID,
             )
@@ -481,10 +510,10 @@ class ComputerExecutionServiceQueryTests(unittest.TestCase):
         store.inspect_operation.return_value = None
 
         with (
-            patch.object(queries, "connect_existing_database", return_value=connection),
-            patch.object(queries, "SQLiteComputerExecutionStore", return_value=store),
+            _storage_scope(connection, store) as storage_provider,
         ):
             result = inspect_computer_execution_operation(
+                storage_provider=storage_provider,
                 home=_APP_HOME,
                 operation_id=_OPERATION_ID,
             )
@@ -495,10 +524,11 @@ class ComputerExecutionServiceQueryTests(unittest.TestCase):
     def test_invalid_operation_ids_fail_before_database_open_without_echo(self) -> None:
         connection_factory = Mock()
         with (
-            patch.object(queries, "connect_existing_database", connection_factory),
+            nullcontext(SimpleNamespace(session=connection_factory)) as storage_provider,
             self.assertRaises(ComputerExecutionQueryUnavailableError) as caught,
         ):
             inspect_computer_execution_operation(
+                storage_provider=storage_provider,
                 home=_APP_HOME,
                 operation_id="../../private.sqlite3",
             )
@@ -521,8 +551,7 @@ class ComputerExecutionServiceQueryTests(unittest.TestCase):
             return safe_operation
 
         with (
-            patch.object(queries, "connect_existing_database", return_value=connection),
-            patch.object(queries, "SQLiteComputerExecutionStore", return_value=store),
+            _storage_scope(connection, store) as storage_provider,
             patch.object(
                 queries,
                 "revalidate_computer_execution_operation_record",
@@ -530,6 +559,7 @@ class ComputerExecutionServiceQueryTests(unittest.TestCase):
             ),
         ):
             result = get_quarantining_computer_execution_for_physical_resource(
+                storage_provider=storage_provider,
                 home=_APP_HOME,
                 physical_resource_lock_id=_LOCK_ONE,
             )
@@ -541,10 +571,11 @@ class ComputerExecutionServiceQueryTests(unittest.TestCase):
     def test_invalid_physical_lock_fails_before_database_open(self) -> None:
         connection_factory = Mock()
         with (
-            patch.object(queries, "connect_existing_database", connection_factory),
+            nullcontext(SimpleNamespace(session=connection_factory)) as storage_provider,
             self.assertRaises(ComputerExecutionQueryUnavailableError) as caught,
         ):
             get_quarantining_computer_execution_for_physical_resource(
+                storage_provider=storage_provider,
                 home=_APP_HOME,
                 physical_resource_lock_id="sha256:SECRET/path",
             )

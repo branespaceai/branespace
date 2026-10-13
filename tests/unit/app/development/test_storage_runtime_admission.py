@@ -1,0 +1,277 @@
+"""Actual filesystem exclusion across the public runtime composition entrypoints."""
+
+import subprocess
+import sys
+import tempfile
+import unittest
+from contextlib import redirect_stderr, redirect_stdout
+from io import StringIO
+from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import patch
+
+from branespace.app.cli import main as cli
+from branespace.app.runtime.storage.selection import initialize_selected_core
+from branespace.app.runtime.web_shell import core_child, development_supervisor
+from branespace.app.server.application import main as server
+from branespace.bootstrap.home.paths import ensure_home
+from branespace.bootstrap.storage.runtime import (
+    RUNTIME_LOCK_FILENAME,
+    personal_storage_maintenance,
+    personal_storage_runtime,
+)
+from branespace.kernel.domain.substrate.storage import CoreStorageUnavailable
+
+
+class RuntimeStorageAdmissionTests(unittest.TestCase):
+    def setUp(self):
+        root = self.enterContext(tempfile.TemporaryDirectory())
+        self.home = ensure_home(Path(root).resolve() / "home")
+
+    def assert_runtime_held(self):
+        with self.assertRaises(CoreStorageUnavailable), personal_storage_maintenance(self.home):
+            self.fail("maintenance overlapped a running Core")
+        with personal_storage_runtime(self.home):
+            pass
+
+    def assert_runtime_released(self):
+        with personal_storage_maintenance(self.home):
+            pass
+
+    def test_recovery_cannot_create_missing_runtime_guard(self):
+        guard = self.home / "config" / RUNTIME_LOCK_FILENAME
+        for enter in (personal_storage_runtime, personal_storage_maintenance):
+            with self.subTest(enter=enter.__name__):
+                with (
+                    self.assertRaises(CoreStorageUnavailable),
+                    enter(self.home, require_existing=True),
+                ):
+                    self.fail("recovery admitted without a preexisting runtime guard")
+                self.assertFalse(guard.exists())
+
+    def test_existing_guard_preserves_runtime_and_maintenance_exclusion(self):
+        with personal_storage_runtime(self.home):
+            with personal_storage_runtime(self.home, require_existing=True):
+                pass
+            with (
+                self.assertRaises(CoreStorageUnavailable),
+                personal_storage_maintenance(self.home, require_existing=True),
+            ):
+                self.fail("recovery overlapped a running Core")
+        with (
+            personal_storage_maintenance(self.home, require_existing=True),
+            self.assertRaises(CoreStorageUnavailable),
+            personal_storage_runtime(self.home, require_existing=True),
+        ):
+            self.fail("a new Core started during recovery")
+
+    def test_server_excludes_maintenance_through_composition_and_serve(self):
+        phases = []
+
+        def compose(**_kwargs):
+            self.assert_runtime_held()
+            phases.append("compose")
+            return SimpleNamespace(state=SimpleNamespace())
+
+        def serve(**_kwargs):
+            self.assert_runtime_held()
+            phases.append("serve")
+
+        with (
+            patch.object(server, "create_server_app", side_effect=compose),
+            patch.object(server, "_run_uvicorn", side_effect=serve),
+        ):
+            self.assertEqual(server.run_server(app_home=self.home), 0)
+        self.assertEqual(phases, ["compose", "serve"])
+        self.assert_runtime_released()
+
+    def test_maintenance_rejects_server_before_database_composition(self):
+        with (
+            personal_storage_maintenance(self.home),
+            patch.object(server, "create_server_app") as compose,
+            self.assertRaises(CoreStorageUnavailable),
+        ):
+            server.run_server(app_home=self.home)
+        compose.assert_not_called()
+
+    def test_child_holds_independent_gate_and_releases_after_failure(self):
+        error = OSError("synthetic serving failure")
+
+        def run(_args):
+            self.assert_runtime_held()
+            raise error
+
+        with (
+            patch.object(
+                core_child, "_parse_core_child_args", return_value=SimpleNamespace(home=self.home)
+            ),
+            patch.object(core_child, "_run_admitted_core_child", side_effect=run),
+            self.assertRaises(OSError) as caught,
+        ):
+            core_child._core_child_main([])
+        self.assertIs(caught.exception, error)
+        self.assert_runtime_released()
+
+    def test_development_supervisor_holds_gate_for_entire_child_lifetime(self):
+        # A nonblank home follows normal admission. Blank native launch now
+        # enters the distinct pre-Core setup profile before ordinary custody.
+        (self.home / "config" / "existing-home").write_text("synthetic")
+
+        def run(**_kwargs):
+            self.assert_runtime_held()
+            return 0
+
+        with patch.object(development_supervisor, "_run_development_server", side_effect=run):
+            self.assertEqual(
+                development_supervisor.run_development_server(
+                    app_home=self.home,
+                    host="127.0.0.1",
+                    port=8765,
+                    plugin_source_roots=(),
+                    shell_launch_url="http://127.0.0.1:5173/",
+                ),
+                0,
+            )
+        self.assert_runtime_released()
+
+    def test_blank_native_cli_routes_setup_without_database_or_shared_runtime_gate(self):
+        def launch(**kwargs):
+            self.assert_runtime_released()
+            self.assertTrue(kwargs["storage_setup"])
+            self.assertFalse((self.home / "data" / "branespace.sqlite3").exists())
+            return 0
+
+        with (
+            patch.object(cli, "run_server", side_effect=launch) as run,
+            redirect_stdout(StringIO()),
+        ):
+            self.assertEqual(
+                cli.main(
+                    [
+                        "serve",
+                        "--home",
+                        str(self.home),
+                        "--shell-url",
+                        "http://127.0.0.1:5173/",
+                    ]
+                ),
+                0,
+            )
+        run.assert_called_once()
+
+    def test_native_setup_restart_accepts_its_own_launcher_bookkeeping(self):
+        import os
+        from uuid import uuid4
+
+        from branespace.app.runtime.storage_setup.operations import StorageSetupOwner
+        from branespace.app.runtime.web_shell.development_binding import (
+            prepare_development_shell_binding,
+        )
+        from branespace.app.runtime.web_shell.installed_endpoints import (
+            _acquire_installed_runtime_lock,
+        )
+
+        def launch(**kwargs):
+            self.assertTrue(kwargs["storage_setup"])
+            lock = _acquire_installed_runtime_lock(self.home)
+            try:
+                prepare_development_shell_binding(
+                    app_home=self.home, shell_url="http://127.0.0.1:5173/"
+                )
+                owner = StorageSetupOwner(self.home, generation_id=str(uuid4()))
+                try:
+                    self.assertEqual(owner.inspect()["state"], "blank")
+                finally:
+                    owner.close()
+            finally:
+                os.close(lock)
+            return 0
+
+        args = ["serve", "--home", str(self.home), "--shell-url", "http://127.0.0.1:5173/"]
+        with (
+            patch.object(cli, "run_server", side_effect=launch) as run,
+            redirect_stdout(StringIO()),
+        ):
+            self.assertEqual(cli.main(args), 0)
+            self.assertEqual(cli.main(args), 0)
+            self.assertEqual(run.call_count, 2)
+        self.assertFalse(any((self.home / "data").iterdir()))
+        self.assertFalse((self.home / "config" / "core-storage.json").exists())
+
+    def test_interrupted_home_requires_explicit_native_setup_selection(self):
+        (self.home / "config" / "interrupted-intent").write_text("synthetic")
+        arguments = ["serve", "--home", str(self.home), "--shell-url", "http://127.0.0.1:5173/"]
+        with (
+            patch.object(cli, "run_server", return_value=0) as run,
+            redirect_stderr(StringIO()),
+            redirect_stdout(StringIO()),
+        ):
+            self.assertEqual(cli.main(arguments), 1)
+            run.assert_not_called()
+            self.assertEqual(cli.main([*arguments, "--storage-setup"]), 0)
+            self.assertTrue(run.call_args.kwargs["storage_setup"])
+        self.assertFalse((self.home / "data" / "branespace.sqlite3").exists())
+
+    def test_ordinary_native_cli_keeps_storage_custody_through_server(self):
+        initialize_selected_core(self.home)
+
+        def launch(**kwargs):
+            self.assert_runtime_held()
+            self.assertNotIn("storage_setup", kwargs)
+            return 0
+
+        with patch.object(cli, "run_server", side_effect=launch), redirect_stdout(StringIO()):
+            self.assertEqual(
+                cli.main(
+                    [
+                        "serve",
+                        "--home",
+                        str(self.home),
+                        "--shell-url",
+                        "http://127.0.0.1:5173/",
+                    ]
+                ),
+                0,
+            )
+        self.assert_runtime_released()
+
+    def test_setup_flag_without_native_shell_cannot_launch(self):
+        with patch.object(cli, "run_server") as run, redirect_stderr(StringIO()):
+            self.assertEqual(cli.main(["serve", "--home", str(self.home), "--storage-setup"]), 1)
+            run.assert_not_called()
+
+    def test_personal_cli_and_server_start_without_optional_identity_dependencies(self):
+        scenario = """
+import importlib.abc
+import importlib.util
+import sys
+from pathlib import Path
+
+blocked = {'authlib', 'joserfc', 'httpx2'}
+real_find = importlib.util.find_spec
+def find_spec(name, package=None):
+    return None if name.split('.')[0] in blocked else real_find(name, package)
+importlib.util.find_spec = find_spec
+class WithoutIdentity(importlib.abc.MetaPathFinder):
+    def find_spec(self, fullname, path=None, target=None):
+        if fullname.split('.')[0] in blocked:
+            raise ModuleNotFoundError('optional identity dependency is absent', name=fullname)
+sys.meta_path.insert(0, WithoutIdentity())
+from branespace.app.cli.main import main
+from branespace.app.server.application.main import create_server_app
+from fastapi.testclient import TestClient
+assert main(['init', '--home', sys.argv[1]]) == 0
+app = create_server_app(app_home=Path(sys.argv[1]))
+assert app.state.services.managed_context_endpoint is None
+assert app.state.services.managed_conversation_endpoint is None
+with TestClient(app) as client:
+    assert client.get('/api/v1/status').status_code == 200
+assert not any(name.split('.')[0] in blocked for name in sys.modules)
+"""
+        result = subprocess.run(
+            [sys.executable, "-B", "-c", scenario, str(self.home)],
+            capture_output=True,
+            text=True,
+            timeout=30,
+        )
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)

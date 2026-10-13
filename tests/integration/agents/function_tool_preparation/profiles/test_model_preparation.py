@@ -30,14 +30,12 @@ from branespace.app.services.models.inference.invocation_events import (
     record_model_invocation_started_event,
     record_model_invocation_terminal_event,
 )
-from branespace.bootstrap.home.paths import ensure_home
 from branespace.data_layer.sqlite.agents.sequential_presets.store import (
     SQLiteSequentialAgentRunCompositionPresetStore,
 )
 from branespace.data_layer.sqlite.database.manager import (
     connect_database,
     database_path,
-    initialize_database,
 )
 from branespace.data_layer.sqlite.substrate.events.store import SQLiteEventStore
 from branespace.kernel.domain.tools.agent.authority.scopes import (
@@ -53,6 +51,7 @@ from branespace.kernel.domain.tools.agent.declarations.bindings import (
 from tests.integration.agents.function_tools.profiles import test_preset_commands as fixture
 from tests.integration.agents.function_tools.profiles.test_saved_presets import ORIGIN
 from tests.integration.models.inference.test_model_invocations_domain import started_kwargs
+from tests.support.substrate.home import initialized_home
 
 
 def upgrade_model_runtime(harness):
@@ -294,8 +293,8 @@ class FunctionToolModelPreparationTests(unittest.TestCase):
 class FunctionToolModelInvocationMetadataTests(unittest.TestCase):
     def test_model_event_adapter_writes_only_matching_tool_contract_metadata(self):
         with TemporaryDirectory() as directory:
-            home = ensure_home(Path(directory) / "home")
-            initialize_database(home)
+            home = initialized_home(Path(directory))
+            runtime = load_plugin_runtime_providers(home=home, plugin_source_roots=())
             with closing(connect_database(database_path(home))) as connection:
                 events = SQLiteEventStore(connection)
                 before = events.list_events()
@@ -313,8 +312,11 @@ class FunctionToolModelInvocationMetadataTests(unittest.TestCase):
                             for item in fields(ModelInvocationEventContext)
                         }
                     )
-                    started = record_model_invocation_started_event(app_home=home, context=context)
+                    started = record_model_invocation_started_event(
+                        app_home=home, context=context, runtime_snapshot=runtime
+                    )
                     terminal = record_model_invocation_terminal_event(
+                        runtime_snapshot=runtime,
                         app_home=home,
                         context=context,
                         terminal_state="completed",

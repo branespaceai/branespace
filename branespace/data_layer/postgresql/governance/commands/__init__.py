@@ -1,0 +1,1 @@
+"""Native PostgreSQL commands persistence."""

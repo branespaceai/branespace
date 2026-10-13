@@ -27,6 +27,7 @@ from branespace.app.services.memory.revectorizations.operator.start import (
     preview_memory_revectorization,
 )
 from branespace.kernel.domain.governance.commands import LOCAL_HTTP_COMMAND_ORIGIN
+from branespace.kernel.ports.agents.conversation_storage import ConversationStorageProvider
 from branespace.surfaces.http.features.memory.contracts import (
     MemoryRevectorizationCancelProjection,
     MemoryRevectorizationStartProjection,
@@ -82,6 +83,7 @@ class AppMemoryRevectorizationEndpoint:
     def __init__(
         self,
         *,
+        storage_provider: ConversationStorageProvider,
         app_home: Path | None,
         plugin_source_roots: Iterable[str | Path],
         mounted_runtime: MountedPluginRuntime,
@@ -90,6 +92,7 @@ class AppMemoryRevectorizationEndpoint:
         if not callable(getattr(wake_worker, "submit_wake", None)):
             raise ValueError("Memory revectorization wake service is unavailable.")
         self._app_home = app_home
+        self._storage_provider = storage_provider
         self._plugin_source_roots = tuple(Path(root) for root in plugin_source_roots)
         self._mounted_runtime = mounted_runtime
         self._wake_worker = wake_worker
@@ -159,6 +162,7 @@ class AppMemoryRevectorizationEndpoint:
     ) -> MemoryRevectorizationCancelProjection:
         result, cancellation = await _run_sync_to_settlement(
             _cancel_memory_revectorization_from_local_http,
+            storage_provider=self._storage_provider,
             home=self._app_home,
             job_id=job_id,
             verified_authority_scope=authority_scope,
@@ -178,6 +182,7 @@ class AppMemoryRevectorizationEndpoint:
     async def status(self, *, job_id: str) -> MemoryRevectorizationStatusProjection:
         result, cancellation = await _run_sync_to_settlement(
             get_memory_revectorization_status,
+            storage_provider=self._storage_provider,
             app_home=self._app_home,
             job_id=job_id,
         )

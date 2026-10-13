@@ -1,13 +1,13 @@
 from __future__ import annotations
 
 import asyncio
-import shutil
 import tempfile
 import time
 import unittest
 from dataclasses import replace
 from pathlib import Path
 
+from branespace.app.runtime.storage.selection import initialize_selected_core, select_core_storage
 from branespace.app.services.extensions.runtime.loading.dtos import (
     APP_LIFECYCLE_READY_SIGNAL,
     ActivatedPluginManifestDigest,
@@ -19,17 +19,12 @@ from branespace.app.services.extensions.runtime.mounted.lifecycle import (
 )
 from branespace.app.services.governance.notifications.publication import (
     NotificationPublicationError,
-    notification_service_for_connection,
     publish_core_notification,
 )
-from branespace.data_layer.sqlite.database.manager import (
-    SQLiteDatabaseSessionFactory,
-    connect_database,
-    database_path,
-    load_migrations,
-    run_migrations,
-)
+from branespace.app.services.governance.notifications.storage import notification_session
+from branespace.data_layer.sqlite.database.manager import connect_database, database_path
 from branespace.kernel.domain.substrate.notifications import NotificationEvidence
+from tests.support.substrate.home import sqlite_storage_provider
 
 PLUGIN_ID = "ai.branespace.fixture.notices"
 RELEASE = ActivatedPluginManifestDigest(
@@ -41,33 +36,22 @@ NOTICE = {"source_key": "ready", "title": "Ready", "body": "The plugin is ready.
 
 
 class NotificationPublicationTests(unittest.IsolatedAsyncioTestCase):
-    @classmethod
-    def setUpClass(cls):
-        directory = tempfile.TemporaryDirectory()
-        cls.addClassCleanup(directory.cleanup)
-        cls.baseline = Path(directory.name) / "baseline.sqlite3"
-        connection = connect_database(cls.baseline)
-        try:
-            run_migrations(connection, load_migrations())
-        finally:
-            connection.close()
-
     def setUp(self):
         directory = tempfile.TemporaryDirectory()
         self.addCleanup(directory.cleanup)
         self.home = Path(directory.name)
+        initialize_selected_core(self.home)
+        self.provider = select_core_storage(self.home).conversation_storage()
         self.path = database_path(self.home)
-        self.path.parent.mkdir(parents=True)
-        shutil.copyfile(self.baseline, self.path)
 
     def notices(self):
-        with SQLiteDatabaseSessionFactory(self.path).readonly() as connection:
-            service, _, _ = notification_service_for_connection(connection)
+        with notification_session(self.provider, readonly=True) as (service, _):
             return service.list_page().items
 
     async def deliver(self, handler, *, releases=(RELEASE,), hook_id="startup", **kwargs):
         return await deliver_app_lifecycle_signal(
             home=kwargs.pop("home", self.home),
+            storage_provider=kwargs.pop("storage_provider", self.provider),
             signal_name=APP_LIFECYCLE_READY_SIGNAL,
             descriptors=(
                 AppLifecycleHookDescriptor(hook_id, PLUGIN_ID, APP_LIFECYCLE_READY_SIGNAL),
@@ -83,13 +67,13 @@ class NotificationPublicationTests(unittest.IsolatedAsyncioTestCase):
 
     def test_core_adapter_persists_owner_fact_and_sanitizes_failure(self):
         notice = publish_core_notification(
-            self.home,
             "agent.turn",
             "turn-1.completed",
             "Turn finished",
             "The assistant turn completed.",
             "success",
             (NotificationEvidence("job", "job-1"),),
+            storage_provider=self.provider,
         )
         self.assertEqual(self.notices(), (notice,))
         self.assertEqual(notice.source_kind, "kernel")
@@ -99,7 +83,11 @@ class NotificationPublicationTests(unittest.IsolatedAsyncioTestCase):
             NotificationPublicationError, "^Local notification publication failed\\.$"
         ):
             publish_core_notification(
-                self.home / "private-missing-home", "agent.turn", "fact", "Title", "Body"
+                "agent.turn",
+                "fact",
+                "Title",
+                "Body",
+                storage_provider=sqlite_storage_provider(self.home / "private-missing-home"),
             )
 
     async def test_host_provenance_is_fixed_and_retained_context_is_revoked(self):
@@ -162,6 +150,7 @@ class NotificationPublicationTests(unittest.IsolatedAsyncioTestCase):
             with self.subTest(releases=releases):
                 self.assertEqual((await self.deliver(hook, releases=releases)).delivered_count, 1)
         self.assertEqual((await self.deliver(hook, home=None)).delivered_count, 1)
+        self.assertEqual((await self.deliver(hook, storage_provider=None)).delivered_count, 1)
         self.assertEqual(self.notices(), ())
 
     async def test_attempt_budget_counts_repeated_and_invalid_keys(self):

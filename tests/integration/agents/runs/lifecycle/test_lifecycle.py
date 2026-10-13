@@ -10,11 +10,9 @@ from branespace.app.services.agents.runs.core.lifecycle import (
     initialize_agent_run_lifecycle,
     transition_agent_run_lifecycle_in_current_transaction,
 )
-from branespace.bootstrap.home.paths import ensure_home
 from branespace.data_layer.sqlite.database.manager import (
     connect_database,
     database_path,
-    initialize_database,
 )
 from branespace.data_layer.sqlite.extensions.runtime.store import SQLiteRuntimeStore
 from branespace.data_layer.sqlite.substrate.events.store import SQLiteEventStore
@@ -33,6 +31,7 @@ from branespace.kernel.domain.extensions.runtime import (
     RunState,
 )
 from branespace.kernel.services.extensions.runtime.service import RuntimeService
+from tests.support.substrate.home import initialized_home
 
 BINDING_DIGEST = "sha256:" + ("1" * 64)
 AGENT_SCOPE_DIGEST = "sha256:" + ("2" * 64)
@@ -42,8 +41,9 @@ MODEL_SCOPE_DIGEST = "sha256:" + ("3" * 64)
 class AgentRunLifecycleTests(unittest.TestCase):
     def test_invalid_metadata_returns_unavailable_without_persisting(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
-            app_home = ensure_home(Path(tmpdir) / ".branespace")
-            initialize_database(app_home)
+            app_home = initialized_home(Path(tmpdir))
+            with closing(connect_database(database_path(app_home))) as baseline_connection:
+                baseline = SQLiteEventStore(baseline_connection).list_events()
 
             invalid_public = initialize_agent_run_lifecycle(
                 app_home=app_home,
@@ -67,12 +67,13 @@ class AgentRunLifecycleTests(unittest.TestCase):
             self.assertEqual(invalid_public.state, "unavailable")
             self.assertEqual(invalid_internal.state, "unavailable")
             with closing(connect_database(database_path(app_home))) as connection:
-                self.assertEqual(SQLiteEventStore(connection).list_events(), ())
+                self.assertEqual(SQLiteEventStore(connection).list_events(), baseline)
 
     def test_initialization_commits_exact_six_fact_running_prefix(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
-            app_home = ensure_home(Path(tmpdir) / ".branespace")
-            initialize_database(app_home)
+            app_home = initialized_home(Path(tmpdir))
+            with closing(connect_database(database_path(app_home))) as baseline_connection:
+                baseline = SQLiteEventStore(baseline_connection).list_events()
 
             result = initialize_agent_run_lifecycle(
                 app_home=app_home,
@@ -95,7 +96,7 @@ class AgentRunLifecycleTests(unittest.TestCase):
                 job = runtime.get_job(result.lifecycle.job_id)
                 run = runtime.get_run(result.lifecycle.run_id)
                 move = runtime.get_move(result.lifecycle.move_id)
-                events = SQLiteEventStore(connection).list_events()
+                events = SQLiteEventStore(connection).list_events()[len(baseline) :]
 
         assert job is not None
         assert run is not None
@@ -138,8 +139,7 @@ class AgentRunLifecycleTests(unittest.TestCase):
 
     def test_terminal_suffix_transitions_move_run_job_in_order(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
-            app_home = ensure_home(Path(tmpdir) / ".branespace")
-            initialize_database(app_home)
+            app_home = initialized_home(Path(tmpdir))
             initialized = initialize_agent_run_lifecycle(
                 app_home=app_home,
                 agent_run_invocation_id="agent-invocation-1",

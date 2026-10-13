@@ -1,7 +1,5 @@
 from __future__ import annotations
 
-from collections.abc import Sequence
-from contextlib import closing
 from pathlib import Path
 from typing import cast
 
@@ -36,20 +34,8 @@ from branespace.app.services.extensions.runtime import (
     PluginRuntimeLoadingResult,
     current_runtime_loading_result,
 )
+from branespace.app.services.governance.permissions.storage import runtime_authority_transaction
 from branespace.bootstrap.home.paths import resolve_home
-from branespace.data_layer.sqlite.database.manager import (
-    DATABASE_OPERATION_ERRORS,
-    connect_database,
-    database_path,
-)
-from branespace.data_layer.sqlite.governance.permissions.scoped_store import (
-    ScopedPermissionGrantReadError,
-    SQLiteScopedPermissionGrantStore,
-    read_scoped_permission_grant_snapshot,
-)
-from branespace.data_layer.sqlite.serialization.json_codec import JsonCodecError
-from branespace.data_layer.sqlite.substrate.events.store import SQLiteEventStore
-from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
 from branespace.kernel.domain.agents.runs.agent_run_primitives import (
     AGENT_RUN_EXECUTION_PROFILE,
     AGENT_RUN_SEQUENTIAL_CONVERSATION_CONTEXTUAL_TOOLS_TRUSTED_HOST_EXECUTION_PROFILE,
@@ -62,6 +48,9 @@ from branespace.kernel.domain.agents.sessions.conversation_history_authority imp
     ConversationHistoryEgressAuthorityScope,
     ConversationHistoryEgressAuthorityValidationError,
 )
+from branespace.kernel.domain.extensions.preparation_changes import (
+    ProfilePreparationChangesUnavailable,
+)
 from branespace.kernel.domain.governance.commands import (
     LOCAL_HTTP_COMMAND_ORIGIN,
     CommandDescriptor,
@@ -72,7 +61,6 @@ from branespace.kernel.domain.governance.permissions import (
     PermissionValidationError,
 )
 from branespace.kernel.domain.governance.scoped_permissions import (
-    ScopedPermissionGrantRecord,
     ScopedPermissionGrantStatus,
     ScopedPermissionValidationError,
 )
@@ -80,14 +68,32 @@ from branespace.kernel.domain.models.model_inference import MODEL_INFER_CAPABILI
 from branespace.kernel.domain.models.model_inference_authority import (
     ModelInferenceAuthorityScope,
 )
-from branespace.kernel.ports.governance.permissions import ScopedPermissionGrantStore
-from branespace.kernel.ports.substrate.transactions import TransactionOutcomeUnknownError
+from branespace.kernel.domain.substrate.storage import CoreStorageUnavailable
+from branespace.kernel.ports.agents.conversation_storage import (
+    ConversationStorageError,
+    ConversationStorageProvider,
+)
+from branespace.kernel.ports.governance.permissions import (
+    PermissionGrantReadError,
+    ScopedPermissionGrantReadError,
+    ScopedPermissionGrantStore,
+)
+from branespace.kernel.ports.substrate.transactions import (
+    TransactionError,
+    TransactionOutcomeUnknownError,
+)
 from branespace.kernel.services.commands import CommandPolicy, CommandPolicyDenied
 from branespace.kernel.services.permissions.scoped_grants import (
     ScopedPermissionGrantRequest,
     ScopedPermissionGrantService,
 )
 
+from .authority_commands import (
+    read_required_from_store as _read_required_from_store,
+)
+from .authority_commands import (
+    read_required_snapshot as _read_required_snapshot,
+)
 from .bindings import (
     AgentRunBindingError,
     PreparedAgentRunBinding,
@@ -181,7 +187,9 @@ def inspect_agent_run_model_authority(
     web_search_provider_id: str | None = None,
     web_search_provider_plugin_id: str | None = None,
     web_search_model_id: str | None = None,
+    storage_provider: ConversationStorageProvider,
 ) -> AgentRunModelAuthorityResult:
+    authority_runtime = current_runtime_loading_result(runtime_snapshot)
     derived = _derive_authority(
         home=home,
         runtime_snapshot=runtime_snapshot,
@@ -215,11 +223,24 @@ def inspect_agent_run_model_authority(
             web_search_model_id,
         ),
     )
+    if current_runtime_loading_result(runtime_snapshot) is not authority_runtime:
+        raise AgentRunModelAuthorityUnavailable(AUTHORITY_SERVICE_UNAVAILABLE_REASON)
     try:
-        records = _read_required_snapshot(derived)
+        records = _read_required_snapshot(
+            derived,
+            runtime_snapshot=authority_runtime,
+            storage_provider=storage_provider,
+        )
     except AgentRunModelAuthorityError:
         raise
-    except (ScopedPermissionGrantReadError, *DATABASE_OPERATION_ERRORS) as exc:
+    except (
+        ScopedPermissionGrantReadError,
+        PermissionGrantReadError,
+        ConversationStorageError,
+        CoreStorageUnavailable,
+        TransactionError,
+        ProfilePreparationChangesUnavailable,
+    ) as exc:
         raise AgentRunModelAuthorityUnavailable(AUTHORITY_SERVICE_UNAVAILABLE_REASON) from exc
     return _result(
         derived,
@@ -255,12 +276,14 @@ def grant_agent_run_model_authority(
     web_search_provider_id: str | None = None,
     web_search_provider_plugin_id: str | None = None,
     web_search_model_id: str | None = None,
+    storage_provider: ConversationStorageProvider,
 ) -> AgentRunModelAuthorityResult:
     _require_command_allowed(
         AGENT_RUN_MODEL_AUTHORITY_GRANT_COMMAND,
         command_origin=command_origin,
         actor_id=actor_id,
     )
+    authority_runtime = current_runtime_loading_result(runtime_snapshot)
     derived = _derive_authority(
         home=home,
         runtime_snapshot=runtime_snapshot,
@@ -294,9 +317,15 @@ def grant_agent_run_model_authority(
             web_search_model_id,
         ),
     )
+    if current_runtime_loading_result(runtime_snapshot) is not authority_runtime:
+        raise AgentRunModelAuthorityUnavailable(AUTHORITY_SERVICE_UNAVAILABLE_REASON)
     try:
-        with closing(connect_database(database_path(derived.app_home))) as connection:
-            grant_store = SQLiteScopedPermissionGrantStore(connection)
+        with runtime_authority_transaction(
+            home=derived.app_home,
+            runtime_loading_result=authority_runtime,
+            storage_provider=storage_provider,
+        ) as (session, scope):
+            grant_store = session.scoped_permissions
             existing = _read_required_from_store(grant_store, derived)
             already_granted = _all_active(existing)
             reactivated = any(
@@ -305,9 +334,10 @@ def grant_agent_run_model_authority(
             )
             records = ScopedPermissionGrantService(
                 grants=grant_store,
-                events=SQLiteEventStore(connection),
-                transactions=SQLiteUnitOfWork(connection),
-            ).grant_many(
+                events=session.events,
+                transactions=session,
+            ).grant_many_in_current_transaction(
+                scope=scope,
                 requests=tuple(
                     ScopedPermissionGrantRequest(
                         grant=requirement.grant(),
@@ -325,7 +355,14 @@ def grant_agent_run_model_authority(
         ScopedPermissionValidationError,
     ) as exc:
         raise AgentRunModelAuthorityRejected(PROFILE_BINDING_REJECTED_REASON) from exc
-    except (JsonCodecError, *DATABASE_OPERATION_ERRORS) as exc:
+    except (
+        ScopedPermissionGrantReadError,
+        PermissionGrantReadError,
+        ConversationStorageError,
+        CoreStorageUnavailable,
+        TransactionError,
+        ProfilePreparationChangesUnavailable,
+    ) as exc:
         raise AgentRunModelAuthorityUnavailable(AUTHORITY_SERVICE_UNAVAILABLE_REASON) from exc
     return _result(
         derived,
@@ -364,12 +401,14 @@ def revoke_agent_run_model_authority(
     web_search_provider_plugin_id: str | None = None,
     web_search_model_id: str | None = None,
     grant_kind: str | None = None,
+    storage_provider: ConversationStorageProvider,
 ) -> AgentRunModelAuthorityResult:
     _require_command_allowed(
         AGENT_RUN_MODEL_AUTHORITY_REVOKE_COMMAND,
         command_origin=command_origin,
         actor_id=actor_id,
     )
+    authority_runtime = current_runtime_loading_result(runtime_snapshot)
     derived = _derive_authority(
         home=home,
         runtime_snapshot=runtime_snapshot,
@@ -403,6 +442,8 @@ def revoke_agent_run_model_authority(
             web_search_model_id,
         ),
     )
+    if current_runtime_loading_result(runtime_snapshot) is not authority_runtime:
+        raise AgentRunModelAuthorityUnavailable(AUTHORITY_SERVICE_UNAVAILABLE_REASON)
     # A history-profile revoke intentionally targets only its added history grant.
     # The legacy operation still targets its sole leaf-model grant.
     if derived.selection.execution_profile in _NATIVE_TOOL_PROFILES:
@@ -417,13 +458,19 @@ def revoke_agent_run_model_authority(
             raise AgentRunModelAuthorityRejected(PROFILE_BINDING_REJECTED_REASON)
         target = derived.requirements[-1]
     try:
-        with closing(connect_database(database_path(derived.app_home))) as connection:
-            grant_store = SQLiteScopedPermissionGrantStore(connection)
+        with runtime_authority_transaction(
+            home=derived.app_home,
+            runtime_loading_result=authority_runtime,
+            storage_provider=storage_provider,
+        ) as (session, scope):
+            grant_store = session.scoped_permissions
+            _read_required_from_store(grant_store, derived)
             result = ScopedPermissionGrantService(
                 grants=grant_store,
-                events=SQLiteEventStore(connection),
-                transactions=SQLiteUnitOfWork(connection),
-            ).revoke(
+                events=session.events,
+                transactions=session,
+            ).revoke_in_current_transaction(
+                scope=scope,
                 caller_plugin_id=target.caller_plugin_id,
                 capability_name=target.capability_name,
                 risk_class=target.risk_class,
@@ -436,7 +483,14 @@ def revoke_agent_run_model_authority(
         raise AgentRunModelAuthorityOutcomeUnknown(AUTHORITY_REVOKE_OUTCOME_UNKNOWN_REASON) from exc
     except (PermissionValidationError, ScopedPermissionValidationError) as exc:
         raise AgentRunModelAuthorityRejected(PROFILE_BINDING_REJECTED_REASON) from exc
-    except (JsonCodecError, *DATABASE_OPERATION_ERRORS) as exc:
+    except (
+        ScopedPermissionGrantReadError,
+        PermissionGrantReadError,
+        ConversationStorageError,
+        CoreStorageUnavailable,
+        TransactionError,
+        ProfilePreparationChangesUnavailable,
+    ) as exc:
         raise AgentRunModelAuthorityUnavailable(AUTHORITY_SERVICE_UNAVAILABLE_REASON) from exc
     return _result(
         derived,
@@ -470,9 +524,11 @@ def require_prepared_agent_run_conversation_history_authority_in_transaction(
         records = _read_required_from_store(grants, derived)
     except AgentRunModelAuthorityError:
         raise
-    except (JsonCodecError, PermissionValidationError, ScopedPermissionValidationError) as exc:
-        raise AgentRunModelAuthorityUnavailable(AUTHORITY_SERVICE_UNAVAILABLE_REASON) from exc
-    except DATABASE_OPERATION_ERRORS as exc:
+    except (
+        ScopedPermissionGrantReadError,
+        PermissionValidationError,
+        ScopedPermissionValidationError,
+    ) as exc:
         raise AgentRunModelAuthorityUnavailable(AUTHORITY_SERVICE_UNAVAILABLE_REASON) from exc
     if not _all_active(records):
         raise AgentRunModelAuthorityRejected(AUTHORITY_MISSING_REASON)
@@ -483,22 +539,32 @@ def require_prepared_agent_run_conversation_history_authority(
     home: Path | None,
     runtime_snapshot: PluginRuntimeLoadingResult,
     prepared: PreparedAgentRunBinding,
+    storage_provider: ConversationStorageProvider,
 ) -> None:
     """Revalidate both exact grants in one fresh snapshot before model custody."""
 
     app_home = resolve_home(home)
-    if not database_path(app_home).is_file():
-        raise AgentRunModelAuthorityUnavailable(HOME_NOT_INITIALIZED_REASON)
     current = _revalidate_history_prepared_binding(
         runtime_snapshot=runtime_snapshot,
         prepared=prepared,
     )
     derived = _derived_from_prepared(app_home=app_home, prepared=current)
     try:
-        records = _read_required_snapshot(derived)
+        records = _read_required_snapshot(
+            derived,
+            runtime_snapshot=runtime_snapshot,
+            storage_provider=storage_provider,
+        )
     except AgentRunModelAuthorityError:
         raise
-    except (ScopedPermissionGrantReadError, *DATABASE_OPERATION_ERRORS) as exc:
+    except (
+        ScopedPermissionGrantReadError,
+        PermissionGrantReadError,
+        ConversationStorageError,
+        CoreStorageUnavailable,
+        TransactionError,
+        ProfilePreparationChangesUnavailable,
+    ) as exc:
         raise AgentRunModelAuthorityUnavailable(AUTHORITY_SERVICE_UNAVAILABLE_REASON) from exc
     if not _all_active(records):
         raise AgentRunModelAuthorityRejected(AUTHORITY_MISSING_REASON)
@@ -546,8 +612,6 @@ def _derive_authority(
     web_search_selection: tuple[str | None, str | None, str | None],
 ) -> _DerivedAgentRunModelAuthority:
     app_home = resolve_home(home)
-    if not database_path(app_home).is_file():
-        raise AgentRunModelAuthorityUnavailable(HOME_NOT_INITIALIZED_REASON)
     image_selection = _optional_native_tool_selection(image_generation_selection)
     web_selection = _optional_native_tool_selection(web_search_selection)
     prepared_memory_selection = _memory_selection(memory_selection)
@@ -926,46 +990,3 @@ def _revalidate_history_prepared_binding(
         )
     except AgentRunBindingError as exc:
         raise AgentRunModelAuthorityRejected(PROFILE_BINDING_REJECTED_REASON) from exc
-
-
-def _read_required_snapshot(
-    derived: _DerivedAgentRunModelAuthority,
-) -> tuple[ScopedPermissionGrantRecord | None, ...]:
-    records = read_scoped_permission_grant_snapshot(
-        database_path(derived.app_home),
-        grants=tuple(requirement.grant() for requirement in derived.requirements),
-    )
-    _validate_record_scopes(records, requirements=derived.requirements)
-    return records
-
-
-def _read_required_from_store(
-    store: ScopedPermissionGrantStore,
-    derived: _DerivedAgentRunModelAuthority,
-) -> tuple[ScopedPermissionGrantRecord | None, ...]:
-    records = tuple(
-        store.get(
-            caller_plugin_id=requirement.caller_plugin_id,
-            capability_name=requirement.capability_name,
-            risk_class=requirement.risk_class,
-            authority_scope_schema_id=requirement.scope_schema_id,
-            authority_scope_digest=requirement.scope_digest,
-        )
-        for requirement in derived.requirements
-    )
-    _validate_record_scopes(records, requirements=derived.requirements)
-    return records
-
-
-def _validate_record_scopes(
-    records: Sequence[ScopedPermissionGrantRecord | None],
-    *,
-    requirements: Sequence[_AuthorityRequirement],
-) -> None:
-    if len(records) != len(requirements):
-        raise AgentRunModelAuthorityUnavailable(AUTHORITY_SERVICE_UNAVAILABLE_REASON)
-    if any(
-        record is not None and record.authority_scope != requirement.scope
-        for record, requirement in zip(records, requirements, strict=True)
-    ):
-        raise AgentRunModelAuthorityUnavailable(AUTHORITY_SERVICE_UNAVAILABLE_REASON)

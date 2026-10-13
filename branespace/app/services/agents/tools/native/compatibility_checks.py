@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-from contextlib import closing
 from uuid import UUID
 
 from branespace.app.services.extensions.runtime.loading.queries import (
@@ -17,12 +16,6 @@ from branespace.app.services.governance.capabilities.invocation_envelopes.dtos i
 )
 from branespace.app.services.governance.capabilities.invocations.queries import (
     _invoke_provider_handler_membrane,
-)
-from branespace.data_layer.sqlite.agents.native_tools.checks import SQLiteNativeToolCheckStore
-from branespace.data_layer.sqlite.database.manager import (
-    connect_existing_database,
-    connect_readonly_database,
-    database_path,
 )
 from branespace.kernel.domain.capabilities.capability_invocations import (
     CapabilityInvocationRequestEnvelope,
@@ -56,6 +49,7 @@ from .provider_options import read_agent_tool_candidates, select_agent_tool_prov
 
 def check_native_tool_compatibility(
     *,
+    storage_provider,
     app_home,
     source_roots,
     mounted_runtime,
@@ -75,9 +69,15 @@ def check_native_tool_compatibility(
             raise ValueError
         if allow_billable_check is not True:
             return "access_denied"
-        path = database_path(app_home)
-        with closing(connect_readonly_database(path)) as database:
-            previous = SQLiteNativeToolCheckStore(database).get(operation_id)
+        runtime = mounted_runtime.loading_result_for_host(
+            app_home=app_home, source_roots=source_roots
+        )
+        publication = None if runtime is None else runtime._publication_metadata
+        with storage_provider.session(readonly=True) as session, session.read_snapshot():
+            history = session.history.require_current(
+                None if publication is None else publication.history
+            )
+            previous = session.native_tool_checks.get(operation_id)
         if previous is not None:
             if previous["scope_digest"] != expected_scope_digest or any(
                 previous["scope"][key] != value
@@ -90,10 +90,11 @@ def check_native_tool_compatibility(
             ):
                 return "unavailable"
             return previous["state"]
-        runtime = mounted_runtime.loading_result_for_host(
-            app_home=app_home, source_roots=source_roots
-        )
-        if runtime is None:
+        if (
+            runtime is None
+            or runtime._publication_metadata is None
+            or runtime._publication_metadata.history != history
+        ):
             raise ValueError
         route = select_agent_tool_provider_route(
             app_home=app_home,
@@ -105,7 +106,10 @@ def check_native_tool_compatibility(
             vault=vault,
         )
         before = native_tool_check_route(
-            app_home=app_home, plugin_source_roots=source_roots, resolved=route
+            storage_provider=storage_provider,
+            app_home=app_home,
+            plugin_source_roots=source_roots,
+            resolved=route,
         )
         scope = native_tool_check_scope(before, model_id)
         digest = scoped_authority_scope_digest(scope)
@@ -134,6 +138,7 @@ def check_native_tool_compatibility(
         if model_id not in candidates:
             raise ValueError
         options = read_agent_tool_candidates(
+            storage_provider=storage_provider,
             app_home=app_home,
             source_roots=source_roots,
             route=route,
@@ -157,6 +162,7 @@ def check_native_tool_compatibility(
             _revalidate_exact_provider_runtime_route(runtime_snapshot=current, seal=seal)
             if (
                 native_tool_check_route(
+                    storage_provider=storage_provider,
                     app_home=app_home,
                     plugin_source_roots=source_roots,
                     resolved=route,
@@ -166,8 +172,14 @@ def check_native_tool_compatibility(
                 raise ValueError("native tool check changed")
 
         require_current()
-        with closing(connect_existing_database(path)) as database:
-            consumed, record = SQLiteNativeToolCheckStore(database).reserve(operation_id, scope)
+        with storage_provider.session() as session, session.transaction() as transaction_scope:
+            session.history.require_current(history, scope=transaction_scope)
+            # A lost commit acknowledgement cannot prove that this identity is reusable.
+            consumed = True
+            reserved, record = session.native_tool_checks.reserve(
+                operation_id, scope, transaction_scope=transaction_scope
+            )
+        consumed = reserved
         if not consumed:
             return record["state"]
         reservation = NativeToolCheckReservation(operation_id, digest, consumed=True)
@@ -175,8 +187,9 @@ def check_native_tool_compatibility(
         def authorized():
             try:
                 require_current()
-                with closing(connect_readonly_database(path)) as database:
-                    if SQLiteNativeToolCheckStore(database).get(operation_id) != record:
+                with storage_provider.session(readonly=True) as session, session.read_snapshot():
+                    session.history.require_current(history)
+                    if session.native_tool_checks.get(operation_id) != record:
                         return False
                 NativeToolCheckPolicy.require_allowed(
                     command=command,
@@ -238,6 +251,7 @@ def check_native_tool_compatibility(
                 raise ValueError("native tool check response invalid")
 
         result = _invoke_provider_handler_membrane(
+            storage_provider=storage_provider,
             preparation=preparation,
             request_envelope=envelope,
             handler_ref=route.handler,
@@ -256,8 +270,11 @@ def check_native_tool_compatibility(
         del result
         if state == "supported" and not authorized():
             state = "not_confirmed"
-        with closing(connect_existing_database(path)) as database:
-            return SQLiteNativeToolCheckStore(database).settle(operation_id, digest, state)["state"]
+        with storage_provider.session() as session, session.transaction() as transaction_scope:
+            session.history.require_current(history, scope=transaction_scope)
+            return session.native_tool_checks.settle(
+                operation_id, digest, state, transaction_scope=transaction_scope
+            )["state"]
     except Exception:
         # Once reservation commits, lack of a terminal receipt must never invite replay.
         return "outcome_unknown" if consumed else "unavailable"

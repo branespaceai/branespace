@@ -11,7 +11,6 @@ from __future__ import annotations
 import hashlib
 import time
 from concurrent.futures import Future, TimeoutError
-from contextlib import closing
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from threading import Condition, Event, Thread, current_thread
@@ -59,6 +58,10 @@ from branespace.app.services.agents.sessions.runtime.function_tool_preparation i
     FunctionToolRunRolesToolsChanged,
     prepare_function_tool_web_roles,
 )
+from branespace.app.services.agents.tools.preparation.storage import (
+    profile_read_session,
+    runtime_storage_provider,
+)
 from branespace.app.services.computer_executions.custody.gates import (
     ComputerExecutionProcessGates,
 )
@@ -71,17 +74,6 @@ from branespace.app.services.governance.local_access.web_shell_presenter import 
     WebShellPresenterProof,
 )
 from branespace.bootstrap.home.paths import resolve_home
-from branespace.data_layer.sqlite.agents.delegations.computer_operation_approvals import (
-    SQLiteSequentialComputerOperationApprovalStore,
-)
-from branespace.data_layer.sqlite.agents.sequential_presets.store import (
-    SQLiteSequentialAgentRunCompositionPresetStore,
-)
-from branespace.data_layer.sqlite.database.manager import connect_readonly_database, database_path
-from branespace.data_layer.sqlite.governance.command_idempotency.store import (
-    SQLiteCommandIdempotencyRegistry,
-)
-from branespace.data_layer.sqlite.transactions.snapshots import sqlite_read_snapshot
 from branespace.kernel.domain.agents.presets.composition_presets import (
     validate_preset_id,
     validate_preset_revision,
@@ -471,7 +463,11 @@ class FunctionToolWebTurn:
         return closed_approval_presentation(self, **selectors)
 
     def _serve(self):
-        service = AgentSessionService(app_home=self._home, plugin_source_roots=self._roots)
+        service = AgentSessionService(
+            app_home=self._home,
+            plugin_source_roots=self._roots,
+            storage_provider=runtime_storage_provider(self._home, self._mounted.loading_result),
+        )
         generation = str(uuid4())
         acceptance_started = False
         started_execution = False
@@ -685,13 +681,8 @@ class FunctionToolWebTurn:
     def _submission_key_is_unreserved(self):
         """Inspect the existing submission scope only on a known preparation failure."""
         try:
-            with (
-                closing(connect_readonly_database(database_path(self._home))) as connection,
-                sqlite_read_snapshot(connection),
-            ):
-                record = SQLiteSequentialAgentRunCompositionPresetStore(connection).get(
-                    self._selectors["preset_id"]
-                )
+            with profile_read_session(self._home, self._mounted.loading_result) as storage:
+                record = storage.agent_profile_presets.get(self._selectors["preset_id"])
                 if record is None or record.revision != self._selectors["expected_revision"]:
                     return False
                 scope = CommandIdempotencyScope(
@@ -702,9 +693,7 @@ class FunctionToolWebTurn:
                     requested_provider_id=record.document.agent_provider_id,
                 )
                 return (
-                    SQLiteCommandIdempotencyRegistry(connection).get(
-                        scope=scope, idempotency_key=self._idempotency_key
-                    )
+                    storage.idempotency.get(scope=scope, idempotency_key=self._idempotency_key)
                     is None
                 )
         except Exception:
@@ -794,15 +783,9 @@ class FunctionToolWebTurn:
         if result.state != "revoked" or presenter is None:
             return
         try:
-            pending = presenter.get_computer_operation_approval(
-                presenter_session_id=presenter.presenter_session_id
+            presenter.notify_durable_run_cancellation(
+                expected_delegation_revision=result.delegation_revision
             )
-            if pending.approval_id is not None:
-                with closing(connect_readonly_database(database_path(self._home))) as connection:
-                    approval = SQLiteSequentialComputerOperationApprovalStore(connection).get_by_id(
-                        pending.approval_id
-                    )
-                presenter.notify_durable_run_cancellation(approval)
         except Exception:
             presenter.close()
             raise FunctionToolWebTurnOutcomeUnknown() from None
@@ -813,7 +796,6 @@ class FunctionToolWebTurn:
                 raise FunctionToolWebTurnUnavailable()
             exact = self._custody._prepared
             presenter = build_sequential_web_computer_operation_approval_presenter(
-                app_home=self._home,
                 challenge_id=exact.prepare_result.plan.payload["challenge_id"],
                 identity=identity,
                 computer=exact.computer,

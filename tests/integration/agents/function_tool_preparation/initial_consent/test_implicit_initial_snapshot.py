@@ -67,14 +67,14 @@ class FunctionToolImplicitInitialSnapshotTests(unittest.TestCase):
             patch.object(
                 profile_module,
                 "prepare_function_tool_profile",
-                wraps=profile_module.prepare_function_tool_profile,
+                side_effect=AssertionError("Consumption recompiled retained Profile configuration"),
             ) as full_prepare,
             patch("socket.getaddrinfo", side_effect=AssertionError("Consumption used networking")),
         ):
             result = fixture.owner.consume_web_without_effect_delegation()
         self.assert_initialized(fixture, result, before_jobs)
         capture.assert_not_called()
-        self.assertEqual(full_prepare.call_count, 2)
+        full_prepare.assert_not_called()
         initialize.assert_called_once()
         self.assertIs(initialize.call_args.kwargs["sealed_authority"], expected)
         self.assertIsNone(result.custody._initial_proof_digest)

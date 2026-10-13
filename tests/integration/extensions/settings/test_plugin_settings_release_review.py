@@ -8,6 +8,7 @@ import unittest
 from contextlib import closing
 from pathlib import Path
 
+from branespace.app.runtime.storage.selection import initialize_selected_core
 from branespace.app.services.extensions.domain_records.authority_ceremony import (
     DomainRecordAuthorityCeremony,
     DomainRecordAuthorityCeremonyUnavailable,
@@ -22,7 +23,6 @@ from branespace.app.services.extensions.management.settings import (
 from branespace.data_layer.sqlite.database.manager import (
     connect_database,
     database_path,
-    initialize_database,
 )
 from branespace.data_layer.sqlite.substrate.events.store import SQLiteEventStore
 from branespace.kernel.domain.extensions.plugin_settings import PLUGIN_SETTINGS_REPLACED_EVENT_TYPE
@@ -34,29 +34,16 @@ from tests.contract.extensions.catalogs.manifests.test_plugin_domain_record_auth
     _manifest_data,
 )
 from tests.support.plugins.lifecycle import install_enable_activate_plugin
+from tests.support.substrate.home import sqlite_storage_provider
 
 
 class PluginSettingsReleaseReviewTests(unittest.TestCase):
-    @classmethod
-    def setUpClass(cls):
-        cls.baseline_directory = tempfile.TemporaryDirectory()
-        baseline_home = Path(cls.baseline_directory.name)
-        initialize_database(baseline_home)
-        cls.baseline = connect_database(database_path(baseline_home))
-
-    @classmethod
-    def tearDownClass(cls):
-        cls.baseline.close()
-        cls.baseline_directory.cleanup()
-
     def setUp(self):
         directory = tempfile.TemporaryDirectory()
         self.addCleanup(directory.cleanup)
         root = Path(directory.name)
         self.home = root / "home"
-        database_path(self.home).parent.mkdir(parents=True)
-        with closing(connect_database(database_path(self.home))) as connection:
-            self.baseline.backup(connection)
+        initialize_selected_core(self.home)
         self.sources = root / "plugins"
         self.plugin = self.sources / "records"
         self.plugin.mkdir(parents=True)
@@ -81,6 +68,7 @@ class PluginSettingsReleaseReviewTests(unittest.TestCase):
 
     def _save(self, values, revision):
         return replace_plugin_settings(
+            storage_provider=sqlite_storage_provider(self.home),
             home=self.home,
             plugin_source_roots=(self.sources,),
             plugin_id=self.manifest["id"],
@@ -90,7 +78,11 @@ class PluginSettingsReleaseReviewTests(unittest.TestCase):
         )
 
     def _snapshot(self):
-        return get_plugin_settings(home=self.home, plugin_id=self.manifest["id"]).snapshot
+        return get_plugin_settings(
+            storage_provider=sqlite_storage_provider(self.home),
+            home=self.home,
+            plugin_id=self.manifest["id"],
+        ).snapshot
 
     def _events(self):
         with closing(connect_database(database_path(self.home))) as connection:
@@ -106,6 +98,7 @@ class PluginSettingsReleaseReviewTests(unittest.TestCase):
         self._activate()
         self.assertEqual(self._snapshot().revision, self.saved.revision)
         ceremony = DomainRecordAuthorityCeremony(
+            storage_provider=sqlite_storage_provider(self.home),
             app_home=self.home,
             plugin_source_roots=(self.sources,),
             mounted_runtime=None,

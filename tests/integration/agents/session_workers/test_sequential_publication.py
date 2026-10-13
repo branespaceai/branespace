@@ -789,7 +789,7 @@ class DurableAgentSessionWorkerTests(unittest.TestCase):
             prior_history = service.read_bounded_conversation_history(
                 claimed=prior_claimed,
                 generation_id=prior_generation_id,
-                authority_revalidator=lambda _grants: None,
+                authority_revalidator=lambda _grants, _scope: None,
             )
             prior_fixture = begin_canonical_agent_run(
                 app_home=service.app_home,

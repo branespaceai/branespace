@@ -31,6 +31,7 @@ from tests.integration.extensions.authorization.registration import (
 )
 from tests.support.connections.fixtures import last_event_sequence
 from tests.support.connections.sqlite_contention import pending_commit
+from tests.support.substrate.home import sqlite_session, sqlite_storage_provider
 
 
 class OAuthDiscoverySourceTests(unittest.TestCase):
@@ -41,14 +42,13 @@ class OAuthDiscoverySourceTests(unittest.TestCase):
             patch("branespace.data_layer.sqlite.database.manager.DATABASE_BUSY_TIMEOUT_MS", 50),
         ):
             inputs = inspect_oauth_discovery_source(
-                database=database,
-                transactions=SQLiteUnitOfWork(database),
                 home=self.home,
                 plugin_source_roots=self.roots,
                 runtime=self.runtime,
                 source_id=source.source_brane_id,
                 revision=source.revision,
                 callback_uri="http://127.0.0.1:8765/api/v1/oauth/callback",
+                storage_session=sqlite_session(database, SQLiteUnitOfWork(database)),
             )
             self.assertEqual((inputs.registration, inputs.selection), (registration, selection))
             self.assertTrue(inputs.adapter_options)
@@ -82,8 +82,6 @@ class OAuthDiscoverySourceTests(unittest.TestCase):
                 transactions = SQLiteUnitOfWork(db)
                 with transactions.transaction() as scope:
                     return resolve_oauth_discovery_source(
-                        database=db,
-                        transactions=transactions,
                         scope=scope,
                         home=self.home,
                         plugin_source_roots=self.roots,
@@ -91,6 +89,7 @@ class OAuthDiscoverySourceTests(unittest.TestCase):
                         source_id=source.source_brane_id,
                         revision=source.revision if revision is None else revision,
                         callback_uri=callback or "http://127.0.0.1:8765/api/v1/oauth/callback",
+                        storage_session=sqlite_session(db, transactions),
                     )
 
         with self.commands._mounted.open_operation_scope() as runtime_scope:
@@ -158,6 +157,7 @@ class OAuthDiscoverySourceTests(unittest.TestCase):
     def test_source_and_connection_revisions_are_independent_required_parents(self):
         source, *_ = self.selected()
         update_connection(
+            storage_provider=sqlite_storage_provider(self.home),
             home=self.home,
             plugin_source_roots=self.roots,
             connection_id=self.connection.connection_id,
@@ -230,8 +230,6 @@ class OAuthDiscoverySourceTests(unittest.TestCase):
                 self.assertRaises(TransactionScopeError),
             ):
                 resolve_oauth_discovery_source(
-                    database=db,
-                    transactions=transactions,
                     scope=scope,
                     home=self.home,
                     plugin_source_roots=self.roots,
@@ -239,4 +237,5 @@ class OAuthDiscoverySourceTests(unittest.TestCase):
                     source_id=source.source_brane_id,
                     revision=source.revision,
                     callback_uri="http://127.0.0.1:8765/api/v1/oauth/callback",
+                    storage_session=sqlite_session(db, transactions),
                 )

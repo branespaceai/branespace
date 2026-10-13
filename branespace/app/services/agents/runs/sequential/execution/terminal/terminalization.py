@@ -128,7 +128,7 @@ SEQUENTIAL_CANCELLATION_REASONS = frozenset(
 class SequentialTerminalizationFence(Protocol):
     """Profile currentness and mandatory-fact verifier.
 
-    The concrete coordinator binds this seam to the same SQLite connection as
+    The concrete coordinator binds this seam to the same storage session as
     the runtime, event, and delegation stores.  It revalidates immutable
     binding/artifact/grant/output-destination currentness, exact per-Move facts
     and relations, and absence of a prepared/approved computer operation.
@@ -152,6 +152,7 @@ class SequentialTerminalizationFence(Protocol):
     def require_terminal_readback(
         self,
         *,
+        scope: TransactionScope,
         job: Job,
         run: Run,
         delegation: SequentialRunDelegation,
@@ -170,7 +171,13 @@ class SequentialLifecycleFreezer(Protocol):
 class SequentialTerminalEventReader(EventAppender, Protocol):
     def get_event(self, event_id: str) -> Event | None: ...
 
-    def list_events_by_type(self, *, event_types: tuple[str, ...]) -> tuple[Event, ...]: ...
+    def list_events_by_type(
+        self,
+        *,
+        event_types: tuple[str, ...],
+        limit: int | None = None,
+        invocation_id: str | None = None,
+    ) -> tuple[Event, ...]: ...
 
 
 @dataclass(frozen=True, slots=True, repr=False)
@@ -469,25 +476,30 @@ class SequentialAgentRunTerminalizer:
         assert terminal_job is not None
         assert terminal_run is not None
         try:
-            moves = self._runtime_store.list_moves_for_run(run_id)
-            if (
-                self._runtime_store.get_job(job_id) != terminal_job
-                or self._runtime_store.get_run(run_id) != terminal_run
-                or self._delegations.get(delegation_id) != closed
-                or self._events.get_event(terminal_event.id) != terminal_event
-            ):
-                raise _SequentialTerminalStructuralInvalid
-            _require_moves_equal_snapshot(moves, snapshot)
-            self._fence.require_terminal_readback(
-                job=terminal_job,
-                run=terminal_run,
-                delegation=closed,
-                moves=moves,
-                lifecycle=snapshot,
-                terminal_kind=terminal_kind,
-                reason_code=reason_code,
-                terminal_event=terminal_event,
-            )
+            # Re-admit after commit before reading the completed facts. Currentness
+            # owners may open independent readers; retaining writer exclusion keeps
+            # a waiting writer from blocking those readers behind this readback.
+            with runtime_currentness_transaction(self._transactions) as readback_scope:
+                moves = self._runtime_store.list_moves_for_run(run_id)
+                if (
+                    self._runtime_store.get_job(job_id) != terminal_job
+                    or self._runtime_store.get_run(run_id) != terminal_run
+                    or self._delegations.get(delegation_id) != closed
+                    or self._events.get_event(terminal_event.id) != terminal_event
+                ):
+                    raise _SequentialTerminalStructuralInvalid
+                _require_moves_equal_snapshot(moves, snapshot)
+                self._fence.require_terminal_readback(
+                    scope=readback_scope,
+                    job=terminal_job,
+                    run=terminal_run,
+                    delegation=closed,
+                    moves=moves,
+                    lifecycle=snapshot,
+                    terminal_kind=terminal_kind,
+                    reason_code=reason_code,
+                    terminal_event=terminal_event,
+                )
         except Exception:
             return _outcome_unknown()
         return SequentialTerminalizationResult(
@@ -569,9 +581,10 @@ class SequentialAgentRunTerminalizer:
         delegation_id: str,
     ) -> SequentialTerminalizationResult:
         try:
-            job = self._runtime_store.get_job(job_id)
-            run = self._runtime_store.get_run(run_id)
-            delegation = self._delegations.get(delegation_id)
+            with runtime_currentness_transaction(self._transactions):
+                job = self._runtime_store.get_job(job_id)
+                run = self._runtime_store.get_run(run_id)
+                delegation = self._delegations.get(delegation_id)
         except Exception:
             return _outcome_unknown()
         if not all(
@@ -827,12 +840,11 @@ def _require_no_prior_outer_terminal(
             CAPABILITY_INVOCATION_TRACED_EVENT_TYPE,
             SEQUENTIAL_FAILURE_CLOSURE_EVENT_TYPE,
             SEQUENTIAL_CANCELLATION_CLOSURE_EVENT_TYPE,
-        )
+        ),
+        invocation_id=invocation_id,
+        limit=1,
     )
-    matching = tuple(
-        event for event in candidates if event.payload.get("invocation_id") == invocation_id
-    )
-    if matching:
+    if candidates:
         raise _SequentialTerminalStructuralInvalid
 
 

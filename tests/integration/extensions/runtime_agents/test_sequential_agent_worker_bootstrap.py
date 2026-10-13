@@ -3,10 +3,15 @@ from __future__ import annotations
 import os
 import sys
 import unittest
+from concurrent.futures import ThreadPoolExecutor
+from dataclasses import replace
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from threading import Event
+from unittest.mock import patch
 from uuid import UUID
 
+from branespace.app.runtime.agent_worker import session as worker_session
 from branespace.app.runtime.agent_worker.recipe import (
     AgentRunSequentialWorkerLaunchRecipe,
 )
@@ -32,6 +37,98 @@ MANIFEST_DIGEST = "sha256:" + "a" * 64
 
 
 class SequentialAgentWorkerBootstrapTests(unittest.TestCase):
+    def test_terminate_waits_for_the_existing_clean_shutdown(self):
+        self._exercise_shutdown_race(shutdown_method="close")
+
+    def test_terminate_waits_for_the_existing_forced_shutdown(self):
+        self._exercise_shutdown_race(shutdown_method="terminate")
+
+    def test_terminate_waits_for_existing_response_construction_cleanup(self):
+        self._exercise_shutdown_race(
+            shutdown_method="_retry_termination_for_response_construction_cleanup"
+        )
+
+    def test_pending_shutdown_timeout_never_starts_another_reaper_or_mints_proof(self):
+        self._exercise_shutdown_race(shutdown_method="close", timeout=True)
+
+    def test_pending_shutdown_failure_preserves_missing_proof(self):
+        self._exercise_shutdown_race(shutdown_method="terminate", missing_proof=True)
+
+    def _exercise_shutdown_race(self, *, shutdown_method, timeout=False, missing_proof=False):
+        with TemporaryDirectory() as temporary:
+            app_home, recipe = stage_recipe(
+                Path(temporary),
+                {"sequential.py": "def handle(request, context):\n    return None\n"},
+            )
+            session = launch_agent_run_sequential_worker(app_home=app_home, recipe=recipe)
+            entered, release, requested, returned = Event(), Event(), Event(), Event()
+            finish = worker_session._bounded_finish_process
+
+            def blocked_finish(process):
+                self.assertIs(process, session._process)
+                entered.set()
+                self.assertTrue(release.wait(5))
+                result = finish(process)
+                return (
+                    replace(result, reaped=False, exit_status=None, normal_exit=False)
+                    if missing_proof
+                    else result
+                )
+
+            def terminate_again():
+                requested.set()
+                session.terminate()
+                returned.set()
+
+            with (
+                patch.object(
+                    worker_session, "_bounded_finish_process", side_effect=blocked_finish
+                ) as reap,
+                patch.object(
+                    worker_session,
+                    "_SHUTDOWN_SETTLEMENT_WAIT_SECONDS",
+                    0.05 if timeout else worker_session._SHUTDOWN_SETTLEMENT_WAIT_SECONDS,
+                ),
+                ThreadPoolExecutor(max_workers=2) as pool,
+            ):
+                first = pool.submit(getattr(session, shutdown_method))
+                try:
+                    self.assertTrue(entered.wait(5))
+                    second = pool.submit(terminate_again)
+                    self.assertTrue(requested.wait(5))
+                    if timeout:
+                        with self.assertRaises(AgentRunSequentialWorkerUnavailableError):
+                            second.result(timeout=2)
+                    else:
+                        self.assertFalse(returned.wait(0.1))
+                    self.assertIsNone(session.termination_evidence)
+                finally:
+                    release.set()
+                if missing_proof:
+                    for future in (first, second):
+                        with self.assertRaises(AgentRunSequentialWorkerUnavailableError):
+                            future.result(timeout=5)
+                else:
+                    first.result(timeout=5)
+                    if not timeout:
+                        second.result(timeout=5)
+                self.assertEqual(reap.call_count, 1)
+            evidence = session.termination_evidence
+            if missing_proof:
+                self.assertIsNone(evidence)
+                with self.assertRaises(ValueError):
+                    worker_session._require_agent_run_sequential_worker_termination_evidence(
+                        session, evidence
+                    )
+                return
+            self.assertIs(
+                worker_session._require_agent_run_sequential_worker_termination_evidence(
+                    session, evidence
+                ),
+                evidence,
+            )
+            self.assertEqual(evidence.exact_pid, session.exact_pid)
+
     def test_clean_child_preserves_contextual_profile_identity(self) -> None:
         with TemporaryDirectory() as temporary:
             app_home, recipe = stage_recipe(

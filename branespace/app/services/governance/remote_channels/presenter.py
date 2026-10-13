@@ -1,7 +1,7 @@
 """Run-owned phone presentation and atomic revalidation of received decisions.
 
 The transport never receives this owner. Its result is useful only to the
-original pending action owner, on that owner's thread and SQLite transaction.
+original pending action owner, on that owner's thread and selected storage transaction.
 """
 
 from dataclasses import dataclass
@@ -22,7 +22,7 @@ from branespace.kernel.domain.governance.remote_channels import (
 )
 
 from .commands import RemoteApprovalRendezvous, _ChannelRouteTransport
-from .queries import _channel_authority, _channel_records
+from .queries import _authority_from_session, _channel_records
 
 
 class _ChannelRouteControls:
@@ -41,7 +41,10 @@ class _ChannelRouteControls:
             raise RemoteChannelUnavailable("channel_decision_unavailable")
         action = self.approvals.pending_action()
         with (
-            _channel_records(self.transport.calls.home) as (authority, transactions),
+            _channel_records(self.transport.calls._storage_provider, readonly=False) as (
+                authority,
+                transactions,
+            ),
             transactions.transaction() as scope,
         ):
             _, fresh = authority.record_control(
@@ -52,9 +55,7 @@ class _ChannelRouteControls:
                 now=datetime.now(UTC),
                 scope=scope,
             )
-            self.transport.receive_admitted(
-                transactions._connection, authority, message, scope
-            )
+            self.transport.receive_admitted(transactions, authority, message, scope)
         if not fresh:
             return False
         return self.approvals.offer(
@@ -83,6 +84,12 @@ class _RemoteRunPresenter:
         require_identity(turn_id)
         require_identity(run_id)
         self.controls, self.turn_id, self.run_id = controls, turn_id, run_id
+        self._storage_provider = controls.transport.calls._storage_provider
+        with (
+            self._storage_provider.session(readonly=True) as storage,
+            storage.read_snapshot(),
+        ):
+            self._history = storage.history.current()
         self.route = controls.transport.binding
         self.context = self.route.approval_context(turn_id)
         if _session is not None and (
@@ -153,11 +160,12 @@ class _RemoteRunPresenter:
         finally:
             holder.finish(action)
 
-    def require_in_transaction(self, connection, transactions, scope, *, approval=None):
-        """Fence both approval CAS and original pre-effect admission on their connection."""
+    def require_in_transaction(self, storage, scope, *, approval=None):
+        """Fence approval and pre-effect admission in their selected transaction."""
         self.require_current()
-        transactions.require_active_for_connection(scope, connection=connection)
-        authority = _channel_authority(connection, transactions)
+        storage.require_participants(scope)
+        storage.history.require_current(self._history, scope=scope)
+        authority = _authority_from_session(storage)
         route = authority.require_active(self.route.route_id, self.route.revision)
         if (
             not route.configuration.allow_review
@@ -187,12 +195,14 @@ class _RemoteRunPresenter:
             and self._decision.decision != "deny"
         ):
             raise RemoteChannelUnavailable("remote_approval_unavailable")
-        proof = self.decision_proof(connection, transactions, scope, approval=approval)
+        proof = self.decision_proof(storage, scope, approval=approval)
         if proof != value["presenter_decision_proof_digest"]:
             raise RemoteChannelUnavailable("remote_approval_unavailable")
 
-    def decision_proof(self, connection, transactions, scope, *, approval):
+    def decision_proof(self, storage, scope, *, approval):
         self.require_current()
+        storage.require_participants(scope)
+        storage.history.require_current(self._history, scope=scope)
         action, decision = self._action, self._decision
         if (
             action is None
@@ -205,7 +215,7 @@ class _RemoteRunPresenter:
             or approval.payload["presenter_session_id"] != self.session.presenter_session_id
         ):
             raise RemoteChannelUnavailable("remote_approval_unavailable")
-        return _channel_authority(connection, transactions).require_control_decision(
+        return _authority_from_session(storage).require_control_decision(
             action,
             message_id=decision.message_id,
             decision=decision.decision,
@@ -218,12 +228,12 @@ class _RemoteRunPresenter:
             self.require_current()
             return operation()
 
-    def computer_decision_proof(self, connection, transactions, scope, *, approval, packet, review):
+    def computer_decision_proof(self, storage, scope, *, approval, packet, review):
         from branespace.kernel.domain.agents.sequential.computer.sequential_computer_operation_approvals import (
             validate_sequential_computer_operation_approval_packet_record,
         )
 
-        self.require_in_transaction(connection, transactions, scope)
+        self.require_in_transaction(storage, scope)
         validate_sequential_computer_operation_approval_packet_record(approval, packet=packet)
         action, decision, value = self._action, self._decision, approval.payload
         if (
@@ -241,7 +251,7 @@ class _RemoteRunPresenter:
             and decision.decision != "deny"
         ):
             raise RemoteChannelUnavailable("remote_computer_decision_unavailable")
-        proof = _channel_authority(connection, transactions).require_control_decision(
+        proof = _authority_from_session(storage).require_control_decision(
             action,
             message_id=decision.message_id,
             decision=decision.decision,

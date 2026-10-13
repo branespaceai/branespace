@@ -17,6 +17,7 @@ from branespace.kernel.domain.governance.command_idempotency import validate_ide
 from branespace.kernel.domain.tools.agent.values.json_values import tool_value_digest
 
 from .owner import (
+    ComputerArtifactApprovalObservationUnavailable,
     ComputerArtifactApprovalOutcomeUnknown,
     ComputerArtifactApprovalOwner,
     ComputerArtifactApprovalReview,
@@ -86,6 +87,13 @@ class ComputerArtifactApprovalPresenter:
                     )
                 except WebShellPresenterProofRejectedError:
                     self._complete(command, "rejected")
+                    continue
+                except ComputerArtifactApprovalObservationUnavailable:
+                    if command is not None:
+                        self._complete(command, "unavailable")
+                    with self._condition:
+                        if self._queued is None and not self._closed:
+                            self._condition.wait(timeout=1)
                     continue
                 except ComputerArtifactApprovalOutcomeUnknown:
                     self._publish("outcome_unknown", review.approval.payload["approval_id"])

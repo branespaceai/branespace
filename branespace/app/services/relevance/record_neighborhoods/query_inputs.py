@@ -9,11 +9,13 @@ from typing import Any, Literal, Protocol
 
 from branespace.app.services.extensions.domain_records import (
     ActivatedDomainRecordType,
+    DomainRecordCatalogUnavailable,
 )
 from branespace.app.services.extensions.domain_records.dtos import (
     DomainRecordSemanticRow,
     DomainRecordSemanticSnapshot,
 )
+from branespace.app.services.extensions.domain_records.queries import DomainRecordQueryUnavailable
 from branespace.app.services.extensions.runtime import (
     PluginRuntimeLoadingResult,
 )
@@ -24,14 +26,14 @@ from branespace.app.services.governance.capabilities.invocation_preflights impor
 from branespace.app.services.governance.capabilities.invocations.dtos import (
     CapabilityProviderInvocationResult,
 )
-from branespace.data_layer.sqlite.relevance.spatial_neighborhoods import (
-    SpatialSemanticCandidateSnapshot,
-)
 from branespace.kernel.domain.governance.permissions import RiskClass
 from branespace.kernel.domain.spatial.semantic_record_neighborhood_rank import (
     MAX_SPATIAL_RECORD_CANDIDATE_ITEMS,
     MAX_SPATIAL_RECORD_CANDIDATE_TEXT_BYTES,
     MAX_SPATIAL_RECORD_TEXT_BYTES,
+)
+from branespace.kernel.ports.relevance.spatial_candidates import (
+    SpatialSemanticCandidateSnapshot,
 )
 
 from .dtos import (
@@ -53,6 +55,14 @@ class SpatialSemanticRecordNeighborhoodConflict(SpatialSemanticRecordNeighborhoo
 
 
 class SpatialSemanticRecordNeighborhoodUnavailable(SpatialSemanticRecordNeighborhoodError):
+    pass
+
+
+class SpatialSemanticRecordNeighborhoodV2CursorExpired(SpatialSemanticRecordNeighborhoodConflict):
+    pass
+
+
+class SpatialSemanticRecordNeighborhoodV2CursorStale(SpatialSemanticRecordNeighborhoodConflict):
     pass
 
 
@@ -226,3 +236,18 @@ def _bounded_scalars(value: str, *, maximum: int) -> str:
     if len(value) <= maximum:
         return value
     return value[: maximum - 1].rstrip() + "…"
+
+
+def read_record_inputs(*, app_home, plugin_source_roots, snapshot_reader, catalog_reader, limit):
+    """Read both domain-owned record inputs with the same source coordinates."""
+    try:
+        return (
+            snapshot_reader(
+                app_home=app_home, plugin_source_roots=plugin_source_roots, limit=limit
+            ),
+            catalog_reader(app_home=app_home, plugin_source_roots=plugin_source_roots),
+        )
+    except (DomainRecordQueryUnavailable, DomainRecordCatalogUnavailable) as exc:
+        raise SpatialSemanticRecordNeighborhoodUnavailable(
+            "semantic domain-record facts could not be read."
+        ) from exc

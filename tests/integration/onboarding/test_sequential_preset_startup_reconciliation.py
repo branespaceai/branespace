@@ -8,6 +8,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
+from branespace.app.runtime.storage.selection import initialize_selected_core
 from branespace.app.server.features.agents.agent_sessions import AgentSessionWorker
 from branespace.app.services.agents.composition_presets import (
     create_agent_run_composition_preset,
@@ -21,13 +22,9 @@ from branespace.app.services.onboarding.runtime_reconciliation import (
     reconcile_sequential_preset_computer_selections,
 )
 from branespace.bootstrap.home.paths import ensure_home
-from branespace.data_layer.sqlite.agents.sequential_presets import (
-    SQLiteSequentialAgentRunCompositionPresetStore,
-)
 from branespace.data_layer.sqlite.database.manager import (
     connect_database,
     database_path,
-    initialize_database,
 )
 from branespace.kernel.domain.agents.presets.sequential_composition_presets import (
     SEQUENTIAL_AGENT_RUN_COMPOSITION_PRESET_FAMILY_V4,
@@ -45,6 +42,10 @@ from branespace.kernel.domain.computer.resources.resource_selections import (
 from branespace.kernel.domain.governance.commands import (
     LOCAL_HTTP_COMMAND_ORIGIN,
 )
+from tests.integration.agents.runs.composition.test_http_sequential_presets import (
+    _seed_default,
+    _seed_preset,
+)
 
 COMPUTER_RESOURCE_REFERENCE = "00000000-0000-4000-8000-000000000001"
 COMPUTER_SELECTION_ID = ComputerSelectionId("sha256:" + "a" * 64)
@@ -61,10 +62,10 @@ class SequentialPresetStartupReconciliationTests(unittest.TestCase):
     ) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             home = ensure_home(Path(tmpdir) / ".branespace")
-            initialize_database(home)
+            initialize_selected_core(home)
             with closing(connect_database(database_path(home))) as connection:
-                store = SQLiteSequentialAgentRunCompositionPresetStore(connection)
-                legacy = store.create(
+                legacy = _seed_preset(
+                    connection,
                     preset_id=PRESET_ID,
                     document=SequentialAgentRunCompositionPresetDocumentV4(
                         display_name="local qwen3.8 27b mxfp8",
@@ -91,12 +92,12 @@ class SequentialPresetStartupReconciliationTests(unittest.TestCase):
                     revision="rev_" + "1" * 32,
                     timestamp="2026-09-05T10:00:00.000Z",
                 )
-                store.set_default(
+                _seed_default(
+                    connection,
                     preset_id=legacy.preset_id,
                     preset_revision=legacy.revision,
                     timestamp="2026-09-05T10:01:00.000Z",
                 )
-                connection.commit()
             resolved_references: list[str] = []
 
             def resolve_selection(*, resource_reference: str, **_kwargs: object):
@@ -152,7 +153,7 @@ class SequentialPresetStartupReconciliationTests(unittest.TestCase):
     def test_interrupted_v4_turn_is_migrated_before_worker_dispatch_resumes(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             home = ensure_home(Path(tmpdir) / ".branespace")
-            initialize_database(home)
+            initialize_selected_core(home)
             base = create_agent_run_composition_preset(
                 home=home,
                 display_name="Companion profile",
@@ -166,8 +167,8 @@ class SequentialPresetStartupReconciliationTests(unittest.TestCase):
                 preset_id_factory=lambda: BASE_PRESET_ID,
             ).preset
             with closing(connect_database(database_path(home))) as connection:
-                store = SQLiteSequentialAgentRunCompositionPresetStore(connection)
-                legacy = store.create(
+                legacy = _seed_preset(
+                    connection,
                     preset_id=PRESET_ID,
                     document=SequentialAgentRunCompositionPresetDocumentV4(
                         display_name="local qwen3.8 27b mxfp8",
@@ -194,7 +195,6 @@ class SequentialPresetStartupReconciliationTests(unittest.TestCase):
                     revision="rev_" + "3" * 32,
                     timestamp="2026-09-05T10:00:00.000Z",
                 )
-                connection.commit()
 
             service = AgentSessionService(
                 app_home=home,

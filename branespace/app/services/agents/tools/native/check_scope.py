@@ -2,18 +2,11 @@
 
 from __future__ import annotations
 
-from contextlib import closing
 from dataclasses import fields
 
 from branespace.app.services.governance.connections.lifecycle.queries import (
-    resolve_global_default_connection,
+    resolve_global_default_connection_in_session,
 )
-from branespace.data_layer.sqlite.database.manager import (
-    connect_readonly_database,
-    database_path,
-)
-from branespace.data_layer.sqlite.governance.connections.store import SQLiteConnectionStore
-from branespace.data_layer.sqlite.transactions.snapshots import sqlite_read_snapshot
 from branespace.kernel.domain.governance.scoped_permissions import scoped_authority_scope_digest
 from branespace.kernel.domain.substrate.connections import connection_binding_digest
 from branespace.kernel.domain.tools.capabilities.image_generation_v2 import ImageGenerationRequest
@@ -46,25 +39,23 @@ def synthetic_request(capability_name, model_id):
     raise ValueError("native_tool_check_unavailable")
 
 
-def native_tool_check_route(*, app_home, plugin_source_roots, resolved):
+def native_tool_check_route(*, app_home, plugin_source_roots, resolved, storage_provider):
     """Capture current canonical connection identity without reading credentials."""
     authority = resolved.authority
     connection_id = connection_revision = binding_digest = None
     if authority.connection_type_id is not None:
-        default = resolve_global_default_connection(
-            home=app_home,
-            plugin_source_roots=plugin_source_roots,
-            connection_type_id=authority.connection_type_id,
-        )
-        if not default.available or default.connection is None:
-            raise ValueError("native_tool_check_unavailable")
-        with (
-            closing(connect_readonly_database(database_path(app_home))) as database,
-            sqlite_read_snapshot(database),
-        ):
-            record, connection_revision = SQLiteConnectionStore(
-                database
-            ).get_active_with_event_revision(default.connection.connection_id)
+        with storage_provider.session(readonly=True) as session, session.read_snapshot():
+            default = resolve_global_default_connection_in_session(
+                home=app_home,
+                plugin_source_roots=plugin_source_roots,
+                connection_type_id=authority.connection_type_id,
+                storage_session=session,
+            )
+            if not default.available or default.connection is None:
+                raise ValueError("native_tool_check_unavailable")
+            record, connection_revision = session.connections.get_active_with_event_revision(
+                default.connection.connection_id
+            )
             if any(
                 getattr(record, item.name) != getattr(default.connection, item.name)
                 for item in fields(record)

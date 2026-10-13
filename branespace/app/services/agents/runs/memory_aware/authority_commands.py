@@ -9,13 +9,17 @@ from branespace.app.services.agents.runs.memory_aware.dtos import (
 from branespace.app.services.agents.runs.memory_aware.profile_preparation import (
     _prepare_agent_run_memory_aware_profile,
 )
-from branespace.app.services.extensions.runtime import MountedPluginRuntime
+from branespace.app.services.extensions.runtime import (
+    MountedPluginRuntime,
+    current_runtime_loading_result,
+)
 from branespace.app.services.memory.operation_authority.authority_commands import (
     AUTHORITY_GRANT_FAILED_REASON,
     AUTHORITY_REVOKE_FAILED_REASON,
     MEMORY_OPERATION_AUTHORITY_GRANT_COMMAND,
     MEMORY_OPERATION_AUTHORITY_REVOKE_COMMAND,
     MemoryOperationAuthorityCommandError,
+    MemoryOperationAuthorityOutcomeUnknown,
     _grant_prepared_memory_operation_authority,
     _require_command_allowed,
     _revoke_prepared_memory_operation_authority,
@@ -24,10 +28,12 @@ from branespace.app.services.memory.operation_contracts.dtos import (
     MemoryOperationAuthorityCommandResult,
 )
 from branespace.bootstrap.home.paths import resolve_home
+from branespace.kernel.ports.agents.conversation_storage import ConversationStorageProvider
 
 
 def grant_memory_aware_agent_run_recall_authority(
     *,
+    storage_provider: ConversationStorageProvider,
     home: Path | None,
     profile_plan: MemoryAwareAgentRunProfilePlan,
     memory_provider_id: str,
@@ -40,6 +46,7 @@ def grant_memory_aware_agent_run_recall_authority(
     actor_id: str | None = None,
 ) -> MemoryOperationAuthorityCommandResult:
     return _change_memory_aware_agent_run_authority(
+        storage_provider=storage_provider,
         operation="grant",
         role="recall",
         home=home,
@@ -57,6 +64,7 @@ def grant_memory_aware_agent_run_recall_authority(
 
 def revoke_memory_aware_agent_run_recall_authority(
     *,
+    storage_provider: ConversationStorageProvider,
     home: Path | None,
     profile_plan: MemoryAwareAgentRunProfilePlan,
     memory_provider_id: str,
@@ -69,6 +77,7 @@ def revoke_memory_aware_agent_run_recall_authority(
     actor_id: str | None = None,
 ) -> MemoryOperationAuthorityCommandResult:
     return _change_memory_aware_agent_run_authority(
+        storage_provider=storage_provider,
         operation="revoke",
         role="recall",
         home=home,
@@ -86,6 +95,7 @@ def revoke_memory_aware_agent_run_recall_authority(
 
 def grant_memory_aware_agent_run_observe_authority(
     *,
+    storage_provider: ConversationStorageProvider,
     home: Path | None,
     profile_plan: MemoryAwareAgentRunProfilePlan,
     memory_provider_id: str,
@@ -98,6 +108,7 @@ def grant_memory_aware_agent_run_observe_authority(
     actor_id: str | None = None,
 ) -> MemoryOperationAuthorityCommandResult:
     return _change_memory_aware_agent_run_authority(
+        storage_provider=storage_provider,
         operation="grant",
         role="observe",
         home=home,
@@ -115,6 +126,7 @@ def grant_memory_aware_agent_run_observe_authority(
 
 def revoke_memory_aware_agent_run_observe_authority(
     *,
+    storage_provider: ConversationStorageProvider,
     home: Path | None,
     profile_plan: MemoryAwareAgentRunProfilePlan,
     memory_provider_id: str,
@@ -127,6 +139,7 @@ def revoke_memory_aware_agent_run_observe_authority(
     actor_id: str | None = None,
 ) -> MemoryOperationAuthorityCommandResult:
     return _change_memory_aware_agent_run_authority(
+        storage_provider=storage_provider,
         operation="revoke",
         role="observe",
         home=home,
@@ -144,6 +157,7 @@ def revoke_memory_aware_agent_run_observe_authority(
 
 def _change_memory_aware_agent_run_authority(
     *,
+    storage_provider: ConversationStorageProvider,
     operation: str,
     role: str,
     home: Path | None,
@@ -173,6 +187,7 @@ def _change_memory_aware_agent_run_authority(
             or type(mounted_runtime) is not MountedPluginRuntime
         ):
             raise ValueError
+        authority_runtime = current_runtime_loading_result(mounted_runtime)
         profile_plan.__post_init__()
         prepared = _prepare_agent_run_memory_aware_profile(
             app_home=app_home,
@@ -190,8 +205,12 @@ def _change_memory_aware_agent_run_authority(
             else prepared._observe_participant(provider_id=memory_provider_id)
         )
         prepared._revalidate_for_authority()
+        if current_runtime_loading_result(mounted_runtime) is not authority_runtime:
+            raise MemoryOperationAuthorityCommandError(failure_reason)
         if operation == "grant":
             result = _grant_prepared_memory_operation_authority(
+                runtime_snapshot=authority_runtime,
+                storage_provider=storage_provider,
                 home=app_home,
                 prepared=participant,
                 command_origin=command_origin,
@@ -199,12 +218,19 @@ def _change_memory_aware_agent_run_authority(
             )
         else:
             result = _revoke_prepared_memory_operation_authority(
+                runtime_snapshot=authority_runtime,
+                storage_provider=storage_provider,
                 home=app_home,
                 prepared=participant,
                 command_origin=command_origin,
                 actor_id=actor_id,
             )
-        prepared._revalidate_for_authority()
+        try:
+            prepared._revalidate_for_authority()
+        except Exception:
+            raise MemoryOperationAuthorityOutcomeUnknown(
+                f"Memory operation authority {operation} outcome is unknown."
+            ) from None
         return result
     except MemoryOperationAuthorityCommandError:
         raise

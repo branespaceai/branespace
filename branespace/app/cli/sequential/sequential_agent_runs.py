@@ -26,7 +26,6 @@ from branespace.app.services.agents.runs.core import (
     AgentRunInspectionProfileKind,
     AgentRunInspectionResult,
     ProfileAwareAgentRunInspectionResult,
-    inspect_agent_run_by_profile,
 )
 from branespace.app.services.agents.runs.sequential.preparation.initial.cli_approval import (
     approve_sequential_run_challenge_from_local_controlling_terminal,
@@ -426,10 +425,10 @@ def run_agent_runs_sequential_approve(args: argparse.Namespace) -> int:
     return 0 if state is SequentialRunApprovalDecisionResultState.APPROVED else 1
 
 
-def run_agent_runs_inspect(args: argparse.Namespace) -> int:
+def run_agent_runs_inspect(args: argparse.Namespace, *, inspector: Callable) -> int:
     try:
         after_sequence, page_limit = agent_run_inspection_paging_from_args(args)
-        result = inspect_agent_run_by_profile(
+        result = inspector(
             home=args.home,
             job_id=args.job_id,
             after_sequence=after_sequence,

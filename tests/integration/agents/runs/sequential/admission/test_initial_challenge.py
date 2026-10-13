@@ -11,6 +11,7 @@ from unittest.mock import patch
 from branespace.app.runtime.computer.execution_terminal import (
     ComputerExecutionControllingTerminalUnavailableError,
 )
+from branespace.app.runtime.storage.selection import initialize_selected_core
 from branespace.app.services.agents.runs.sequential.preparation.initial import challenge as service
 from branespace.app.services.agents.runs.sequential.preparation.initial import (
     persistence as challenge_persistence,
@@ -78,7 +79,6 @@ from branespace.kernel.ports.computer.computer_executions import (
 from tests.integration.agents.runs.sequential.execution.test_session_initialization import (
     _binding,
     _computer_profile,
-    _initialized_home,
 )
 from tests.support.computer.persistence.sqlite import (
     _prepared_challenge as _prepared_direct_challenge,
@@ -604,7 +604,7 @@ class SequentialAgentInitialChallengeTests(unittest.TestCase):
                     "plan",
                 }.isdisjoint(columns)
             )
-            self.assertEqual(event_count, 0)
+            self.assertEqual(event_count, 6)
             _assert_no_lifecycle(self, fixture.app_home)
 
             restarted_row = read_durable_sequential_run_challenge(
@@ -687,7 +687,8 @@ class _Terminal:
 
 
 def _prepared_fixture(tmpdir: Path) -> _Fixture:
-    app_home = _initialized_home(tmpdir)
+    app_home = tmpdir / ".branespace"
+    initialize_selected_core(app_home)
     descriptor = _descriptor(resource_reference="00000000-0000-4000-8000-000000000004")
     binding_payload = dict(_binding().payload)
     computer = dict(binding_payload["computer_binding"])
@@ -895,7 +896,20 @@ def _lifecycle_counts(connection: object) -> tuple[int, int, int, int]:
 def _assert_no_lifecycle(test: unittest.TestCase, app_home: Path) -> None:
     with closing(connect_existing_database(database_path(app_home))) as connection:
         test.assertEqual(_lifecycle_counts(connection), (0, 0, 0, 0))
-        test.assertEqual(connection.execute("SELECT COUNT(*) FROM events").fetchone()[0], 0)
+        test.assertEqual(
+            tuple(
+                row[0]
+                for row in connection.execute("SELECT event_type FROM events ORDER BY sequence")
+            ),
+            (
+                "kernel.brane.created",
+                "kernel.storage.initialized.v1",
+                "kernel.brane.created",
+                "kernel.brane.created",
+                "kernel.relation.created",
+                "kernel.identity.local_initialized.v1",
+            ),
+        )
 
 
 if __name__ == "__main__":

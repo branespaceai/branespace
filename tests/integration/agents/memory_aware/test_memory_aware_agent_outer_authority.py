@@ -38,6 +38,7 @@ class MemoryAwareAgentOuterAuthorityTests(unittest.TestCase):
 
                 self.assertIs(
                     _inspect_agent_run_memory_aware_outer_authority(
+                        storage_provider=fixture.mounted_runtime.loading_result._publication_metadata.storage_provider,
                         app_home=fixture.app_home,
                         binding=binding,
                         authority_scope=authority_scope,
@@ -55,6 +56,7 @@ class MemoryAwareAgentOuterAuthorityTests(unittest.TestCase):
                 )
                 self.assertIs(
                     _inspect_agent_run_memory_aware_outer_authority(
+                        storage_provider=fixture.mounted_runtime.loading_result._publication_metadata.storage_provider,
                         app_home=fixture.app_home,
                         binding=binding,
                         authority_scope=authority_scope,
@@ -84,6 +86,7 @@ class MemoryAwareAgentOuterAuthorityTests(unittest.TestCase):
 
                 self.assertIs(
                     _inspect_agent_run_memory_aware_outer_authority(
+                        storage_provider=fixture.mounted_runtime.loading_result._publication_metadata.storage_provider,
                         app_home=fixture.app_home,
                         binding=binding,
                         authority_scope=authority_scope,
@@ -99,6 +102,7 @@ class MemoryAwareAgentOuterAuthorityTests(unittest.TestCase):
                 )
                 self.assertIs(
                     _inspect_agent_run_memory_aware_outer_authority(
+                        storage_provider=fixture.mounted_runtime.loading_result._publication_metadata.storage_provider,
                         app_home=fixture.app_home,
                         binding=binding,
                         authority_scope=authority_scope,

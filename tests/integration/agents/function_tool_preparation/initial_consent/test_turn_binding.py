@@ -47,6 +47,7 @@ from branespace.kernel.domain.tools.agent.authority.initial_consent import (
 from tests.integration.agents.function_tool_preparation.initial_consent import (
     test_initial_authority as fixture,
 )
+from tests.support.substrate.home import sqlite_session_arguments, sqlite_storage_provider
 from tools.repository.repository_paths import REPOSITORY_ROOT
 
 
@@ -66,7 +67,11 @@ class FunctionToolTurnBindingTests(unittest.TestCase):
         return self.f.owner.harness.events.list_events()
 
     def inspect(self, challenge):
-        return inspect_function_tool_run(home=self.home, job_id=challenge.payload["job_id"])
+        return inspect_function_tool_run(
+            storage_provider=sqlite_storage_provider(self.home),
+            home=self.home,
+            job_id=challenge.payload["job_id"],
+        )
 
     def cancel(self):
         return self.sessions.cancel_turn(
@@ -252,8 +257,7 @@ class FunctionToolTurnBindingTests(unittest.TestCase):
                 computer_proof=proof,
                 worker=worker,
                 session_id=str(uuid4()),
-                connection=connection,
-                transactions=transactions,
+                **sqlite_session_arguments(connection, transactions),
             )
             try:
                 self.assertEqual(live._turn, initialized.custody._turn)

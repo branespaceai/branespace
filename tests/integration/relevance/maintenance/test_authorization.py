@@ -9,6 +9,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
+from branespace.app.runtime.storage.selection import initialize_selected_core
 from branespace.app.services.relevance.maintenance.contracts import (
     RelevanceHostProjectionMaintenanceUnavailable,
 )
@@ -26,12 +27,8 @@ from branespace.data_layer.sqlite.database.manager import (
     SQLiteDatabaseSessionFactory,
     connect_existing_database,
     database_path,
-    initialize_database,
 )
 from branespace.data_layer.sqlite.extensions.runtime.store import SQLiteRuntimeStore
-from branespace.data_layer.sqlite.governance.permissions.scoped_store import (
-    SQLiteScopedPermissionGrantStore,
-)
 from branespace.data_layer.sqlite.relevance.projections.store import (
     SQLiteRelevanceHostProjectionCoordinationStore,
 )
@@ -46,7 +43,9 @@ from branespace.kernel.domain.relevance.host_projection_jobs import (
     RelevanceHostProjectionLifecycleState,
 )
 from branespace.kernel.services.extensions.runtime.service import RuntimeService
+from branespace.kernel.services.permissions.scoped_grants import ScopedPermissionGrantService
 from tests.integration.relevance.maintenance._fixtures import NOW, metadata
+from tests.support.substrate.home import sqlite_storage_provider
 from tests.unit.relevance.test_host_projection_maintenance_authority import _scope
 
 
@@ -56,8 +55,9 @@ class _AuthorizationOnlyService(RelevanceHostProjectionMaintenanceService):
         self._database_sessions = SQLiteDatabaseSessionFactory(database_path(home))
         self._job_custody = RelevanceHostProjectionJobCustody(
             home,
-            database_sessions=self._database_sessions,
+            storage_provider=sqlite_storage_provider(home),
         )
+        self._storage = self._job_custody._storage
         self._clock = lambda: datetime(2026, 9, 4, 12, tzinfo=UTC)
         self._planner = SimpleNamespace(
             prepare_for_record=lambda *_args, **_kwargs: (_ for _ in ()).throw(
@@ -70,7 +70,7 @@ class HostProjectionMaintenanceAuthorizationTests(unittest.TestCase):
     def setUp(self) -> None:
         self.temporary_directory = tempfile.TemporaryDirectory()
         self.home = Path(self.temporary_directory.name)
-        initialize_database(self.home)
+        initialize_selected_core(self.home)
         self.database_sessions = SQLiteDatabaseSessionFactory(database_path(self.home))
         self.scope = _scope()
 
@@ -82,7 +82,7 @@ class HostProjectionMaintenanceAuthorizationTests(unittest.TestCase):
         self._grant()
         acquired = RelevanceHostProjectionJobCustody(
             self.home,
-            database_sessions=self.database_sessions,
+            storage_provider=sqlite_storage_provider(self.home),
         ).acquire_job(
             record=first,
             authority_scope=self.scope,
@@ -94,7 +94,7 @@ class HostProjectionMaintenanceAuthorizationTests(unittest.TestCase):
         self._revoke()
         invalidated = RelevanceHostProjectionJobCustody(
             self.home,
-            database_sessions=self.database_sessions,
+            storage_provider=sqlite_storage_provider(self.home),
         ).invalidate_if_maintenance_unauthorized(record=acquired, now=NOW)
         assert invalidated is not None
         self.assertIs(
@@ -109,7 +109,7 @@ class HostProjectionMaintenanceAuthorizationTests(unittest.TestCase):
         self._grant()
         result = RelevanceHostProjectionJobCustody(
             self.home,
-            database_sessions=self.database_sessions,
+            storage_provider=sqlite_storage_provider(self.home),
         ).invalidate_if_maintenance_unauthorized(record=record, now=NOW)
         self.assertIsNone(result)
         self.assertIs(
@@ -268,28 +268,36 @@ class HostProjectionMaintenanceAuthorizationTests(unittest.TestCase):
 
     def _grant(self, authority_scope=None) -> None:
         scope = self.scope if authority_scope is None else authority_scope
-        with closing(connect_existing_database(database_path(self.home))) as connection:
+        with sqlite_storage_provider(self.home).session() as session:
             grant = scope.grant
-            SQLiteScopedPermissionGrantStore(connection).grant(
+            ScopedPermissionGrantService(
+                grants=session.scoped_permissions,
+                events=session.events,
+                transactions=session.transactions,
+            ).grant(
                 caller_plugin_id=grant.caller_plugin_id,
                 capability_name=grant.capability_name,
                 risk_class=grant.risk_class,
                 authority_scope_schema_id=grant.authority_scope_schema_id,
                 authority_scope=scope.payload,
                 authority_scope_digest=scope.digest,
-                granted_by="test",
+                actor_id="test",
             )
 
     def _revoke(self) -> None:
-        with closing(connect_existing_database(database_path(self.home))) as connection:
+        with sqlite_storage_provider(self.home).session() as session:
             grant = self.scope.grant
-            SQLiteScopedPermissionGrantStore(connection).revoke(
+            ScopedPermissionGrantService(
+                grants=session.scoped_permissions,
+                events=session.events,
+                transactions=session.transactions,
+            ).revoke(
                 caller_plugin_id=grant.caller_plugin_id,
                 capability_name=grant.capability_name,
                 risk_class=grant.risk_class,
                 authority_scope_schema_id=grant.authority_scope_schema_id,
                 authority_scope_digest=self.scope.digest,
-                revoked_by="test",
+                actor_id="test",
             )
 
     def _record(self, job_id: str):

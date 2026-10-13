@@ -1,0 +1,1 @@
+"""Native SQLServer connections persistence."""

@@ -55,6 +55,8 @@ class PublishedSequentialExecutionTests(unittest.TestCase):
                 replace(children[0], caller_activation=children[0].provider_activation)
             with self.assertRaises(ValueError):
                 replace(children[0], _publication=None)
+            with self.assertRaises(ValueError):
+                replace(children[0], _storage_provider=None)
             gates = ComputerExecutionProcessGates()
             try:
                 with (

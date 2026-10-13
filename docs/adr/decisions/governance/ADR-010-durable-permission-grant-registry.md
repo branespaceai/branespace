@@ -6,6 +6,10 @@ Date: 2026-06-16
 
 Accepted
 
+Amended by ADR-175 on 2026-10-05: explicit grants are Core-owned local policy persisted through the selected admitted Core storage adapter; authority, tuple, lifecycle, risk and recovery rules remain unchanged.
+
+Amended by ADR-173 on 2026-10-05 for conjunctive principal/resource authority around existing capability grants; a matching plugin tuple grants no cross-principal access.
+
 Amended by ADR-159 on 2026-09-06: only the fixed critical providerless Agent-use gate uses exact active Agent package/context-v2/worker compatibility instead of provider prerequisites; the delegated leaf substitutes only its Run-sealed exact consumer requirement, retaining its own scoped grant.
 
 ## Context
@@ -17,8 +21,13 @@ plugin lifecycle, provider selection, and invocation.
 
 ## Decision
 
-Explicit permission grants are SQLite-backed local policy state. Plugin
-manifests have no top-level `permissions` field. `capabilities.requires`
+Explicit permission grants are Core-owned local policy persisted through the
+selected admitted Core storage adapter under ADR-175. Durable permission
+transition events are canonical; current grant rows project those facts. Adapter
+selection creates no additional grant authority or separate local policy store.
+SQLite remains the bundled default implementation of these semantics.
+
+Plugin manifests have no top-level `permissions` field. `capabilities.requires`
 declares only the maximum request intent of a caller, and a provider's admitted
 capability descriptor supplies the trusted risk class.
 

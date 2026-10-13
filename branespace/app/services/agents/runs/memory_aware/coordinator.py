@@ -15,7 +15,6 @@ from branespace.app.services.agents.runs.core.model_child import (
 from branespace.app.services.agents.runs.core.terminal_values import (
     LIFECYCLE_INVALID_REASON,
     OUTCOME_UNKNOWN_REASON,
-    TERMINALIZATION_UNAVAILABLE_REASON,
     lifecycle_identity,
 )
 from branespace.app.services.agents.runs.core.terminalization import (
@@ -33,6 +32,7 @@ from branespace.app.services.agents.runs.memory_aware.callback_results import (
     _exact_selection_stop,
     _HostEffectCapture,
     _is_canonical_uuid,
+    _nonterminal_result,
     _result,
     _snapshot_is_coherent,
     _validated_failure_reason,
@@ -110,6 +110,7 @@ from branespace.kernel.domain.capabilities.capability_invocations import (
 )
 from branespace.kernel.domain.models.model_inference import MODEL_INFER_CAPABILITY_NAME
 from branespace.kernel.domain.substrate.events import Event
+from branespace.kernel.ports.substrate.native_stats import NativeStatsRepository
 from branespace.kernel.ports.substrate.secrets import SecretVault
 from branespace.kernel.services.agent_runs import agent_run_initialized_prefix_matches
 
@@ -186,6 +187,7 @@ def _coordinate_agent_run_memory_aware_execution(
     request: AgentRunRequest,
     agent_run_invocation_id: str,
     vault: SecretVault | None,
+    native_stats_repository: NativeStatsRepository | None = None,
 ) -> _AgentRunMemoryAwareCoordinationResult:
     """Consume one fully admitted owner through the exact Memory-aware profile."""
 
@@ -196,6 +198,7 @@ def _coordinate_agent_run_memory_aware_execution(
     if type(prepared_execution) is not _PreparedAgentRunMemoryAwareExecution:
         raise TypeError(_COORDINATOR_UNAVAILABLE_REASON)
     return prepared_execution._coordinate(
+        native_stats_repository=native_stats_repository,
         _guard=_MEMORY_AWARE_COORDINATOR_GUARD,
         request=request,
         agent_run_invocation_id=agent_run_invocation_id,
@@ -218,6 +221,7 @@ def _coordinate_owned_agent_run_memory_aware_execution(
     request: AgentRunRequest,
     agent_run_invocation_id: str,
     vault: SecretVault | None,
+    native_stats_repository: NativeStatsRepository | None = None,
 ) -> _AgentRunMemoryAwareCoordinationResult:
     from branespace.app.services.agents.runs.memory_aware.execution import (
         _AgentRunMemoryAwareExecutionAuthorityDenied,
@@ -391,6 +395,7 @@ def _coordinate_owned_agent_run_memory_aware_execution(
             raise _ExpectedHostCallbackStop(_COORDINATOR_UNAVAILABLE_REASON)
 
         selection = _write_agent_run_memory_selection(
+            storage_provider=mounted_runtime.loading_result._publication_metadata.storage_provider,
             app_home=app_home,
             lifecycle=lifecycle,
             agent_run_invocation_id=agent_run_invocation_id,
@@ -407,6 +412,7 @@ def _coordinate_owned_agent_run_memory_aware_execution(
         assert selection.selection_event is not None
 
         attempt = _invoke_bound_model_after_selection(
+            native_stats_repository=native_stats_repository,
             execution_owner=execution_owner,
             app_home=app_home,
             source_roots=source_roots,
@@ -545,6 +551,7 @@ def _invoke_bound_model_after_selection(
     selection_event: Event,
     payload: dict[str, Any],
     vault: SecretVault | None,
+    native_stats_repository: NativeStatsRepository | None = None,
 ) -> AgentRunBoundModelAttemptResult:
     try:
         request = build_agent_run_bound_model_inference_request(
@@ -565,6 +572,7 @@ def _invoke_bound_model_after_selection(
     agent_provider = binding.payload["agent_provider"]
     try:
         child = prepare_model_inference_provider_invocation(
+            native_stats_repository=native_stats_repository,
             home=app_home,
             caller_plugin_id=agent_provider["provider_plugin_id"],
             command_origin=initiator.command_origin,
@@ -971,29 +979,3 @@ def _initialized_prefix_is_exact(
         )
     except Exception:
         return False
-
-
-def _nonterminal_result(
-    *,
-    app_home: Path,
-    lifecycle: AgentRunLifecycle,
-    invocation_id: str,
-    attempt: AgentRunBoundModelAttemptResult | None,
-    terminal_state: str,
-) -> _AgentRunMemoryAwareCoordinationResult:
-    return _result(
-        app_home=app_home,
-        state=("outcome_unknown" if terminal_state == "outcome_unknown" else "unavailable"),
-        reason=(
-            OUTCOME_UNKNOWN_REASON
-            if terminal_state == "outcome_unknown"
-            else (
-                LIFECYCLE_INVALID_REASON
-                if terminal_state == "structural_invalid"
-                else TERMINALIZATION_UNAVAILABLE_REASON
-            )
-        ),
-        invocation_id=invocation_id,
-        lifecycle=lifecycle,
-        attempt=attempt,
-    )

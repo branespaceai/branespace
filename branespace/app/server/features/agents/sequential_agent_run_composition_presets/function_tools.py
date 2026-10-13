@@ -58,13 +58,19 @@ def compose_preset_endpoints(
     *,
     presenter_registry=None,
     shell_origin=None,
+    storage_context=None,
 ) -> tuple[AppSequentialAgentRunCompositionPresetEndpoint, AppFunctionToolPresetEndpoint]:
     """Keep the legacy and opt-in surfaces on the same explicitly mounted host."""
     options = dict(
         app_home=app_home, plugin_source_roots=plugin_source_roots, mounted_runtime=mounted_runtime
     )
-    return AppSequentialAgentRunCompositionPresetEndpoint(**options), AppFunctionToolPresetEndpoint(
-        **options, presenter_registry=presenter_registry, shell_origin=shell_origin
+    return AppSequentialAgentRunCompositionPresetEndpoint(
+        **options, storage_context=storage_context
+    ), AppFunctionToolPresetEndpoint(
+        **options,
+        presenter_registry=presenter_registry,
+        shell_origin=shell_origin,
+        storage_provider=None if storage_context is None else storage_context.provider,
     )
 
 
@@ -77,20 +83,26 @@ class AppFunctionToolPresetEndpoint:
         mounted_runtime: MountedPluginRuntime | None = None,
         presenter_registry=None,
         shell_origin=None,
+        storage_provider,
+        expected_history=None,
     ) -> None:
         self._home = app_home
+        self._storage_provider = storage_provider
         self.remote_tools = (
             AppRemoteToolEndpoint(
                 app_home=app_home,
                 plugin_source_roots=plugin_source_roots,
                 mounted_runtime=mounted_runtime,
                 presenter_registry=presenter_registry,
+                storage_provider=storage_provider,
             )
             if type(mounted_runtime) is MountedPluginRuntime
             else None
         )
         self._service = FunctionToolPresetService(
             home=app_home,
+            storage_provider=storage_provider,
+            expected_history=expected_history,
             plugin_source_roots=plugin_source_roots,
             mounted_runtime=mounted_runtime,
             remote_catalog=None if self.remote_tools is None else self.remote_tools.catalog,
@@ -211,7 +223,9 @@ class AppFunctionToolPresetEndpoint:
         return _projection(
             result,
             connection_ids=saved_tool_connection_ids(
-                home=self._home, bindings=result.function_tool_bindings
+                home=self._home,
+                bindings=result.function_tool_bindings,
+                storage_provider=self._storage_provider,
             ),
         )
 

@@ -21,13 +21,13 @@ from branespace.app.services.governance.authorizations.ceremony.metadata_admissi
     OAuthMetadataEffectAdmission,
 )
 from branespace.app.services.governance.authorizations.custody.metadata import OAuthMetadataCustody
+from branespace.data_layer.authorization_journal.metadata_effects import (
+    AuthorizationMetadataEffectStore,
+)
 from branespace.data_layer.sqlite.database.manager import connect_existing_database
 from branespace.data_layer.sqlite.governance.authorizations.ceremonies import (
     AuthorizationCeremonyConflict,
     AuthorizationCeremonyUnavailable,
-)
-from branespace.data_layer.sqlite.governance.authorizations.metadata_effects import (
-    SQLiteAuthorizationMetadataEffectStore,
 )
 from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
 from branespace.kernel.domain.substrate.json_values import to_json_compatible
@@ -108,7 +108,7 @@ class MetadataEffectJournalTests(unittest.TestCase):
         self.admission = OAuthMetadataEffectAdmission(
             self.runtime, require_parents_current=self.require_effect
         )
-        self.effects = SQLiteAuthorizationMetadataEffectStore(
+        self.effects = AuthorizationMetadataEffectStore(
             self.store,
             require_effect_current=self.admission.require_current,
             require_result=self.require_result,
@@ -326,7 +326,7 @@ class MetadataEffectJournalTests(unittest.TestCase):
             self.effects.get(authorization_id=uid(2), effect_id=first.record.payload["effect_id"]),
             dispatched,
         )
-        denied = SQLiteAuthorizationMetadataEffectStore(
+        denied = AuthorizationMetadataEffectStore(
             self.store, require_effect_current=lambda *_: True, require_result=lambda *_: None
         )
         with (
@@ -395,7 +395,7 @@ class MetadataEffectJournalTests(unittest.TestCase):
                     args[-1], connection=db
                 ),
             )
-            effects = SQLiteAuthorizationMetadataEffectStore(
+            effects = AuthorizationMetadataEffectStore(
                 store,
                 require_effect_current=admission.require_current,
                 require_result=lambda *_: None,
@@ -417,7 +417,7 @@ class MetadataEffectJournalTests(unittest.TestCase):
             db.execute("PRAGMA foreign_keys = ON")
             tx = SQLiteUnitOfWork(db)
             store = self.make_store(db, tx)
-            effects = SQLiteAuthorizationMetadataEffectStore(
+            effects = AuthorizationMetadataEffectStore(
                 store, require_effect_current=lambda *_: None, require_result=lambda *_: None
             )
             db.lose_commit = True

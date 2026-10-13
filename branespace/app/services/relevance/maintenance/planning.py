@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable, Iterable
+from contextlib import contextmanager
 from dataclasses import replace
 from pathlib import Path
 
@@ -20,8 +21,7 @@ from branespace.app.services.extensions.domain_records.catalog import (
     list_activated_domain_record_types,
 )
 from branespace.app.services.extensions.management.lifecycle.queries import (
-    activation_statuses_for_home,
-    lifecycle_records_for_home,
+    configuration_facts_for_session,
 )
 from branespace.app.services.extensions.management.settings import PluginSettingsQueryError
 from branespace.app.services.extensions.runtime.facets.relevance_projection_worker_facets import (
@@ -34,12 +34,6 @@ from branespace.app.services.extensions.runtime.facets.relevance_provider_facets
 )
 from branespace.app.services.extensions.runtime.mounted.mount import MountedPluginRuntime
 from branespace.bootstrap.home.paths import resolve_home
-from branespace.data_layer.sqlite.database.manager import (
-    DatabaseSessionFactory,
-)
-from branespace.data_layer.sqlite.relevance.projections.store import (
-    SQLiteRelevanceHostProjectionCoordinationStore,
-)
 from branespace.kernel.domain.extensions.domain_record_authorities import (
     DomainRecordAuthorityKind,
 )
@@ -58,6 +52,8 @@ from branespace.kernel.domain.relevance.host_projection_jobs import (
 from branespace.kernel.domain.relevance.host_projection_maintenance_authority import (
     RelevanceHostProjectionMaintenanceAuthorityScope,
 )
+from branespace.kernel.domain.substrate.storage import CoreStorageUnavailable
+from branespace.kernel.ports.agents.conversation_storage import ConversationStorageError
 from branespace.kernel.ports.relevance.relevance_projections import (
     RelevanceHostProjectionCoordinationRecord,
 )
@@ -66,6 +62,7 @@ from branespace.kernel.services.extensions.plugins.activated_contracts import (
     currently_activated_plugin_manifests,
 )
 
+from ..persistence.projections import RelevanceProjectionStorage
 from ..sources.canonical import is_message_source, resolve_canonical_source_authority
 from ..sources.catalog import RelevanceSourceCatalogUnavailable, list_activated_relevance_sources
 from ..sources.coordinates import (
@@ -107,7 +104,6 @@ class RelevanceHostProjectionPlanner:
         app_home: Path,
         plugin_source_roots: Iterable[Path],
         mounted_runtime: MountedPluginRuntime,
-        database_sessions: DatabaseSessionFactory,
         resolve_embedding_preplan: RelevanceHostProjectionEmbeddingPreplanResolver,
         complete_provider_plan: RelevanceHostProjectionProviderPlanCompleter,
     ) -> None:
@@ -116,11 +112,24 @@ class RelevanceHostProjectionPlanner:
             Path(root).expanduser().resolve() for root in plugin_source_roots
         )
         self._mounted_runtime = mounted_runtime
-        self._database_sessions = database_sessions
+        self._storage = RelevanceProjectionStorage(
+            self._app_home,
+            mounted_runtime=mounted_runtime,
+        )
         if not callable(resolve_embedding_preplan) or not callable(complete_provider_plan):
             raise ValueError("relevance projection planner composition is unavailable")
         self._resolve_embedding_preplan = resolve_embedding_preplan
         self._complete_provider_plan = complete_provider_plan
+
+    @contextmanager
+    def _read_storage(self):
+        try:
+            with self._storage.open(readonly=True) as storage, storage.snapshot():
+                yield storage
+        except (CoreStorageUnavailable, ConversationStorageError) as exc:
+            raise RelevanceHostProjectionMaintenanceUnavailable(
+                "relevance maintenance storage is unavailable"
+            ) from exc
 
     def source_catalogs(
         self,
@@ -129,14 +138,17 @@ class RelevanceHostProjectionPlanner:
         dict[str, tuple[ActivatedDomainRecordType, ...]],
     ]:
         try:
-            sources = list_activated_relevance_sources(
-                app_home=self._app_home,
-                plugin_source_roots=self._plugin_source_roots,
-            )
-            records = list_activated_domain_record_types(
-                app_home=self._app_home,
-                plugin_source_roots=self._plugin_source_roots,
-            )
+            with self._read_storage() as storage:
+                sources = list_activated_relevance_sources(
+                    app_home=self._app_home,
+                    plugin_source_roots=self._plugin_source_roots,
+                    storage_session=storage.source.session,
+                )
+                records = list_activated_domain_record_types(
+                    app_home=self._app_home,
+                    plugin_source_roots=self._plugin_source_roots,
+                    storage_session=storage.source.session,
+                )
         except (
             RelevanceSourceCatalogUnavailable,
             DomainRecordCatalogUnavailable,
@@ -164,8 +176,8 @@ class RelevanceHostProjectionPlanner:
         """
         _, sealed, coordinate = self._prepare_route_identity(source=source, records=records)
         admit_route(sealed, coordinate)
-        with self._database_sessions.readonly() as connection:
-            store = SQLiteRelevanceHostProjectionCoordinationStore(connection)
+        with self._read_storage() as storage:
+            store = storage.projections
             if (
                 store.get_build_for_source(
                     source_authority_id=coordinate.source_authority_id,
@@ -371,9 +383,9 @@ class RelevanceHostProjectionPlanner:
             raise RelevanceHostProjectionMaintenanceUnavailable(
                 "relevance projection generation is exhausted"
             )
-        with self._database_sessions.readonly() as connection:
+        with self._read_storage() as storage:
             reuse_record = promoted_source_generation(
-                SQLiteRelevanceHostProjectionCoordinationStore(connection),
+                storage.projections,
                 sealed_route=sealed,
                 source_coordinate=coordinate,
             )
@@ -387,14 +399,16 @@ class RelevanceHostProjectionPlanner:
             )
 
             try:
-                reuse_source_proof = prove_promoted_source_compatibility(
-                    app_home=self._app_home,
-                    source=source,
-                    selected_authority=selected,
-                    sealed_route=sealed,
-                    source_coordinate=coordinate,
-                    promoted_record=reuse_record,
-                )
+                with self._read_storage() as storage:
+                    reuse_source_proof = prove_promoted_source_compatibility(
+                        app_home=self._app_home,
+                        source=source,
+                        selected_authority=selected,
+                        sealed_route=sealed,
+                        source_coordinate=coordinate,
+                        promoted_record=reuse_record,
+                        storage=storage,
+                    )
             except RelevanceSourceSemanticsChanged:
                 reuse_record = None
             else:
@@ -440,10 +454,8 @@ class RelevanceHostProjectionPlanner:
     ) -> int:
         if generation is not None:
             return generation
-        with self._database_sessions.readonly() as connection:
-            latest = SQLiteRelevanceHostProjectionCoordinationStore(
-                connection
-            ).get_latest_for_source_provider(
+        with self._read_storage() as storage:
+            latest = storage.projections.get_latest_for_source_provider(
                 source_authority_id=source_coordinate.source_authority_id,
                 source_corpus_id=source_coordinate.source_corpus_id,
                 source_plugin_id=source.source_plugin_id,
@@ -462,11 +474,18 @@ class RelevanceHostProjectionPlanner:
         SealedRelevanceRoute,
         RelevanceHostLocalSourceCoordinate,
     ]:
+        with self._read_storage() as storage:
+            return self._prepare_route_identity_in_snapshot(
+                source=source, records=records, storage=storage
+            )
+
+    def _prepare_route_identity_in_snapshot(self, *, source, records, storage):
         try:
             selected = resolve_canonical_source_authority(
                 app_home=self._app_home,
                 source=source,
                 records=records,
+                storage_session=storage.source.session,
             )
         except (DomainRecordAuthorityUnavailable, ValueError) as exc:
             if not isinstance(exc.__cause__, PluginSettingsQueryError):
@@ -510,10 +529,10 @@ class RelevanceHostProjectionPlanner:
                 raise ValueError
             sealed = resolution.sealed_route
             coordinate = resolve_core_local_domain_record_relevance_source_coordinate(
-                database_sessions=self._database_sessions,
                 source=source,
                 selected_authority=selected,
                 sealed_route=sealed,
+                source_storage=storage.source,
             )
         except RelevanceSourceCoordinateUnavailable as exc:
             raise RelevanceHostProjectionMaintenanceUnavailable(
@@ -689,11 +708,9 @@ class RelevanceHostProjectionPlanner:
             raise RelevanceHostProjectionRouteDrifted(
                 "exact relevance provider source is no longer unique"
             )
-        lifecycle_records, lifecycle_error = lifecycle_records_for_home(self._app_home)
-        activation_statuses, activation_error = activation_statuses_for_home(self._app_home)
-        if lifecycle_error is not None or activation_error is not None:
-            raise RelevanceHostProjectionMaintenanceUnavailable(
-                "exact relevance provider activation is unavailable"
+        with self._read_storage() as storage:
+            lifecycle_records, activation_statuses = configuration_facts_for_session(
+                storage.source.session
             )
         route = sealed_route.provider
         candidates = discover_activation_manifest_candidates(discovery)

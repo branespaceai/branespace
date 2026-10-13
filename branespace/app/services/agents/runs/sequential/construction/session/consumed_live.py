@@ -28,6 +28,9 @@ from branespace.app.services.agents.runs.sequential.construction.production.work
     _SequentialRunResponseConstructionWorkerLaunchComposition,
     _session_claim_deposit_attempt,
 )
+from branespace.app.services.agents.runs.sequential.inspection.selected import (
+    SelectedSequentialInspectionReader,
+)
 from branespace.app.services.agents.runs.sequential.preparation.session.initialization import (
     InitializedSequentialAgentSessionClaim,
     InitializedSequentialAgentSessionCustody,
@@ -56,6 +59,7 @@ _LIVE_UNAVAILABLE = "selected v2 consumed live Run custody is unavailable."
 
 @dataclass(frozen=True, slots=True, repr=False)
 class _SequentialRunResponseConstructionOperationFacts:
+    inspection_reader: object = field(repr=False)
     app_home: Path
     preflight: _SequentialResponseConstructionPreflightEvidence = field(repr=False)
     binding: SequentialAgentRunBinding = field(repr=False)
@@ -416,6 +420,9 @@ def _transfer_consumed_live_attempt(
                 plan_seal=plan_seal,
             )
             operation_facts = _SequentialRunResponseConstructionOperationFacts(
+                inspection_reader=SelectedSequentialInspectionReader(
+                    storage_provider=session._storage_provider, expected_history=session._history
+                ),
                 app_home=composition.app_home,
                 preflight=composition.preflight,
                 binding=composition.binding,

@@ -5,15 +5,7 @@ from pathlib import Path
 from typing import Any
 
 from branespace.bootstrap.adapters.object_store.local.store import LocalObjectStore
-from branespace.data_layer.sqlite.database.manager import (
-    SQLiteDatabaseSessionFactory,
-    database_path,
-)
-from branespace.data_layer.sqlite.feedback.store import SQLiteFeedbackStore
-from branespace.data_layer.sqlite.relevance.projections.message_source import (
-    MESSAGE_SOURCE_AUTHORITY_ID,
-    SQLiteMessageRelevanceSource,
-)
+from branespace.kernel.domain.relevance.message_source import MESSAGE_SOURCE_AUTHORITY_ID
 from branespace.kernel.domain.relevance.query_v1 import (
     MAX_RELEVANCE_QUERY_TEXT_CHARACTERS,
     MAX_RELEVANCE_QUERY_TEXT_UTF8_BYTES,
@@ -23,6 +15,11 @@ from branespace.kernel.domain.substrate.message_content import message_content_p
 from branespace.kernel.domain.substrate.objects import ObjectId
 
 from ..query.focus import read_completed_relevance_focus
+from .storage import (
+    relevance_source_storage,
+    require_relevance_storage_provider,
+    runtime_relevance_storage_binding,
+)
 
 
 class RelevanceQuerySourceAccess:
@@ -34,21 +31,49 @@ class RelevanceQuerySourceAccess:
         query: Mapping[str, Any],
         require_authority: Callable[[], bool],
         target_authority_id: str,
+        storage_provider,
+        expected_history=None,
+        mounted_runtime=None,
     ) -> None:
+        if mounted_runtime is not None:
+            storage_provider, expected_history = runtime_relevance_storage_binding(
+                mounted_runtime,
+                app_home,
+                provider=storage_provider,
+                expected_history=expected_history,
+            )
         self._home = app_home
         self._focus = dict(focus)
         self._query = dict(query)
         self._require_authority = require_authority
         self._target_authority_id = target_authority_id
-        self._sessions = SQLiteDatabaseSessionFactory(database_path(app_home))
+        self._storage_provider = require_relevance_storage_provider(storage_provider)
+        with (
+            relevance_source_storage(
+                provider=self._storage_provider,
+                readonly=True,
+                expected_history=expected_history,
+            ) as owner,
+            owner.snapshot(),
+        ):
+            owner.require_owned_conversation(self._focus["conversation_brane_id"])
+            self._history = owner.history
+
+    def _storage(self):
+        return relevance_source_storage(
+            provider=self._storage_provider,
+            readonly=True,
+            expected_history=self._history,
+        )
 
     def _require_current(self) -> None:
         if not self._require_authority():
             raise ValueError("relevance source authority expired")
         current = read_completed_relevance_focus(
-            app_home=self._home,
             focus_session_id=self._focus["conversation_brane_id"],
             focus_turn_id=None,
+            storage_provider=self._storage_provider,
+            expected_history=self._history,
         )
         if current.context_focus != self._focus or current.authority_query != self._query:
             raise ValueError("relevance focus changed")
@@ -59,8 +84,9 @@ class RelevanceQuerySourceAccess:
         if type(after) is not str or len(after) > 128 or type(include_text) is not bool:
             raise ValueError("relevance focus cursor is invalid")
         self._require_current()
-        with self._sessions.readonly() as connection:
-            page = SQLiteMessageRelevanceSource(connection).focus_page(
+        with self._storage() as owner, owner.snapshot():
+            owner.require_owned_conversation(self._focus["conversation_brane_id"])
+            page = owner.messages.focus_page(
                 self._focus["conversation_brane_id"], after=after, limit=limit
             )
         items = []
@@ -88,10 +114,11 @@ class RelevanceQuerySourceAccess:
                 total_bytes += size
             items.append(item)
             consumed = message.message_id
-        with self._sessions.readonly() as connection:
+        with self._storage() as owner, owner.snapshot():
+            owner.require_owned_conversation(self._focus["conversation_brane_id"])
             has_more = bool(
                 consumed
-                and SQLiteMessageRelevanceSource(connection).focus_page(
+                and owner.messages.focus_page(
                     self._focus["conversation_brane_id"],
                     after=consumed,
                     limit=1,
@@ -106,8 +133,9 @@ class RelevanceQuerySourceAccess:
 
     def read_feedback_page(self, *, after: str = "", limit: int = 256) -> dict[str, Any]:
         self._require_current()
-        with self._sessions.readonly() as connection:
-            page = SQLiteFeedbackStore(connection).context_page(
+        with self._storage() as owner, owner.snapshot():
+            owner.require_owned_conversation(self._focus["conversation_brane_id"])
+            page = owner.feedback.context_page(
                 actor_id="local.node.operator",
                 authority_id=MESSAGE_SOURCE_AUTHORITY_ID,
                 brane_id=self._focus["conversation_brane_id"],

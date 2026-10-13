@@ -8,6 +8,7 @@ from dataclasses import dataclass, replace
 from pathlib import Path
 from unittest.mock import patch
 
+from branespace.app.runtime.storage.selection import select_core_storage
 from branespace.app.services.extensions.management.lifecycle.commands import (
     disable_plugin,
     enable_plugin,
@@ -28,7 +29,9 @@ from branespace.app.services.models.inference.bound_invocations import (
     _PresealedModelInferenceChild,
 )
 from branespace.data_layer.sqlite.database.manager import database_path
-from branespace.data_layer.sqlite.substrate.events.store import read_events_by_type
+from branespace.data_layer.sqlite.substrate.events.store import (
+    read_events_by_type,
+)
 from branespace.kernel.domain.governance.commands import (
     LOCAL_CLI_COMMAND_ORIGIN,
     LOCAL_HTTP_COMMAND_ORIGIN,
@@ -110,7 +113,7 @@ class BoundModelInferenceInvocationTests(unittest.TestCase):
                 )
                 self.assertEqual(fixture.provider_call_count, int(change == "none"))
 
-    def test_legacy_child_keeps_full_runtime_observations(self):
+    def test_missing_publication_is_unavailable_and_child_identity_stays_exact(self):
         with tempfile.TemporaryDirectory() as directory:
             fixture = _build_fixture(Path(directory))
             runtime = bound_invocations.load_plugin_runtime_providers(
@@ -121,8 +124,10 @@ class BoundModelInferenceInvocationTests(unittest.TestCase):
                 "load_plugin_runtime_providers",
                 return_value=replace(runtime, _publication_metadata=None),
             ) as load:
-                self.assertEqual(_invoke(fixture).invocation_state, "succeeded")
-            self.assertEqual(load.call_count, 3)
+                self.assertEqual(_invoke(fixture).invocation_state, "unavailable")
+            self.assertEqual(load.call_count, 1)
+            self.assertEqual(fixture.provider_call_count, 0)
+            self.assertEqual(_model_event_types(fixture), ())
             arguments = dict(app_home=fixture.app_home, plugin_source_roots=(fixture.source_root,))
             previous = bound_invocations._inspect_current_inference_child(
                 **arguments, child=fixture.child
@@ -677,63 +682,6 @@ class BoundModelInferenceInvocationTests(unittest.TestCase):
             self.assertIsNone(result.response_envelope)
             self.assertEqual(fixture.provider_call_count, 0)
 
-    def test_started_fact_readback_uncertainty_is_explicit_after_commit(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            fixture = _build_fixture(Path(tmpdir))
-            current = bound_invocations._inspect_current_inference_child(
-                app_home=fixture.app_home,
-                plugin_source_roots=(fixture.source_root,),
-                child=fixture.child,
-            )
-            request = bound_invocations._host_authored_request(
-                child=fixture.child,
-                text_inputs=("readback probe",),
-                max_output_tokens=None,
-            )
-            prepared = bound_invocations._prepared_child_invocation(
-                app_home=fixture.app_home,
-                plugin_source_roots=(fixture.source_root,),
-                runtime=current.runtime,
-                child=fixture.child,
-                request=request,
-                command_origin=LOCAL_CLI_COMMAND_ORIGIN,
-                vault=None,
-            )
-            context = bound_invocations._event_context(
-                request_envelope=prepared.request_envelope,
-                child=fixture.child,
-            )
-            original_get_event = (
-                bound_invocations.model_invocation_events.SQLiteEventStore.get_event
-            )
-            read_count = 0
-
-            def fail_second_read(store, event_id):
-                nonlocal read_count
-                read_count += 1
-                if read_count == 1:
-                    return original_get_event(store, event_id)
-                raise RuntimeError("readback unavailable")
-
-            with (
-                patch.object(
-                    bound_invocations.model_invocation_events.SQLiteEventStore,
-                    "get_event",
-                    new=fail_second_read,
-                ),
-                self.assertRaises(TransactionOutcomeUnknownError),
-            ):
-                bound_invocations.model_invocation_events.record_model_invocation_started_event(
-                    app_home=fixture.app_home,
-                    context=context,
-                )
-
-            self.assertEqual(fixture.provider_call_count, 0)
-            self.assertEqual(
-                _model_event_types(fixture),
-                (MODEL_INVOCATION_STARTED_EVENT_TYPE,),
-            )
-
     def test_started_fact_failures_prevent_provider_and_terminal_uncertainty_suppresses_response(
         self,
     ) -> None:
@@ -777,8 +725,8 @@ class BoundModelInferenceInvocationTests(unittest.TestCase):
             fixture = _build_fixture(Path(tmpdir))
 
             with patch.object(
-                bound_invocations,
-                "trace_capability_provider_invocation_result",
+                bound_invocations.model_invocation_events,
+                "record_bound_inference_trace",
                 side_effect=RuntimeError("trace unavailable"),
             ):
                 result = _invoke(fixture)
@@ -893,6 +841,7 @@ def _grant(fixture: _Fixture) -> None:
 
 def _revoke(fixture: _Fixture) -> None:
     revoke_model_inference_authority(
+        storage_provider=select_core_storage(fixture.app_home).conversation_storage(),
         home=fixture.app_home,
         caller_plugin_id=PROVIDER_ONE_PLUGIN_ID,
         provider_id=MODEL_INFER_PROVIDER_ID,

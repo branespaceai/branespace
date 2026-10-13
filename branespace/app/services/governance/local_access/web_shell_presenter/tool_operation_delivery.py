@@ -18,6 +18,9 @@ from branespace.app.services.agents.tools.authority.operation_approval import (
     FunctionToolOperationApprovals,
     FunctionToolOperationReview,
 )
+from branespace.app.services.agents.tools.authority.operation_observation import (
+    FunctionToolApprovalObservationUnavailable,
+)
 from branespace.app.services.governance.local_access.web_shell_presenter import (
     WebShellPresenterProofRejectedError,
     WebShellPresenterUnavailableError,
@@ -127,6 +130,9 @@ class FunctionToolOperationPresenter:
                     except WebShellPresenterProofRejectedError:
                         self._complete(command, "rejected")
                         continue
+                    except FunctionToolApprovalObservationUnavailable:
+                        self._complete(command, "unavailable")
+                        continue
                     except FunctionToolOperationApprovalOutcomeUnknown:
                         self._publish("outcome_unknown", command.approval_id)
                         self._complete(command, "outcome_unknown")
@@ -135,7 +141,13 @@ class FunctionToolOperationPresenter:
                         self._complete(command, "unavailable")
                         raise
                 else:
-                    result = self._owner.refresh()
+                    try:
+                        result = self._owner.refresh()
+                    except FunctionToolApprovalObservationUnavailable:
+                        with self._condition:
+                            if self._queued is None and not self._closed:
+                                self._condition.wait(timeout=OWNER_RECHECK_SECONDS)
+                        continue
                 if type(result) is ToolOperationApproval or type(result) is ToolInvocationResult:
                     record = self._owner._last_acknowledged
                     if (

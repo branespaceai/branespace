@@ -7,13 +7,15 @@ from collections.abc import Callable, Iterable
 from contextlib import suppress
 from importlib.util import find_spec
 from pathlib import Path
-from types import FrameType
 from typing import Any
 from uuid import RFC_4122, UUID
 
 import branespace.app.services.agents.sessions as agent_sessions
 from branespace.app.runtime.inspection.status import local_status_service
+from branespace.app.server.application import local_storage
 from branespace.app.server.application.lifespan import AppServerLifespan
+from branespace.app.server.application.local_transport import run_local_uvicorn as _run_uvicorn
+from branespace.app.server.application.sequential import compose_sequential_http_commands
 from branespace.app.server.application.shell_launch import (
     SHELL_AUTHORITY_HANDOFF_CODE_ERROR as SHELL_AUTHORITY_HANDOFF_CODE_ERROR,
 )
@@ -44,43 +46,21 @@ from branespace.app.server.application.shell_launch import (
 )
 from branespace.app.server.features.extensions.update_setup.endpoint import compose_update_setup
 from branespace.app.server.features.governance.channel_setup.composition import (
-    AppChannelSetupEndpoint,
+    compose_channel_services,
 )
+from branespace.app.server.features.governance.local_access.identity import LocalIdentityReader
+from branespace.app.server.features.governance.local_access.managed_composition import (
+    compose_local_managed_services,
+)
+from branespace.app.server.features.substrate_inspection.storage import AppCoreStorageReader
 from branespace.app.services.agents.debugging.capture import AgentModelInputCaptureStore
-from branespace.app.services.agents.runs.sequential.execution.foreground.artifact_handoff import (
-    SequentialGeneratedArtifactHandoff,
-)
-from branespace.app.services.agents.runs.sequential.http.challenge.custody import (
-    SequentialHttpChallengeCustodyManager,
-)
-from branespace.app.services.agents.runs.sequential.http.commands.commands import (
-    SequentialHttpAgentRunCommandCoordinator,
-)
-from branespace.app.services.agents.runs.sequential.http.commands.idempotency import (
-    SequentialHttpIdempotencyCoordinator,
-)
-from branespace.app.services.agents.runs.sequential.http.commands.sqlite_metadata import (
-    SQLiteSequentialHttpDurableMetadataAdapter,
-)
-from branespace.app.services.agents.runs.sequential.http.construction.commands import (
-    SequentialHttpResponseConstructionCommandCoordinator,
-)
-from branespace.app.services.agents.runs.sequential.http.construction.production_owner import (
-    ProductionSequentialHttpResponseConstructionChallengeOwnerFactory,
-)
-from branespace.app.services.agents.runs.sequential.http.construction.sqlite_metadata import (
-    SQLiteSequentialHttpResponseConstructionMetadataAdapter,
-)
-from branespace.app.services.agents.runs.sequential.http.owner.live_execution import (
-    ProductionSequentialHttpConsumedRunExecutor,
-)
-from branespace.app.services.agents.runs.sequential.http.owner.production_owner import (
-    ProductionSequentialHttpChallengeOwnerFactory,
-)
 from branespace.app.services.agents.sessions.runtime.sequential_runtime import (
     ProductionAgentSessionSequentialRunner,
 )
 from branespace.app.services.computer_executions.custody.gates import ComputerExecutionProcessGates
+from branespace.app.services.extensions.management.lifecycle.activity import (
+    selected_agent_activity_reader,
+)
 from branespace.app.services.extensions.management.lifecycle.admission import (
     PluginLifecycleAdmission,
 )
@@ -127,24 +107,18 @@ from branespace.app.services.governance.local_access.web_shell_presenter import 
 from branespace.app.services.governance.local_access.web_shell_presenter import (
     generate_web_shell_presenter_handoff_code as _generate_web_shell_presenter_handoff_secret,
 )
-from branespace.app.services.governance.remote_channels.supervisor import ChannelHostSupervisor
 from branespace.app.services.memory.revectorizations.execution.wake_worker import (
     MemoryRevectorizationWakeWorker,
 )
 from branespace.app.services.onboarding.runtime_reconciliation import (
     reconcile_ready_profiles,
 )
+from branespace.app.services.onboarding.storage import onboarding_storage_from_selection
 from branespace.app.services.relevance.runtime.production import (
     create_production_relevance_composition,
 )
 from branespace.bootstrap.adapters.secrets.registry import default_secret_vault_registry
-from branespace.data_layer.sqlite.database.manager import database_path, inspect_database
-from branespace.data_layer.sqlite.extensions.plugins.agent_activity import (
-    has_pending_agent_activity,
-)
-from branespace.data_layer.sqlite.governance.local_shell_browser_bindings import (
-    SQLiteLocalShellBrowserBindingStore,
-)
+from branespace.bootstrap.storage.runtime import personal_storage_runtime
 
 from ..features.agents.agent_runs.composition import (
     AppAgentRunCommand,
@@ -187,13 +161,7 @@ from ..features.extensions.plugin_runtime.composition import (
 )
 from ..features.extensions.plugin_views.composition import AppPluginViewEndpoint
 from ..features.governance.agent_run_policy import AppAgentRunPolicyEndpoint
-from ..features.governance.capabilities.composition import (
-    AppCapabilityCatalogReader,
-    AppCapabilityInvocationCommand,
-    AppCapabilityInvocationPreflightReader,
-    AppCapabilityInvocationTraceReader,
-    AppLocalHttpCapabilityInvocationPreflightReader,
-)
+from ..features.governance.capabilities.composition import compose_capability_endpoints
 from ..features.governance.computer_delegation_policy import AppComputerDelegationPolicyEndpoint
 from ..features.governance.connections.composition import AppConnectionCommand, AppConnectionReader
 from ..features.governance.connections.oauth import compose_oauth_endpoint
@@ -295,10 +263,24 @@ def create_server_app(
     should_create_shell_authority_handoff = (
         enable_local_shell_authority_handoff or local_shell_authority_handoff_shell_url is not None
     )
+    selected_storage, conversation_storage, database_is_current = (
+        local_storage.compose_local_core_storage(app_home)
+    )
+    native_statistics = local_storage.optional_native_statistics(selected_storage)
+    onboarding_storage = onboarding_storage_from_selection(selected_storage)
+    profile_storage = local_storage.compose_sequential_profile_storage(
+        conversation_storage, full_personal=database_is_current
+    )
     mounted_runtime = load_and_mount_plugin_runtime(
+        storage_provider=conversation_storage,
+        native_stats_repository=native_statistics,
         home=app_home,
         plugin_source_roots=source_roots,
-        observation_recorder=AppPluginRuntimeObservationRecorder(app_home=app_home),
+        observation_recorder=(
+            AppPluginRuntimeObservationRecorder(storage_provider=conversation_storage)
+            if database_is_current
+            else None
+        ),
     )
     memory_revectorization_wake_worker = MemoryRevectorizationWakeWorker(
         app_home=app_home,
@@ -308,20 +290,15 @@ def create_server_app(
     computer_execution_process_gates = ComputerExecutionProcessGates()
     computer_execution_endpoint = AppComputerExecutionEndpoint(
         app_home=app_home,
+        storage_provider=conversation_storage,
         mounted_runtime=mounted_runtime,
         process_gates=computer_execution_process_gates,
-    )
-    database_inspection = inspect_database(database_path(app_home))
-    database_is_current = (
-        database_inspection.exists
-        and database_inspection.reachable
-        and database_inspection.migration_problem is None
     )
     if database_is_current:
         # Preserve diagnostics; policy and response-selection reads fail closed
         # while legacy custody cannot be converted canonically.
         with suppress(ComputerDelegationPolicyUnavailable):
-            initialize_computer_delegation_policy(home=app_home)
+            initialize_computer_delegation_policy(storage_provider=conversation_storage)
     secret_vault = default_secret_vault_registry()
     production_relevance = (
         create_production_relevance_composition(
@@ -333,17 +310,17 @@ def create_server_app(
         if database_is_current and relevance_federation_query_service is None
         else None
     )
-    # Keep diagnostics available for an uninitialized, unreachable, or
-    # migration-incompatible node without pretending that the optional
-    # operation-specific wake lane is running.
+    # Optional wake work still requires its admitted full personal profile.
     memory_wake_worker = memory_revectorization_wake_worker if database_is_current else None
     from branespace.surfaces.http.application.asgi import create_asgi_app
     from branespace.surfaces.http.application.services import HttpServices
 
     lifecycle_admission = PluginLifecycleAdmission(
-        has_pending_activity=lambda: has_pending_agent_activity(database_path(app_home)),
+        has_pending_activity=selected_agent_activity_reader(
+            app_home, storage_provider=conversation_storage
+        ),
     )
-    runtime_reader = AppRuntimeReader(app_home=app_home)
+    runtime_reader = AppRuntimeReader(app_home=app_home, storage_provider=conversation_storage)
     authority_token = _generate_http_command_authority_secret()
     authority_scope = f"app_home:{app_home}"
     local_http_command_authority_verifier = LocalHttpCommandAuthorityVerifier(
@@ -351,14 +328,18 @@ def create_server_app(
         authority_scope=authority_scope,
     )
     agent_run_command = AppAgentRunCommand(
+        storage_provider=conversation_storage,
         app_home=app_home,
         plugin_source_roots=source_roots,
         runtime_loading_result=mounted_runtime,
         lifecycle_admission=lifecycle_admission,
     )
-    agent_session_service = agent_sessions.AgentSessionService(
-        app_home=app_home,
-        plugin_source_roots=source_roots,
+    agent_session_service = local_storage.compose_agent_session_service(
+        app_home,
+        source_roots,
+        conversation_storage,
+        full_personal=database_is_current,
+        native_statistics=native_statistics,
     )
     agent_session_activity_hub = agent_sessions.AgentSessionActivityHub()
     shell_authority_handoff_command = None
@@ -407,8 +388,8 @@ def create_server_app(
             )
             host_generation_id = mounted_runtime.computer_resources.host_generation_id
             browser_binding_store = (
-                SQLiteLocalShellBrowserBindingStore(database_path(app_home))
-                if database_is_current and installed_runtime_installation_id is not None
+                selected_storage.browser_binding_storage()
+                if installed_runtime_installation_id is not None
                 else None
             )
             browser_binding_gate = (
@@ -485,78 +466,40 @@ def create_server_app(
                     presenter_handoff_code=presenter_handoff_code,
                 )
     model_input_capture = AgentModelInputCaptureStore()
-    sequential_http_metadata = SQLiteSequentialHttpDurableMetadataAdapter(
+    (
+        sequential_http_challenge_custody,
+        sequential_http_commands,
+        sequential_generated_artifact_handoff,
+        sequential_http_response_construction_commands,
+    ) = compose_sequential_http_commands(
         app_home=app_home,
-    )
-    sequential_generated_artifact_handoff = SequentialGeneratedArtifactHandoff()
-    sequential_http_executor = ProductionSequentialHttpConsumedRunExecutor(
-        app_home=app_home,
-        verified_authority_scope=authority_scope,
-        computer_process_gates=computer_execution_process_gates,
-        metadata_classifier=sequential_http_metadata,
-        generated_artifact_handoff=sequential_generated_artifact_handoff,
-        model_input_capture=model_input_capture,
-    )
-    sequential_http_owner_factory = ProductionSequentialHttpChallengeOwnerFactory(
-        home=app_home,
-        plugin_source_roots=tuple(Path(root) for root in source_roots),
+        source_roots=source_roots,
         mounted_runtime=mounted_runtime,
-        verified_authority_scope=authority_scope,
-        consumed_run_executor=sequential_http_executor,
-        presenter_registry=web_shell_presenter_registry,
-        shell_origin=trusted_shell_origin,
-    )
-    sequential_http_response_construction_owner_factory = (
-        ProductionSequentialHttpResponseConstructionChallengeOwnerFactory(
-            home=app_home,
-            plugin_source_roots=tuple(Path(root) for root in source_roots),
-            mounted_runtime=mounted_runtime,
-            verified_authority_scope=authority_scope,
-            computer_process_gates=computer_execution_process_gates,
-            metadata_classifier=sequential_http_metadata,
-            presenter_registry=web_shell_presenter_registry,
-            shell_origin=trusted_shell_origin,
-            model_input_capture=model_input_capture,
-        )
-    )
-    sequential_http_challenge_custody = SequentialHttpChallengeCustodyManager(
-        owner_factory=sequential_http_owner_factory,
-        response_construction_owner_factory=(sequential_http_response_construction_owner_factory),
-        cancellation_preflight_reader=sequential_http_metadata,
-    )
-    sequential_http_commands = SequentialHttpAgentRunCommandCoordinator(
-        custody_manager=sequential_http_challenge_custody,
-        idempotency_coordinator=SequentialHttpIdempotencyCoordinator(home=app_home),
-        metadata_classifier=sequential_http_metadata,
-        start_preflight_reader=sequential_http_metadata,
-        cancellation_preflight_reader=sequential_http_metadata,
-    )
-    sequential_http_response_construction_metadata = (
-        SQLiteSequentialHttpResponseConstructionMetadataAdapter(
-            app_home=app_home,
-        )
-    )
-    sequential_http_response_construction_commands = (
-        SequentialHttpResponseConstructionCommandCoordinator(
-            custody_manager=sequential_http_challenge_custody,
-            idempotency_coordinator=SequentialHttpIdempotencyCoordinator(home=app_home),
-            metadata_reader=sequential_http_response_construction_metadata,
-        )
+        authority_scope=authority_scope,
+        computer_execution_process_gates=computer_execution_process_gates,
+        web_shell_presenter_registry=web_shell_presenter_registry,
+        trusted_shell_origin=trusted_shell_origin,
+        model_input_capture=model_input_capture,
     )
     sequential_http_execution_lanes = SequentialHttpServerExecutionLanes()
     agent_run_endpoints = compose_agent_run_metadata_endpoints(
         app_home,
         source_roots,
         mounted_runtime,
+        storage_provider=conversation_storage,
+        expected_history=mounted_runtime.loading_result._publication_metadata.history,
         computer_process_gates=computer_execution_process_gates,
         presenter_registry=web_shell_presenter_registry,
         shell_origin=trusted_shell_origin,
         activity_hub=agent_session_activity_hub,
         lifecycle_admission=lifecycle_admission,
         model_input_capture=model_input_capture,
+        sequential_storage_context=profile_storage,
     )
     sequential_http_endpoint = AppSequentialAgentRunsHttpEndpoint(
         app_home=app_home,
+        storage_provider=conversation_storage,
+        expected_history=mounted_runtime.loading_result._publication_metadata.history,
         plugin_source_roots=source_roots,
         mounted_runtime=mounted_runtime,
         authority_scope=authority_scope,
@@ -600,6 +543,7 @@ def create_server_app(
         lifecycle_admission=lifecycle_admission,
         presenter_registry=web_shell_presenter_registry,
         shell_origin=trusted_shell_origin,
+        storage_provider=conversation_storage,
     )
 
     def reconcile_runtime_ready_profiles() -> None:
@@ -608,20 +552,34 @@ def create_server_app(
             mounted_runtime=mounted_runtime,
             plugin_source_roots=source_roots,
             reconcile_standard=reconcile_standard_agentic_foundation_on_start,
+            storage_context=profile_storage,
         )
 
     oauth_endpoint = compose_oauth_endpoint(
-        app_home, source_roots, mounted_runtime, core_port, web_shell_presenter_registry
+        app_home,
+        source_roots,
+        mounted_runtime,
+        core_port,
+        web_shell_presenter_registry,
+        storage_provider=conversation_storage,
     )
-    channel_host_supervisor = (
-        ChannelHostSupervisor(
-            home=app_home,
-            roots=source_roots,
-            mounted=mounted_runtime,
-            lifecycle_admission=lifecycle_admission,
-        )
-        if database_is_current
-        else None
+    channel_host_supervisor, channel_setup_endpoint = compose_channel_services(
+        home=app_home,
+        roots=source_roots,
+        mounted=mounted_runtime,
+        storage_provider=conversation_storage,
+        presenter_registry=web_shell_presenter_registry,
+        shell_origin=trusted_shell_origin,
+        lifecycle_admission=lifecycle_admission,
+        database_is_current=database_is_current,
+    )
+    managed_local = compose_local_managed_services(
+        home=app_home,
+        shell_origin=trusted_shell_origin,
+        mounted_runtime=mounted_runtime,
+        plugin_source_roots=source_roots,
+        vault=secret_vault,
+        storage_provider=conversation_storage,
     )
     lifespan_service = AppServerLifespan(
         scheduler=session_endpoints["scheduler_endpoint"],
@@ -644,25 +602,31 @@ def create_server_app(
         agent_debugger_close=model_input_capture.close,
         agent_debugger_prune=model_input_capture.prune,
         oauth_setup_close=oauth_endpoint.close,
+        managed_context_close=managed_local.close,
     )
     services = HttpServices(
-        channel_setup_endpoint=AppChannelSetupEndpoint(
-            app_home=app_home,
-            plugin_source_roots=source_roots,
-            mounted_runtime=mounted_runtime,
-            supervisor=channel_host_supervisor,
-            presenter_registry=web_shell_presenter_registry,
-            shell_origin=trusted_shell_origin,
+        core_storage_reader=AppCoreStorageReader(selected_storage),
+        local_identity_reader=LocalIdentityReader(storage_provider=conversation_storage),
+        managed_context_endpoint=managed_local.contexts,
+        managed_conversation_endpoint=managed_local.conversations,
+        managed_queue_endpoint=managed_local.queue,
+        channel_setup_endpoint=channel_setup_endpoint,
+        agent_run_policy_endpoint=AppAgentRunPolicyEndpoint(
+            app_home=app_home, storage_provider=conversation_storage
         ),
-        agent_run_policy_endpoint=AppAgentRunPolicyEndpoint(app_home=app_home),
-        computer_delegation_policy_endpoint=AppComputerDelegationPolicyEndpoint(app_home=app_home),
+        computer_delegation_policy_endpoint=AppComputerDelegationPolicyEndpoint(
+            storage_provider=conversation_storage
+        ),
         response_construction_selection_endpoint=AppResponseConstructionSelectionEndpoint(
-            app_home=app_home
+            storage_provider=conversation_storage
         ),
-        feedback_endpoint=LocalFeedbackCommands(app_home),
-        notification_center_endpoint=AppNotificationCenterEndpoint(app_home=app_home),
+        feedback_endpoint=LocalFeedbackCommands(app_home, storage_provider=conversation_storage),
+        notification_center_endpoint=AppNotificationCenterEndpoint(
+            app_home=app_home, storage_provider=conversation_storage
+        ),
         operational_endpoint=AppOperationalEndpoint(
             app_home=app_home,
+            storage_provider=conversation_storage,
             mounted_runtime=mounted_runtime,
             plugin_source_roots=source_roots,
             reporting_complete=(
@@ -676,10 +640,13 @@ def create_server_app(
                 else production_relevance.maintenance_runtime.service
             ),
         ),
-        skill_management_endpoint=AppSkillManagementEndpoint(home=app_home, roots=source_roots),
+        skill_management_endpoint=AppSkillManagementEndpoint(
+            home=app_home, roots=source_roots, storage_provider=conversation_storage
+        ),
         oauth_callback_endpoint=oauth_endpoint,
         status_service=local_status_service(
             app_home,
+            storage_provider=conversation_storage,
             plugin_source_roots=source_roots,
             runtime_inspection_reader=lambda: mounted_runtime.runtime_inspection,
         ),
@@ -698,6 +665,7 @@ def create_server_app(
         activated_plugin_contract_reader=AppActivatedPluginContractReader(
             app_home=app_home,
             plugin_source_roots=source_roots,
+            storage_provider=conversation_storage,
         ),
         agent_run_command=agent_run_command,
         **session_endpoints,
@@ -705,41 +673,30 @@ def create_server_app(
         artifact_import_endpoint=AppArtifactImportEndpoint(
             app_home=app_home,
             plugin_source_roots=source_roots,
+            storage_provider=conversation_storage,
         ),
         model_embedding_target_preset_endpoint=AppModelEmbeddingTargetPresetEndpoint(
+            storage_provider=conversation_storage,
             app_home=app_home,
             plugin_source_roots=source_roots,
             runtime_snapshot=mounted_runtime,
         ),
-        brane_registry_reader=AppBraneRegistryReader(app_home=app_home),
-        capability_catalog_reader=AppCapabilityCatalogReader(
-            plugin_source_roots=source_roots,
+        brane_registry_reader=AppBraneRegistryReader(
+            app_home=app_home, storage_provider=conversation_storage
         ),
-        capability_invocation_command=AppCapabilityInvocationCommand(
+        **compose_capability_endpoints(
             app_home=app_home,
             plugin_source_roots=source_roots,
-            runtime_loading_result=mounted_runtime,
-        ),
-        capability_invocation_preflight_reader=AppCapabilityInvocationPreflightReader(
-            app_home=app_home,
-            plugin_source_roots=source_roots,
-            runtime_loading_result=mounted_runtime,
-        ),
-        local_http_capability_invocation_preflight_reader=(
-            AppLocalHttpCapabilityInvocationPreflightReader(
-                app_home=app_home,
-                plugin_source_roots=source_roots,
-                runtime_loading_result=mounted_runtime,
-            )
-        ),
-        capability_invocation_trace_reader=AppCapabilityInvocationTraceReader(
-            app_home=app_home,
+            mounted_runtime=mounted_runtime,
+            storage_provider=conversation_storage,
         ),
         connection_command=AppConnectionCommand(
+            storage_provider=conversation_storage,
             app_home=app_home,
             plugin_source_roots=source_roots,
         ),
         connection_reader=AppConnectionReader(
+            storage_provider=conversation_storage,
             app_home=app_home,
             plugin_source_roots=source_roots,
             mounted_runtime=mounted_runtime,
@@ -753,6 +710,7 @@ def create_server_app(
         ),
         domain_record_authority_endpoint=AppDomainRecordAuthorityEndpoint(
             app_home=app_home,
+            storage_provider=conversation_storage,
             plugin_source_roots=source_roots,
             mounted_runtime=mounted_runtime,
             vault=secret_vault,
@@ -761,6 +719,7 @@ def create_server_app(
             app_home=app_home,
             plugin_source_roots=source_roots,
             mounted_runtime=mounted_runtime,
+            storage_provider=conversation_storage,
         ),
         update_setup_endpoint=compose_update_setup(
             app_home,
@@ -770,6 +729,7 @@ def create_server_app(
             trusted_shell_origin,
             agent_run_endpoints,
             production_relevance,
+            storage_provider=conversation_storage,
         ),
         relevance_federation_endpoint=AppRelevanceFederationEndpoint(
             maintenance_runtime=(
@@ -791,8 +751,12 @@ def create_server_app(
                 else production_relevance.maintenance_authorization_ceremony
             ),
         ),
-        event_ledger_reader=AppEventLedgerReader(app_home=app_home),
+        event_ledger_reader=AppEventLedgerReader(
+            app_home=app_home, storage_provider=conversation_storage
+        ),
         memory_aware_agent_run_command=AppMemoryAwareAgentRunCommand(
+            native_stats_repository=native_statistics,
+            storage_provider=conversation_storage,
             app_home=app_home,
             plugin_source_roots=source_roots,
             mounted_runtime=mounted_runtime,
@@ -804,12 +768,17 @@ def create_server_app(
             mounted_runtime=mounted_runtime,
         ),
         memory_revectorization_endpoint=AppMemoryRevectorizationEndpoint(
+            storage_provider=conversation_storage,
             app_home=app_home,
             plugin_source_roots=source_roots,
             mounted_runtime=mounted_runtime,
             wake_worker=memory_revectorization_wake_worker,
         ),
-        model_token_usage_reader=AppModelTokenUsageReader(app_home=app_home),
+        model_token_usage_reader=(
+            None
+            if native_statistics is None
+            else AppModelTokenUsageReader(repository=native_statistics)
+        ),
         model_provider_options_reader=AppModelProviderOptionsReader(
             app_home=app_home,
             plugin_source_roots=source_roots,
@@ -822,11 +791,13 @@ def create_server_app(
         ),
         object_store_reader=AppObjectStoreReader(app_home=app_home),
         onboarding_reader=AppOnboardingReader(
+            storage_context=onboarding_storage,
             app_home=app_home,
             plugin_source_roots=source_roots,
             mounted_runtime=mounted_runtime,
         ),
         onboarding_command=AppOnboardingCommand(
+            storage_context=onboarding_storage,
             app_home=app_home,
             plugin_source_roots=source_roots,
             mounted_runtime=mounted_runtime,
@@ -836,22 +807,30 @@ def create_server_app(
             app_home=app_home,
             plugin_source_roots=source_roots,
             runtime_loading_result=mounted_runtime,
+            storage_provider=conversation_storage,
         ),
         permission_promptability_reader=AppPermissionPromptabilityReader(
             app_home=app_home,
             plugin_source_roots=source_roots,
             runtime_loading_result=mounted_runtime,
+            storage_provider=conversation_storage,
         ),
         permission_recovery_command=AppPermissionRecoveryCommand(
             app_home=app_home,
             plugin_source_roots=source_roots,
+            storage_provider=conversation_storage,
         ),
-        permission_grant_audit_reader=AppPermissionGrantAuditReader(app_home=app_home),
-        permission_grant_reader=AppPermissionGrantReader(app_home=app_home),
+        permission_grant_audit_reader=AppPermissionGrantAuditReader(
+            app_home=app_home, storage_provider=conversation_storage
+        ),
+        permission_grant_reader=AppPermissionGrantReader(
+            app_home=app_home, storage_provider=conversation_storage
+        ),
         plugin_contract_catalog_reader=AppPluginContractCatalogReader(
             plugin_source_roots=source_roots,
         ),
         plugin_lifecycle_command=AppPluginLifecycleCommand(
+            storage_provider=conversation_storage,
             app_home=app_home,
             plugin_source_roots=source_roots,
             lifecycle_admission=lifecycle_admission,
@@ -861,38 +840,48 @@ def create_server_app(
             app_home=app_home,
             plugin_source_roots=source_roots,
             runtime_snapshot=mounted_runtime,
+            storage_provider=conversation_storage,
         ),
         plugin_settings_schema_catalog_reader=AppPluginSettingsSchemaCatalogReader(
             plugin_source_roots=source_roots,
         ),
         plugin_list_reader=AppPluginListReader(
+            storage_provider=conversation_storage,
             app_home=app_home,
             plugin_source_roots=source_roots,
             mounted_runtime=mounted_runtime,
         ),
         plugin_preflight_reader=AppPluginPreflightReader(
+            storage_provider=conversation_storage,
             app_home=app_home,
             plugin_source_roots=source_roots,
         ),
         plugin_registry_source_endpoint=AppPluginRegistrySourceEndpoint(
             app_home=app_home,
             recommendation=registry_recommendation,
+            storage_provider=conversation_storage,
         ),
         plugin_runtime_inspection_reader=AppPluginRuntimeInspectionReader(
             mounted_runtime=mounted_runtime,
         ),
-        relation_registry_reader=AppRelationRegistryReader(app_home=app_home),
+        relation_registry_reader=AppRelationRegistryReader(
+            app_home=app_home, storage_provider=conversation_storage
+        ),
         runtime_job_reader=runtime_reader,
         runtime_move_reader=runtime_reader,
         runtime_run_reader=runtime_reader,
         secret_command=AppSecretCommand(
+            profile_storage_context=profile_storage,
+            storage_provider=conversation_storage,
             app_home=app_home,
             plugin_source_roots=source_roots,
             mounted_runtime=mounted_runtime,
             vault=secret_vault,
         ),
         sequential_agent_runs_http_endpoint=sequential_http_endpoint,
-        setting_registry_reader=AppSettingRegistryReader(app_home=app_home),
+        setting_registry_reader=AppSettingRegistryReader(
+            app_home=app_home, storage_provider=conversation_storage
+        ),
         spatial_semantic_neighborhood_endpoint=AppRelevanceMessageNeighborhoodEndpoint(
             app_home=app_home,
             query_service=(
@@ -920,6 +909,7 @@ def run_server(
     port: int = DEFAULT_SERVER_PORT,
     plugin_source_roots: Iterable[str | Path] = (),
     shell_launch_url: str | None = None,
+    storage_setup: bool = False,
 ) -> int:
     require_server_dependency("uvicorn")
     if shell_launch_url is not None:
@@ -932,61 +922,37 @@ def run_server(
             port=port,
             plugin_source_roots=tuple(Path(root) for root in plugin_source_roots),
             shell_launch_url=shell_launch_url,
+            storage_setup=storage_setup,
         )
+    if storage_setup:
+        raise ValueError("Storage setup requires an explicit native Shell launch.")
 
-    import uvicorn
+    with personal_storage_runtime(app_home):
+        import uvicorn
 
-    request_drain_signal = asyncio.Event()
-    app = create_server_app(
-        app_home=app_home,
-        core_port=port,
-        plugin_source_roots=plugin_source_roots,
-        local_shell_authority_handoff_shell_url=shell_launch_url,
-        request_drain_signal=request_drain_signal,
-        reconcile_standard_agentic_foundation_on_start=True,
-    )
-    launch_url = getattr(app.state, "shell_authority_handoff_launch_url", None)
-    if launch_url is not None:
-        print(f"Trusted Web Shell launch URL: {launch_url}", flush=True)
-        delattr(app.state, "shell_authority_handoff_launch_url")
-        del launch_url
-    _run_uvicorn(
-        uvicorn=uvicorn,
-        app=app,
-        host=host,
-        port=port,
-        request_drain_signal=request_drain_signal,
-        timeout_graceful_shutdown=SERVER_GRACEFUL_REQUEST_DRAIN_TIMEOUT_SECONDS,
-    )
-    return 0
-
-
-def _run_uvicorn(
-    app: Any,
-    *,
-    uvicorn: Any,
-    host: str,
-    port: int,
-    request_drain_signal: asyncio.Event,
-    timeout_graceful_shutdown: int,
-) -> None:
-    class RequestDrainServer(uvicorn.Server):
-        def handle_exit(self, sig: int, frame: FrameType | None) -> None:
-            request_drain_signal.set()
-            super().handle_exit(sig, frame)
-
-    config = uvicorn.Config(
-        app,
-        access_log=False,
-        host=host,
-        port=port,
-        timeout_graceful_shutdown=timeout_graceful_shutdown,
-    )
-    server = RequestDrainServer(config=config)
-    with suppress(KeyboardInterrupt):  # pragma: full coverage
-        server.run()
-    if not server.started:
-        raise SystemExit(1)
+        request_drain_signal = asyncio.Event()
+        app = create_server_app(
+            app_home=app_home,
+            core_port=port,
+            plugin_source_roots=plugin_source_roots,
+            local_shell_authority_handoff_shell_url=shell_launch_url,
+            request_drain_signal=request_drain_signal,
+            reconcile_standard_agentic_foundation_on_start=True,
+        )
+        launch_url = getattr(app.state, "shell_authority_handoff_launch_url", None)
+        if launch_url is not None:
+            print(f"Trusted Web Shell launch URL: {launch_url}", flush=True)
+            delattr(app.state, "shell_authority_handoff_launch_url")
+            del launch_url
+        _run_uvicorn(
+            uvicorn=uvicorn,
+            app=app,
+            host=host,
+            port=port,
+            request_drain_signal=request_drain_signal,
+            timeout_graceful_shutdown=SERVER_GRACEFUL_REQUEST_DRAIN_TIMEOUT_SECONDS,
+        )
+        return 0
 
 
 def require_server_dependency(module_name: str) -> None:

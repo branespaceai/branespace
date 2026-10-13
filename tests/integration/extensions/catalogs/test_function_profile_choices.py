@@ -13,6 +13,7 @@ from fastapi.testclient import TestClient
 from branespace.app.server.features.agents.sequential_agent_run_composition_presets.function_tools import (
     AppFunctionToolPresetEndpoint,
 )
+from branespace.app.services.extensions.management.lifecycle.commands import disable_plugin
 from branespace.app.services.extensions.runtime import (
     load_plugin_runtime_providers,
     mount_plugin_runtime,
@@ -29,6 +30,7 @@ from tests.integration.agents.function_tools.profiles import test_preset_command
 from tests.integration.agents.function_tools.profiles import test_tool_options as tools
 from tests.support.extensions.contract_sidecars import base_manifest_data
 from tests.support.http.fakes import FakeAuthorityVerifier
+from tests.support.substrate.home import sqlite_storage_provider
 from tools.repository.repository_paths import REPOSITORY_ROOT
 
 PATH = "/api/v1/agent-run-sequential-function-tool-composition-options"
@@ -101,7 +103,10 @@ class FunctionProfileChoicesTests(unittest.TestCase):
         self.f.setUp()
         install_agent(self.f)
         self.endpoint = AppFunctionToolPresetEndpoint(
-            app_home=self.f.home, plugin_source_roots=(self.f.root,), mounted_runtime=self.f.mounted
+            storage_provider=sqlite_storage_provider(self.f.home),
+            app_home=self.f.home,
+            plugin_source_roots=(self.f.root,),
+            mounted_runtime=self.f.mounted,
         )
         self.addCleanup(self.endpoint.close)
         self.client = self.http()
@@ -175,6 +180,16 @@ class FunctionProfileChoicesTests(unittest.TestCase):
         manifest = json.loads(path.read_text())
         manifest["version"] = "0.0.99"
         path.write_text(json.dumps(manifest))
+        response = self.query()
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(response.json()["agent_options"][0]["provider_id"], PROVIDER)
+        disable_plugin(
+            home=self.f.home,
+            plugin_source_roots=(self.f.root,),
+            plugin_id=AGENT,
+            command_origin="local.cli",
+            storage_provider=sqlite_storage_provider(self.f.home),
+        )
         response = self.query()
         self.assertIn(response.status_code, (200, 503), response.text)
         self.assertEqual(response.json().get("agent_options", []), [])

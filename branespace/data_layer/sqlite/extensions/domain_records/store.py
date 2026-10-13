@@ -1,102 +1,83 @@
 from __future__ import annotations
 
-import re
 import sqlite3
-from dataclasses import dataclass
-from enum import StrEnum
 
-from branespace.kernel.domain.extensions.domain_records import (
-    MAX_ACTIVATED_DOMAIN_RECORD_TYPES,
+from branespace.kernel.domain.domain_records.projections import (
+    _SHA256_DIGEST_PATTERN,
+    DomainRecordCorpusAdvanced,
+    DomainRecordCurrentRow,
+    DomainRecordLifecycleState,
+    DomainRecordProjectionConflict,
+    _identity_values,
+    _next_revision,
+    _require_unpadded,
 )
-
-_SHA256_DIGEST_PATTERN = re.compile(r"^sha256:[0-9a-f]{64}$")
-_SHA256_OBJECT_ID_PATTERN = re.compile(r"^[0-9a-f]{64}$")
-
-
-class DomainRecordProjectionConflict(RuntimeError):
-    """Raised when a disposable record projection is no longer current."""
-
-
-class DomainRecordCorpusAdvanced(DomainRecordProjectionConflict):
-    """A committed source revision overtook a read-only cardinality snapshot."""
-
-
-class DomainRecordLifecycleState(StrEnum):
-    ACTIVE = "active"
-    TOMBSTONED = "tombstoned"
-
-
-@dataclass(frozen=True, slots=True)
-class DomainRecordCurrentRow:
-    declaring_plugin_id: str
-    record_type_id: str
-    record_id: str
-    declaration_digest: str
-    stable_brane_type: str
-    version_brane_type: str
-    revision: int
-    current_version_brane_id: str
-    content_object_id: str
-    lifecycle_state: DomainRecordLifecycleState
-    label: str
-    summary: str
-    semantic_text: str
-    created_event_id: str
-    created_event_sequence: int
-    created_event_at: str
-    changed_event_id: str
-    changed_event_sequence: int
-    changed_event_at: str
-
-    def __post_init__(self) -> None:
-        for field_name in (
-            "declaring_plugin_id",
-            "record_type_id",
-            "record_id",
-            "stable_brane_type",
-            "version_brane_type",
-            "current_version_brane_id",
-            "created_event_id",
-            "created_event_at",
-            "changed_event_id",
-            "changed_event_at",
-        ):
-            _require_unpadded(field_name, getattr(self, field_name))
-        if _SHA256_DIGEST_PATTERN.fullmatch(self.declaration_digest) is None:
-            raise ValueError("declaration_digest must be a sha256 digest.")
-        if _SHA256_OBJECT_ID_PATTERN.fullmatch(self.content_object_id) is None:
-            raise ValueError("content_object_id must be a SHA-256 object id.")
-        if type(self.revision) is not int or self.revision < 1:
-            raise ValueError("revision must be a positive integer.")
-        if type(self.created_event_sequence) is not int or self.created_event_sequence < 1:
-            raise ValueError("created_event_sequence must be a positive integer.")
-        if (
-            type(self.changed_event_sequence) is not int
-            or self.changed_event_sequence < self.created_event_sequence
-        ):
-            raise ValueError("changed_event_sequence must not precede record creation.")
-        if not isinstance(self.lifecycle_state, DomainRecordLifecycleState):
-            object.__setattr__(
-                self,
-                "lifecycle_state",
-                DomainRecordLifecycleState(self.lifecycle_state),
-            )
-        _require_bounded_text("label", self.label, maximum_utf8_bytes=4_096, allow_empty=False)
-        _require_bounded_text("summary", self.summary, maximum_utf8_bytes=4_096)
-        _require_bounded_text("semantic_text", self.semantic_text, maximum_utf8_bytes=2_048)
+from branespace.kernel.domain.extensions.domain_records import MAX_ACTIVATED_DOMAIN_RECORD_TYPES
+from branespace.kernel.domain.governance.identity import ResourceAuthorityError
 
 
 class SQLiteDomainRecordProjectionStore:
     """Mutable current-state projection; callers own the surrounding transaction."""
 
-    def __init__(self, connection: sqlite3.Connection) -> None:
+    def __init__(
+        self,
+        connection: sqlite3.Connection,
+        *,
+        transactions=None,
+        ownership=None,
+        principal_scope=None,
+    ) -> None:
         self._connection = connection
+        self._transactions = transactions
+        self._ownership, self._principal_scope = ownership, principal_scope
+
+    def for_private_scope(self, principal_scope):
+        if self._ownership is None or self._transactions is None:
+            raise ResourceAuthorityError("Private record storage is unavailable.")
+        self._ownership.require_private_scope(principal_scope)
+        return type(self)(
+            self._connection,
+            transactions=self._transactions,
+            ownership=self._ownership,
+            principal_scope=principal_scope,
+        )
+
+    def _private_clause(self, alias="plugin_domain_record_current"):
+        if self._principal_scope is None:
+            return ""
+        return (
+            " AND EXISTS (SELECT 1 FROM resource_ownerships own WHERE "
+            f"own.resource_id = {alias}.record_id AND own.principal_id = ? "
+            "AND own.private_space_id = ?)"
+        )
+
+    def _private_values(self):
+        if self._principal_scope is None:
+            return ()
+        return (self._principal_scope.principal_id, self._principal_scope.private_space_id)
+
+    def _require_owned(self, record_id):
+        if (
+            self._principal_scope is not None
+            and self._ownership.get_owned(record_id, self._principal_scope) is None
+        ):
+            raise ResourceAuthorityError("Private record authority is unavailable.")
+
+    def _row(self, row):
+        self._require_owned(row["record_id"])
+        return _row_from_sqlite(row)
+
+    def _require_write(self):
+        if self._transactions is not None and not self._connection.in_transaction:
+            raise DomainRecordProjectionConflict("An active record transaction is required.")
 
     def create(self, row: DomainRecordCurrentRow) -> DomainRecordCurrentRow:
         if type(row) is not DomainRecordCurrentRow:
             raise TypeError("row must be a DomainRecordCurrentRow.")
         if row.revision != 1 or row.lifecycle_state is not DomainRecordLifecycleState.ACTIVE:
             raise ValueError("new domain record projection must be active revision one.")
+        self._require_write()
+        self._require_owned(row.record_id)
         self._connection.execute(
             """
             INSERT INTO plugin_domain_record_current (
@@ -165,6 +146,7 @@ class SQLiteDomainRecordProjectionStore:
         changed_event_sequence: int,
         changed_event_at: str,
     ) -> DomainRecordCurrentRow:
+        self._require_write()
         current = self.get(
             declaring_plugin_id=declaring_plugin_id,
             record_type_id=record_type_id,
@@ -251,6 +233,8 @@ class SQLiteDomainRecordProjectionStore:
         changed_event_sequence: int,
         changed_event_at: str,
     ) -> DomainRecordCurrentRow:
+        self._require_write()
+        self._require_owned(record_id)
         _require_unpadded("changed_event_id", changed_event_id)
         _require_unpadded("changed_event_at", changed_event_at)
         if type(changed_event_sequence) is not int or changed_event_sequence < 1:
@@ -298,10 +282,11 @@ class SQLiteDomainRecordProjectionStore:
         values = _identity_values(declaring_plugin_id, record_type_id, record_id)
         row = self._connection.execute(
             _SELECT_CURRENT
-            + " WHERE declaring_plugin_id = ? AND record_type_id = ? AND record_id = ?",
-            values,
+            + " WHERE declaring_plugin_id = ? AND record_type_id = ? AND record_id = ?"
+            + self._private_clause(),
+            (*values, *self._private_values()),
         ).fetchone()
-        return None if row is None else _row_from_sqlite(row)
+        return None if row is None else self._row(row)
 
     def list_page(
         self,
@@ -339,10 +324,11 @@ class SQLiteDomainRecordProjectionStore:
             + " WHERE declaring_plugin_id = ? AND record_type_id = ?"
             + " AND declaration_digest = ? AND lifecycle_state = 'active'"
             + cursor_clause
+            + self._private_clause()
             + " ORDER BY changed_event_sequence DESC, record_id ASC LIMIT ?",
-            (*values, limit),
+            (*values, *self._private_values(), limit),
         ).fetchall()
-        return tuple(_row_from_sqlite(row) for row in rows)
+        return tuple(self._row(row) for row in rows)
 
     def list_semantic_snapshot(
         self,
@@ -356,11 +342,12 @@ class SQLiteDomainRecordProjectionStore:
         rows = self._connection.execute(
             _SELECT_CURRENT
             + " WHERE lifecycle_state = 'active'"
+            + self._private_clause()
             + " ORDER BY changed_event_sequence DESC, record_type_id ASC, record_id ASC"
             + " LIMIT ?",
-            (limit,),
+            (*self._private_values(), limit),
         ).fetchall()
-        return tuple(_row_from_sqlite(row) for row in rows)
+        return tuple(self._row(row) for row in rows)
 
     def list_semantic_snapshot_for_plugin(
         self,
@@ -400,11 +387,12 @@ class SQLiteDomainRecordProjectionStore:
             _SELECT_CURRENT
             + " WHERE declaring_plugin_id = ? AND lifecycle_state = 'active'"
             + f" AND ({declaration_clause})"
+            + self._private_clause()
             + " ORDER BY changed_event_sequence DESC, record_type_id ASC, record_id ASC"
             + " LIMIT ?",
-            (declaring_plugin_id, *declaration_values, limit),
+            (declaring_plugin_id, *declaration_values, *self._private_values(), limit),
         ).fetchall()
-        return tuple(_row_from_sqlite(row) for row in rows)
+        return tuple(self._row(row) for row in rows)
 
     def count_active_records_for_declarations(
         self,
@@ -441,6 +429,24 @@ class SQLiteDomainRecordProjectionStore:
         if len(set(normalized)) != len(normalized):
             raise ValueError("active declaration count identities must be unique.")
 
+        if self._principal_scope is not None:
+            # A derived ownership row is a selection predicate, not canonical
+            # authority. Validate matching IDs before releasing a private count.
+            clause = " OR ".join(
+                "(record_type_id = ? AND declaration_digest = ?)" for _ in normalized
+            )
+            ids = self._connection.execute(
+                "SELECT record_id FROM plugin_domain_record_current WHERE declaring_plugin_id = ?"
+                " AND lifecycle_state = 'active' AND (" + clause + ")" + self._private_clause(),
+                (
+                    declaring_plugin_id,
+                    *(value for identity in normalized for value in identity),
+                    *self._private_values(),
+                ),
+            )
+            for item in ids:
+                self._require_owned(item["record_id"])
+
         requested_rows = ", ".join("(?, ?, ?)" for _identity in normalized)
         requested_values = tuple(
             value for ordinal, identity in enumerate(normalized) for value in (ordinal, *identity)
@@ -460,10 +466,16 @@ class SQLiteDomainRecordProjectionStore:
              AND current.record_type_id = requested.record_type_id
              AND current.declaration_digest = requested.declaration_digest
              AND current.lifecycle_state = 'active'
+             {self._private_clause("current")}
             GROUP BY requested.ordinal
             ORDER BY requested.ordinal
             """,
-            (*requested_values, expected_corpus_revision, declaring_plugin_id),
+            (
+                *requested_values,
+                expected_corpus_revision,
+                declaring_plugin_id,
+                *self._private_values(),
+            ),
         ).fetchall()
         if len(rows) != len(normalized) or tuple(int(row["ordinal"]) for row in rows) != tuple(
             range(len(normalized))
@@ -478,6 +490,7 @@ class SQLiteDomainRecordProjectionStore:
         return tuple(int(row["active_count"]) for row in rows)
 
     def advance_corpus_revision(self, *, source_event_sequence: int) -> int:
+        self._require_write()
         if type(source_event_sequence) is not int or source_event_sequence < 1:
             raise ValueError("source_event_sequence must be positive.")
         row = self._connection.execute(
@@ -561,18 +574,6 @@ FROM plugin_domain_record_current
 """
 
 
-def _identity_values(
-    declaring_plugin_id: str,
-    record_type_id: str,
-    record_id: str,
-) -> tuple[str, str, str]:
-    return (
-        _require_unpadded("declaring_plugin_id", declaring_plugin_id),
-        _require_unpadded("record_type_id", record_type_id),
-        _require_unpadded("record_id", record_id),
-    )
-
-
 def _row_from_sqlite(row: sqlite3.Row) -> DomainRecordCurrentRow:
     return DomainRecordCurrentRow(
         declaring_plugin_id=row["declaring_plugin_id"],
@@ -595,33 +596,3 @@ def _row_from_sqlite(row: sqlite3.Row) -> DomainRecordCurrentRow:
         changed_event_sequence=row["changed_event_sequence"],
         changed_event_at=row["changed_event_at"],
     )
-
-
-def _next_revision(expected_revision: int) -> int:
-    if type(expected_revision) is not int or not 1 <= expected_revision < (1 << 63) - 1:
-        raise ValueError("expected_revision is outside the supported range.")
-    return expected_revision + 1
-
-
-def _require_unpadded(field_name: str, value: object) -> str:
-    if type(value) is not str or not value or value != value.strip():
-        raise ValueError(f"{field_name} must be an unpadded string.")
-    return value
-
-
-def _require_bounded_text(
-    field_name: str,
-    value: object,
-    *,
-    maximum_utf8_bytes: int,
-    allow_empty: bool = True,
-) -> str:
-    if type(value) is not str or (not allow_empty and not value):
-        raise ValueError(f"{field_name} must be a string.")
-    try:
-        encoded = value.encode("utf-8", errors="strict")
-    except UnicodeEncodeError:
-        raise ValueError(f"{field_name} must contain Unicode scalar values.") from None
-    if len(encoded) > maximum_utf8_bytes:
-        raise ValueError(f"{field_name} exceeds its UTF-8 limit.")
-    return value

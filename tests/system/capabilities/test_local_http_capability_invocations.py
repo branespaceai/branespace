@@ -45,7 +45,7 @@ from tests.support.capabilities.local_http import (
     event_types,
 )
 from tests.support.plugins.lifecycle import install_enable_activate_plugin
-from tests.support.substrate.home import initialized_home
+from tests.support.substrate.home import initialized_home, sqlite_storage_provider
 
 NOW = datetime(2026, 6, 24, 10, 0, 0, tzinfo=UTC)
 NOW_TEXT = "2026-06-24T10:00:00Z"
@@ -57,6 +57,27 @@ def fixed_clock() -> datetime:
 
 
 class LocalHttpCapabilityInvocationTests(unittest.TestCase):
+    def test_missing_storage_interface_is_a_construction_error(self) -> None:
+        from branespace.app.services.governance.local_access.http_capability_invocations.commands import (
+            prepare_local_http_capability_provider_invocation,
+        )
+
+        arguments = dict(
+            home=Path("/must/not-be-resolved"),
+            caller_plugin_id=CALLER_PLUGIN_ID,
+            capability_name=CAPABILITY_NAME,
+            provider_id=None,
+            payload={},
+            plugin_source_roots=(),
+            storage_provider=None,
+        )
+        with self.assertRaisesRegex(TypeError, "composed storage interface"):
+            prepare_local_http_capability_provider_invocation(**arguments)
+        with self.assertRaisesRegex(TypeError, "composed storage interface"):
+            invoke_capability_from_local_http(
+                **arguments, authority_scope="test", idempotency_key="test"
+            )
+
     def test_model_infer_is_denied_before_preparation_or_storage_work(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             app_home = Path(tmpdir) / ".branespace"
@@ -74,6 +95,7 @@ class LocalHttpCapabilityInvocationTests(unittest.TestCase):
                     payload={"secret": "must-not-be-processed"},
                     plugin_source_roots=(PLUGIN_SOURCE_ROOT,),
                     clock=fixed_clock,
+                    storage_provider=sqlite_storage_provider(app_home),
                 )
 
             self.assertEqual(result.result_state, "command_denied")
@@ -102,6 +124,7 @@ class LocalHttpCapabilityInvocationTests(unittest.TestCase):
                 payload={"client": "http"},
                 plugin_source_roots=(PLUGIN_SOURCE_ROOT,),
                 clock=fixed_clock,
+                storage_provider=sqlite_storage_provider(app_home),
             )
 
             self.assertEqual(result.result_state, "completed")
@@ -144,6 +167,7 @@ class LocalHttpCapabilityInvocationTests(unittest.TestCase):
                     payload={"client": "http"},
                     plugin_source_roots=(PLUGIN_SOURCE_ROOT,),
                     clock=fixed_clock,
+                    storage_provider=sqlite_storage_provider(app_home),
                 )
 
             rows = command_idempotency_rows(app_home)
@@ -167,6 +191,7 @@ class LocalHttpCapabilityInvocationTests(unittest.TestCase):
                 payload={"client_secret": "deny-secret-123"},
                 plugin_source_roots=(PLUGIN_SOURCE_ROOT,),
                 clock=fixed_clock,
+                storage_provider=sqlite_storage_provider(app_home),
             )
 
             self.assertEqual(result.result_state, "admission_denied")
@@ -201,6 +226,7 @@ class LocalHttpCapabilityInvocationTests(unittest.TestCase):
                 payload={"client_secret": "revoked-secret-123"},
                 plugin_source_roots=(PLUGIN_SOURCE_ROOT,),
                 clock=fixed_clock,
+                storage_provider=sqlite_storage_provider(app_home),
             )
 
             self.assertEqual(result.result_state, "admission_denied")
@@ -241,6 +267,7 @@ class LocalHttpCapabilityInvocationTests(unittest.TestCase):
                 payload={},
                 plugin_source_roots=(PLUGIN_SOURCE_ROOT,),
                 clock=fixed_clock,
+                storage_provider=sqlite_storage_provider(app_home),
             )
 
             self.assertEqual(result.result_state, "completed")
@@ -325,6 +352,7 @@ class LocalHttpCapabilityInvocationTests(unittest.TestCase):
                 payload={},
                 plugin_source_roots=(PLUGIN_SOURCE_ROOT,),
                 clock=fixed_clock,
+                storage_provider=sqlite_storage_provider(missing_home),
             )
 
             self.assertEqual(unavailable.result_state, "unavailable")
@@ -351,6 +379,7 @@ class LocalHttpCapabilityInvocationTests(unittest.TestCase):
                 payload={},
                 plugin_source_roots=(plugin_source_root,),
                 clock=fixed_clock,
+                storage_provider=sqlite_storage_provider(app_home),
             )
 
             self.assertEqual(result.result_state, "failed")
@@ -364,6 +393,7 @@ class LocalHttpCapabilityInvocationTests(unittest.TestCase):
 def invocation_kwargs(app_home: Path, *, payload: object) -> dict[str, object]:
     return {
         "home": app_home,
+        "storage_provider": sqlite_storage_provider(app_home),
         "authority_scope": f"app_home:{app_home}",
         "idempotency_key": "request-1",
         "caller_plugin_id": CALLER_PLUGIN_ID,

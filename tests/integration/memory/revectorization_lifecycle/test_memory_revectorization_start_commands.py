@@ -38,6 +38,7 @@ from tests.support.memory.revectorization.start import (
     _revoke_target_grant,
     _settings_document,
 )
+from tests.support.substrate.home import sqlite_storage_provider
 
 OTHER_MEMORY_SCOPE_ID = "fixture.memory.revectorization.scope.other.v1"
 HTTP_AUTHORITY_SCOPE = "fixture.local.http.verified-authority.v1"
@@ -97,6 +98,7 @@ class MemoryRevectorizationStartCommandTests(unittest.TestCase):
             )
             self.assertEqual(approved.result_state, "queued")
             start_commands._require_active_child_grant(
+                storage_provider=fixture.storage_provider,
                 app_home=fixture.app_home,
                 grant=start_commands._child_grant(
                     caller_plugin_id=MEMORY_PLUGIN_ID, target_scope=fixture.target_scope
@@ -283,6 +285,7 @@ class MemoryRevectorizationStartCommandTests(unittest.TestCase):
         def drift_settings(**kwargs: Any) -> None:
             original(**kwargs)
             replacement = replace_plugin_settings(
+                storage_provider=sqlite_storage_provider(fixture.app_home),
                 home=fixture.app_home,
                 plugin_source_roots=(fixture.source_root,),
                 plugin_id=MEMORY_PLUGIN_ID,

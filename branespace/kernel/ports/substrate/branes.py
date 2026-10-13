@@ -5,7 +5,15 @@ from typing import Protocol
 from branespace.kernel.domain.substrate.branes import Brane
 
 
+class BraneReadError(RuntimeError):
+    """Bounded diagnostic for a brane projection that cannot be inspected."""
+
+
 class BraneStore(Protocol):
+    def list_branes(self, *, limit: int) -> tuple[Brane, ...]:
+        """At most 100 projections, ordered by creation timestamp and exact ID."""
+        ...
+
     def create_brane(
         self,
         *,

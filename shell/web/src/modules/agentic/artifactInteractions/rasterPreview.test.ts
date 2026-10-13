@@ -54,7 +54,7 @@ describe("Agentic workspace interaction boundary", () => {
     try {
       let current = sessionWithTurn(emptySession(), turn);
       const getSession = vi.fn(async () => current);
-      const { host } = await renderAgentic({
+      const { host, controller } = await renderAgentic({
         durableSession: current,
         getAgentSession: getSession,
         getAgentSessionArtifactContent: getContent,
@@ -119,14 +119,16 @@ describe("Agentic workspace interaction boundary", () => {
       download?.click();
       expect(linkClick).toHaveBeenCalledTimes(1);
       const reads = getSession.mock.calls.length;
-      queryButton(host, "Refresh")?.click();
+      await controller.deactivate?.();
+      await controller.activate?.();
       await waitFor(() => getSession.mock.calls.length > reads);
-      await waitFor(() => queryButton(host, "Refresh")?.disabled === false);
+      await waitFor(() => host.querySelector(".agentic-session-status")?.hasAttribute("aria-busy") === false);
       expect(inputPreview?.isConnected).toBe(true);
       // Unchanged refreshes preserve the transcript. A changed projection still
       // replaces it, so closing the open dialog must find the new exact opener.
       current = { ...current, summary: { ...current.summary, revision: current.summary.revision + 1 } };
-      queryButton(host, "Refresh")?.click();
+      await controller.deactivate?.();
+      await controller.activate?.();
       await waitFor(() => {
         const candidate = host.querySelector<HTMLButtonElement>(
           'button[aria-label="Preview file: reference.png"]',

@@ -75,7 +75,7 @@ sys.stdin.readline()
             OAuthWriterOwner(home=self.home, authorization_id=self.identity)
 
 
-@unittest.skipUnless(sys.platform == "darwin", "legacy process witness is explicitly macOS-only")
+@unittest.skipUnless(sys.platform == "darwin", "stopped-owner witness is explicitly macOS-only")
 class StoppedToolOwnerWitnessTests(unittest.TestCase):
     def setUp(self):
         from branespace.app.runtime.oauth import writer_owner as oauth_writer_owner
@@ -84,21 +84,23 @@ class StoppedToolOwnerWitnessTests(unittest.TestCase):
         self.temporary = tempfile.TemporaryDirectory(prefix="branespace-stopped-tool-")
         self.addCleanup(self.temporary.cleanup)
         self.home = Path(self.temporary.name)
-        (self.home / "data").mkdir()
+        (self.home / "config").mkdir(mode=0o700)
         self.generation = str(uuid4())
         code = """
-import http.server,json,sqlite3,sys,threading
-connection=sqlite3.connect(sys.argv[1])
+import http.server,json,sys,threading
+from pathlib import Path
+from branespace.bootstrap.storage.runtime import personal_storage_runtime
 class Handler(http.server.BaseHTTPRequestHandler):
  def do_GET(self):
   body=json.dumps({'runtime_generation_id':sys.argv[2]}).encode()
   self.send_response(200);self.end_headers();self.wfile.write(body)
  def log_message(self,*args):pass
-server=http.server.HTTPServer(('127.0.0.1',0),Handler)
-threading.Thread(target=server.serve_forever,daemon=True).start()
-print(server.server_port,flush=True)
-sys.stdin.readline()
-server.shutdown();server.server_close();connection.close()
+with personal_storage_runtime(Path(sys.argv[1])):
+ server=http.server.HTTPServer(('127.0.0.1',0),Handler)
+ threading.Thread(target=server.serve_forever,daemon=True).start()
+ print(server.server_port,flush=True)
+ sys.stdin.readline()
+ server.shutdown();server.server_close()
 """
         self.process = subprocess.Popen(
             [
@@ -106,7 +108,7 @@ server.shutdown();server.server_close();connection.close()
                 "-B",
                 "-c",
                 code,
-                str(self.home / "data/branespace.sqlite3"),
+                str(self.home),
                 self.generation,
             ],
             stdin=subprocess.PIPE,
@@ -116,6 +118,17 @@ server.shutdown();server.server_close();connection.close()
         )
         self.addCleanup(self.stop)
         self.port = int(self.process.stdout.readline())
+        from datetime import UTC, datetime
+        from time import sleep
+
+        from branespace.bootstrap.storage.runtime import RUNTIME_LOCK_FILENAME
+
+        self.guard = self.home / "config" / RUNTIME_LOCK_FILENAME
+        # Whole-second recorded dispatch must follow this real guard's birth.
+        guard_birth = int(self.guard.stat().st_birthtime)
+        while datetime.now(UTC).timestamp() < guard_birth + 1:
+            sleep(0.02)
+        self.dispatched_at = datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
 
     def stop(self):
         if self.process.poll() is None:
@@ -129,6 +142,7 @@ server.shutdown();server.server_close();connection.close()
                     "owner_pid": self.process.pid,
                     "core_port": self.port,
                     "runtime_generation": self.generation,
+                    "dispatched_at": self.dispatched_at,
                 }
                 | overrides
             )
@@ -144,13 +158,20 @@ server.shutdown();server.server_close();connection.close()
         witness.wait_until_stopped(1)
         witness.require_stopped()
 
-    def test_runtime_mismatch_and_live_sibling_database_holder_withhold_proof(self):
+    def test_runtime_mismatch_and_live_sibling_runtime_withhold_proof(self):
         with self.assertRaises(self.module.StoppedToolOwnerUnavailable):
             self.witness(runtime_generation=str(uuid4()))
         witness = self.witness()
-        code = "import sqlite3,sys; c=sqlite3.connect(sys.argv[1]); print('held',flush=True); sys.stdin.readline()"
+        code = """
+import sys
+from pathlib import Path
+from branespace.bootstrap.storage.runtime import personal_storage_runtime
+with personal_storage_runtime(Path(sys.argv[1])):
+ print('held',flush=True)
+ sys.stdin.readline()
+"""
         sibling = subprocess.Popen(
-            [sys.executable, "-B", "-c", code, str(self.home / "data/branespace.sqlite3")],
+            [sys.executable, "-B", "-c", code, str(self.home)],
             stdin=subprocess.PIPE,
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
@@ -165,6 +186,18 @@ server.shutdown();server.server_close();connection.close()
             witness.require_stopped()
         sibling.communicate("done\n", timeout=5)
         witness.require_stopped()
+
+    def test_guard_created_after_dispatch_cannot_prove_old_custody(self):
+        with self.assertRaises(self.module.StoppedToolOwnerUnavailable):
+            self.witness(dispatched_at="2000-01-01T00:00:00Z")
+
+    def test_substituted_runtime_guard_cannot_close_the_old_use(self):
+        witness = self.witness()
+        self.stop()
+        self.guard.rename(self.guard.with_suffix(".old"))
+        self.guard.touch(mode=0o600)
+        with self.assertRaises(self.module.StoppedToolOwnerUnavailable):
+            witness.require_stopped()
 
     def test_tracked_live_descendant_withholds_proof_after_owner_exits(self):
         witness = self.witness()

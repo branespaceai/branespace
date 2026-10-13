@@ -31,7 +31,9 @@
   .br-dialog-window__header-actions { flex: none; }
   .br-dialog-window__title { margin: 0; font-size: 1.25rem; font-weight: 550; line-height: 1.4; letter-spacing: -.025em; overflow-wrap: anywhere; }
   .br-dialog-window__description { margin: .4rem 0 0; color: var(--br-text-secondary); font-size: .8rem; line-height: 1.5; }
-  .br-dialog-window__body { flex: 1 1 auto; min-height: 0; padding: 1.25rem; overflow: auto; overscroll-behavior: contain; }
+  /* Keep absolutely positioned accessibility inputs inside the body scroller.
+     Otherwise focusing them can scroll the window itself, displacing its chrome. */
+  .br-dialog-window__body { position: relative; flex: 1 1 auto; min-height: 0; padding: 1.25rem; overflow: auto; overscroll-behavior: contain; }
   .br-dialog-window .br-dialog__form { margin-top: 0; }
   .br-dialog-window__footer { flex: none; padding: 1rem 1.25rem; border-top: 1px solid var(--br-border); }
   .br-dialog-window__close > svg { width: 1rem; height: 1rem; }

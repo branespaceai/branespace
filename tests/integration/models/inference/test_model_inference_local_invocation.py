@@ -25,6 +25,7 @@ from tests.support.models.scoped_authority import (
     grant_scoped_model_infer,
     scoped_fixture,
 )
+from tests.support.substrate.home import sqlite_storage_provider
 
 
 class LocalModelInferenceInvocationTests(unittest.TestCase):
@@ -142,7 +143,9 @@ class LocalModelInferenceInvocationTests(unittest.TestCase):
             self.assertEqual(result.text_outputs, ("scoped: hello local",))
             self.assertEqual(call_log_path.read_text(encoding="utf-8"), "called\n")
 
-            traces = list_capability_invocation_traces(home=app_home)
+            traces = list_capability_invocation_traces(
+                storage_provider=sqlite_storage_provider(app_home), home=app_home
+            )
             trace = traces.traces[-1]
             self.assertEqual(trace.invocation_state, "succeeded")
             self.assertFalse(trace.payload_persisted)

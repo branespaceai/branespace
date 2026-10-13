@@ -12,12 +12,14 @@ from branespace.app.cli.commands.common.administration import plugin_source_root
 from branespace.app.runtime.computer.execution_terminal import (
     open_local_computer_execution_controlling_terminal,
 )
+from branespace.app.runtime.storage.selection import select_core_storage
 from branespace.app.services.agents.sequential_presets.function_tool_authority import (
     FunctionToolProfileAuthority,
 )
 from branespace.app.services.agents.sessions.runtime.function_tool_preparation import (
     prepare_function_tool_channel_grants,
 )
+from branespace.app.services.agents.tools.preparation.storage import runtime_storage_provider
 from branespace.app.services.extensions.runtime import load_and_mount_plugin_runtime
 from branespace.app.services.governance.connections.catalog.authority import RemoteCatalogAuthority
 from branespace.app.services.governance.connections.catalog.discovery import RemoteCatalogDiscovery
@@ -137,9 +139,10 @@ def _confirm(text, value, phrase):
 def run(args):
     try:
         home, roots = resolve_home(args.home), plugin_source_roots_from_args(args)
+        storage_provider = select_core_storage(home).conversation_storage()
         command = args.channel_command
         if command == "list":
-            with _channel_records(home) as (authority, _):
+            with _channel_records(storage_provider) as (authority, _):
                 print(
                     json.dumps(
                         [_display_value(route) for route in authority.routes()],
@@ -149,7 +152,7 @@ def run(args):
                 )
             return 0
         if command in ("enable", "pause", "revoke"):
-            with _channel_records(home) as (authority, tx):
+            with _channel_records(storage_provider, readonly=False) as (authority, tx):
                 route = authority.route(args.route_id)
                 if command == "enable":
                     _confirm(
@@ -170,11 +173,13 @@ def run(args):
             print(f"Channel {changed.state}.")
             return 0
         with ExitStack() as resources:
-            mounted = load_and_mount_plugin_runtime(home=home, plugin_source_roots=roots)
+            mounted = load_and_mount_plugin_runtime(
+                home=home, plugin_source_roots=roots, storage_provider=storage_provider
+            )
             resources.callback(lambda: asyncio.run(mounted.stop()))
             asyncio.run(mounted.start())
             if command == "run":
-                with _channel_records(home) as (authority, _):
+                with _channel_records(storage_provider) as (authority, _):
                     route = authority.route(args.route_id)
                 plugin_id = route.configuration.plugin_id
             else:
@@ -201,6 +206,7 @@ def run(args):
                 for provider in providers:
                     grant_permission(
                         home=home,
+                        storage_provider=storage_provider,
                         caller_plugin_id=plugin_id,
                         capability_name=provider.capability_name,
                         risk_class="high",
@@ -330,7 +336,10 @@ def run(args):
 
 def _catalog(resources, calls):
     authority = RemoteCatalogAuthority(
-        home=calls.home, plugin_source_roots=calls.roots, mounted_runtime=calls.mounted
+        storage_provider=runtime_storage_provider(calls.home, calls.runtime),
+        home=calls.home,
+        plugin_source_roots=calls.roots,
+        mounted_runtime=calls.mounted,
     )
     resources.callback(authority.close)
     catalog = RemoteCatalogDiscovery(authority=authority, vault=default_secret_vault_registry())

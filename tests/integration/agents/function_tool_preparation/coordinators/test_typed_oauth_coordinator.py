@@ -39,6 +39,7 @@ from tests.integration.extensions.runtime_core import (
 )
 from tests.support.extensions.mcp_gateway import public_dns
 from tests.support.plugins.lifecycle import install_enable_activate_plugin
+from tests.support.substrate.home import sqlite_storage_provider
 from tests.unit.connections.test_oauth_metadata_http import FakeTlsSocket, response
 
 
@@ -89,7 +90,10 @@ class TypedOAuthCoordinatorTests(unittest.TestCase):
         base.home, base.roots, base.runtime = h.home, (h.root,), runtime
         base.connection = base.new_connection()
         base.commands = CustomRemoteSourceCommands(
-            home=h.home, plugin_source_roots=(h.root,), mounted_runtime=h.mounted
+            storage_provider=sqlite_storage_provider(h.home),
+            home=h.home,
+            plugin_source_roots=(h.root,),
+            mounted_runtime=h.mounted,
         )
         self.vault = base.prepare_resource_call(
             expires_in=110 if "refresh" in self._testMethodName else 3600,

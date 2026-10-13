@@ -5,7 +5,7 @@ import tempfile
 import threading
 import time
 import unittest
-from contextlib import closing
+from contextlib import closing, contextmanager
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -23,6 +23,9 @@ from branespace.app.services.computer_executions.persistence.operations import (
     ComputerExecutionT1PersistenceState,
 )
 from branespace.bootstrap.home.paths import ensure_home
+from branespace.data_layer.sqlite.agents.conversation_turns.composition import (
+    SQLiteConversationStorageProvider,
+)
 from branespace.data_layer.sqlite.computer_executions import SQLiteComputerExecutionStore
 from branespace.data_layer.sqlite.database.manager import (
     connect_existing_database,
@@ -65,6 +68,7 @@ class ComputerExecutionRealDiskFullTests(unittest.TestCase):
             harness = _Harness(fixture)
             identities = iter((UUID(OPERATION_ID), UUID(AUTHORITY_ID)))
             service = commands.DirectSupervisedComputerExecutionService(
+                storage_provider=SQLiteConversationStorageProvider(database_path(app_home)),
                 app_home=app_home,
                 catalog=harness.catalog,
                 process_gates=harness.gates,
@@ -74,20 +78,21 @@ class ComputerExecutionRealDiskFullTests(unittest.TestCase):
             )
             harness.last_service = service
 
-            real_connect = persistence.connect_existing_database
+            original_session = SQLiteConversationStorageProvider.session
 
-            def connect_with_full_disk_limit(path: Path):
-                connection = real_connect(path)
-                self._limit_connection_growth(connection, additional_pages=1)
-                return connection
+            @contextmanager
+            def connect_with_full_disk_limit(provider, **options):
+                with original_session(provider, **options) as session:
+                    self._limit_connection_growth(session._connection, additional_pages=1)
+                    yield session
 
             with (
                 harness.installed(),
                 patch.object(lifecycle, "persist_t1", side_effect=persistence.persist_t1),
                 patch.object(
-                    persistence,
-                    "connect_existing_database",
-                    side_effect=connect_with_full_disk_limit,
+                    SQLiteConversationStorageProvider,
+                    "session",
+                    connect_with_full_disk_limit,
                 ),
             ):
                 result = service.execute_supervised(fixture.command)
@@ -129,6 +134,7 @@ class ComputerExecutionRealDiskFullTests(unittest.TestCase):
             harness = _Harness(fixture)
             identities = iter((UUID(OPERATION_ID), UUID(AUTHORITY_ID)))
             service = commands.DirectSupervisedComputerExecutionService(
+                storage_provider=SQLiteConversationStorageProvider(database_path(app_home)),
                 app_home=app_home,
                 catalog=harness.catalog,
                 process_gates=harness.gates,
@@ -138,12 +144,13 @@ class ComputerExecutionRealDiskFullTests(unittest.TestCase):
             )
             harness.last_service = service
 
-            real_connect = persistence.connect_existing_database
+            original_session = SQLiteConversationStorageProvider.session
 
-            def connect_with_terminal_write_headroom(path: Path):
-                connection = real_connect(path)
-                self._limit_connection_growth(connection, additional_pages=16)
-                return connection
+            @contextmanager
+            def connect_with_terminal_write_headroom(provider, **options):
+                with original_session(provider, **options) as session:
+                    self._limit_connection_growth(session._connection, additional_pages=16)
+                    yield session
 
             with (
                 harness.installed(),
@@ -152,9 +159,9 @@ class ComputerExecutionRealDiskFullTests(unittest.TestCase):
                 patch.object(lifecycle, "persist_t2", side_effect=persistence.persist_t2) as t2,
                 patch.object(lifecycle, "confirm_t2", side_effect=persistence.confirm_t2),
                 patch.object(
-                    persistence,
-                    "connect_existing_database",
-                    side_effect=connect_with_terminal_write_headroom,
+                    SQLiteConversationStorageProvider,
+                    "session",
+                    connect_with_terminal_write_headroom,
                 ),
             ):
                 result = service.execute_supervised(fixture.command)
@@ -607,6 +614,9 @@ class DirectSupervisedComputerExecutionServiceTests(unittest.TestCase):
         harness = _Harness(fixture)
 
         service = commands.DirectSupervisedComputerExecutionService(
+            storage_provider=SQLiteConversationStorageProvider(
+                database_path(Path("/tmp/brane-direct-service-default-clock"))
+            ),
             app_home=Path("/tmp/brane-direct-service-default-clock"),
             catalog=harness.catalog,
             process_gates=harness.gates,

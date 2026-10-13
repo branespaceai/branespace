@@ -210,8 +210,13 @@ class BranespaceCliTests(LocalCliTestCase):
             self.assertEqual(code, 0)
             self.assertEqual(stderr, "")
             self.assertIn("Source manifests: 1 discovered, 0 invalid, 0 conflicts", stdout)
-            self.assertIn("Lifecycle registry: unavailable (database missing)", stdout)
-            self.assertIn("Activation preflight: unavailable (database missing)", stdout)
+            self.assertIn(
+                "Lifecycle registry: unavailable (plugin configuration storage unavailable)", stdout
+            )
+            self.assertIn(
+                "Activation preflight: unavailable (plugin configuration storage unavailable)",
+                stdout,
+            )
             self.assertFalse(app_home.exists())
 
     def test_plugins_activate_appends_success_event_without_runtime_loading(self) -> None:
@@ -571,7 +576,11 @@ class BranespaceCliTests(LocalCliTestCase):
             self.assertEqual(stderr, "")
             self.assertIn("Activated plugin: ai.branespace.fixture.provider", stdout)
             with closing(connect_database(database_path(app_home))) as connection:
-                events = SQLiteEventStore(connection).list_events()
+                events = tuple(
+                    event
+                    for event in SQLiteEventStore(connection).list_events()
+                    if event.source == "kernel.plugins"
+                )
             self.assertEqual(
                 tuple(event.event_type for event in events),
                 (

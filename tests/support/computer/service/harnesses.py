@@ -27,6 +27,10 @@ from branespace.app.services.computer_executions.persistence.operations import (
     ComputerExecutionDuplicateClassification,
     ComputerExecutionT1PersistenceState,
 )
+from branespace.data_layer.sqlite.agents.conversation_turns.composition import (
+    SQLiteConversationStorageProvider,
+)
+from branespace.data_layer.sqlite.database.manager import database_path
 from branespace.kernel.domain.computer.executions.supervised_challenges import (
     ComputerSupervisedChallenge,
 )
@@ -473,6 +477,9 @@ class _Harness:
     ) -> commands.DirectSupervisedComputerExecutionService:
         identities = iter((UUID(OPERATION_ID), UUID(AUTHORITY_ID)))
         service = commands.DirectSupervisedComputerExecutionService(
+            storage_provider=SQLiteConversationStorageProvider(
+                database_path(Path("/tmp/brane-direct-service"))
+            ),
             app_home=Path("/tmp/brane-direct-service"),
             catalog=self.catalog,
             process_gates=self.gates if process_gates is None else process_gates,
@@ -594,6 +601,9 @@ class _PreparationHarness:
 
     def service(self) -> commands.DirectSupervisedComputerExecutionService:
         return commands.DirectSupervisedComputerExecutionService(
+            storage_provider=SQLiteConversationStorageProvider(
+                database_path(Path("/tmp/brane-direct-prepare-service"))
+            ),
             app_home=Path("/tmp/brane-direct-prepare-service"),
             catalog=self.catalog,
             process_gates=self.gates,

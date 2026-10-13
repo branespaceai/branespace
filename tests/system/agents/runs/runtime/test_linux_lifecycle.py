@@ -26,6 +26,7 @@ from uuid import uuid4
 
 from fastapi.testclient import TestClient
 
+from branespace.app.runtime.storage.selection import select_core_storage
 from branespace.app.server.application.main import create_server_app
 from branespace.app.services.agents.runs.sequential.preparation.initial import cli_approval
 from branespace.app.services.agents.runs.sequential.preparation.initial.cli_approval import (
@@ -232,6 +233,7 @@ class NativeLinuxAgentLifecycleTests(unittest.TestCase):
                 self.assertEqual(preset["availability"], "available", preset)
 
                 grant = grant_model_inference_authority(
+                    storage_provider=select_core_storage(home).conversation_storage(),
                     home=home,
                     caller_plugin_id="ai.branespace.core.agentic_engine",
                     provider_id=preset["model_provider_id"],

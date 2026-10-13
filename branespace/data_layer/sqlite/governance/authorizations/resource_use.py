@@ -4,26 +4,30 @@ The existing catalog/tool dispatch markers are the use records. Keeping a
 second mutable lease table would permit their lifetimes to diverge.
 """
 
-import time
-from collections.abc import Mapping
-
+from branespace.data_layer.authorization_journal.publications import BINDING_PUBLISHED
+from branespace.data_layer.authorization_journal.resource_custody import (
+    TOOL_CUSTODY_CLOSED_EVENT,
+    OAuthResourceUseUnavailable,
+    require_idle_resource_uses,
+    require_rejection_receipt,
+    require_resource_state,
+    require_tool_custody_closure,
+    tool_custody_closure_receipt,
+)
 from branespace.data_layer.sqlite.agents.delegations.tool_invocations import (
     SQLiteToolInvocationStore,
 )
 from branespace.data_layer.sqlite.governance.authorizations.ceremonies import (
     SQLiteAuthorizationCeremonyStore,
 )
-from branespace.data_layer.sqlite.governance.authorizations.publications import BINDING_PUBLISHED
 from branespace.data_layer.sqlite.governance.connections.oauth_registration_selections import (
     SQLiteAuthorizationRegistrationSelectionStore,
 )
 from branespace.data_layer.sqlite.substrate.events.store import SQLiteEventStore, event_from_row
-from branespace.kernel.domain.capabilities.contract_encoding import canonical_json_bytes
 from branespace.kernel.domain.tools.agent.execution.operations import (
     TOOL_INVOCATION_DISPATCH_EVENT,
     TOOL_INVOCATION_RESERVED_EVENT,
 )
-from branespace.kernel.domain.tools.agent.values.primitives import tool_timestamp
 from branespace.kernel.domain.tools.remote.operations import CATALOG_EVENTS
 from branespace.kernel.domain.tools.remote.recipient_acceptance import (
     RECIPIENT_ACCEPTANCE_EVENT_SOURCE,
@@ -31,21 +35,7 @@ from branespace.kernel.domain.tools.remote.recipient_acceptance import (
 )
 from branespace.plugin_api.contracts.connection_authorization_oauth_v1._journals.resource_use import (
     recipient_rejection_receipt,
-    resource_commitments,
-    resource_use_fences,
 )
-from branespace.plugin_api.contracts.connection_authorization_oauth_v1._protocol.values import (
-    bounded_value,
-    value_digest,
-)
-
-TOOL_CUSTODY_CLOSURE_SCHEMA_ID = "connection.authorization.oauth.tool_custody_closure.v1"
-TOOL_CUSTODY_CLOSED_EVENT = "kernel.agent_tool.invocation.custody_closed"
-
-
-class OAuthResourceUseUnavailable(ValueError):
-    def __init__(self):
-        super().__init__("oauth_resource_use_unavailable")
 
 
 def resource_uses(database, transactions, binding_digest):
@@ -88,11 +78,9 @@ def resource_uses(database, transactions, binding_digest):
     direct_ids = database.execute(
         "SELECT json_extract(payload_json, '$.invocation_id') AS identity FROM events "
         "WHERE event_type = 'kernel.capability.invocation.traced' AND "
-        "json_extract(payload_json, '$.schema_version') = 3 AND "
-        "json_extract(payload_json, '$.invocation_state') = 'reserved' AND "
         "json_extract(payload_json, '$.protected_resource_invocation.reservation.authority_scope."
         "authorization_binding_digest') = ? "
-        "ORDER BY sequence",
+        "GROUP BY identity ORDER BY min(sequence)",
         (binding_digest,),
     ).fetchall()
     direct = SQLiteDirectResourceInvocationStore(database, transactions=transactions)
@@ -122,15 +110,7 @@ def _require_rejection_receipt(database, transactions, event):
     operation = SQLiteToolInvocationStore(database, transactions=transactions).get(
         event.payload.get("invocation_id")
     )
-    if (
-        operation is None
-        or operation.settlement is not None
-        or event.source != RECIPIENT_ACCEPTANCE_EVENT_SOURCE
-        or event.actor_id != "local.node.operator"
-        or event.payload != recipient_rejection_receipt(operation)
-    ):
-        raise OAuthResourceUseUnavailable
-    return event.payload
+    return require_rejection_receipt(operation, event)
 
 
 def invalidate_tool_recipient(database, transactions, *, scope, expected, require_evidence):
@@ -142,7 +122,15 @@ def invalidate_tool_recipient(database, transactions, *, scope, expected, requir
     if current != expected or current.dispatch is None or current.settlement is not None:
         raise OAuthResourceUseUnavailable
     payload = recipient_rejection_receipt(current)
-    if require_evidence(current) is not None:
+    if not callable(require_evidence) or require_evidence(current) is not None:
+        raise OAuthResourceUseUnavailable
+    transactions.require_active_for_connection(scope, connection=database)
+    if (
+        SQLiteToolInvocationStore(database, transactions=transactions).get(
+            current.reservation.payload["invocation_id"]
+        )
+        != current
+    ):
         raise OAuthResourceUseUnavailable
     rows = database.execute(
         "SELECT * FROM events WHERE event_type = ? AND json_extract(payload_json, '$.invocation_id') = ? LIMIT 2",
@@ -177,72 +165,20 @@ def inspect_tool_recipient_rejection(database, transactions, invocation_id):
     return _require_rejection_receipt(database, transactions, event_from_row(rows[0]))
 
 
-def _tool_custody_closure_receipt(operation, *, closure_method):
-    """Exact ended local MCP custody; never a tool result or external-effect claim."""
-    reservation = operation.reservation.payload
-    approval = operation.reservation.approval.payload
-    fences = reservation["oauth_fences"]
-    if (
-        type(closure_method) is not str
-        or closure_method not in {"provider_call_ended", "owner_reconciled"}
-        or approval["source_class"] != "remote_mcp"
-        or approval["authentication_class"] != "oauth_bearer"
-        or operation.dispatch is None
-        or operation.settlement is not None
-        or operation.dispatch["credential_use_fence_digest"]
-        != fences["credential_use_fence_digest"]
-    ):
-        raise ValueError("oauth_tool_custody_closure_invalid")
-    receipt = bounded_value(
-        {
-            "schema_id": TOOL_CUSTODY_CLOSURE_SCHEMA_ID,
-            "schema_version": 1,
-            "invocation_id": reservation["invocation_id"],
-            "authorization_binding_digest": approval["authorization_binding_digest"],
-            "credential_revision": fences["credential_revision"],
-            "credential_use_fence_digest": fences["credential_use_fence_digest"],
-            "dispatch_fence_digest": operation.dispatch["dispatch_fence_digest"],
-            "closure_method": closure_method,
-        },
-        maximum_bytes=4096,
-    )
-    return bounded_value(
-        {
-            "schema_version": 1,
-            "invocation_id": receipt["invocation_id"],
-            "authorization_binding_digest": receipt["authorization_binding_digest"],
-            "receipt_record": receipt,
-            "receipt_digest": value_digest(TOOL_CUSTODY_CLOSURE_SCHEMA_ID, receipt),
-        },
-        maximum_bytes=8192,
-    )
-
-
 def _require_tool_custody_closure(database, transactions, event):
     operation = SQLiteToolInvocationStore(database, transactions=transactions).get(
         event.payload.get("invocation_id")
     )
-    receipt = event.payload.get("receipt_record")
-    if (
-        operation is None
-        or event.source != RECIPIENT_ACCEPTANCE_EVENT_SOURCE
-        or event.actor_id != "local.node.operator"
-        or not isinstance(receipt, Mapping)
-    ):
-        raise OAuthResourceUseUnavailable
-    try:
-        expected = _tool_custody_closure_receipt(
-            operation, closure_method=receipt.get("closure_method")
-        )
-        matches = canonical_json_bytes(event.payload) == canonical_json_bytes(expected)
-    except ValueError, KeyError, TypeError:
-        raise OAuthResourceUseUnavailable from None
-    dispatch = database.execute(
-        "SELECT sequence FROM events WHERE id = ?", (operation.dispatch_event_id,)
-    ).fetchone()
-    if not matches or dispatch is None or event.sequence <= dispatch["sequence"]:
-        raise OAuthResourceUseUnavailable
-    return event.payload
+    dispatch = (
+        database.execute(
+            "SELECT sequence FROM events WHERE id = ?", (operation.dispatch_event_id,)
+        ).fetchone()
+        if operation is not None
+        else None
+    )
+    return require_tool_custody_closure(
+        operation, event, None if dispatch is None else dispatch["sequence"]
+    )
 
 
 def inspect_tool_custody_closure(database, transactions, invocation_id, *, required=True):
@@ -270,7 +206,7 @@ def close_tool_credential_custody(
     if current != expected or not callable(require_evidence):
         raise OAuthResourceUseUnavailable
     try:
-        payload = _tool_custody_closure_receipt(current, closure_method=closure_method)
+        payload = tool_custody_closure_receipt(current, closure_method=closure_method)
     except ValueError, KeyError, TypeError:
         raise OAuthResourceUseUnavailable from None
     existing = inspect_tool_custody_closure(
@@ -299,64 +235,30 @@ def close_tool_credential_custody(
 
 
 def require_no_active_resource_uses(database, transactions, binding_digest, *, replacement=False):
-    """A writer cannot replace credentials behind an active or uncertain resource request."""
-    for kind, operation in resource_uses(database, transactions, binding_digest):
-        if kind == "catalog":
-            # Rejection ends this catalog's local custody, not its network
-            # history. Reflection remains fenced until explicit replacement.
-            held = operation.dispatched and (
-                operation.terminal_fact is None
-                or operation.terminal_fact.get("diagnostic_code") == "credential_reflection_blocked"
-            )
-        elif kind == "capability":
-            held = operation.dispatch is not None and (
-                operation.settlement is None or operation.settlement["state"] == "outcome_unknown"
-            )
-        else:
-            held = operation.dispatch is not None and operation.settlement is None
-            closure = inspect_tool_custody_closure(
-                database,
-                transactions,
-                operation.reservation.payload["invocation_id"],
-                required=False,
-            )
-            if closure is not None:
-                held = False
-                if database.execute(
-                    "SELECT 1 FROM events WHERE event_type = ? AND "
-                    "json_extract(payload_json, '$.invocation_id') = ? LIMIT 1",
-                    (
-                        RECIPIENT_ACCEPTANCE_EVENTS[1],
-                        operation.reservation.payload["invocation_id"],
-                    ),
-                ).fetchone():
-                    inspect_tool_recipient_rejection(
-                        database, transactions, operation.reservation.payload["invocation_id"]
-                    )
-                    held = not replacement
-        if held and replacement:
-            # A consumed, explicit replacement may supersede a completed host
-            # rejection. The prior external outcome remains unknown. A live or
-            # otherwise unresolved holder never becomes idle merely with time.
-            if kind == "catalog":
-                held = operation.state != "rejected" or operation.terminal_fact is None
-            elif kind == "capability":
-                held = (
-                    operation.settlement is None
-                    or operation.settlement["diagnostic_code"] != "credential_reflection_blocked"
-                )
-            else:
-                inspect_tool_recipient_rejection(
-                    database, transactions, operation.reservation.payload["invocation_id"]
-                )
-                held = False
-        if held:
-            raise OAuthResourceUseUnavailable
+    """Read this adapter's canonical resources under the caller's exact scope."""
+    require_idle_resource_uses(
+        resource_uses(database, transactions, binding_digest),
+        inspect_closure=lambda identity: inspect_tool_custody_closure(
+            database, transactions, identity, required=False
+        ),
+        inspect_rejection=lambda identity: inspect_tool_recipient_rejection(
+            database, transactions, identity
+        ),
+        rejection_exists=lambda identity: (
+            database.execute(
+                "SELECT 1 FROM events WHERE event_type = ? AND "
+                "json_extract(payload_json, '$.invocation_id') = ? LIMIT 1",
+                (RECIPIENT_ACCEPTANCE_EVENTS[1], identity),
+            ).fetchone()
+            is not None
+        ),
+        replacement=replacement,
+    )
 
 
 def _require_dispatch_before_disconnect(database, transactions, snapshot, value, kind):
     """Only a canonical dispatch preceding the intent may finish under its existing fence."""
-    from branespace.data_layer.sqlite.governance.authorizations.disconnect import REQUESTED
+    from branespace.data_layer.authorization_journal.disconnect import REQUESTED
 
     key = "operation_id" if kind == "catalog" else "invocation_id"
     matched = next(
@@ -477,70 +379,20 @@ def _resource_reservation_state(
         require_presenter_decision=unavailable,
         require_coordinator_start=unavailable,
     ).get_authorization(rows[0]["identity"])
-    if (
-        snapshot is None
-        or snapshot.lifecycle.state
-        not in (("ready", "refreshing") if metadata_only else ("ready",))
-        or (
-            snapshot.lease.operation_id is not None
-            and not (
-                metadata_only
-                and snapshot.lifecycle.state == "refreshing"
-                and any(
-                    o.record.payload["operation_id"] == snapshot.lease.operation_id
-                    and o.state.kind == "refresh"
-                    and o.state.stage == "refreshing"
-                    for o in snapshot.operations
-                )
-            )
-        )
-        or snapshot.lease.unresolved
-        or snapshot.pointer is None
-        or snapshot.pointer["binding_digest"] != binding_digest
-    ):
-        raise OAuthResourceUseUnavailable
-    if snapshot.disconnect_requested and not metadata_only:
-        if not allow_dispatched:
-            raise OAuthResourceUseUnavailable
-        _require_dispatch_before_disconnect(database, transactions, snapshot, value, kind)
-    validation = next(
-        v for v in snapshot.validations if v.digest == snapshot.pointer["validation_fact_digest"]
+    selections = SQLiteAuthorizationRegistrationSelectionStore(
+        database, transactions=transactions, require_choice_current=unavailable
     )
-    metadata = validation.payload["candidate_metadata"]
-    deadline = (
-        value["deadline_epoch_ms"]
-        if kind in ("catalog", "capability")
-        else int(tool_timestamp(value["deadline"]).timestamp() * 1000)
-    )
-    if not metadata_only and (
-        not metadata["issued_at_epoch_ms"]
-        <= time.time_ns() // 1_000_000
-        < metadata["expires_at_epoch_ms"]
-        or type(deadline) is not int
-        or metadata["expires_at_epoch_ms"] <= deadline + 60_000
-    ):
-        raise OAuthResourceUseUnavailable
-    approval = next(
-        a for a in snapshot.approvals if a.digest == snapshot.binding["ceremony_approval_digest"]
-    )
-    selection = SQLiteAuthorizationRegistrationSelectionStore(
-        database,
-        transactions=transactions,
-        require_choice_current=unavailable,
-    ).get_selection(approval.payload["parents"]["registration_selection_id"])
-    if selection is None:
-        raise OAuthResourceUseUnavailable
-    commitments = resource_commitments(
-        binding=snapshot.binding, approval=approval, selection=selection
-    )
-    if any(authority[name] != expected for name, expected in commitments.items()):
-        raise OAuthResourceUseUnavailable
-    fences = resource_use_fences(
-        binding=snapshot.binding,
-        pointer=snapshot.pointer,
-        mutation_revision=snapshot.lease.generation,
-        operation=value,
+    return require_resource_state(
+        snapshot=snapshot,
+        value=value,
         kind=kind,
+        metadata_only=metadata_only,
+        allow_dispatched=allow_dispatched,
+        read_selection=selections.get_selection,
+        require_dispatch=lambda snapshot, value, kind: _require_dispatch_before_disconnect(
+            database, transactions, snapshot, value, kind
+        ),
+        require_recipient=lambda binding: require_recipient_current(
+            database, transactions, binding
+        ),
     )
-    require_recipient_current(database, transactions, binding_digest)
-    return fences, snapshot, metadata

@@ -14,6 +14,7 @@ from uuid import uuid4
 
 from fastapi.testclient import TestClient
 
+from branespace.app.runtime.storage.selection import initialize_selected_core
 from branespace.app.server.application.lifespan import AppServerLifespan
 from branespace.app.server.application.main import create_server_app
 from branespace.app.server.features.agents.agent_runs.function_tool_inspection import (
@@ -64,6 +65,7 @@ from tests.integration.agents.runs.composition.test_http_sequential_presets impo
     document_body,
 )
 from tests.support.http.fakes import FakeAuthorityVerifier, StaticStatusService
+from tests.support.substrate.home import sqlite_storage_provider
 from tests.system.computer.executions import lifespan_fixtures as lifespan_fixture
 
 PATH = "/api/v1/agent-run-sequential-function-tool-composition-presets"
@@ -103,6 +105,7 @@ class FunctionToolHttpLifecycleTests(unittest.TestCase):
         self.addCleanup(self.fixture.doCleanups)
         self.fixture.setUp()
         self.endpoint = AppFunctionToolPresetEndpoint(
+            storage_provider=sqlite_storage_provider(self.fixture.home),
             app_home=self.fixture.home,
             plugin_source_roots=(self.fixture.root,),
             mounted_runtime=self.fixture.mounted,
@@ -533,8 +536,10 @@ class _RecordingEndpoint:
 class FunctionToolHttpShutdownTests(unittest.IsolatedAsyncioTestCase):
     async def test_server_composes_one_catalog_with_the_mounted_host_and_shutdown_owner(self):
         with TemporaryDirectory() as temporary:
+            home = ensure_home(Path(temporary) / "home")
+            initialize_selected_core(home)
             app = create_server_app(
-                app_home=ensure_home(Path(temporary) / "home"),
+                app_home=home,
                 local_shell_authority_handoff_shell_url="http://127.0.0.1:18873/",
             )
             endpoint = app.state.services.function_tool_preset_endpoint
@@ -666,6 +671,7 @@ class FunctionToolGrantHttpTests(unittest.TestCase):
             "model.infer.tools.authority_scope.v1",
             "model.infer.contextual_tools.authority_scope.v1",
             "model.infer.contextual_tools.authority_scope.v2",
+            "model.infer.contextual_tools.authority_scope.v3",
         ):
             with self.subTest(scope=scope):
                 requirement = replace(
@@ -681,7 +687,7 @@ class FunctionToolGrantHttpTests(unittest.TestCase):
                     scope,
                 )
         for scope, role in (
-            ("model.infer.contextual_tools.authority_scope.v3", "model_tools"),
+            ("model.infer.contextual_tools.authority_scope.v999", "model_tools"),
             ("model.infer.contextual_tools.authority_scope.v2", "conversation_context"),
         ):
             with self.subTest(scope=scope, role=role):

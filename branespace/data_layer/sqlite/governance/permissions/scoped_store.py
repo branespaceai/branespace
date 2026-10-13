@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import sqlite3
 from collections.abc import Mapping, Sequence
+from contextlib import nullcontext
 from pathlib import Path
 from typing import Any
 
@@ -11,6 +12,7 @@ from branespace.data_layer.sqlite.serialization.json_codec import (
     decode_json,
     encode_canonical_json,
 )
+from branespace.data_layer.sqlite.transactions.snapshots import sqlite_read_snapshot
 from branespace.kernel.domain.governance.permissions import (
     PermissionValidationError,
     RiskClass,
@@ -28,12 +30,9 @@ from branespace.kernel.domain.governance.scoped_permissions import (
     validate_scope_digest,
     validate_scoped_grant_status,
 )
+from branespace.kernel.ports.governance.permissions import ScopedPermissionGrantReadError
 
 SCOPED_PERMISSION_GRANTS_TABLE = "scoped_permission_grants"
-
-
-class ScopedPermissionGrantReadError(RuntimeError):
-    """Raised when persisted scoped permission grants cannot be read safely."""
 
 
 SCOPED_PERMISSION_GRANT_READ_FAILED_REASON = "scoped permission grant registry could not be read."
@@ -43,6 +42,72 @@ SCOPED_PERMISSION_GRANT_INVALID_REASON = "scoped permission grant registry conta
 class SQLiteScopedPermissionGrantStore:
     def __init__(self, connection: sqlite3.Connection) -> None:
         self._connection = connection
+
+    def list_current_grants(
+        self,
+        *,
+        caller_plugin_id,
+        capability_name,
+        risk_class,
+        status,
+        limit,
+        authority_scope_schema_id=None,
+    ):
+        """Select bounded candidates and reconcile their facts in one query."""
+        try:
+            _require_non_empty("caller_plugin_id", caller_plugin_id)
+            _require_non_empty("capability_name", capability_name)
+            if authority_scope_schema_id is not None:
+                _require_non_empty("authority_scope_schema_id", authority_scope_schema_id)
+            risk = validate_risk_class(risk_class)
+            state = validate_scoped_grant_status(status)
+            if type(limit) is not int or limit < 1:
+                raise ValueError
+            with (
+                nullcontext()
+                if self._connection.in_transaction
+                else sqlite_read_snapshot(self._connection)
+            ):
+                rows = self._connection.execute(
+                    """
+                    WITH candidates AS MATERIALIZED (
+                        SELECT * FROM scoped_permission_grants
+                        WHERE caller_plugin_id = ? AND capability_name = ?
+                          AND risk_class = ? AND status = ?
+                          AND (? IS NULL OR authority_scope_schema_id = ?)
+                        ORDER BY authority_scope_schema_id, authority_scope_digest LIMIT ?
+                    )
+                    SELECT g.*, e.sequence, e.event_type, e.source, e.payload_json
+                    FROM candidates AS g LEFT JOIN events AS e ON e.sequence = (
+                        SELECT sequence FROM events
+                        WHERE event_type IN (?, ?)
+                          AND json_extract(payload_json, '$.caller_plugin_id') = g.caller_plugin_id
+                          AND json_extract(payload_json, '$.capability_name') = g.capability_name
+                          AND json_extract(payload_json, '$.risk_class') = g.risk_class
+                          AND json_extract(payload_json, '$.authority_scope_schema_id') = g.authority_scope_schema_id
+                          AND json_extract(payload_json, '$.authority_scope_digest') = g.authority_scope_digest
+                        ORDER BY sequence DESC LIMIT 1
+                    )
+                    ORDER BY g.authority_scope_schema_id, g.authority_scope_digest
+                    """,
+                    (
+                        caller_plugin_id,
+                        capability_name,
+                        risk.value,
+                        state.value,
+                        authority_scope_schema_id,
+                        authority_scope_schema_id,
+                        limit,
+                        SCOPED_PERMISSION_GRANTED_EVENT_TYPE,
+                        SCOPED_PERMISSION_REVOKED_EVENT_TYPE,
+                    ),
+                ).fetchall()
+                records = tuple(record_from_row(row) for row in rows)
+                for record, row in zip(records, rows, strict=True):
+                    _require_canonical_record(record, row)
+                return records
+        except ValueError, TypeError, KeyError, OverflowError, sqlite3.Error:
+            raise ScopedPermissionGrantReadError(SCOPED_PERMISSION_GRANT_INVALID_REASON) from None
 
     def get_current_with_event_revision(
         self,
@@ -99,23 +164,9 @@ class SQLiteScopedPermissionGrantStore:
             ).fetchone()
             if row is None and record is None:
                 return None, None
-            if row is None or record is None or row["source"] != SCOPED_PERMISSION_EVENT_SOURCE:
+            if row is None or record is None:
                 raise ValueError
-            expected = {
-                "caller_plugin_id": grant.caller_plugin_id,
-                "capability_name": grant.capability_name,
-                "risk_class": grant.risk_class.value,
-                "authority_scope_schema_id": grant.authority_scope_schema_id,
-                "authority_scope_digest": grant.authority_scope_digest,
-                "authority_scope": record.authority_scope,
-            }
-            expected_status = (
-                ScopedPermissionGrantStatus.ACTIVE
-                if row["event_type"] == SCOPED_PERMISSION_GRANTED_EVENT_TYPE
-                else ScopedPermissionGrantStatus.REVOKED
-            )
-            if decode_json(row["payload_json"]) != expected or record.status is not expected_status:
-                raise ValueError
+            _require_canonical_record(record, row)
             return record, row["sequence"]
         except ValueError, TypeError, KeyError, sqlite3.Error:
             raise ScopedPermissionGrantReadError(SCOPED_PERMISSION_GRANT_INVALID_REASON) from None
@@ -366,6 +417,26 @@ class SQLiteScopedPermissionGrantStore:
             """
         ).fetchall()
         return tuple(record_from_row(row) for row in rows)
+
+
+def _require_canonical_record(record, row):
+    if row["source"] != SCOPED_PERMISSION_EVENT_SOURCE:
+        raise ValueError
+    expected = {
+        "caller_plugin_id": record.caller_plugin_id,
+        "capability_name": record.capability_name,
+        "risk_class": record.risk_class.value,
+        "authority_scope_schema_id": record.authority_scope_schema_id,
+        "authority_scope_digest": record.authority_scope_digest,
+        "authority_scope": record.authority_scope,
+    }
+    expected_status = (
+        ScopedPermissionGrantStatus.ACTIVE
+        if row["event_type"] == SCOPED_PERMISSION_GRANTED_EVENT_TYPE
+        else ScopedPermissionGrantStatus.REVOKED
+    )
+    if decode_json(row["payload_json"]) != expected or record.status is not expected_status:
+        raise ValueError
 
 
 def read_scoped_permission_grants(

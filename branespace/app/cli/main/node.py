@@ -1,11 +1,12 @@
 from __future__ import annotations
 
 import argparse
+import json
 import platform
 import shlex
 import sys
 from collections.abc import Callable, Sequence
-from contextlib import closing
+from contextlib import nullcontext
 from pathlib import Path
 
 from branespace import __version__
@@ -17,6 +18,8 @@ from branespace.app.runtime.inspection.environment import (
     tls_trust_store_status,
 )
 from branespace.app.runtime.inspection.status import local_kernel_status
+from branespace.app.runtime.storage.selection import initialize_selected_core, select_core_storage
+from branespace.app.runtime.storage_setup.admission import is_storage_setup_launch
 from branespace.app.runtime.web_shell.processes import WebShellLaunchError
 from branespace.app.server.application.main import (
     DEFAULT_SERVER_HOST,
@@ -34,21 +37,11 @@ from branespace.app.services.extensions.management.lifecycle.queries import (
 from branespace.bootstrap.home.installed_runtime import InstalledRuntimeMetadataError
 from branespace.bootstrap.home.paths import (
     BRANESPACE_HOME_DIRS,
-    ensure_home,
     expected_directories,
     resolve_home,
 )
-from branespace.data_layer.sqlite.database.manager import (
-    DATABASE_OPERATION_ERRORS,
-    MIGRATION_TABLE,
-    MigrationError,
-    applied_migrations,
-    connect_readonly_database,
-    database_path,
-    initialize_database_with_result,
-    inspect_database,
-    load_migrations,
-)
+from branespace.bootstrap.storage.runtime import personal_storage_runtime
+from branespace.kernel.domain.substrate.storage import CoreStorageUnavailable
 
 CommandHandler = Callable[[argparse.Namespace], int]
 ParserArgumentAdder = Callable[[argparse.ArgumentParser], None]
@@ -70,13 +63,72 @@ def register_node_parsers(
         help="Create the local Branespace home directory scaffold.",
     )
     add_home_argument(init_parser)
+    init_parser.add_argument(
+        "--storage-engine",
+        help="Select the new instance's admitted storage engine (default: sqlite).",
+    )
+    init_parser.add_argument(
+        "--destination",
+        type=Path,
+        help="Private non-secret destination JSON for the selected adapter.",
+    )
+    init_parser.add_argument(
+        "--storage-provider", help="Select an explicitly admitted storage package."
+    )
     init_parser.set_defaults(func=run_init)
+
+    maintain_parser = subcommands.add_parser(
+        "storage-maintain",
+        help="Admit updated selected storage code after stopping personal Core.",
+    )
+    add_home_argument(maintain_parser)
+    maintain_parser.set_defaults(func=run_storage_maintain)
+
+    provider_parser = subcommands.add_parser(
+        "storage-provider", help="Inspect or explicitly admit trusted storage infrastructure."
+    )
+    provider_commands = provider_parser.add_subparsers(dest="storage_action", required=True)
+    host_parser = provider_commands.add_parser(
+        "host", help="Show the current storage API fingerprint."
+    )
+    host_parser.set_defaults(func=run_storage_provider)
+    list_parser = provider_commands.add_parser(
+        "list", help="Show this home's admitted package pins."
+    )
+    add_home_argument(list_parser)
+    list_parser.set_defaults(func=run_storage_provider)
+    inspect_parser = provider_commands.add_parser(
+        "inspect", help="Inspect package bytes without loading code."
+    )
+    inspect_parser.add_argument("--package", type=Path, required=True)
+    inspect_parser.set_defaults(func=run_storage_provider)
+    admit_parser = provider_commands.add_parser(
+        "admit", help="Pin reviewed bytes while personal Core is stopped."
+    )
+    add_home_argument(admit_parser)
+    admit_parser.add_argument("--package", type=Path, required=True)
+    admit_parser.add_argument(
+        "--artifact", required=True, help="Exact artifact digest reported by inspect."
+    )
+    admit_parser.set_defaults(func=run_storage_provider)
 
     dev_parser = subcommands.add_parser(
         "dev",
         help="Prepare for the local development server.",
     )
     add_home_argument(dev_parser)
+    dev_parser.add_argument(
+        "--storage-engine",
+        help="Select the new instance's admitted storage engine (default: sqlite).",
+    )
+    dev_parser.add_argument(
+        "--destination",
+        type=Path,
+        help="Private non-secret destination JSON for the selected adapter.",
+    )
+    dev_parser.add_argument(
+        "--storage-provider", help="Select an explicitly admitted storage package."
+    )
     add_plugin_source_roots_argument(dev_parser)
     dev_parser.set_defaults(func=run_dev)
 
@@ -106,6 +158,11 @@ def register_node_parsers(
         help="HTTP bind port.",
     )
     serve_parser.add_argument(
+        "--storage-setup",
+        action="store_true",
+        help="Explicitly reopen database setup or recovery; requires --shell-url.",
+    )
+    serve_parser.add_argument(
         "--shell-url",
         default=None,
         help=(
@@ -121,24 +178,77 @@ def register_node_parsers(
 def run_init(args: argparse.Namespace) -> int:
     app_home = resolve_home(args.home)
     already_initialized = app_home.exists()
-    ensure_home(app_home)
-    database = initialize_database_with_result(app_home)
+    database = initialize_selected_core(
+        app_home,
+        engine=getattr(args, "storage_engine", None),
+        destination=getattr(args, "destination", None),
+        provider_id=getattr(args, "storage_provider", None),
+    )
 
     state = "already initialized" if already_initialized else "initialized"
     print(f"Branespace home {state} at {app_home}")
     print("Expected directories:")
     for relative_dir in BRANESPACE_HOME_DIRS:
         print(f"  - {relative_dir}")
-    print(f"SQLite database initialized at {database.path}")
-    print(f"Migration table: {MIGRATION_TABLE}")
+    label = storage_location_label(database.engine)
+    print(f"{label} initialized at {database.location}")
     print(f"Applied migrations: {database.applied_count}")
+    return 0
+
+
+def run_storage_maintain(args: argparse.Namespace) -> int:
+    from branespace.app.runtime.storage.maintenance import maintain_selected_core
+
+    result = maintain_selected_core(resolve_home(args.home))
+    print(f"Core storage maintenance settled at {result.location}")
+    print(f"Forward migrations applied this run: {result.applied_count}")
+    return 0
+
+
+def storage_location_label(engine: str) -> str:
+    return {"sqlite": "SQLite database", "postgresql": "PostgreSQL namespace"}.get(
+        engine, f"{engine} Core storage"
+    )
+
+
+def run_storage_provider(args: argparse.Namespace) -> int:
+    from dataclasses import asdict
+
+    from branespace.app.runtime.storage.package_manifest import storage_api_digest
+    from branespace.app.runtime.storage.packages import (
+        admit_storage_package,
+        inspect_storage_package,
+        list_storage_packages,
+    )
+    from branespace.plugin_api.infrastructure.core_storage_v1 import CORE_STORAGE_CONTRACT
+
+    if args.storage_action == "host":
+        result = {"contract_id": CORE_STORAGE_CONTRACT, "api_digest": storage_api_digest()}
+    elif args.storage_action == "list":
+        result = [asdict(pin) for pin in list_storage_packages(resolve_home(args.home))]
+    elif args.storage_action == "inspect":
+        manifest, digest = inspect_storage_package(args.package)
+        result = {
+            **asdict(manifest.pin(digest)),
+            "api_digest": manifest.api_digest,
+            "dependencies": dict(manifest.dependencies),
+        }
+    elif args.storage_action == "admit":
+        result = asdict(admit_storage_package(resolve_home(args.home), args.package, args.artifact))
+    else:
+        raise ValueError("Unknown storage provider command")
+    print(json.dumps(result, sort_keys=True, indent=2))
     return 0
 
 
 def run_dev(args: argparse.Namespace) -> int:
     app_home = resolve_home(args.home)
-    ensure_home(app_home)
-    database = initialize_database_with_result(app_home)
+    database = initialize_selected_core(
+        app_home,
+        engine=getattr(args, "storage_engine", None),
+        destination=getattr(args, "destination", None),
+        provider_id=getattr(args, "storage_provider", None),
+    )
     status = local_kernel_status(
         app_home,
         plugin_source_roots=plugin_source_roots_from_args(args),
@@ -146,7 +256,8 @@ def run_dev(args: argparse.Namespace) -> int:
     status_label = "healthy" if status.healthy else "unhealthy"
 
     print(f"Branespace development home ready at {app_home}")
-    print(f"SQLite database: {database.path}")
+    label = storage_location_label(database.engine)
+    print(f"{label}: {database.location}")
     print(f"Applied migrations this run: {database.applied_count}")
     print(f"Kernel status: {status_label}")
     for check in status.checks:
@@ -192,12 +303,16 @@ def run_doctor(
     else:
         print("Status: initialized.")
 
-    db_path = database_path(app_home)
-    database_state = "present" if db_path.exists() else "not created yet"
-    print(f"SQLite database: {database_state}")
+    selected = None
+    try:
+        selected = select_core_storage(app_home)
+        print(f"Core storage: {selected.engine} (ready)")
+    except CoreStorageUnavailable:
+        print("Core storage: unavailable (initialization or recovery required)")
     status = local_kernel_status(
         app_home,
         plugin_source_roots=plugin_source_roots_from_args(args),
+        storage_provider=None if selected is None else selected.conversation_storage(),
     )
     status_label = "healthy" if status.healthy else "unhealthy"
     print(f"Kernel status: {status_label}")
@@ -209,35 +324,44 @@ def run_doctor(
 def run_serve(args: argparse.Namespace, *, server_runner: ServerRunner) -> int:
     app_home = resolve_home(args.home)
     plugin_source_roots = plugin_source_roots_from_args(args)
-    try:
+    explicit_setup = getattr(args, "storage_setup", False)
+    if explicit_setup and args.shell_url is None:
+        print("Storage setup requires --shell-url.", file=sys.stderr)
+        return 1
+    setup = args.shell_url is not None and is_storage_setup_launch(
+        app_home, explicit=explicit_setup
+    )
+    with nullcontext() if setup else personal_storage_runtime(app_home):
+        return _run_serve(
+            args,
+            server_runner=server_runner,
+            app_home=app_home,
+            plugin_source_roots=plugin_source_roots,
+            setup=setup,
+        )
+
+
+def _run_serve(args, *, server_runner, app_home, plugin_source_roots, setup):
+    if not setup:
         validate_existing_database_before_serve(app_home)
-    except MigrationError as exc:
-        print(
-            f"Branespace database readiness check failed; server was not started: {exc}",
-            file=sys.stderr,
-        )
-        return 1
-    except DATABASE_OPERATION_ERRORS as exc:
-        print(
-            f"Branespace database readiness check failed; server was not started: {exc}",
-            file=sys.stderr,
-        )
-        return 1
 
     print(f"Starting Branespace HTTP server at http://{args.host}:{args.port}")
     print(f"Branespace home: {app_home}")
-    warn_pending_plugin_release_replacements(
-        app_home=app_home,
-        plugin_source_roots=plugin_source_roots,
-        managed_shell=args.shell_url is not None,
-    )
+    if not setup:
+        warn_pending_plugin_release_replacements(
+            app_home=app_home,
+            plugin_source_roots=plugin_source_roots,
+            managed_shell=args.shell_url is not None,
+        )
     try:
+        setup_options = {"storage_setup": True} if setup else {}
         return server_runner(
             app_home=app_home,
             host=args.host,
             port=args.port,
             plugin_source_roots=plugin_source_roots,
             shell_launch_url=args.shell_url,
+            **setup_options,
         )
     except ServerDependencyError as exc:
         print(str(exc), file=sys.stderr)
@@ -256,59 +380,17 @@ def run_serve(args: argparse.Namespace, *, server_runner: ServerRunner) -> int:
         return 1
 
 
+def owns_native_runtime_admission(args: argparse.Namespace) -> bool:
+    """These native owners route setup before taking ordinary Core custody."""
+    return (args.command == "serve" and getattr(args, "shell_url", None) is not None) or (
+        args.command == "shell" and getattr(args, "shell_command", None) == "launch"
+    )
+
+
 def validate_existing_database_before_serve(app_home: Path) -> None:
     """Refuse stale or unrecognized homes without mutating them from `serve`."""
 
-    db_path = database_path(app_home)
-    if db_path.is_symlink():
-        raise MigrationError(
-            "Database path is a symbolic link. Refusing to use an indirect database."
-        )
-    if not db_path.is_file():
-        return
-
-    inspection = inspect_database(db_path)
-    if not inspection.reachable:
-        raise MigrationError("Existing database could not be inspected.")
-    if MIGRATION_TABLE not in inspection.tables:
-        raise MigrationError(
-            "Existing database has no Branespace migration ledger. "
-            "Refusing to initialize it implicitly from `serve`."
-        )
-    if inspection.migration_problem is None:
-        return
-
-    if has_recognized_missing_migration_tail(db_path):
-        upgrade_command = shlex.join(("branespace", "init", "--home", str(app_home)))
-        raise MigrationError(
-            f"{inspection.migration_problem} "
-            "Stop every process using this home, then run: "
-            f"{upgrade_command}"
-        )
-
-    raise MigrationError(
-        f"{inspection.migration_problem} "
-        "Keep the node stopped, preserve the affected home privately, and "
-        "restore a separately verified pre-failure snapshot or diagnose the "
-        "migration ledger. Do not run migrations against this home."
-    )
-
-
-def has_recognized_missing_migration_tail(db_path: Path) -> bool:
-    """Return true only for an exact packaged-migration prefix missing its tail."""
-
-    expected = load_migrations()
-    with closing(connect_readonly_database(db_path)) as connection:
-        applied = applied_migrations(connection)
-
-    if not applied or len(applied) >= len(expected):
-        return False
-    return all(
-        existing.version == packaged.version
-        and existing.name == packaged.name
-        and existing.checksum == packaged.checksum
-        for existing, packaged in zip(applied, expected, strict=False)
-    )
+    select_core_storage(app_home)
 
 
 def warn_pending_plugin_release_replacements(
@@ -432,7 +514,6 @@ def plugin_release_replacement_command(
 
 
 __all__ = [
-    "has_recognized_missing_migration_tail",
     "plugin_release_replacement_command",
     "register_node_parsers",
     "run_dev",

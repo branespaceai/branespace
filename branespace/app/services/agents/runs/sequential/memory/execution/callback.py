@@ -173,7 +173,9 @@ class SequentialMemoryRecallFactLedgerAdapter:
             event_types=(
                 MEMORY_OPERATION_INTENT_RECORDED_EVENT_TYPE,
                 MEMORY_OPERATION_OUTCOME_RECORDED_EVENT_TYPE,
-            )
+            ),
+            operation_id=operation_id,
+            limit=3,
         )
         intents: list[Event] = []
         outcomes: list[Event] = []
@@ -186,8 +188,9 @@ class SequentialMemoryRecallFactLedgerAdapter:
                 target = outcomes
             else:
                 raise SequentialMemoryRecallUnavailable(_RECALL_UNAVAILABLE_REASON)
-            if parsed["operation_id"] == operation_id:
-                target.append(fact)
+            if parsed["operation_id"] != operation_id:
+                raise SequentialMemoryRecallUnavailable(_RECALL_UNAVAILABLE_REASON)
+            target.append(fact)
         return tuple(intents), tuple(outcomes)
 
 

@@ -1,9 +1,11 @@
 from __future__ import annotations
 
+import re
 import sqlite3
 
 from branespace.data_layer.sqlite.serialization.json_codec import JsonCodecError, decode_json
 from branespace.kernel.domain.relevance.host_projection_jobs import (
+    MAX_RELEVANCE_HOST_PROJECTION_REVISION,
     RelevanceHostProjectionCheckpoint,
     RelevanceHostProjectionJobAuthorization,
     RelevanceHostProjectionOperation,
@@ -244,3 +246,57 @@ def list_unresolved_operational_records(
         (after_job_id, limit),
     ).fetchall()
     return tuple(record_from_row(row) for row in rows)
+
+
+MAX_RELEVANCE_HOST_PROJECTION_RECOVERY_ITEMS = 256
+_DIGEST_PATTERN = re.compile(r"^sha256:[0-9a-f]{64}$")
+
+
+def _authorization(value: object) -> RelevanceHostProjectionJobAuthorization:
+    if type(value) is not RelevanceHostProjectionJobAuthorization:
+        raise RelevanceHostProjectionValidationError(
+            "authorization must be a RelevanceHostProjectionJobAuthorization."
+        )
+    return value
+
+
+def _text(field_name: str, value: object) -> str:
+    if type(value) is not str or not value or value != value.strip():
+        raise RelevanceHostProjectionValidationError(
+            f"{field_name} must be a non-empty unpadded string."
+        )
+    return value
+
+
+def _digest(field_name: str, value: object) -> str:
+    exact = _text(field_name, value)
+    if _DIGEST_PATTERN.fullmatch(exact) is None:
+        raise RelevanceHostProjectionValidationError(f"{field_name} is invalid.")
+    return exact
+
+
+def _timestamp(field_name: str, value: object) -> str:
+    return _text(field_name, value)
+
+
+def _revision(field_name: str, value: object) -> int:
+    if type(value) is not int or value < 0 or value > MAX_RELEVANCE_HOST_PROJECTION_REVISION:
+        raise RelevanceHostProjectionValidationError(
+            f"{field_name} must be a nonnegative JSON-safe integer."
+        )
+    return value
+
+
+def _positive_revision(field_name: str, value: object) -> int:
+    exact = _revision(field_name, value)
+    if exact == 0:
+        raise RelevanceHostProjectionValidationError(f"{field_name} must be positive.")
+    return exact
+
+
+def _recovery_limit(value: object) -> int:
+    if type(value) is not int or not 1 <= value <= MAX_RELEVANCE_HOST_PROJECTION_RECOVERY_ITEMS:
+        raise RelevanceHostProjectionValidationError(
+            "host relevance projection recovery limit is invalid."
+        )
+    return value

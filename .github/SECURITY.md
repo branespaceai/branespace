@@ -29,6 +29,39 @@ computer output, or other sensitive user data.
 
 ## Current trust boundaries
 
+- ADR-173/174/175 admit optional external identity, private managed Core access
+  and replaceable storage as architecture. Each runtime path still needs its own
+  conformance evidence before managed exposure; acceptance does not make current
+  local routes safe for remote users. A fresh personal principal is local
+  bookkeeping and requires no braneID registration or network access.
+
+  Managed identity is verified for the configured issuer, subject, audience and
+  purpose. It remains separate from local browser authority, resource ownership,
+  capability grants and executor custody. Current principal/resource authority
+  gates every bounded disclosure and dispatch, including cached streams. Prior
+  release/dispatch authorization is not a promise that bytes/effects can be
+  recalled after revocation. Finite identity/key freshness is explicit policy.
+
+  Managed administrators do not implicitly read private conversations. Operators
+  who control the service host, database, backups, signing keys or arbitrary
+  trusted server plugins remain inside the infrastructure trust boundary. Personal
+  plugin selection must not load code into the shared service. Ordinary runtime
+  credentials cannot perform DDL. Separately provisioned maintenance authority
+  must work independently of broken Core role tables or unavailable cohosted ID;
+  its exclusion intersects ordinary transactions before schema changes. A lease
+  timeout alone authorizes neither takeover nor replay of uncertain work.
+
+  Database connections verify TLS server identity using driver/system trust or an
+  explicitly imported public CA. Personal setup may explicitly select TCP only
+  to literal loopback (localhost is pinned to loopback); managed and network
+  destinations cannot downgrade. This does not isolate hostile same-host processes.
+
+  Startup storage packages are explicitly admitted trusted infrastructure, not
+  sandboxed feature plugins. They may access the selected Core store only under
+  their admitted contract. Secrets stay in independent vault custody; a failed
+  provider never authorizes an empty SQLite fallback. Late execution evidence
+  grants no new access and never silently rewrites `outcome_unknown` as success.
+
 - ADR-172 admits local scheduled submissions from canonical occurrence claims.
   The replaceable calendar provider receives only a recurrence and UTC bound,
   without prompts, credentials or an execution callback. Saving a task delegates

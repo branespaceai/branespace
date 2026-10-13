@@ -1,39 +1,95 @@
 from __future__ import annotations
 
+import json
 import sqlite3
-from dataclasses import dataclass
 
+from branespace.data_layer.sqlite.agents.pending_inputs.managed import (
+    SQLiteManagedPendingInputStore,
+)
+from branespace.data_layer.sqlite.substrate.events.store import SQLiteEventStore, event_from_row
+from branespace.kernel.domain.agents.sessions.deletion import (
+    TURN_DELETION_EVENT_TYPES,
+    AgentSessionDeletionProjection,
+    ConversationDeletion,
+    PendingAgentSessionContentDeletion,
+    pending_input_content_inventory,
+    require_deletion_intake_facts,
+    require_deletion_provenance,
+    require_terminal_turn_facts,
+)
+from branespace.kernel.domain.agents.sessions.deletion import (
+    ConversationDeletionError as AgentSessionDeletionProjectionError,
+)
+from branespace.kernel.domain.agents.sessions.deletion import (
+    ConversationDeletionNotFound as AgentSessionDeletionProjectionNotFound,
+)
 from branespace.kernel.domain.agents.sessions.session_turns import validate_uuid
+from branespace.kernel.domain.governance.identity import PrincipalScope
 from branespace.kernel.domain.substrate.objects import ObjectId
-
-
-class AgentSessionDeletionProjectionError(RuntimeError):
-    """Raised when the session-deletion projection cannot be changed safely."""
-
-
-class AgentSessionDeletionProjectionNotFound(AgentSessionDeletionProjectionError):
-    pass
-
-
-@dataclass(frozen=True, slots=True)
-class AgentSessionDeletionProjection:
-    session_id: str
-    turn_count: int
-    message_count: int
-    content_object_count: int
-
-
-@dataclass(frozen=True, slots=True)
-class PendingAgentSessionContentDeletion:
-    session_id: str
-    content_object_id: str
 
 
 class SQLiteAgentSessionDeletionStore:
     """Owns physical projection removal and resumable local-object cleanup."""
 
-    def __init__(self, connection: sqlite3.Connection) -> None:
+    def __init__(self, connection: sqlite3.Connection, transactions) -> None:
         self._connection = connection
+        self._transactions = transactions
+
+    def get_owned(self, conversation_id, principal_scope):
+        row = self._connection.execute(
+            "SELECT * FROM private_conversation_deletions WHERE conversation_id = ? "
+            "AND principal_id = ? AND private_space_id = ?",
+            (conversation_id, principal_scope.principal_id, principal_scope.private_space_id),
+        ).fetchone()
+        if row is None:
+            return None
+        record = ConversationDeletion(**dict(row))
+        events = SQLiteEventStore(self._connection)
+        require_deletion_provenance(
+            record,
+            creation=events.get_event(record.conversation_event_id),
+            ownership=events.get_event(record.ownership_event_id),
+            deletion=events.get_event(record.deletion_event_id),
+        )
+        return record
+
+    def record(self, deletion, *, scope):
+        self._transactions.require_active_for_connection(scope, connection=self._connection)
+        events = SQLiteEventStore(self._connection)
+        require_deletion_provenance(
+            deletion,
+            creation=events.get_event(deletion.conversation_event_id),
+            ownership=events.get_event(deletion.ownership_event_id),
+            deletion=events.get_event(deletion.deletion_event_id),
+        )
+        fields = tuple(ConversationDeletion.__dataclass_fields__)
+        self._connection.execute(
+            "INSERT INTO private_conversation_deletions ("
+            + ", ".join(fields)
+            + ") VALUES ("
+            + ", ".join("?" for _ in fields)
+            + ")",
+            tuple(getattr(deletion, field) for field in fields),
+        )
+
+    def terminal_turn_facts(self, conversation_id, *, scope):
+        self._transactions.require_active_for_connection(scope, connection=self._connection)
+        self._require_intake_facts(conversation_id, scope=scope)
+        rows = self._connection.execute(
+            "SELECT * FROM conversation_agent_turns WHERE conversation_id = ?",
+            (conversation_id,),
+        ).fetchall()
+        events = tuple(
+            event_from_row(row)
+            for row in self._connection.execute(
+                "SELECT * FROM events WHERE json_extract(payload_json, '$.conversation_id') = ? "
+                "AND event_type IN ("
+                + ", ".join("?" for _ in TURN_DELETION_EVENT_TYPES)
+                + ") ORDER BY sequence",
+                (conversation_id, *TURN_DELETION_EVENT_TYPES),
+            )
+        )
+        return require_terminal_turn_facts(conversation_id, rows, events)
 
     def delete_archived_session(
         self,
@@ -41,7 +97,9 @@ class SQLiteAgentSessionDeletionStore:
         session_id: str,
         deletion_event_id: str,
         timestamp: str,
+        scope,
     ) -> AgentSessionDeletionProjection:
+        self._transactions.require_active_for_connection(scope, connection=self._connection)
         session_id = validate_uuid("session_id", session_id)
         deletion_event_id = validate_uuid("deletion_event_id", deletion_event_id)
         session = self._connection.execute(
@@ -54,6 +112,20 @@ class SQLiteAgentSessionDeletionStore:
         ).fetchone()
         if session is None:
             raise AgentSessionDeletionProjectionNotFound("agent session was not found.")
+        archive_row = self._connection.execute(
+            "SELECT * FROM events WHERE event_type IN "
+            "('kernel.conversation.session.archived', 'kernel.conversation.session.restored') "
+            "AND json_extract(payload_json, '$.session_id') = ? ORDER BY sequence DESC LIMIT 1",
+            (session_id,),
+        ).fetchone()
+        archive = None if archive_row is None else event_from_row(archive_row)
+        if (
+            archive is None
+            or archive.source != "kernel.conversation.runtime"
+            or archive.event_type != "kernel.conversation.session.archived"
+            or archive.payload.get("archived") is not True
+        ):
+            raise AgentSessionDeletionProjectionError("Canonical archive authority is unavailable.")
         if not bool(session["archived"]):
             raise AgentSessionDeletionProjectionError(
                 "agent session must be archived before permanent deletion."
@@ -104,19 +176,8 @@ class SQLiteAgentSessionDeletionStore:
                 (session_id,),
             )
         )
-        # Every edit retains its own content relation until conversation deletion.
-        input_objects = tuple(
-            row[0]
-            for row in self._connection.execute(
-                "SELECT DISTINCT content.target_id FROM relation_participants content "
-                "JOIN relation_participants owner ON owner.relation_id = content.relation_id "
-                "JOIN conversation_pending_inputs input ON input.input_id = owner.target_id "
-                "WHERE input.session_id = ? AND owner.target_type = 'brane' "
-                "AND owner.role = 'input' AND content.target_type = 'object' "
-                "AND content.role = 'content'",
-                (session_id,),
-            )
-        )
+        # Canonical revisions retain content even when historical relations need repair.
+        input_objects = self._pending_content_inventory(session_id, scope=scope)
         content_object_ids = tuple(dict.fromkeys((*content_object_ids, *input_objects)))
         owned_brane_ids = (session_id, *turn_ids, *message_ids, *input_ids)
         relation_ids = self._relations_touching_branes(owned_brane_ids)
@@ -147,6 +208,12 @@ class SQLiteAgentSessionDeletionStore:
             (session_id,),
         )
         self._connection.execute(
+            "DELETE FROM conversation_routing_attempts WHERE conversation_id = ?", (session_id,)
+        )
+        self._connection.execute(
+            "DELETE FROM managed_pending_input_origins WHERE session_id = ?", (session_id,)
+        )
+        self._connection.execute(
             "DELETE FROM conversation_pending_inputs WHERE session_id = ?", (session_id,)
         )
         self._connection.execute(
@@ -159,6 +226,10 @@ class SQLiteAgentSessionDeletionStore:
         self._connection.execute(
             "DELETE FROM conversation_agent_sessions WHERE conversation_id = ?",
             (session_id,),
+        )
+        self._connection.executemany(
+            "DELETE FROM resource_ownerships WHERE resource_id = ?",
+            ((brane_id,) for brane_id in owned_brane_ids),
         )
         self._connection.executemany(
             "DELETE FROM relations WHERE id = ?",
@@ -175,64 +246,94 @@ class SQLiteAgentSessionDeletionStore:
             content_object_count=len(content_object_ids),
         )
 
-    def list_pending_content_deletions(
-        self,
-        *,
-        session_id: str | None = None,
-        limit: int = 100,
-    ) -> tuple[PendingAgentSessionContentDeletion, ...]:
-        if type(limit) is not int or not 1 <= limit <= 1_000:
-            raise AgentSessionDeletionProjectionError(
-                "content deletion limit must be between 1 and 1000."
-            )
-        if session_id is None:
-            rows = self._connection.execute(
-                """
-                SELECT session_id, content_object_id
-                FROM conversation_agent_session_content_deletions
-                ORDER BY created_at, session_id, content_object_id
-                LIMIT ?
-                """,
-                (limit,),
-            ).fetchall()
-        else:
-            session_id = validate_uuid("session_id", session_id)
-            rows = self._connection.execute(
-                """
-                SELECT session_id, content_object_id
-                FROM conversation_agent_session_content_deletions
-                WHERE session_id = ?
-                ORDER BY created_at, content_object_id
-                LIMIT ?
-                """,
-                (session_id, limit),
-            ).fetchall()
+    def pending_cleanup_authorities(self, *, scope, limit=100):
+        self._transactions.require_active_for_connection(scope, connection=self._connection)
+        if type(limit) is not int or not 1 <= limit <= 100:
+            raise AgentSessionDeletionProjectionError("Content cleanup limit is invalid.")
+        rows = self._connection.execute(
+            "SELECT d.conversation_id, d.principal_id, d.private_space_id "
+            "FROM private_conversation_deletions d WHERE EXISTS ("
+            "SELECT 1 FROM conversation_agent_session_content_deletions c "
+            "WHERE c.session_id = d.conversation_id) ORDER BY d.conversation_id LIMIT ?",
+            (limit,),
+        ).fetchall()
+        # Canonical ownership/deletion proof precedes candidate object identities.
         return tuple(
-            PendingAgentSessionContentDeletion(
-                session_id=row["session_id"],
-                content_object_id=row["content_object_id"],
+            self.get_owned(
+                row["conversation_id"], PrincipalScope(row["principal_id"], row["private_space_id"])
             )
             for row in rows
         )
 
-    def pending_content_deletion_count(self, *, session_id: str | None = None) -> int:
-        if session_id is None:
-            row = self._connection.execute(
+    def pending_cleanup_count(self, *, scope):
+        self._transactions.require_active_for_connection(scope, connection=self._connection)
+        return int(
+            self._connection.execute(
                 "SELECT COUNT(*) AS count FROM conversation_agent_session_content_deletions"
-            ).fetchone()
-        else:
-            session_id = validate_uuid("session_id", session_id)
-            row = self._connection.execute(
-                """
-                SELECT COUNT(*) AS count
-                FROM conversation_agent_session_content_deletions
-                WHERE session_id = ?
-                """,
-                (session_id,),
-            ).fetchone()
+            ).fetchone()["count"]
+        )
+
+    def list_pending_content_deletions(self, *, session_id=None, principal_scope, limit=100):
+        if type(limit) is not int or not 1 <= limit <= 100:
+            raise AgentSessionDeletionProjectionError("Content cleanup limit is invalid.")
+        rows = self._connection.execute(
+            "SELECT c.session_id, c.content_object_id FROM conversation_agent_session_content_deletions c "
+            "JOIN private_conversation_deletions d ON d.conversation_id = c.session_id "
+            "AND d.deletion_event_id = c.deletion_event_id "
+            "WHERE d.principal_id = ? AND d.private_space_id = ? "
+            + ("AND c.session_id = ? " if session_id is not None else "")
+            + "ORDER BY c.created_at, c.session_id, c.content_object_id LIMIT ?",
+            (
+                principal_scope.principal_id,
+                principal_scope.private_space_id,
+                *((session_id,) if session_id is not None else ()),
+                limit,
+            ),
+        ).fetchall()
+        return tuple(PendingAgentSessionContentDeletion(**dict(row)) for row in rows)
+
+    def pending_content_deletion_count(self, *, session_id=None, principal_scope):
+        row = self._connection.execute(
+            "SELECT COUNT(*) AS count FROM conversation_agent_session_content_deletions c "
+            "JOIN private_conversation_deletions d ON d.conversation_id = c.session_id "
+            "WHERE d.principal_id = ? AND d.private_space_id = ? "
+            + ("AND c.session_id = ?" if session_id is not None else ""),
+            (
+                principal_scope.principal_id,
+                principal_scope.private_space_id,
+                *((session_id,) if session_id is not None else ()),
+            ),
+        ).fetchone()
         return int(row["count"])
 
-    def content_object_is_referenced(self, content_object_id: str) -> bool:
+    def require_cleanup_candidate(self, session_id, content_object_id, *, scope):
+        self._transactions.require_active_for_connection(scope, connection=self._connection)
+        found = self._connection.execute(
+            "SELECT 1 FROM events WHERE sequence < (SELECT e.sequence FROM events e "
+            "JOIN private_conversation_deletions d ON d.deletion_event_id = e.id "
+            "WHERE d.conversation_id = ?) AND ((source = 'kernel.conversation.runtime' "
+            "AND json_extract(payload_json, '$.conversation_id') = ? "
+            "AND ((event_type = 'kernel.conversation.turn.accepted' "
+            "AND json_extract(payload_json, '$.submitted_content_object_id') = ?) "
+            "OR (event_type = 'kernel.conversation.turn.completed' "
+            "AND json_extract(payload_json, '$.output_content_object_id') = ?))) "
+            "OR (source = 'kernel.conversation_inputs' AND event_type = 'kernel.conversation_inputs.updated' "
+            "AND json_extract(payload_json, '$.session_id') = ? "
+            "AND json_extract(payload_json, '$.command_object_id') = ?)) LIMIT 1",
+            (
+                session_id,
+                session_id,
+                content_object_id,
+                content_object_id,
+                session_id,
+                content_object_id,
+            ),
+        ).fetchone()
+        if found is None:
+            raise AgentSessionDeletionProjectionError("Content cleanup provenance is unavailable.")
+
+    def content_object_is_referenced(self, content_object_id: str, *, scope) -> bool:
+        self._transactions.require_active_for_connection(scope, connection=self._connection)
         object_id = ObjectId(content_object_id).value
         row = self._connection.execute(
             """
@@ -258,7 +359,8 @@ class SQLiteAgentSessionDeletionStore:
         ).fetchone()
         return bool(row["referenced"])
 
-    def finish_content_deletion(self, *, session_id: str, content_object_id: str) -> None:
+    def finish_content_deletion(self, *, session_id: str, content_object_id: str, scope) -> None:
+        self._transactions.require_active_for_connection(scope, connection=self._connection)
         session_id = validate_uuid("session_id", session_id)
         object_id = ObjectId(content_object_id).value
         self._connection.execute(
@@ -288,3 +390,89 @@ class SQLiteAgentSessionDeletionStore:
                     seen.add(relation_id)
                     relation_ids.append(relation_id)
         return tuple(relation_ids)
+
+    def _require_intake_facts(self, conversation_id, *, scope):
+        records, events = [], []
+        for table, key, session_key, event_type in (
+            (
+                "conversation_pending_inputs",
+                "input_id",
+                "session_id",
+                "kernel.conversation_inputs.updated",
+            ),
+            (
+                "conversation_routing_attempts",
+                "attempt_id",
+                "conversation_id",
+                "kernel.profile_routing.attempt.updated",
+            ),
+        ):
+            latest = f"""WITH ranked AS (
+                SELECT *, ROW_NUMBER() OVER (PARTITION BY json_extract(payload_json, '$.{key}')
+                    ORDER BY sequence DESC) AS current_rank FROM events
+                WHERE event_type = ? AND json_extract(payload_json, '$.session_id') = ?
+            ), latest AS (SELECT * FROM ranked WHERE current_rank = 1) """
+            events.extend(
+                event_from_row(row)
+                for row in self._connection.execute(
+                    latest + "SELECT * FROM latest ORDER BY sequence", (event_type, conversation_id)
+                )
+            )
+            rows = [
+                dict(row)
+                for row in self._connection.execute(
+                    latest
+                    + f"SELECT projection.* FROM {table} projection WHERE projection.{session_key} = ? "
+                    f"OR EXISTS (SELECT 1 FROM latest WHERE json_extract(latest.payload_json, '$.{key}') "
+                    f"= projection.{key})",
+                    (event_type, conversation_id, conversation_id),
+                )
+            ]
+            if key == "attempt_id":
+                for row in rows:
+                    row["payload_json"] = json.loads(row["payload_json"])
+            records.append(rows)
+        inputs = SQLiteManagedPendingInputStore(self._connection, self._transactions)
+        actors = {}
+        for event in events:
+            if event.event_type != "kernel.conversation_inputs.updated":
+                continue
+            input_id = event.payload.get("input_id")
+            capture = inputs.get_capture(conversation_id, input_id, scope=scope)
+            if capture is not None:
+                fact = inputs.get(conversation_id, input_id, scope=scope)
+                if fact is None or fact.event_id != event.id:
+                    raise AgentSessionDeletionProjectionError("Queue deletion facts differ.")
+                actors[input_id] = capture.authority_scope.principal_scope.principal_id
+        require_deletion_intake_facts(
+            conversation_id,
+            pending_rows=records[0],
+            routing_rows=records[1],
+            events=events,
+            pending_actor_ids=actors,
+        )
+
+    def _pending_content_inventory(self, conversation_id, *, scope):
+        rows = self._connection.execute(
+            "SELECT * FROM conversation_pending_inputs WHERE session_id = ?",
+            (conversation_id,),
+        ).fetchall()
+        inputs = SQLiteManagedPendingInputStore(self._connection, self._transactions)
+        actors = {}
+        for row in rows:
+            capture = inputs.get_capture(conversation_id, row["input_id"], scope=scope)
+            if capture is not None:
+                actors[row["input_id"]] = capture.authority_scope.principal_scope.principal_id
+        events = tuple(
+            event_from_row(row)
+            for row in self._connection.execute(
+                "SELECT e.* FROM events e JOIN conversation_pending_inputs p "
+                "ON p.input_id = json_extract(e.payload_json, '$.input_id') "
+                "WHERE e.event_type = 'kernel.conversation_inputs.updated' "
+                "AND p.session_id = ? ORDER BY e.sequence",
+                (conversation_id,),
+            )
+        )
+        return pending_input_content_inventory(
+            conversation_id, rows=rows, events=events, actor_ids=actors
+        )

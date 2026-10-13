@@ -663,12 +663,15 @@ def _resolve_desired_embedding_binding(
     provider_id, model_id, settings_revision = _resolve_desired_embedding_selection(
         home=home,
         plugin_source_roots=plugin_source_roots,
+        runtime_snapshot=runtime_snapshot,
         evidence=evidence,
     )
+    publication = runtime_snapshot._publication_metadata
     binding = resolve_model_embedding_operation_binding(
         home=home,
         plugin_source_roots=plugin_source_roots,
         runtime_snapshot=runtime_snapshot,
+        storage_provider=None if publication is None else publication.storage_provider,
         caller_plugin_id=evidence.provider_activation.plugin_id,
         provider_id=provider_id,
         model_id=model_id,
@@ -694,6 +697,7 @@ def _resolve_desired_embedding_binding_profile(
     provider_id, model_id, settings_revision = _resolve_desired_embedding_selection(
         home=home,
         plugin_source_roots=plugin_source_roots,
+        runtime_snapshot=runtime_snapshot,
         evidence=evidence,
     )
     binding, seal = _resolve_profile_scoped_model_embedding_operation_binding(
@@ -715,18 +719,23 @@ def _resolve_desired_embedding_selection(
     *,
     home: Path | None,
     plugin_source_roots: tuple[Path, ...],
+    runtime_snapshot: PluginRuntimeLoadingResult,
     evidence: _MemoryRuntimeEvidence,
 ) -> tuple[str, str, str]:
+    publication = runtime_snapshot._publication_metadata
+    provider = None if publication is None else publication.storage_provider
     artifact = resolve_activated_plugin_settings_schema(
         home=home,
         plugin_source_roots=plugin_source_roots,
         plugin_id=evidence.provider_activation.plugin_id,
+        storage_provider=provider,
     )
     if type(artifact) is not PluginSettingsSchemaArtifact:
         raise _pin_unavailable()
     inspection = get_plugin_settings(
         home=home,
         plugin_id=evidence.provider_activation.plugin_id,
+        storage_provider=provider,
     )
     if (
         type(inspection) is not PluginSettingsInspectResult

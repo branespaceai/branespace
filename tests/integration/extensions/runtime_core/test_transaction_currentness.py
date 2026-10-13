@@ -11,6 +11,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 from branespace.app.runtime.plugins import snapshot_imports
+from branespace.app.runtime.storage.selection import select_core_storage
 from branespace.app.services.agents.runs.sequential.execution.currentness.contracts import (
     SEQUENTIAL_EXECUTION_CURRENT,
     SEQUENTIAL_EXECUTION_CURRENTNESS_DENIED,
@@ -120,6 +121,7 @@ class TransactionCurrentnessTests(unittest.TestCase):
         self.assertIs(self.inspect(fixture), SEQUENTIAL_EXECUTION_CURRENT)
         child = fixture.model_child
         revoke_model_inference_authority(
+            storage_provider=select_core_storage(fixture.app_home).conversation_storage(),
             home=fixture.app_home,
             caller_plugin_id=child.caller_activation.plugin_id,
             provider_id=child.provider.provider_id,

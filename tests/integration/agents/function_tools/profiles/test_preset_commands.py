@@ -29,6 +29,7 @@ from branespace.kernel.domain.tools.agent.authority.scopes import (
     INSTRUCTION_CONTEXT_FUNCTION_TOOLS_PROFILE,
     OPTIONAL_CONTEXT_FUNCTION_TOOLS_PROFILE,
 )
+from tests.integration.agents.function_tool_preparation.storage.fixture import preset_service
 from tests.integration.agents.function_tools.profiles import test_tool_options as options_fixture
 from tests.integration.agents.function_tools.profiles.test_saved_presets import (
     FUNCTION_TOOLS_PROFILE,
@@ -47,6 +48,7 @@ from tests.integration.agents.runs.composition.test_sequential_preset_v5_store i
 )
 from tests.support.agents.sequential.runtime import COMPUTER_PLUGIN_ID, _write_computer_plugin
 from tests.support.plugins.lifecycle import install_enable_activate_plugin
+from tests.support.substrate.home import sqlite_storage_provider
 from tools.repository.repository_paths import REPOSITORY_ROOT
 
 
@@ -79,7 +81,10 @@ class FunctionToolPresetCommandTests(unittest.TestCase):
         self.assertEqual(len(resources), 1)
         self.resource_reference = resources[0].descriptor.resource_reference
         self.service = FunctionToolPresetService(
-            home=self.home, plugin_source_roots=(self.root,), mounted_runtime=self.mounted
+            storage_provider=sqlite_storage_provider(self.home),
+            home=self.home,
+            plugin_source_roots=(self.root,),
+            mounted_runtime=self.mounted,
         )
         self.addCleanup(self.service.close)
         with closing(connect_database(database_path(self.home))) as connection:
@@ -240,7 +245,9 @@ class FunctionToolPresetCommandTests(unittest.TestCase):
         ).preset
         self.assertEqual(replaced.function_tool_bindings, ())
         asyncio.run(self.mounted.stop())
-        reader = FunctionToolPresetService(home=self.home)
+        reader = FunctionToolPresetService(
+            home=self.home, storage_provider=sqlite_storage_provider(self.home)
+        )
         self.assertEqual(reader.get(created.preset_id), replaced)
         self.assertEqual(reader.list().presets, (replaced,))
         deleted = reader.delete(
@@ -283,7 +290,9 @@ class FunctionToolPresetCommandTests(unittest.TestCase):
                     command_origin="plugin",
                 )
             mounted.assert_not_called()
-        standalone = FunctionToolPresetService(home=self.home)
+        standalone = FunctionToolPresetService(
+            home=self.home, storage_provider=sqlite_storage_provider(self.home)
+        )
         with self.assertRaises(FunctionToolPresetUnavailable):
             standalone.create(
                 document=self.body(),
@@ -315,7 +324,7 @@ class FunctionToolPresetCommandTests(unittest.TestCase):
 
         with (
             patch(
-                "branespace.data_layer.sqlite.agents.conversation_turns.store.SQLiteAgentSessionTurnStore.has_nonterminal_for_preset_revision",
+                "branespace.data_layer.sqlite.agents.conversation_turns.sequential_revision_use.SQLiteSequentialPresetRevisionUse.has_nonterminal_for_preset_revision",
                 in_use,
             ),
             self.assertRaises(FunctionToolPresetConflict),
@@ -357,15 +366,17 @@ class FunctionToolPresetCommandTests(unittest.TestCase):
         self.assertEqual(self.service.list().presets, ())
 
     def test_new_queries_filter_legacy_rows_before_pagination_and_cannot_delete_them(self):
-        with closing(connect_database(database_path(self.home))) as connection:
-            store = SQLiteSequentialAgentRunCompositionPresetStore(connection)
-            legacy = store.create(
+        with sqlite_storage_provider(self.home).session() as storage:
+            service = preset_service(storage)
+            legacy = service.create(
                 preset_id=LEGACY,
                 document=_document_v5(display_name="Old", selection_digit="a"),
-                revision="rev_" + "b" * 32,
                 timestamp=TIME,
+                **ORIGIN,
+            ).record
+            service.set_default(
+                preset_id=LEGACY, expected_revision=legacy.revision, timestamp=TIME, **ORIGIN
             )
-            store.set_default(preset_id=LEGACY, preset_revision=legacy.revision, timestamp=TIME)
         current = self.create()
         self.assertEqual(self.service.list(limit=1).presets, (current,))
         with self.assertRaises(FunctionToolPresetNotFound):

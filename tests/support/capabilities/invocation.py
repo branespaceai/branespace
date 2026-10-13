@@ -6,6 +6,7 @@ from pathlib import Path
 from branespace.kernel.domain.governance.commands import LOCAL_CLI_COMMAND_ORIGIN
 from branespace.kernel.domain.substrate.secrets import SecretValue
 from tests.support.plugins.lifecycle import write_manifest
+from tests.support.substrate.home import sqlite_storage_provider
 
 CAPTURING_PROVIDER_PLUGIN_ID = "ai.branespace.fixture.capturing_provider"
 CAPTURING_CALLER_PLUGIN_ID = "ai.branespace.fixture.capturing_caller"
@@ -232,6 +233,7 @@ def create_context_default_connection(app_home: Path, plugin_source_root: Path) 
     )
 
     created = create_connection(
+        storage_provider=sqlite_storage_provider(app_home),
         home=app_home,
         plugin_source_roots=(plugin_source_root,),
         connection_type_id=OPENAI_CONNECTION_TYPE_ID,
@@ -241,6 +243,7 @@ def create_context_default_connection(app_home: Path, plugin_source_root: Path) 
         command_origin=LOCAL_CLI_COMMAND_ORIGIN,
     )
     set_global_default_connection(
+        storage_provider=sqlite_storage_provider(app_home),
         home=app_home,
         connection_type_id=OPENAI_CONNECTION_TYPE_ID,
         connection_id=created.connection_id,

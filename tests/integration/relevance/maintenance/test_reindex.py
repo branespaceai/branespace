@@ -25,6 +25,7 @@ from branespace.data_layer.sqlite.relevance.projections.store import (
 )
 from branespace.kernel.domain.extensions.relevance_declarations import RelevanceRouteKind
 from branespace.kernel.domain.models.model_embedding_authority import ModelEmbeddingAuthorityScope
+from branespace.kernel.services.permissions.scoped_grants import ScopedPermissionGrantService
 from tests.integration.relevance.federation.test_http import AUTHORIZATION, _route_app
 from tests.integration.relevance.maintenance import test_authorization as authority_fixture
 from tests.integration.relevance.maintenance._fixtures import metadata
@@ -71,6 +72,7 @@ class ReindexTests(unittest.TestCase):
         self.compatible_promoted_generation = None
         self.service._planner = SimpleNamespace(
             source_catalogs=lambda: ((self.source,), {}),
+            source_is_fully_promoted=lambda **_: False,
             prepare_authorization_route=self.prepare,
             complete_authorization_route=lambda authorization, require_maintenance_authorization: (
                 require_maintenance_authorization(self.scope) or authorization
@@ -84,9 +86,21 @@ class ReindexTests(unittest.TestCase):
         )
 
     def grant(self):
-        helper = authority_fixture.HostProjectionMaintenanceAuthorizationTests()
-        helper.home, helper.scope = self.home, self.scope
-        helper._grant()
+        grant = self.scope.grant
+        with self.service._storage.open() as storage:
+            ScopedPermissionGrantService(
+                grants=storage.grants,
+                events=storage.source.events,
+                transactions=storage.source.transactions,
+            ).grant(
+                caller_plugin_id=grant.caller_plugin_id,
+                capability_name=grant.capability_name,
+                risk_class=grant.risk_class,
+                authority_scope_schema_id=grant.authority_scope_schema_id,
+                authority_scope=self.scope.payload,
+                authority_scope_digest=self.scope.digest,
+                actor_id="synthetic.operator",
+            )
 
     def prepare(self, **_):
         with self.service._database_sessions.readonly() as connection:

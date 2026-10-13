@@ -10,12 +10,10 @@ from branespace.app.runtime.plugins.sources import (
     discover_activation_manifest_candidates,
     discover_source_plugins,
 )
-from branespace.app.services.extensions.management.lifecycle.queries import (
-    activation_statuses_for_home,
-    lifecycle_records_for_home,
+from branespace.app.services.extensions.management.activated_contracts.queries import (
+    _session_activation_facts,
 )
 from branespace.bootstrap.home.paths import resolve_home
-from branespace.data_layer.sqlite.database.manager import database_path
 from branespace.kernel.services.extensions.plugins.activated_contracts import (
     ActivatedPluginManifest,
     currently_activated_plugin_manifests,
@@ -27,12 +25,15 @@ from branespace.kernel.services.extensions.plugins.activation import PluginActiv
 class _OAuthSourceObservation:
     activated_plugins: tuple[ActivatedPluginManifest, ...]
     activation_statuses: Mapping[str, PluginActivationStatus]
+    participant: object
 
 
-def _observe_oauth_sources(*, home, plugin_source_roots, database, _source_inputs=None):
+def _observe_oauth_sources(
+    *, home, plugin_source_roots, database=None, storage_session, _source_inputs=None
+):
     """Read anew inside the caller's snapshot; never retain across joins or callbacks."""
-    app_home = resolve_home(home)
-    if not database_path(app_home).is_file():
+    resolve_home(home)
+    if database is not None:
         raise ValueError("oauth_source_unavailable")
     if _source_inputs is None:
         discovery = discover_source_plugins(tuple(plugin_source_roots))
@@ -41,8 +42,9 @@ def _observe_oauth_sources(*, home, plugin_source_roots, database, _source_input
         # Borrowed loaded-release declarations only. Activation and all current
         # source/connection/registration records still join in this snapshot.
         discovery, candidates = _source_inputs
-    lifecycle, lifecycle_error = lifecycle_records_for_home(app_home, database=database)
-    statuses, activation_error = activation_statuses_for_home(app_home, database=database)
+    lifecycle, lifecycle_error, statuses, activation_error = _session_activation_facts(
+        storage_session
+    )
     if (
         lifecycle_error is not None
         or activation_error is not None
@@ -55,4 +57,8 @@ def _observe_oauth_sources(*, home, plugin_source_roots, database, _source_input
         activation_candidates=candidates,
         activation_statuses=statuses,
     )
-    return _OAuthSourceObservation(activated, MappingProxyType(dict(statuses)))
+    return _OAuthSourceObservation(
+        activated,
+        MappingProxyType(dict(statuses)),
+        storage_session,
+    )

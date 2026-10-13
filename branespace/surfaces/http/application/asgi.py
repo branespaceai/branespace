@@ -135,6 +135,9 @@ from branespace.surfaces.http.features.governance.local_access.browser_binding_r
 from branespace.surfaces.http.features.governance.local_access.browser_binding_routes import (
     router as browser_binding_router,
 )
+from branespace.surfaces.http.features.governance.local_access.identity_routes import (
+    router as local_identity_router,
+)
 from branespace.surfaces.http.features.governance.local_access.presenter_routes import (
     router as web_shell_presenter_router,
 )
@@ -143,6 +146,18 @@ from branespace.surfaces.http.features.governance.local_access.restart_routes im
 )
 from branespace.surfaces.http.features.governance.local_access.routes import (
     router as shell_authority_handoff_router,
+)
+from branespace.surfaces.http.features.governance.managed_contexts.routes import (
+    router as managed_context_router,
+)
+from branespace.surfaces.http.features.governance.managed_conversations.artifact_routes import (
+    router as managed_artifact_router,
+)
+from branespace.surfaces.http.features.governance.managed_conversations.routes import (
+    router as managed_conversation_router,
+)
+from branespace.surfaces.http.features.governance.managed_queue.routes import (
+    router as managed_queue_router,
 )
 from branespace.surfaces.http.features.governance.permissions.routes import (
     router as permissions_router,
@@ -178,6 +193,7 @@ from branespace.surfaces.http.features.relevance.spatial_semantic_record_neighbo
 )
 from branespace.surfaces.http.features.substrate_inspection.routes import (
     branes_router,
+    core_storage_router,
     events_router,
     objects_router,
     relations_router,
@@ -267,6 +283,7 @@ def create_asgi_app(*, services: HttpServices) -> FastAPI:
     app.include_router(update_setup_router)
     app.include_router(artifact_imports_router)
     app.include_router(branes_router)
+    app.include_router(core_storage_router)
     app.include_router(browser_binding_router)
     app.include_router(capabilities_router)
     app.include_router(capability_invocations_router)
@@ -314,6 +331,11 @@ def create_asgi_app(*, services: HttpServices) -> FastAPI:
     app.include_router(settings_router)
     app.include_router(shell_authority_handoff_router)
     app.include_router(runtime_restart_router)
+    app.include_router(local_identity_router)
+    app.include_router(managed_context_router)
+    app.include_router(managed_conversation_router)
+    app.include_router(managed_artifact_router)
+    app.include_router(managed_queue_router)
     app.include_router(spatial_semantic_neighborhoods_router)
     app.include_router(spatial_semantic_record_neighborhoods_router)
     app.include_router(status_router)

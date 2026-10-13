@@ -1,0 +1,162 @@
+"""One native launch, one home, and process-local setup-only authority."""
+
+from __future__ import annotations
+
+import base64
+import hashlib
+import hmac
+import os
+import re
+import secrets
+import threading
+import time
+from collections.abc import Callable, Sequence
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
+from urllib.parse import urlsplit
+from uuid import uuid4
+
+GRANT_LIFETIME_SECONDS = 60
+BEARER_LIFETIME_SECONDS = 900
+SETUP_PURPOSE = "branespace.storage_setup.v1"
+
+
+def _canonical_token(value: object) -> bool:
+    if type(value) is not str or re.fullmatch(r"[A-Za-z0-9_-]{43}", value) is None:
+        return False
+    decoded = base64.urlsafe_b64decode(value + "=")
+    return base64.urlsafe_b64encode(decoded).rstrip(b"=").decode("ascii") == value
+
+
+class StorageSetupAuthority:
+    """Created only by explicit native composition, never by an HTTP request.
+
+    The instance fixes the home and purpose. It has no disk persistence and cannot
+    renew itself or issue ordinary Shell authority. A fork cannot inherit access.
+    """
+
+    def __init__(
+        self,
+        home: Path,
+        shell_origin: str,
+        expected_host: str,
+        *,
+        clock: Callable[[], float] = time.monotonic,
+        utc_now: Callable[[], datetime] = lambda: datetime.now(UTC),
+        process_id: Callable[[], int] = os.getpid,
+    ) -> None:
+        valid = False
+        try:
+            origin = urlsplit(shell_origin)
+            valid = (
+                origin.scheme == "http"
+                and origin.hostname in {"127.0.0.1", "localhost", "::1"}
+                and origin.port is not None
+                and 0 < origin.port <= 65535
+                and origin.username is None
+                and origin.password is None
+                and shell_origin == f"http://{expected_host}"
+                and origin.netloc == expected_host
+                and not origin.path
+                and not origin.query
+                and not origin.fragment
+                and not any(character.isspace() for character in shell_origin)
+            )
+        except TypeError, ValueError:
+            pass
+        if not valid:
+            raise ValueError("Storage setup requires an exact local Shell origin.")
+        self.generation_id = str(uuid4())
+        self._home = home.resolve()
+        self._purpose = SETUP_PURPOSE
+        self._origin = shell_origin
+        self._host = expected_host
+        self._clock = clock
+        self._utc_now = utc_now
+        self._process_id = process_id
+        self._pid = process_id()
+        self._lock = threading.Lock()
+        self._closed = False
+        self._grant: str | None = secrets.token_urlsafe(32)
+        self._grant_expires = clock() + GRANT_LIFETIME_SECONDS
+        self._bearer_digest: bytes | None = None
+        self._bearer_expires = 0.0
+
+    @property
+    def home(self) -> Path:
+        return self._home
+
+    def launch_url(self) -> str:
+        with self._lock:
+            if not self._live() or self._grant is None or self._clock() >= self._grant_expires:
+                raise ValueError("Storage setup launch authority is unavailable.")
+            return f"{self._origin}/storage-setup#branespace_storage_setup={self._grant}"
+
+    def _live(self) -> bool:
+        return not self._closed and self._process_id() == self._pid
+
+    def _transport(self, origins: Sequence[str], hosts: Sequence[str]) -> bool:
+        return (
+            self._live()
+            and len(origins) == len(hosts) == 1
+            and origins[0] == self._origin
+            and hosts[0] == self._host
+        )
+
+    def check_transport(self, origins: Sequence[str], hosts: Sequence[str]) -> bool:
+        with self._lock:
+            return self._transport(origins, hosts)
+
+    def redeem(
+        self, grant: str, origins: Sequence[str], hosts: Sequence[str]
+    ) -> dict[str, str] | None:
+        with self._lock:
+            if (
+                not self._transport(origins, hosts)
+                or self._grant is None
+                or self._clock() >= self._grant_expires
+                or not _canonical_token(grant)
+                or not hmac.compare_digest(self._grant, grant)
+            ):
+                return None
+            # Consumption precedes disclosure. Lost replies never authorize replay.
+            self._grant = None
+            bearer = secrets.token_urlsafe(32)
+            self._bearer_digest = hashlib.sha256(bearer.encode("ascii")).digest()
+            self._bearer_expires = self._clock() + BEARER_LIFETIME_SECONDS
+            expires_at = self._utc_now().astimezone(UTC) + timedelta(
+                seconds=BEARER_LIFETIME_SECONDS
+            )
+            return {
+                "schema": "branespace.storage_setup.authority.v1",
+                "scheme": "Bearer",
+                "authority_token": bearer,
+                "expires_at": expires_at.strftime("%Y-%m-%dT%H:%M:%SZ"),
+                "generation_id": self.generation_id,
+            }
+
+    def authorize(
+        self,
+        authorizations: Sequence[str],
+        origins: Sequence[str],
+        hosts: Sequence[str],
+    ) -> bool:
+        with self._lock:
+            if (
+                not self._transport(origins, hosts)
+                or len(authorizations) != 1
+                or self._bearer_digest is None
+                or self._clock() >= self._bearer_expires
+                or not authorizations[0].startswith("Bearer ")
+            ):
+                return False
+            bearer = authorizations[0][7:]
+            return _canonical_token(bearer) and hmac.compare_digest(
+                self._bearer_digest, hashlib.sha256(bearer.encode("ascii")).digest()
+            )
+
+    def close(self) -> None:
+        with self._lock:
+            self._closed = True
+            self._grant = None
+            self._bearer_digest = None

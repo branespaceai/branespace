@@ -56,6 +56,9 @@ from branespace.kernel.domain.governance.commands import (
     CommandDescriptor,
     CommandRequest,
 )
+from branespace.kernel.ports.agents.conversation_storage import (
+    ConversationStorageProvider,
+)
 from branespace.kernel.services.commands import CommandPolicy, CommandPolicyDenied
 
 from ..approvals.resource_preparations import snapshot_prepared_computer_resource
@@ -180,6 +183,7 @@ class DirectSupervisedComputerExecutionService(_DirectSupervisedComputerExecutio
         self,
         *,
         app_home: Path,
+        storage_provider: ConversationStorageProvider,
         catalog: MountedComputerResourceCatalog,
         process_gates: ComputerExecutionProcessGates,
         utc_clock: Callable[[], datetime] = utc_now,
@@ -197,6 +201,7 @@ class DirectSupervisedComputerExecutionService(_DirectSupervisedComputerExecutio
         ):
             raise TypeError("computer execution service dependencies are invalid.")
         self._app_home = resolve_home(app_home)
+        self._storage_provider = storage_provider
         self._catalog = catalog
         self._process_gates = process_gates
         self._utc_clock = utc_clock
@@ -325,6 +330,7 @@ class DirectSupervisedComputerExecutionService(_DirectSupervisedComputerExecutio
 
         durable_quarantine_snapshot = durable_quarantined_computer_resource_lock_ids(
             home=self._app_home,
+            storage_provider=self._storage_provider,
         )
         preparation = self._catalog.prepare_resource_for_challenge(
             resource_reference=resource_reference,
@@ -405,11 +411,13 @@ class DirectSupervisedComputerExecutionService(_DirectSupervisedComputerExecutio
             ):
                 persistence_result = prepare_durable_challenge(
                     app_home=self._app_home,
+                    storage_provider=self._storage_provider,
                     challenge=challenge,
                     now=issued_at,
                 )
                 reconcile_live_computer_challenge_owner(
                     app_home=self._app_home,
+                    storage_provider=self._storage_provider,
                     authority_scope=challenge.authority_scope,
                     physical_resource_lock_id=challenge.physical_resource_lock_id,
                 )
@@ -423,6 +431,7 @@ class DirectSupervisedComputerExecutionService(_DirectSupervisedComputerExecutio
                 try:
                     register_direct_live_computer_challenge_owner(
                         app_home=self._app_home,
+                        storage_provider=self._storage_provider,
                         authority_scope=challenge.authority_scope,
                         physical_resource_lock_id=challenge.physical_resource_lock_id,
                         challenge_id=challenge.challenge_id,

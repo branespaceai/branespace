@@ -15,6 +15,7 @@ from branespace.app.services.extensions.views.catalog import (
 )
 from branespace.app.services.extensions.views.operations import PluginViewOperationService
 from branespace.app.services.extensions.views.tool_results import ToolViewResultService
+from branespace.kernel.ports.agents.conversation_storage import ConversationStorageProvider
 from branespace.surfaces.http.features.extensions.plugin_views.contracts import (
     PluginViewAssetProjection,
     PluginViewEndpointNotFound,
@@ -30,13 +31,16 @@ class AppPluginViewEndpoint:
         app_home: Path,
         plugin_source_roots: Iterable[Path],
         mounted_runtime: MountedPluginRuntime | None = None,
+        storage_provider: ConversationStorageProvider,
     ) -> None:
         self._app_home = Path(app_home)
+        self._storage_provider = storage_provider
         self._plugin_source_roots = tuple(Path(root) for root in plugin_source_roots)
         self._tool_results = ToolViewResultService(
             home=self._app_home,
             source_roots=self._plugin_source_roots,
             mounted_runtime=mounted_runtime,
+            storage_provider=storage_provider,
         )
         self._operations = (
             None
@@ -44,6 +48,7 @@ class AppPluginViewEndpoint:
             else PluginViewOperationService(
                 app_home=self._app_home,
                 plugin_source_roots=self._plugin_source_roots,
+                storage_provider=self._storage_provider,
                 mounted_runtime=mounted_runtime,
             )
         )
@@ -91,6 +96,7 @@ class AppPluginViewEndpoint:
             views = list_activated_plugin_view_types(
                 app_home=self._app_home,
                 plugin_source_roots=self._plugin_source_roots,
+                storage_provider=self._storage_provider,
             )
         except PluginViewCatalogUnavailable as exc:
             raise PluginViewEndpointUnavailable(str(exc)) from None
@@ -117,6 +123,7 @@ class AppPluginViewEndpoint:
             result = read_activated_plugin_view_asset(
                 app_home=self._app_home,
                 plugin_source_roots=self._plugin_source_roots,
+                storage_provider=self._storage_provider,
                 declaring_plugin_id=declaring_plugin_id,
                 plugin_version=plugin_version,
                 view_type_id=view_type_id,

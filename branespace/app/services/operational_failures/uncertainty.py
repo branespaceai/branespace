@@ -4,10 +4,6 @@ The invocation journal remains the owner of execution truth. An inspection
 neither calls the provider nor changes its Job, Run, Move, or credential custody.
 """
 
-from branespace.data_layer.sqlite.agents.delegations.tool_invocations import (
-    SQLiteToolInvocationStore,
-)
-from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
 from branespace.kernel.domain.substrate.branes import RelationTargetType
 from branespace.kernel.domain.substrate.operational_failures import (
     FailureEvidence,
@@ -19,10 +15,8 @@ TOOL_OUTCOME_OPERATION = "mcp.tool.invoke.v1"
 _RECONCILIATION_PAGE_SIZE = 100
 
 
-def _record(connection, invocation_id):
-    record = SQLiteToolInvocationStore(connection, transactions=SQLiteUnitOfWork(connection)).get(
-        invocation_id
-    )
+def _record(invocation_id, *, journal):
+    record = journal.get(invocation_id)
     if record is None or record.reservation.approval.payload["source_class"] != "remote_mcp":
         raise ValueError("operational_tool_evidence_unavailable")
     return record
@@ -47,13 +41,19 @@ def _evidence(record):
     )
 
 
-def report_unknown_tool(*, home, connection, invocation_id):
+def report_unknown_tool(*, home, invocation_id, storage, expected_history):
     """Report a caught uncertain return using only its exact canonical metadata."""
     from branespace.app.services.operational_failures import commands
 
     try:
-        record = _record(connection, invocation_id)
-        return commands.record_observation(home, _observation(record), connection=connection)
+        if expected_history is None:
+            raise ValueError("operational_tool_storage_invalid")
+        service, transactions, _ = commands.service_for_session(
+            storage, expected_history=expected_history
+        )
+        with transactions.transaction() as scope:
+            record = _record(invocation_id, journal=storage.tool_invocations)
+            return service.observe_failure(_observation(record), scope=scope)
     except Exception:
         commands.mark_reporting_unavailable(home)
         return None
@@ -86,28 +86,31 @@ def _observation(record):
     )
 
 
-def reconcile_existing_tool_failures(home):
+def reconcile_existing_tool_failures(*, storage_provider, expected_history=None):
     """Observe retained dispatch uncertainty once before this host starts work.
 
     A failed/incomplete scan propagates to startup's completeness gate. It must
     not settle the invocation, close credential custody, or enter a provider.
     """
-    from .commands import operational_connection, service_for_connection
+    from .storage import operational_storage
 
-    with operational_connection(home) as connection:
-        service, transactions, _ = service_for_connection(connection)
-        journal = SQLiteToolInvocationStore(connection, transactions=transactions)
+    with operational_storage(provider=storage_provider, expected_history=expected_history) as owner:
+        service, transactions, journal = owner.service, owner.transactions, owner.tools
         after = ""
         while True:
+            # The journal owns the coherent page read. Release that snapshot
+            # before observing, so another owner can finish its settlement.
             records = journal.list_remote_dispatches(
                 after_invocation_id=after, limit=_RECONCILIATION_PAGE_SIZE
             )
+            with owner.snapshot():
+                pass  # Confirm the captured history before using the detached page.
             for record in records:
                 if record.settlement is not None:
                     continue
                 with transactions.transaction() as scope:
                     # A concurrent owner may have settled after the page read.
-                    current = _record(connection, record.reservation.payload["invocation_id"])
+                    current = _record(record.reservation.payload["invocation_id"], journal=journal)
                     if current.settlement is None:
                         service.observe_failure(_observation(current), scope=scope)
             if len(records) < _RECONCILIATION_PAGE_SIZE:
@@ -115,8 +118,8 @@ def reconcile_existing_tool_failures(home):
             after = records[-1].reservation.payload["invocation_id"]
 
 
-def _bound_record(*, connection, action):
-    record = _record(connection, action.target_id)
+def _bound_record(*, action, journal):
+    record = _record(action.target_id, journal=journal)
     approval = record.reservation.approval.payload
     if (
         action.action_id != "check_request_outcome"
@@ -130,9 +133,9 @@ def _bound_record(*, connection, action):
     return record
 
 
-def tool_recovery_binding(*, connection, action):
+def tool_recovery_binding(*, action, journal):
     """Return the original activation fences for the command's currentness gate."""
-    provider = _bound_record(connection=connection, action=action).reservation.approval.payload[
+    provider = _bound_record(action=action, journal=journal).reservation.approval.payload[
         "provider"
     ]
     return (
@@ -142,9 +145,9 @@ def tool_recovery_binding(*, connection, action):
     )
 
 
-def inspect_tool_outcome(*, connection, failure, action):
+def inspect_tool_outcome(*, failure, action, journal):
     """An exact journal settlement is proof; unrelated availability is never proof."""
-    record = _bound_record(connection=connection, action=action)
+    record = _bound_record(action=action, journal=journal)
     observation = failure.observation
     if (
         observation.problem_key != "mcp:" + action.target_id

@@ -8,7 +8,7 @@ import tempfile
 import unittest
 from contextlib import closing
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 from uuid import uuid4
 
 from branespace.app.services.agents.runs.core import profile_inspection as profile_dispatch
@@ -58,10 +58,10 @@ from tests.integration.agents.runs.sequential.execution.test_launch_failure_term
 from tests.integration.agents.runs.sequential.execution.test_session_initialization import (
     _binding,
     _initialize,
-    _initialized_home,
 )
 from tests.support.agents.runs.bindings import _profile as _memory_aware_profile
 from tests.support.plugins.lifecycle import initialized_home
+from tests.support.substrate.home import sqlite_storage_provider
 from tests.system.agents.runs.runtime.test_inspection import (
     _invoke as _invoke_legacy,
 )
@@ -97,7 +97,9 @@ class ProfileAwareAgentRunInspectionTests(unittest.TestCase):
                 path = database_path(home)
                 before = _sha256(path)
 
-                dispatched = inspect_agent_run_by_profile(home, job.id)
+                dispatched = inspect_agent_run_by_profile(
+                    home, job.id, storage_provider=sqlite_storage_provider(home)
+                )
 
                 self.assertEqual(_sha256(path), before)
                 self.assertIs(dispatched.profile_kind, AgentRunInspectionProfileKind.LEGACY)
@@ -112,6 +114,7 @@ class ProfileAwareAgentRunInspectionTests(unittest.TestCase):
             dispatched = inspect_agent_run_by_profile(
                 home,
                 invocation.job_id,
+                storage_provider=sqlite_storage_provider(home),
                 after_sequence=7,
                 page_limit=1,
             )
@@ -147,6 +150,7 @@ class ProfileAwareAgentRunInspectionTests(unittest.TestCase):
             dispatched = inspect_agent_run_by_profile(
                 home,
                 initialized.lifecycle.job_id,
+                storage_provider=sqlite_storage_provider(home),
             )
 
         self.assertIs(dispatched.profile_kind, AgentRunInspectionProfileKind.LEGACY)
@@ -165,7 +169,7 @@ class ProfileAwareAgentRunInspectionTests(unittest.TestCase):
 
     def test_fresh_process_running_sequential_job_is_metadata_only_and_read_only(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
-            app_home = _initialized_home(Path(tmpdir))
+            app_home = initialized_home(Path(tmpdir))
             initialized = _initialize(app_home, binding=_binding())
             self.assertEqual(initialized.state, "initialized")
             assert initialized.custody is not None
@@ -230,6 +234,7 @@ class ProfileAwareAgentRunInspectionTests(unittest.TestCase):
             dispatched = inspect_agent_run_by_profile(
                 harness.app_home,
                 harness.claim.job.id,
+                storage_provider=sqlite_storage_provider(harness.app_home),
                 page_limit=1,
             )
             after = _sha256(path)
@@ -260,7 +265,9 @@ class ProfileAwareAgentRunInspectionTests(unittest.TestCase):
             with patch(
                 "branespace.app.services.agents.runs.core.profile_inspection.inspect_agent_run"
             ) as legacy_inspector:
-                dispatched = inspect_agent_run_by_profile(home, job.id)
+                dispatched = inspect_agent_run_by_profile(
+                    home, job.id, storage_provider=sqlite_storage_provider(home)
+                )
             after = _sha256(path)
 
         self.assertIs(dispatched.profile_kind, AgentRunInspectionProfileKind.SEQUENTIAL)
@@ -282,7 +289,7 @@ class ProfileAwareAgentRunInspectionTests(unittest.TestCase):
 
     def test_discriminator_reads_job_once_before_selecting_sequential_inspector(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
-            app_home = _initialized_home(Path(tmpdir))
+            app_home = initialized_home(Path(tmpdir))
             initialized = _initialize(app_home, binding=_binding())
             self.assertEqual(initialized.state, "initialized")
             assert initialized.custody is not None
@@ -307,7 +314,9 @@ class ProfileAwareAgentRunInspectionTests(unittest.TestCase):
                     return_value=unavailable,
                 ) as inspector,
             ):
-                dispatched = inspect_agent_run_by_profile(app_home, job_id)
+                dispatched = inspect_agent_run_by_profile(
+                    app_home, job_id, storage_provider=sqlite_storage_provider(app_home)
+                )
 
         self.assertEqual(reads, [job_id])
         inspector.assert_called_once_with(
@@ -320,7 +329,7 @@ class ProfileAwareAgentRunInspectionTests(unittest.TestCase):
     def test_malformed_durable_sequential_job_id_is_closed_invalid(self) -> None:
         malformed_job_id = "durable-sequential-job-id-is-not-a-uuid"
         with tempfile.TemporaryDirectory() as tmpdir:
-            app_home = _initialized_home(Path(tmpdir))
+            app_home = initialized_home(Path(tmpdir))
             initialized = _initialize(app_home, binding=_binding())
             self.assertEqual(initialized.state, "initialized")
             assert initialized.custody is not None
@@ -340,7 +349,9 @@ class ProfileAwareAgentRunInspectionTests(unittest.TestCase):
                 "branespace.app.services.agents.runs.core.profile_inspection."
                 "SequentialAgentRunInspector.inspect"
             ) as sequential_inspector:
-                dispatched = inspect_agent_run_by_profile(app_home, malformed_job_id)
+                dispatched = inspect_agent_run_by_profile(
+                    app_home, malformed_job_id, storage_provider=sqlite_storage_provider(app_home)
+                )
 
         self.assertIs(dispatched.profile_kind, AgentRunInspectionProfileKind.INVALID)
         self.assertIs(
@@ -352,7 +363,7 @@ class ProfileAwareAgentRunInspectionTests(unittest.TestCase):
         self.assertIsNone(dispatched.sequential_inspection)
         sequential_inspector.assert_not_called()
 
-    def test_paging_bounds_reject_before_database_inspection(self) -> None:
+    def test_paging_bounds_reject_before_storage_session(self) -> None:
         invalid_bounds = (
             {"after_sequence": True},
             {"after_sequence": -1},
@@ -363,17 +374,16 @@ class ProfileAwareAgentRunInspectionTests(unittest.TestCase):
         )
         with tempfile.TemporaryDirectory() as tmpdir:
             home = Path(tmpdir) / "missing"
+            provider = Mock()
             for bounds in invalid_bounds:
                 with (
                     self.subTest(bounds=bounds),
-                    patch(
-                        "branespace.app.services.agents.runs.core.profile_inspection."
-                        "inspect_database"
-                    ) as inspect_db,
                     self.assertRaises(ValueError),
                 ):
-                    inspect_agent_run_by_profile(home, "job-id", **bounds)
-                inspect_db.assert_not_called()
+                    inspect_agent_run_by_profile(
+                        home, "job-id", storage_provider=provider, **bounds
+                    )
+                provider.session.assert_not_called()
 
     def test_missing_job_in_existing_database_preserves_legacy_inspection(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
@@ -382,7 +392,9 @@ class ProfileAwareAgentRunInspectionTests(unittest.TestCase):
             path = database_path(home)
             self.assertTrue(path.is_file())
             before = _sha256(path)
-            dispatched = inspect_agent_run_by_profile(home, missing_job_id)
+            dispatched = inspect_agent_run_by_profile(
+                home, missing_job_id, storage_provider=sqlite_storage_provider(home)
+            )
             after = _sha256(path)
 
         self.assertIs(dispatched.profile_kind, AgentRunInspectionProfileKind.LEGACY)
@@ -412,6 +424,7 @@ class ProfileAwareAgentRunInspectionTests(unittest.TestCase):
             def insert_sequential_job_then_inspect(
                 requested_home: Path,
                 requested_job_id: str,
+                **kwargs,
             ):
                 with closing(
                     connect_existing_database(database_path(requested_home))
@@ -438,14 +451,16 @@ class ProfileAwareAgentRunInspectionTests(unittest.TestCase):
                             ),
                         ),
                     )
-                return production_legacy_inspector(requested_home, requested_job_id)
+                return production_legacy_inspector(requested_home, requested_job_id, **kwargs)
 
             with patch.object(
                 profile_dispatch,
                 "inspect_agent_run",
                 side_effect=insert_sequential_job_then_inspect,
             ):
-                dispatched = inspect_agent_run_by_profile(home, job_id)
+                dispatched = inspect_agent_run_by_profile(
+                    home, job_id, storage_provider=sqlite_storage_provider(home)
+                )
 
         self.assertIs(dispatched.profile_kind, AgentRunInspectionProfileKind.INVALID)
         self.assertIs(
@@ -469,10 +484,12 @@ from pathlib import Path
 
 from branespace.app.services.agents.runs.core.profile_inspection import inspect_agent_run_by_profile
 from branespace.kernel.domain.substrate.json_values import to_json_compatible
+from tests.support.substrate.home import sqlite_storage_provider
 
 dispatched = inspect_agent_run_by_profile(
     Path(sys.argv[1]),
     sys.argv[2],
+    storage_provider=sqlite_storage_provider(Path(sys.argv[1])),
     page_limit=17,
 )
 inspection = dispatched.sequential_inspection

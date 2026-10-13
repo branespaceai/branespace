@@ -6,6 +6,7 @@ import unittest
 from contextlib import closing
 from pathlib import Path
 
+from branespace.app.runtime.storage.selection import initialize_selected_core
 from branespace.app.services.agents.conversations import (
     append_text_message,
     inspect_conversation,
@@ -16,7 +17,10 @@ from branespace.app.services.agents.conversations import (
 from branespace.app.services.agents.conversations.messages.commands import create_text_message
 from branespace.bootstrap.adapters.object_store.local.store import LocalObjectStore
 from branespace.bootstrap.home.paths import ensure_home
-from branespace.data_layer.sqlite.database.manager import database_path, initialize_database
+from branespace.data_layer.sqlite.agents.conversation_turns.composition import (
+    SQLiteConversationStorageProvider,
+)
+from branespace.data_layer.sqlite.database.manager import database_path
 from branespace.data_layer.sqlite.substrate.events.store import read_events_after
 from branespace.kernel.domain.governance.commands import LOCAL_CLI_COMMAND_ORIGIN
 from tools.repository.repository_paths import REPOSITORY_ROOT as PROJECT_ROOT
@@ -34,9 +38,13 @@ class ConversationQueryTests(unittest.TestCase):
                 text="list query secret text",
                 command_origin=LOCAL_CLI_COMMAND_ORIGIN,
                 actor_id="local-user",
+                storage_provider=SQLiteConversationStorageProvider(database_path(app_home)),
             )
 
-            result = list_conversations(home=app_home)
+            result = list_conversations(
+                home=app_home,
+                storage_provider=SQLiteConversationStorageProvider(database_path(app_home)),
+            )
 
         self.assertIsNone(result.database_error)
         self.assertEqual(result.returned_count, 1)
@@ -52,9 +60,14 @@ class ConversationQueryTests(unittest.TestCase):
                 plugin_source_roots=PLUGIN_SOURCE_ROOTS,
                 text="conversation inspect text",
                 command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+                storage_provider=SQLiteConversationStorageProvider(database_path(app_home)),
             )
 
-            result = inspect_conversation(home=app_home, conversation_id=created.conversation_id)
+            result = inspect_conversation(
+                home=app_home,
+                conversation_id=created.conversation_id,
+                storage_provider=SQLiteConversationStorageProvider(database_path(app_home)),
+            )
 
         self.assertIsNone(result.database_error)
         self.assertTrue(result.found)
@@ -76,12 +89,14 @@ class ConversationQueryTests(unittest.TestCase):
                 plugin_source_roots=PLUGIN_SOURCE_ROOTS,
                 text="wrong conversation anchor text",
                 command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+                storage_provider=SQLiteConversationStorageProvider(database_path(app_home)),
             )
             other = create_text_message(
                 home=app_home,
                 plugin_source_roots=PLUGIN_SOURCE_ROOTS,
                 text="other conversation anchor text",
                 command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+                storage_provider=SQLiteConversationStorageProvider(database_path(app_home)),
             )
             replace_relation_participant_target(
                 app_home,
@@ -98,7 +113,11 @@ class ConversationQueryTests(unittest.TestCase):
                 target_id=created.conversation_id,
             )
 
-            result = inspect_conversation(home=app_home, conversation_id=created.conversation_id)
+            result = inspect_conversation(
+                home=app_home,
+                conversation_id=created.conversation_id,
+                storage_provider=SQLiteConversationStorageProvider(database_path(app_home)),
+            )
 
         self.assertEqual(result.message_count, 1)
         self.assertIsNone(result.messages[0].message_id)
@@ -115,6 +134,7 @@ class ConversationQueryTests(unittest.TestCase):
                 plugin_source_roots=PLUGIN_SOURCE_ROOTS,
                 text="malformed legacy membership text",
                 command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+                storage_provider=SQLiteConversationStorageProvider(database_path(app_home)),
             )
             second = append_text_message(
                 home=app_home,
@@ -122,6 +142,7 @@ class ConversationQueryTests(unittest.TestCase):
                 conversation_id=first.conversation_id,
                 text="valid legacy membership text",
                 command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+                storage_provider=SQLiteConversationStorageProvider(database_path(app_home)),
             )
             delete_relation_participant(
                 app_home,
@@ -129,7 +150,11 @@ class ConversationQueryTests(unittest.TestCase):
                 role="message",
             )
 
-            result = inspect_conversation(home=app_home, conversation_id=first.conversation_id)
+            result = inspect_conversation(
+                home=app_home,
+                conversation_id=first.conversation_id,
+                storage_provider=SQLiteConversationStorageProvider(database_path(app_home)),
+            )
 
         messages_by_relation = {message.relation_id: message for message in result.messages}
         self.assertIsNone(result.database_error)
@@ -155,12 +180,14 @@ class ConversationQueryTests(unittest.TestCase):
                 plugin_source_roots=PLUGIN_SOURCE_ROOTS,
                 text="metadata should not echo",
                 command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+                storage_provider=SQLiteConversationStorageProvider(database_path(app_home)),
             )
 
             result = inspect_message(
                 home=app_home,
                 message_id=created.message_id,
                 include_content=False,
+                storage_provider=SQLiteConversationStorageProvider(database_path(app_home)),
             )
 
         self.assertIsNone(result.database_error)
@@ -182,12 +209,14 @@ class ConversationQueryTests(unittest.TestCase):
                 plugin_source_roots=PLUGIN_SOURCE_ROOTS,
                 text="explicit reveal text",
                 command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+                storage_provider=SQLiteConversationStorageProvider(database_path(app_home)),
             )
 
             result = inspect_message(
                 home=app_home,
                 message_id=created.message_id,
                 include_content=True,
+                storage_provider=SQLiteConversationStorageProvider(database_path(app_home)),
             )
 
         self.assertTrue(result.include_content)
@@ -204,12 +233,14 @@ class ConversationQueryTests(unittest.TestCase):
                 plugin_source_roots=PLUGIN_SOURCE_ROOTS,
                 text="valid legacy content text",
                 command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+                storage_provider=SQLiteConversationStorageProvider(database_path(app_home)),
             )
             malformed = create_text_message(
                 home=app_home,
                 plugin_source_roots=PLUGIN_SOURCE_ROOTS,
                 text="malformed legacy content text",
                 command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+                storage_provider=SQLiteConversationStorageProvider(database_path(app_home)),
             )
             replace_relation_participant_target(
                 app_home,
@@ -228,6 +259,7 @@ class ConversationQueryTests(unittest.TestCase):
                 home=app_home,
                 message_id=first.message_id,
                 include_content=False,
+                storage_provider=SQLiteConversationStorageProvider(database_path(app_home)),
             )
 
         content_by_relation = {content.relation_id: content for content in result.content_objects}
@@ -251,6 +283,7 @@ class ConversationQueryTests(unittest.TestCase):
                 plugin_source_roots=PLUGIN_SOURCE_ROOTS,
                 text="first window text",
                 command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+                storage_provider=SQLiteConversationStorageProvider(database_path(app_home)),
             )
             second = append_text_message(
                 home=app_home,
@@ -258,6 +291,7 @@ class ConversationQueryTests(unittest.TestCase):
                 conversation_id=first.conversation_id,
                 text="second window text",
                 command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+                storage_provider=SQLiteConversationStorageProvider(database_path(app_home)),
             )
             third = append_text_message(
                 home=app_home,
@@ -265,6 +299,7 @@ class ConversationQueryTests(unittest.TestCase):
                 conversation_id=first.conversation_id,
                 text="third window text",
                 command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+                storage_provider=SQLiteConversationStorageProvider(database_path(app_home)),
             )
 
             first_page = window_conversation_messages(
@@ -273,6 +308,7 @@ class ConversationQueryTests(unittest.TestCase):
                 limit=2,
                 after_cursor=None,
                 include_content=False,
+                storage_provider=SQLiteConversationStorageProvider(database_path(app_home)),
             )
             second_page = window_conversation_messages(
                 home=app_home,
@@ -280,6 +316,7 @@ class ConversationQueryTests(unittest.TestCase):
                 limit=2,
                 after_cursor=first_page.next_cursor,
                 include_content=False,
+                storage_provider=SQLiteConversationStorageProvider(database_path(app_home)),
             )
 
         self.assertEqual(
@@ -306,6 +343,7 @@ class ConversationQueryTests(unittest.TestCase):
                 plugin_source_roots=PLUGIN_SOURCE_ROOTS,
                 text="message 0",
                 command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+                storage_provider=SQLiteConversationStorageProvider(database_path(app_home)),
             )
             for message_number in range(1, 150):
                 append_text_message(
@@ -314,6 +352,7 @@ class ConversationQueryTests(unittest.TestCase):
                     conversation_id=created.conversation_id,
                     text=f"message {message_number}",
                     command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+                    storage_provider=SQLiteConversationStorageProvider(database_path(app_home)),
                 )
 
             result = window_conversation_messages(
@@ -321,6 +360,7 @@ class ConversationQueryTests(unittest.TestCase):
                 conversation_id=created.conversation_id,
                 limit=25,
                 include_content=False,
+                storage_provider=SQLiteConversationStorageProvider(database_path(app_home)),
             )
 
         self.assertEqual(result.returned_count, 25)
@@ -335,17 +375,20 @@ class ConversationQueryTests(unittest.TestCase):
                 plugin_source_roots=PLUGIN_SOURCE_ROOTS,
                 text="explicit window reveal text",
                 command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+                storage_provider=SQLiteConversationStorageProvider(database_path(app_home)),
             )
 
             metadata_only = window_conversation_messages(
                 home=app_home,
                 conversation_id=created.conversation_id,
                 include_content=False,
+                storage_provider=SQLiteConversationStorageProvider(database_path(app_home)),
             )
             with_content = window_conversation_messages(
                 home=app_home,
                 conversation_id=created.conversation_id,
                 include_content=True,
+                storage_provider=SQLiteConversationStorageProvider(database_path(app_home)),
             )
 
         self.assertEqual(metadata_only.messages[0].content_objects[0].text_blocks, ())
@@ -364,12 +407,14 @@ class ConversationQueryTests(unittest.TestCase):
                 plugin_source_roots=PLUGIN_SOURCE_ROOTS,
                 text="window source text",
                 command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+                storage_provider=SQLiteConversationStorageProvider(database_path(app_home)),
             )
             other = create_text_message(
                 home=app_home,
                 plugin_source_roots=PLUGIN_SOURCE_ROOTS,
                 text="other message must not leak",
                 command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+                storage_provider=SQLiteConversationStorageProvider(database_path(app_home)),
             )
             replace_relation_adjacency_peer_target(
                 app_home,
@@ -382,9 +427,10 @@ class ConversationQueryTests(unittest.TestCase):
                 home=app_home,
                 conversation_id=created.conversation_id,
                 include_content=True,
+                storage_provider=SQLiteConversationStorageProvider(database_path(app_home)),
             )
 
-        self.assertEqual(result.database_error, "relation adjacency contains invalid data.")
+        self.assertEqual(result.database_error, "Conversation storage is unavailable.")
         self.assertEqual(result.returned_count, 0)
         self.assertEqual(result.messages, ())
         self.assertNotIn("other message must not leak", repr(result))
@@ -399,6 +445,7 @@ class ConversationQueryTests(unittest.TestCase):
                 plugin_source_roots=PLUGIN_SOURCE_ROOTS,
                 text="malformed membership text",
                 command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+                storage_provider=SQLiteConversationStorageProvider(database_path(app_home)),
             )
             delete_relation_participant(
                 app_home,
@@ -410,9 +457,10 @@ class ConversationQueryTests(unittest.TestCase):
                 home=app_home,
                 conversation_id=created.conversation_id,
                 include_content=True,
+                storage_provider=SQLiteConversationStorageProvider(database_path(app_home)),
             )
 
-        self.assertEqual(result.database_error, "relation adjacency contains invalid data.")
+        self.assertEqual(result.database_error, "Conversation storage is unavailable.")
         self.assertEqual(result.returned_count, 0)
         self.assertEqual(result.messages, ())
         self.assertNotIn("malformed membership text", repr(result))
@@ -427,6 +475,7 @@ class ConversationQueryTests(unittest.TestCase):
                 plugin_source_roots=PLUGIN_SOURCE_ROOTS,
                 text="malformed content text",
                 command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+                storage_provider=SQLiteConversationStorageProvider(database_path(app_home)),
             )
             delete_relation_participant(
                 app_home,
@@ -438,6 +487,7 @@ class ConversationQueryTests(unittest.TestCase):
                 home=app_home,
                 conversation_id=created.conversation_id,
                 include_content=True,
+                storage_provider=SQLiteConversationStorageProvider(database_path(app_home)),
             )
 
         self.assertEqual(result.returned_count, 1)
@@ -457,6 +507,7 @@ class ConversationQueryTests(unittest.TestCase):
                 plugin_source_roots=PLUGIN_SOURCE_ROOTS,
                 text="invalid window cursor text",
                 command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+                storage_provider=SQLiteConversationStorageProvider(database_path(app_home)),
             )
 
             with self.assertRaisesRegex(ValueError, "limit must be positive."):
@@ -464,12 +515,14 @@ class ConversationQueryTests(unittest.TestCase):
                     home=app_home,
                     conversation_id=created.conversation_id,
                     limit=0,
+                    storage_provider=SQLiteConversationStorageProvider(database_path(app_home)),
                 )
             with self.assertRaisesRegex(ValueError, "after_cursor must not be negative."):
                 window_conversation_messages(
                     home=app_home,
                     conversation_id=created.conversation_id,
                     after_cursor=-1,
+                    storage_provider=SQLiteConversationStorageProvider(database_path(app_home)),
                 )
 
     def test_inspect_message_does_not_reveal_content_for_wrong_anchor_relation(self) -> None:
@@ -480,6 +533,7 @@ class ConversationQueryTests(unittest.TestCase):
                 plugin_source_roots=PLUGIN_SOURCE_ROOTS,
                 text="wrong message anchor text",
                 command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+                storage_provider=SQLiteConversationStorageProvider(database_path(app_home)),
             )
             replace_relation_participant_target(
                 app_home,
@@ -501,14 +555,12 @@ class ConversationQueryTests(unittest.TestCase):
                 home=app_home,
                 message_id=created.message_id,
                 include_content=True,
+                storage_provider=SQLiteConversationStorageProvider(database_path(app_home)),
             )
 
-        self.assertEqual(result.content_object_count, 1)
-        content = result.content_objects[0]
-        self.assertEqual(content.content_state, "relation_invalid")
-        self.assertEqual(content.content_error, "message participant missing")
-        self.assertIsNone(content.content_schema_id)
-        self.assertEqual(content.text_blocks, ())
+        self.assertEqual(result.content_object_count, 0)
+        self.assertEqual(result.content_objects, ())
+        self.assertEqual(result.database_error, "Conversation storage is unavailable.")
         self.assertNotIn("wrong message anchor text", str(result))
 
     def test_reads_append_no_events(self) -> None:
@@ -519,16 +571,30 @@ class ConversationQueryTests(unittest.TestCase):
                 plugin_source_roots=PLUGIN_SOURCE_ROOTS,
                 text="read only text",
                 command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+                storage_provider=SQLiteConversationStorageProvider(database_path(app_home)),
             )
             before = read_events_after(database_path(app_home), after_sequence=0, limit=20)
 
-            list_conversations(home=app_home)
-            inspect_conversation(home=app_home, conversation_id=created.conversation_id)
-            inspect_message(home=app_home, message_id=created.message_id, include_content=True)
+            list_conversations(
+                home=app_home,
+                storage_provider=SQLiteConversationStorageProvider(database_path(app_home)),
+            )
+            inspect_conversation(
+                home=app_home,
+                conversation_id=created.conversation_id,
+                storage_provider=SQLiteConversationStorageProvider(database_path(app_home)),
+            )
+            inspect_message(
+                home=app_home,
+                message_id=created.message_id,
+                include_content=True,
+                storage_provider=SQLiteConversationStorageProvider(database_path(app_home)),
+            )
             window_conversation_messages(
                 home=app_home,
                 conversation_id=created.conversation_id,
                 include_content=True,
+                storage_provider=SQLiteConversationStorageProvider(database_path(app_home)),
             )
             after = read_events_after(database_path(app_home), after_sequence=0, limit=20)
 
@@ -538,9 +604,12 @@ class ConversationQueryTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmpdir:
             app_home = Path(tmpdir) / ".branespace"
 
-            result = list_conversations(home=app_home)
+            result = list_conversations(
+                home=app_home,
+                storage_provider=SQLiteConversationStorageProvider(database_path(app_home)),
+            )
 
-        self.assertEqual(result.database_error, "database missing")
+        self.assertEqual(result.database_error, "Conversation storage is unavailable.")
         self.assertFalse(app_home.exists())
 
     def test_missing_content_object_reports_unavailable(self) -> None:
@@ -551,18 +620,22 @@ class ConversationQueryTests(unittest.TestCase):
                 plugin_source_roots=PLUGIN_SOURCE_ROOTS,
                 text="missing object text",
                 command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+                storage_provider=SQLiteConversationStorageProvider(database_path(app_home)),
             )
-            replace_content_target(app_home, created.message_content_relation_id, "0" * 64)
+            from branespace.kernel.domain.substrate.objects import ObjectId
+
+            LocalObjectStore(root=app_home / "objects").delete(ObjectId(created.content_object_id))
 
             result = inspect_message(
                 home=app_home,
                 message_id=created.message_id,
                 include_content=True,
+                storage_provider=SQLiteConversationStorageProvider(database_path(app_home)),
             )
 
         content = result.content_objects[0]
         self.assertEqual(content.content_state, "unavailable")
-        self.assertEqual(content.object_id, "0" * 64)
+        self.assertEqual(content.object_id, created.content_object_id)
         self.assertEqual(content.text_blocks, ())
         self.assertNotIn("missing object text", str(result))
 
@@ -575,18 +648,30 @@ class ConversationQueryTests(unittest.TestCase):
                 plugin_source_roots=PLUGIN_SOURCE_ROOTS,
                 text="old valid text",
                 command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+                storage_provider=SQLiteConversationStorageProvider(database_path(app_home)),
             )
             invalid_object = LocalObjectStore(root=app_home / "objects").put(invalid_bytes)
-            replace_content_target(
-                app_home,
-                created.message_content_relation_id,
-                invalid_object.object_id.value,
+            from branespace.app.services.agents.conversations.messages.message_graph import (
+                _record_message_graph_in_current_transaction,
             )
+            from branespace.app.services.agents.conversations.messages.storage import registry_for
+
+            provider = SQLiteConversationStorageProvider(database_path(app_home))
+            with provider.session() as session, session.transaction() as scope:
+                invalid_message = _record_message_graph_in_current_transaction(
+                    registry=registry_for(session),
+                    scope=scope,
+                    conversation_id=created.conversation_id,
+                    content_object_id=invalid_object.object_id.value,
+                    content_size_bytes=invalid_object.size_bytes,
+                    actor_id=None,
+                )
 
             result = inspect_message(
                 home=app_home,
-                message_id=created.message_id,
+                message_id=invalid_message.message_id,
                 include_content=True,
+                storage_provider=SQLiteConversationStorageProvider(database_path(app_home)),
             )
 
         content = result.content_objects[0]
@@ -598,22 +683,8 @@ class ConversationQueryTests(unittest.TestCase):
 
 def initialized_home(tmpdir: str) -> Path:
     app_home = ensure_home(Path(tmpdir) / ".branespace")
-    initialize_database(app_home)
+    initialize_selected_core(app_home)
     return app_home
-
-
-def replace_content_target(app_home: Path, relation_id: str, object_id: str) -> None:
-    with closing(sqlite3.connect(database_path(app_home))) as connection:
-        connection.execute(
-            """
-            UPDATE relation_participants
-            SET target_id = ?
-            WHERE relation_id = ?
-                AND role = 'content'
-            """,
-            (object_id, relation_id),
-        )
-        connection.commit()
 
 
 def replace_relation_participant_target(

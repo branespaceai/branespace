@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import os
+import sqlite3
 import tempfile
 import unittest
 import uuid
@@ -8,6 +10,7 @@ from dataclasses import replace
 from pathlib import Path
 from unittest.mock import patch
 
+from branespace.app.runtime.storage.selection import initialize_selected_core
 from branespace.app.services.agents.runs.core.lifecycle import (
     AgentRunLifecycle,
     initialize_memory_aware_agent_run_lifecycle,
@@ -24,10 +27,13 @@ from branespace.app.services.agents.runs.memory_aware.selection import (
     _write_agent_run_memory_selection,
 )
 from branespace.bootstrap.home.paths import ensure_home
+from branespace.data_layer.sqlite.agents.conversation_turns.composition import (
+    SQLiteConversationStorageProvider,
+)
+from branespace.data_layer.sqlite.database import manager as sqlite_manager
 from branespace.data_layer.sqlite.database.manager import (
     connect_existing_database,
     database_path,
-    initialize_database,
 )
 from branespace.data_layer.sqlite.extensions.runtime.store import SQLiteRuntimeStore
 from branespace.data_layer.sqlite.substrate.events.store import SQLiteEventStore
@@ -68,6 +74,7 @@ from branespace.kernel.services.agent_runs import (
     agent_run_memory_selection_prefix_matches,
     validate_agent_run_running_prefix,
 )
+from tests.integration.substrate.persistence import test_conversation_storage as native
 from tests.support.agents.runs.bindings import _profile
 
 _CALLER_PLUGIN_ID = "ai.example.caller"
@@ -100,7 +107,7 @@ class MemoryAwareAgentSelectionWriterTests(unittest.TestCase):
 
             self.assertEqual(result.state, "confirmed")
             self.assertIsInstance(result.selection_event, Event)
-            self.assertEqual(transaction_states, [True, True, False])
+            self.assertEqual(transaction_states, [True, True, True])
             selection_events = fixture.selection_events()
             self.assertEqual(selection_events, (result.selection_event,))
             selection = selection_events[0]
@@ -185,6 +192,7 @@ class MemoryAwareAgentSelectionWriterTests(unittest.TestCase):
 
             malformed_result = fixture.write(malformed)
             foreign_result = _write_agent_run_memory_selection(
+                storage_provider=SQLiteConversationStorageProvider(database_path(fixture.app_home)),
                 app_home=fixture.app_home,
                 lifecycle=foreign_lifecycle,
                 agent_run_invocation_id=fixture.invocation_id,
@@ -465,15 +473,15 @@ class MemoryAwareAgentSelectionWriterTests(unittest.TestCase):
             fixture = _Fixture.create(Path(tmpdir), recall_required=())
             fatal = BaseException(_PRIVATE_SENTINELS[3])
             fatal.__context__ = BaseException("decoy fatal context")
-            original_connect = memory_aware_selection.connect_existing_database
+            original_connect = sqlite_manager.connect_existing_database
 
             def connect_with_fatal_commit(path):
-                return _CommitThenRaiseConnection(original_connect(path), fatal)
+                return _faulted_connection(original_connect, path, fatal, mode="commit_after")
 
             caught: BaseException | None = None
             try:
                 with patch.object(
-                    memory_aware_selection,
+                    sqlite_manager,
                     "connect_existing_database",
                     new=connect_with_fatal_commit,
                 ):
@@ -488,19 +496,21 @@ class MemoryAwareAgentSelectionWriterTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmpdir:
             fixture = _Fixture.create(Path(tmpdir), recall_required=())
             fatal = BaseException(_PRIVATE_SENTINELS[3])
-            original_connect = memory_aware_selection.connect_existing_database
+            original_connect = sqlite_manager.connect_existing_database
 
             def connect_with_fatal_commit_and_failed_close(path):
-                return _CommitThenRaiseConnection(
-                    original_connect(path),
+                return _faulted_connection(
+                    original_connect,
+                    path,
                     fatal,
+                    mode="commit_after",
                     close_error=RuntimeError("connection close failure"),
                 )
 
             caught: BaseException | None = None
             try:
                 with patch.object(
-                    memory_aware_selection,
+                    sqlite_manager,
                     "connect_existing_database",
                     new=connect_with_fatal_commit_and_failed_close,
                 ):
@@ -515,14 +525,17 @@ class MemoryAwareAgentSelectionWriterTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmpdir:
             fixture = _Fixture.create(Path(tmpdir), recall_required=())
             fatal = BaseException(_PRIVATE_SENTINELS[3])
-            original_connect = memory_aware_selection.connect_existing_database
+            original_connect = sqlite_manager.connect_existing_database
             original_validate = memory_aware_selection.validate_agent_run_running_prefix
             calls = 0
 
             def connect_with_fatal_rollback_and_failed_close(path):
-                return _RollbackFatalCloseFailureConnection(
-                    original_connect(path),
+                return _faulted_connection(
+                    original_connect,
+                    path,
                     fatal,
+                    mode="rollback",
+                    close_error=RuntimeError("connection close failure"),
                 )
 
             def fail_after_append(**kwargs):
@@ -540,7 +553,7 @@ class MemoryAwareAgentSelectionWriterTests(unittest.TestCase):
             try:
                 with (
                     patch.object(
-                        memory_aware_selection,
+                        sqlite_manager,
                         "connect_existing_database",
                         new=connect_with_fatal_rollback_and_failed_close,
                     ),
@@ -563,18 +576,15 @@ class MemoryAwareAgentSelectionWriterTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmpdir:
             fixture = _Fixture.create(Path(tmpdir), recall_required=())
             fatal = BaseException(_PRIVATE_SENTINELS[3])
-            original_connect = memory_aware_selection.connect_existing_database
+            original_connect = sqlite_manager.connect_existing_database
 
             def connect_with_fatal_commit_and_failed_rollback(path):
-                return _CommitFatalRollbackFailureConnection(
-                    original_connect(path),
-                    fatal,
-                )
+                return _faulted_connection(original_connect, path, fatal, mode="commit_before")
 
             caught: BaseException | None = None
             try:
                 with patch.object(
-                    memory_aware_selection,
+                    sqlite_manager,
                     "connect_existing_database",
                     new=connect_with_fatal_commit_and_failed_rollback,
                 ):
@@ -593,81 +603,46 @@ class MemoryAwareAgentSelectionWriterTests(unittest.TestCase):
             _AgentRunMemorySelectionWriteResult(state="unsupported", selection_event=None)
 
 
-class _CommitThenRaiseConnection:
-    def __init__(
-        self,
-        connection,
-        fatal: BaseException,
-        *,
-        close_error: Exception | None = None,
-    ) -> None:
-        self._connection = connection
-        self._fatal = fatal
-        self._close_error = close_error
-
-    @property
-    def in_transaction(self):
-        return self._connection.in_transaction
-
-    def execute(self, statement, parameters=()):
-        result = self._connection.execute(statement, parameters)
-        if statement.strip().upper() == "COMMIT":
-            raise self._fatal
-        return result
-
-    def close(self) -> None:
-        self._connection.close()
-        if self._close_error is not None:
-            raise self._close_error
-
-    def __getattr__(self, name):
-        return getattr(self._connection, name)
-
-
-class _CommitFatalRollbackFailureConnection:
-    def __init__(self, connection, fatal: BaseException) -> None:
-        self._connection = connection
-        self._fatal = fatal
-
-    @property
-    def in_transaction(self):
-        return self._connection.in_transaction
+class _FaultedConnection(sqlite3.Connection):
+    mode = None
+    fatal = None
+    close_error = None
+    writer_started = False
 
     def execute(self, statement, parameters=()):
         operation = statement.strip().upper()
-        if operation == "COMMIT":
-            raise self._fatal
-        if operation == "ROLLBACK":
-            raise RuntimeError("compensating rollback failure")
-        return self._connection.execute(statement, parameters)
+        if operation == "BEGIN IMMEDIATE":
+            self.writer_started = True
+        if operation == "COMMIT" and self.mode == "commit_before":
+            raise self.fatal
+        if operation == "ROLLBACK" and self.writer_started:
+            if self.mode == "commit_before":
+                raise RuntimeError("compensating rollback failure")
+            if self.mode == "rollback":
+                raise self.fatal
+        result = super().execute(statement, parameters)
+        if operation == "COMMIT" and self.mode == "commit_after":
+            raise self.fatal
+        return result
 
-    def close(self) -> None:
-        self._connection.close()
+    def close(self):
+        super().close()
+        if self.close_error is not None:
+            raise self.close_error
 
-    def __getattr__(self, name):
-        return getattr(self._connection, name)
 
-
-class _RollbackFatalCloseFailureConnection:
-    def __init__(self, connection, fatal: BaseException) -> None:
-        self._connection = connection
-        self._fatal = fatal
-
-    @property
-    def in_transaction(self):
-        return self._connection.in_transaction
-
-    def execute(self, statement, parameters=()):
-        if statement.strip().upper() == "ROLLBACK":
-            raise self._fatal
-        return self._connection.execute(statement, parameters)
-
-    def close(self) -> None:
-        self._connection.close()
-        raise RuntimeError("connection close failure")
-
-    def __getattr__(self, name):
-        return getattr(self._connection, name)
+def _faulted_connection(opener, path, fatal, *, mode, close_error=None):
+    # Keep the real native connection contract while injecting acknowledgement
+    # faults at the adapter's transaction boundary, after its opening snapshot.
+    connect = sqlite3.connect
+    with patch.object(
+        sqlite3,
+        "connect",
+        side_effect=lambda *args, **kwargs: connect(*args, **kwargs, factory=_FaultedConnection),
+    ):
+        connection = opener(path)
+    connection.mode, connection.fatal, connection.close_error = mode, fatal, close_error
+    return connection
 
 
 class _Fixture:
@@ -689,10 +664,11 @@ class _Fixture:
     @classmethod
     def create(cls, root: Path, *, recall_required: tuple[bool, ...]) -> _Fixture:
         app_home = ensure_home(root / ".branespace")
-        initialize_database(app_home)
+        initialize_selected_core(app_home)
         binding, authority = _profile(recall_required=recall_required)
         invocation_id = str(uuid.uuid4())
         initialized = initialize_memory_aware_agent_run_lifecycle(
+            storage_provider=SQLiteConversationStorageProvider(database_path(app_home)),
             app_home=app_home,
             agent_run_invocation_id=invocation_id,
             initiator=AgentRunInitiator.for_plugin(_CALLER_PLUGIN_ID),
@@ -723,6 +699,7 @@ class _Fixture:
         evidence: _AgentRunMemorySelectionEvidence,
     ) -> _AgentRunMemorySelectionWriteResult:
         return _write_agent_run_memory_selection(
+            storage_provider=SQLiteConversationStorageProvider(database_path(self.app_home)),
             app_home=self.app_home,
             lifecycle=self.lifecycle,
             agent_run_invocation_id=self.invocation_id,
@@ -822,6 +799,68 @@ def _evidence(
         selected_memory_item_count=selected_memory_count,
         slots=slots,
     )
+
+
+class SelectedMemorySelectionContract:
+    def test_selection_uses_captured_provider_and_survives_reopen(self):
+        binding, authority = _profile(recall_required=())
+        invocation_id = str(uuid.uuid4())
+        initialized = initialize_memory_aware_agent_run_lifecycle(
+            app_home=self.home,
+            storage_provider=self.provider,
+            agent_run_invocation_id=invocation_id,
+            initiator=AgentRunInitiator.for_plugin(_CALLER_PLUGIN_ID),
+            binding=binding,
+            authority_scope=authority,
+        )
+        self.assertEqual(initialized.state, "initialized")
+        result = _write_agent_run_memory_selection(
+            app_home=self.home,
+            storage_provider=self.provider,
+            lifecycle=initialized.lifecycle,
+            agent_run_invocation_id=invocation_id,
+            binding=binding,
+            authority_scope=authority,
+            evidence=_evidence(recall_attempted=False),
+        )
+        self.assertEqual(result.state, "confirmed")
+        with self.reopen().session(readonly=True) as session, session.read_snapshot():
+            events = session.events.list_events_by_type(
+                event_types=(AGENT_RUN_MEMORY_SELECTION_RECORDED_EVENT_TYPE,)
+            )
+        self.assertEqual(events, (result.selection_event,))
+        repeated = _write_agent_run_memory_selection(
+            app_home=self.home,
+            storage_provider=self.provider,
+            lifecycle=initialized.lifecycle,
+            agent_run_invocation_id=invocation_id,
+            binding=binding,
+            authority_scope=authority,
+            evidence=_evidence(recall_attempted=False),
+        )
+        self.assertEqual(repeated.state, "unavailable")
+        with self.reopen().session(readonly=True) as session, session.read_snapshot():
+            self.assertEqual(
+                session.events.list_events_by_type(
+                    event_types=(AGENT_RUN_MEMORY_SELECTION_RECORDED_EVENT_TYPE,)
+                ),
+                events,
+            )
+
+
+class SQLiteSelectedMemorySelectionTests(SelectedMemorySelectionContract, unittest.TestCase):
+    setUp = native.SQLiteConversationStorageTests.setUp
+    reopen = native.SQLiteConversationStorageTests.reopen
+
+
+@unittest.skipUnless(
+    os.environ.get("BRANESPACE_TEST_POSTGRES_ENV")
+    and os.environ.get("BRANESPACE_TEST_POSTGRES_PORT"),
+    "disposable PostgreSQL was not explicitly supplied",
+)
+class PostgreSQLSelectedMemorySelectionTests(SelectedMemorySelectionContract, unittest.TestCase):
+    setUp = native.PostgreSQLConversationStorageTests.setUp
+    reopen = native.PostgreSQLConversationStorageTests.reopen
 
 
 if __name__ == "__main__":  # pragma: no cover

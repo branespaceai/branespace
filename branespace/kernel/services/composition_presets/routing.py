@@ -14,7 +14,7 @@ from branespace.kernel.domain.agents.presets.routing_presets import (
     RoutingProfileDocument,
     RoutingProfileRecord,
 )
-from branespace.kernel.ports.agents.routing_presets import RoutingProfileStore
+from branespace.kernel.ports.agents.routing import RoutingProfileStore
 from branespace.kernel.ports.substrate.events import EventAppender
 from branespace.kernel.ports.substrate.transactions import ScopedTransactionManager
 
@@ -113,3 +113,40 @@ class RoutingProfileCommands:
         if self._profiles.get(profile_id) != prospective:
             raise RuntimeError("Routing Profile projection diverged from its event.")
         return RoutingProfileMutation(prospective, True, event.id, event.sequence)
+
+
+def validate_routing_profile_transition(profile_id, canonical, *, event_type, payload):
+    """Validate one canonical configuration transition for native storage readers."""
+    if (
+        set(payload) != {"family", "profile_id", "previous_revision", "command_origin", "record"}
+        or payload["family"] != ROUTING_PROFILE_FAMILY
+        or payload["profile_id"] != profile_id
+    ):
+        raise ValueError("Routing Profile canonical event is invalid.")
+    validate_command_origin(payload["command_origin"])
+    record = RoutingProfileRecord.from_payload(payload["record"])
+    kind = event_type
+    if record.profile_id != profile_id or kind not in {
+        ROUTING_PROFILE_EVENT_PREFIX + value for value in ("created", "replaced", "deleted")
+    }:
+        raise ValueError("Routing Profile canonical identity is invalid.")
+    if canonical is None:
+        if (
+            kind != ROUTING_PROFILE_EVENT_PREFIX + "created"
+            or payload["previous_revision"] is not None
+            or record.status is not AgentRunCompositionPresetStatus.ACTIVE
+            or record.created_at != record.updated_at
+        ):
+            raise ValueError("Routing Profile creation lineage is invalid.")
+    elif (
+        kind == ROUTING_PROFILE_EVENT_PREFIX + "created"
+        or canonical.status is not AgentRunCompositionPresetStatus.ACTIVE
+        or payload["previous_revision"] != canonical.revision
+        or record.revision == canonical.revision
+        or record.created_at != canonical.created_at
+        or record.updated_at < canonical.updated_at
+        or (kind.endswith("deleted") != (record.status is AgentRunCompositionPresetStatus.DELETED))
+        or (kind.endswith("deleted") and record.document != canonical.document)
+    ):
+        raise ValueError("Routing Profile transition lineage is invalid.")
+    return record

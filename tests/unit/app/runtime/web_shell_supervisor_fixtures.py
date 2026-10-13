@@ -13,6 +13,7 @@ from branespace.app.runtime.web_shell.processes import (
 from branespace.app.runtime.web_shell.supervisor import (
     WebShellLaunchSpec,
 )
+from branespace.bootstrap.home.paths import ensure_home
 
 
 def _sleeping_child(role: str):
@@ -29,6 +30,10 @@ def _sleeping_child(role: str):
 
 
 def _spec(root: Path) -> WebShellLaunchSpec:
+    ensure_home(root / "home")
+    # These supervised-pair unit fixtures represent an existing home. Blank
+    # setup has its own listener/authority transition scenarios.
+    (root / "home" / "config" / "supervisor-fixture").write_text("existing")
     path = root / "fixture"
     path.write_bytes(b"fixture")
     return WebShellLaunchSpec(

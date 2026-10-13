@@ -9,9 +9,9 @@ from unittest.mock import Mock, patch
 
 from fastapi.testclient import TestClient
 
+from branespace.app.runtime.storage.selection import initialize_selected_core as initialize_database
 from branespace.app.server.application.main import create_server_app
 from branespace.bootstrap.home.paths import ensure_home
-from branespace.data_layer.sqlite.database.manager import initialize_database
 from branespace.kernel.ports.substrate.secrets import (
     SecretBackendPreconditionUnavailable,
     SecretBackendUnavailable,
@@ -50,7 +50,7 @@ class MultipleModelProvidersTests(unittest.TestCase):
                 )
                 roots = (*roots, cloud_root)
                 with patch(
-                    "branespace.app.server.application.main.generate_local_http_command_authority_token",
+                    "branespace.app.server.application.main._generate_http_command_authority_secret",
                     return_value="local-secret",
                 ):
                     app = create_server_app(app_home=home, plugin_source_roots=roots)
@@ -187,17 +187,21 @@ class MultipleModelProvidersTests(unittest.TestCase):
                     openai_root / "provider.openai",
                 )
                 with patch(
-                    "branespace.app.server.application.main.generate_local_http_command_authority_token",
+                    "branespace.app.server.application.main._generate_http_command_authority_secret",
                     return_value="local-secret",
                 ):
-                    app = create_server_app(app_home=home, plugin_source_roots=(*roots, openai_root))
+                    app = create_server_app(
+                        app_home=home, plugin_source_roots=(*roots, openai_root)
+                    )
                 vault = RecordingSecretVault()
                 with (
                     patch(
                         "branespace.app.services.governance.connections.lifecycle.onboarding.default_secret_vault_registry",
                         return_value=vault,
                     ),
-                    patch.object(vault, "store_secret", side_effect=failure_type(raw_detail)) as write,
+                    patch.object(
+                        vault, "store_secret", side_effect=failure_type(raw_detail)
+                    ) as write,
                     TestClient(app) as client,
                 ):
                     response = client.post(
@@ -209,10 +213,15 @@ class MultipleModelProvidersTests(unittest.TestCase):
                             "secret_values": {"api_key": raw_detail},
                         },
                     )
-                    self.assertEqual(response.status_code, 422, response.text)
-                    self.assertEqual(response.json()["state"], "rejected")
-                    self.assertEqual(response.json()["failure_code"], failure_code)
-                    self.assertTrue(response.json()["completed_steps"])
+                    if failure_type is SecretBackendPreconditionUnavailable:
+                        self.assertEqual(response.status_code, 422, response.text)
+                        self.assertEqual(response.json()["state"], "rejected")
+                        self.assertEqual(response.json()["failure_code"], failure_code)
+                        self.assertTrue(response.json()["completed_steps"])
+                    else:
+                        self.assertEqual(response.status_code, 503, response.text)
+                        self.assertIn("outcome is unknown", response.json()["detail"])
+                        self.assertIn("do not retry", response.json()["detail"])
                     self.assertNotIn(raw_detail, response.text)
                     self.assertEqual(write.call_count, 1)
                     self.assertEqual(vault.calls, [])
@@ -233,7 +242,7 @@ class MultipleModelProvidersTests(unittest.TestCase):
             )
             roots = (*roots, openai_root)
             with patch(
-                "branespace.app.server.application.main.generate_local_http_command_authority_token",
+                "branespace.app.server.application.main._generate_http_command_authority_secret",
                 return_value="local-secret",
             ):
                 app = create_server_app(app_home=home, plugin_source_roots=roots)
@@ -283,7 +292,8 @@ class MultipleModelProvidersTests(unittest.TestCase):
                 )
                 self.assertEqual(profile.status_code, 200, profile.text)
                 listing = client.get(
-                    "/api/v1/agent-run-composition-presets?limit=100", headers=AUTHORIZATION,
+                    "/api/v1/agent-run-composition-presets?limit=100",
+                    headers=AUTHORIZATION,
                 ).json()
                 self.assertEqual(
                     {item["model_id"] for item in listing["presets"]},
@@ -293,31 +303,39 @@ class MultipleModelProvidersTests(unittest.TestCase):
                     all(item["availability"] == "available" for item in listing["presets"]),
                     listing,
                 )
-                self.assertEqual(listing["default"]["preset_id"], applied.json()["inference_preset_id"])
+                self.assertEqual(
+                    listing["default"]["preset_id"], applied.json()["inference_preset_id"]
+                )
                 embedding = client.post(
                     "/api/v1/model-embedding-target-presets",
                     headers=AUTHORIZATION,
                     json={
                         "display_name": "OpenAI — text-embedding-3-small",
-                        "embedding_provider_id": provider(status, "openai")["embedding_provider_id"],
+                        "embedding_provider_id": provider(status, "openai")[
+                            "embedding_provider_id"
+                        ],
                         "embedding_provider_plugin_id": "ai.branespace.provider.openai",
                         "embedding_model_id": "text-embedding-3-small",
                     },
                 )
                 self.assertEqual(embedding.status_code, 200, embedding.text)
                 embedding_listing = client.get(
-                    "/api/v1/model-embedding-target-presets", headers=AUTHORIZATION,
+                    "/api/v1/model-embedding-target-presets",
+                    headers=AUTHORIZATION,
                 ).json()
                 self.assertEqual(
                     {item["embedding_model_id"] for item in embedding_listing["presets"]},
                     {MODEL_ID, "text-embedding-3-small"},
                 )
                 self.assertTrue(
-                    all(item["availability"] == "available" for item in embedding_listing["presets"]),
+                    all(
+                        item["availability"] == "available" for item in embedding_listing["presets"]
+                    ),
                     embedding_listing,
                 )
                 self.assertEqual(
-                    embedding_listing["default"]["preset_id"], applied.json()["embedding_preset_id"],
+                    embedding_listing["default"]["preset_id"],
+                    applied.json()["embedding_preset_id"],
                 )
                 current = client.get("/api/v1/onboarding", headers=AUTHORIZATION).json()
                 self.assertEqual(current["default_inference"]["provider_key"], "ollama")

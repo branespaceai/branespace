@@ -24,6 +24,10 @@ class DomainRecordAuthorityEndpointUnavailable(DomainRecordAuthorityEndpointErro
     pass
 
 
+class DomainRecordAuthorityEndpointOutcomeUnknown(DomainRecordAuthorityEndpointUnavailable):
+    """Selection may have committed; inspect before attempting another change."""
+
+
 @dataclass(frozen=True, slots=True)
 class DomainRecordAuthorityModeProjection:
     mode_id: str

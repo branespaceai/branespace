@@ -37,6 +37,9 @@ from branespace.data_layer.sqlite.computer_executions.records import (
     _timestamp_value,
 )
 from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
+from branespace.kernel.domain.agents.sequential.computer.sequential_computer_executions import (
+    SequentialRunComputerOperationRecord,
+)
 from branespace.kernel.domain.computer.executions.execution_operations import (
     ComputerExecutionOperationRecord,
     create_intent_computer_execution_operation,
@@ -659,6 +662,13 @@ class SQLiteComputerExecutionStore:
         """Enumerate authoritative locks in first canonical intent-event order."""
 
         return self._evidence_reader().list_quarantining_physical_resource_lock_ids()
+
+    def list_quarantining_physical_resource_lock_ids_excluding_exact_run_operation(
+        self, *, operation: SequentialRunComputerOperationRecord
+    ) -> tuple[str, ...]:
+        return self._evidence_reader().list_quarantining_physical_resource_lock_ids_excluding_exact_run_operation(
+            operation=operation
+        )
 
     def get_unresolved_operation_by_physical_resource_lock(
         self,

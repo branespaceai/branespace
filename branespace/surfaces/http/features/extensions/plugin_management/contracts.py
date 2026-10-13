@@ -212,6 +212,10 @@ class PluginSettingsUnavailable(PluginSettingsServiceRejected):
     """Raised when the settings service cannot safely answer the request."""
 
 
+class PluginSettingsOutcomeUnknown(PluginSettingsServiceRejected):
+    """A settings mutation may have committed; read current state before retrying."""
+
+
 @dataclass(frozen=True)
 class PluginSettingsProjection:
     plugin_id: str

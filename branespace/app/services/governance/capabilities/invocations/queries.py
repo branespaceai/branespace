@@ -64,6 +64,18 @@ from .dtos import (
 )
 from .handler_selection import selected_provider_handler
 from .native_stats import invocation_native_stats
+from .prepared_checks import (
+    _pre_handler_revalidation_result,
+)
+from .prepared_checks import (
+    prepared_capability_name as prepared_capability_name,
+)
+from .prepared_checks import (
+    prepared_has_capability_name as prepared_has_capability_name,
+)
+from .prepared_checks import (
+    prepared_unsupported_capability_name as prepared_unsupported_capability_name,
+)
 from .results import (
     HANDLER_MISSING_AT_INVOCATION_REASON,
     _close_escaped_provider_return,
@@ -90,6 +102,8 @@ def invoke_capability_provider(
     plugin_source_roots: Iterable[Path] = (),
     vault: SecretVault | None = None,
     runtime_loading_result: PluginRuntimeLoadingResult | None = None,
+    storage_provider,
+    native_stats_repository=None,
 ) -> CapabilityProviderInvocationResult:
     if generic_capability_invocation_unsupported_reason(capability_name) is not None:
         return generic_capability_denied_invocation_result(
@@ -100,6 +114,7 @@ def invoke_capability_provider(
         )
 
     prepared = prepare_capability_provider_invocation(
+        native_stats_repository=native_stats_repository,
         home=home,
         caller_plugin_id=caller_plugin_id,
         capability_name=capability_name,
@@ -109,6 +124,7 @@ def invoke_capability_provider(
         plugin_source_roots=plugin_source_roots,
         vault=vault,
         runtime_loading_result=runtime_loading_result,
+        storage_provider=storage_provider,
     )
     return invoke_prepared_capability_provider(prepared)
 
@@ -124,9 +140,14 @@ def prepare_capability_provider_invocation(
     plugin_source_roots: Iterable[Path] = (),
     vault: SecretVault | None = None,
     runtime_loading_result: PluginRuntimeLoadingResult | None = None,
+    storage_provider,
+    native_stats_repository=None,
 ) -> PreparedCapabilityProviderInvocation:
+    if storage_provider is None:
+        raise ValueError("Capability invocation requires composed storage.")
     if capability_name == AGENT_RUN_CAPABILITY_NAME:
         return _prepare_untyped_capability_provider_invocation(
+            native_stats_repository=native_stats_repository,
             home=home,
             caller_plugin_id=caller_plugin_id,
             capability_name=capability_name,
@@ -136,6 +157,7 @@ def prepare_capability_provider_invocation(
             plugin_source_roots=plugin_source_roots,
             vault=vault,
             runtime_loading_result=runtime_loading_result,
+            storage_provider=storage_provider,
         )
 
     if capability_name == MODEL_INFER_CAPABILITY_NAME:
@@ -144,6 +166,7 @@ def prepare_capability_provider_invocation(
         )
 
         return prepare_model_inference_provider_invocation(
+            native_stats_repository=native_stats_repository,
             home=home,
             caller_plugin_id=caller_plugin_id,
             command_origin=command_origin,
@@ -152,9 +175,11 @@ def prepare_capability_provider_invocation(
             plugin_source_roots=plugin_source_roots,
             vault=vault,
             runtime_loading_result=runtime_loading_result,
+            storage_provider=storage_provider,
         )
 
     return _prepare_untyped_capability_provider_invocation(
+        native_stats_repository=native_stats_repository,
         home=home,
         caller_plugin_id=caller_plugin_id,
         capability_name=capability_name,
@@ -164,6 +189,7 @@ def prepare_capability_provider_invocation(
         plugin_source_roots=plugin_source_roots,
         vault=vault,
         runtime_loading_result=runtime_loading_result,
+        storage_provider=storage_provider,
     )
 
 
@@ -178,8 +204,14 @@ def _prepare_untyped_capability_provider_invocation(
     plugin_source_roots: Iterable[Path] = (),
     vault: SecretVault | None = None,
     runtime_loading_result: PluginRuntimeLoadingResult | None = None,
+    storage_provider,
+    native_stats_repository=None,
 ) -> PreparedCapabilityProviderInvocation:
     source_roots = tuple(plugin_source_roots)
+    if storage_provider is None and runtime_loading_result is not None:
+        publication = runtime_loading_result._publication_metadata
+        if publication is not None:
+            storage_provider = publication.storage_provider
     preparation = prepare_capability_invocation_envelope(
         home=home,
         caller_plugin_id=caller_plugin_id,
@@ -189,10 +221,27 @@ def _prepare_untyped_capability_provider_invocation(
         provider_id=provider_id,
         plugin_source_roots=source_roots,
         runtime_loading_result=runtime_loading_result,
+        storage_provider=storage_provider,
     )
     mounted_runtime = runtime_loading_result
     if mounted_runtime is None and preparation.preflight is not None:
         mounted_runtime = getattr(preparation.preflight, "runtime_loading_result", None)
+    publication = None if mounted_runtime is None else mounted_runtime._publication_metadata
+    if storage_provider is None and publication is not None:
+        storage_provider = publication.storage_provider
+    if (
+        native_stats_repository is None
+        and publication is not None
+        and storage_provider is publication.storage_provider
+    ):
+        native_stats_repository = publication.native_stats_repository
+    if storage_provider is None and preparation.preparation_state == "ready":
+        preparation = replace(
+            preparation,
+            preparation_state="unavailable",
+            preparation_reason="Runtime storage is unavailable.",
+            request_envelope=None,
+        )
     oauth_admission = None
     if (
         preparation.preparation_state == "ready"
@@ -214,6 +263,8 @@ def _prepare_untyped_capability_provider_invocation(
         vault=vault,
         runtime_loading_result=mounted_runtime,
         _oauth_admission=oauth_admission,
+        _storage_provider=storage_provider,
+        _native_stats_repository=native_stats_repository,
     )
 
 
@@ -240,7 +291,21 @@ def invoke_prepared_capability_provider(
 
         return invoke_prepared_model_inference_provider(prepared)
 
-    return _invoke_untyped_prepared_capability_provider(prepared)
+    return with_prepared_storage(prepared, _invoke_untyped_prepared_capability_provider(prepared))
+
+
+def with_prepared_storage(
+    prepared: PreparedCapabilityProviderInvocation, result: CapabilityProviderInvocationResult
+) -> CapabilityProviderInvocationResult:
+    """Retain the dependencies captured before invocation; never reopen storage here."""
+    publication = getattr(prepared.runtime_loading_result, "_publication_metadata", None)
+    return replace(
+        result,
+        _storage_provider=prepared._storage_provider,
+        _storage_history=result._storage_history
+        if result._storage_history is not None
+        else getattr(publication, "history", None),
+    )
 
 
 def generic_agent_run_denied_invocation_result(
@@ -348,6 +413,7 @@ def _invoke_untyped_prepared_capability_provider(
         runtime = load_plugin_runtime_providers(
             home=preparation.app_home,
             plugin_source_roots=prepared.plugin_source_roots,
+            storage_provider=prepared._storage_provider,
         )
     handler_ref = selected_provider_handler(
         runtime.provider_handlers,
@@ -373,92 +439,14 @@ def _invoke_untyped_prepared_capability_provider(
         handler_ref=handler_ref,
         plugin_source_roots=prepared.plugin_source_roots,
         vault=prepared.vault,
+        storage_provider=prepared._storage_provider,
+        native_stats_repository=prepared._native_stats_repository,
         operation_binding_context=prepared.operation_binding_context,
         bound_model_inference_invoker=bound_model_inference_invoker,
         activity_sink=activity_sink,
         pre_handler_check=pre_handler_check,
         provider_exception_is_outcome_unknown=provider_exception_is_outcome_unknown,
         response_validator=response_validator,
-    )
-
-
-def _pre_handler_revalidation_result(
-    *,
-    preparation: Any,
-    request_envelope: CapabilityInvocationRequestEnvelope,
-    pre_handler_check: Callable[[], str | None] | None,
-) -> CapabilityProviderInvocationResult | None:
-    if pre_handler_check is None:
-        return None
-    try:
-        pre_handler_failure = pre_handler_check()
-    except Exception:
-        pre_handler_failure = "unavailable"
-    if pre_handler_failure is None:
-        return None
-    authority_denied = pre_handler_failure == "authority_denied"
-    return CapabilityProviderInvocationResult(
-        app_home=preparation.app_home,
-        command_name=preparation.command_name,
-        command_origin=preparation.command_origin,
-        command_allowed=preparation.command_allowed,
-        command_reason=preparation.command_reason,
-        caller_plugin_id=preparation.caller_plugin_id,
-        capability_name=preparation.capability_name,
-        requested_provider_id=preparation.requested_provider_id,
-        invocation_state=("admission_denied" if authority_denied else "unavailable"),
-        invocation_reason=(
-            "pre-handler authority revalidation denied."
-            if authority_denied
-            else "pre-handler revalidation unavailable."
-        ),
-        preparation=preparation,
-        request_envelope=request_envelope,
-        response_envelope=None,
-        provider_error_type=None,
-        provider_error_reason=None,
-        response_error=None,
-    )
-
-
-def prepared_capability_name(prepared: PreparedCapabilityProviderInvocation) -> str | None:
-    request_envelope = prepared.request_envelope
-    if isinstance(request_envelope, CapabilityInvocationRequestEnvelope):
-        return request_envelope.selected_capability_name
-    return getattr(prepared.preparation, "capability_name", None)
-
-
-def prepared_unsupported_capability_name(
-    prepared: PreparedCapabilityProviderInvocation,
-) -> str | None:
-    request_envelope = prepared.request_envelope
-    candidates = [getattr(prepared.preparation, "capability_name", None)]
-    if isinstance(request_envelope, CapabilityInvocationRequestEnvelope):
-        candidates.extend(
-            (
-                request_envelope.capability_name,
-                request_envelope.selected_capability_name,
-            )
-        )
-    for candidate in candidates:
-        if (
-            isinstance(candidate, str)
-            and generic_capability_invocation_unsupported_reason(candidate) is not None
-        ):
-            return candidate
-    return None
-
-
-def prepared_has_capability_name(
-    prepared: PreparedCapabilityProviderInvocation,
-    capability_name: str,
-) -> bool:
-    if getattr(prepared.preparation, "capability_name", None) == capability_name:
-        return True
-    request_envelope = prepared.request_envelope
-    return isinstance(request_envelope, CapabilityInvocationRequestEnvelope) and (
-        request_envelope.capability_name == capability_name
-        or request_envelope.selected_capability_name == capability_name
     )
 
 
@@ -476,6 +464,7 @@ def revalidate_prepared_invocation(
         provider_id=request_envelope.selected_provider_id,
         plugin_source_roots=prepared.plugin_source_roots,
         runtime_loading_result=prepared.runtime_loading_result,
+        storage_provider=prepared._storage_provider,
     )
     if current_preparation.preparation_state != "ready":
         return current_preparation
@@ -629,6 +618,8 @@ def _invoke_typed_model_inference_provider(
         handler_ref=handler_ref,
         plugin_source_roots=prepared.plugin_source_roots,
         vault=prepared.vault,
+        storage_provider=prepared._storage_provider,
+        native_stats_repository=prepared._native_stats_repository,
         operation_binding_context=binding,
         enforce_bound_connection_type=True,
         bound_connection_type_id=expected_authority_scope.payload["connection"][
@@ -728,6 +719,8 @@ def _invoke_typed_model_embedding_provider(
         handler_ref=handler_ref,
         plugin_source_roots=prepared.plugin_source_roots,
         vault=prepared.vault,
+        storage_provider=prepared._storage_provider,
+        native_stats_repository=prepared._native_stats_repository,
         operation_binding_context=binding,
         enforce_bound_connection_type=True,
         bound_connection_type_id=binding.connection_type_id,
@@ -765,6 +758,8 @@ def invoke_provider_handler(
     handler_ref: ProviderHandlerReference,
     plugin_source_roots: tuple[Path, ...],
     vault: SecretVault | None,
+    storage_provider=None,
+    native_stats_repository=None,
     operation_binding_context: Any | None = None,
     bound_model_inference_invoker: Callable[[Any], Any] | None = None,
     enforce_bound_connection_type: bool = False,
@@ -793,6 +788,8 @@ def invoke_provider_handler(
         handler_ref=handler_ref,
         plugin_source_roots=plugin_source_roots,
         vault=vault,
+        storage_provider=storage_provider,
+        native_stats_repository=native_stats_repository,
         operation_binding_context=operation_binding_context,
         bound_model_inference_invoker=bound_model_inference_invoker,
         enforce_bound_connection_type=enforce_bound_connection_type,
@@ -822,6 +819,7 @@ def _invoke_provider_handler_membrane(
     handler_ref: ProviderHandlerReference,
     plugin_source_roots: tuple[Path, ...],
     vault: SecretVault | None,
+    storage_provider=None,
     operation_binding_context: Any | None = None,
     bound_model_inference_invoker: Callable[[Any], Any] | None = None,
     enforce_bound_connection_type: bool = False,
@@ -833,6 +831,7 @@ def _invoke_provider_handler_membrane(
     connection_record_validator: Callable[[ConnectionRecord], None] | None = None,
     response_validator: Callable[[Mapping[str, Any]], None] | None = None,
     channel_receive_context=None,
+    native_stats_repository=None,
 ) -> CapabilityProviderInvocationResult:
     if any(
         isinstance(candidate, str)
@@ -854,13 +853,22 @@ def _invoke_provider_handler_membrane(
     activity_guard = _ProviderActivitySecretGuard(activity_sink)
     phase, handler_entered = "context_setup", False
     try:
-        statistics = invocation_native_stats(preparation.app_home, request_envelope)
+        # An explicit conversation provider does not attest a statistics store.
+        # Omit optional diagnostics instead of selecting another store by home.
+        statistics = (
+            None
+            if storage_provider is not None and native_stats_repository is None
+            else invocation_native_stats(
+                preparation.app_home, request_envelope, repository=native_stats_repository
+            )
+        )
         if handler_ref.accepts_context:
             context = ProviderInvocationContext(
                 app_home=preparation.app_home,
                 plugin_source_roots=plugin_source_roots,
                 selected_provider_plugin_id=request_envelope.selected_provider_plugin_id,
                 vault=vault if vault is not None else default_secret_vault_registry(),
+                storage_provider=storage_provider,
                 secret_value_recorder=activity_guard.record_revealed_secret,
                 operation_binding_context=operation_binding_context,
                 bound_model_inference_invoker=bound_model_inference_invoker,
@@ -869,7 +877,7 @@ def _invoke_provider_handler_membrane(
                 activity_sink=activity_guard.activity_sink,
                 operation_authority_guard=operation_authority_guard,
                 connection_record_validator=connection_record_validator,
-                native_stats_sink=statistics.record,
+                native_stats_sink=None if statistics is None else statistics.record,
                 channel_receive_context=channel_receive_context,
             )
             try:
@@ -885,7 +893,8 @@ def _invoke_provider_handler_membrane(
             finally:
                 try:
                     context._invalidate_operation_scope()
-                    statistics.finish()
+                    if statistics is not None:
+                        statistics.finish()
                 except Exception:
                     phase = "context_cleanup"
                     raise

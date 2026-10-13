@@ -6,6 +6,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
+from branespace.app.runtime.storage.selection import initialize_selected_core
 from branespace.app.server.features.onboarding.composition import AppOnboardingReader
 from branespace.app.services.agents.composition_presets import (
     create_agent_run_composition_preset,
@@ -21,7 +22,6 @@ from branespace.app.services.models.embedding_presets import (
 )
 from branespace.app.services.onboarding import inspect_onboarding
 from branespace.bootstrap.home.paths import ensure_home
-from branespace.data_layer.sqlite.database.manager import initialize_database
 from branespace.kernel.domain.governance.commands import LOCAL_CLI_COMMAND_ORIGIN
 from branespace.surfaces.http.features.onboarding.schemas import OnboardingResponse
 
@@ -32,7 +32,7 @@ class OnboardingStatusTests(unittest.TestCase):
     ) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             home = ensure_home(Path(tmpdir) / ".branespace")
-            initialize_database(home)
+            initialize_selected_core(home)
             inference = create_agent_run_composition_preset(
                 home=home,
                 display_name="OpenAI inference",
@@ -206,7 +206,7 @@ class OnboardingStatusTests(unittest.TestCase):
         self.assertEqual(complete.readiness_state, "repair_required")
         self.assertFalse(complete.restart_required)
         self.assertTrue(complete.readiness_blockers)
-        self.assertEqual(ready.readiness_state, "ready")
+        self.assertEqual(ready.readiness_state, "ready", ready.readiness_blockers)
         self.assertEqual(ready.readiness_blockers, ())
         self.assertFalse(ready.restart_required)
         self.assertEqual(
@@ -296,7 +296,7 @@ class OnboardingStatusTests(unittest.TestCase):
     def test_first_run_recommendations_are_truthful_and_derive_completion(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             home = ensure_home(Path(tmpdir) / ".branespace")
-            initialize_database(home)
+            initialize_selected_core(home)
             result = inspect_onboarding(
                 home=home,
                 plugin_source_roots=(Path("plugins"),),
@@ -421,6 +421,7 @@ def _ready_plugin_inventory(
     plugin_ids = (
         "ai.branespace.core.conversations",
         "ai.branespace.core.agent_runtime",
+        "ai.branespace.core.artifacts",
         "ai.branespace.core.agentic_engine",
         "ai.branespace.core.computer_resources",
         "ai.branespace.core.domain_records",
@@ -432,12 +433,14 @@ def _ready_plugin_inventory(
         "ai.branespace.provider.ollama",
         "ai.branespace.provider.openai",
         "ai.branespace.provider.computer.local_macos",
+        "ai.branespace.scheduler.local",
         "ai.branespace.memory.local_vector",
         "ai.branespace.relevance.local_vector",
     )
     source_only_plugin_ids = frozenset(
         {
             "ai.branespace.core.agent_runtime",
+            "ai.branespace.core.artifacts",
             "ai.branespace.core.computer_resources",
             "ai.branespace.core.domain_records",
             "ai.branespace.core.memory",

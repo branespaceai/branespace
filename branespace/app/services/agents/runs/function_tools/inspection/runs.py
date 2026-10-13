@@ -5,6 +5,7 @@ from __future__ import annotations
 from branespace.app.services.agents.runs.function_tools.inspection.receipts import (
     _receipt_page_from_rows,
 )
+from branespace.app.services.agents.runs.function_tools.inspection.selected import read_run_rows
 from branespace.app.services.agents.runs.function_tools.inspection.turn_facts import (
     function_tool_run_turn_summary,
 )
@@ -17,16 +18,7 @@ from branespace.app.services.agents.runs.sequential.inspection.inspection import
     _validate_closure,
     _validate_success_trace,
 )
-from branespace.app.services.agents.runs.sequential.inspection.sqlite import (
-    SEQUENTIAL_SQLITE_INSPECTION_VOCABULARY,
-    _move_evidence,
-)
-from branespace.bootstrap.home.paths import resolve_home
-from branespace.data_layer.sqlite.agents.delegations.function_tool_inspection import (
-    FunctionToolRunReadError,
-    SQLiteFunctionToolRunReader,
-)
-from branespace.data_layer.sqlite.database.manager import database_path
+from branespace.app.services.agents.runs.sequential.inspection.move_facts import _move_evidence
 from branespace.kernel.domain.agents.sequential.admission.sequential_run_delegations import (
     SequentialRunDelegationState,
     SequentialRunDelegationTerminalReason,
@@ -43,14 +35,21 @@ from branespace.kernel.domain.extensions.runtime import (
     RunState,
 )
 from branespace.kernel.domain.substrate.json_values import freeze_json_like
+from branespace.kernel.domain.substrate.storage import CoreStorageUnavailable
 from branespace.kernel.domain.tools.agent.execution.operations import TOOL_INVOCATION_MOVE_TYPE
 from branespace.kernel.domain.tools.agent.values.primitives import (
     SIGNED_64_MAX,
     require_correlation_id,
 )
+from branespace.kernel.ports.agents.conversation_storage import ConversationStorageError
+from branespace.kernel.ports.tools.inspection import FunctionToolRunReadError
 
 
-def inspect_function_tool_run(*, home, job_id, after_sequence=0, page_limit=256):
+def inspect_function_tool_run(
+    *, home, job_id, storage_provider, after_sequence=0, page_limit=256, expected_history=None
+):
+    if storage_provider is None:
+        raise TypeError("function-tool inspection requires selected storage.")
     require_correlation_id(job_id)
     if (
         type(after_sequence) is not int
@@ -60,38 +59,53 @@ def inspect_function_tool_run(*, home, job_id, after_sequence=0, page_limit=256)
     ):
         raise ValueError("function_tool_inspection_page_invalid")
     try:
-        rows = SQLiteFunctionToolRunReader(
-            database_path=database_path(resolve_home(home)),
-            vocabulary=SEQUENTIAL_SQLITE_INSPECTION_VOCABULARY,
-        ).read(
-            job_id=job_id,
-            after_sequence=after_sequence,
-            page_limit=page_limit,
-            validate_move=_validate_move,
-        )
-        return None if rows is None else _inspect_rows(rows)
-    except FunctionToolRunReadError:
+        with storage_provider.session(readonly=True) as storage, storage.read_snapshot():
+            return inspect_function_tool_run_in_storage(
+                storage,
+                home=home,
+                job_id=job_id,
+                after_sequence=after_sequence,
+                page_limit=page_limit,
+                expected_history=expected_history,
+            )
+    except FunctionToolRunReadError, CoreStorageUnavailable, ConversationStorageError:
         return _response("unavailable", "function_tool_inspection_unavailable", None)
     except Exception:
         return _response("structural_invalid", "function_tool_inspection_structural_invalid", None)
 
 
-def inspect_function_tool_run_in_transaction(
-    connection, *, home, job_id, after_sequence=0, page_limit=256
+def inspect_function_tool_run_in_storage(
+    storage, *, home, job_id, after_sequence=0, page_limit=256, expected_history=None, scope=None
 ):
-    """Apply the same inspection proof within a caller-owned read snapshot."""
+    """Prove the complete Run in the caller's coherent snapshot or writer."""
     require_correlation_id(job_id)
-    rows = SQLiteFunctionToolRunReader(
-        database_path=database_path(resolve_home(home)),
-        vocabulary=SEQUENTIAL_SQLITE_INSPECTION_VOCABULARY,
-    ).read_in_transaction(
-        connection,
+    if (
+        type(after_sequence) is not int
+        or not 0 <= after_sequence <= SIGNED_64_MAX
+        or type(page_limit) is not int
+        or not 1 <= page_limit <= 256
+    ):
+        raise ValueError("function_tool_inspection_page_invalid")
+    history = storage.history.require_current(expected_history, scope=scope)
+    rows = read_function_tool_run_rows_in_storage(
+        storage, home=home, job_id=job_id, after_sequence=after_sequence, page_limit=page_limit
+    )
+    result = None if rows is None else _inspect_rows(rows)
+    storage.history.require_current(history, scope=scope)
+    return result
+
+
+def read_function_tool_run_rows_in_storage(
+    storage, *, home, job_id, after_sequence=0, page_limit=256
+):
+    """Compose complete evidence inside the caller-owned coherent snapshot."""
+    return read_run_rows(
+        storage,
         job_id=job_id,
         after_sequence=after_sequence,
         page_limit=page_limit,
         validate_move=_validate_move,
     )
-    return None if rows is None else _inspect_rows(rows)
 
 
 def _inspect_rows(rows):

@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import base64
 import hmac
+import json
 import shutil
 import tempfile
 import threading
@@ -65,6 +66,7 @@ from tests.integration.agents.function_tools.profiles.test_http_presets import (
     services,
 )
 from tests.support.http.fakes import FakeAuthorityVerifier
+from tests.support.substrate.home import sqlite_storage_provider
 
 DIGEST = "sha256:" + "a" * 64
 ORIGIN = "http://127.0.0.1:8766"
@@ -86,9 +88,12 @@ class ArtifactApprovalTests(unittest.TestCase):
         shutil.copyfile(self._template_database, path)
         return path
 
-    def setUp(self):
+    def initialize_runtime(self):
         with patch.object(store_fixture, "initialize_database", self.initialize_disposable):
             store_fixture.ToolOperationApprovalStoreTests.setUp(self)
+
+    def setUp(self):
+        self.initialize_runtime()
         self.now = datetime(2026, 9, 26, 10, 0, 0, tzinfo=UTC)
         self.monotonic = 10.0
         self.current = True
@@ -144,10 +149,20 @@ class ArtifactApprovalTests(unittest.TestCase):
             relation_id=str(uuid4()),
         )
 
+    def storage_arguments(self):
+        return dict(connection=self.connection, transactions=self.transactions)
+
+    def approval_payloads(self):
+        return tuple(
+            json.dumps(to_json_compatible(event.payload), separators=(",", ":"))
+            for event in self.events.list_events_by_type(
+                event_types=(ARTIFACT_APPROVAL_EVENT_TYPE,)
+            )
+        )
+
     def make_owner(self):
         return ComputerArtifactApprovalOwner(
-            connection=self.connection,
-            transactions=self.transactions,
+            **self.storage_arguments(),
             job_id=self.job_id,
             run_id=self.run_id,
             worker_generation=self.worker,
@@ -365,11 +380,9 @@ class ArtifactApprovalTests(unittest.TestCase):
 
     def test_approval_events_do_not_contain_path_or_rendering(self):
         self.consume_read(self.approve())
-        rows = self.connection.execute(
-            "SELECT payload_json FROM events WHERE event_type = ?", (ARTIFACT_APPROVAL_EVENT_TYPE,)
-        ).fetchall()
+        rows = self.approval_payloads()
         self.assertEqual(len(rows), 3)
-        serialized = " ".join(row[0] for row in rows)
+        serialized = " ".join(rows)
         self.assertNotIn(self.path, serialized)
         self.assertNotIn("Exact private file review", serialized)
         self.assertNotIn("vision-fixture", serialized)
@@ -443,15 +456,14 @@ class ArtifactApprovalTests(unittest.TestCase):
         thread.join(timeout=3)
         self.assertFalse(thread.is_alive())
         self.assertEqual(errors, [])
-        rows = self.connection.execute(
-            "SELECT payload_json FROM events WHERE event_type = ?", (ARTIFACT_APPROVAL_EVENT_TYPE,)
-        ).fetchall()
+        rows = self.approval_payloads()
         self.assertEqual(len(rows), 2)
-        self.assertIn('"state":"invalidated"', rows[-1][0])
+        self.assertIn('"state":"invalidated"', rows[-1])
 
     def test_two_stage_presenter_resumes_run_and_duplicate_decision_does_not_reconsume(self):
         presenter = ComputerArtifactApprovalPresenter(owner=self.owner)
         endpoint = AppFunctionToolWebEndpoint(
+            storage_provider=sqlite_storage_provider(self.home),
             app_home=self.home,
             plugin_source_roots=(),
             remote_catalog=None,
@@ -573,9 +585,7 @@ class ArtifactApprovalTests(unittest.TestCase):
                 self.owner.require_disclosure(scope, self.metadata, disclosure_id)
             result.result(timeout=5)
         self.assertNotEqual(read_id, disclosure_id)
-        rows = self.connection.execute(
-            "SELECT payload_json FROM events WHERE event_type = ?", (ARTIFACT_APPROVAL_EVENT_TYPE,)
-        ).fetchall()
+        rows = self.approval_payloads()
         self.assertEqual(len(rows), 6)
 
     def test_consumption_uses_monotonic_expiry_even_if_wall_clock_stalls(self):

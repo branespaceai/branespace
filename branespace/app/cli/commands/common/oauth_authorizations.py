@@ -6,22 +6,15 @@ import sys
 
 from branespace.app.cli.commands.common.administration import plugin_source_roots_from_args
 from branespace.app.server.application.main import DEFAULT_SERVER_PORT
-from branespace.app.services.extensions.runtime import load_and_mount_plugin_runtime
 from branespace.app.services.governance.authorizations.ceremony.discovery import (
     OAuthDiscoveryDeclined,
     OAuthDiscoveryOutcomeUnknown,
 )
 from branespace.app.services.governance.authorizations.lifecycle.commands import (
-    connect_from_controlling_terminal,
-    inspect_oauth_operation,
     operation_status,
 )
-from branespace.app.services.governance.authorizations.lifecycle.disconnect import (
-    disconnect_oauth_authorization,
-)
-from branespace.app.services.governance.authorizations.lifecycle.reconciliation import (
-    reconcile_oauth_operation,
-    reconcile_stopped_tool_credential_use,
+from branespace.app.services.governance.authorizations.lifecycle.composition import (
+    LocalOAuthCommandService,
 )
 from branespace.bootstrap.home.paths import resolve_home
 
@@ -103,9 +96,9 @@ def _render(value):
     print(json.dumps(value, sort_keys=True, ensure_ascii=True, allow_nan=False))
 
 
-def run_show(args):
+def run_show(args, *, oauth: LocalOAuthCommandService):
     try:
-        result = inspect_oauth_operation(home=args.home, operation_id=args.operation_id)
+        result = oauth.inspect_operation(home=args.home, operation_id=args.operation_id)
         if result is not None:
             _render(result)
             return 0
@@ -115,9 +108,9 @@ def run_show(args):
     return 1
 
 
-def run_disconnect(args):
+def run_disconnect(args, *, oauth: LocalOAuthCommandService):
     try:
-        snapshot = disconnect_oauth_authorization(home=args.home, connection_id=args.connection)
+        snapshot = oauth.disconnect(home=args.home, connection_id=args.connection)
         if snapshot is None:
             _render({"connection_id": args.connection, "lifecycle_state": "absent"})
             return 0
@@ -143,17 +136,17 @@ def run_disconnect(args):
         return 1
 
 
-def run_with_runtime(args):
+def run_with_runtime(args, *, oauth: LocalOAuthCommandService):
     mounted, exit_code = None, 1
     try:
         home, roots = resolve_home(args.home), plugin_source_roots_from_args(args)
-        mounted = load_and_mount_plugin_runtime(home=home, plugin_source_roots=roots)
+        mounted = oauth.mount_runtime(home=home, plugin_source_roots=roots)
         asyncio.run(mounted.start())
         context = dict(
             home=home, plugin_source_roots=roots, mounted_runtime=mounted, core_port=args.core_port
         )
         if args.oauth_action in ("connect", "reauthorize"):
-            operation_id = connect_from_controlling_terminal(
+            operation_id = oauth.connect(
                 **context,
                 source_id=args.source,
                 expected_source_revision=args.expected_source_revision,
@@ -169,7 +162,7 @@ def run_with_runtime(args):
                 }
             )
         else:
-            result = reconcile_oauth_operation(**context, operation_id=args.operation_id)
+            result = oauth.reconcile(**context, operation_id=args.operation_id)
             _render(operation_status(result, args.operation_id))
         exit_code = 0
     except OAuthDiscoveryDeclined:
@@ -191,7 +184,7 @@ def run_with_runtime(args):
     return exit_code
 
 
-def run_recover_tool_use(args):
+def run_recover_tool_use(args, *, oauth: LocalOAuthCommandService):
     try:
 
         def captured():
@@ -202,7 +195,7 @@ def run_recover_tool_use(args):
                 flush=True,
             )
 
-        result = reconcile_stopped_tool_credential_use(
+        result = oauth.recover_tool_use(
             home=args.home,
             invocation_id=args.invocation_id,
             owner_pid=args.owner_pid,

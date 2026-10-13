@@ -1,0 +1,801 @@
+"""Explicitly composed PostgreSQL conversation proof; no default host selection."""
+
+from __future__ import annotations
+
+from collections.abc import Iterator
+from contextlib import contextmanager
+from dataclasses import dataclass, field
+
+from psycopg import Connection
+from psycopg.pq import TransactionStatus
+
+from branespace.data_layer.postgresql.agents.conversations.debugging import (
+    PostgreSQLProfileHistoryReader,
+)
+from branespace.data_layer.postgresql.agents.conversations.deletions import (
+    PostgreSQLAgentSessionDeletionStore,
+)
+from branespace.data_layer.postgresql.agents.conversations.intake import PostgreSQLDirectIntakeGuard
+from branespace.data_layer.postgresql.agents.conversations.metadata import (
+    PostgreSQLConversationMetadataStore,
+)
+from branespace.data_layer.postgresql.agents.conversations.personal import (
+    PostgreSQLPersonalTurnStore,
+)
+from branespace.data_layer.postgresql.agents.conversations.turns import (
+    PostgreSQLAgentSessionTurnStore,
+)
+from branespace.data_layer.postgresql.agents.inputs.managed import PostgreSQLPendingInputStore
+from branespace.data_layer.postgresql.agents.inputs.origin import PostgreSQLOriginAttemptStore
+from branespace.data_layer.postgresql.agents.inputs.personal import (
+    PostgreSQLPersonalPendingInputStore,
+)
+from branespace.data_layer.postgresql.agents.inspection.diagnostics import (
+    PostgreSQLSequentialDiagnosticReader,
+)
+from branespace.data_layer.postgresql.agents.profiles.presets import (
+    PostgreSQLAgentRunCompositionPresetStore,
+    PostgreSQLRoutingProfileStore,
+)
+from branespace.data_layer.postgresql.agents.profiles.revisions import (
+    PostgreSQLSequentialPresetRevisionUse,
+)
+from branespace.data_layer.postgresql.agents.profiles.sequential import (
+    PostgreSQLSequentialAgentRunCompositionPresetStore,
+)
+from branespace.data_layer.postgresql.agents.routing.attempts import PostgreSQLRoutingAttemptStore
+from branespace.data_layer.postgresql.agents.scheduling.store import PostgreSQLScheduleStore
+from branespace.data_layer.postgresql.computer.approvals import (
+    PostgreSQLSequentialComputerApprovalStore,
+)
+from branespace.data_layer.postgresql.computer.direct_store import PostgreSQLComputerExecutionStore
+from branespace.data_layer.postgresql.computer.operations import (
+    PostgreSQLSequentialComputerOperationStore,
+)
+from branespace.data_layer.postgresql.computer.quarantine import PostgreSQLComputerQuarantineReader
+from branespace.data_layer.postgresql.database.connection import (
+    PostgreSQLCleanupReceipt,
+    PostgreSQLDestination,
+    open_connection,
+)
+from branespace.data_layer.postgresql.extensions.agent_activity import (
+    PostgreSQLPluginLifecycleActivityReader,
+)
+from branespace.data_layer.postgresql.extensions.domain_records import (
+    PostgreSQLDomainRecordProjectionStore,
+)
+from branespace.data_layer.postgresql.extensions.plugin_registry_sources import (
+    PostgreSQLPluginRegistrySourceStore,
+)
+from branespace.data_layer.postgresql.extensions.plugins import PostgreSQLPluginLifecycleStore
+from branespace.data_layer.postgresql.extensions.preparation_changes import (
+    PostgreSQLProfilePreparationChangeReader,
+    PostgreSQLProfilePreparationSessionReader,
+)
+from branespace.data_layer.postgresql.extensions.runtime import PostgreSQLRuntimeStore
+from branespace.data_layer.postgresql.extensions.settings import (
+    PostgreSQLPluginSettingsSchemaCurrentReader,
+    PostgreSQLPluginSettingsStore,
+)
+from branespace.data_layer.postgresql.extensions.view_results import PostgreSQLPluginViewResultStore
+from branespace.data_layer.postgresql.governance.channels.records import (
+    PostgreSQLRemoteChannelRecords,
+)
+from branespace.data_layer.postgresql.governance.commands.receipts import (
+    PostgreSQLCommandIdempotencyRegistry,
+)
+from branespace.data_layer.postgresql.governance.connections.store import PostgreSQLConnectionStore
+from branespace.data_layer.postgresql.governance.identity.contexts import (
+    PostgreSQLManagedContextStore,
+)
+from branespace.data_layer.postgresql.governance.identity.enrolled_nodes import (
+    PostgreSQLEnrolledNodeStore,
+)
+from branespace.data_layer.postgresql.governance.identity.local_identity import (
+    PostgreSQLLocalIdentityStore,
+)
+from branespace.data_layer.postgresql.governance.identity.local_nodes import (
+    PostgreSQLLocalNodeBindingStore,
+)
+from branespace.data_layer.postgresql.governance.identity.managed_identity import (
+    PostgreSQLManagedIdentityStore,
+)
+from branespace.data_layer.postgresql.governance.identity.resource_ownership import (
+    PostgreSQLResourceOwnershipStore,
+)
+from branespace.data_layer.postgresql.governance.permissions.grants import (
+    PostgreSQLPermissionGrantStore,
+)
+from branespace.data_layer.postgresql.governance.permissions.scoped import (
+    PostgreSQLScopedPermissionGrantStore,
+)
+from branespace.data_layer.postgresql.models.embedding_presets import (
+    PostgreSQLModelEmbeddingTargetPresetStore,
+)
+from branespace.data_layer.postgresql.models.native_tool_checks import (
+    PostgreSQLNativeToolCheckStore,
+)
+from branespace.data_layer.postgresql.operational_failures.store import (
+    PostgreSQLOperationalFailureStore,
+)
+from branespace.data_layer.postgresql.relevance.domain_record_changes import (
+    PostgreSQLDomainRecordRelevanceChangeStore,
+)
+from branespace.data_layer.postgresql.relevance.feedback import PostgreSQLFeedbackStore
+from branespace.data_layer.postgresql.relevance.messages import PostgreSQLMessageRelevanceSource
+from branespace.data_layer.postgresql.relevance.projections import (
+    PostgreSQLRelevanceHostProjectionCoordinationStore,
+)
+from branespace.data_layer.postgresql.relevance.queries import (
+    PostgreSQLRelevanceQueryOperationStore,
+)
+from branespace.data_layer.postgresql.relevance.spatial_candidates import (
+    PostgreSQLSpatialCandidateReader,
+)
+from branespace.data_layer.postgresql.runtime.history import PostgreSQLHistoryReader
+from branespace.data_layer.postgresql.runtime.provider_selection import require_session_admission
+from branespace.data_layer.postgresql.sequential.artifact_approvals import (
+    PostgreSQLComputerArtifactApprovalStore,
+)
+from branespace.data_layer.postgresql.sequential.challenges import (
+    PostgreSQLSequentialRunChallengeStore,
+)
+from branespace.data_layer.postgresql.sequential.delegations import (
+    PostgreSQLSequentialRunDelegationStore,
+)
+from branespace.data_layer.postgresql.sequential.initialization import (
+    PostgreSQLSequentialInitializationRuntimeStore,
+)
+from branespace.data_layer.postgresql.sequential.turn_binding import PostgreSQLFunctionToolTurnStore
+from branespace.data_layer.postgresql.substrate.events import PostgreSQLEventStore
+from branespace.data_layer.postgresql.substrate.graph import (
+    PostgreSQLBraneStore,
+    PostgreSQLRelationStore,
+)
+from branespace.data_layer.postgresql.substrate.memory_jobs import (
+    PostgreSQLMemoryRevectorizeJobAuthorizationStore,
+)
+from branespace.data_layer.postgresql.substrate.notifications import (
+    PostgreSQLNotificationRepository,
+)
+from branespace.data_layer.postgresql.substrate.settings import (
+    PostgreSQLAgentRunPolicyStore,
+    PostgreSQLComputerDelegationPolicyStore,
+    PostgreSQLResponseConstructionSelectionStore,
+    PostgreSQLSettingsStore,
+)
+from branespace.data_layer.postgresql.substrate.work import PostgreSQLBackgroundWorkReader
+from branespace.data_layer.postgresql.tools.approvals import PostgreSQLToolOperationApprovalStore
+from branespace.data_layer.postgresql.tools.catalog_operations import (
+    PostgreSQLCatalogOperationStore,
+)
+from branespace.data_layer.postgresql.tools.direct_invocations import (
+    PostgreSQLDirectResourceInvocationStore,
+)
+from branespace.data_layer.postgresql.tools.invocations import PostgreSQLToolInvocationStore
+from branespace.data_layer.postgresql.tools.recipient_acceptance import (
+    PostgreSQLRecipientAcceptanceStore,
+)
+from branespace.data_layer.postgresql.tools.registration_selections import (
+    PostgreSQLAuthorizationRegistrationSelectionStore,
+)
+from branespace.data_layer.postgresql.tools.registrations import (
+    PostgreSQLAuthorizationRegistrationStore,
+    PostgreSQLOAuthClientSetupStore,
+)
+from branespace.data_layer.postgresql.tools.rejections import PostgreSQLToolProposalRejectionStore
+from branespace.data_layer.postgresql.tools.remote_client_selections import (
+    PostgreSQLRemoteClientSelectionStore,
+)
+from branespace.data_layer.postgresql.tools.remote_sources import PostgreSQLRemoteSourceStore
+from branespace.data_layer.postgresql.transactions.unit_of_work import (
+    PostgreSQLUnitOfWork,
+    postgresql_read_snapshot,
+)
+from branespace.data_layer.turn_custody.idle_proof import NoWorkProof
+from branespace.kernel.domain.substrate.storage import CoreHistoryAdmission, CoreStorageRevision
+from branespace.kernel.ports.substrate.transactions import TransactionScope, TransactionScopeError
+
+
+class PostgreSQLConversationSession:
+    def __init__(
+        self,
+        connection: Connection,
+        expected_store_id: str | None = None,
+        *,
+        expected_revision: CoreStorageRevision | None = None,
+        expected_history: CoreHistoryAdmission | None = None,
+        idle_proof=None,
+    ) -> None:
+        self._connection = connection
+        self._idle_proof = idle_proof
+        self._preparation_snapshot_active = False
+        self.transactions = PostgreSQLUnitOfWork(connection)
+        self.agent_run_policy = PostgreSQLAgentRunPolicyStore(
+            connection, transactions=self.transactions
+        )
+        self.computer_delegation_policy = PostgreSQLComputerDelegationPolicyStore(
+            connection, transactions=self.transactions
+        )
+        self.response_construction_selection = PostgreSQLResponseConstructionSelectionStore(
+            connection, transactions=self.transactions
+        )
+        self._expected_history = expected_history
+        self.history = PostgreSQLHistoryReader(
+            connection, self.transactions, expected_store_id=expected_store_id
+        )
+        self.deletions = PostgreSQLAgentSessionDeletionStore(connection, self.transactions)
+        self.events = PostgreSQLEventStore(connection, self.transactions)
+        self.preparation_changes = PostgreSQLProfilePreparationSessionReader(
+            connection,
+            expected_store_id,
+            is_snapshot_active=lambda: self._preparation_snapshot_active,
+            transactions=self.transactions,
+            expected_revision=expected_revision,
+            expected_history=expected_history,
+        )
+        self.branes = PostgreSQLBraneStore(connection, self.transactions)
+        self.relations = PostgreSQLRelationStore(connection, self.transactions)
+        self.notifications = PostgreSQLNotificationRepository(connection, self.transactions)
+        self.idempotency = PostgreSQLCommandIdempotencyRegistry(connection, self.transactions)
+        self.ownership = PostgreSQLResourceOwnershipStore(connection, self.transactions)
+        self.domain_records = PostgreSQLDomainRecordProjectionStore(
+            connection, transactions=self.transactions, ownership=self.ownership
+        )
+        self.local_identity = PostgreSQLLocalIdentityStore(
+            connection, transactions=self.transactions
+        )
+        self.origin_attempts = PostgreSQLOriginAttemptStore(
+            connection, transactions=self.transactions
+        )
+        self.managed_contexts = PostgreSQLManagedContextStore(
+            connection, transactions=self.transactions
+        )
+        self.local_node_bindings = PostgreSQLLocalNodeBindingStore(
+            connection, transactions=self.transactions
+        )
+        self.managed_identities = PostgreSQLManagedIdentityStore(
+            connection, transactions=self.transactions
+        )
+        self.conversations = PostgreSQLConversationMetadataStore(
+            connection, self.transactions, self.ownership
+        )
+        self.turns = PostgreSQLAgentSessionTurnStore(
+            connection,
+            self.transactions,
+            self.conversations,
+            history=self.history,
+            expected_history=expected_history,
+        )
+        self.personal_turns = PostgreSQLPersonalTurnStore(
+            connection,
+            self.transactions,
+            turns=self.turns,
+            identities=self.local_identity,
+            ownership=self.ownership,
+            history=self.history,
+            no_work_proof=idle_proof,
+            expected_history=expected_history,
+        )
+        self.profile_history = PostgreSQLProfileHistoryReader(connection, self.transactions)
+        self.presets = PostgreSQLAgentRunCompositionPresetStore(connection, self.transactions)
+        self.embedding_presets = PostgreSQLModelEmbeddingTargetPresetStore(
+            connection, self.transactions
+        )
+        self.sequential_presets = PostgreSQLSequentialAgentRunCompositionPresetStore(
+            connection, self.transactions, legacy_only=True
+        )
+        self.agent_profile_presets = PostgreSQLSequentialAgentRunCompositionPresetStore(
+            connection, self.transactions
+        )
+        self.sequential_revision_use = PostgreSQLSequentialPresetRevisionUse(
+            connection,
+            self.transactions,
+            turns=self.turns,
+            history=self.history,
+            expected_history=expected_history,
+        )
+        self.computer_quarantine = PostgreSQLComputerQuarantineReader(connection, self.transactions)
+        self.computer_executions = PostgreSQLComputerExecutionStore(
+            connection, transactions=self.transactions
+        )
+        self.sequential_challenges = PostgreSQLSequentialRunChallengeStore(
+            connection, transactions=self.transactions
+        )
+        self.function_tool_turns = PostgreSQLFunctionToolTurnStore(
+            connection,
+            self.transactions,
+            turns=self.turns,
+            events=self.events,
+            branes=self.branes,
+            relations=self.relations,
+            challenges=self.sequential_challenges,
+        )
+        self.runtime = PostgreSQLRuntimeStore(connection, self.transactions)
+        self.memory_authorizations = PostgreSQLMemoryRevectorizeJobAuthorizationStore(
+            connection, self.transactions
+        )
+        self.artifact_approvals = PostgreSQLComputerArtifactApprovalStore(
+            connection,
+            self.transactions,
+            events=self.events,
+            branes=self.branes,
+            history=self.history,
+            expected_history=expected_history,
+        )
+        self.sequential_diagnostics = PostgreSQLSequentialDiagnosticReader(
+            self._connection, self.transactions
+        )
+        self.client_setups = PostgreSQLOAuthClientSetupStore(self._connection, self.transactions)
+        self.native_tool_checks = PostgreSQLNativeToolCheckStore(
+            self._connection, transactions=self.transactions
+        )
+        self.tool_approvals = PostgreSQLToolOperationApprovalStore(
+            connection, transactions=self.transactions
+        )
+        self.tool_invocations = PostgreSQLToolInvocationStore(
+            connection, transactions=self.transactions
+        )
+        self.plugin_view_results = PostgreSQLPluginViewResultStore(
+            connection,
+            self.transactions,
+            turns=self.function_tool_turns,
+            invocations=self.tool_invocations,
+            conversations=self.conversations,
+            events=self.events,
+            branes=self.branes,
+            relations=self.relations,
+        )
+        self.direct_resource_invocations = PostgreSQLDirectResourceInvocationStore(
+            self._connection, transactions=self.transactions
+        )
+        self.catalog_operations = PostgreSQLCatalogOperationStore(
+            connection, transactions=self.transactions
+        )
+        self.recipient_acceptance = PostgreSQLRecipientAcceptanceStore(
+            connection, transactions=self.transactions
+        )
+        self.remote_client_selections = PostgreSQLRemoteClientSelectionStore(
+            connection, transactions=self.transactions
+        )
+        self.remote_sources = PostgreSQLRemoteSourceStore(
+            connection, transactions=self.transactions
+        )
+        self.tool_rejections = PostgreSQLToolProposalRejectionStore(
+            connection, transactions=self.transactions
+        )
+        self.sequential_delegations = PostgreSQLSequentialRunDelegationStore(
+            connection, transactions=self.transactions
+        )
+        self.sequential_computer_operations = PostgreSQLSequentialComputerOperationStore(
+            connection,
+            self.transactions,
+            delegations=self.sequential_delegations,
+            runtime=self.runtime,
+            events=self.events,
+            history=self.history,
+            expected_history=expected_history,
+        )
+        self.sequential_computer_approvals = PostgreSQLSequentialComputerApprovalStore(
+            connection,
+            self.transactions,
+            delegations=self.sequential_delegations,
+            quarantine=self.computer_quarantine,
+            history=self.history,
+            expected_history=expected_history,
+        )
+        self.plugin_activity = PostgreSQLPluginLifecycleActivityReader(
+            connection,
+            self.transactions,
+            turns=self.turns,
+            history=self.history,
+            expected_history=expected_history,
+        )
+        self.routing_profiles = PostgreSQLRoutingProfileStore(connection, self.transactions)
+        self.routing_attempts = PostgreSQLRoutingAttemptStore(connection, self.transactions)
+        self.schedules = PostgreSQLScheduleStore(connection, self.transactions)
+        self.channel_records = PostgreSQLRemoteChannelRecords(connection, self.transactions)
+        self.lifecycle = PostgreSQLPluginLifecycleStore(connection, self.transactions)
+        self.settings = PostgreSQLPluginSettingsStore(connection, self.transactions)
+        self.settings_registry = PostgreSQLSettingsStore(connection, self.transactions)
+        self.registry_sources = PostgreSQLPluginRegistrySourceStore(connection, self.transactions)
+        self.operational_failures = PostgreSQLOperationalFailureStore(connection, self.transactions)
+        self.relevance_projections = PostgreSQLRelevanceHostProjectionCoordinationStore(
+            connection, transactions=self.transactions
+        )
+        self.background_work = PostgreSQLBackgroundWorkReader(
+            connection,
+            self.transactions,
+            turns=self.turns,
+            runtime=self.runtime,
+            identities=self.local_identity,
+            conversations=self.conversations,
+            memory_authorizations=self.memory_authorizations,
+            relevance_projections=self.relevance_projections,
+            idempotency=self.idempotency,
+            delegations=self.sequential_delegations,
+        )
+        self.relevance_queries = PostgreSQLRelevanceQueryOperationStore(
+            connection, self.transactions
+        )
+        self.relevance_messages = PostgreSQLMessageRelevanceSource(connection)
+        self.spatial_candidates = PostgreSQLSpatialCandidateReader(
+            connection, ownership=self.ownership
+        )
+        self.domain_record_changes = PostgreSQLDomainRecordRelevanceChangeStore(connection)
+        self.feedback = PostgreSQLFeedbackStore(connection, self.transactions)
+        self.pending_inputs = PostgreSQLPendingInputStore(
+            connection,
+            self.transactions,
+            turns=self.turns,
+            history=self.history,
+            expected_history=expected_history,
+        )
+        self.intake = PostgreSQLDirectIntakeGuard(
+            connection, self.transactions, self.pending_inputs
+        )
+        self.personal_inputs = PostgreSQLPersonalPendingInputStore(
+            connection,
+            self.transactions,
+            personal_turns=self.personal_turns,
+            conversations=self.conversations,
+            identities=self.local_identity,
+            ownership=self.ownership,
+            history=self.history,
+            events=self.events,
+            branes=self.branes,
+            relations=self.relations,
+            intake=self.intake,
+            deletions=self.deletions,
+            managed_inputs=self.pending_inputs,
+            expected_history=expected_history,
+        )
+        self.permissions = PostgreSQLPermissionGrantStore(connection, self.transactions)
+        self.scoped_permissions = PostgreSQLScopedPermissionGrantStore(
+            connection, self.transactions
+        )
+        self.connections = PostgreSQLConnectionStore(connection, self.transactions)
+        self.enrolled_nodes = PostgreSQLEnrolledNodeStore(
+            connection, transactions=self.transactions
+        )
+
+    def transaction(self):
+        return self._transaction()
+
+    def admission_transaction(self):
+        return self._transaction(defer_unstarted=True)
+
+    @contextmanager
+    def _transaction(self, *, defer_unstarted=False):
+        try:
+            with self.transactions.transaction(defer_unstarted=defer_unstarted) as scope:
+                self.require_participants(scope)
+                yield scope
+                self.require_participants(scope)
+        except BaseException:
+            if self._idle_proof is not None:
+                self._idle_proof.fail()
+            raise
+
+    def transaction_utc_timestamp(self, scope):
+        self.require_participants(scope)
+        return self._connection.execute(
+            "SELECT to_char(clock_timestamp() AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"') AS value"
+        ).fetchone()["value"]
+
+    def sequential_initialization_runtime(self, *, scope, job_id, run_id):
+        self.require_participants(scope)
+        return PostgreSQLSequentialInitializationRuntimeStore(
+            self._connection,
+            transactions=self.transactions,
+            scope=scope,
+            job_id=job_id,
+            run_id=run_id,
+        )
+
+    def require_active(self, scope):
+        self.require_participants(scope)
+
+    def require_rolled_back(self, scope):
+        if self.transactions._connection is not self._connection:
+            raise TransactionScopeError("Rollback proof belongs to another storage session.")
+        self.transactions.require_rolled_back(scope)
+
+    def settings_schema_reader(self, resolver):
+        return PostgreSQLPluginSettingsSchemaCurrentReader(
+            connection=self._connection, transactions=self.transactions, resolver=resolver
+        )
+
+    def authorization_ceremony_store(
+        self, *, require_parents_current, require_presenter_decision, require_coordinator_start
+    ):
+        from branespace.data_layer.postgresql.tools.authorization_ceremonies import (
+            PostgreSQLAuthorizationCeremonyStore,
+        )
+
+        return PostgreSQLAuthorizationCeremonyStore(
+            self._connection,
+            transactions=self.transactions,
+            require_parents_current=require_parents_current,
+            require_presenter_decision=require_presenter_decision,
+            require_coordinator_start=require_coordinator_start,
+        )
+
+    def registration_store(self, *, require_origin_current):
+        return PostgreSQLAuthorizationRegistrationStore(
+            self._connection,
+            transactions=self.transactions,
+            require_origin_current=require_origin_current,
+        )
+
+    def registration_selection_store(self, *, require_choice_current):
+        return PostgreSQLAuthorizationRegistrationSelectionStore(
+            self._connection,
+            transactions=self.transactions,
+            require_choice_current=require_choice_current,
+        )
+
+    def require_participants(self, scope: TransactionScope) -> None:
+        for participant in (
+            self.history,
+            self.agent_run_policy,
+            self.computer_delegation_policy,
+            self.response_construction_selection,
+            self.deletions,
+            self.preparation_changes,
+            self.lifecycle,
+            self.settings,
+            self.settings_registry,
+            self.registry_sources,
+            self.operational_failures,
+            self.relevance_projections,
+            self.relevance_queries,
+            self.relevance_messages,
+            self.spatial_candidates,
+            self.domain_records,
+            self.domain_record_changes,
+            self.feedback,
+            self.notifications,
+            self.background_work,
+            self.profile_history,
+            self.turns,
+            self.personal_turns,
+            self.function_tool_turns,
+            self.presets,
+            self.routing_profiles,
+            self.routing_attempts,
+            self.schedules,
+            self.channel_records,
+            self.embedding_presets,
+            self.sequential_presets,
+            self.agent_profile_presets,
+            self.sequential_revision_use,
+            self.computer_quarantine,
+            self.computer_executions,
+            self.sequential_computer_operations,
+            self.sequential_computer_approvals,
+            self.runtime,
+            self.memory_authorizations,
+            self.tool_approvals,
+            self.artifact_approvals,
+            self.tool_invocations,
+            self.plugin_view_results,
+            self.direct_resource_invocations,
+            self.tool_rejections,
+            self.remote_sources,
+            self.remote_client_selections,
+            self.recipient_acceptance,
+            self.catalog_operations,
+            self.sequential_delegations,
+            self.sequential_challenges,
+            self.plugin_activity,
+            self.intake,
+            self.pending_inputs,
+            self.personal_inputs,
+            self.permissions,
+            self.scoped_permissions,
+            self.connections,
+            self.enrolled_nodes,
+            self.events,
+            self.branes,
+            self.relations,
+            self.idempotency,
+            self.conversations,
+            self.ownership,
+            self.local_identity,
+            self.managed_identities,
+            self.managed_contexts,
+            self.local_node_bindings,
+            self.origin_attempts,
+        ):
+            self.transactions.require_active_for_connection(
+                scope, connection=participant._connection
+            )
+
+        self.history.require_current(self._expected_history, scope=scope)
+
+        self.transactions.require_active_for_connection(
+            scope, connection=self.tool_approvals.remembered._db
+        )
+        self.transactions.require_active_for_connection(
+            scope, connection=self.tool_approvals.delegations._db
+        )
+        self.transactions.require_active_for_connection(
+            scope, connection=self.native_tool_checks._db
+        )
+        self.transactions.require_active_for_connection(scope, connection=self.client_setups._db)
+        self.transactions.require_active_for_connection(
+            scope, connection=self.sequential_diagnostics._db
+        )
+
+    def _require_read_participants(self):
+        if self.sequential_diagnostics._db is not self._connection:
+            raise TransactionScopeError("Read participant belongs to another storage session.")
+        if self.client_setups._db is not self._connection:
+            raise TransactionScopeError("Read participant belongs to another storage session.")
+        if self.native_tool_checks._db is not self._connection:
+            raise TransactionScopeError("Read participant belongs to another storage session.")
+        if self.tool_approvals.delegations._db is not self._connection:
+            raise TransactionScopeError("Read participant belongs to another storage session.")
+        if self.tool_approvals.remembered._db is not self._connection:
+            raise TransactionScopeError("Read participant belongs to another storage session.")
+        for participant in (
+            self.history,
+            self.agent_run_policy,
+            self.computer_delegation_policy,
+            self.response_construction_selection,
+            self.deletions,
+            self.preparation_changes,
+            self.lifecycle,
+            self.settings,
+            self.settings_registry,
+            self.registry_sources,
+            self.operational_failures,
+            self.relevance_projections,
+            self.relevance_queries,
+            self.relevance_messages,
+            self.spatial_candidates,
+            self.domain_records,
+            self.domain_record_changes,
+            self.feedback,
+            self.notifications,
+            self.background_work,
+            self.profile_history,
+            self.turns,
+            self.personal_turns,
+            self.function_tool_turns,
+            self.presets,
+            self.routing_profiles,
+            self.routing_attempts,
+            self.schedules,
+            self.channel_records,
+            self.embedding_presets,
+            self.sequential_presets,
+            self.agent_profile_presets,
+            self.sequential_revision_use,
+            self.computer_quarantine,
+            self.computer_executions,
+            self.sequential_computer_operations,
+            self.sequential_computer_approvals,
+            self.runtime,
+            self.memory_authorizations,
+            self.tool_approvals,
+            self.artifact_approvals,
+            self.tool_invocations,
+            self.plugin_view_results,
+            self.direct_resource_invocations,
+            self.tool_rejections,
+            self.remote_sources,
+            self.remote_client_selections,
+            self.recipient_acceptance,
+            self.catalog_operations,
+            self.sequential_delegations,
+            self.sequential_challenges,
+            self.plugin_activity,
+            self.intake,
+            self.pending_inputs,
+            self.personal_inputs,
+            self.permissions,
+            self.scoped_permissions,
+            self.connections,
+            self.enrolled_nodes,
+            self.events,
+            self.branes,
+            self.relations,
+            self.idempotency,
+            self.local_identity,
+            self.managed_identities,
+            self.managed_contexts,
+            self.local_node_bindings,
+            self.origin_attempts,
+            self.conversations,
+            self.ownership,
+        ):
+            if participant._connection is not self._connection:
+                raise TransactionScopeError("Read participant belongs to another storage session.")
+
+    def require_coherent_read(self):
+        from branespace.data_layer.postgresql.governance.composition.reads import authority_snapshot
+
+        self._require_read_participants()
+        if self._connection.info.transaction_status != TransactionStatus.INTRANS:
+            raise TransactionScopeError("Read joins require this session's active snapshot.")
+        with authority_snapshot(self._connection, self.transactions):
+            pass
+
+    @contextmanager
+    def read_snapshot(self):
+        if self._idle_proof is not None:
+            self._idle_proof.begin_snapshot()
+        try:
+            self._require_read_participants()
+            with postgresql_read_snapshot(self._connection):
+                self.history.require_current(self._expected_history)
+                self._preparation_snapshot_active = True
+                try:
+                    yield
+                    self._require_read_participants()
+                finally:
+                    self._preparation_snapshot_active = False
+        except BaseException:
+            if self._idle_proof is not None:
+                self._idle_proof.fail()
+            raise
+        else:
+            if self._idle_proof is not None:
+                self._idle_proof.settle_snapshot()
+
+
+@dataclass(frozen=True, slots=True)
+class PostgreSQLConversationProofProvider:
+    destination: PostgreSQLDestination
+    expected_store_id: str
+    expected_revision: CoreStorageRevision | None = None
+    expected_history: CoreHistoryAdmission | None = None
+
+    _no_work_proof: NoWorkProof = field(
+        default_factory=NoWorkProof, init=False, repr=False, compare=False
+    )
+
+    @contextmanager
+    def session(
+        self, *, readonly: bool = False, wait_for_locks: bool = True
+    ) -> Iterator[PostgreSQLConversationSession]:
+        proof = self._no_work_proof.lease(readonly=readonly)
+        cleanup = PostgreSQLCleanupReceipt()
+        try:
+            with open_connection(
+                self.destination,
+                readonly=readonly,
+                wait_for_locks=wait_for_locks,
+                cleanup_receipt=cleanup,
+            ) as connection:
+                require_session_admission(
+                    connection,
+                    expected_store_id=self.expected_store_id,
+                    expected_revision=self.expected_revision,
+                    expected_history=self.expected_history,
+                )
+                yield PostgreSQLConversationSession(
+                    connection,
+                    self.expected_store_id,
+                    expected_revision=self.expected_revision,
+                    expected_history=self.expected_history,
+                    idle_proof=proof,
+                )
+        except BaseException:
+            proof.fail()
+            raise
+        else:
+            proof.finish_session(clean=cleanup.confirmed)
+
+    def runtime_session(self, *, readonly: bool = False):
+        return self.session(readonly=readonly)
+
+    def preparation_reader(self):
+        return PostgreSQLProfilePreparationChangeReader(
+            self.destination,
+            self.expected_store_id,
+            expected_revision=self.expected_revision,
+            expected_history=self.expected_history,
+        )

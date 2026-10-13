@@ -27,6 +27,7 @@ from tests.integration.agents.function_tool_preparation.initial_consent import (
 )
 from tests.integration.agents.function_tool_preparation.profiles import test_preparation as profiles
 from tests.support.agents.sequential.runtime import RESPONSE_CONSTRUCTION_PROVIDER_ID
+from tests.support.substrate.home import sqlite_storage_provider
 
 
 class ConstructedFunctionToolTurnTests(unittest.TestCase):
@@ -190,6 +191,8 @@ class ConstructedFunctionToolTurnTests(unittest.TestCase):
         self.assertIsNone(terminal.output_message_id)
         self.assertEqual(len(seen), 1)
         inspected = inspect_function_tool_run(
-            home=scenario.f.prepared.profile.home, job_id=terminal.job_id
+            storage_provider=sqlite_storage_provider(scenario.f.prepared.profile.home),
+            home=scenario.f.prepared.profile.home,
+            job_id=terminal.job_id,
         )
         self.assertEqual(inspected["classification"], "completed")

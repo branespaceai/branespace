@@ -53,6 +53,9 @@ from branespace.app.services.agents.runs.sequential.preparation.session.consumpt
 from branespace.app.services.agents.runs.sequential.preparation.session.contracts import (
     _delegation_scope_seed_for_response_construction_consumed_challenge,
 )
+from branespace.data_layer.sqlite.agents.conversation_turns.composition import (
+    SQLiteConversationSession,
+)
 from branespace.data_layer.sqlite.database.manager import (
     connect_existing_database,
     database_path,
@@ -64,7 +67,6 @@ from branespace.data_layer.sqlite.governance.permissions.scoped_store import (
     SQLiteScopedPermissionGrantStore,
 )
 from branespace.data_layer.sqlite.substrate.events.store import SQLiteEventStore
-from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
 from branespace.kernel.domain.agents.construction.sequential_response_construction_challenge_states import (
     SequentialRunResponseConstructionSupervisedChallengeInvalidationCode,
 )
@@ -91,6 +93,7 @@ from tests.integration.agents.runs.response_construction.preparation.test_memory
 from tests.integration.agents.runs.response_construction.preparation.test_preparation import (
     _arranged_bound_response_construction,
 )
+from tests.support.substrate.home import sqlite_storage_provider
 
 
 class SequentialResponseConstructionSessionInitializationTests(unittest.TestCase):
@@ -105,13 +108,13 @@ class SequentialResponseConstructionSessionInitializationTests(unittest.TestCase
                     expected_revision=None,
                     policy=ComputerDelegationPolicy(maximum_delegation_lifetime_seconds=1),
                 )
-            read_policy = session_service.read_computer_delegation_policy
+            read_policy = SQLiteComputerDelegationPolicyStore.inspect
             policy_reads = []
 
-            def read_under_write_lock(connection):
-                self.assertTrue(connection.in_transaction)
+            def read_under_write_lock(store):
+                self.assertTrue(store._db.in_transaction)
                 policy_reads.append(True)
-                return read_policy(connection)
+                return read_policy(store)
 
             with (
                 patch.object(
@@ -120,8 +123,9 @@ class SequentialResponseConstructionSessionInitializationTests(unittest.TestCase
                     return_value=session_service.CURRENT_RESPONSE_CONSTRUCTION_INITIAL_RUN,
                 ),
                 patch.object(
-                    session_service,
-                    "read_computer_delegation_policy",
+                    SQLiteComputerDelegationPolicyStore,
+                    "inspect",
+                    autospec=True,
                     side_effect=read_under_write_lock,
                 ),
             ):
@@ -149,8 +153,8 @@ class SequentialResponseConstructionSessionInitializationTests(unittest.TestCase
 
             with (
                 patch.object(
-                    session_service,
-                    "_transaction_utc_timestamp",
+                    SQLiteConversationSession,
+                    "transaction_utc_timestamp",
                     return_value=arranged.postapproval_at,
                 ),
                 patch.object(
@@ -246,8 +250,8 @@ class SequentialResponseConstructionSessionInitializationTests(unittest.TestCase
             before = _lifecycle_counts(arranged.base.app_home)
 
             with patch.object(
-                session_service,
-                "_transaction_utc_timestamp",
+                SQLiteConversationSession,
+                "transaction_utc_timestamp",
                 return_value=arranged.postapproval_at,
             ):
                 initialized, handoff = _initialize(approved)
@@ -334,8 +338,8 @@ class SequentialResponseConstructionSessionInitializationTests(unittest.TestCase
 
             with (
                 patch.object(
-                    session_service,
-                    "_transaction_utc_timestamp",
+                    SQLiteConversationSession,
+                    "transaction_utc_timestamp",
                     return_value=arranged.postapproval_at,
                 ),
                 patch.object(session_service, "_consume_v2_challenge", return_value=receipt),
@@ -344,6 +348,8 @@ class SequentialResponseConstructionSessionInitializationTests(unittest.TestCase
 
             durable = persistence.read_durable_sequential_run_response_construction_challenge(
                 app_home=arranged.base.app_home,
+                storage_provider=sqlite_storage_provider(arranged.base.app_home),
+                expected_history=None,
                 challenge_id=expected.challenge_id,
             )
             self.assertEqual(initialized.state, "unavailable")
@@ -368,6 +374,8 @@ class SequentialResponseConstructionSessionInitializationTests(unittest.TestCase
 
             durable = persistence.read_durable_sequential_run_response_construction_challenge(
                 app_home=arranged.base.app_home,
+                storage_provider=sqlite_storage_provider(arranged.base.app_home),
+                expected_history=None,
                 challenge_id=expected.challenge_id,
             )
             self.assertEqual(initialized.state, "unavailable")
@@ -437,8 +445,8 @@ class SequentialResponseConstructionSessionInitializationTests(unittest.TestCase
             with (
                 ThreadPoolExecutor(max_workers=1) as executor,
                 patch.object(
-                    session_service,
-                    "_transaction_utc_timestamp",
+                    SQLiteConversationSession,
+                    "transaction_utc_timestamp",
                     return_value=arranged.postapproval_at,
                 ),
                 patch.object(
@@ -478,8 +486,8 @@ class SequentialResponseConstructionSessionInitializationTests(unittest.TestCase
 
             with (
                 patch.object(
-                    session_service,
-                    "_transaction_utc_timestamp",
+                    SQLiteConversationSession,
+                    "transaction_utc_timestamp",
                     return_value=arranged.postapproval_at,
                 ),
                 patch.object(
@@ -492,6 +500,8 @@ class SequentialResponseConstructionSessionInitializationTests(unittest.TestCase
 
             durable = persistence.read_durable_sequential_run_response_construction_challenge(
                 app_home=arranged.base.app_home,
+                storage_provider=sqlite_storage_provider(arranged.base.app_home),
+                expected_history=None,
                 challenge_id=expected.challenge_id,
             )
             self.assertEqual(initialized.state, "unavailable")
@@ -510,8 +520,8 @@ class SequentialResponseConstructionSessionInitializationTests(unittest.TestCase
 
             with (
                 patch.object(
-                    session_service,
-                    "_transaction_utc_timestamp",
+                    SQLiteConversationSession,
+                    "transaction_utc_timestamp",
                     return_value=arranged.postapproval_at,
                 ),
                 patch.object(
@@ -524,6 +534,8 @@ class SequentialResponseConstructionSessionInitializationTests(unittest.TestCase
 
             durable = persistence.read_durable_sequential_run_response_construction_challenge(
                 app_home=arranged.base.app_home,
+                storage_provider=sqlite_storage_provider(arranged.base.app_home),
+                expected_history=None,
                 challenge_id=expected.challenge_id,
             )
             self.assertEqual(initialized.state, "invalidated")
@@ -553,8 +565,8 @@ class SequentialResponseConstructionSessionInitializationTests(unittest.TestCase
                 before = _lifecycle_counts(arranged.base.app_home)
                 with (
                     patch.object(
-                        session_service,
-                        "_transaction_utc_timestamp",
+                        SQLiteConversationSession,
+                        "transaction_utc_timestamp",
                         return_value=arranged.postapproval_at,
                     ),
                     patch.object(
@@ -567,6 +579,8 @@ class SequentialResponseConstructionSessionInitializationTests(unittest.TestCase
 
                 durable = persistence.read_durable_sequential_run_response_construction_challenge(
                     app_home=arranged.base.app_home,
+                    storage_provider=sqlite_storage_provider(arranged.base.app_home),
+                    expected_history=None,
                     challenge_id=expected.challenge_id,
                 )
                 self.assertEqual(initialized.state, "cleanup_required")
@@ -595,8 +609,8 @@ class SequentialResponseConstructionSessionInitializationTests(unittest.TestCase
 
             with (
                 patch.object(
-                    session_service,
-                    "_transaction_utc_timestamp",
+                    SQLiteConversationSession,
+                    "transaction_utc_timestamp",
                     return_value=arranged.postapproval_at,
                 ),
                 patch.object(
@@ -612,6 +626,8 @@ class SequentialResponseConstructionSessionInitializationTests(unittest.TestCase
 
             durable = persistence.read_durable_sequential_run_response_construction_challenge(
                 app_home=arranged.base.app_home,
+                storage_provider=sqlite_storage_provider(arranged.base.app_home),
+                expected_history=None,
                 challenge_id=expected.challenge_id,
             )
             self.assertEqual(initialized.state, "cleanup_required")
@@ -697,8 +713,8 @@ class SequentialResponseConstructionSessionInitializationTests(unittest.TestCase
 
             with (
                 patch.object(
-                    session_service,
-                    "_transaction_utc_timestamp",
+                    SQLiteConversationSession,
+                    "transaction_utc_timestamp",
                     return_value=arranged.postapproval_at,
                 ),
                 patch.object(
@@ -714,6 +730,8 @@ class SequentialResponseConstructionSessionInitializationTests(unittest.TestCase
 
             durable = persistence.read_durable_sequential_run_response_construction_challenge(
                 app_home=arranged.base.app_home,
+                storage_provider=sqlite_storage_provider(arranged.base.app_home),
+                expected_history=None,
                 challenge_id=expected.challenge_id,
             )
             self.assertEqual(result.state, "cleanup_required")
@@ -755,8 +773,8 @@ class SequentialResponseConstructionSessionInitializationTests(unittest.TestCase
     def test_initialized_handoff_completion_retries_after_every_tail_phase(self) -> None:
         with tempfile.TemporaryDirectory() as temporary, _arranged(Path(temporary)) as arranged:
             with patch.object(
-                session_service,
-                "_transaction_utc_timestamp",
+                SQLiteConversationSession,
+                "transaction_utc_timestamp",
                 return_value=arranged.postapproval_at,
             ):
                 initialized, handoff = _initialize(_approved(arranged))
@@ -834,8 +852,8 @@ class SequentialResponseConstructionSessionInitializationTests(unittest.TestCase
             tempfile.TemporaryDirectory() as temporary,
             _arranged(Path(temporary)) as arranged,
             patch.object(
-                session_service,
-                "_transaction_utc_timestamp",
+                SQLiteConversationSession,
+                "transaction_utc_timestamp",
                 return_value=arranged.postapproval_at,
             ),
             patch.object(
@@ -894,32 +912,29 @@ class SequentialResponseConstructionSessionInitializationTests(unittest.TestCase
                 authority_scope=arranged.authority_scope,
             )
             facts = _memory_consumption_authority_facts(recall=recall, observe=observe)
-            with closing(
-                connect_existing_database(database_path(arranged.base.app_home))
-            ) as connection:
-                transactions = SQLiteUnitOfWork(connection)
-                with transactions.transaction() as scope:
-                    self.assertTrue(
+            with (
+                sqlite_storage_provider(arranged.base.app_home).session() as storage,
+                storage.transactions.transaction() as scope,
+            ):
+                self.assertTrue(
+                    _memory_consumption_authority_is_current_in_current_transaction(
+                        storage=storage,
+                        scope=scope,
+                        facts=facts,
+                    )
+                )
+                with patch.object(
+                    SQLiteScopedPermissionGrantStore,
+                    "get",
+                    return_value=None,
+                ):
+                    self.assertFalse(
                         _memory_consumption_authority_is_current_in_current_transaction(
-                            connection=connection,
-                            transactions=transactions,
+                            storage=storage,
                             scope=scope,
                             facts=facts,
                         )
                     )
-                    with patch.object(
-                        SQLiteScopedPermissionGrantStore,
-                        "get",
-                        return_value=None,
-                    ):
-                        self.assertFalse(
-                            _memory_consumption_authority_is_current_in_current_transaction(
-                                connection=connection,
-                                transactions=transactions,
-                                scope=scope,
-                                facts=facts,
-                            )
-                        )
 
 
 def _approved(arranged: _Arrangement):

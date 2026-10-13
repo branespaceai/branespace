@@ -44,6 +44,10 @@ def compose_computer_artifact_acquisition(
     tool_owner = callbacks._presenter._owner
     if tool_owner._presenters is None:
         return False
+    from branespace.app.services.agents.sessions.lifecycle.completion import (
+        _selected_artifact_authority,
+    )
+
     try:
         source = PreparedComputerArtifactSource(
             resource=live._computer._run_resource, process_gates=process_gates
@@ -52,6 +56,8 @@ def compose_computer_artifact_acquisition(
         return False
     model = callbacks._model
     identity = model._bound.identity
+    selected = live._selected
+    persistence = dict(storage=selected.storage, expected_history=selected.history)
 
     def require_current(scope):
         # Includes the canonical turn/Run association and exact live worker.
@@ -59,8 +65,7 @@ def compose_computer_artifact_acquisition(
         model._bound.require_current(scope)
 
     approvals = ComputerArtifactApprovalOwner(
-        connection=live._connection,
-        transactions=live._transactions,
+        **persistence,
         job_id=claim.job.id,
         run_id=claim.run.id,
         worker_generation=identity.worker_generation_id,
@@ -90,8 +95,7 @@ def compose_computer_artifact_acquisition(
     )
     custody = RunArtifactCustody(
         home=prepared.profile.home,
-        connection=live._connection,
-        transactions=live._transactions,
+        **persistence,
         identity=RunArtifactCustodyIdentity(
             turn_id=live._turn.turn_id,
             job_id=identity.job_id,
@@ -106,6 +110,9 @@ def compose_computer_artifact_acquisition(
         require_current=require_current,
         require_acquisition=callback.require_acquisition,
         require_disclosure=approvals.require_disclosure,
+        require_artifact_authority=lambda: _selected_artifact_authority(
+            selected.storage, live._turn.conversation_id
+        ),
     )
     resources.callback(custody.close)
     callback.custody = custody

@@ -7,6 +7,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
+from branespace.app.runtime.storage.selection import initialize_selected_core
 from branespace.app.services.extensions.domain_records.authority import (
     ResolvedDomainRecordAuthority,
 )
@@ -22,7 +23,9 @@ from branespace.bootstrap.home.paths import ensure_home
 from branespace.data_layer.sqlite.database.manager import (
     connect_existing_database,
     database_path,
-    initialize_database,
+)
+from branespace.data_layer.sqlite.extensions.configuration.composition import (
+    SQLitePluginConfigurationProvider,
 )
 from branespace.data_layer.sqlite.extensions.plugin_settings.store import (
     SQLitePluginSettingsStore,
@@ -59,6 +62,7 @@ from branespace.kernel.services.permissions.scoped_grants import (
     ScopedPermissionGrantService,
 )
 from tests.integration.domain_records.external_authority_fixtures import _declaration
+from tests.support.substrate.home import sqlite_storage_provider
 
 _PLUGIN_ID = "example.records"
 _VERSION = "1.2.3"
@@ -87,7 +91,7 @@ class DomainRecordAuthorityAtomicCeremonyTests(unittest.TestCase):
     def setUp(self) -> None:
         self._temporary_directory = tempfile.TemporaryDirectory()
         self.home = ensure_home(Path(self._temporary_directory.name) / ".branespace")
-        initialize_database(self.home)
+        initialize_selected_core(self.home)
         self.artifact = PluginSettingsSchemaArtifact(
             plugin_id=_PLUGIN_ID,
             plugin_version=_VERSION,
@@ -316,8 +320,9 @@ class DomainRecordAuthorityAtomicCeremonyTests(unittest.TestCase):
                     "resolve_activated_plugin_settings_schema",
                     return_value=_settings_artifact(schema),
                 ),
+                ceremony._inspection_snapshot() as session,
             ):
-                inspected = ceremony._inspect_records((anchor,))
+                inspected = ceremony._inspect_records((anchor,), storage_session=session)
 
             external = next(mode for mode in inspected.modes if mode.mode_id == "remote")
             self.assertEqual(external.ready, expected_ready)
@@ -347,8 +352,9 @@ class DomainRecordAuthorityAtomicCeremonyTests(unittest.TestCase):
                     settings_revision=settings.revision,
                 ),
             ),
+            ceremony._inspection_snapshot() as session,
         ):
-            inspected = ceremony._inspect_records((anchor,))
+            inspected = ceremony._inspect_records((anchor,), storage_session=session)
 
         external = next(mode for mode in inspected.modes if mode.mode_id == "remote")
         self.assertEqual(
@@ -371,8 +377,9 @@ class DomainRecordAuthorityAtomicCeremonyTests(unittest.TestCase):
                     settings_revision=None,
                 ),
             ),
+            ceremony._inspection_snapshot() as session,
         ):
-            inspected = ceremony._inspect_records((anchor,))
+            inspected = ceremony._inspect_records((anchor,), storage_session=session)
 
         self.assertEqual(inspected.selected_mode_id, "plugin.local")
         self.assertEqual(len(inspected.modes), 1)
@@ -413,6 +420,7 @@ class DomainRecordAuthorityAtomicCeremonyTests(unittest.TestCase):
         if route_inspector is None:
             route_inspector = _RouteInspector()
         return DomainRecordAuthorityCeremony(
+            storage_provider=sqlite_storage_provider(self.home),
             app_home=self.home,
             plugin_source_roots=(Path("/unused/plugin/source"),),
             mounted_runtime=SimpleNamespace(),
@@ -454,7 +462,7 @@ class DomainRecordAuthorityAtomicCeremonyTests(unittest.TestCase):
     ) -> PreparedPluginSettingsReplacement:
         return PreparedPluginSettingsReplacement(
             app_home=self.home,
-            database_path=database_path(self.home),
+            storage_provider=SQLitePluginConfigurationProvider(database_path(self.home)),
             plugin_source_roots=(Path("/unused/plugin/source"),),
             plugin_id=_PLUGIN_ID,
             expected_revision=current.revision,

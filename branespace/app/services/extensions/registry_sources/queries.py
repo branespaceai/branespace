@@ -19,13 +19,6 @@ from branespace.app.services.extensions.registry import (
     require_catalog_page_size,
     sanitize_catalog_query,
 )
-from branespace.bootstrap.home.paths import resolve_home
-from branespace.data_layer.sqlite.database.manager import DATABASE_OPERATION_ERRORS, database_path
-from branespace.data_layer.sqlite.extensions.plugin_registry_sources import (
-    PluginRegistrySourceReadError,
-    read_plugin_registry_source,
-    read_plugin_registry_sources,
-)
 from branespace.kernel.domain.extensions.registry_sources import (
     MAX_ACTIVE_PLUGIN_REGISTRY_SOURCES,
     PluginRegistrySourceRecord,
@@ -40,6 +33,15 @@ from branespace.kernel.domain.governance.commands import (
     CommandRequest,
     CommandValidationError,
 )
+from branespace.kernel.ports.extensions.configuration import (
+    PluginConfigurationProvider,
+    PluginConfigurationStorageError,
+)
+from branespace.kernel.ports.extensions.plugin_registry_sources import (
+    PluginRegistrySourceProjectionError,
+    PluginRegistrySourceReadError,
+)
+from branespace.kernel.ports.substrate.transactions import TransactionError
 from branespace.kernel.services.commands import CommandPolicy, CommandPolicyDenied
 
 from .dtos import (
@@ -55,6 +57,7 @@ from .dtos import (
     PluginRegistrySourceResult,
 )
 from .recommendations import official_plugin_registry_source_recommendation
+from .storage import read_source, read_sources, source_storage
 
 PROBE_PLUGIN_REGISTRY_SOURCE_COMMAND = "kernel.plugin_registry_sources.probe"
 LIST_PLUGIN_REGISTRY_CATALOG_COMMAND = "kernel.plugin_registry_sources.catalog_list"
@@ -133,19 +136,23 @@ def get_plugin_registry_source(
     *,
     home: Path | None,
     source_id: str,
+    storage_provider: PluginConfigurationProvider | None = None,
 ) -> PluginRegistrySourceResult:
     try:
         source_id = validate_plugin_registry_source_id(source_id)
     except PluginRegistrySourceValidationError as exc:
         raise PluginRegistrySourceQueryError(str(exc)) from None
-    path = _initialized_database_path(home)
+    provider = _selected_storage(home, storage_provider)
     try:
-        record = read_plugin_registry_source(path, source_id=source_id)
-    except PluginRegistrySourceReadError, PluginRegistrySourceValidationError, ValueError:
-        raise PluginRegistrySourceQueryUnavailable(
-            "plugin registry source state is unavailable."
-        ) from None
-    except DATABASE_OPERATION_ERRORS:
+        record = read_source(provider, source_id)
+    except (
+        PluginRegistrySourceReadError,
+        PluginRegistrySourceProjectionError,
+        PluginRegistrySourceValidationError,
+        PluginConfigurationStorageError,
+        TransactionError,
+        ValueError,
+    ):
         raise PluginRegistrySourceQueryUnavailable(
             "plugin registry source state is unavailable."
         ) from None
@@ -158,20 +165,19 @@ def list_plugin_registry_sources(
     *,
     home: Path | None,
     recommendation: PluginRegistrySourceRecommendationResult | None = None,
+    storage_provider: PluginConfigurationProvider | None = None,
 ) -> PluginRegistrySourceListResult:
-    path = _initialized_database_path(home)
+    provider = _selected_storage(home, storage_provider)
     try:
-        records = read_plugin_registry_sources(
-            path,
-            limit=MAX_ACTIVE_PLUGIN_REGISTRY_SOURCES + 1,
-            after_source_id=None,
-            include_deleted=False,
-        )
-    except PluginRegistrySourceReadError, PluginRegistrySourceValidationError, ValueError:
-        raise PluginRegistrySourceQueryUnavailable(
-            "plugin registry source state is unavailable."
-        ) from None
-    except DATABASE_OPERATION_ERRORS:
+        records = read_sources(provider, limit=MAX_ACTIVE_PLUGIN_REGISTRY_SOURCES + 1)
+    except (
+        PluginRegistrySourceReadError,
+        PluginRegistrySourceProjectionError,
+        PluginRegistrySourceValidationError,
+        PluginConfigurationStorageError,
+        TransactionError,
+        ValueError,
+    ):
         raise PluginRegistrySourceQueryUnavailable(
             "plugin registry source state is unavailable."
         ) from None
@@ -202,6 +208,7 @@ def list_plugin_registry_catalog(
     q: str | None = None,
     page: int = 1,
     page_size: int = REGISTRY_CATALOG_DEFAULT_PAGE_SIZE,
+    storage_provider: PluginConfigurationProvider | None = None,
     transport: RegistryReadTransport | None = None,
 ) -> PluginRegistryCatalogPageResult:
     _require_egress_command(
@@ -218,7 +225,8 @@ def list_plugin_registry_catalog(
         raise PluginRegistrySourceQueryError(
             "plugin registry catalog request was rejected."
         ) from None
-    record = _active_catalog_source(home=home, source_id=source_id)
+    provider = _selected_storage(home, storage_provider)
+    record = _active_catalog_source(provider=provider, source_id=source_id)
     try:
         client = _registry_client(transport)
         discovery = client.discover(
@@ -226,6 +234,7 @@ def list_plugin_registry_catalog(
             allow_insecure_http=record.document.allow_insecure_http,
         )
         _require_current_identity(record, discovery)
+        _require_unchanged_source(provider, record)
         catalog = client.list_plugins(
             discovery,
             q=q,
@@ -240,22 +249,25 @@ def list_plugin_registry_catalog(
         ) from None
     except RegistryClientError:
         raise PluginRegistrySourceQueryError("plugin registry catalog was rejected.") from None
+    _require_unchanged_source(provider, record)
     return catalog_page_result(record, catalog)
 
 
 def _active_catalog_source(
     *,
-    home: Path | None,
+    provider: PluginConfigurationProvider,
     source_id: str,
 ) -> PluginRegistrySourceRecord:
-    path = _initialized_database_path(home)
     try:
-        record = read_plugin_registry_source(path, source_id=source_id)
-    except PluginRegistrySourceReadError, PluginRegistrySourceValidationError, ValueError:
-        raise PluginRegistrySourceQueryUnavailable(
-            "plugin registry source state is unavailable."
-        ) from None
-    except DATABASE_OPERATION_ERRORS:
+        record = read_source(provider, source_id)
+    except (
+        PluginRegistrySourceReadError,
+        PluginRegistrySourceProjectionError,
+        PluginRegistrySourceValidationError,
+        PluginConfigurationStorageError,
+        TransactionError,
+        ValueError,
+    ):
         raise PluginRegistrySourceQueryUnavailable(
             "plugin registry source state is unavailable."
         ) from None
@@ -473,10 +485,20 @@ def _require_egress_command(
         raise PluginRegistrySourceQueryError(str(exc)) from exc
 
 
-def _initialized_database_path(home: Path | None) -> Path:
-    path = database_path(resolve_home(home))
-    if not path.is_file():
+def _selected_storage(home: Path | None, provider: PluginConfigurationProvider | None):
+    try:
+        return source_storage(home, provider)
+    except PluginConfigurationStorageError:
         raise PluginRegistrySourceQueryUnavailable(
-            "Branespace home is not initialized; run `branespace init` first."
+            "Selected registry source storage is unavailable."
+        ) from None
+
+
+def _require_unchanged_source(
+    provider: PluginConfigurationProvider, expected: PluginRegistrySourceRecord
+) -> None:
+    current = _active_catalog_source(provider=provider, source_id=expected.source_id)
+    if current != expected:
+        raise PluginRegistrySourceQueryUnavailable(
+            "Plugin registry source changed; refetch before browsing."
         )
-    return path

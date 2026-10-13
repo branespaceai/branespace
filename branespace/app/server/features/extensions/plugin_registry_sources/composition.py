@@ -30,6 +30,7 @@ from branespace.app.services.extensions.registry_sources import (
     replace_plugin_registry_source,
 )
 from branespace.kernel.domain.governance.commands import LOCAL_HTTP_COMMAND_ORIGIN
+from branespace.kernel.ports.extensions.configuration import PluginConfigurationProvider
 from branespace.surfaces.http.features.extensions.plugin_registry_sources.contracts import (
     PluginRegistryCatalogItemProjection,
     PluginRegistryCatalogProjection,
@@ -56,15 +57,18 @@ class AppPluginRegistrySourceEndpoint:
         app_home: Path | None,
         recommendation: PluginRegistrySourceRecommendationResult | None = None,
         transport: RegistryReadTransport | None = None,
+        storage_provider: PluginConfigurationProvider | None = None,
     ) -> None:
         self._app_home = app_home
         self._recommendation = recommendation or recommend_plugin_registry_source()
         self._transport = transport
+        self._storage_provider = storage_provider
 
     def list_sources(self) -> PluginRegistrySourceListProjection:
         try:
             result = list_plugin_registry_sources(
                 home=self._app_home,
+                storage_provider=self._storage_provider,
                 recommendation=self._recommendation,
             )
         except PluginRegistrySourceQueryError:
@@ -77,6 +81,7 @@ class AppPluginRegistrySourceEndpoint:
         try:
             result = get_plugin_registry_source(
                 home=self._app_home,
+                storage_provider=self._storage_provider,
                 source_id=source_id,
             )
         except PluginRegistrySourceQueryNotFound:
@@ -128,6 +133,7 @@ class AppPluginRegistrySourceEndpoint:
         return self._run_mutation(
             lambda: create_plugin_registry_source(
                 home=self._app_home,
+                storage_provider=self._storage_provider,
                 kind=kind,
                 base_url=base_url,
                 allow_insecure_http=allow_insecure_http,
@@ -154,6 +160,7 @@ class AppPluginRegistrySourceEndpoint:
         return self._run_mutation(
             lambda: replace_plugin_registry_source(
                 home=self._app_home,
+                storage_provider=self._storage_provider,
                 source_id=source_id,
                 expected_revision=expected_revision,
                 display_name=display_name,
@@ -173,6 +180,7 @@ class AppPluginRegistrySourceEndpoint:
         return self._run_mutation(
             lambda: delete_plugin_registry_source(
                 home=self._app_home,
+                storage_provider=self._storage_provider,
                 source_id=source_id,
                 expected_revision=expected_revision,
                 command_origin=LOCAL_HTTP_COMMAND_ORIGIN,
@@ -191,6 +199,7 @@ class AppPluginRegistrySourceEndpoint:
         try:
             result = list_plugin_registry_catalog(
                 home=self._app_home,
+                storage_provider=self._storage_provider,
                 source_id=source_id,
                 q=q,
                 page=page,

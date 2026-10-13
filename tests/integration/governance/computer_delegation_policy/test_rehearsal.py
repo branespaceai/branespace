@@ -6,6 +6,7 @@ from unittest.mock import patch
 
 from fastapi.testclient import TestClient
 
+from branespace.app.runtime.storage.selection import select_core_storage
 from branespace.app.server.features.agents.sequential_agent_run_composition_presets.function_tool_grants import (
     AppFunctionToolGrantReviews,
 )
@@ -67,7 +68,7 @@ class ComputerDelegationPolicyRehearsalTests(unittest.TestCase):
         transport = replace(
             services(grant_reviews, verifier=FakeAuthorityVerifier(authority_scope=scope)),
             computer_delegation_policy_endpoint=AppComputerDelegationPolicyEndpoint(
-                app_home=harness.home
+                storage_provider=select_core_storage(harness.home).conversation_storage()
             ),
         )
         headers = AUTHORIZATION | {
@@ -92,7 +93,9 @@ class ComputerDelegationPolicyRehearsalTests(unittest.TestCase):
                     services=replace(
                         transport,
                         computer_delegation_policy_endpoint=AppComputerDelegationPolicyEndpoint(
-                            app_home=harness.home
+                            storage_provider=select_core_storage(
+                                harness.home
+                            ).conversation_storage()
                         ),
                     )
                 ),

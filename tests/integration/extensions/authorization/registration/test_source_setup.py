@@ -16,6 +16,7 @@ from uuid import uuid4
 
 from branespace.app.cli.main import main
 from branespace.app.runtime.plugins.artifacts import stage_plugin_runtime_artifacts
+from branespace.app.runtime.storage.selection import initialize_selected_core
 from branespace.app.services.agents.tools.preparation.tools import (
     validate_custom_remote_source_connection,
 )
@@ -51,7 +52,7 @@ from branespace.app.services.governance.connections.lifecycle.contract_resolutio
     resolve_activated_connection_type,
 )
 from branespace.bootstrap.home.paths import ensure_home
-from branespace.data_layer.sqlite.database.manager import database_path, initialize_database
+from branespace.data_layer.sqlite.database.manager import database_path
 from branespace.kernel.domain.extensions.plugins import PluginManifest
 from branespace.plugin_api.contracts.connection_authorization_oauth_v1 import (
     OAUTH_STEWARD_PLUGIN_ID,
@@ -63,6 +64,7 @@ from branespace.plugin_api.contracts.connection_authorization_oauth_v1._protocol
 from tests.support.connections.fixtures import last_event_sequence
 from tests.support.extensions.contract_sidecars import install_and_activate
 from tests.support.plugins.catalog import conformance_plugin_directory
+from tests.support.substrate.home import sqlite_storage_provider
 
 
 class OAuthSourceSetupTests(unittest.TestCase):
@@ -73,7 +75,7 @@ class OAuthSourceSetupTests(unittest.TestCase):
         cls.root = Path(temporary.name).resolve()
         cls.home = ensure_home(cls.root / "home")
         cls.roots = (cls.root / "plugins",)
-        initialize_database(cls.home)
+        initialize_selected_core(cls.home)
         for name in ("core.connections", "integration.mcp"):
             source = cls.roots[0] / name
             shutil.copytree(conformance_plugin_directory(name), source)
@@ -118,11 +120,15 @@ class OAuthSourceSetupTests(unittest.TestCase):
         asyncio.run(mounted.start())
         self.addCleanup(lambda: asyncio.run(mounted.stop()))
         return CustomRemoteSourceCommands(
-            home=self.home, plugin_source_roots=self.roots, mounted_runtime=mounted
+            storage_provider=sqlite_storage_provider(self.home),
+            home=self.home,
+            plugin_source_roots=self.roots,
+            mounted_runtime=mounted,
         )
 
     def new_connection(self, endpoint="https://mcp.example/mcp"):
         return create_connection(
+            storage_provider=sqlite_storage_provider(self.home),
             home=self.home,
             plugin_source_roots=self.roots,
             connection_type_id="ai.branespace.integration.mcp.oauth",
@@ -141,6 +147,7 @@ class OAuthSourceSetupTests(unittest.TestCase):
         )
 
         profiles = AppFunctionToolPresetEndpoint(
+            storage_provider=sqlite_storage_provider(self.home),
             app_home=self.home,
             plugin_source_roots=self.roots,
             mounted_runtime=self.commands._mounted,
@@ -169,7 +176,9 @@ class OAuthSourceSetupTests(unittest.TestCase):
             RemoteClientHttpTests,
         )
 
-        lifecycle = dict(home=self.home, plugin_id=OAUTH_STEWARD_PLUGIN_ID, command_origin="local.cli")
+        lifecycle = dict(
+            home=self.home, plugin_id=OAUTH_STEWARD_PLUGIN_ID, command_origin="local.cli"
+        )
         disable_plugin(**lifecycle)
         stale = load_plugin_runtime_providers(home=self.home, plugin_source_roots=self.roots)
         enable_plugin(**lifecycle)
@@ -178,7 +187,9 @@ class OAuthSourceSetupTests(unittest.TestCase):
         def http(runtime):
             commands = self.commands_for(runtime)
             profiles = AppFunctionToolPresetEndpoint(
-                app_home=self.home, plugin_source_roots=self.roots,
+                storage_provider=sqlite_storage_provider(self.home),
+                app_home=self.home,
+                plugin_source_roots=self.roots,
                 mounted_runtime=commands._mounted,
             )
             self.addCleanup(profiles.close)
@@ -208,6 +219,7 @@ class OAuthSourceSetupTests(unittest.TestCase):
     def registration_command(self):
         source = self.commands.create(**self.body).source
         commands = OAuthClientRegistrationCommands(
+            storage_provider=sqlite_storage_provider(self.home),
             home=self.home,
             plugin_source_roots=self.roots,
             mounted_runtime=self.commands._mounted,
@@ -256,7 +268,9 @@ class OAuthSourceSetupTests(unittest.TestCase):
         self.assertEqual(last_event_sequence(self.home), before + 1)
         self.assertEqual(
             inspect_oauth_client_registration(
-                home=self.home, registration_id=result.payload["registration_id"]
+                storage_provider=sqlite_storage_provider(self.home),
+                home=self.home,
+                registration_id=result.payload["registration_id"],
             ),
             result,
         )
@@ -316,6 +330,7 @@ class OAuthSourceSetupTests(unittest.TestCase):
 
         def change_connection(**_kwargs):
             update_connection(
+                storage_provider=sqlite_storage_provider(self.home),
                 home=self.home,
                 plugin_source_roots=self.roots,
                 connection_id=self.connection.connection_id,
@@ -359,7 +374,9 @@ class OAuthSourceSetupTests(unittest.TestCase):
         self.assertEqual(last_event_sequence(self.home), before + 1)
         self.assertEqual(
             inspect_oauth_client_registration(
-                home=self.home, registration_id=winner[0].payload["registration_id"]
+                storage_provider=sqlite_storage_provider(self.home),
+                home=self.home,
+                registration_id=winner[0].payload["registration_id"],
             ),
             winner[0],
         )
@@ -385,7 +402,9 @@ class OAuthSourceSetupTests(unittest.TestCase):
         self.assertEqual(last_event_sequence(self.home), before + 1)
         self.assertEqual(
             inspect_oauth_client_registration(
-                home=self.home, registration_id=first.payload["registration_id"]
+                storage_provider=sqlite_storage_provider(self.home),
+                home=self.home,
+                registration_id=first.payload["registration_id"],
             ),
             first,
         )
@@ -405,7 +424,9 @@ class OAuthSourceSetupTests(unittest.TestCase):
         self.assertEqual(last_event_sequence(self.home), before + 1)
         self.assertIsNotNone(
             inspect_oauth_client_registration(
-                home=self.home, registration_id=raised.exception.registration_id
+                storage_provider=sqlite_storage_provider(self.home),
+                home=self.home,
+                registration_id=raised.exception.registration_id,
             )
         )
 
@@ -470,7 +491,10 @@ class OAuthSourceSetupTests(unittest.TestCase):
                 connection=self.connection,
                 binding=result.source.binding,
                 declaration=resolve_activated_connection_type(
-                    self.home, self.roots, self.connection.connection_type_id
+                    self.home,
+                    self.roots,
+                    self.connection.connection_type_id,
+                    storage_provider=sqlite_storage_provider(self.home),
                 ),
             )
 
@@ -601,6 +625,7 @@ class OAuthSourceSetupTests(unittest.TestCase):
         with self.review_patch(return_value=True):
             registration = registration_commands.register_from_controlling_terminal(**arguments)
         commands = OAuthClientRegistrationSelectionCommands(
+            storage_provider=sqlite_storage_provider(self.home),
             home=self.home,
             plugin_source_roots=self.roots,
             mounted_runtime=self.commands._mounted,
@@ -645,7 +670,9 @@ class OAuthSourceSetupTests(unittest.TestCase):
         self.assertEqual(code, 0, errors.getvalue())
         rendered = json.loads(output.getvalue())
         selected = inspect_oauth_registration_selection(
-            home=self.home, selection_id=rendered["selection"]["selection_id"]
+            storage_provider=sqlite_storage_provider(self.home),
+            home=self.home,
+            selection_id=rendered["selection"]["selection_id"],
         )
         snapshot = chooser.call_args.kwargs["snapshot"]
         self.assertEqual(
@@ -694,6 +721,7 @@ class OAuthSourceSetupTests(unittest.TestCase):
                     source_id=source.source_brane_id, expected_source_revision=1
                 )
         wrong_callback = OAuthClientRegistrationSelectionCommands(
+            storage_provider=sqlite_storage_provider(self.home),
             home=self.home,
             plugin_source_roots=self.roots,
             mounted_runtime=self.commands._mounted,
@@ -808,7 +836,9 @@ class OAuthSourceSetupTests(unittest.TestCase):
         self.assertEqual(last_event_sequence(self.home), before + 1)
         self.assertIsNotNone(
             inspect_oauth_registration_selection(
-                home=self.home, selection_id=raised.exception.selection_id
+                storage_provider=sqlite_storage_provider(self.home),
+                home=self.home,
+                selection_id=raised.exception.selection_id,
             )
         )
 

@@ -66,7 +66,7 @@ from branespace.app.services.agents.runs.sequential.http.owner.authority_scope i
     constant_time_text_equal as _constant_time_text_equal,
 )
 from branespace.app.services.agents.runs.sequential.http.owner.live_inspection import (
-    SQLiteSequentialHttpLiveInspector,
+    SequentialHttpLiveInspector,
 )
 from branespace.app.services.agents.runs.sequential.inspection.options import (
     query_sequential_run_composition_options,
@@ -125,6 +125,8 @@ class AppSequentialAgentRunsHttpEndpoint:
         authority_scope: str,
         challenge_custody: SequentialHttpChallengeCustodyManager,
         command_coordinator: SequentialHttpAgentRunCommandCoordinator,
+        storage_provider,
+        expected_history=None,
         response_construction_command_coordinator: (
             SequentialHttpResponseConstructionCommandCoordinator | None
         ) = None,
@@ -133,6 +135,10 @@ class AppSequentialAgentRunsHttpEndpoint:
         function_tool_control=None,
         lifecycle_admission: PluginLifecycleAdmission | None = None,
     ) -> None:
+        if storage_provider is None:
+            raise TypeError("Agent Run inspection requires selected storage.")
+        self._storage_provider = storage_provider
+        self._expected_history = expected_history
         if type(execution_lanes) is not SequentialHttpServerExecutionLanes:
             raise TypeError("sequential HTTP execution lanes are unavailable.")
         self._lifecycle_admission = lifecycle_admission or PluginLifecycleAdmission()
@@ -146,7 +152,9 @@ class AppSequentialAgentRunsHttpEndpoint:
         self._execution_lanes = execution_lanes
         self._shell_origin = shell_origin
         self._function_tool_control = function_tool_control
-        self._live_inspector = SQLiteSequentialHttpLiveInspector(app_home=app_home)
+        self._live_inspector = SequentialHttpLiveInspector(
+            storage_provider=storage_provider, expected_history=expected_history
+        )
 
     async def composition_options(
         self,
@@ -767,6 +775,8 @@ class AppSequentialAgentRunsHttpEndpoint:
         return inspect_agent_run_by_profile(
             self._app_home,
             job_id,
+            storage_provider=self._storage_provider,
+            expected_history=self._expected_history,
             after_sequence=after_sequence,
             page_limit=page_limit,
         )

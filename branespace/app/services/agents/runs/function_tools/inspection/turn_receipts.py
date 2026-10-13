@@ -8,7 +8,7 @@ from branespace.app.services.agents.runs.function_tools.inspection.receipts impo
 )
 from branespace.app.services.agents.runs.function_tools.inspection.runs import (
     _inspect_rows,
-    _validate_move,
+    read_function_tool_run_rows_in_storage,
 )
 from branespace.app.services.agents.runs.function_tools.inspection.turn_facts import (
     require_function_tool_turn,
@@ -16,14 +16,6 @@ from branespace.app.services.agents.runs.function_tools.inspection.turn_facts im
 from branespace.app.services.agents.runs.sequential.execution.lifecycle.lifecycle_types import (
     SequentialMoveRole,
 )
-from branespace.app.services.agents.runs.sequential.inspection.sqlite import (
-    SEQUENTIAL_SQLITE_INSPECTION_VOCABULARY,
-)
-from branespace.bootstrap.home.paths import resolve_home
-from branespace.data_layer.sqlite.agents.delegations.function_tool_inspection import (
-    SQLiteFunctionToolRunReader,
-)
-from branespace.data_layer.sqlite.database.manager import database_path
 from branespace.kernel.domain.agents.sessions.session_turns import AgentSessionTurnState
 from branespace.kernel.domain.extensions.runtime import MoveState
 from branespace.kernel.domain.substrate.json_values import freeze_json_like
@@ -34,8 +26,17 @@ from branespace.kernel.domain.tools.agent.values.primitives import (
 
 
 def read_function_tool_turn_receipts(
-    *, home, session_id, turn_id, after_sequence=0, page_limit=256
+    *,
+    home,
+    session_id,
+    turn_id,
+    after_sequence=0,
+    page_limit=256,
+    storage_provider,
+    expected_history=None,
 ):
+    if storage_provider is None:
+        raise TypeError("function-tool turn receipts require selected storage.")
     require_correlation_id(session_id)
     require_correlation_id(turn_id)
     if (
@@ -46,50 +47,69 @@ def read_function_tool_turn_receipts(
     ):
         raise ValueError("function_tool_turn_receipt_page_invalid")
     try:
-        result = SQLiteFunctionToolRunReader(
-            database_path=database_path(resolve_home(home)),
-            vocabulary=SEQUENTIAL_SQLITE_INSPECTION_VOCABULARY,
-        ).read_turn(session_id=session_id, turn_id=turn_id, validate_move=_validate_move)
-        if result is None:
-            return None
-        turn_rows, run_rows = result
-        turn = require_function_tool_turn(turn_rows)
-        page, classification = None, None
-        if run_rows is not None:
-            inspected = _inspect_rows(run_rows)
-            classification = inspected["classification"]
-            page = _receipt_page_from_rows(
-                run_rows.receipts,
+        with storage_provider.session(readonly=True) as storage, storage.read_snapshot():
+            history = storage.history.require_current(expected_history)
+            turn_rows = storage.function_tool_turns.by_id(turn_id)
+            if turn_rows is None or turn_rows.turn.conversation_id != session_id:
+                storage.history.require_current(history)
+                return None
+            turn = require_function_tool_turn(turn_rows)
+            run_rows = None
+            if turn.job_id is not None:
+                run_rows = read_function_tool_run_rows_in_storage(
+                    storage, home=home, job_id=turn.job_id, page_limit=1
+                )
+                if run_rows is None or run_rows.turn != turn_rows:
+                    raise ValueError("function_tool_turn_run_missing")
+            result = _turn_receipt_page(
+                turn,
+                run_rows,
+                session_id=session_id,
+                turn_id=turn_id,
                 after_sequence=after_sequence,
                 page_limit=page_limit,
             )
-        known = 0 if page is None else page.known_attempt_count
-        unsuccessful = 0 if page is None else page.known_unsuccessful_count
-        return freeze_json_like(
-            {
-                "schema_id": "conversation.turn.tool_receipt_page.v1",
-                "schema_version": 1,
-                "session_id": session_id,
-                "turn_id": turn_id,
-                "state": turn.state.value,
-                "revision": turn.revision,
-                "execution_profile": turn.execution_profile,
-                "job_id": turn.job_id,
-                "run_id": turn.run_id,
-                "invocation_id": turn.agent_run_invocation_id,
-                "run_classification": classification,
-                "known_attempt_count": known,
-                "known_unsuccessful_count": unsuccessful,
-                "completed_with_tool_limitations": turn.state is AgentSessionTurnState.COMPLETED
-                and classification == "completed"
-                and unsuccessful > 0,
-                "native_tool_activity": [] if run_rows is None else native_tool_activity(run_rows),
-                "items": [] if page is None else list(page.items),
-                "next_after_sequence": None if page is None else page.next_after_sequence,
-            }
-        )
+            storage.history.require_current(history)
+            return result
     except Exception:
         raise FunctionToolReceiptsUnavailable("function_tool_turn_receipts_unavailable") from None
+
+
+def _turn_receipt_page(turn, run_rows, *, session_id, turn_id, after_sequence, page_limit):
+    page, classification = None, None
+    if run_rows is not None:
+        inspected = _inspect_rows(run_rows)
+        classification = inspected["classification"]
+        page = _receipt_page_from_rows(
+            run_rows.receipts,
+            after_sequence=after_sequence,
+            page_limit=page_limit,
+        )
+    known = 0 if page is None else page.known_attempt_count
+    unsuccessful = 0 if page is None else page.known_unsuccessful_count
+    return freeze_json_like(
+        {
+            "schema_id": "conversation.turn.tool_receipt_page.v1",
+            "schema_version": 1,
+            "session_id": session_id,
+            "turn_id": turn_id,
+            "state": turn.state.value,
+            "revision": turn.revision,
+            "execution_profile": turn.execution_profile,
+            "job_id": turn.job_id,
+            "run_id": turn.run_id,
+            "invocation_id": turn.agent_run_invocation_id,
+            "run_classification": classification,
+            "known_attempt_count": known,
+            "known_unsuccessful_count": unsuccessful,
+            "completed_with_tool_limitations": turn.state is AgentSessionTurnState.COMPLETED
+            and classification == "completed"
+            and unsuccessful > 0,
+            "native_tool_activity": [] if run_rows is None else native_tool_activity(run_rows),
+            "items": [] if page is None else list(page.items),
+            "next_after_sequence": None if page is None else page.next_after_sequence,
+        }
+    )
 
 
 def native_tool_activity(rows):

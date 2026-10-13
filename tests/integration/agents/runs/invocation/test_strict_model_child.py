@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import tempfile
 import unittest
+from contextlib import contextmanager
 from dataclasses import fields, replace
 from pathlib import Path
 from typing import Any
@@ -46,6 +47,7 @@ from branespace.kernel.domain.models.model_invocations import (
     MODEL_RESPONSE_CONTRACT_INVALID_REASON,
 )
 from branespace.kernel.domain.substrate.events import Event
+from branespace.kernel.ports.agents.conversation_storage import ConversationStorageError
 from branespace.kernel.ports.substrate.transactions import (
     TransactionCommitOutcomeUnknownError,
     TransactionRollbackOutcomeUnknownError,
@@ -100,6 +102,35 @@ PROVIDER_RESULT_FIELDS = {
 
 
 class AgentRunStrictModelChildTests(unittest.TestCase):
+    def test_postcommit_session_cleanup_failure_preserves_unknown_at_each_child_phase(self):
+        for phase in range(1, 5):
+            with self.subTest(phase=phase), tempfile.TemporaryDirectory() as tmpdir:
+                fixture = strict_leaf_fixture(Path(tmpdir))
+                prepared = prepare_child(fixture)
+                delegate = prepared._storage_provider
+
+                class CleanupFailure:
+                    def __init__(self, wrapped, target):
+                        self.wrapped, self.target, self.writes = wrapped, target, 0
+
+                    def __getattr__(self, name):
+                        return getattr(self.wrapped, name)
+
+                    @contextmanager
+                    def session(self, *, readonly=False):
+                        with self.wrapped.session(readonly=readonly) as session:
+                            yield session
+                        if not readonly:
+                            self.writes += 1
+                            if self.writes == self.target:
+                                raise ConversationStorageError("controlled cleanup failure")
+
+                provider = CleanupFailure(delegate, phase)
+                result = execute_child(replace(prepared, _storage_provider=provider))
+                self.assertEqual(result.attempt_state, "outcome_unknown", result)
+                self.assertEqual(provider.writes, phase)
+                self.assertEqual(provider_call_count(fixture), 0 if phase < 3 else 1)
+
     def test_success_commits_intent_and_started_before_one_leaf_side_effect(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             fixture = strict_leaf_fixture(Path(tmpdir))

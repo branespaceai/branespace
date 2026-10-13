@@ -5,6 +5,7 @@ import unittest
 from contextlib import closing
 from pathlib import Path
 from typing import Any
+from unittest.mock import patch
 
 from fastapi.testclient import TestClient
 from pydantic import ValidationError
@@ -13,11 +14,9 @@ from branespace.app.server.features.model_embedding_target_presets.composition i
     AppModelEmbeddingTargetPresetEndpoint,
 )
 from branespace.app.services.extensions.runtime import PluginRuntimeLoadingResult
-from branespace.bootstrap.home.paths import ensure_home
 from branespace.data_layer.sqlite.database.manager import (
     connect_database,
     database_path,
-    initialize_database,
 )
 from branespace.data_layer.sqlite.substrate.events.store import SQLiteEventStore
 from branespace.kernel.domain.governance.http_command_authority import (
@@ -30,6 +29,7 @@ from branespace.surfaces.http.features.model_embedding_target_presets.schemas im
     ModelEmbeddingTargetPresetDocumentRequest,
 )
 from tests.support.http.fakes import StaticStatusService
+from tests.support.substrate.home import initialized_home
 
 PATH = "/api/v1/model-embedding-target-presets"
 AUTHORIZATION = {"Authorization": "Bearer local-secret"}
@@ -49,8 +49,7 @@ class HttpModelEmbeddingTargetPresetTests(unittest.TestCase):
 
     def test_real_endpoint_supports_cas_default_tombstone_and_no_store(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
-            home = ensure_home(Path(tmpdir) / ".branespace")
-            initialize_database(home)
+            home = initialized_home(Path(tmpdir))
             endpoint = AppModelEmbeddingTargetPresetEndpoint(
                 app_home=home,
                 plugin_source_roots=(),
@@ -97,7 +96,11 @@ class HttpModelEmbeddingTargetPresetTests(unittest.TestCase):
             self.assertEqual(deleted.status_code, 200, deleted.text)
             empty = client.get(PATH, headers=AUTHORIZATION)
             with closing(connect_database(database_path(home))) as connection:
-                events = SQLiteEventStore(connection).list_events()
+                events = tuple(
+                    event
+                    for event in SQLiteEventStore(connection).list_events()
+                    if event.event_type.startswith("kernel.model.embedding_target_preset.")
+                )
                 idempotency_count = connection.execute(
                     "SELECT count(*) FROM command_idempotency"
                 ).fetchone()[0]
@@ -113,6 +116,26 @@ class HttpModelEmbeddingTargetPresetTests(unittest.TestCase):
         self.assertEqual(idempotency_count, 0)
         for response in (created, defaulted, stale, listed, deleted, empty):
             self.assertEqual(response.headers["cache-control"], "no-store")
+
+    def test_default_endpoint_selects_storage_once_for_its_lifetime(self) -> None:
+        from branespace.app.services.models.embedding_presets import storage
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            home = initialized_home(Path(tmpdir))
+            with patch.object(
+                storage, "select_core_storage", wraps=storage.select_core_storage
+            ) as select:
+                endpoint = AppModelEmbeddingTargetPresetEndpoint(
+                    app_home=home,
+                    plugin_source_roots=(),
+                    runtime_snapshot=PluginRuntimeLoadingResult.empty(),
+                )
+                with TestClient(route_app(endpoint)) as client:
+                    created = client.post(PATH, headers=AUTHORIZATION, json=document_body())
+                    self.assertEqual(created.status_code, 200, created.text)
+                    listed = client.get(PATH, headers=AUTHORIZATION)
+                    self.assertEqual(listed.status_code, 200, listed.text)
+                self.assertEqual(select.call_count, 1)
 
     def test_authority_precedes_validation_and_idempotency_is_rejected(self) -> None:
         denied = TestClient(route_app(_RecordingEndpoint(), allowed=False))

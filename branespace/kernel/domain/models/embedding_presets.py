@@ -286,3 +286,114 @@ def _bounded_text(field_name: str, value: Any, maximum_bytes: int) -> str:
             f"{field_name} exceeds {maximum_bytes} UTF-8 bytes."
         )
     return value
+
+
+def require_embedding_preset_record(record, events):
+    """Check a projection against its latest closed snapshot or tombstone."""
+    from dataclasses import replace
+
+    if record is None and not events:
+        return None
+    try:
+        if record is None or not events:
+            raise ValueError
+        latest = events[0]
+        if latest.source != MODEL_EMBEDDING_TARGET_PRESET_EVENT_SOURCE:
+            raise ValueError
+        if latest.event_type == MODEL_EMBEDDING_TARGET_PRESET_DELETED_EVENT_TYPE:
+            if len(events) != 2:
+                raise ValueError
+            snapshot = events[1]
+            active = replace(
+                record,
+                revision=snapshot.payload["revision"],
+                status=ModelEmbeddingTargetPresetStatus.ACTIVE,
+                updated_at=snapshot.payload["updated_at"],
+                deleted_at=None,
+            )
+            _require_embedding_snapshot(active, snapshot)
+            if record.status is not ModelEmbeddingTargetPresetStatus.DELETED:
+                raise ValueError
+            expected = embedding_preset_deleted_payload(
+                record,
+                previous_revision=active.revision,
+                command_origin=latest.payload["command_origin"],
+            )
+            if latest.payload != expected or record.updated_at != record.deleted_at:
+                raise ValueError
+            if record.revision == active.revision or record.updated_at < active.updated_at:
+                raise ValueError
+        else:
+            if latest.event_type == MODEL_EMBEDDING_TARGET_PRESET_CREATED_EVENT_TYPE:
+                if len(events) != 1:
+                    raise ValueError
+            elif (
+                len(events) != 2
+                or events[1].source != MODEL_EMBEDDING_TARGET_PRESET_EVENT_SOURCE
+                or events[1].event_type
+                not in {
+                    MODEL_EMBEDDING_TARGET_PRESET_CREATED_EVENT_TYPE,
+                    MODEL_EMBEDDING_TARGET_PRESET_REPLACED_EVENT_TYPE,
+                }
+                or events[1].payload["revision"] == record.revision
+                or events[1].payload["created_at"] != record.created_at
+                or events[1].payload["updated_at"] > record.updated_at
+            ):
+                raise ValueError
+            _require_embedding_snapshot(record, latest)
+        return record
+    except KeyError, TypeError, ValueError:
+        raise ModelEmbeddingTargetPresetValidationError(
+            "Embedding preset canonical projection is unavailable."
+        ) from None
+
+
+def _require_embedding_snapshot(record, event):
+    if (
+        event.source != MODEL_EMBEDDING_TARGET_PRESET_EVENT_SOURCE
+        or event.event_type
+        not in {
+            MODEL_EMBEDDING_TARGET_PRESET_CREATED_EVENT_TYPE,
+            MODEL_EMBEDDING_TARGET_PRESET_REPLACED_EVENT_TYPE,
+        }
+        or event.payload
+        != embedding_preset_snapshot_payload(record, command_origin=event.payload["command_origin"])
+        or (
+            event.event_type == MODEL_EMBEDDING_TARGET_PRESET_CREATED_EVENT_TYPE
+            and record.created_at != record.updated_at
+        )
+    ):
+        raise ValueError
+
+
+def require_embedding_preset_default(default, event):
+    """A missing pointer is valid only when its canonical head is absent or cleared."""
+    try:
+        if event is None:
+            if default is not None:
+                raise ValueError
+            return None
+        if event.source != MODEL_EMBEDDING_TARGET_PRESET_EVENT_SOURCE:
+            raise ValueError
+        if event.event_type == MODEL_EMBEDDING_TARGET_PRESET_DEFAULT_SET_EVENT_TYPE:
+            if default is None or event.payload != embedding_preset_default_set_payload(
+                default, command_origin=event.payload["command_origin"]
+            ):
+                raise ValueError
+        elif event.event_type == MODEL_EMBEDDING_TARGET_PRESET_DEFAULT_CLEARED_EVENT_TYPE:
+            value = ModelEmbeddingTargetPresetDefault(
+                preset_id=event.payload["preset_id"],
+                preset_revision=event.payload["preset_revision"],
+                set_at=event.payload["cleared_at"],
+            )
+            if default is not None or event.payload != embedding_preset_default_cleared_payload(
+                value, cleared_at=value.set_at, command_origin=event.payload["command_origin"]
+            ):
+                raise ValueError
+        else:
+            raise ValueError
+        return default
+    except KeyError, TypeError, ValueError:
+        raise ModelEmbeddingTargetPresetValidationError(
+            "Embedding preset default canonical projection is unavailable."
+        ) from None

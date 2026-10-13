@@ -21,6 +21,8 @@ from branespace.app.services.substrate_inspection.runtime import (
     list_runs,
 )
 from branespace.app.services.substrate_inspection.settings import SettingListResult, list_settings
+from branespace.kernel.ports.agents.conversation_storage import ConversationStorageProvider
+from branespace.kernel.ports.extensions.configuration import PluginConfigurationProvider
 from branespace.surfaces.http.features.substrate_inspection.contracts import (
     BraneListProjection,
     BraneProjection,
@@ -44,14 +46,18 @@ from branespace.surfaces.http.features.substrate_inspection.contracts import (
 
 
 class AppBraneRegistryReader:
-    def __init__(self, *, app_home: Path) -> None:
+    def __init__(
+        self, *, app_home: Path, storage_provider: ConversationStorageProvider | None = None
+    ) -> None:
         self._app_home = app_home
+        self._storage_provider = storage_provider
 
     def list_branes(self, *, limit: int) -> BraneListProjection:
         return brane_list_projection_from_result(
             list_branes(
                 home=self._app_home,
                 limit=limit,
+                storage_provider=self._storage_provider,
             )
         )
 
@@ -75,8 +81,11 @@ def brane_list_projection_from_result(result: BraneListResult) -> BraneListProje
 
 
 class AppEventLedgerReader:
-    def __init__(self, *, app_home: Path) -> None:
+    def __init__(
+        self, *, app_home: Path, storage_provider: ConversationStorageProvider | None = None
+    ) -> None:
         self._app_home = app_home
+        self._storage_provider = storage_provider
 
     def list_events(self, *, after_sequence: int, limit: int) -> EventListProjection:
         return event_list_projection_from_result(
@@ -84,6 +93,7 @@ class AppEventLedgerReader:
                 home=self._app_home,
                 after_sequence=after_sequence,
                 limit=limit,
+                storage_provider=self._storage_provider,
             )
         )
 
@@ -146,8 +156,11 @@ def object_inspection_projection_from_result(
 
 
 class AppRelationRegistryReader:
-    def __init__(self, *, app_home: Path) -> None:
+    def __init__(
+        self, *, app_home: Path, storage_provider: ConversationStorageProvider | None = None
+    ) -> None:
         self._app_home = app_home
+        self._storage_provider = storage_provider
 
     def list_relations(
         self,
@@ -162,6 +175,7 @@ class AppRelationRegistryReader:
                 target_type=target_type,
                 target_id=target_id,
                 limit=limit,
+                storage_provider=self._storage_provider,
             )
         )
 
@@ -211,14 +225,18 @@ def relation_list_projection_from_result(
 
 
 class AppRuntimeReader:
-    def __init__(self, *, app_home: Path) -> None:
+    def __init__(
+        self, *, app_home: Path, storage_provider: ConversationStorageProvider | None = None
+    ) -> None:
         self._app_home = app_home
+        self._storage_provider = storage_provider
 
     def list_jobs(self, *, limit: int) -> JobListProjection:
         return job_list_projection_from_result(
             list_jobs(
                 home=self._app_home,
                 limit=limit,
+                storage_provider=self._storage_provider,
             )
         )
 
@@ -228,6 +246,7 @@ class AppRuntimeReader:
                 home=self._app_home,
                 job_id=job_id,
                 limit=limit,
+                storage_provider=self._storage_provider,
             )
         )
 
@@ -237,6 +256,7 @@ class AppRuntimeReader:
                 home=self._app_home,
                 run_id=run_id,
                 limit=limit,
+                storage_provider=self._storage_provider,
             )
         )
 
@@ -307,8 +327,9 @@ def move_list_projection_from_result(result: MoveListResult) -> MoveListProjecti
 
 
 class AppSettingRegistryReader:
-    def __init__(self, *, app_home: Path) -> None:
+    def __init__(self, *, app_home: Path, storage_provider: PluginConfigurationProvider) -> None:
         self._app_home = app_home
+        self._storage_provider = storage_provider
 
     def list_settings(
         self,
@@ -320,6 +341,7 @@ class AppSettingRegistryReader:
         return setting_list_projection_from_result(
             list_settings(
                 home=self._app_home,
+                storage_provider=self._storage_provider,
                 scope_type=scope_type,
                 scope_id=scope_id,
                 limit=limit,

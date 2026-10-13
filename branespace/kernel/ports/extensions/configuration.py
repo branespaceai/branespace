@@ -1,0 +1,62 @@
+"""Coherent storage consumed by plugin lifecycle and operational settings."""
+
+from collections.abc import Iterator
+from contextlib import AbstractContextManager
+from typing import Protocol
+
+from branespace.kernel.domain.extensions.plugin_settings import PluginSettingsSnapshot
+from branespace.kernel.domain.substrate.events import Event
+from branespace.kernel.ports.extensions.plugin_registry_sources import PluginRegistrySourceStore
+from branespace.kernel.ports.extensions.plugin_settings import (
+    PluginSettingsSchemaActivationResolver,
+    PluginSettingsSchemaCurrentReader,
+    PluginSettingsStore,
+)
+from branespace.kernel.ports.extensions.plugins import PluginLifecycleStore
+from branespace.kernel.ports.extensions.preparation_changes import (
+    ProfilePreparationChangeQuery,
+    ProfilePreparationChangeReader,
+)
+from branespace.kernel.ports.substrate.events import EventAppender
+from branespace.kernel.ports.substrate.settings import SettingsStore
+from branespace.kernel.ports.substrate.transactions import (
+    ScopedTransactionManager,
+    TransactionScope,
+)
+
+
+class PluginConfigurationStorageError(RuntimeError):
+    """The selected plugin configuration store is unavailable or incompatible."""
+
+
+class PluginConfigurationEvents(EventAppender, Protocol):
+    def list_events_by_type(self, *, event_types: tuple[str, ...]) -> tuple[Event, ...]: ...
+
+
+class PluginConfigurationSettings(PluginSettingsStore, Protocol):
+    def history(self, *, plugin_id: str) -> Iterator[PluginSettingsSnapshot]: ...
+
+
+class PluginConfigurationSession(ScopedTransactionManager, Protocol):
+    settings_registry: SettingsStore
+    registry_sources: PluginRegistrySourceStore
+    lifecycle: PluginLifecycleStore
+    settings: PluginConfigurationSettings
+    events: PluginConfigurationEvents
+    preparation_changes: ProfilePreparationChangeQuery
+
+    def require_participants(self, scope: TransactionScope) -> None: ...
+
+    def read_snapshot(self) -> AbstractContextManager[None]: ...
+
+    def settings_schema_reader(
+        self, resolver: PluginSettingsSchemaActivationResolver
+    ) -> PluginSettingsSchemaCurrentReader: ...
+
+
+class PluginConfigurationProvider(Protocol):
+    def preparation_reader(self) -> ProfilePreparationChangeReader: ...
+
+    def session(
+        self, *, readonly: bool = False
+    ) -> AbstractContextManager[PluginConfigurationSession]: ...

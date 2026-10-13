@@ -6,6 +6,8 @@ Date: 2026-08-22
 
 Accepted
 
+Amended by ADR-174 on 2026-10-05 for exact origin-node/attempt ownership in managed mode with separate retained evidence authority; another client startup is not interruption evidence and uncertainty is never replayed or silently rewritten. Its owner-confirmed pending-input clarification requires an exact human-session Resume arm and fresh human/enrolled-origin proof for new promotion after sign-out, expiry or restart; accepted attempts retain their custody. Recognized restoration preserves historical facts while current-history cohorts bound new admission and controls.
+
 Amended in place on 2026-10-04 on the owner’s request for queued prompts and
 explicit steering. Pending operator inputs are event-backed branes owned by the
 conversation boundary, separate from accepted turns. ADR-159 defines their
@@ -469,6 +471,27 @@ After Core restarts, unclaimed inputs pause;
 explicit Resume may refresh only their authenticated presenter liveness metadata,
 within the same authority scope and Shell origin. Profiles, controls and held
 handoffs are unchanged.
+
+For managed conversations, ADR-174 additionally binds promotion to the recorded
+enrolled origin, exact memory-only human session and explicit Resume. Sign-out,
+session expiry/replacement or origin restart closes new promotion admission;
+fresh sign-in alone cannot resume it. Service acceptance requires fresh human and
+enrolled-origin proof, and atomically links the exact current queue head to its
+accepted turn and receipt. An already claimed/on-wire promotion may still commit;
+it retains its attempt custody and grants no authority for the next input. This
+does not change personal queue behavior or turn accepted work into a new login
+requirement.
+
+After ADR-175 recognized restoration, new managed intake, active-turn exclusion
+and pending-input capacity select only the canonically proved current-history
+cohort. Its control starts paused; old Resume and terminal-failure review facts
+cannot authorize it. Prior-history inputs, captures, admission and turn states
+remain unchanged and inspectable; excluding them from new-work capacity is not
+cancellation, settlement or replay. Historical reads require current membership,
+private ownership and verified history lineage, never an old proof or Resume arm.
+The existing one-active-turn fence remains exact within the current history;
+restoration cannot retarget an old input, invent a removed/held/terminal fact or
+make another node recover its attempt. Personal queues are unchanged.
 
 Failure, cancellation and outcome_unknown pause remaining inputs until explicit
 operator review, including routing attempts that end before a turn exists.

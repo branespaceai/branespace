@@ -1,4 +1,4 @@
-from contextlib import closing
+from contextlib import closing, contextmanager
 from datetime import date, timedelta
 from pathlib import Path
 
@@ -6,7 +6,15 @@ from branespace.data_layer.sqlite.database.manager import (
     connect_existing_database,
     connect_readonly_database,
 )
+from branespace.data_layer.sqlite.runtime.history import SQLiteHistoryReader
+from branespace.data_layer.sqlite.runtime.initialization import require_core_store_identity
+from branespace.data_layer.sqlite.runtime.provider_selection import (
+    migration_manifest_digest,
+    require_selected_revision,
+)
 from branespace.data_layer.sqlite.substrate.events.store import SQLiteEventStore, event_from_row
+from branespace.data_layer.sqlite.transactions.snapshots import sqlite_read_snapshot
+from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
 from branespace.kernel.domain.substrate.native_stats import (
     INPUT_TOKENS,
     NATIVE_METRICS,
@@ -18,11 +26,53 @@ from branespace.kernel.domain.substrate.native_stats import (
     NativeStatsDay,
     NativeStatsObservation,
 )
+from branespace.kernel.domain.substrate.storage import (
+    CoreHistoryAdmission,
+    CoreStorageRevision,
+    CoreStoreIdentity,
+)
 
 
 class SQLiteNativeStatsRepository:
-    def __init__(self, path: Path) -> None:
+    def __init__(
+        self,
+        path: Path,
+        *,
+        expected_identity: CoreStoreIdentity | None = None,
+        expected_revision: CoreStorageRevision | None = None,
+        expected_history: CoreHistoryAdmission | None = None,
+    ) -> None:
         self._path = path
+        self._identity = expected_identity
+        self._revision = expected_revision
+        self._history = expected_history
+        self._migration_digest = (
+            migration_manifest_digest() if expected_revision is not None else None
+        )
+
+    def _require_selection(self, connection) -> None:
+        if self._identity is not None:
+            require_core_store_identity(connection, self._identity)
+        if self._revision is not None:
+            require_selected_revision(
+                connection,
+                self._revision,
+                migration_digest=self._migration_digest,
+                expected_history=self._history,
+            )
+        elif self._identity is not None or self._history is not None:
+            SQLiteHistoryReader(connection, SQLiteUnitOfWork(connection)).require_current(
+                self._history
+            )
+
+    @contextmanager
+    def _reader(self):
+        with (
+            closing(connect_readonly_database(self._path)) as connection,
+            sqlite_read_snapshot(connection),
+        ):
+            self._require_selection(connection)
+            yield connection
 
     def read_agent_runs(
         self, scopes: tuple[AgentRunStatsScope, ...]
@@ -86,7 +136,7 @@ class SQLiteNativeStatsRepository:
         parameters = tuple(
             value for scope in scopes for value in (scope.invocation_id, scope.job_id, scope.run_id)
         )
-        with closing(connect_readonly_database(self._path)) as connection:
+        with self._reader() as connection:
             for row in connection.execute(sql, (*parameters, INPUT_TOKENS, OUTPUT_TOKENS)):
                 values = {
                     metric: row[column]
@@ -110,6 +160,7 @@ class SQLiteNativeStatsRepository:
             connection,
         ):
             connection.execute("BEGIN IMMEDIATE")
+            self._require_selection(connection)
             existing = connection.execute(
                 "SELECT sequence, id, event_type, actor_id, source, payload_json, created_at "
                 "FROM events WHERE event_type = ? AND source = ? "
@@ -132,6 +183,7 @@ class SQLiteNativeStatsRepository:
         """Reconstruct disposable rows in one transaction; never call a provider."""
         with closing(connect_existing_database(self._path)) as connection, connection:
             connection.execute("BEGIN IMMEDIATE")
+            self._require_selection(connection)
             connection.execute("DELETE FROM native_stat_values")
             connection.execute("DELETE FROM native_stat_observations")
             for definition in NATIVE_METRICS.values():
@@ -171,8 +223,7 @@ class SQLiteNativeStatsRepository:
         values: dict[str, dict[str, int]] = {}
         reported: dict[str, int] = {}
         incomplete: dict[str, int] = {}
-        with closing(connect_readonly_database(self._path)) as connection, connection:
-            connection.execute("BEGIN")
+        with self._reader() as connection:
             for row in connection.execute(
                 "SELECT substr(e.created_at, 1, 10) AS day, v.metric_id, SUM(v.value) AS value "
                 "FROM native_stat_values v JOIN events e ON e.id = v.source_event_id "

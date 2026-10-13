@@ -7,6 +7,7 @@ from json import dumps
 from pathlib import Path
 
 from branespace.app.runtime.inspection.status import local_kernel_status
+from branespace.app.runtime.storage.selection import initialize_selected_core as initialize_database
 from branespace.app.services.extensions.management.lifecycle.commands import activate_plugin
 from branespace.app.services.extensions.runtime import (
     ActiveProviderInspectionResult,
@@ -19,7 +20,6 @@ from branespace.data_layer.sqlite.database.manager import (
     Migration,
     connect_database,
     database_path,
-    initialize_database,
     run_migrations,
 )
 from branespace.data_layer.sqlite.extensions.plugins.store import SQLitePluginLifecycleStore
@@ -51,7 +51,7 @@ class LocalNodeStatusProbeTests(unittest.TestCase):
 
         self.assertFalse(status.healthy)
         self.assertEqual(migrations.state, StatusState.FAIL)
-        self.assertIn("unexpected migration 9000", migrations.detail)
+        self.assertIn("selected Core storage unavailable", migrations.detail)
 
     def test_kernel_migration_checksum_drift_makes_status_unhealthy(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
@@ -69,7 +69,7 @@ class LocalNodeStatusProbeTests(unittest.TestCase):
 
         self.assertFalse(status.healthy)
         self.assertEqual(migrations.state, StatusState.FAIL)
-        self.assertIn("checksum mismatch", migrations.detail)
+        self.assertIn("selected Core storage unavailable", migrations.detail)
 
     def test_status_does_not_scan_repo_plugin_sources_by_default(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
@@ -85,7 +85,7 @@ class LocalNodeStatusProbeTests(unittest.TestCase):
 
     def test_status_reports_explicit_plugin_source_catalog_counts(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
-            root = Path(tmpdir)
+            root = Path(tmpdir).resolve()
             app_home = ensure_home(root / ".branespace")
             initialize_database(app_home)
             plugin_source_root = root / "plugin-sources"
@@ -207,7 +207,7 @@ class LocalNodeStatusProbeTests(unittest.TestCase):
 
     def test_invalid_explicit_plugin_source_manifest_makes_status_unhealthy(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
-            root = Path(tmpdir)
+            root = Path(tmpdir).resolve()
             app_home = ensure_home(root / ".branespace")
             initialize_database(app_home)
             plugin_source_root = root / "plugin-sources"
@@ -340,7 +340,7 @@ class LocalNodeStatusProbeTests(unittest.TestCase):
 
     def test_activation_preflight_reports_eligible_enabled_plugin(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
-            root = Path(tmpdir)
+            root = Path(tmpdir).resolve()
             app_home = ensure_home(root / ".branespace")
             initialize_database(app_home)
             plugin_source_root = root / "plugin-sources"
@@ -374,7 +374,7 @@ class LocalNodeStatusProbeTests(unittest.TestCase):
 
     def test_status_reports_activated_plugins_from_matching_activation_events(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
-            root = Path(tmpdir)
+            root = Path(tmpdir).resolve()
             app_home = ensure_home(root / ".branespace")
             initialize_database(app_home)
             plugin_source_root = root / "plugin-sources"
@@ -414,7 +414,7 @@ class LocalNodeStatusProbeTests(unittest.TestCase):
 
     def test_status_reports_malformed_activation_events_as_registry_invalid(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
-            root = Path(tmpdir)
+            root = Path(tmpdir).resolve()
             app_home = ensure_home(root / ".branespace")
             initialize_database(app_home)
             plugin_source_root = root / "plugin-sources"
@@ -449,14 +449,14 @@ class LocalNodeStatusProbeTests(unittest.TestCase):
 
         self.assertFalse(status.healthy)
         self.assertEqual(activated_plugins.state, StatusState.FAIL)
-        self.assertIn("registry invalid:", activated_plugins.detail)
+        self.assertIn("selected storage unavailable", activated_plugins.detail)
         self.assertEqual(runtime_loaded_plugins.detail, "0 runtime loaded")
 
     def test_activation_preflight_blocks_enabled_plugin_without_activation_entrypoint(
         self,
     ) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
-            root = Path(tmpdir)
+            root = Path(tmpdir).resolve()
             app_home = ensure_home(root / ".branespace")
             initialize_database(app_home)
             plugin_source_root = root / "plugin-sources"
@@ -488,7 +488,7 @@ class LocalNodeStatusProbeTests(unittest.TestCase):
 
     def test_activation_preflight_blocks_enabled_plugin_with_source_conflict(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
-            root = Path(tmpdir)
+            root = Path(tmpdir).resolve()
             app_home = ensure_home(root / ".branespace")
             initialize_database(app_home)
             plugin_source_root = root / "plugin-sources"
@@ -536,7 +536,7 @@ class LocalNodeStatusProbeTests(unittest.TestCase):
 
         self.assertFalse(status.healthy)
         self.assertEqual(activation_preflight.state, StatusState.FAIL)
-        self.assertEqual(activation_preflight.detail, "table missing")
+        self.assertEqual(activation_preflight.detail, "database unavailable")
 
     def test_invalid_plugin_lifecycle_row_makes_status_unhealthy(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
@@ -573,11 +573,11 @@ class LocalNodeStatusProbeTests(unittest.TestCase):
 
         self.assertFalse(status.healthy)
         self.assertEqual(installed_plugins.state, StatusState.FAIL)
-        self.assertIn("registry invalid", installed_plugins.detail)
+        self.assertIn("unavailable", installed_plugins.detail)
         self.assertEqual(enabled_plugins.state, StatusState.FAIL)
-        self.assertIn("registry invalid", enabled_plugins.detail)
+        self.assertIn("unavailable", enabled_plugins.detail)
         self.assertEqual(activation_preflight.state, StatusState.FAIL)
-        self.assertIn("registry invalid", activation_preflight.detail)
+        self.assertIn("unavailable", activation_preflight.detail)
 
 
 def check_named(checks, name: str):

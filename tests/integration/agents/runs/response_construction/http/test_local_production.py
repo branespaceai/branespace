@@ -53,9 +53,6 @@ from branespace.app.services.agents.runs.sequential.http.challenge.live_control 
 from branespace.app.services.agents.runs.sequential.http.commands.idempotency import (
     SequentialHttpIdempotencyCoordinator,
 )
-from branespace.app.services.agents.runs.sequential.http.commands.sqlite_metadata import (
-    SQLiteSequentialHttpDurableMetadataAdapter,
-)
 from branespace.app.services.agents.runs.sequential.http.construction.ceremony import (
     _preflight_local_http_response_construction_start,
 )
@@ -70,6 +67,9 @@ from branespace.app.services.agents.runs.sequential.http.construction.transport_
 )
 from branespace.app.services.computer_executions.custody.gates import (
     ComputerExecutionProcessGates,
+)
+from branespace.data_layer.sqlite.agents.conversation_turns.composition import (
+    SQLiteConversationSession,
 )
 from branespace.kernel.domain.agents.construction.sequential_response_construction_command_results import (
     AgentRunSequentialResponseConstructionCommandResultState,
@@ -86,7 +86,10 @@ from tests.integration.agents.runs.response_construction.http.test_approval_sour
 from tests.integration.agents.runs.response_construction.http.test_release_custody import (
     _lane,
 )
-from tests.support.substrate.home import initialized_home
+from tests.support.agents.storage_inspection.commands import (
+    SQLiteSequentialHttpDurableMetadataAdapter,
+)
+from tests.support.substrate.home import initialized_home, sqlite_storage_provider
 
 
 class _LiveLane:
@@ -319,8 +322,8 @@ class SequentialResponseConstructionLocalHttpProductionTests(unittest.TestCase):
                         new=record_initializer,
                     ),
                     patch.object(
-                        session_module,
-                        "_transaction_utc_timestamp",
+                        SQLiteConversationSession,
+                        "transaction_utc_timestamp",
                         side_effect=TransactionOutcomeUnknownError(
                             "injected transaction uncertainty"
                         ),
@@ -514,6 +517,8 @@ def _approve_and_preflight(arranged):
     approved = (
         apply_verified_web_sequential_run_response_construction_challenge_decision_with_receipt(
             app_home=arranged.fixture.app_home,
+            storage_provider=sqlite_storage_provider(arranged.fixture.app_home),
+            expected_history=None,
             expected=arranged.prepared.challenge,
             prepare_result=arranged.prepare_result,
             decision=SequentialRunApprovalDecisionValue.APPROVE,
@@ -585,7 +590,9 @@ def _start_inputs(arranged, *, command_input) -> Iterator[_StartedInputs]:
         idempotency_key=key,
         verified_authority_scope=command_input.authority_scope,
     )
-    idempotency = SequentialHttpIdempotencyCoordinator(home=arranged.fixture.app_home)
+    idempotency = SequentialHttpIdempotencyCoordinator(
+        storage_provider=sqlite_storage_provider(arranged.fixture.app_home)
+    )
     reservation = idempotency.reserve_construction_start(
         value=command_input,
         idempotency_key=key,

@@ -19,6 +19,160 @@ from tests.support.architecture.source_references import (
 
 
 class ArchitectureBoundaryTests(unittest.TestCase):
+    def test_operational_reporting_and_tool_inspection_require_supplied_storage(self):
+        from inspect import Parameter, signature
+
+        from branespace.app.services.operational_failures import commands, uncertainty
+
+        for operation, required in (
+            (commands.record_observation, ("storage_provider",)),
+            (commands.read_active_failure, ("storage_provider",)),
+            (commands.resolve_observation, ("storage_provider",)),
+            (uncertainty.report_unknown_tool, ("storage", "expected_history")),
+            (uncertainty.inspect_tool_outcome, ("journal",)),
+            (uncertainty.tool_recovery_binding, ("journal",)),
+        ):
+            with self.subTest(operation=operation.__name__):
+                parameters = signature(operation).parameters
+                self.assertNotIn("connection", parameters)
+                for name in required:
+                    self.assertIs(parameters[name].default, Parameter.empty)
+        for filename in ("commands.py", "uncertainty.py"):
+            with self.subTest(filename=filename):
+                imports = imported_module_names(
+                    PACKAGE_ROOT / "app/services/operational_failures" / filename
+                )
+                # The independent negative file marker is not a database store.
+                self.assertEqual(
+                    [
+                        name
+                        for name in imports
+                        if imports_forbidden_prefix(name, ("branespace.data_layer",))
+                        and not imports_forbidden_prefix(
+                            name,
+                            ("branespace.data_layer.sqlite.operational_failures.reporting_health",),
+                        )
+                    ],
+                    [],
+                )
+
+    def test_function_tool_launch_composes_only_selected_storage_interfaces(self):
+        for filename in ("persistence.py", "coordinator.py"):
+            with self.subTest(filename=filename):
+                self.assertEqual(
+                    [
+                        name
+                        for name in imported_module_names(
+                            PACKAGE_ROOT
+                            / "app/services/agents/runs/function_tools/execution"
+                            / filename
+                        )
+                        if imports_forbidden_prefix(name, ("branespace.data_layer",))
+                    ],
+                    [],
+                )
+
+    def test_relevance_and_operational_storage_require_selected_sessions(self):
+        from inspect import Parameter, signature
+
+        from branespace.app.services.operational_failures.storage import OperationalStorage
+        from branespace.app.services.relevance.sources.storage import RelevanceSourceStorage
+
+        for owner in (RelevanceSourceStorage, OperationalStorage):
+            with self.subTest(owner=owner.__name__):
+                parameters = signature(owner).parameters
+                self.assertNotIn("connection", parameters)
+                self.assertIs(parameters["session"].default, Parameter.empty)
+        for relative in (
+            "operational_failures/storage.py",
+            "relevance/sources/storage.py",
+            "relevance/persistence/projections.py",
+            "relevance/persistence/operations.py",
+            "relevance/runtime/planner_facts.py",
+        ):
+            path = PACKAGE_ROOT / "app/services" / relative
+            with self.subTest(path=relative):
+                self.assertEqual(
+                    [
+                        name
+                        for name in imported_module_names(path)
+                        if imports_forbidden_prefix(name, ("branespace.data_layer",))
+                    ],
+                    [],
+                )
+
+    def test_relevance_recovery_validation_requires_selected_storage(self):
+        from inspect import Parameter, signature
+
+        from branespace.app.services.operational_failures.relevance import (
+            indexing_resolution_is_current,
+        )
+        from branespace.app.services.relevance.maintenance.runtime import (
+            promotion_metadata_is_current,
+        )
+        from branespace.app.services.relevance.sources.canonical import (
+            canonical_source_corpus_revision,
+        )
+
+        for operation in (
+            canonical_source_corpus_revision,
+            promotion_metadata_is_current,
+            indexing_resolution_is_current,
+        ):
+            with self.subTest(operation=operation.__name__):
+                parameters = signature(operation).parameters
+                self.assertNotIn("connection", parameters)
+                self.assertIs(parameters["storage"].default, Parameter.empty)
+        for relative in ("relevance/maintenance/runtime.py", "relevance/sources/canonical.py"):
+            with self.subTest(path=relative):
+                self.assertFalse(
+                    any(
+                        imports_forbidden_prefix(name, ("branespace.data_layer",))
+                        for name in imported_module_names(PACKAGE_ROOT / "app/services" / relative)
+                    )
+                )
+
+    def test_relevance_read_composition_requires_selected_storage(self):
+        from inspect import Parameter, signature
+
+        from branespace.app.services.relevance.maintenance.planning import (
+            RelevanceHostProjectionPlanner,
+        )
+        from branespace.app.services.relevance.maintenance.service import (
+            RelevanceHostProjectionMaintenanceService,
+        )
+        from branespace.app.services.relevance.maintenance.worker_protocol import (
+            build_relevance_host_projection_worker_request,
+        )
+        from branespace.app.services.relevance.persistence.projections import (
+            projection_storage_snapshot,
+        )
+        from branespace.app.services.relevance.query.local_execution import (
+            resolve_host_local_query_projection,
+        )
+        from branespace.app.services.relevance.sources.coordinates import (
+            resolve_core_local_domain_record_relevance_source_coordinate,
+        )
+
+        for operation in (
+            RelevanceHostProjectionPlanner,
+            RelevanceHostProjectionMaintenanceService,
+            build_relevance_host_projection_worker_request,
+            projection_storage_snapshot,
+            resolve_host_local_query_projection,
+            resolve_core_local_domain_record_relevance_source_coordinate,
+        ):
+            with self.subTest(operation=operation.__name__):
+                self.assertNotIn("database_sessions", signature(operation).parameters)
+        for operation, parameter in (
+            (projection_storage_snapshot, "storage"),
+            (resolve_host_local_query_projection, "storage"),
+            (build_relevance_host_projection_worker_request, "storage"),
+            (resolve_core_local_domain_record_relevance_source_coordinate, "source_storage"),
+        ):
+            with self.subTest(operation=operation.__name__):
+                self.assertIs(signature(operation).parameters[parameter].default, Parameter.empty)
+
     def test_operational_recovery_uses_public_relevance_owner_contracts(self) -> None:
         path = PACKAGE_ROOT / "app/services/operational_failures/relevance.py"
         tree = ast.parse(path.read_text(encoding="utf-8"))

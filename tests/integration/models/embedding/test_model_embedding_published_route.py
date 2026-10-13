@@ -318,25 +318,11 @@ class PublishedEmbeddingRouteTests(unittest.TestCase):
         self.assertIs(binding, seal.binding)
         self.assert_no_effect(before)
 
-    def test_legacy_without_publication_keeps_full_reads_and_source_drift_rejection(self):
+    def test_unpublished_runtime_cannot_acquire_profile_authority(self):
         self.use_runtime(replace(self.runtime, _publication_metadata=None))
-        _, seal = self.resolve()
         before = self.event_head()
-        with self.work_counts() as warm:
-            self.revalidate(seal)
-        self.assertEqual(warm["discovery"], 1)
-        self.assertEqual(warm["stage"], 2)
-        self.assertEqual(warm["options"], 0)
-        path = self.fixture.provider_manifest_path
-        original = path.read_bytes()
-        try:
-            value = json.loads(original)
-            value["name"] += " legacy drift"
-            path.write_text(json.dumps(value))
-            with self.assertRaises(bindings.ModelEmbeddingBindingError):
-                self.revalidate(seal)
-        finally:
-            path.write_bytes(original)
+        with self.assertRaises(bindings.ModelEmbeddingBindingError):
+            self.resolve()
         self.assert_no_effect(before)
 
     def test_publication_proof_custody_and_foreign_roots_fail_closed(self):
@@ -584,7 +570,8 @@ class PublishedEmbeddingRouteTests(unittest.TestCase):
         cursor = proof._state.cursor
         with self.assertRaises(changes.ProfilePreparationChangesUnavailable):
             reader.read_runtime_history(
-                path, cursor=replace(cursor, database_inode=cursor.database_inode + 1), **selectors
+                cursor=replace(cursor, history_id="00000000-0000-4000-8000-000000000001"),
+                **selectors,
             )
         self.assertIsNone(reader._connection)
         reverify()
@@ -597,7 +584,7 @@ class PublishedEmbeddingRouteTests(unittest.TestCase):
             )
         )
         with self.assertRaises(changes.ProfilePreparationChangesUnavailable):
-            proof._read_runtime_history(path, **selectors)
+            proof._read_runtime_history(**selectors)
         self.assertIsNone(reader._connection)
         with self.assertRaises(sqlite3.ProgrammingError):
             connection.execute("SELECT 1")
@@ -617,7 +604,7 @@ class PublishedEmbeddingRouteTests(unittest.TestCase):
                 ),
                 self.assertRaises(ValueError),
             ):
-                proof._read_runtime_history(path, **selectors)
+                proof._read_runtime_history(**selectors)
         finally:
             object.__setattr__(self.runtime, "_publication_metadata", publication)
         self.assertTrue(proof._state.invalidate_all)
@@ -625,7 +612,7 @@ class PublishedEmbeddingRouteTests(unittest.TestCase):
             reverify()
         proof._state.close()
         with self.assertRaises(ValueError):
-            proof._read_runtime_history(path, plugin_id=FIXTURE_PROVIDER_PLUGIN_ID)
+            proof._read_runtime_history(plugin_id=FIXTURE_PROVIDER_PLUGIN_ID)
         self.assertFalse(reader._closed)
         asyncio.run(self.mounted.stop())
         self.assertTrue(reader._closed)

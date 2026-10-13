@@ -4,19 +4,12 @@ from dataclasses import asdict
 from datetime import UTC, datetime
 from pathlib import Path
 
-from branespace.app.services.governance.notifications.publication import (
-    notification_service_for_connection,
-)
+from branespace.app.runtime.storage.selection import select_core_storage
+from branespace.app.services.governance.notifications.storage import notification_session
 from branespace.app.services.substrate_inspection.work.dtos import (
     BackgroundWorkInvalidRequest,
-    BackgroundWorkUnavailable,
 )
 from branespace.app.services.substrate_inspection.work.queries import read_background_work
-from branespace.data_layer.sqlite.database.manager import (
-    SQLiteDatabaseSessionFactory,
-    database_path,
-)
-from branespace.data_layer.sqlite.transactions.snapshots import sqlite_read_snapshot
 from branespace.kernel.domain.substrate.notifications import NotificationNotFound
 from branespace.surfaces.http.features.notifications.contracts import (
     NotificationCenterInvalidRequest,
@@ -26,14 +19,22 @@ from branespace.surfaces.http.features.notifications.contracts import (
 
 
 class AppNotificationCenterEndpoint:
-    def __init__(self, *, app_home: Path) -> None:
+    def __init__(self, *, app_home: Path, storage_provider=None, expected_history=None) -> None:
         self.home = app_home
-        self.sessions = SQLiteDatabaseSessionFactory(database_path(app_home))
+        self._provider, self._history = storage_provider, expected_history
+
+    def _storage(self):
+        return (
+            select_core_storage(self.home).conversation_storage()
+            if self._provider is None
+            else self._provider
+        )
 
     def notifications(self, *, limit=50, before=None, include_dismissed=False):
         try:
-            with self.sessions.readonly() as connection, sqlite_read_snapshot(connection):
-                service, _, _ = notification_service_for_connection(connection)
+            with notification_session(
+                self._storage(), readonly=True, expected_history=self._history
+            ) as (service, _):
                 page = service.list_page(
                     limit=limit,
                     before=before,
@@ -53,11 +54,12 @@ class AppNotificationCenterEndpoint:
         if action not in {"read", "dismiss"}:
             raise NotificationCenterInvalidRequest
         try:
-            with self.sessions.existing() as connection:
-                service, transactions, _ = notification_service_for_connection(connection)
-                with transactions.transaction() as scope:
-                    command = service.mark_read if action == "read" else service.dismiss
-                    return _notice(command(notification_id, scope=scope))
+            with notification_session(self._storage(), expected_history=self._history) as (
+                service,
+                scope,
+            ):
+                command = service.mark_read if action == "read" else service.dismiss
+                return _notice(command(notification_id, scope=scope))
         except NotificationNotFound:
             raise NotificationCenterNotFound from None
         except Exception:
@@ -65,10 +67,18 @@ class AppNotificationCenterEndpoint:
 
     def background_work(self, *, limit=50, cursor=None):
         try:
-            return asdict(read_background_work(self.home, limit=limit, cursor=cursor))
+            return asdict(
+                read_background_work(
+                    self.home,
+                    limit=limit,
+                    cursor=cursor,
+                    storage_provider=self._storage(),
+                    expected_history=self._history,
+                )
+            )
         except BackgroundWorkInvalidRequest:
             raise NotificationCenterInvalidRequest from None
-        except BackgroundWorkUnavailable:
+        except Exception:
             raise NotificationCenterUnavailable from None
 
 

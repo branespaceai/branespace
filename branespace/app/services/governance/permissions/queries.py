@@ -3,18 +3,16 @@ from __future__ import annotations
 from pathlib import Path
 
 from branespace.bootstrap.home.paths import resolve_home
-from branespace.data_layer.sqlite.database.manager import database_path
-from branespace.data_layer.sqlite.governance.permissions.store import (
-    PermissionGrantReadError,
-    read_permission_grants,
-)
 from branespace.kernel.domain.governance.permissions import (
     PermissionGrantRecord,
     PermissionValidationError,
     require_non_empty,
 )
+from branespace.kernel.ports.agents.conversation_storage import ConversationStorageProvider
+from branespace.kernel.ports.governance.permissions import PermissionGrantReadError
 
 from .dtos import PermissionGrantListResult, PermissionGrantResult
+from .storage import read_permission_grants
 
 DEFAULT_PERMISSION_GRANT_LIMIT = 50
 MAX_PERMISSION_GRANT_LIMIT = 100
@@ -26,6 +24,7 @@ def list_permission_grants(
     caller_plugin_id: str | None = None,
     capability_name: str | None = None,
     limit: int = DEFAULT_PERMISSION_GRANT_LIMIT,
+    storage_provider: ConversationStorageProvider | None = None,
 ) -> PermissionGrantListResult:
     app_home = resolve_home(home)
     normalized_caller_plugin_id = validate_optional_filter(
@@ -37,22 +36,10 @@ def list_permission_grants(
         capability_name,
     )
     normalized_limit = validate_limit(limit)
-    db_path = database_path(app_home)
-
-    if not db_path.is_file():
-        return PermissionGrantListResult(
-            app_home=app_home,
-            database_error="database missing",
-            caller_plugin_id=normalized_caller_plugin_id,
-            capability_name=normalized_capability_name,
-            limit=normalized_limit,
-            returned_count=0,
-            grants=(),
-        )
-
     try:
         grants = read_permission_grants(
-            db_path,
+            app_home,
+            storage_provider=storage_provider,
             caller_plugin_id=normalized_caller_plugin_id,
             capability_name=normalized_capability_name,
             limit=normalized_limit,

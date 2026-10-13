@@ -6,6 +6,8 @@ Date: 2026-06-19
 
 Accepted
 
+Amended by ADR-175 on 2026-10-05 for exact host-admitted startup storage code uses a pre-Core infrastructure lifecycle; ordinary feature activation/loading remains unchanged.
+
 Amended by ADR-170 on 2026-09-25 for a locally paired remote channel route and
 host-owned, route-bound single-use approval presenter. Existing grants remain
 conjunctive; remote access and outbound disclosure require separate local

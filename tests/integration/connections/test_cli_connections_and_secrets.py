@@ -7,18 +7,107 @@ from pathlib import Path
 from unittest.mock import patch
 
 from branespace.app.cli.presenters.rendering_values import print_json_map
+from tests.support.plugins.catalog import conformance_plugin_directory
 from tests.support.substrate.cli import (
     LocalCliTestCase,
     RecordingSecretVault,
 )
-from tools.repository.repository_paths import REPOSITORY_ROOT as PROJECT_ROOT
 
 
 class BranespaceCliTests(LocalCliTestCase):
+    def test_recovery_selection_releases_startup_custody_before_dispatch(self) -> None:
+        from importlib import import_module
+
+        from branespace.bootstrap.storage.runtime import personal_storage_maintenance
+        from branespace.kernel.domain.substrate.storage import CoreStorageUnavailable
+
+        cli = import_module("branespace.app.cli.main")
+        with tempfile.TemporaryDirectory() as directory:
+            home = (Path(directory) / "home").resolve()
+            code, stdout, stderr = self.run_cli(["init", "--home", str(home)])
+            self.assertEqual(code, 0, stdout + stderr)
+            original_select = cli.select_core_storage
+            observed = []
+
+            def select(target):
+                # Selection must not overlap maintenance of the same home.
+                with (
+                    self.assertRaises(CoreStorageUnavailable),
+                    personal_storage_maintenance(target, require_existing=True),
+                ):
+                    self.fail("storage selection lacked startup custody")
+                observed.append("selected")
+                return original_select(target)
+
+            def dispatch(args, *, selected_storage):
+                self.assertIsNotNone(selected_storage)
+                # Recovery must be able to acquire exclusive custody later.
+                with personal_storage_maintenance(home, require_existing=True) as custody:
+                    custody.require(home)
+                observed.append("dispatched")
+                return 0
+
+            with (
+                patch.object(cli, "select_core_storage", side_effect=select),
+                patch.object(cli, "_dispatch", side_effect=dispatch),
+            ):
+                code, stdout, stderr = self.run_cli(
+                    [
+                        "connections",
+                        "oauth",
+                        "recover-tool-use",
+                        "00000000-0000-4000-8000-000000000001",
+                        "--home",
+                        str(home),
+                        "--owner-pid",
+                        "1",
+                        "--stopped-node-maintenance",
+                    ]
+                )
+            self.assertEqual(code, 0, stdout + stderr)
+            self.assertEqual(observed, ["selected", "dispatched"])
+
+    def test_oauth_inspection_receives_startup_application_services(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            home = Path(tmpdir) / ".branespace"
+            code, stdout, stderr = self.run_cli(["init", "--home", str(home)])
+            self.assertEqual(code, 0, stdout + stderr)
+            for group, expected in (
+                ("oauth", "OAuth operation not found."),
+                ("oauth-client-registrations", "Client registration not found."),
+                ("oauth-client-selections", "Client selection not found."),
+            ):
+                with self.subTest(command=group):
+                    code, stdout, stderr = self.run_cli(
+                        [
+                            "connections",
+                            group,
+                            "show",
+                            "00000000-0000-4000-8000-000000000001",
+                            "--home",
+                            str(home),
+                        ]
+                    )
+                    self.assertEqual(code, 1, stdout + stderr)
+                    self.assertEqual(stderr.strip(), expected)
+
+    def test_trace_inspection_receives_startup_application_reader(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            home = Path(tmpdir) / ".branespace"
+            code, stdout, stderr = self.run_cli(["init", "--home", str(home)])
+            self.assertEqual(code, 0, stdout + stderr)
+            code, stdout, stderr = self.run_cli(
+                ["capability-invocations", "traces", "--home", str(home)]
+            )
+            self.assertEqual(code, 0, stdout + stderr)
+            self.assertEqual(stderr, "")
+            self.assertIn("database_error: none", stdout)
+            self.assertIn("returned_count: 0", stdout)
+
     def test_connections_create_list_inspect_and_default_set(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             app_home = Path(tmpdir) / ".branespace"
-            plugin_source_root = PROJECT_ROOT / "plugins"
+            plugin_source_root = conformance_plugin_directory("provider.openai").parent
             connection_type_id = "ai.branespace.provider.openai.connection.account"
             init_code, init_stdout, init_stderr = self.run_cli(["init", "--home", str(app_home)])
             self.assertEqual(init_code, 0, init_stdout + init_stderr)
@@ -97,7 +186,7 @@ class BranespaceCliTests(LocalCliTestCase):
     ) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             app_home = Path(tmpdir) / ".branespace"
-            plugin_source_root = PROJECT_ROOT / "plugins"
+            plugin_source_root = conformance_plugin_directory("provider.openai").parent
             connection_type_id = "ai.branespace.provider.openai.connection.account"
             vault = RecordingSecretVault()
             init_code, init_stdout, init_stderr = self.run_cli(["init", "--home", str(app_home)])
@@ -111,7 +200,7 @@ class BranespaceCliTests(LocalCliTestCase):
 
             with (
                 patch(
-                    "branespace.app.services.governance.connections.lifecycle.onboarding.default_secret_vault_registry",
+                    "branespace.app.services.governance.secrets.composition.default_secret_vault_registry",
                     return_value=vault,
                 ),
                 patch("sys.stdin", io.StringIO('{"api_key":"sk-test"}')),
@@ -161,7 +250,7 @@ class BranespaceCliTests(LocalCliTestCase):
                     "--home",
                     str(app_home),
                     "--plugin-source-root",
-                    str(PROJECT_ROOT / "plugins"),
+                    str(conformance_plugin_directory("provider.openai").parent),
                     "--connection-type-id",
                     "ai.branespace.provider.openai.connection.account",
                     "--display-name",
@@ -195,7 +284,7 @@ class BranespaceCliTests(LocalCliTestCase):
                         "--home",
                         str(app_home),
                         "--plugin-source-root",
-                        str(PROJECT_ROOT / "plugins"),
+                        str(conformance_plugin_directory("provider.openai").parent),
                         "--connection-type-id",
                         "ai.branespace.provider.openai.connection.account",
                         "--display-name",
@@ -222,7 +311,7 @@ class BranespaceCliTests(LocalCliTestCase):
             self.assertEqual(init_stderr, "")
 
             with patch(
-                "branespace.app.services.governance.secrets.commands.default_secret_vault_registry",
+                "branespace.app.services.governance.secrets.composition.default_secret_vault_registry",
                 return_value=vault,
             ):
                 with patch("sys.stdin", io.StringIO("sk-store")):
@@ -337,7 +426,7 @@ class BranespaceCliTests(LocalCliTestCase):
     def test_connections_update_disable_delete_lifecycle_escapes_strings(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             app_home = Path(tmpdir) / ".branespace"
-            plugin_source_root = PROJECT_ROOT / "plugins"
+            plugin_source_root = conformance_plugin_directory("provider.openai").parent
             connection_type_id = "ai.branespace.provider.openai.connection.account"
             init_code, init_stdout, init_stderr = self.run_cli(["init", "--home", str(app_home)])
             self.assertEqual(init_code, 0, init_stdout + init_stderr)

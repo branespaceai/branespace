@@ -14,6 +14,7 @@ from unittest.mock import patch
 from fastapi.testclient import TestClient
 
 from branespace.app.cli.main import main as cli_main
+from branespace.app.runtime.storage.selection import initialize_selected_core
 from branespace.app.server.features.spatial_semantic_neighborhoods.composition import (
     AppSpatialSemanticNeighborhoodEndpoint,
 )
@@ -38,7 +39,6 @@ from branespace.app.services.relevance.spatial_neighborhoods import (
     SpatialSemanticNeighborhoodService,
 )
 from branespace.bootstrap.home.paths import ensure_home
-from branespace.data_layer.sqlite.database.manager import initialize_database
 from branespace.kernel.domain.agents.sessions.session_turns import (
     AgentSessionTurnRecord,
     new_worker_generation_id,
@@ -62,6 +62,7 @@ from branespace.kernel.domain.substrate.status import (
 )
 from branespace.surfaces.http.application.asgi import create_asgi_app
 from branespace.surfaces.http.application.services import HttpServices
+from tests.integration.spatial.spatial_adversarial_fixtures import _spatial_storage
 from tests.support.agents.runs.session_facts import (
     begin_canonical_agent_run,
     finish_canonical_agent_run,
@@ -143,10 +144,16 @@ class DisposableSpatialSemanticNeighborhoodRehearsalTests(unittest.TestCase):
                     if result.plugin_id == LOCAL_LEXICAL_PLUGIN_ID
                 )
                 self.assertIs(plugin_result.state, PluginRuntimeLoadState.LOADED)
-                self.assertEqual(plugin_result.provider_ids, (LOCAL_LEXICAL_PROVIDER_ID,))
+                expected_provider_ids = (
+                    LOCAL_LEXICAL_PROVIDER_ID,
+                    "ai.branespace.spatial.local_lexical.neighborhood_v2",
+                    "ai.branespace.spatial.local_lexical.semantic_record",
+                    "ai.branespace.spatial.local_lexical.semantic_record_v2",
+                )
+                self.assertEqual(plugin_result.provider_ids, expected_provider_ids)
                 self.assertEqual(
                     plugin_result.provider_handler_ids,
-                    (LOCAL_LEXICAL_PROVIDER_ID,),
+                    expected_provider_ids,
                 )
             finally:
                 asyncio.run(initial_runtime.stop())
@@ -168,6 +175,9 @@ class DisposableSpatialSemanticNeighborhoodRehearsalTests(unittest.TestCase):
                 )
 
                 endpoint = AppSpatialSemanticNeighborhoodEndpoint(
+                    storage_provider=_spatial_storage(
+                        service.app_home, restarted_runtime.loading_result
+                    ),
                     app_home=service.app_home,
                     plugin_source_roots=source_roots,
                     runtime_loading_result=restarted_runtime.loading_result,
@@ -224,7 +234,7 @@ class DisposableSpatialSemanticNeighborhoodRehearsalTests(unittest.TestCase):
         self.assertIn("state: ready", cli_stdout)
         self.assertIn(f'provider_id: "{LOCAL_LEXICAL_PROVIDER_ID}"', cli_stdout)
         self.assertIn(f'provider_plugin_id: "{LOCAL_LEXICAL_PLUGIN_ID}"', cli_stdout)
-        self.assertIn("neighbors: 4", cli_stdout)
+        self.assertIn("neighbors: 2", cli_stdout)
         self.assertEqual(first.headers["cache-control"], "no-store")
         self.assertEqual(first.json(), second.json())
         payload = first.json()
@@ -239,11 +249,11 @@ class DisposableSpatialSemanticNeighborhoodRehearsalTests(unittest.TestCase):
         )
         self.assertEqual(
             sorted(edge["score"] for edge in payload["edges"]),
-            [0.666667, 0.75, 0.75, 0.857143],
+            [0.7375, 0.841072],
         )
         self.assertEqual(
             [edge["rank"] for edge in payload["edges"]],
-            [1, 2, 3, 4],
+            [1, 2],
         )
         _assert_no_private_spatial_material(self, payload)
 
@@ -349,6 +359,7 @@ class DisposableSpatialSemanticNeighborhoodRehearsalTests(unittest.TestCase):
 
             provider = _DeterministicLocalLexicalProvider()
             spatial_service = SpatialSemanticNeighborhoodService(
+                storage_provider=_spatial_storage(reopened.app_home, runtime),
                 app_home=reopened.app_home,
                 plugin_source_roots=source_roots,
                 runtime_loading_result=runtime,
@@ -360,6 +371,7 @@ class DisposableSpatialSemanticNeighborhoodRehearsalTests(unittest.TestCase):
                 return_value=spatial_service,
             ):
                 endpoint = AppSpatialSemanticNeighborhoodEndpoint(
+                    storage_provider=_spatial_storage(reopened.app_home, None),
                     app_home=reopened.app_home,
                     plugin_source_roots=source_roots,
                 )
@@ -537,7 +549,7 @@ def _stage_release_plugin(source: Path, destination: Path) -> None:
 
 def _configured_service(root: Path) -> tuple[AgentSessionService, str, str]:
     app_home = ensure_home(root / ".branespace")
-    initialize_database(app_home)
+    initialize_selected_core(app_home)
     created = create_agent_run_composition_preset(
         home=app_home,
         display_name="Disposable spatial rehearsal profile",
@@ -604,7 +616,7 @@ def _complete_session(
     history = service.read_bounded_conversation_history(
         claimed=claimed,
         generation_id=generation_id,
-        authority_revalidator=lambda _connection: None,
+        authority_revalidator=lambda _session, _scope: None,
     )
     result = finish_canonical_agent_run(fixture, outcome="completed")
     lifecycle = result.lifecycle
@@ -664,7 +676,7 @@ def _fail_turn(
     history = service.read_bounded_conversation_history(
         claimed=claimed,
         generation_id=generation_id,
-        authority_revalidator=lambda _connection: None,
+        authority_revalidator=lambda _session, _scope: None,
     )
     if tuple(message.role for message in history.messages) != ("user", "assistant"):
         raise AssertionError("the later failed turn did not select one prior completed pair")

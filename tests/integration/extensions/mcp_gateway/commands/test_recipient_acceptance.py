@@ -60,6 +60,7 @@ from tests.contract.tools.remote.test_mcp_contracts import catalog
 from tests.contract.tools.remote.test_recipient_acceptance import DIGEST, recipient_record
 from tests.support.connections.fixtures import last_event_sequence
 from tests.support.extensions.mcp_gateway import load_gateway
+from tests.support.substrate.home import sqlite_storage_provider
 
 OWNER = "ai.branespace.integration.mcp"
 
@@ -78,6 +79,7 @@ class RecipientAcceptancePersistenceTests(unittest.TestCase):
 
     def setUp(self):
         self.connection = create_connection(
+            storage_provider=sqlite_storage_provider(self.home),
             home=self.home,
             plugin_source_roots=self.roots,
             connection_type_id=OWNER + ".static_bearer",
@@ -240,6 +242,7 @@ class RecipientAcceptancePersistenceTests(unittest.TestCase):
     ):
         self.accept()
         update_connection(
+            storage_provider=sqlite_storage_provider(self.home),
             home=self.home,
             plugin_source_roots=self.roots,
             connection_id=self.connection.connection_id,

@@ -553,10 +553,10 @@ class SQLiteRelevanceQueryOperationStoreTests(unittest.TestCase):
             )
             store = SQLiteRelevanceQueryOperationStore(connection)
             for row in legacy:
-                record = store.get(row["operation_id"])
-                self.assertIsNone(record.focus_session_id)
-                self.assertFalse(record.availability_proven)
-                self.assertIsNone(record.provider_plugin_id)
+                # New instances require canonical custody. Historical schema
+                # upgrades retain rows but cannot invent their missing history.
+                with self.assertRaises(RelevanceQueryOperationValidationError):
+                    store.get(row["operation_id"])
             prepared = next(row for row in legacy if row["state"] == "prepared")
             repeated_route = {
                 key: prepared[key]
@@ -586,12 +586,17 @@ class SQLiteRelevanceQueryOperationStoreTests(unittest.TestCase):
                     operation_nonce=prepared["operation_nonce"],
                     now="after migration",
                 )
-            unknown = next(row for row in legacy if row["state"] == "outcome_unknown")
-            before = store.get(unknown["operation_id"])
+            with self.assertRaises(RelevanceQueryOperationValidationError):
+                store.recover_prior_runtime(runtime_generation=_uuid(), now="restart")
             self.assertEqual(
-                store.recover_prior_runtime(runtime_generation=_uuid(), now="restart"), (1, 1)
+                tuple(
+                    dict(row)
+                    for row in connection.execute(
+                        "SELECT * FROM relevance_query_operations ORDER BY operation_id"
+                    )
+                ),
+                upgraded,
             )
-            self.assertEqual(store.get(unknown["operation_id"]), before)
             self.assertEqual(connection.execute("PRAGMA foreign_key_check").fetchall(), [])
         finally:
             connection.close()
@@ -623,8 +628,8 @@ class SQLiteRelevanceQueryOperationStoreTests(unittest.TestCase):
             run_migrations(connection, migrations)
             after = dict(connection.execute("SELECT * FROM relevance_query_operations").fetchone())
             self.assertEqual(after, before | {"provider_plugin_id": None})
-            record = SQLiteRelevanceQueryOperationStore(connection).get(succeeded.operation_id)
-            self.assertEqual(record, replace(succeeded, provider_plugin_id=None))
+            with self.assertRaises(RelevanceQueryOperationValidationError):
+                SQLiteRelevanceQueryOperationStore(connection).get(succeeded.operation_id)
         finally:
             connection.close()
 
@@ -772,7 +777,8 @@ class QueryWriteAdmissionTests(unittest.TestCase):
         key = str(db_path.resolve())
         registry = write_queue._registry
         raw_started, later_entered, finished = Event(), Event(), Event()
-        sessions = self.service._database_sessions
+        provider = self.service._storage_provider
+        opened = []
 
         def wait_for_tickets(count, *, raw_is_ready=False):
             with registry.condition:
@@ -790,10 +796,12 @@ class QueryWriteAdmissionTests(unittest.TestCase):
                     "query writer did not reach its controlled handoff",
                 )
 
-        class TracedSessions:
+        class TracedStorage:
             @contextmanager
-            def existing(self):
-                with sessions.existing() as connection:
+            def session(self, *, readonly=False, wait_for_locks=True):
+                with provider.session(readonly=readonly, wait_for_locks=wait_for_locks) as session:
+                    opened.append(readonly)
+                    connection = session._connection
                     connection.execute("PRAGMA busy_timeout = 500")
 
                     def before_statement(statement):
@@ -808,10 +816,7 @@ class QueryWriteAdmissionTests(unittest.TestCase):
                             later_entered.wait(2)
 
                     connection.set_trace_callback(before_statement)
-                    yield connection
-
-            def readonly(self):
-                return sessions.readonly()
+                    yield session
 
         def write():
             try:
@@ -836,7 +841,7 @@ class QueryWriteAdmissionTests(unittest.TestCase):
         with (
             closing(connect_existing_database(db_path)) as holder,
             ThreadPoolExecutor(max_workers=2) as executor,
-            patch.object(self.service, "_database_sessions", TracedSessions()),
+            patch.object(self.service, "_storage_provider", TracedStorage()),
         ):
             with SQLiteUnitOfWork(holder).transaction():
                 mutation = executor.submit(write)
@@ -846,6 +851,7 @@ class QueryWriteAdmissionTests(unittest.TestCase):
             result = mutation.result(timeout=2)
             observed = later.result(timeout=2)
         self.assertEqual(self.dispatched, [])
+        self.assertIn(False, opened)
         return result, observed
 
     def test_create_commits_before_a_later_writer(self):

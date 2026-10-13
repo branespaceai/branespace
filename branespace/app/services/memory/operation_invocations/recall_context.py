@@ -599,6 +599,7 @@ class _MemoryRecallContextController:
                 command_origin=self._command_origin,
                 vault=self._vault,
                 pre_provider_revalidation=self._revalidate_before_embedding_provider,
+                _mounted_runtime=self._mounted_runtime,
             )
         except BaseException as exc:
             with self._lock:
@@ -701,6 +702,7 @@ class _MemoryRecallContextController:
         final_grant = _inspect_current_memory_recall_authority(
             app_home=self._app_home,
             participant=current.participant,
+            runtime_snapshot=self._mounted_runtime.loading_result,
         )
         if final_grant is not _MemoryOperationAuthorityInspectionState.READY:
             return (
@@ -777,6 +779,7 @@ def _inspect_current_participant(
     grant_state = _inspect_current_memory_recall_authority(
         app_home=app_home,
         participant=current,
+        runtime_snapshot=mounted_runtime.loading_result,
     )
     if grant_state is _MemoryOperationAuthorityInspectionState.DENIED:
         return _CurrentMemoryRecallParticipant(_CurrentMemoryRecallState.DENIED)

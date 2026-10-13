@@ -7,7 +7,7 @@
   .product-shell .agentic-form__eyebrow,
   .product-shell .agentic-form__title,
   .product-shell .agentic-field--goal > .agentic-field__label,
-  .product-shell .agentic-history-card > .agentic-section-heading,
+  .product-shell .agentic-history-title,
   .product-shell .agentic-history-card > .agentic-history-status {
     position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap;
   }
@@ -31,6 +31,7 @@
   .product-shell .agentic-card { width: min(880px, 100%); margin-inline: auto; }
   .product-shell .agentic-history-card,
   .product-shell .agentic-result-card--notice { padding: 0; border: 0; background: transparent; box-shadow: none; }
+  .product-shell .agentic-history-card > .agentic-section-heading { flex-direction: row; justify-content: flex-end; margin-bottom: .5rem; }
   .product-shell .agentic-result-card--notice .agentic-section-heading,
   .product-shell .agentic-result-card--notice .agentic-result-facts { display: none; }
   .product-shell .agentic-session-bar { justify-content: flex-start; padding: 0; margin-bottom: .75rem; border: 0; background: transparent; }

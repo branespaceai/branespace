@@ -9,6 +9,16 @@ from threading import Lock
 
 from branespace.app.services.extensions.runtime.mounted.mount import MountedPluginRuntime
 from branespace.app.services.operational_failures.query import capture_query_failure
+from branespace.app.services.relevance.persistence.operations import (
+    bind_query_storage,
+    matching_query_grants,
+    query_grant_revision,
+    require_retained_query_selection,
+)
+from branespace.app.services.relevance.persistence.projections import (
+    RelevanceProjectionStorage,
+    projection_storage_snapshot,
+)
 from branespace.app.services.relevance.query.preparation_values import (
     RelevanceIndexingNeedsAttention,
     RelevanceIndexingPending,
@@ -21,19 +31,6 @@ from branespace.app.services.relevance.query.preparation_values import (
     _with_query_deadline,
 )
 from branespace.bootstrap.home.paths import resolve_home
-from branespace.data_layer.sqlite.database.manager import (
-    DatabaseSessionFactory,
-    database_path,
-)
-from branespace.data_layer.sqlite.governance.permissions.scoped_store import (
-    read_scoped_permission_grants,
-)
-from branespace.data_layer.sqlite.relevance.projections.store import (
-    SQLiteRelevanceHostProjectionCoordinationStore,
-)
-from branespace.data_layer.sqlite.relevance.queries.store import (
-    RelevanceQueryRouteBusy,
-)
 from branespace.kernel.domain.extensions.domain_record_authorities import (
     DomainRecordAuthorityKind,
 )
@@ -44,7 +41,6 @@ from branespace.kernel.domain.extensions.relevance_declarations import (
 )
 from branespace.kernel.domain.governance.scoped_permissions import (
     ScopedPermissionGrant,
-    ScopedPermissionGrantStatus,
 )
 from branespace.kernel.domain.relevance.query_operations import (
     RelevanceQueryOperationKind,
@@ -55,6 +51,8 @@ from branespace.kernel.domain.relevance.query_v1 import (
     RelevanceQueryRequest,
     RelevanceQueryResponse,
 )
+from branespace.kernel.domain.substrate.storage import CoreStorageUnavailable
+from branespace.kernel.ports.relevance.relevance_queries import RelevanceQueryRouteBusy
 from branespace.kernel.ports.substrate.secrets import SecretVault
 
 from ..runtime.authority_local_readiness import (
@@ -138,7 +136,6 @@ class ProductionRelevanceQueryService(
         app_home: Path,
         plugin_source_roots: Iterable[Path],
         mounted_runtime: MountedPluginRuntime,
-        database_sessions: DatabaseSessionFactory,
         resolve_host_local_execution_binding: (
             RelevanceHostLocalExecutionBindingResolver | None
         ) = None,
@@ -146,6 +143,8 @@ class ProductionRelevanceQueryService(
         vault: SecretVault | None = None,
         runtime_generation: str | None = None,
         now_unix_ms: Callable[[], int] | None = None,
+        storage_provider=None,
+        expected_history=None,
     ) -> None:
         self._app_home = resolve_home(app_home)
         self._plugin_source_roots = tuple(
@@ -168,7 +167,12 @@ class ProductionRelevanceQueryService(
         ):
             raise ValueError("host-local relevance maintenance observation is invalid")
         self._mounted_runtime = mounted_runtime
-        self._database_sessions = database_sessions
+        bind_query_storage(self, provider=storage_provider, expected_history=expected_history)
+        self._projection_storage = RelevanceProjectionStorage(
+            self._app_home,
+            storage_provider=self._storage_provider,
+            expected_history=self._storage_history,
+        )
         self._resolve_host_local_execution_binding = resolve_host_local_execution_binding
         self._host_local_maintenance_pending = host_local_maintenance_pending
         self._vault = vault
@@ -323,9 +327,10 @@ class ProductionRelevanceQueryService(
                 )
                 recovery[operation.operation_id] = (
                     capture_query_failure(
-                        self._app_home,
                         operation,
                         route=resolution.sealed_route,
+                        storage_provider=self._storage_provider,
+                        expected_history=self._storage_history,
                     ),
                     preparation.facts,
                     resolution.sealed_route,
@@ -491,6 +496,7 @@ class ProductionRelevanceQueryService(
                 grant_is_current=lambda grant: self._grant_is_current(
                     grant,
                     expected=discovered.active_grant,
+                    expected_revision=discovered.grant_revision,
                 ),
                 route_is_current=lambda _request, route: self._lane_is_current(
                     discovered,
@@ -552,12 +558,14 @@ class ProductionRelevanceQueryService(
         focus_turn_id: str | None,
     ) -> RelevanceCompletedFocus:
         try:
+            require_retained_query_selection(self)
             return read_completed_relevance_focus(
-                app_home=self._app_home,
                 focus_session_id=focus_session_id,
                 focus_turn_id=focus_turn_id,
+                storage_provider=getattr(self, "_storage_provider", None),
+                expected_history=getattr(self, "_storage_history", None),
             )
-        except RelevanceCompletedFocusUnavailable as exc:
+        except (RelevanceCompletedFocusUnavailable, CoreStorageUnavailable) as exc:
             raise RelevancePreparationUnavailable(
                 "completed conversation focus is unavailable"
             ) from exc
@@ -587,7 +595,7 @@ class ProductionRelevanceQueryService(
         sealed_route: SealedRelevanceRoute,
     ) -> RelevanceHostLocalQueryProjection:
         return resolve_host_local_query_projection(
-            database_sessions=self._database_sessions,
+            storage=self._projection_storage,
             discovered=discovered,
             sealed_route=sealed_route,
             resolver=self._resolve_host_local_execution_binding,
@@ -643,6 +651,7 @@ class ProductionRelevanceQueryService(
                     and self._grant_is_current(
                         discovered.active_grant,
                         expected=discovered.active_grant,
+                        expected_revision=discovered.grant_revision,
                     )
                 ),
                 revalidate_currentness=lambda current_scope, route: (
@@ -681,6 +690,7 @@ class ProductionRelevanceQueryService(
         grant: ScopedPermissionGrant | None,
         *,
         expected: ScopedPermissionGrant | None,
+        expected_revision: int | None = None,
     ) -> bool:
         if (
             type(grant) is not ScopedPermissionGrant
@@ -689,15 +699,15 @@ class ProductionRelevanceQueryService(
         ):
             return False
         try:
-            records = read_scoped_permission_grants(
-                database_path(self._app_home),
+            if expected_revision is not None:
+                return query_grant_revision(self, grant) == expected_revision
+            records = matching_query_grants(
+                self,
                 caller_plugin_id=grant.caller_plugin_id,
                 capability_name=grant.capability_name,
                 risk_class=grant.risk_class,
                 authority_scope_schema_id=grant.authority_scope_schema_id,
                 authority_scope_digest=grant.authority_scope_digest,
-                status=ScopedPermissionGrantStatus.ACTIVE,
-                limit=2,
             )
             return len(records) == 1 and records[0].to_grant() == grant
         except Exception:
@@ -709,6 +719,17 @@ class ProductionRelevanceQueryService(
         *,
         route: SealedRelevanceRoute,
     ) -> bool:
+        if getattr(self, "_storage_provider", None) is not None:
+            try:
+                return any(
+                    current.source == discovered.source
+                    and current.resolution is not None
+                    and current.resolution.sealed_route == route
+                    and current.scope_facts == discovered.scope_facts
+                    for current in self._discover_routes(resolve_grants=False)
+                )
+            except Exception:
+                return False
         if is_message_source(discovered.source):
             try:
                 sources = list_activated_relevance_sources(
@@ -736,13 +757,15 @@ class ProductionRelevanceQueryService(
         ):
             return False
         try:
-            revalidate_domain_record_relevance_route(
-                route,
-                app_home=self._app_home,
-                plugin_source_roots=self._plugin_source_roots,
-                activated=activated,
-                mounted_runtime=self._mounted_runtime,
-            )
+            with projection_storage_snapshot(storage=self._projection_storage) as storage:
+                revalidate_domain_record_relevance_route(
+                    route,
+                    app_home=self._app_home,
+                    storage_session=storage.source.session,
+                    plugin_source_roots=self._plugin_source_roots,
+                    activated=activated,
+                    mounted_runtime=self._mounted_runtime,
+                )
             return (
                 self._scope_facts(
                     source=discovered.source,
@@ -775,10 +798,10 @@ class ProductionRelevanceQueryService(
                 return False
             if host_projection is None:
                 return True
-            with self._database_sessions.readonly() as connection:
-                current = SQLiteRelevanceHostProjectionCoordinationStore(
-                    connection
-                ).get_promoted_for_route(host_projection.maintenance_route_digest)
+            with projection_storage_snapshot(storage=self._projection_storage) as storage:
+                current = storage.projections.get_promoted_for_route(
+                    host_projection.maintenance_route_digest
+                )
             return (
                 current == host_projection.promoted_record
                 and current is not None
@@ -860,13 +883,18 @@ class ProductionRelevanceQueryService(
         request: RelevanceQueryRequest,
         response: RelevanceQueryResponse,
     ) -> bool:
+        try:
+            require_retained_query_selection(self)
+        except CoreStorageUnavailable:
+            return False
         return canonical_claims_are_current(
             app_home=self._app_home,
             plugin_source_roots=self._plugin_source_roots,
-            database_sessions=self._database_sessions,
             source=discovered.source,
             request=request,
             response=response,
+            storage_provider=getattr(self, "_storage_provider", None),
+            expected_history=getattr(self, "_storage_history", None),
         )
 
     def _readiness_invocation_lane(

@@ -2,9 +2,7 @@ from __future__ import annotations
 
 import inspect
 from collections.abc import Callable, Iterable, Mapping
-from contextlib import closing
 from functools import wraps
-from pathlib import Path
 from typing import Any
 
 from branespace.app.runtime.plugins import snapshot_imports as _runtime_snapshot_imports
@@ -20,9 +18,6 @@ from branespace.app.runtime.plugins.snapshot_imports import (
     runtime_entrypoint_target,
     runtime_import_scope,
 )
-from branespace.bootstrap.home.paths import resolve_home
-from branespace.data_layer.sqlite.database.manager import connect_database, database_path
-from branespace.data_layer.sqlite.substrate.events.store import SQLiteEventStore
 from branespace.kernel.domain.agents.memory_aware.memory_aware_primitives import (
     AgentRunMemoryAwareContractValidationError,
 )
@@ -46,6 +41,8 @@ from branespace.kernel.domain.models.model_inference_composites import (
     ModelInferenceCompositeValidationError,
     ModelInferenceDownstreamProviderRequirementDescriptor,
 )
+from branespace.kernel.domain.substrate.storage import CoreHistoryAdmission
+from branespace.kernel.ports.agents.conversation_storage import ConversationStorageProvider
 from branespace.kernel.services.capabilities.provider_contracts import (
     ProviderContractSidecarValidationError,
 )
@@ -95,14 +92,16 @@ class RuntimeProviderValidationError(RuntimeError):
 
 def record_plugin_runtime_observation(
     *,
-    home: Path | None,
+    storage_provider: ConversationStorageProvider,
+    expected_history: CoreHistoryAdmission,
     plugin_id: str,
     hook_id: str,
     signal_name: str,
     kind: str,
     data: Mapping[str, Any] | None = None,
 ) -> PluginRuntimeObservationResult:
-    app_home = resolve_home(home)
+    if storage_provider is None or type(expected_history) is not CoreHistoryAdmission:
+        raise TypeError("Runtime observation requires supplied storage and history.")
     normalized_plugin_id = require_non_empty("plugin_id", plugin_id)
     normalized_hook_id = require_non_empty("hook_id", hook_id)
     normalized_signal_name = validate_app_lifecycle_signal(signal_name)
@@ -120,12 +119,10 @@ def record_plugin_runtime_observation(
         "kind": normalized_kind,
         "data": observation_data,
     }
-    db_path = database_path(app_home)
-    if not db_path.is_file():
-        raise RuntimeError("Branespace home is not initialized; run `branespace init` first.")
-
-    with closing(connect_database(db_path)) as connection:
-        event = SQLiteEventStore(connection).append(
+    with storage_provider.session() as session, session.transaction() as scope:
+        session.require_participants(scope)
+        session.history.require_current(expected_history, scope=scope)
+        event = session.events.append(
             event_type=PLUGIN_RUNTIME_OBSERVATION_RECORDED_EVENT_TYPE,
             actor_id=normalized_plugin_id,
             source=PLUGIN_RUNTIME_OBSERVATION_EVENT_SOURCE,

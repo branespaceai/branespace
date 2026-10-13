@@ -1,7 +1,7 @@
 """Real SQLite owner transitions behind the global indexing failure envelope."""
 
-import shutil
 import tempfile
+from contextlib import contextmanager
 from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
@@ -9,6 +9,7 @@ from unittest import TestCase
 from unittest.mock import patch
 from uuid import uuid4
 
+from branespace.app.runtime.storage.selection import initialize_selected_core
 from branespace.app.services.operational_failures import commands
 from branespace.app.services.operational_failures.recovery import OperationalRecovery
 from branespace.app.services.operational_failures.relevance import (
@@ -32,48 +33,48 @@ from branespace.app.services.relevance.maintenance.runtime import (
     RelevanceExactRecoveryUnavailable,
     promotion_metadata_is_current,
 )
+from branespace.app.services.relevance.persistence.projections import (
+    ProjectionStorageSession,
+    RelevanceProjectionStorage,
+)
 from branespace.app.services.relevance.sources.canonical import canonical_source_corpus_revision
-from branespace.data_layer.sqlite.database.manager import database_path, initialize_database
+from branespace.app.services.relevance.sources.storage import RelevanceSourceStorage
+from branespace.data_layer.sqlite.database.manager import (
+    SQLiteDatabaseSessionFactory,
+    database_path,
+)
 from branespace.data_layer.sqlite.extensions.domain_records.store import (
     SQLiteDomainRecordProjectionStore,
 )
 from branespace.data_layer.sqlite.operational_failures.reporting_health import (
     require_reporting_complete,
 )
-from branespace.data_layer.sqlite.relevance.projections.message_source import (
-    MESSAGE_SOURCE_AUTHORITY_ID,
-    MESSAGE_SOURCE_CORPUS_ID,
-    SQLiteMessageRelevanceSource,
-)
-from branespace.data_layer.sqlite.substrate.events.store import SQLiteEventStore
+from branespace.data_layer.sqlite.operational_failures.store import SQLiteOperationalFailureStore
 from branespace.kernel.domain.relevance.host_projection_jobs import (
     RelevanceHostProjectionLifecycleState as Lifecycle,
+)
+from branespace.kernel.domain.relevance.message_source import (
+    MESSAGE_SOURCE_AUTHORITY_ID,
+    MESSAGE_SOURCE_CORPUS_ID,
 )
 from branespace.kernel.domain.substrate.operational_failures import OperationalStatusUnavailable
 from tests.integration.relevance.maintenance import test_service as fixtures
 from tests.integration.relevance.maintenance._fixtures import metadata
+from tests.support.substrate.home import sqlite_storage_provider
 
 
 class RelevanceOperationalFailureTests(TestCase):
-    @classmethod
-    def setUpClass(cls):
-        baseline = tempfile.TemporaryDirectory()
-        cls.addClassCleanup(baseline.cleanup)
-        cls.baseline = Path(baseline.name)
-        initialize_database(cls.baseline)
-
     def setUp(self):
         directory = tempfile.TemporaryDirectory()
         self.addCleanup(directory.cleanup)
         self.home = Path(directory.name)
-        database_path(self.home).parent.mkdir(parents=True, exist_ok=True)
-        shutil.copyfile(database_path(self.baseline), database_path(self.home))
+        initialize_selected_core(self.home)
         # This owner harness supplies a synthetic source, while all coordination
         # and failure observations below use the real SQLite stores.
         self.source_revision = 1
         source = patch(
             "branespace.app.services.relevance.maintenance.runtime.canonical_source_corpus_revision",
-            side_effect=lambda *_: self.source_revision,
+            side_effect=lambda *_, storage=None: self.source_revision,
         )
         source.start()
         self.addCleanup(source.stop)
@@ -91,8 +92,8 @@ class RelevanceOperationalFailureTests(TestCase):
             action_id=failure.actions[0].action_id,
             request_id=str(uuid4()),
         )
-        with commands.operational_connection(self.home) as connection:
-            service, transactions, _ = commands.service_for_connection(connection)
+        with sqlite_storage_provider(self.home).session() as storage:
+            service, transactions, _ = commands.service_for_session(storage)
             with transactions.transaction() as scope:
                 service.request_recovery(
                     **values, operation_id=failure.actions[0].target_id, scope=scope
@@ -107,7 +108,9 @@ class RelevanceOperationalFailureTests(TestCase):
                 acquisition_generation=record.acquisition_generation,
             )
         self.assertEqual(attempt.state, State.RETRY)
-        failure = commands.read_active_failure(self.home, problem_key(record))
+        failure = commands.read_active_failure(
+            problem_key(record), storage_provider=sqlite_storage_provider(self.home)
+        )
         self.assertIsNotNone(failure)
         self.assertNotIn("secret-canary", str(failure.payload()))
         return failure
@@ -133,7 +136,12 @@ class RelevanceOperationalFailureTests(TestCase):
                 first.job_id,
             ),
         )
-        self.assertEqual(commands.read_active_failure(self.home, failure.problem_key).revision, 1)
+        self.assertEqual(
+            commands.read_active_failure(
+                failure.problem_key, storage_provider=sqlite_storage_provider(self.home)
+            ).revision,
+            1,
+        )
         # Recovery can use the owner's declared operations without its private state.
         public_owner = SimpleNamespace(
             read_recovery_record=service.read_recovery_record,
@@ -149,8 +157,16 @@ class RelevanceOperationalFailureTests(TestCase):
         self.assertEqual(evidence[0].target_id, first.job_id)
         self.assertEqual(self._record(first.job_id).lifecycle_state, Lifecycle.PROMOTED)
         self.assertEqual(self._record(other.job_id).acquisition_generation, 0)
-        self.assertIsNone(commands.read_active_failure(self.home, failure.problem_key))
-        self.assertIsNotNone(commands.read_active_failure(self.home, problem_key(other)))
+        self.assertIsNone(
+            commands.read_active_failure(
+                failure.problem_key, storage_provider=sqlite_storage_provider(self.home)
+            )
+        )
+        self.assertIsNotNone(
+            commands.read_active_failure(
+                problem_key(other), storage_provider=sqlite_storage_provider(self.home)
+            )
+        )
 
     def test_stale_recovery_action_and_changed_route_dispatch_nothing(self):
         first = self._create(metadata(1), target=1)
@@ -170,7 +186,9 @@ class RelevanceOperationalFailureTests(TestCase):
         self.assertEqual(service.run_once().state, State.RETRY)
         service.unknown_on_recovery = True
         self.assertEqual(service.run_once().state, State.OUTCOME_UNKNOWN)
-        failure = commands.read_active_failure(self.home, problem_key(first))
+        failure = commands.read_active_failure(
+            problem_key(first), storage_provider=sqlite_storage_provider(self.home)
+        )
         self.assertEqual(failure.outcome, "outcome_unknown")
         self.assertEqual(failure.actions[0].mode, "reconcile")
         before = self._record(first.job_id)
@@ -194,13 +212,16 @@ class RelevanceOperationalFailureTests(TestCase):
                 failure.observation,
                 evidence=(replace(failure.evidence[0], revision="newer-canonical-observation"),),
             ),
+            storage_provider=sqlite_storage_provider(self.home),
         )
         with patch(
             "branespace.app.services.operational_failures.relevance.capture_active_failure",
             return_value=captured,
         ):
             self.assertEqual(service.run_once().state, State.PROMOTED)
-        retained = commands.read_active_failure(self.home, failure.problem_key)
+        retained = commands.read_active_failure(
+            failure.problem_key, storage_provider=sqlite_storage_provider(self.home)
+        )
         self.assertEqual(retained.revision, newer.revision)
         self.assertTrue(
             current_promotion_proves_resolution(service, self._record(first.job_id), retained)
@@ -218,12 +239,19 @@ class RelevanceOperationalFailureTests(TestCase):
             service.run_once()
         calls = len(service.requests)
         with patch.object(
-            commands, "read_active_failure", side_effect=RuntimeError("private-read-error")
+            SQLiteOperationalFailureStore,
+            "get_active",
+            side_effect=RuntimeError("private-read-error"),
         ) as read:
             self.assertEqual(service.run_once().state, State.PROMOTED)
-        read.assert_called_once_with(self.home, failure.problem_key)
+        read.assert_called_once_with(failure.problem_key)
         self.assertEqual(len(service.requests), calls)
-        self.assertEqual(commands.read_active_failure(self.home, failure.problem_key), failure)
+        self.assertEqual(
+            commands.read_active_failure(
+                failure.problem_key, storage_provider=sqlite_storage_provider(self.home)
+            ),
+            failure,
+        )
         require_reporting_complete(self.home)
 
     def test_failed_resolution_checks_retain_failure_without_poisoning_reporting(self):
@@ -259,7 +287,10 @@ class RelevanceOperationalFailureTests(TestCase):
                 self.assertEqual(attempt.state, State.PROMOTED)
                 self.assertEqual(len(owner.requests), calls)
                 self.assertEqual(
-                    commands.read_active_failure(self.home, failure.problem_key), failure
+                    commands.read_active_failure(
+                        failure.problem_key, storage_provider=sqlite_storage_provider(self.home)
+                    ),
+                    failure,
                 )
                 require_reporting_complete(self.home)
                 self.assertIn("stage=report_resolution", diagnostic.output[0])
@@ -267,7 +298,11 @@ class RelevanceOperationalFailureTests(TestCase):
 
                 report_maintenance_attempt(owner, attempt, captured=failure)
 
-                self.assertIsNone(commands.read_active_failure(self.home, failure.problem_key))
+                self.assertIsNone(
+                    commands.read_active_failure(
+                        failure.problem_key, storage_provider=sqlite_storage_provider(self.home)
+                    )
+                )
                 self.assertEqual(len(owner.requests), calls)
                 require_reporting_complete(self.home)
 
@@ -309,14 +344,22 @@ class RelevanceOperationalFailureTests(TestCase):
             )
         with self.assertRaises(OperationalStatusUnavailable):
             require_reporting_complete(self.home)
-        self.assertIsNone(commands.read_active_failure(self.home, problem_key(original)))
+        self.assertIsNone(
+            commands.read_active_failure(
+                problem_key(original), storage_provider=sqlite_storage_provider(self.home)
+            )
+        )
         self.assertEqual(owner.requests, [])
 
     def test_startup_imports_only_retained_uncertainty_and_is_idempotent(self):
         first = self._create(metadata(1), target=1)
         service = fixtures._MaintenanceHarness(home=self.home, current_revision=1)
         self.assertTrue(reconcile_existing_indexing_failures(service))
-        self.assertIsNone(commands.read_active_failure(self.home, problem_key(first)))
+        self.assertIsNone(
+            commands.read_active_failure(
+                problem_key(first), storage_provider=sqlite_storage_provider(self.home)
+            )
+        )
         service.fail_next_execute = True
         service.unknown_on_recovery = True
         with patch(
@@ -324,13 +367,24 @@ class RelevanceOperationalFailureTests(TestCase):
         ):
             service.run_once()
             service.run_once()
-        self.assertIsNone(commands.read_active_failure(self.home, problem_key(first)))
+        self.assertIsNone(
+            commands.read_active_failure(
+                problem_key(first), storage_provider=sqlite_storage_provider(self.home)
+            )
+        )
         calls = len(service.requests)
         self.assertTrue(reconcile_existing_indexing_failures(service))
-        failure = commands.read_active_failure(self.home, problem_key(first))
+        failure = commands.read_active_failure(
+            problem_key(first), storage_provider=sqlite_storage_provider(self.home)
+        )
         self.assertEqual(failure.outcome, "outcome_unknown")
         self.assertTrue(reconcile_existing_indexing_failures(service))
-        self.assertEqual(commands.read_active_failure(self.home, failure.problem_key), failure)
+        self.assertEqual(
+            commands.read_active_failure(
+                failure.problem_key, storage_provider=sqlite_storage_provider(self.home)
+            ),
+            failure,
+        )
         self.assertEqual(len(service.requests), calls)
 
     def test_missing_grant_stops_exact_retry_before_acquisition(self):
@@ -356,7 +410,10 @@ class RelevanceOperationalFailureTests(TestCase):
         self.assertEqual(self._record(record.job_id).lifecycle_state, Lifecycle.PROMOTED)
         calls = len(owner.requests)
         recovery = OperationalRecovery(
-            home=self.home, mounted_runtime=None, maintenance_service=owner
+            storage_provider=sqlite_storage_provider(self.home),
+            home=self.home,
+            mounted_runtime=None,
+            maintenance_service=owner,
         )
         with (
             patch.object(recovery, "require_current_plugin"),
@@ -377,7 +434,10 @@ class RelevanceOperationalFailureTests(TestCase):
         failure = self._fail_before_dispatch(owner, record)
         values = self._pending(failure)
         recovery = OperationalRecovery(
-            home=self.home, mounted_runtime=None, maintenance_service=owner
+            storage_provider=sqlite_storage_provider(self.home),
+            home=self.home,
+            mounted_runtime=None,
+            maintenance_service=owner,
         )
         before = self._record(record.job_id)
         with (
@@ -386,7 +446,7 @@ class RelevanceOperationalFailureTests(TestCase):
         ):
             result = recovery.recover(**values)
             with (
-                commands.operational_connection(self.home) as connection,
+                SQLiteDatabaseSessionFactory(database_path(self.home)).existing() as connection,
                 self.assertRaises(OperationalStatusUnavailable),
             ):
                 recovery._admit(
@@ -409,11 +469,15 @@ class RelevanceOperationalFailureTests(TestCase):
                 failure.observation,
                 evidence=(replace(failure.evidence[0], revision="new-observation"),),
             ),
+            storage_provider=sqlite_storage_provider(self.home),
         )
         for _ in range(4):
             owner.run_once()
         recovery = OperationalRecovery(
-            home=self.home, mounted_runtime=None, maintenance_service=owner
+            storage_provider=sqlite_storage_provider(self.home),
+            home=self.home,
+            mounted_runtime=None,
+            maintenance_service=owner,
         )
         with patch.object(recovery, "require_current_plugin"):
             result = recovery.recover(**values)
@@ -445,7 +509,10 @@ class RelevanceOperationalFailureTests(TestCase):
         for _ in range(4):
             owner.run_once()
         recovery = OperationalRecovery(
-            home=self.home, mounted_runtime=None, maintenance_service=owner
+            storage_provider=sqlite_storage_provider(self.home),
+            home=self.home,
+            mounted_runtime=None,
+            maintenance_service=owner,
         )
         inspect = recovery._inspect
         validated_jobs = []
@@ -456,10 +523,10 @@ class RelevanceOperationalFailureTests(TestCase):
             self.source_revision = 2
             return proof
 
-        def validate_in_writer(connection, current):
-            self.assertTrue(connection.in_transaction)
+        def validate_in_writer(current, *, storage):
+            self.assertTrue(storage.source.session._connection.in_transaction)
             validated_jobs.append(current.job_id)
-            return promotion_metadata_is_current(connection, current)
+            return promotion_metadata_is_current(current, storage=storage)
 
         with (
             patch.object(recovery, "require_current_plugin"),
@@ -494,22 +561,26 @@ class RelevanceOperationalFailureTests(TestCase):
 class CanonicalRelevanceRevisionTests(TestCase):
     """Exercise real canonical source facts without replacing the revision reader."""
 
-    setUpClass = classmethod(RelevanceOperationalFailureTests.setUpClass.__func__)
     _create = fixtures.HostProjectionMaintenanceServiceTests._create
     _record = fixtures.HostProjectionMaintenanceServiceTests._record
     _fail_before_dispatch = RelevanceOperationalFailureTests._fail_before_dispatch
 
     def setUp(self):
+        from branespace.app.runtime.storage.selection import initialize_selected_core
         from branespace.bootstrap.home.paths import ensure_home
 
         directory = tempfile.TemporaryDirectory()
         self.addCleanup(directory.cleanup)
         self.root = Path(directory.name)
         self.home = ensure_home(self.root / "home")
-        database_path(self.home).parent.mkdir(parents=True, exist_ok=True)
-        shutil.copyfile(database_path(self.baseline), database_path(self.home))
+        initialize_selected_core(self.home)
+        self.provider = sqlite_storage_provider(self.home)
+        self.storage = RelevanceProjectionStorage(self.home, storage_provider=self.provider)
 
     def test_domain_record_recovery_uses_corpus_revision_and_fences_new_writes(self):
+        from branespace.app.services.extensions.domain_records.authority import (
+            CoreLocalRecordStorage,
+        )
         from branespace.app.services.extensions.domain_records.catalog import (
             list_activated_domain_record_types,
         )
@@ -527,6 +598,7 @@ class CanonicalRelevanceRevisionTests(TestCase):
         (activated,) = list_activated_domain_record_types(
             app_home=self.home, plugin_source_roots=(source_root,)
         )
+        record_storage = CoreLocalRecordStorage(self.home, provider=self.provider)
 
         def create_record():
             action = str(uuid4())
@@ -540,22 +612,26 @@ class CanonicalRelevanceRevisionTests(TestCase):
                 declaration_digest=activated.declaration_digest,
                 action_id=action,
                 document={"title": "Canonical source", "note": "Revision regression"},
+                storage=record_storage,
             )
 
         create_record()
         create_record()
         record = self._create(metadata(1, source_plugin_id=PLUGIN_ID), target=2)
-        with commands.operational_connection(self.home) as connection:
-            revision, event_sequence = SQLiteDomainRecordProjectionStore(
-                connection
-            ).corpus_revision()
+        with self.storage.open(readonly=True) as storage, storage.snapshot():
+            revision, event_sequence = storage.source.domain_records.corpus_revision()
             self.assertEqual(revision, 2)
             self.assertGreater(event_sequence, revision)
-            self.assertEqual(canonical_source_corpus_revision(connection, record), revision)
+            self.assertEqual(
+                canonical_source_corpus_revision(record, storage=storage.source), revision
+            )
         owner = fixtures._MaintenanceHarness(home=self.home, current_revision=revision)
         failure = self._fail_before_dispatch(owner, record)
         recovery = OperationalRecovery(
-            home=self.home, mounted_runtime=None, maintenance_service=owner
+            storage_provider=sqlite_storage_provider(self.home),
+            home=self.home,
+            mounted_runtime=None,
+            maintenance_service=owner,
         )
         with patch.object(recovery, "require_current_plugin"):
             result = recovery.recover(
@@ -565,33 +641,58 @@ class CanonicalRelevanceRevisionTests(TestCase):
                 request_id=str(uuid4()),
             )
         self.assertTrue(result.resolved)
-        self.assertIsNone(commands.read_active_failure(self.home, failure.problem_key))
+        self.assertIsNone(
+            commands.read_active_failure(
+                failure.problem_key, storage_provider=sqlite_storage_provider(self.home)
+            )
+        )
         promoted = self._record(record.job_id)
-        with commands.operational_connection(self.home) as connection:
-            self.assertTrue(promotion_metadata_is_current(connection, promoted))
+        with self.storage.open(readonly=True) as storage, storage.snapshot():
+            self.assertTrue(promotion_metadata_is_current(promoted, storage=storage))
         advance = SQLiteDomainRecordProjectionStore.advance_corpus_revision
+        transaction = record_storage.transaction
+        writer_storage = []
         writer_revisions = []
+
+        @contextmanager
+        def observe_writer(session):
+            selected = ProjectionStorageSession(RelevanceSourceStorage(session=session))
+            with transaction(session) as scope:
+                writer_storage.append(selected)
+                try:
+                    yield scope
+                finally:
+                    writer_storage.pop()
 
         def advance_and_check_writer(store, **values):
             revision = advance(store, **values)
             connection = store._connection
             self.assertTrue(connection.in_transaction)
+            (selected,) = writer_storage
+            self.assertIs(selected.source.session._connection, connection)
             # A fresh session sees revision 2 until this real create commits.
-            with commands.operational_connection(self.home, readonly=True) as reader:
-                self.assertEqual(canonical_source_corpus_revision(reader, promoted), 2)
-            self.assertEqual(canonical_source_corpus_revision(connection, promoted), 3)
-            self.assertFalse(promotion_metadata_is_current(connection, promoted))
+            with self.storage.open(readonly=True) as reader, reader.snapshot():
+                self.assertEqual(
+                    canonical_source_corpus_revision(promoted, storage=reader.source), 2
+                )
+            self.assertEqual(canonical_source_corpus_revision(promoted, storage=selected.source), 3)
+            self.assertFalse(promotion_metadata_is_current(promoted, storage=selected))
             writer_revisions.append(revision)
             return revision
 
-        with patch.object(
-            SQLiteDomainRecordProjectionStore, "advance_corpus_revision", advance_and_check_writer
+        with (
+            patch.object(record_storage, "transaction", observe_writer),
+            patch.object(
+                SQLiteDomainRecordProjectionStore,
+                "advance_corpus_revision",
+                advance_and_check_writer,
+            ),
         ):
             create_record()
         self.assertEqual(writer_revisions, [3])
-        with commands.operational_connection(self.home) as connection:
-            self.assertEqual(canonical_source_corpus_revision(connection, promoted), 3)
-            self.assertFalse(promotion_metadata_is_current(connection, promoted))
+        with self.storage.open(readonly=True) as storage, storage.snapshot():
+            self.assertEqual(canonical_source_corpus_revision(promoted, storage=storage.source), 3)
+            self.assertFalse(promotion_metadata_is_current(promoted, storage=storage))
 
     def test_message_source_uses_corpus_revision_not_event_sequence(self):
         record = SimpleNamespace(
@@ -602,8 +703,8 @@ class CanonicalRelevanceRevisionTests(TestCase):
                 }
             )
         )
-        with commands.operational_connection(self.home) as connection:
-            events = SQLiteEventStore(connection)
+        with self.storage.open() as storage, storage.transaction():
+            events = storage.source.events
             for _ in range(2):
                 events.append(event_type="test.unrelated", source="test", actor_id=None, payload={})
             for revision in (1, 2):
@@ -619,8 +720,10 @@ class CanonicalRelevanceRevisionTests(TestCase):
                     },
                 )
                 self.assertEqual(
-                    SQLiteMessageRelevanceSource(connection).current_revision(),
+                    storage.source.messages.current_revision(),
                     (revision, accepted.sequence),
                 )
                 self.assertGreater(accepted.sequence, revision)
-                self.assertEqual(canonical_source_corpus_revision(connection, record), revision)
+                self.assertEqual(
+                    canonical_source_corpus_revision(record, storage=storage.source), revision
+                )

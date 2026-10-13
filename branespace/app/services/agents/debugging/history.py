@@ -2,11 +2,12 @@
 
 from __future__ import annotations
 
-from contextlib import closing
-
-from branespace.app.services.agents.debugging.attribution import require_profile_lineage
+from branespace.app.services.agents.debugging.history_facts import (
+    profile_run_facts,
+    require_profile_lineage,
+)
 from branespace.app.services.agents.runs.function_tools.inspection.runs import (
-    inspect_function_tool_run_in_transaction,
+    inspect_function_tool_run_in_storage,
 )
 from branespace.app.services.agents.runs.sequential.callbacks.model.contracts import (
     SEQUENTIAL_MODEL_INPUT_SELECTION_EVENT_TYPE,
@@ -14,23 +15,12 @@ from branespace.app.services.agents.runs.sequential.callbacks.model.contracts im
 from branespace.app.services.agents.runs.sequential.inspection.inspection import (
     SequentialAgentRunInspector,
 )
-from branespace.app.services.agents.runs.sequential.inspection.sqlite import (
-    SEQUENTIAL_SQLITE_INSPECTION_VOCABULARY,
-    sequential_inspection_snapshot_from_sqlite_rows,
+from branespace.app.services.agents.runs.sequential.inspection.selected import read_run_rows
+from branespace.app.services.agents.runs.sequential.inspection.snapshot import (
+    sequential_inspection_snapshot_from_rows,
     validate_sequential_inspection_move_chunk,
 )
 from branespace.bootstrap.home.paths import resolve_home
-from branespace.data_layer.sqlite.agents.conversation_turns.debugging import (
-    MAX_DEBUG_MOVES,
-    profile_model_round_facts,
-    profile_run_facts,
-    recent_profile_turn_ids,
-)
-from branespace.data_layer.sqlite.agents.delegations.inspection import (
-    SQLiteSequentialInspectionReader,
-)
-from branespace.data_layer.sqlite.database.manager import connect_readonly_database, database_path
-from branespace.data_layer.sqlite.transactions.snapshots import sqlite_read_snapshot
 from branespace.kernel.domain.agents.runs.agent_run_primitives import AGENT_RUN_EVENT_SOURCE
 from branespace.kernel.domain.agents.sequential.contracts.sequential_contracts import (
     validate_agent_run_sequential_model_input_selection_payload,
@@ -56,57 +46,65 @@ class AgentDebugHistoryUnavailable(RuntimeError):
     """The durable metadata does not establish one coherent scoped history."""
 
 
-def recent_profile_runs(home, preset_id, limit=20):
+MAX_DEBUG_MOVES = 256
+
+
+def recent_profile_runs(home, preset_id, limit=20, *, storage_provider, expected_history=None):
+    if storage_provider is None:
+        raise TypeError("Debugger history requires selected storage.")
     try:
         home = resolve_home(home)
-        with (
-            closing(connect_readonly_database(database_path(home))) as connection,
-            sqlite_read_snapshot(connection),
-        ):
-            turn_ids = recent_profile_turn_ids(
-                connection,
-                preset_id=preset_id,
-                authority_scope=f"app_home:{home}",
-                limit=limit,
+        if type(limit) is not int or not 1 <= limit <= 20:
+            raise ValueError("agent_debug_history_limit_invalid")
+        with storage_provider.session(readonly=True) as storage, storage.read_snapshot():
+            history = storage.history.require_current(expected_history)
+            links = storage.profile_history.recent_runs(
+                preset_id=preset_id, authority_scope=f"app_home:{home}", limit=limit
             )
+            if len(links) > limit or len({link.turn_id for link in links}) != len(links):
+                raise ValueError("agent_debug_history_limit_invalid")
+            storage.history.require_current(history)
         results = []
         # Each Run is coherent. The overview does not claim one global instant;
         # release reader custody between Runs so writers can make progress.
-        for turn_id in turn_ids:
-            with (
-                closing(connect_readonly_database(database_path(home))) as connection,
-                sqlite_read_snapshot(connection),
-            ):
+        for link in links:
+            with storage_provider.session(readonly=True) as storage, storage.read_snapshot():
+                storage.history.require_current(history)
                 facts = profile_run_facts(
-                    connection,
-                    preset_id=preset_id,
-                    turn_id=turn_id,
+                    storage,
+                    link,
                     authority_scope=f"app_home:{home}",
                     selection_event_type=SEQUENTIAL_MODEL_INPUT_SELECTION_EVENT_TYPE,
+                    move_limit=MAX_DEBUG_MOVES,
                 )
-                results.append(_run(connection, home, preset_id, facts))
+                results.append(_run(storage, home, preset_id, facts))
+                storage.history.require_current(history)
         return tuple(results)
     except Exception:
         raise AgentDebugHistoryUnavailable("agent_debug_history_unavailable") from None
 
 
-def profile_model_round(home, preset_id, move_id):
+def profile_model_round(home, preset_id, move_id, *, storage_provider, expected_history=None):
+    if storage_provider is None:
+        raise TypeError("Debugger history requires selected storage.")
     try:
         home = resolve_home(home)
-        with (
-            closing(connect_readonly_database(database_path(home))) as connection,
-            sqlite_read_snapshot(connection),
-        ):
-            facts = profile_model_round_facts(
-                connection,
-                preset_id=preset_id,
-                authority_scope=f"app_home:{home}",
-                move_id=move_id,
-                selection_event_type=SEQUENTIAL_MODEL_INPUT_SELECTION_EVENT_TYPE,
+        with storage_provider.session(readonly=True) as storage, storage.read_snapshot():
+            history = storage.history.require_current(expected_history)
+            link = storage.profile_history.for_model_move(
+                preset_id=preset_id, authority_scope=f"app_home:{home}", move_id=move_id
             )
-            if facts is None:
+            if link is None:
                 return None
-            run = _run(connection, home, preset_id, facts)
+            facts = profile_run_facts(
+                storage,
+                link,
+                authority_scope=f"app_home:{home}",
+                selection_event_type=SEQUENTIAL_MODEL_INPUT_SELECTION_EVENT_TYPE,
+                move_limit=MAX_DEBUG_MOVES,
+            )
+            run = _run(storage, home, preset_id, facts)
+            storage.history.require_current(history)
         return next(
             (
                 {**{key: value for key, value in run.items() if key != "rounds"}, "round": item}
@@ -120,30 +118,24 @@ def profile_model_round(home, preset_id, move_id):
 
 
 class _TransactionReader:
-    def __init__(self, connection, home):
-        self._connection = connection
-        self._reader = SQLiteSequentialInspectionReader(
-            database_path(home),
-            vocabulary=SEQUENTIAL_SQLITE_INSPECTION_VOCABULARY,
-        )
+    def __init__(self, storage):
+        self._storage = storage
 
     def read_sequential_inspection_snapshot(self, **values):
-        rows = self._reader.read_in_transaction(
-            self._connection,
-            **values,
-            move_chunk_validator=validate_sequential_inspection_move_chunk,
+        rows = read_run_rows(
+            self._storage, **values, validate_moves=validate_sequential_inspection_move_chunk
         )
-        return None if rows is None else sequential_inspection_snapshot_from_sqlite_rows(rows)
+        return None if rows is None else sequential_inspection_snapshot_from_rows(rows)
 
 
-def _run(connection, home, preset_id, facts):
+def _run(storage, home, preset_id, facts):
     turn, job, run = facts.turn, facts.job, facts.run
     metadata = validate_recorded_sequential_agent_run_job_metadata(job.payload)
     require_profile_lineage(turn, facts.accepted, job, preset_id, metadata)
     function_tools = turn.execution_profile in AGENT_RUN_FUNCTION_TOOL_EXECUTION_PROFILES
     if function_tools:
-        result = inspect_function_tool_run_in_transaction(
-            connection, home=home, job_id=job.id, page_limit=MAX_DEBUG_MOVES
+        result = inspect_function_tool_run_in_storage(
+            storage, home=home, job_id=job.id, page_limit=MAX_DEBUG_MOVES
         )
         record = None if result is None else result["record"]
         if record is None or (record["turn_id"], record["session_id"]) != (
@@ -153,7 +145,7 @@ def _run(connection, home, preset_id, facts):
             raise ValueError
         page = record["moves"]
     else:
-        result = SequentialAgentRunInspector(_TransactionReader(connection, home)).inspect(
+        result = SequentialAgentRunInspector(_TransactionReader(storage)).inspect(
             job_id=job.id,
             page_limit=MAX_DEBUG_MOVES,
         )

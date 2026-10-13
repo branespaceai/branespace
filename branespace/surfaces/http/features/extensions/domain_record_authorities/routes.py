@@ -17,6 +17,7 @@ from branespace.surfaces.http.features.extensions.plugin_management.routes impor
 from .contracts import (
     DomainRecordAuthorityEndpointConflict,
     DomainRecordAuthorityEndpointNotFound,
+    DomainRecordAuthorityEndpointOutcomeUnknown,
     DomainRecordAuthorityEndpointRejected,
     DomainRecordAuthorityEndpointUnavailable,
 )
@@ -116,6 +117,11 @@ def _call(services: HttpServices, operation):
         raise_http_error(422, "Domain-record authority selection was rejected.")
     except DomainRecordAuthorityEndpointConflict:
         raise_http_error(409, "Domain-record authority selection revision conflicted.")
+    except DomainRecordAuthorityEndpointOutcomeUnknown:
+        raise_http_error(
+            503,
+            "Domain-record authority selection outcome is unconfirmed. Inspect before retrying.",
+        )
     except DomainRecordAuthorityEndpointUnavailable:
         raise_http_error(503, "Domain-record authority is temporarily unavailable.")
 

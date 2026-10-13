@@ -20,6 +20,7 @@ from tests.integration.agents.function_tool_preparation.profiles import (
 from tests.integration.governance.channels import test_conversation_host as conversation
 from tests.integration.governance.channels import test_run_start as startup
 from tests.support.extensions.mcp_gateway import fault_server, reply, tool
+from tests.support.substrate.home import sqlite_storage_provider
 
 
 class ChannelCatalogReadinessTests(unittest.TestCase):
@@ -286,7 +287,9 @@ class ChannelCatalogReadinessTests(unittest.TestCase):
                             )
                         else:
                             with (
-                                _channel_records(f.h.home) as (authority, tx),
+                                _channel_records(
+                                    sqlite_storage_provider(f.h.home), readonly=False
+                                ) as (authority, tx),
                                 tx.transaction() as s,
                             ):
                                 authority.transition_route(
@@ -329,7 +332,13 @@ class ChannelCatalogReadinessTests(unittest.TestCase):
         def revoke_then_mark(context, commitment):
             self.assertFalse(changed)
             changed.append(True)
-            with _channel_records(f.h.home) as (authority, tx), tx.transaction() as scope:
+            with (
+                _channel_records(sqlite_storage_provider(f.h.home), readonly=False) as (
+                    authority,
+                    tx,
+                ),
+                tx.transaction() as scope,
+            ):
                 authority.transition_route(
                     f.transport.binding.route_id,
                     expected_revision=f.transport.binding.revision,

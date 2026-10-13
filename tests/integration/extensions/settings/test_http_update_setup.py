@@ -4,11 +4,10 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 import unittest
 from contextlib import closing
 from dataclasses import replace
-from pathlib import Path
-from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
@@ -18,16 +17,7 @@ from branespace.app.server.features.extensions.update_setup.endpoint import AppU
 from branespace.app.services.agents.sequential_presets import function_tool_grant_reviews
 from branespace.app.services.extensions.management.settings import replace_plugin_settings
 from branespace.app.services.extensions.management.update_setup.service import UpdateSetupInspection
-from branespace.data_layer.sqlite.agents.sequential_presets.store import (
-    SQLiteSequentialAgentRunCompositionPresetStore,
-)
-from branespace.data_layer.sqlite.database.manager import (
-    connect_existing_database,
-    connect_readonly_database,
-    initialize_database,
-)
-from branespace.data_layer.sqlite.substrate.events.store import SQLiteEventStore
-from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
+from branespace.data_layer.sqlite.database.manager import connect_readonly_database
 from branespace.kernel.domain.agents.presets.composition_presets import new_preset_id
 from branespace.kernel.domain.agents.presets.sequential_composition_presets import (
     SEQUENTIAL_AGENT_RUN_FUNCTION_TOOL_PRESET_FAMILY,
@@ -44,6 +34,7 @@ from tests.integration.agents.function_tool_preparation.profiles import (
 from tests.integration.agents.function_tools.profiles.test_saved_presets import document
 from tests.integration.extensions.settings import test_update_setup as setup_fixture
 from tests.support.http.fakes import FakeAuthorityVerifier, StaticStatusService
+from tests.support.substrate.home import sqlite_storage_provider
 
 ORIGIN = "http://127.0.0.1:5173"
 PRESENTER = "10000000-0000-4000-8000-000000000001"
@@ -63,18 +54,10 @@ AUTHORITY_INSPECTION = (
 
 
 class HttpUpdateSetupTests(unittest.TestCase):
-    @classmethod
-    def setUpClass(cls):
-        cls.baseline_directory = TemporaryDirectory(prefix="http-update-setup-baseline-")
-        cls.baseline_path = initialize_database(Path(cls.baseline_directory.name))
-
-    @classmethod
-    def tearDownClass(cls):
-        cls.baseline_directory.cleanup()
+    fixture_type = setup_fixture.UpdateSetupInspectionTests
 
     def setUp(self):
-        self.fixture = setup_fixture.UpdateSetupInspectionTests(methodName="runTest")
-        self.fixture.baseline_path = self.baseline_path
+        self.fixture = self.fixture_type(methodName="runTest")
         self.fixture.setUp()
         self.addCleanup(self.fixture.doCleanups)
         self.registry = Mock()
@@ -82,6 +65,7 @@ class HttpUpdateSetupTests(unittest.TestCase):
         self.reviews = Mock()
         self.reviews.inspect_status.return_value = self.grants("active")
         self.inspection = UpdateSetupInspection(
+            storage_provider=self.fixture.provider,
             home=self.fixture.home,
             plugin_source_roots=(self.fixture.sources,),
             function_tool_reviews=self.reviews,
@@ -120,12 +104,12 @@ class HttpUpdateSetupTests(unittest.TestCase):
             return hashlib.sha256(database.serialize()).hexdigest()
 
     def agent(self, *, name="Agent"):
-        with closing(connect_existing_database(self.fixture.path)) as database:
+        with self.fixture.provider.session() as session:
             return (
                 SequentialAgentRunCompositionPresetService(
-                    presets=SQLiteSequentialAgentRunCompositionPresetStore(database),
-                    events=SQLiteEventStore(database),
-                    transactions=SQLiteUnitOfWork(database),
+                    presets=session.agent_profile_presets,
+                    events=session.events,
+                    transactions=session.transactions,
                 )
                 .create(
                     preset_id=new_preset_id(),
@@ -236,9 +220,11 @@ class HttpUpdateSetupTests(unittest.TestCase):
         self.assertEqual(row["reason_codes"], ["settings_release_changed"])
         self.assertNotIn("Saved private setting", result.text)
         self.assertEqual(self.database_digest(), before)
+
         self.assertEqual(self.reviews.mock_calls, [])
 
         replace_plugin_settings(
+            storage_provider=self.fixture.provider,
             home=self.fixture.home,
             plugin_source_roots=(self.fixture.sources,),
             plugin_id=setup_fixture.MODEL,
@@ -252,6 +238,24 @@ class HttpUpdateSetupTests(unittest.TestCase):
         self.assertTrue(refreshed.json()["complete"])
         self.assertEqual(refreshed.json()["items"][0]["state"], "ready")
         self.assertNotIn("New private setting", refreshed.text)
+        self.assertEqual(self.database_digest(), before)
+
+    def test_retained_relevance_dependency_is_reported_without_starting_or_changing_work(self):
+        record = self.fixture.retained_relevance()
+        source_id = record.authorization.payload["source_plugin_id"]
+        owner = self.fixture.relevance_owner(record)
+        self.inspection.maintenance = owner
+        before = self.database_digest()
+        result = self.get(ids=(setup_fixture.MODEL,))
+        self.assertEqual(result.status_code, 200, result.text)
+        row = next(
+            item for item in result.json()["items"] if item["owner_kind"] == "semantic_indexing"
+        )
+        self.assertEqual(row["owner_id"], source_id)
+        self.assertEqual(row["state"], "permissions")
+        self.assertEqual(set(row["dependency_plugin_ids"]), {source_id, setup_fixture.MODEL})
+        self.assertFalse(result.json()["complete"])
+        owner.inspect.assert_called_once_with(source_plugin_ids=frozenset({source_id}))
         self.assertEqual(self.database_digest(), before)
 
     def test_cold_catalog_filters_unrelated_update_but_keeps_computer_dependents(self):
@@ -386,6 +390,23 @@ class HttpUpdateSetupTests(unittest.TestCase):
         self.assertNotIn("items", result.json())
         self.reviews.inspect_status.assert_called_once()
 
+    def test_inventory_read_failure_is_unavailable_without_changes_or_private_diagnostics(self):
+        from branespace.kernel.ports.agents.conversation_storage import ConversationStorageError
+
+        self.fixture.plugin(setup_fixture.MODEL)
+        before = self.database_digest()
+        with self.fixture.provider.session(readonly=True) as session:
+            settings_type = type(session.settings)
+        with patch.object(
+            settings_type,
+            "get",
+            side_effect=ConversationStorageError("Private backend diagnostic"),
+        ):
+            response = self.get(ids=(setup_fixture.MODEL,))
+        self.assertEqual(response.status_code, 503, response.text)
+        self.assertNotIn("Private backend diagnostic", response.text)
+        self.assertEqual(self.database_digest(), before)
+
     def test_query_is_closed_and_only_get_can_inspect(self):
         for query in (
             "unknown=fixture",
@@ -442,6 +463,7 @@ class MountedUpdateSetupAgentTests(unittest.TestCase):
         harness = self.harness()
         registry, reviews, _, request = self.web_review(harness)
         inspection = UpdateSetupInspection(
+            storage_provider=sqlite_storage_provider(harness.home),
             home=harness.home,
             plugin_source_roots=(harness.root,),
             mounted_runtime=harness.mounted,
@@ -532,3 +554,33 @@ class MountedUpdateSetupAgentTests(unittest.TestCase):
         self.assertEqual(harness.requests(), [])
         self.assertFalse(harness.computer_calls.exists())
         self.assertEqual(set(resources._preparations), preparations)
+
+
+@unittest.skipUnless(
+    os.environ.get("BRANESPACE_TEST_POSTGRES_ENV")
+    and os.environ.get("BRANESPACE_TEST_POSTGRES_PORT"),
+    "disposable PostgreSQL was not explicitly supplied",
+)
+class PostgreSQLHttpUpdateSetupTests(HttpUpdateSetupTests):
+    fixture_type = setup_fixture.PostgreSQLUpdateSetupInspectionTests
+
+    def database_digest(self):
+        from psycopg import sql
+
+        digest = hashlib.sha256()
+        with self.fixture.provider.session(readonly=True) as session, session.read_snapshot():
+            tables = session._connection.execute(
+                "SELECT tablename FROM pg_tables WHERE schemaname = %s ORDER BY tablename",
+                (self.fixture.destination.namespace,),
+            ).fetchall()
+            for row in tables:
+                digest.update(row["tablename"].encode())
+                rows = session._connection.execute(
+                    sql.SQL("SELECT to_jsonb(t)::text AS value FROM {} AS t ORDER BY 1").format(
+                        sql.Identifier(row["tablename"])
+                    )
+                ).fetchall()
+                for value in rows:
+                    digest.update(value["value"].encode())
+                    digest.update(b"\n")
+        return digest.hexdigest()

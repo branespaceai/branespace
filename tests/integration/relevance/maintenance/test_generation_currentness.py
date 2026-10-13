@@ -10,6 +10,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
+from branespace.app.runtime.storage.selection import initialize_selected_core
 from branespace.app.services.relevance.maintenance.contracts import (
     PreparedRelevanceHostProjection,
     PreparedRelevanceHostProjectionRecovery,
@@ -29,11 +30,13 @@ from branespace.app.services.relevance.maintenance.worker_protocol import (
     build_relevance_host_projection_worker_request,
     core_effect_unresolved_digest,
 )
+from branespace.app.services.relevance.persistence.projections import (
+    RelevanceProjectionStorage,
+)
 from branespace.data_layer.sqlite.database.manager import (
     SQLiteDatabaseSessionFactory,
     connect_existing_database,
     database_path,
-    initialize_database,
 )
 from branespace.data_layer.sqlite.extensions.runtime.store import SQLiteRuntimeStore
 from branespace.data_layer.sqlite.relevance.projections.store import (
@@ -47,6 +50,7 @@ from branespace.kernel.domain.relevance.host_projection_jobs import (
     RelevanceHostProjectionJobAuthorization,
     RelevanceHostProjectionLifecycleState,
 )
+from branespace.kernel.domain.substrate.storage import CoreStorageUnavailable
 from branespace.kernel.services.extensions.runtime.service import RuntimeService
 from tests.integration.relevance.maintenance._fixtures import (
     NOW,
@@ -58,6 +62,7 @@ from tests.integration.relevance.maintenance.test_service import (
     _not_committed_outcome,
     _receipt,
 )
+from tests.support.substrate.home import sqlite_storage_provider
 from tests.unit.app.services.relevance._route_fixtures import mounted_runtime
 
 
@@ -142,7 +147,11 @@ class HostProjectionRecoveryCurrentnessTests(unittest.TestCase):
     def setUp(self) -> None:
         self.temporary_directory = tempfile.TemporaryDirectory()
         self.home = Path(self.temporary_directory.name)
-        initialize_database(self.home)
+        initialize_selected_core(self.home)
+        self.storage = RelevanceProjectionStorage(
+            self.home,
+            storage_provider=sqlite_storage_provider(self.home),
+        )
 
     def tearDown(self) -> None:
         self.temporary_directory.cleanup()
@@ -158,14 +167,14 @@ class HostProjectionRecoveryCurrentnessTests(unittest.TestCase):
         service = self._recovery_service(current=current)
 
         with (
-            closing(connect_existing_database(database_path(self.home))) as connection,
+            self.storage.open() as storage,
             patch(
                 "branespace.app.services.relevance.maintenance.worker_protocol."
                 "prepare_relevance_provider_database_binding"
             ) as prepare_database,
         ):
             result = service._recover_operation(
-                store=SQLiteRelevanceHostProjectionCoordinationStore(connection),
+                storage=storage,
                 record=record,
                 prepared=prepared,
             )
@@ -251,14 +260,14 @@ class HostProjectionRecoveryCurrentnessTests(unittest.TestCase):
         )
 
         with (
-            closing(connect_existing_database(database_path(self.home))) as connection,
+            self.storage.open() as storage,
             patch(
                 "branespace.app.services.relevance.maintenance.worker_protocol."
                 "prepare_relevance_provider_database_binding"
             ) as prepare_database,
         ):
             result = service._recover_operation(
-                store=SQLiteRelevanceHostProjectionCoordinationStore(connection),
+                storage=storage,
                 record=record,
                 prepared=prepared,
             )
@@ -277,19 +286,16 @@ class HostProjectionRecoveryCurrentnessTests(unittest.TestCase):
         operation = record.inflight_operation
         assert operation is not None
         prepared, _worker = _recovery_prepared(route_marker="route-a")
-        planner = MagicMock()
+        planner = MagicMock(_storage=self.storage)
         planner.revalidate_recovery.return_value = prepared
-        real_sessions = SQLiteDatabaseSessionFactory(database_path(self.home))
-        sessions = MagicMock()
-        sessions.readonly.side_effect = real_sessions.readonly
-        sessions.existing.side_effect = AssertionError(
-            "currentness revalidation must not negotiate writable database state"
+        provider = self.storage.provider
+        session_calls = self.enterContext(
+            patch.object(type(provider), "session", wraps=provider.session)
         )
         invoker = RelevanceHostProjectionWorkerInvoker(
             app_home=self.home,
             plugin_source_roots=(),
             mounted_runtime=_MountedRuntime(),
-            database_sessions=sessions,
             planner=planner,
             vault=None,
         )
@@ -301,8 +307,7 @@ class HostProjectionRecoveryCurrentnessTests(unittest.TestCase):
             require_exact_target=False,
         )
 
-        sessions.readonly.assert_called_once_with()
-        sessions.existing.assert_not_called()
+        session_calls.assert_called_once_with(readonly=True)
         planner.revalidate_recovery.assert_called_once_with(
             record=record,
             prepared=prepared,
@@ -319,6 +324,7 @@ class HostProjectionRecoveryCurrentnessTests(unittest.TestCase):
 
         prepared = _ordinary_prepared(response=complete_after_source_growth)
         request = build_relevance_host_projection_worker_request(
+            storage=self.storage,
             record=record,
             prepared=prepared,
             operation=operation,
@@ -331,13 +337,12 @@ class HostProjectionRecoveryCurrentnessTests(unittest.TestCase):
                 batch_digest=operation.batch_digest,
             ),
         )
-        planner = MagicMock()
+        planner = MagicMock(_storage=self.storage)
         planner.revalidate_prepared.return_value = prepared
         invoker = RelevanceHostProjectionWorkerInvoker(
             app_home=self.home,
             plugin_source_roots=(),
             mounted_runtime=_MountedRuntime(),
-            database_sessions=SQLiteDatabaseSessionFactory(database_path(self.home)),
             planner=planner,
             vault=None,
         )
@@ -384,6 +389,7 @@ class HostProjectionRecoveryCurrentnessTests(unittest.TestCase):
             )
         )
         request = build_relevance_host_projection_worker_request(
+            storage=self.storage,
             record=record,
             prepared=prepared,
             operation=operation,
@@ -396,13 +402,12 @@ class HostProjectionRecoveryCurrentnessTests(unittest.TestCase):
                 batch_digest=operation.batch_digest,
             ),
         )
-        planner = MagicMock()
+        planner = MagicMock(_storage=self.storage)
         planner.revalidate_prepared.return_value = prepared
         invoker = RelevanceHostProjectionWorkerInvoker(
             app_home=self.home,
             plugin_source_roots=(),
             mounted_runtime=_MountedRuntime(),
-            database_sessions=SQLiteDatabaseSessionFactory(database_path(self.home)),
             planner=planner,
             vault=None,
         )
@@ -465,6 +470,7 @@ class HostProjectionRecoveryCurrentnessTests(unittest.TestCase):
 
         prepared = _ordinary_prepared(response=response)
         request = build_relevance_host_projection_worker_request(
+            storage=self.storage,
             record=record,
             prepared=prepared,
             operation=operation,
@@ -477,19 +483,18 @@ class HostProjectionRecoveryCurrentnessTests(unittest.TestCase):
                 batch_digest=operation.batch_digest,
             ),
         )
-        planner = MagicMock()
+        planner = MagicMock(_storage=self.storage)
         planner.revalidate_prepared.return_value = prepared
         invoker = RelevanceHostProjectionWorkerInvoker(
             app_home=self.home,
             plugin_source_roots=(),
             mounted_runtime=_MountedRuntime(),
-            database_sessions=SQLiteDatabaseSessionFactory(database_path(self.home)),
             planner=planner,
             vault=None,
         )
 
-        def require_authorization(*, app_home, authority_scope) -> None:
-            del app_home, authority_scope
+        def require_authorization(*, authority_scope, storage) -> None:
+            del authority_scope, storage
             if not authority["active"]:
                 raise RelevanceHostProjectionMaintenanceUnavailable(
                     "maintenance permission revoked"
@@ -543,6 +548,7 @@ class HostProjectionRecoveryCurrentnessTests(unittest.TestCase):
 
         prepared = _ordinary_prepared(response=response)
         request = build_relevance_host_projection_worker_request(
+            storage=self.storage,
             record=record,
             prepared=prepared,
             operation=operation,
@@ -555,13 +561,12 @@ class HostProjectionRecoveryCurrentnessTests(unittest.TestCase):
                 batch_digest=operation.batch_digest,
             ),
         )
-        planner = MagicMock()
+        planner = MagicMock(_storage=self.storage)
         planner.revalidate_prepared.return_value = prepared
         invoker = RelevanceHostProjectionWorkerInvoker(
             app_home=self.home,
             plugin_source_roots=(),
             mounted_runtime=_MountedRuntime(),
-            database_sessions=SQLiteDatabaseSessionFactory(database_path(self.home)),
             planner=planner,
             vault=None,
         )
@@ -629,19 +634,19 @@ class HostProjectionRecoveryCurrentnessTests(unittest.TestCase):
             response=response,
         )
         request = build_relevance_host_projection_worker_request(
+            storage=self.storage,
             record=record,
             prepared=prepared,
             operation=operation,
             phase="recover_receipt",
             batch=None,
         )
-        planner = MagicMock()
+        planner = MagicMock(_storage=self.storage)
         planner.revalidate_recovery.return_value = prepared
         invoker = RelevanceHostProjectionWorkerInvoker(
             app_home=self.home,
             plugin_source_roots=(),
             mounted_runtime=_MountedRuntime(),
-            database_sessions=SQLiteDatabaseSessionFactory(database_path(self.home)),
             planner=planner,
             vault=None,
         )
@@ -685,7 +690,7 @@ class HostProjectionRecoveryCurrentnessTests(unittest.TestCase):
         service = self._recovery_service(current=(prepared, current))
 
         with (
-            closing(connect_existing_database(database_path(self.home))) as connection,
+            self.storage.open() as storage,
             patch(
                 "branespace.app.services.relevance.maintenance.worker_protocol."
                 "prepare_relevance_provider_database_binding",
@@ -703,7 +708,7 @@ class HostProjectionRecoveryCurrentnessTests(unittest.TestCase):
             ),
         ):
             result = service._recover_operation(
-                store=SQLiteRelevanceHostProjectionCoordinationStore(connection),
+                storage=storage,
                 record=record,
                 prepared=prepared,
             )
@@ -737,7 +742,7 @@ class HostProjectionRecoveryCurrentnessTests(unittest.TestCase):
         service = self._recovery_service(current=(prepared, prepared, current))
 
         with (
-            closing(connect_existing_database(database_path(self.home))) as connection,
+            self.storage.open() as storage,
             patch(
                 "branespace.app.services.relevance.maintenance.worker_protocol."
                 "prepare_relevance_provider_database_binding",
@@ -755,7 +760,7 @@ class HostProjectionRecoveryCurrentnessTests(unittest.TestCase):
             ),
         ):
             result = service._recover_operation(
-                store=SQLiteRelevanceHostProjectionCoordinationStore(connection),
+                storage=storage,
                 record=record,
                 prepared=prepared,
             )
@@ -794,6 +799,7 @@ class HostProjectionRecoveryCurrentnessTests(unittest.TestCase):
     ) -> None:
         runtime = mounted_runtime(app_home=self.home, source_roots=())
         planner = object.__new__(RelevanceHostProjectionPlanner)
+        planner._storage = self.storage
         planner._app_home = self.home
         planner._plugin_source_roots = ()
         planner._mounted_runtime = runtime
@@ -814,6 +820,7 @@ class HostProjectionRecoveryCurrentnessTests(unittest.TestCase):
     def test_unreadable_lifecycle_registry_remains_transient(self) -> None:
         runtime = mounted_runtime(app_home=self.home, source_roots=())
         planner = object.__new__(RelevanceHostProjectionPlanner)
+        planner._storage = self.storage
         planner._app_home = self.home
         planner._plugin_source_roots = ()
         planner._mounted_runtime = runtime
@@ -830,8 +837,8 @@ class HostProjectionRecoveryCurrentnessTests(unittest.TestCase):
 
         with (
             patch(
-                "branespace.app.services.relevance.maintenance.planning.lifecycle_records_for_home",
-                return_value=((), "unreadable"),
+                "branespace.app.services.relevance.maintenance.planning.configuration_facts_for_session",
+                side_effect=CoreStorageUnavailable("lifecycle facts unavailable"),
             ),
             self.assertRaises(RelevanceHostProjectionMaintenanceUnavailable) as raised,
         ):
@@ -850,6 +857,7 @@ class HostProjectionRecoveryCurrentnessTests(unittest.TestCase):
 
     def _recovery_service(self, *, current):
         planner = object.__new__(RelevanceHostProjectionPlanner)
+        planner._storage = self.storage
         current_values = iter(current) if isinstance(current, tuple) else None
 
         def prepare_recovery_for_record(_record):
@@ -863,7 +871,6 @@ class HostProjectionRecoveryCurrentnessTests(unittest.TestCase):
             app_home=self.home,
             plugin_source_roots=(),
             mounted_runtime=mounted_runtime,
-            database_sessions=SQLiteDatabaseSessionFactory(database_path(self.home)),
             planner=planner,
             vault=None,
         )
@@ -872,6 +879,7 @@ class HostProjectionRecoveryCurrentnessTests(unittest.TestCase):
         service._database_sessions = SQLiteDatabaseSessionFactory(database_path(self.home))
         service._clock = lambda: datetime(2026, 9, 4, 12, tzinfo=UTC)
         service._worker_invoker = invoker
+        service._storage = self.storage
         return service
 
     def _record(self, job_id: str):

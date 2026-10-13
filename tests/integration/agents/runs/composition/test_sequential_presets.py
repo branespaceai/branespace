@@ -1,11 +1,13 @@
 from __future__ import annotations
 
+import os
 import tempfile
 import unittest
 from contextlib import closing
 from datetime import UTC, datetime
 from pathlib import Path
 
+from branespace.app.runtime.storage.selection import initialize_selected_core
 from branespace.app.services.agents.sequential_presets import (
     SequentialAgentRunCompositionPresetCommandError,
     create_sequential_agent_run_composition_preset_v5,
@@ -15,11 +17,11 @@ from branespace.app.services.agents.sequential_presets import (
     replace_sequential_agent_run_composition_preset_v5,
     set_default_sequential_agent_run_composition_preset,
 )
+from branespace.app.services.onboarding.storage import OnboardingStorage
 from branespace.bootstrap.home.paths import ensure_home
 from branespace.data_layer.sqlite.database.manager import (
     connect_database,
     database_path,
-    initialize_database,
     load_migrations,
 )
 from branespace.data_layer.sqlite.substrate.events.store import SQLiteEventStore
@@ -34,6 +36,8 @@ from branespace.kernel.domain.computer.resources.resource_selections import (
     ComputerSelectionId,
 )
 from branespace.kernel.domain.governance.commands import LOCAL_CLI_COMMAND_ORIGIN
+from tests.integration.substrate.persistence import test_conversation_storage as _storage_fixture
+from tests.integration.substrate.persistence import test_runtime_storage as _runtime_fixture
 
 PRESET_ID = "preset_11111111111111111111111111111111"
 COMPUTER_SELECTION_ID = "sha256:" + "1" * 64
@@ -127,7 +131,13 @@ class SequentialAgentRunCompositionPresetPersistenceTests(unittest.TestCase):
                 preset_id=PRESET_ID,
             )
             with closing(connect_database(database_path(app_home))) as connection:
-                events = SQLiteEventStore(connection).list_events()
+                events = tuple(
+                    event
+                    for event in SQLiteEventStore(connection).list_events()
+                    if event.event_type.startswith(
+                        "kernel.agent_run.sequential_composition_preset."
+                    )
+                )
 
         self.assertEqual(created.preset.memory_mode, "bound")
         self.assertEqual(created.preset.memory_scope_id, "research")
@@ -159,6 +169,8 @@ class SequentialAgentRunCompositionPresetPersistenceTests(unittest.TestCase):
     def test_memory_cross_product_is_closed(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             app_home = initialized_home(Path(tmpdir))
+            with closing(connect_database(database_path(app_home))) as connection:
+                before_events = SQLiteEventStore(connection).list_events()
             invalid = document_values("Invalid", memory_mode="disabled")
             invalid["memory_plugin_id"] = "ai.branespace.memory.default"
 
@@ -170,7 +182,7 @@ class SequentialAgentRunCompositionPresetPersistenceTests(unittest.TestCase):
                 )
 
             with closing(connect_database(database_path(app_home))) as connection:
-                self.assertEqual(SQLiteEventStore(connection).list_events(), ())
+                self.assertEqual(SQLiteEventStore(connection).list_events(), before_events)
 
     def test_migration_0021_is_discovered_once_with_separate_family_tables(self) -> None:
         migrations = tuple(
@@ -199,7 +211,7 @@ class SequentialAgentRunCompositionPresetPersistenceTests(unittest.TestCase):
 
 def initialized_home(root: Path) -> Path:
     app_home = ensure_home(root / ".branespace")
-    initialize_database(app_home)
+    initialize_selected_core(app_home)
     return app_home
 
 
@@ -242,3 +254,227 @@ def clock(timestamp: str):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class SelectedSequentialProfileContract:
+    def endpoint(self, provider=None):
+        from branespace.app.server.features.agents.sequential_agent_run_composition_presets import (
+            AppSequentialAgentRunCompositionPresetEndpoint,
+        )
+        from branespace.app.services.extensions.runtime import (
+            PluginRuntimeLoadingResult,
+            mount_plugin_runtime,
+        )
+
+        runtime = mount_plugin_runtime(
+            home=self.home, loading_result=PluginRuntimeLoadingResult.empty(), source_roots=()
+        )
+        return AppSequentialAgentRunCompositionPresetEndpoint(
+            app_home=self.home,
+            plugin_source_roots=(),
+            mounted_runtime=runtime,
+            storage_provider=self.provider if provider is None else provider,
+        )
+
+    def test_actual_authenticated_profile_routes_and_cli_reopen_selected_store(self):
+        from unittest.mock import patch
+
+        from fastapi.testclient import TestClient
+
+        from branespace.app.runtime.storage.selection import initialize_selected_core
+        from branespace.app.services.agents.sequential_presets import (
+            get_sequential_agent_run_composition_preset,
+        )
+        from branespace.app.services.extensions.runtime.computer.computer_mounts import (
+            MountedComputerResourceCatalog,
+        )
+        from tests.integration.agents.runs.composition import test_cli_sequential_presets as cli
+        from tests.integration.agents.runs.composition import test_http_sequential_presets as http
+
+        with (
+            TestClient(http.route_app(endpoint=self.endpoint())) as client,
+            patch.object(
+                MountedComputerResourceCatalog,
+                "resolve_current_selection_id_for_resource_reference",
+                return_value=ComputerSelectionId(COMPUTER_SELECTION_ID),
+            ),
+        ):
+            self.assertEqual(client.post(http.PATH, json=http.document_body()).status_code, 401)
+            created = client.post(http.PATH, headers=http.AUTHORIZATION, json=http.document_body())
+            self.assertEqual(created.status_code, 200, created.text)
+            current = created.json()["preset"]
+            selected = client.put(
+                http.PATH + "/default",
+                headers=http.AUTHORIZATION,
+                json={"preset_id": current["preset_id"], "expected_revision": current["revision"]},
+            )
+            self.assertEqual(selected.status_code, 200, selected.text)
+            replaced = client.put(
+                http.PATH + "/" + current["preset_id"],
+                headers=http.AUTHORIZATION,
+                json={
+                    **http.document_body(display_name="Replacement"),
+                    "expected_revision": current["revision"],
+                },
+            )
+            self.assertEqual(replaced.status_code, 200, replaced.text)
+            current = replaced.json()["preset"]
+            self.assertEqual(
+                client.get(http.PATH, headers=http.AUTHORIZATION).json()["default"][
+                    "preset_revision"
+                ],
+                current["revision"],
+            )
+            self.assertEqual(
+                get_sequential_agent_run_composition_preset(
+                    home=self.home, storage_provider=self.reopen(), preset_id=current["preset_id"]
+                ).revision,
+                current["revision"],
+            )
+        # The actual CLI keeps its personal-home admission. Its host-injected
+        # application factory is the explicit R&D provider, not eligibility.
+        if hasattr(self, "destination"):
+            initialize_selected_core(self.home)
+        with (
+            patch(
+                "branespace.app.services.agents.sequential_presets.storage.sequential_preset_storage",
+                return_value=self.reopen(),
+            ),
+            patch(
+                "branespace.app.services.agents.sequential_presets.queries.sequential_preset_storage",
+                return_value=self.reopen(),
+            ),
+        ):
+            for arguments in (
+                ("list",),
+                ("show", current["preset_id"]),
+                ("set-default", current["preset_id"], "--expected-revision", current["revision"]),
+                ("delete", current["preset_id"], "--expected-revision", current["revision"]),
+            ):
+                code, stdout, stderr = cli.run_cli(
+                    ["agent-runs", "sequential-presets", *arguments, "--home", str(self.home)]
+                )
+                self.assertEqual(code, 0, stderr)
+                self.assertTrue(stdout)
+        deleted = get_sequential_agent_run_composition_preset(
+            home=self.home, storage_provider=self.reopen(), preset_id=current["preset_id"]
+        )
+        self.assertEqual(deleted.status, "deleted")
+
+    def test_uncertain_mutation_acknowledgement_has_no_automatic_replay(self):
+        from branespace.app.services.agents.sequential_presets import (
+            SequentialAgentRunCompositionPresetCommandOutcomeUnknown,
+            create_sequential_agent_run_composition_preset_v5,
+        )
+        from tests.integration.models.embedding import test_model_embedding_target_presets as shared
+
+        for index, mode in enumerate(("commit", "rollback", "cleanup"), 40):
+            provider = shared._UnknownPresetProvider(self.provider, mode)
+            preset_id = "preset_" + f"{index:032x}"
+            with (
+                self.subTest(mode=mode),
+                self.assertRaises(SequentialAgentRunCompositionPresetCommandOutcomeUnknown),
+            ):
+                create_sequential_agent_run_composition_preset_v5(
+                    home=self.home,
+                    storage_provider=provider,
+                    **document_values("Uncertain", memory_mode="disabled"),
+                    command_origin="local.cli",
+                    preset_id_factory=lambda preset_id=preset_id: preset_id,
+                )
+            self.assertEqual(provider.sessions, 1)
+            self.assertEqual(provider.transactions, 1)
+            with self.reopen().session(readonly=True) as session, session.read_snapshot():
+                self.assertEqual(
+                    session.sequential_presets.get(preset_id) is None, mode == "rollback"
+                )
+
+    def test_onboarding_reads_selected_defaults_and_rejects_unported_full_apply(self):
+        from unittest.mock import patch
+
+        from fastapi.testclient import TestClient
+
+        from branespace.app.server.features.onboarding.composition import (
+            AppOnboardingCommand,
+            AppOnboardingReader,
+        )
+        from branespace.app.services.onboarding.commands import compile_onboarding_plan
+        from branespace.app.services.onboarding.managed_profiles import (
+            _ensure_embedding_preset,
+            _ensure_inference_preset,
+        )
+        from tests.integration.onboarding import test_http_onboarding as http
+
+        plan = compile_onboarding_plan(
+            inference_provider_key="openai",
+            inference_model_id="gpt-5.6",
+            inference_settings={},
+            inference_secret_values={},
+            embedding_provider_key="ollama",
+            embedding_model_id="embedding-test",
+            embedding_settings={},
+            embedding_secret_values={},
+        )
+        for owner, profile in (
+            (_ensure_inference_preset, plan.inference_preset),
+            (_ensure_embedding_preset, plan.embedding_preset),
+        ):
+            owner(
+                home=self.home,
+                storage_provider=self.provider,
+                plan=profile,
+                command_origin="local.cli",
+                actor_id="local.node.operator",
+            )
+        reader = AppOnboardingReader(
+            app_home=self.home, plugin_source_roots=(), storage_provider=self.reopen()
+        )
+        command = AppOnboardingCommand(
+            app_home=self.home,
+            plugin_source_roots=(),
+            storage_context=OnboardingStorage(self.provider),
+        )
+        with TestClient(http._app(reader, command=command)) as client:
+            response = client.get("/api/v1/onboarding", headers={"Authorization": "Bearer test"})
+            self.assertEqual(response.status_code, 200, response.text)
+            self.assertEqual(response.json()["default_inference"]["model_id"], "gpt-5.6")
+            self.assertEqual(response.json()["default_embedding"]["model_id"], "embedding-test")
+            with patch(
+                "branespace.app.services.onboarding.commands._prepare_onboarding",
+                side_effect=AssertionError("No plan/effect after unsupported admission"),
+            ):
+                response = client.post(
+                    "/api/v1/onboarding/apply",
+                    headers={"Authorization": "Bearer test"},
+                    json=http._apply_body(),
+                )
+                self.assertEqual(response.status_code, 422, response.text)
+                self.assertEqual(response.json()["failure_code"], "onboarding_storage_unavailable")
+            with patch(
+                "branespace.app.services.onboarding.commands.onboarding_provider_definition",
+                side_effect=AssertionError("No provider preparation after unsupported admission"),
+            ):
+                response = client.post(
+                    "/api/v1/onboarding/prepare-provider",
+                    headers={"Authorization": "Bearer test"},
+                    json={"provider_key": "openai", "settings": {}, "secret_values": {}},
+                )
+                self.assertEqual(response.status_code, 422, response.text)
+                self.assertEqual(response.json()["failure_code"], "onboarding_storage_unavailable")
+
+
+class SQLiteSelectedSequentialProfileTests(SelectedSequentialProfileContract, unittest.TestCase):
+    setUp = _runtime_fixture.SQLiteRuntimeStorageTests.setUp
+    reopen = _storage_fixture.SQLiteConversationStorageTests.reopen
+
+
+@unittest.skipUnless(
+    os.environ.get("BRANESPACE_TEST_POSTGRES_ENV")
+    and os.environ.get("BRANESPACE_TEST_POSTGRES_PORT"),
+    "explicit disposable PostgreSQL required",
+)
+class PostgreSQLSelectedSequentialProfileTests(
+    SelectedSequentialProfileContract, unittest.TestCase
+):
+    setUp = _storage_fixture.PostgreSQLConversationStorageTests.setUp
+    reopen = _storage_fixture.PostgreSQLConversationStorageTests.reopen

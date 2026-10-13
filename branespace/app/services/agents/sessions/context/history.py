@@ -25,11 +25,9 @@ from branespace.app.services.agents.sessions.contracts.errors import (
     AgentSessionUnavailable,
 )
 from branespace.bootstrap.adapters.object_store.local.store import LocalObjectStore
-from branespace.data_layer.sqlite.agents.conversation_turns.history import (
+from branespace.kernel.domain.agents.sessions.history import (
     ConversationHistoryTurnCandidate,
 )
-from branespace.data_layer.sqlite.substrate.branes.store import SQLiteBraneStore
-from branespace.data_layer.sqlite.substrate.relations.store import SQLiteRelationStore
 from branespace.kernel.domain.agents.sessions.session_turns import (
     AGENT_SESSION_HISTORY_AGGREGATE_OBJECT_BYTE_LIMIT,
     AGENT_SESSION_HISTORY_CANDIDATE_FETCH_LIMIT,
@@ -53,14 +51,16 @@ from branespace.kernel.domain.substrate.objects import (
     ObjectNotFoundError,
     ObjectStoreIntegrityError,
 )
+from branespace.kernel.ports.substrate.branes import BraneStore
+from branespace.kernel.ports.substrate.relations import RelationStore
 
 __all__: tuple[str, ...] = ()
 
 
 def _materialize_bounded_conversation_history(
     *,
-    branes: SQLiteBraneStore,
-    relations: SQLiteRelationStore,
+    branes: BraneStore,
+    relations: RelationStore,
     objects: LocalObjectStore,
     conversation_id: str,
     candidates: Sequence[ConversationHistoryTurnCandidate],
@@ -218,8 +218,8 @@ def _materialize_bounded_conversation_history(
 
 def _require_history_candidate_graph(
     *,
-    branes: SQLiteBraneStore,
-    relations: SQLiteRelationStore,
+    branes: BraneStore,
+    relations: RelationStore,
     conversation_id: str,
     candidate: ConversationHistoryTurnCandidate,
 ) -> None:
@@ -237,6 +237,18 @@ def _require_history_candidate_graph(
         candidate.output_message_id is not None or candidate.output_content_object_id is not None
     ):
         raise AgentSessionUnavailable("unfinished assistant context is forbidden.")
+    _require_turn_content_graph(
+        branes=branes, relations=relations, conversation_id=conversation_id, candidate=candidate
+    )
+
+
+def _require_turn_content_graph(*, branes, relations, conversation_id, candidate):
+    """Prove text graph custody for an exact, already validated turn record."""
+    completed = candidate.state is AgentSessionTurnState.COMPLETED
+    if completed != (candidate.output_message_id is not None):
+        raise AgentSessionUnavailable("Turn output graph does not match its canonical state.")
+    if (candidate.output_message_id is None) != (candidate.output_content_object_id is None):
+        raise AgentSessionUnavailable("Turn output graph is incomplete.")
     conversation = branes.get_brane(conversation_id)
     turn = branes.get_brane(candidate.turn_id)
     if conversation is None or conversation.brane_type != CORE_CONVERSATION_BRANE_TYPE:
@@ -339,7 +351,7 @@ def _participant(role: str, target_id: str, position: int) -> RelationParticipan
 
 
 def _require_single_history_relation_for_targets(
-    relations: SQLiteRelationStore,
+    relations: RelationStore,
     *,
     relation_type: str,
     targets: tuple[tuple[RelationTargetType, str], ...],

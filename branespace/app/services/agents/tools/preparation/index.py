@@ -67,10 +67,11 @@ class ProfilePreparationIndex:
         *,
         is_current: Callable[[], bool],
         capacity: int = 64,
+        storage_provider=None,
     ) -> None:
         if type(capacity) is not int or not 1 <= capacity <= 256:
             raise ValueError("profile_preparation_capacity_invalid")
-        self._tracker = ProfilePreparationChangeTracker(home)
+        self._tracker = ProfilePreparationChangeTracker(home, storage_provider=storage_provider)
         self._is_current = is_current
         self._capacity = capacity
         self._condition = Condition(RLock())

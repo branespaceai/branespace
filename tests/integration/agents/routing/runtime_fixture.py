@@ -7,13 +7,13 @@ import json
 import os
 import shutil
 import tempfile
-from contextlib import closing
 from dataclasses import asdict
 from pathlib import Path
 from threading import Event
 from time import monotonic_ns
 from uuid import uuid4
 
+from branespace.app.runtime.storage.selection import select_core_storage
 from branespace.app.services.agents.composition_presets import create_agent_run_composition_preset
 from branespace.app.services.agents.routing.inspection import inspect_router_binding
 from branespace.app.services.agents.routing.invocation import invoke_profile_route
@@ -30,16 +30,7 @@ from branespace.app.services.extensions.runtime import (
     load_plugin_runtime_providers,
     mount_plugin_runtime,
 )
-from branespace.data_layer.sqlite.database.manager import (
-    connect_database,
-    connect_readonly_database,
-    database_path,
-)
-from branespace.data_layer.sqlite.governance.permissions.scoped_store import (
-    SQLiteScopedPermissionGrantStore,
-)
-from branespace.data_layer.sqlite.substrate.events.store import SQLiteEventStore
-from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
+from branespace.bootstrap.home.paths import ensure_home
 from branespace.kernel.domain.agents.presets.composition_presets import (
     AGENT_RUN_COMPOSITION_PRESET_FAMILY,
 )
@@ -77,10 +68,20 @@ class RuntimeFixture:
         structured=True,
         second_selector=False,
         router_settings=None,
+        storage_provider=None,
     ):
         self.temporary = tempfile.TemporaryDirectory(prefix="routing-runtime-")
         self.directory = Path(self.temporary.name)
-        self.home = initialized_home(self.directory)
+        self.home = (
+            initialized_home(self.directory)
+            if storage_provider is None
+            else ensure_home(self.directory / ".branespace")
+        )
+        self.storage_provider = (
+            select_core_storage(self.home).conversation_storage()
+            if storage_provider is None
+            else storage_provider
+        )
         self.root = self.directory / "plugins"
         self.root.mkdir()
         self.mounted = None
@@ -107,13 +108,20 @@ class RuntimeFixture:
                 plugin_id=plugin_id,
                 plugin_source_roots=(self.root,),
                 command_origin="local.cli",
+                storage_provider=self.storage_provider,
             )
-            enable_plugin(home=self.home, plugin_id=plugin_id, command_origin="local.cli")
+            enable_plugin(
+                home=self.home,
+                plugin_id=plugin_id,
+                command_origin="local.cli",
+                storage_provider=self.storage_provider,
+            )
             activated = activate_plugin(
                 home=self.home,
                 plugin_id=plugin_id,
                 plugin_source_roots=(self.root,),
                 command_origin="local.cli",
+                storage_provider=self.storage_provider,
             )
             if not activated.activated:
                 raise AssertionError(activated.failure_code)
@@ -128,9 +136,10 @@ class RuntimeFixture:
             settings=settings,
             expected_revision=None,
             command_origin="local.cli",
+            storage_provider=self.storage_provider,
         )
         self.runtime = load_plugin_runtime_providers(
-            home=self.home, plugin_source_roots=(self.root,)
+            home=self.home, plugin_source_roots=(self.root,), storage_provider=self.storage_provider
         )
         self.mounted = mount_plugin_runtime(
             home=self.home,
@@ -141,6 +150,7 @@ class RuntimeFixture:
             home=self.home,
             plugin_source_roots=(self.root,),
             mounted_runtime=self.mounted,
+            storage_provider=self.storage_provider,
         )
 
     def close(self):
@@ -151,7 +161,13 @@ class RuntimeFixture:
         self.temporary.cleanup()
 
     def binding(self):
-        return inspect_router_binding(self.home, ROUTER_PROVIDER, (self.root,), self.mounted)
+        return inspect_router_binding(
+            self.home,
+            ROUTER_PROVIDER,
+            (self.root,),
+            self.mounted,
+            storage_provider=self.storage_provider,
+        )
 
     def configure(self, mode="selected", alias="act"):
         self.control.write_text(json.dumps({"mode": mode, "alias": alias}), encoding="utf-8")
@@ -162,10 +178,10 @@ class RuntimeFixture:
         return [json.loads(line) for line in self.calls.read_text().splitlines()]
 
     def model_events(self):
-        with closing(connect_readonly_database(database_path(self.home))) as connection:
+        with self.storage_provider.session(readonly=True) as session, session.read_snapshot():
             return tuple(
                 event
-                for event in SQLiteEventStore(connection).list_events()
+                for event in session.events.list_events()
                 if event.event_type.startswith("kernel.model.")
             )
 
@@ -184,6 +200,7 @@ class RuntimeFixture:
                 model_provider_plugin_id=MODEL_PLUGIN,
                 model_id=MODEL_ID,
                 command_origin="local.cli",
+                storage_provider=self.storage_provider,
             ).preset
             candidates.append(
                 RoutingProfileCandidate(
@@ -235,6 +252,7 @@ class RuntimeFixture:
         args = dict(
             app_home=self.home,
             mounted_runtime=self.mounted,
+            storage_provider=self.storage_provider,
             profile=self.profile,
             task_text_blocks=("Complete that action, then explain the result.",),
             context_text_blocks=("Earlier authorized context.",),
@@ -253,11 +271,11 @@ class RuntimeFixture:
             for item in routing_profile_grant_requests(record=self.profile, binding=self.binding())
             if item[0] == purpose
         )
-        with closing(connect_database(database_path(self.home))) as connection:
+        with self.storage_provider.session() as session:
             ScopedPermissionGrantService(
-                grants=SQLiteScopedPermissionGrantStore(connection),
-                events=SQLiteEventStore(connection),
-                transactions=SQLiteUnitOfWork(connection),
+                grants=session.scoped_permissions,
+                events=session.events,
+                transactions=session.transactions,
             ).revoke(**asdict(request.grant), actor_id="synthetic-operator")
 
     def _write_model(self, structured):

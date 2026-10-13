@@ -69,7 +69,7 @@ from branespace.app.services.agents.runs.sequential.memory.execution.callback_co
     SequentialMemoryRecallIdentity,
     SequentialMemoryRecallResult,
 )
-from branespace.app.services.agents.runs.sequential.preparation.session.initialization import (
+from branespace.app.services.agents.runs.sequential.preparation.session.callback_predicate import (
     InitializedSequentialAgentSessionPredicate,
 )
 from branespace.kernel.domain.agents.sequential.admission.sequential_run_delegations import (

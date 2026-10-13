@@ -4,7 +4,11 @@ import sqlite3
 from pathlib import Path
 
 from branespace.data_layer.sqlite.database.manager import connect_readonly_database
+from branespace.data_layer.sqlite.substrate.events.store import SQLiteEventStore
 from branespace.kernel.domain.agents.presets.composition_presets import (
+    AGENT_RUN_COMPOSITION_PRESET_CREATED_EVENT_TYPE,
+    AGENT_RUN_COMPOSITION_PRESET_DELETED_EVENT_TYPE,
+    AGENT_RUN_COMPOSITION_PRESET_REPLACED_EVENT_TYPE,
     AgentRunCompositionPresetDefault,
     AgentRunCompositionPresetDocument,
     AgentRunCompositionPresetRecord,
@@ -146,6 +150,32 @@ class SQLiteAgentRunCompositionPresetStore:
             (preset_id,),
         ).fetchone()
         return None if row is None else _record_from_row(row)
+
+    def latest_event(self, preset_id):
+        row = self._connection.execute(
+            "SELECT id FROM events WHERE event_type IN (?, ?, ?) "
+            """AND json_extract(payload_json, '$.preset_id') = ? ORDER BY sequence DESC LIMIT 1""",
+            (*_MUTATION_TYPES, validate_preset_id(preset_id)),
+        ).fetchone()
+        return None if row is None else SQLiteEventStore(self._connection).get_event(row["id"])
+
+    def list_latest_events(self, *, limit, after_preset_id):
+        if type(limit) is not int or not 1 <= limit <= 101:
+            raise AgentRunCompositionPresetValidationError("limit must be between 1 and 101.")
+        after = "" if after_preset_id is None else validate_preset_id(after_preset_id)
+        rows = self._connection.execute(
+            """WITH heads AS (
+                SELECT id, json_extract(payload_json, '$.preset_id') AS preset_id,
+                    ROW_NUMBER() OVER (
+                        PARTITION BY json_extract(payload_json, '$.preset_id') ORDER BY sequence DESC
+                    ) AS position
+                FROM events WHERE event_type IN (?, ?, ?)
+            ) SELECT id FROM heads WHERE position = 1 AND preset_id > ?
+              ORDER BY preset_id LIMIT ?""",
+            (*_MUTATION_TYPES, after, limit),
+        ).fetchall()
+        events = SQLiteEventStore(self._connection)
+        return tuple(events.get_event(row["id"]) for row in rows)
 
     def list_records(
         self,
@@ -370,3 +400,10 @@ def _record_from_row(row: sqlite3.Row) -> AgentRunCompositionPresetRecord:
         updated_at=row["updated_at"],
         deleted_at=row["deleted_at"],
     )
+
+
+_MUTATION_TYPES = (
+    AGENT_RUN_COMPOSITION_PRESET_CREATED_EVENT_TYPE,
+    AGENT_RUN_COMPOSITION_PRESET_REPLACED_EVENT_TYPE,
+    AGENT_RUN_COMPOSITION_PRESET_DELETED_EVENT_TYPE,
+)

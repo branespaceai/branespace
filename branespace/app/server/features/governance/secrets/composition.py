@@ -7,6 +7,7 @@ from typing import Any
 from branespace.app.server.features.governance.connections.composition import (
     connection_record_projection_from_result,
 )
+from branespace.app.services.agents.sequential_presets.storage import SequentialProfileStorage
 from branespace.app.services.extensions.runtime import MountedPluginRuntime
 from branespace.app.services.governance.connections import (
     CONNECTION_ONBOARD_COMMAND,
@@ -27,11 +28,16 @@ from branespace.app.services.governance.local_access.http_secrets import (
     update_secret_from_local_http,
 )
 from branespace.app.services.governance.secrets import SecretCommandError, SecretCommandResult
+from branespace.app.services.governance.secrets.commands import (
+    SecretMetadataUnavailable,
+    SecretStoragePreconditionUnavailable,
+)
 from branespace.app.services.onboarding.runtime_reconciliation import (
     reconcile_standard_sequential_preset_resource_state,
 )
 from branespace.bootstrap.adapters.secrets.registry import default_secret_vault_registry
 from branespace.kernel.domain.governance.commands import LOCAL_HTTP_COMMAND_ORIGIN
+from branespace.kernel.ports.agents.conversation_storage import ConversationStorageProvider
 from branespace.kernel.ports.substrate.secrets import SecretVault
 from branespace.surfaces.http.features.governance.secrets.contracts import (
     DEFAULT_CONNECTION_CREDENTIAL_COMMAND_SCHEMA_VERSION,
@@ -51,14 +57,24 @@ class AppSecretCommand:
         self,
         *,
         app_home: Path | None,
+        storage_provider: ConversationStorageProvider,
         plugin_source_roots: Iterable[Path],
         mounted_runtime: MountedPluginRuntime | None = None,
         vault: SecretVault | None = None,
+        profile_storage_context: SequentialProfileStorage | None = None,
     ) -> None:
+        if storage_provider is None:
+            raise TypeError("HTTP commands require a storage provider.")
+        self._storage_provider = storage_provider
         self._app_home = app_home
         self._plugin_source_roots = tuple(Path(root) for root in plugin_source_roots)
         self._mounted_runtime = mounted_runtime
         self._vault = vault
+        self._profile_storage_context = (
+            SequentialProfileStorage(storage_provider)
+            if profile_storage_context is None
+            else profile_storage_context
+        )
 
     def inspect_default_connection_credential(
         self,
@@ -68,6 +84,7 @@ class AppSecretCommand:
     ) -> DefaultConnectionCredentialStatusProjection:
         try:
             result = inspect_default_connection_credential(
+                storage_provider=self._storage_provider,
                 home=self._app_home,
                 plugin_source_roots=self._plugin_source_roots,
                 connection_type_id=connection_type_id,
@@ -99,6 +116,7 @@ class AppSecretCommand:
         vault = self._secret_vault()
         try:
             result = configure_default_connection_credential_from_local_http(
+                storage_provider=self._storage_provider,
                 home=self._app_home,
                 authority_scope=authority_scope,
                 idempotency_key=idempotency_key,
@@ -142,6 +160,7 @@ class AppSecretCommand:
             return "not_applicable"
         try:
             state = reconcile_standard_sequential_preset_resource_state(
+                storage_context=self._profile_storage_context,
                 home=self._app_home,
                 mounted_runtime=mounted_runtime,
                 plugin_source_roots=self._plugin_source_roots,
@@ -169,12 +188,16 @@ class AppSecretCommand:
     ) -> SecretCommandProjection:
         try:
             result = store_secret_from_local_http(
+                vault=self._secret_vault(),
+                storage_provider=self._storage_provider,
                 home=self._app_home,
                 authority_scope=authority_scope,
                 idempotency_key=idempotency_key,
                 secret_ref=secret_ref,
                 secret_value=secret_value,
             )
+        except SecretMetadataUnavailable, SecretStoragePreconditionUnavailable:
+            raise SecretCommandUnavailable("Secret service is unavailable.") from None
         except SecretCommandError as exc:
             raise SecretCommandRejected(str(exc)) from None
         projection = secret_command_projection_from_result(result)
@@ -190,12 +213,16 @@ class AppSecretCommand:
     ) -> SecretCommandProjection:
         try:
             result = update_secret_from_local_http(
+                vault=self._secret_vault(),
+                storage_provider=self._storage_provider,
                 home=self._app_home,
                 authority_scope=authority_scope,
                 idempotency_key=idempotency_key,
                 secret_ref=secret_ref,
                 secret_value=secret_value,
             )
+        except SecretMetadataUnavailable, SecretStoragePreconditionUnavailable:
+            raise SecretCommandUnavailable("Secret service is unavailable.") from None
         except SecretCommandError as exc:
             raise SecretCommandRejected(str(exc)) from None
         projection = secret_command_projection_from_result(result)
@@ -210,11 +237,15 @@ class AppSecretCommand:
     ) -> SecretCommandProjection:
         try:
             result = delete_secret_from_local_http(
+                vault=self._secret_vault(),
+                storage_provider=self._storage_provider,
                 home=self._app_home,
                 authority_scope=authority_scope,
                 idempotency_key=idempotency_key,
                 secret_ref=secret_ref,
             )
+        except SecretMetadataUnavailable, SecretStoragePreconditionUnavailable:
+            raise SecretCommandUnavailable("Secret service is unavailable.") from None
         except SecretCommandError as exc:
             raise SecretCommandRejected(str(exc)) from None
         projection = secret_command_projection_from_result(result)
@@ -234,6 +265,8 @@ class AppSecretCommand:
     ) -> ConnectionOnboardingCommandProjection:
         try:
             result = onboard_connection_from_local_http(
+                vault=self._secret_vault(),
+                storage_provider=self._storage_provider,
                 home=self._app_home,
                 authority_scope=authority_scope,
                 idempotency_key=idempotency_key,
@@ -245,6 +278,8 @@ class AppSecretCommand:
                 explicit_secret_refs=explicit_secret_refs,
                 set_default=set_default,
             )
+        except SecretMetadataUnavailable, SecretStoragePreconditionUnavailable:
+            raise SecretCommandUnavailable("Secret service is unavailable.") from None
         except (ConnectionCommandError, SecretCommandError) as exc:
             raise SecretCommandRejected(str(exc)) from None
         projection = secret_command_projection_from_result(result)

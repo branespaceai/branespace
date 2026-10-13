@@ -1,0 +1,309 @@
+"""Real native record-object custody without activation or plugin-code dependency."""
+
+import shutil
+import tempfile
+import unittest
+from contextlib import contextmanager
+from dataclasses import replace
+from pathlib import Path
+from uuid import uuid4
+
+from branespace.app.runtime.storage.backup_objects import capture_objects, restore_objects
+from branespace.data_layer.postgresql.database.object_manifest import capture_object_roster
+from branespace.data_layer.sqlite.database.manager import database_path
+from branespace.kernel.domain.governance.identity import ResourceAuthorityError
+from branespace.kernel.domain.substrate.objects import ObjectId, ObjectNotFoundError
+from branespace.kernel.domain.substrate.storage import CoreStorageUnavailable
+from tests.integration.domain_records import test_selected_records as records
+from tests.integration.substrate.restore.native.fixture import PostgreSQLRestoreFixture
+
+
+class PostgreSQLRecordObjectBackupTests(PostgreSQLRestoreFixture):
+    arrange = records.SelectedRecordContract.arrange
+    prepare = records.SelectedRecordContract.prepare
+    create = records.SelectedRecordContract.create
+    send = records.SelectedRecordContract.send
+    edit_projection = records.SelectedRecordContract.edit_projection
+
+    def setUp(self):
+        super().setUp()
+        self.home = Path(self.enterContext(tempfile.TemporaryDirectory())) / "home"
+        with self.provider().session(readonly=True) as session, session.read_snapshot():
+            self.history = session.history.current()
+        self.storage = self.provider(self.history)
+        self.addCleanup(lambda: self.assertFalse(database_path(self.home).exists()))
+        self.prepare()
+
+    def record_versions(self):
+        created, _ = self.create("Original record")
+        record_id = created["record_id"]
+        first = self.current(record_id)
+        response = self.send(
+            "replace",
+            action_id=str(uuid4()),
+            record_id=record_id,
+            expected_revision=1,
+            document={"title": "Revised record", "note": "Synthetic"},
+        )
+        self.assertEqual(response.status_code, 200, response.text)
+        return first, self.current(record_id)
+
+    def current(self, record_id):
+        with self.storage.session(readonly=True) as session, session.read_snapshot():
+            return session.domain_records.get(
+                declaring_plugin_id=self.record_identity["declaring_plugin_id"],
+                record_type_id=self.record_identity["record_type_id"],
+                record_id=record_id,
+            )
+
+    @contextmanager
+    def snapshot(self):
+        history = self.enroll()
+        namespace = self.bound_namespace(history)
+        departed = namespace.drain()
+        with (
+            namespace.capture(expected_history=history, departed=departed) as lease,
+            lease.snapshot() as snapshot,
+        ):
+            yield snapshot
+
+    def test_all_immutable_versions_survive_tombstone_and_missing_plugin_files(self):
+        first, current = self.record_versions()
+        response = self.send(
+            "tombstone",
+            action_id=str(uuid4()),
+            record_id=current.record_id,
+            expected_revision=2,
+        )
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertTrue(self.root.is_relative_to(self.home))
+        shutil.rmtree(self.root)
+        expected = tuple(sorted((row.record_id, row.content_object_id) for row in (first, current)))
+        with self.snapshot() as snapshot:
+            roster = capture_object_roster(snapshot)
+            self.assertEqual(roster, expected)
+
+    def test_captured_objects_can_restore_both_exact_record_documents(self):
+        first, current = self.record_versions()
+        expected = {
+            row.content_object_id: self.objects.get(ObjectId(row.content_object_id))
+            for row in (first, current)
+        }
+        directory = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve() / "archive"
+        directory.mkdir(mode=0o700)
+        with self.snapshot() as snapshot:
+            manifest = capture_objects(self.home, directory, capture_object_roster(snapshot))
+        self.assertEqual(manifest.object_count, 2)
+        for digest in expected:
+            self.objects.delete(ObjectId(digest))
+        restore_objects(self.home, directory, manifest, excluded_resources=())
+        for digest, content in expected.items():
+            self.assertEqual(self.objects.get(ObjectId(digest)), content)
+
+    def test_historical_relation_cannot_be_omitted_from_the_roster(self):
+        first, _ = self.record_versions()
+        self.edit_projection(
+            "DELETE FROM relations WHERE id IN (SELECT relation_id FROM relation_participants "
+            "WHERE role='content' AND target_type='object' AND target_id=?)",
+            (first.content_object_id,),
+        )
+        with self.snapshot() as snapshot, self.assertRaises(CoreStorageUnavailable):
+            capture_object_roster(snapshot)
+
+    def test_projection_cannot_authorize_an_unattested_object(self):
+        _, current = self.record_versions()
+        self.edit_projection(
+            "UPDATE plugin_domain_record_current SET content_object_id=? WHERE record_id=?",
+            ("f" * 64, current.record_id),
+        )
+        with self.snapshot() as snapshot, self.assertRaises(CoreStorageUnavailable):
+            capture_object_roster(snapshot)
+
+    def test_missing_private_owner_blocks_historical_content_capture(self):
+        first, _ = self.record_versions()
+        self.edit_projection(
+            "DELETE FROM resource_ownerships WHERE resource_id=?", (first.record_id,)
+        )
+        with self.snapshot() as snapshot, self.assertRaises(CoreStorageUnavailable):
+            capture_object_roster(snapshot)
+
+    def test_tampered_content_relation_is_not_canonical_provenance(self):
+        first, _ = self.record_versions()
+        self.edit_projection(
+            "UPDATE relations SET weight=0.5 WHERE id IN (SELECT relation_id FROM relation_participants "
+            "WHERE role='content' AND target_type='object' AND target_id=?)",
+            (first.content_object_id,),
+        )
+        with (
+            self.snapshot() as snapshot,
+            self.assertRaises((CoreStorageUnavailable, ResourceAuthorityError, ValueError)),
+        ):
+            capture_object_roster(snapshot)
+
+    def test_missing_historical_object_prevents_successful_archive_publication(self):
+        first, _ = self.record_versions()
+        self.objects.delete(ObjectId(first.content_object_id))
+        directory = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve() / "archive"
+        directory.mkdir(mode=0o700)
+        with self.snapshot() as snapshot, self.assertRaises(ObjectNotFoundError):
+            capture_objects(self.home, directory, capture_object_roster(snapshot))
+        self.assertFalse((directory / "objects-000000.json").exists())
+
+    def test_native_restore_preserves_private_records_and_rejects_the_old_history_reader(self):
+        from branespace.app.services.extensions.domain_records.authority import (
+            CoreLocalRecordStorage,
+            DomainRecordAuthorityUnavailable,
+        )
+        from branespace.app.services.extensions.domain_records.queries import read_domain_record
+        from branespace.data_layer.postgresql.database.native_tools import (
+            export_core,
+            prepare_replacement,
+        )
+        from tests.integration.substrate.restore.native.native_tools_fixture import (
+            DockerPostgreSQLTools,
+        )
+
+        first, current = self.record_versions()
+        history = self.enroll()
+        old_reader = CoreLocalRecordStorage(
+            self.home, provider=self.provider(history), expected_history=history
+        )
+        args = dict(
+            app_home=self.home,
+            plugin_source_roots=(self.root,),
+            record_id=current.record_id,
+            **self.record_identity,
+        )
+        self.assertEqual(
+            read_domain_record(**args, storage=old_reader).document["title"], "Revised record"
+        )
+        namespace = self.bound_namespace(history)
+        departed = namespace.drain()
+        directory = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve() / "archive"
+        directory.mkdir(mode=0o700)
+        path = directory / "core.dump"
+        tools = DockerPostgreSQLTools(self.operator)
+        with (
+            namespace.capture(expected_history=history, departed=departed) as lease,
+            lease.snapshot() as snapshot,
+        ):
+            artifact = export_core(snapshot, tools, self.operator, path)
+            objects = capture_objects(self.home, directory, capture_object_roster(snapshot))
+        transition = replace(
+            self.transition(history, departed),
+            backup_digest=artifact.archive_digest,
+            fingerprint_digest=artifact.fingerprint.digest,
+        )
+        with (
+            self.provider(history, operator=True).session() as session,
+            session.transactions.transaction(),
+        ):
+            session.events.append(
+                event_type="test.after_backup",
+                source="test",
+                actor_id=None,
+                payload={"synthetic": True},
+            )
+        for row in (first, current):
+            self.objects.delete(ObjectId(row.content_object_id))
+        with namespace.restoration(expected_history=history, departed=departed) as lease:
+            restore_objects(self.home, directory, objects, excluded_resources=())
+            with prepare_replacement(
+                lease, tools, self.operator, path, artifact.archive_digest, artifact.fingerprint
+            ) as prepared:
+                self.assertEqual(prepared.replace(), artifact.fingerprint)
+            with lease.transaction() as (_session, scope):
+                restored_history = lease.publish_history(transition, scope=scope)
+        namespace.finish_restoration(transition, restored_history)
+        with self.assertRaises(DomainRecordAuthorityUnavailable):
+            read_domain_record(**args, storage=old_reader)
+        new_reader = CoreLocalRecordStorage(
+            self.home, provider=self.provider(restored_history), expected_history=restored_history
+        )
+        read = read_domain_record(**args, storage=new_reader)
+        self.assertEqual(read.record.revision, 2)
+        self.assertEqual(read.document["title"], "Revised record")
+        self.assertIsNotNone(self.objects.get(ObjectId(first.content_object_id)))
+        self.assertEqual(new_reader.principal, old_reader.principal)
+        with (
+            self.provider(restored_history).session(readonly=True) as session,
+            session.read_snapshot(),
+        ):
+            self.assertIsNone(
+                session._connection.execute(
+                    "SELECT id FROM events WHERE event_type='test.after_backup'"
+                ).fetchone()
+            )
+
+    def test_canonical_versions_remain_recoverable_without_the_current_projection(self):
+        first, current = self.record_versions()
+        self.edit_projection(
+            "DELETE FROM plugin_domain_record_current WHERE record_id=?", (first.record_id,)
+        )
+        with self.snapshot() as snapshot:
+            self.assertEqual(
+                capture_object_roster(snapshot),
+                tuple(sorted((row.record_id, row.content_object_id) for row in (first, current))),
+            )
+
+    def extra_content_relation(self, version_id, object_id):
+        from branespace.kernel.domain.substrate.branes import (
+            RelationParticipant,
+            RelationTargetType,
+        )
+        from branespace.kernel.services.branes.service import BraneRegistryService
+
+        with self.storage.session() as session, session.transaction() as scope:
+            registry = BraneRegistryService(
+                branes=session.branes,
+                relations=session.relations,
+                events=session.events,
+                transactions=session.transactions,
+            )
+            registry.create_relation_in_current_transaction(
+                scope=scope,
+                relation_type="test.unsupported.record_content",
+                participants=(
+                    RelationParticipant("version", RelationTargetType.BRANE, version_id, 1),
+                    RelationParticipant("content", RelationTargetType.OBJECT, object_id, 2),
+                ),
+                actor_id="local.node.operator",
+            )
+
+    def test_extra_content_link_is_not_authorized_by_its_version_alone(self):
+        first, _ = self.record_versions()
+        self.extra_content_relation(first.current_version_brane_id, "f" * 64)
+        with (
+            self.snapshot() as snapshot,
+            self.assertRaisesRegex(CoreStorageUnavailable, "unsupported object-reference"),
+        ):
+            capture_object_roster(snapshot)
+
+    def test_ambiguous_canonical_links_do_not_select_an_arbitrary_relation(self):
+        first, _ = self.record_versions()
+        self.extra_content_relation(first.current_version_brane_id, first.content_object_id)
+        with (
+            self.snapshot() as snapshot,
+            self.assertRaisesRegex(CoreStorageUnavailable, "ambiguous"),
+        ):
+            capture_object_roster(snapshot)
+
+    def test_unknown_lifecycle_contract_stays_closed(self):
+        first, _ = self.record_versions()
+        with self.storage.session() as session, session.transaction():
+            fact = session.events.get_event(first.created_event_id)
+            session.events.append(
+                event_type=fact.event_type,
+                source=fact.source,
+                actor_id=fact.actor_id,
+                payload={**fact.payload, "schema_version": 99},
+            )
+        with (
+            self.snapshot() as snapshot,
+            self.assertRaisesRegex(CoreStorageUnavailable, "unsupported contract"),
+        ):
+            capture_object_roster(snapshot)
+
+
+if __name__ == "__main__":
+    unittest.main()

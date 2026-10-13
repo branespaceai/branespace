@@ -2,6 +2,9 @@
 
 from dataclasses import replace
 
+from branespace.app.services.extensions.runtime.mounted.mounted_currentness import (
+    _capture_published_runtime_participant,
+)
 from branespace.app.services.models.embedding.bound_types import _scope_from_binding
 from branespace.app.services.models.embedding.multimodal_binding import (
     _resolve_compatible_projection_embedding_binding,
@@ -45,14 +48,14 @@ def compatible_promoted_selection(
     ):
         return selected
     if _semantic_space_changed(
-        app_home=resolver._app_home,
+        resolver=resolver,
         selected=selected,
         record=reuse_record,
         source_proof=reuse_source_proof,
     ):
         return selected
-    resolution = _resolve_compatible_projection_embedding_binding(
-        home=resolver._app_home,
+    resolution = compatible_projection_binding(
+        resolver=resolver,
         runtime_snapshot=selected.facts.runtime_snapshot,
         resolution=resolution,
         expected_vector_space_digest=reuse_record.ranking_descriptor.vector_space_digest,
@@ -81,6 +84,26 @@ def compatible_promoted_selection(
     if response.ranking_descriptor != reuse_record.ranking_descriptor:
         raise RelevanceHostProjectionMaintenanceUnavailable("promoted ranking proof unavailable")
     return compatible
+
+
+def compatible_projection_binding(
+    *, resolver, runtime_snapshot, resolution, expected_vector_space_digest
+):
+    """Selection and revalidation read provenance through their exact mounted owner."""
+    publication = _capture_published_runtime_participant(
+        home=resolver._app_home,
+        plugin_source_roots=resolver._plugin_source_roots,
+        runtime_snapshot=runtime_snapshot,
+        selected_plugin_ids=(resolution.binding.provider_plugin_id,),
+        mounted_runtime=resolver._mounted_runtime,
+    )
+    return _resolve_compatible_projection_embedding_binding(
+        home=resolver._app_home,
+        runtime_snapshot=runtime_snapshot,
+        resolution=resolution,
+        expected_vector_space_digest=expected_vector_space_digest,
+        _history_reader=None if publication is None else publication._read_runtime_history,
+    )
 
 
 def selection_reuses_record(selected, record) -> bool:
@@ -119,14 +142,16 @@ def _reuse_candidate(record, sealed_route, coordinate, source_proof):
     )
 
 
-def _semantic_space_changed(*, app_home, selected, record, source_proof):
+def _semantic_space_changed(*, resolver, selected, record, source_proof):
     from ..sources.compatibility import read_promoted_maintenance_scope
 
-    previous = (
-        source_proof.previous_scope
-        if source_proof is not None
-        else read_promoted_maintenance_scope(app_home=app_home, promoted_record=record)
-    )
+    if source_proof is not None:
+        previous = source_proof.previous_scope
+    else:
+        with resolver._storage.open(readonly=True) as storage, storage.snapshot():
+            previous = read_promoted_maintenance_scope(
+                app_home=resolver._app_home, promoted_record=record, storage=storage
+            )
     if (
         previous is None
         or previous.embedding_vector_space_digest != record.ranking_descriptor.vector_space_digest

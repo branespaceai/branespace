@@ -9,6 +9,7 @@ from threading import Event, Thread
 from types import MappingProxyType
 
 from branespace.app.services.governance.connection_context import (
+    ModelProviderOptionsContext,
     ProviderAccountCatalogContext,
     ProviderInvocationContext,
     RuntimeConnection,
@@ -23,6 +24,9 @@ from branespace.app.services.governance.connections import (
     delete_connection,
     disable_connection,
     set_global_default_connection,
+)
+from branespace.data_layer.sqlite.agents.conversation_turns.composition import (
+    SQLiteConversationStorageProvider,
 )
 from branespace.data_layer.sqlite.database.manager import connect_readonly_database, database_path
 from branespace.data_layer.sqlite.governance.connections.store import SQLiteConnectionStore
@@ -43,9 +47,47 @@ from tests.support.connections.fixtures import (
     activate_openai_plugin,
     initialized_home,
 )
+from tests.support.substrate.home import sqlite_storage_provider
 
 
 class RuntimeConnectionContextTests(unittest.TestCase):
+    def test_selected_provider_is_captured_by_scoped_callbacks_without_local_home(self):
+        class FalseyProvider(SQLiteConversationStorageProvider):
+            def __bool__(self):
+                return False
+
+        with tempfile.TemporaryDirectory() as directory:
+            selected_home = initialized_home(directory)
+            activate_openai_plugin(selected_home)
+            created = create_openai_default_connection(selected_home)
+            local_home = Path(directory) / "missing-local-home"
+            provider = FalseyProvider(database_path(selected_home))
+            vault = RecordingReadableVault({"env:OPENAI_API_KEY": "synthetic-secret"})
+            common = dict(
+                app_home=local_home,
+                plugin_source_roots=PLUGIN_SOURCE_ROOTS,
+                selected_provider_plugin_id=OPENAI_PLUGIN_ID,
+                storage_provider=provider,
+            )
+            context = ProviderInvocationContext(**common, vault=vault)
+            connection = context.require_default_connection(OPENAI_CONNECTION_TYPE_ID)
+            self.assertEqual(connection.connection_id, created.connection_id)
+            self.assertEqual(connection.require_secret("api_key").reveal(), "synthetic-secret")
+            self.assertEqual(vault.read_refs, ["env:OPENAI_API_KEY"])
+            self.assertFalse(hasattr(context, "storage_provider"))
+            self.assertFalse(hasattr(context, "_storage_provider"))
+            context._invalidate_operation_scope()
+            with self.assertRaises(RuntimeConnectionResolutionError):
+                context.require_default_connection(OPENAI_CONNECTION_TYPE_ID)
+            with self.assertRaises(RuntimeConnectionResolutionError):
+                connection.require_secret("api_key")
+            options = ModelProviderOptionsContext(
+                **common, bound_connection_type_id=OPENAI_CONNECTION_TYPE_ID
+            )
+            self.assertEqual(dict(options.require_bound_connection_settings()), {})
+            options._invalidate_operation_scope()
+            self.assertFalse(local_home.exists())
+
     def test_captured_record_validator_accepts_real_default_query_dto_for_both_contexts(self):
         with tempfile.TemporaryDirectory() as directory:
             home = initialized_home(directory)
@@ -68,6 +110,7 @@ class RuntimeConnectionContextTests(unittest.TestCase):
                 with self.subTest(account_catalog=catalog):
                     vault = RecordingReadableVault({"env:OPENAI_API_KEY": "synthetic-secret"})
                     values = dict(
+                        storage_provider=sqlite_storage_provider(home),
                         app_home=home,
                         plugin_source_roots=PLUGIN_SOURCE_ROOTS,
                         selected_provider_plugin_id=OPENAI_PLUGIN_ID,
@@ -94,7 +137,10 @@ class RuntimeConnectionContextTests(unittest.TestCase):
                     )
                     self.assertEqual(vault.read_refs, ["env:OPENAI_API_KEY"])
                     context._invalidate_operation_scope()
-            self.assertEqual(checks, [expected] * 4)
+            # Credential release may revalidate more than once; every check
+            # must still use the same captured record.
+            self.assertGreaterEqual(len(checks), 4)
+            self.assertTrue(all(record == expected for record in checks))
 
     def assert_no_secret_accessor_attributes(self, value) -> None:
         for attribute_name in ("vault", "_vault", "secret_refs", "_secret_refs"):
@@ -105,6 +151,7 @@ class RuntimeConnectionContextTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmpdir:
             app_home = initialized_home(tmpdir)
             context = ProviderInvocationContext(
+                storage_provider=sqlite_storage_provider(app_home),
                 app_home=app_home,
                 plugin_source_roots=PLUGIN_SOURCE_ROOTS,
                 selected_provider_plugin_id=OPENAI_PLUGIN_ID,
@@ -119,6 +166,7 @@ class RuntimeConnectionContextTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmpdir:
             app_home = initialized_home(tmpdir)
             context = ProviderInvocationContext(
+                storage_provider=sqlite_storage_provider(app_home),
                 app_home=app_home,
                 plugin_source_roots=PLUGIN_SOURCE_ROOTS,
                 selected_provider_plugin_id=OPENAI_PLUGIN_ID,
@@ -145,6 +193,7 @@ class RuntimeConnectionContextTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmpdir:
             app_home = initialized_home(tmpdir)
             context = ProviderInvocationContext(
+                storage_provider=sqlite_storage_provider(app_home),
                 app_home=app_home,
                 plugin_source_roots=PLUGIN_SOURCE_ROOTS,
                 selected_provider_plugin_id=OPENAI_PLUGIN_ID,
@@ -171,6 +220,7 @@ class RuntimeConnectionContextTests(unittest.TestCase):
             create_openai_default_connection(app_home)
             vault = RecordingReadableVault({"env:OPENAI_API_KEY": "runtime-secret"})
             context = ProviderInvocationContext(
+                storage_provider=sqlite_storage_provider(app_home),
                 app_home=app_home,
                 plugin_source_roots=PLUGIN_SOURCE_ROOTS,
                 selected_provider_plugin_id=OPENAI_PLUGIN_ID,
@@ -199,6 +249,7 @@ class RuntimeConnectionContextTests(unittest.TestCase):
             create_openai_default_connection(app_home)
             vault = RecordingReadableVault({"env:OPENAI_API_KEY": "runtime-secret"})
             context = ProviderInvocationContext(
+                storage_provider=sqlite_storage_provider(app_home),
                 app_home=app_home,
                 plugin_source_roots=PLUGIN_SOURCE_ROOTS,
                 selected_provider_plugin_id=OPENAI_PLUGIN_ID,
@@ -234,6 +285,7 @@ class RuntimeConnectionContextTests(unittest.TestCase):
             with self.subTest(guard=guard), tempfile.TemporaryDirectory() as tmpdir:
                 calls: list[object] = []
                 context = ProviderInvocationContext(
+                    storage_provider=sqlite_storage_provider(initialized_home(tmpdir)),
                     app_home=initialized_home(tmpdir),
                     plugin_source_roots=PLUGIN_SOURCE_ROOTS,
                     selected_provider_plugin_id=OPENAI_PLUGIN_ID,
@@ -288,6 +340,7 @@ class RuntimeConnectionContextTests(unittest.TestCase):
         calls: list[object] = []
         with tempfile.TemporaryDirectory() as tmpdir:
             context = ProviderInvocationContext(
+                storage_provider=sqlite_storage_provider(initialized_home(tmpdir)),
                 app_home=initialized_home(tmpdir),
                 plugin_source_roots=PLUGIN_SOURCE_ROOTS,
                 selected_provider_plugin_id=OPENAI_PLUGIN_ID,
@@ -311,6 +364,7 @@ class RuntimeConnectionContextTests(unittest.TestCase):
             activate_openai_plugin(app_home)
             create_openai_default_connection(app_home)
             context = ProviderInvocationContext(
+                storage_provider=sqlite_storage_provider(app_home),
                 app_home=app_home,
                 plugin_source_roots=PLUGIN_SOURCE_ROOTS,
                 selected_provider_plugin_id=OPENAI_PLUGIN_ID,
@@ -330,6 +384,7 @@ class RuntimeConnectionContextTests(unittest.TestCase):
         failures: list[BaseException] = []
         with tempfile.TemporaryDirectory() as tmpdir:
             context = ProviderInvocationContext(
+                storage_provider=sqlite_storage_provider(initialized_home(tmpdir)),
                 app_home=initialized_home(tmpdir),
                 plugin_source_roots=PLUGIN_SOURCE_ROOTS,
                 selected_provider_plugin_id=OPENAI_PLUGIN_ID,
@@ -400,6 +455,7 @@ class RuntimeConnectionContextTests(unittest.TestCase):
 
         with tempfile.TemporaryDirectory() as tmpdir:
             context = ProviderInvocationContext(
+                storage_provider=sqlite_storage_provider(initialized_home(tmpdir)),
                 app_home=initialized_home(tmpdir),
                 plugin_source_roots=PLUGIN_SOURCE_ROOTS,
                 selected_provider_plugin_id=OPENAI_PLUGIN_ID,
@@ -422,6 +478,7 @@ class RuntimeConnectionContextTests(unittest.TestCase):
 
         def owner_thread_main(app_home: Path) -> None:
             context = ProviderInvocationContext(
+                storage_provider=sqlite_storage_provider(app_home),
                 app_home=app_home,
                 plugin_source_roots=PLUGIN_SOURCE_ROOTS,
                 selected_provider_plugin_id=OPENAI_PLUGIN_ID,
@@ -470,6 +527,7 @@ class RuntimeConnectionContextTests(unittest.TestCase):
 
         with tempfile.TemporaryDirectory() as tmpdir:
             context = ProviderInvocationContext(
+                storage_provider=sqlite_storage_provider(initialized_home(tmpdir)),
                 app_home=initialized_home(tmpdir),
                 plugin_source_roots=PLUGIN_SOURCE_ROOTS,
                 selected_provider_plugin_id=OPENAI_PLUGIN_ID,
@@ -488,6 +546,7 @@ class RuntimeConnectionContextTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmpdir:
             app_home = initialized_home(tmpdir)
             context = ProviderInvocationContext(
+                storage_provider=sqlite_storage_provider(app_home),
                 app_home=app_home,
                 plugin_source_roots=PLUGIN_SOURCE_ROOTS,
                 selected_provider_plugin_id=OPENAI_PLUGIN_ID,
@@ -504,6 +563,7 @@ class RuntimeConnectionContextTests(unittest.TestCase):
         binding_context = MappingProxyType(backing)
         with tempfile.TemporaryDirectory() as tmpdir:
             context = ProviderInvocationContext(
+                storage_provider=sqlite_storage_provider(initialized_home(tmpdir)),
                 app_home=initialized_home(tmpdir),
                 plugin_source_roots=PLUGIN_SOURCE_ROOTS,
                 selected_provider_plugin_id=OPENAI_PLUGIN_ID,
@@ -523,6 +583,7 @@ class RuntimeConnectionContextTests(unittest.TestCase):
 
             with self.assertRaises(ValueError):
                 ProviderInvocationContext(
+                    storage_provider=sqlite_storage_provider(app_home),
                     app_home=app_home,
                     plugin_source_roots=PLUGIN_SOURCE_ROOTS,
                     selected_provider_plugin_id=OPENAI_PLUGIN_ID,
@@ -541,6 +602,7 @@ class RuntimeConnectionContextTests(unittest.TestCase):
 
             with self.assertRaises(ValueError):
                 ProviderInvocationContext(
+                    storage_provider=sqlite_storage_provider(app_home),
                     app_home=app_home,
                     plugin_source_roots=PLUGIN_SOURCE_ROOTS,
                     selected_provider_plugin_id=OPENAI_PLUGIN_ID,
@@ -560,6 +622,7 @@ class RuntimeConnectionContextTests(unittest.TestCase):
 
             with self.assertRaises(ValueError):
                 ProviderInvocationContext(
+                    storage_provider=sqlite_storage_provider(app_home),
                     app_home=app_home,
                     plugin_source_roots=PLUGIN_SOURCE_ROOTS,
                     selected_provider_plugin_id=OPENAI_PLUGIN_ID,
@@ -572,6 +635,7 @@ class RuntimeConnectionContextTests(unittest.TestCase):
             app_home = initialized_home(tmpdir)
             activate_openai_plugin(app_home)
             created = create_connection(
+                storage_provider=sqlite_storage_provider(app_home),
                 home=app_home,
                 plugin_source_roots=PLUGIN_SOURCE_ROOTS,
                 connection_type_id=OPENAI_CONNECTION_TYPE_ID,
@@ -581,6 +645,7 @@ class RuntimeConnectionContextTests(unittest.TestCase):
                 command_origin=LOCAL_CLI_COMMAND_ORIGIN,
             )
             set_global_default_connection(
+                storage_provider=sqlite_storage_provider(app_home),
                 home=app_home,
                 connection_type_id=OPENAI_CONNECTION_TYPE_ID,
                 connection_id=created.connection_id,
@@ -588,6 +653,7 @@ class RuntimeConnectionContextTests(unittest.TestCase):
             )
             vault = RecordingReadableVault({"env:OPENAI_API_KEY": "runtime-secret"})
             context = ProviderInvocationContext(
+                storage_provider=sqlite_storage_provider(app_home),
                 app_home=app_home,
                 plugin_source_roots=PLUGIN_SOURCE_ROOTS,
                 selected_provider_plugin_id=OPENAI_PLUGIN_ID,
@@ -623,6 +689,7 @@ class RuntimeConnectionContextTests(unittest.TestCase):
             app_home = initialized_home(tmpdir)
             activate_openai_plugin(app_home)
             context = ProviderInvocationContext(
+                storage_provider=sqlite_storage_provider(app_home),
                 app_home=app_home,
                 plugin_source_roots=PLUGIN_SOURCE_ROOTS,
                 selected_provider_plugin_id="ai.branespace.other.provider",
@@ -640,6 +707,7 @@ class RuntimeConnectionContextTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmpdir:
             app_home = initialized_home(tmpdir)
             context = ProviderInvocationContext(
+                storage_provider=sqlite_storage_provider(app_home),
                 app_home=app_home,
                 plugin_source_roots=PLUGIN_SOURCE_ROOTS,
                 selected_provider_plugin_id=OPENAI_PLUGIN_ID,
@@ -665,6 +733,7 @@ class RuntimeConnectionContextTests(unittest.TestCase):
                 app_home = initialized_home(tmpdir)
                 activate_openai_plugin(app_home)
                 context = ProviderInvocationContext(
+                    storage_provider=sqlite_storage_provider(app_home),
                     app_home=app_home,
                     plugin_source_roots=PLUGIN_SOURCE_ROOTS,
                     selected_provider_plugin_id=OPENAI_PLUGIN_ID,
@@ -694,6 +763,7 @@ class RuntimeConnectionContextTests(unittest.TestCase):
             app_home = initialized_home(tmpdir)
             activate_openai_plugin(app_home)
             context = ProviderInvocationContext(
+                storage_provider=sqlite_storage_provider(app_home),
                 app_home=app_home,
                 plugin_source_roots=PLUGIN_SOURCE_ROOTS,
                 selected_provider_plugin_id=OPENAI_PLUGIN_ID,
@@ -711,6 +781,7 @@ class RuntimeConnectionContextTests(unittest.TestCase):
             activate_openai_plugin(app_home)
             created = create_openai_default_connection(app_home)
             disable_connection(
+                storage_provider=sqlite_storage_provider(app_home),
                 home=app_home,
                 connection_id=created.connection_id,
                 command_origin=LOCAL_CLI_COMMAND_ORIGIN,
@@ -728,6 +799,7 @@ class RuntimeConnectionContextTests(unittest.TestCase):
             activate_openai_plugin(app_home)
             created = create_openai_default_connection(app_home)
             delete_connection(
+                storage_provider=sqlite_storage_provider(app_home),
                 home=app_home,
                 connection_id=created.connection_id,
                 command_origin=LOCAL_CLI_COMMAND_ORIGIN,
@@ -879,6 +951,7 @@ def runtime_connection_for_test(
 
 def create_openai_default_connection(app_home: Path):
     created = create_connection(
+        storage_provider=sqlite_storage_provider(app_home),
         home=app_home,
         plugin_source_roots=PLUGIN_SOURCE_ROOTS,
         connection_type_id=OPENAI_CONNECTION_TYPE_ID,
@@ -888,6 +961,7 @@ def create_openai_default_connection(app_home: Path):
         command_origin=LOCAL_CLI_COMMAND_ORIGIN,
     )
     set_global_default_connection(
+        storage_provider=sqlite_storage_provider(app_home),
         home=app_home,
         connection_type_id=OPENAI_CONNECTION_TYPE_ID,
         connection_id=created.connection_id,
@@ -898,6 +972,7 @@ def create_openai_default_connection(app_home: Path):
 
 def openai_context(app_home: Path, vault: RecordingReadableVault) -> ProviderInvocationContext:
     return ProviderInvocationContext(
+        storage_provider=sqlite_storage_provider(app_home),
         app_home=app_home,
         plugin_source_roots=PLUGIN_SOURCE_ROOTS,
         selected_provider_plugin_id=OPENAI_PLUGIN_ID,

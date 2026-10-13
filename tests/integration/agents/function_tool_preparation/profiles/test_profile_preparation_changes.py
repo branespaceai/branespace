@@ -37,6 +37,7 @@ from branespace.kernel.domain.substrate.connections import (
     CONNECTION_UPDATED_EVENT_TYPE,
 )
 from branespace.kernel.domain.substrate.settings import SETTING_EVENT_SOURCE, SETTING_EVENT_TYPE
+from tests.support.substrate.database import bind_preparation_test_store
 
 _PROFILE = "636b1800-1bd8-4a8f-a484-85b1622bebaa"
 _OTHER_PROFILE = "434c9661-839c-4a0c-b541-9853903c682b"
@@ -65,6 +66,7 @@ class ProfilePreparationChangeTests(unittest.TestCase):
                 created_at TEXT NOT NULL DEFAULT '2026-09-15T00:00:00Z'
             )"""
         )
+        bind_preparation_test_store(self, self.home, self.database)
         self.tracker = self.new_tracker()
 
     def new_tracker(self, **options):
@@ -371,7 +373,7 @@ class ProfilePreparationChangeTests(unittest.TestCase):
         self.assertFalse(following.invalidate_all)
         self.assertEqual(following.changed_keys, _PROFILE_KEYS)
 
-    def test_same_exact_head_uses_one_select_and_retains_no_snapshot(self):
+    def test_same_head_reads_namespace_and_frontier_without_retaining_snapshot(self):
         for empty in (True, False):
             if not empty:
                 self.run_created()
@@ -385,7 +387,7 @@ class ProfilePreparationChangeTests(unittest.TestCase):
                     self.assertFalse(connection.in_transaction)
             finally:
                 connection.set_trace_callback(None)
-            self.assertEqual(sum(sql.startswith("SELECT ") for sql in queries), 3)
+            self.assertEqual(sum(sql.startswith("SELECT ") for sql in queries), 6)
             self.assertEqual(connection.total_changes, 0)
 
     def test_reader_reuses_one_handle_across_threads_and_closes_permanently(self):

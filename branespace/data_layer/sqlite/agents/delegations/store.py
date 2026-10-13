@@ -22,8 +22,8 @@ from branespace.kernel.domain.agents.sequential.admission.sequential_run_delegat
     SEQUENTIAL_RUN_DELEGATION_SCHEMA_VERSION,
     SequentialRunDelegation,
     SequentialRunDelegationState,
-    SequentialRunDelegationTerminalReason,
     SequentialRunDelegationValidationError,
+    require_sequential_run_delegation_replacement,
     validate_sequential_run_delegation_payload,
 )
 from branespace.kernel.domain.extensions.runtime import (
@@ -261,14 +261,22 @@ class SQLiteSequentialInitializationRuntimeStore(SQLiteRuntimeStore):
         *,
         job_id: str,
         run_id: str,
+        transactions: SQLiteUnitOfWork | None = None,
+        scope: TransactionScope | None = None,
     ) -> None:
         super().__init__(connection)
+        self._initialization_transactions = transactions
+        self._initialization_scope = scope
         self._pinned_job_id = _require_uuid("job_id", job_id)
         self._pinned_run_id = _require_uuid("run_id", run_id)
         self._job_created = False
         self._run_created = False
 
     def create_job(self, *, job_type: str, payload: Mapping[str, Any]) -> Job:
+        if self._initialization_transactions is not None:
+            self._initialization_transactions.require_active_for_connection(
+                self._initialization_scope, connection=self._connection
+            )
         if self._job_created:
             raise RuntimeValidationError("pinned runtime Job id was already consumed.")
         normalized_job_type = require_non_empty("job_type", job_type)
@@ -289,6 +297,10 @@ class SQLiteSequentialInitializationRuntimeStore(SQLiteRuntimeStore):
         return self._job_by_id(self._pinned_job_id)
 
     def create_run(self, *, job_id: str) -> Run:
+        if self._initialization_transactions is not None:
+            self._initialization_transactions.require_active_for_connection(
+                self._initialization_scope, connection=self._connection
+            )
         if self._run_created:
             raise RuntimeValidationError("pinned runtime Run id was already consumed.")
         normalized_job_id = require_non_empty("job_id", job_id)
@@ -408,66 +420,11 @@ def _revalidate_delegation(value: object) -> SequentialRunDelegation:
     return value
 
 
-def _require_exact_replacement(
-    *,
-    current: SequentialRunDelegation,
-    replacement: SequentialRunDelegation,
-) -> None:
-    if (
-        replacement.scope != current.scope
-        or replacement.delegation_scope_digest != current.delegation_scope_digest
-        or replacement.revision != current.revision + 1
-        or replacement.state_changed_at < current.state_changed_at
-    ):
-        raise SequentialRunDelegationPersistenceError(
-            "delegation replacement does not preserve exact CAS lineage."
-        )
-    if current.state in {
-        SequentialRunDelegationState.CLOSED,
-        SequentialRunDelegationState.QUARANTINED,
-    }:
-        raise SequentialRunDelegationPersistenceError("terminal delegation cannot be replaced.")
-    if replacement.state is SequentialRunDelegationState.REVOKED:
-        if current.state is SequentialRunDelegationState.REVOKED:
-            if (
-                current.active_operation_id is None
-                or replacement.active_operation_id is not None
-                or replacement.allowance_reserved != current.allowance_reserved
-                or replacement.next_allowance_ordinal != current.next_allowance_ordinal
-                or replacement.terminal_at != current.terminal_at
-                or replacement.terminal_reason is not current.terminal_reason
-            ):
-                raise SequentialRunDelegationPersistenceError(
-                    "revoked delegation replacement is not an exact active-operation clearance."
-                )
-        elif current.state not in {
-            SequentialRunDelegationState.ACTIVE,
-            SequentialRunDelegationState.EXHAUSTED,
-            SequentialRunDelegationState.EXPIRED,
-        }:
-            raise SequentialRunDelegationPersistenceError(
-                "delegation revocation source is invalid."
-            )
-    if replacement.state is SequentialRunDelegationState.CLOSED and (
-        (
-            replacement.terminal_reason is SequentialRunDelegationTerminalReason.RUN_CANCELLED
-            and current.state is not SequentialRunDelegationState.REVOKED
-        )
-        or (
-            replacement.terminal_reason
-            in {
-                SequentialRunDelegationTerminalReason.RUN_COMPLETED,
-                SequentialRunDelegationTerminalReason.RUN_FAILED,
-            }
-            and current.state
-            not in {
-                SequentialRunDelegationState.ACTIVE,
-                SequentialRunDelegationState.EXHAUSTED,
-                SequentialRunDelegationState.EXPIRED,
-            }
-        )
-    ):
-        raise SequentialRunDelegationPersistenceError("delegation closure source is invalid.")
+def _require_exact_replacement(*, current, replacement) -> None:
+    try:
+        require_sequential_run_delegation_replacement(current=current, replacement=replacement)
+    except SequentialRunDelegationValidationError as exc:
+        raise SequentialRunDelegationPersistenceError(str(exc)) from exc
 
 
 def _require_uuid(field_name: str, value: object) -> str:

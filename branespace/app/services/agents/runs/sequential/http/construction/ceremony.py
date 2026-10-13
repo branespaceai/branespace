@@ -31,6 +31,7 @@ from branespace.app.services.agents.runs.sequential.construction.initial.challen
 )
 from branespace.app.services.agents.runs.sequential.construction.initial.currentness import (
     CURRENT_RESPONSE_CONSTRUCTION_INITIAL_RUN,
+    SequentialRunResponseConstructionInitialCurrentnessCustody,
 )
 from branespace.app.services.agents.runs.sequential.construction.preparation.attempt import (
     _SequentialResponseConstructionPreparationAttemptOwner,
@@ -245,6 +246,7 @@ def _apply_verified_web_local_http_response_construction_decision(
         )
         current = read_durable_sequential_run_response_construction_challenge(
             app_home=app_home,
+            **currentness._storage_inputs(app_home),
             challenge_id=challenge_id,
         )
         if current is None:
@@ -260,6 +262,7 @@ def _apply_verified_web_local_http_response_construction_decision(
             raise ValueError
         current = access_durable_sequential_run_response_construction_challenge(
             app_home=app_home,
+            **currentness._storage_inputs(app_home),
             challenge_id=challenge_id,
             now=now,
         )
@@ -275,6 +278,7 @@ def _apply_verified_web_local_http_response_construction_decision(
         if inspection.state == "drift":
             invalidated = _invalidate_for_drift(
                 app_home=app_home,
+                currentness=currentness,
                 expected=current,
                 invalidation_code=inspection.invalidation_code,
                 now=now,
@@ -293,6 +297,7 @@ def _apply_verified_web_local_http_response_construction_decision(
         if memory_inspection.state == "drift":
             invalidated = _invalidate_for_drift(
                 app_home=app_home,
+                currentness=currentness,
                 expected=current,
                 invalidation_code=memory_inspection.invalidation_code,
                 now=now,
@@ -312,6 +317,7 @@ def _apply_verified_web_local_http_response_construction_decision(
         def approval_cas() -> SequentialRunResponseConstructionWebChallengeDecisionReceipt:
             return apply_verified_web_sequential_run_response_construction_challenge_decision_with_receipt(
                 app_home=app_home,
+                **currentness._storage_inputs(app_home),
                 expected=current,
                 prepare_result=prepare_result,
                 decision=decision,
@@ -358,9 +364,10 @@ def _classify_local_http_response_construction_decision(
         values = source._bind_for_verified_approval(destination)
         app_home, prepare_result, prepared, *_private, already_published = values
         _require_exact_packet(challenge_packet, expected=prepare_result.challenge_packet)
-        _challenge, token, _currentness = _prepared_parts(prepared)
+        _challenge, token, currentness = _prepared_parts(prepared)
         current = access_durable_sequential_run_response_construction_challenge(
             app_home=app_home,
+            **currentness._storage_inputs(app_home),
             challenge_id=challenge_id,
             now=now,
         )
@@ -397,7 +404,7 @@ def _preflight_local_http_response_construction_start(
     if not published:
         raise RuntimeError(_CEREMONY_UNAVAILABLE) from None
     _require_exact_packet(challenge_packet, expected=prepare_result.challenge_packet)
-    challenge, token, _currentness = _prepared_parts(prepared)
+    challenge, token, currentness = _prepared_parts(prepared)
     if type(verified_authority_scope) is not str or not hmac.compare_digest(
         verified_authority_scope.encode("utf-8"),
         challenge.payload["authority_scope"].encode("utf-8"),
@@ -405,6 +412,7 @@ def _preflight_local_http_response_construction_start(
         raise RuntimeError(_CEREMONY_UNAVAILABLE) from None
     current = read_durable_sequential_run_response_construction_challenge(
         app_home=app_home,
+        **currentness._storage_inputs(app_home),
         challenge_id=challenge.challenge_id,
     )
     if current is None or current.state is not SequentialRunSupervisedChallengeState.APPROVED:
@@ -464,12 +472,14 @@ def _register_prepared_http_source(
         try:
             persisted = prepare_durable_sequential_run_response_construction_challenge(
                 app_home=inputs.app_home,
+                **inputs.currentness._storage_inputs(inputs.app_home),
                 challenge=challenge,
                 now=inputs.issued_at,
             )
         except SequentialRunResponseConstructionChallengePersistenceOutcomeUnknownError:
             current = read_durable_sequential_run_response_construction_challenge(
                 app_home=inputs.app_home,
+                **inputs.currentness._storage_inputs(inputs.app_home),
                 challenge_id=challenge.challenge_id,
             )
             if current != challenge:
@@ -480,6 +490,7 @@ def _register_prepared_http_source(
             )
         reconcile_live_computer_challenge_owner(
             app_home=inputs.app_home,
+            **inputs.currentness._storage_inputs(inputs.app_home),
             authority_scope=challenge.payload["authority_scope"],
             physical_resource_lock_id=challenge.payload["physical_resource_lock_id"],
         )
@@ -501,6 +512,7 @@ def _register_prepared_http_source(
         )
         register_sequential_live_computer_challenge_owner(
             app_home=inputs.app_home,
+            **inputs.currentness._storage_inputs(inputs.app_home),
             authority_scope=challenge.payload["authority_scope"],
             physical_resource_lock_id=challenge.payload["physical_resource_lock_id"],
             challenge_id=challenge.challenge_id,
@@ -615,6 +627,7 @@ def _publish_approved(
 def _invalidate_for_drift(
     *,
     app_home: Path,
+    currentness: SequentialRunResponseConstructionInitialCurrentnessCustody,
     expected: SequentialRunResponseConstructionSupervisedChallenge,
     invalidation_code: (
         SequentialRunResponseConstructionSupervisedChallengeInvalidationCode | None
@@ -625,6 +638,7 @@ def _invalidate_for_drift(
         raise ValueError(_CEREMONY_UNAVAILABLE)
     invalidated = invalidate_durable_sequential_run_response_construction_challenge(
         app_home=app_home,
+        **currentness._storage_inputs(app_home),
         expected=expected,
         invalidation_code=invalidation_code,
         transitioned_at=now,

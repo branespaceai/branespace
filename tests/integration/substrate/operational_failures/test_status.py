@@ -3,31 +3,27 @@
 from __future__ import annotations
 
 import json
-import shutil
 import tempfile
 import unittest
 from dataclasses import replace
 from pathlib import Path
 from unittest.mock import patch
 
+from branespace.app.runtime.storage.selection import initialize_selected_core
 from branespace.app.server.features.operational_status import AppOperationalEndpoint
 from branespace.app.services.operational_failures.commands import (
     read_active_failure,
     record_observation,
-    service_for_connection,
+    service_for_session,
 )
 from branespace.data_layer.sqlite.database.manager import (
-    connect_database,
     database_path,
-    load_migrations,
-    run_migrations,
 )
 from branespace.data_layer.sqlite.extensions.plugins.store import SQLitePluginLifecycleStore
 from branespace.data_layer.sqlite.operational_failures.reporting_health import (
     mark_reporting_unavailable,
 )
 from branespace.data_layer.sqlite.operational_failures.store import SQLiteOperationalFailureStore
-from branespace.data_layer.sqlite.substrate.events.store import SQLiteEventStore
 from branespace.kernel.domain.extensions.plugins import PluginLifecycleState
 from branespace.kernel.domain.substrate.operational_failures import (
     FailureEvidence,
@@ -40,31 +36,21 @@ from tests.integration.substrate.operational.test_http_operational import (
     STATUS,
     _client,
 )
+from tests.support.substrate.home import sqlite_storage_provider
 
 
 class OperationalStatusTests(unittest.TestCase):
-    @classmethod
-    def setUpClass(cls):
-        directory = tempfile.TemporaryDirectory()
-        cls.addClassCleanup(directory.cleanup)
-        cls.baseline = Path(directory.name) / "baseline.sqlite3"
-        connection = connect_database(cls.baseline)
-        try:
-            run_migrations(connection, load_migrations())
-        finally:
-            connection.close()
-
     def setUp(self):
         directory = tempfile.TemporaryDirectory()
         self.addCleanup(directory.cleanup)
         self.home = Path(directory.name)
+        initialize_selected_core(self.home)
         self.path = database_path(self.home)
-        self.path.parent.mkdir()
-        shutil.copyfile(self.baseline, self.path)
-        self.connection = connect_database(self.path)
-        self.addCleanup(self.connection.close)
-        self.service, self.transactions, self.store = service_for_connection(self.connection)
-        self.events = SQLiteEventStore(self.connection)
+        self.provider = sqlite_storage_provider(self.home)
+        self.storage = self.enterContext(self.provider.session())
+        self.connection = self.storage._connection
+        self.service, self.transactions, self.store = service_for_session(self.storage)
+        self.events = self.storage.events
         self.action = RecoveryAction(
             "retry_indexing",
             "operational.recovery.indexing.v1",
@@ -85,7 +71,9 @@ class OperationalStatusTests(unittest.TestCase):
         self.proof = (FailureEvidence("event", "safe-proof-reference"),)
 
     def endpoint(self):
-        return AppOperationalEndpoint(app_home=self.home)
+        return AppOperationalEndpoint(
+            storage_provider=sqlite_storage_provider(self.home), app_home=self.home
+        )
 
     def observe(self, observation=None):
         with self.transactions.transaction() as scope:
@@ -287,11 +275,13 @@ class OperationalStatusTests(unittest.TestCase):
 
     def test_reporting_failure_persists_only_negative_completeness_and_no_provider_prose(self):
         before = self.events.list_events()
-        with patch(
-            "branespace.app.services.operational_failures.commands.service_for_connection",
-            side_effect=RuntimeError("private-provider-error-token"),
+        provider = sqlite_storage_provider(self.home)
+        with patch.object(
+            type(provider), "session", side_effect=RuntimeError("private-provider-error-token")
         ):
-            self.assertIsNone(record_observation(self.home, self.observation))
+            self.assertIsNone(
+                record_observation(self.home, self.observation, storage_provider=provider)
+            )
         marker = self.home / "operational-status-unavailable"
         self.assertEqual(marker.read_bytes(), b"")
         self.assertEqual(marker.stat().st_mode & 0o777, 0o600)
@@ -313,7 +303,12 @@ class OperationalStatusTests(unittest.TestCase):
         ):
             self.connection.execute("BEGIN EXCLUSIVE")
             try:
-                self.assertIsNone(read_active_failure(self.home, self.observation.problem_key))
+                self.assertIsNone(
+                    read_active_failure(
+                        self.observation.problem_key,
+                        storage_provider=sqlite_storage_provider(self.home),
+                    )
+                )
                 unavailable = client.get(STATUS, headers=AUTHORIZATION)
                 self.assertEqual(unavailable.status_code, 503, unavailable.text)
                 self.assertEqual(unavailable.headers["cache-control"], "no-store")
@@ -332,12 +327,27 @@ class OperationalStatusTests(unittest.TestCase):
         with patch("branespace.data_layer.sqlite.database.manager.DATABASE_BUSY_TIMEOUT_MS", 0):
             self.connection.execute("BEGIN EXCLUSIVE")
             try:
-                self.assertIsNone(read_active_failure(self.home, self.observation.problem_key))
-                self.assertIsNone(record_observation(self.home, self.observation))
+                self.assertIsNone(
+                    read_active_failure(
+                        self.observation.problem_key,
+                        storage_provider=sqlite_storage_provider(self.home),
+                    )
+                )
+                self.assertIsNone(
+                    record_observation(
+                        self.home,
+                        self.observation,
+                        storage_provider=sqlite_storage_provider(self.home),
+                    )
+                )
             finally:
                 self.connection.rollback()
         # A healthy read cannot prove that the failed publication was recovered.
-        self.assertIsNone(read_active_failure(self.home, self.observation.problem_key))
+        self.assertIsNone(
+            read_active_failure(
+                self.observation.problem_key, storage_provider=sqlite_storage_provider(self.home)
+            )
+        )
         self.assertEqual((self.home / "operational-status-unavailable").read_bytes(), b"")
         self.assertEqual(self.events.list_events(), before)
         for current in (endpoint, self.endpoint()):
@@ -352,9 +362,7 @@ class OperationalStatusTests(unittest.TestCase):
             "UPDATE operational_failures SET payload_json=? WHERE failure_id=?",
             ('{"private-corrupt-payload": true}', failure.failure_id),
         )
-        self.assertIsNone(
-            read_active_failure(self.home, failure.problem_key, connection=self.connection)
-        )
+        self.assertIsNone(read_active_failure(failure.problem_key, storage_provider=self.provider))
         with _client(endpoint) as client:
             unavailable = client.get(STATUS, headers=AUTHORIZATION)
             self.assertEqual(unavailable.status_code, 503, unavailable.text)
@@ -390,7 +398,9 @@ class OperationalStatusTests(unittest.TestCase):
 
     def test_missing_database_does_not_get_created_by_startup_or_status_reads(self):
         missing = self.home / "missing-home"
-        endpoint = AppOperationalEndpoint(app_home=missing)
+        endpoint = AppOperationalEndpoint(
+            storage_provider=sqlite_storage_provider(missing), app_home=missing
+        )
         with self.assertRaises(OperationalStatusUnavailable):
             endpoint.status()
         self.assertFalse(missing.exists())

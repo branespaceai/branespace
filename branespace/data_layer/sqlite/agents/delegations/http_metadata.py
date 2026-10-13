@@ -5,7 +5,6 @@ from __future__ import annotations
 import sqlite3
 from collections.abc import Callable
 from contextlib import suppress
-from dataclasses import dataclass
 from pathlib import Path
 
 from branespace.data_layer.sqlite.agents.challenges.records import (
@@ -28,17 +27,11 @@ from branespace.kernel.domain.agents.sequential.admission.sequential_run_challen
 from branespace.kernel.domain.agents.sequential.contracts.sequential_session_metadata import (
     SEQUENTIAL_AGENT_RUN_JOB_TYPE,
 )
+from branespace.kernel.ports.tools.inspection import (
+    SequentialHttpStartMetadataRows as SQLiteSequentialHttpStartMetadataRows,
+)
 
 SQLITE_SEQUENTIAL_HTTP_METADATA_PAGE_LIMIT = 1
-
-
-@dataclass(frozen=True, slots=True)
-class SQLiteSequentialHttpStartMetadataRows:
-    """Challenge root, bounded lifecycle lookup, and optional exact lifecycle."""
-
-    challenge: SequentialRunSupervisedChallenge | None
-    correlated_job_ids: tuple[str, ...]
-    inspection: SQLiteSequentialInspectionRows | None
 
 
 class SQLiteSequentialHttpMetadataReader:

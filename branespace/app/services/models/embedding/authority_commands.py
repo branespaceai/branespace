@@ -1,8 +1,7 @@
 from __future__ import annotations
 
 from collections.abc import Iterable
-from contextlib import closing
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 
 from branespace.app.services.extensions.runtime import (
@@ -10,17 +9,11 @@ from branespace.app.services.extensions.runtime import (
     load_plugin_runtime_providers,
     runtime_admission_unavailable_reason,
 )
+from branespace.app.services.governance.permissions.storage import runtime_authority_transaction
 from branespace.bootstrap.home.paths import resolve_home
-from branespace.data_layer.sqlite.database.manager import (
-    DATABASE_OPERATION_ERRORS,
-    connect_database,
-    database_path,
+from branespace.kernel.domain.extensions.preparation_changes import (
+    ProfilePreparationChangesUnavailable,
 )
-from branespace.data_layer.sqlite.governance.permissions.scoped_store import (
-    SQLiteScopedPermissionGrantStore,
-)
-from branespace.data_layer.sqlite.substrate.events.store import SQLiteEventStore
-from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
 from branespace.kernel.domain.governance.commands import (
     LOCAL_CLI_COMMAND_ORIGIN,
     CommandDescriptor,
@@ -41,7 +34,17 @@ from branespace.kernel.domain.models.model_embedding_authority import (
     ModelEmbeddingAuthorityScope,
     ModelEmbeddingAuthorityValidationError,
 )
-from branespace.kernel.ports.substrate.transactions import TransactionOutcomeUnknownError
+from branespace.kernel.domain.substrate.storage import CoreStorageUnavailable
+from branespace.kernel.ports.agents.conversation_storage import (
+    ConversationStorageError,
+)
+from branespace.kernel.ports.extensions.configuration import PluginConfigurationStorageError
+from branespace.kernel.ports.extensions.runtime_storage import PluginRuntimeStorageProvider
+from branespace.kernel.ports.governance.permissions import ScopedPermissionGrantReadError
+from branespace.kernel.ports.substrate.transactions import (
+    TransactionError,
+    TransactionOutcomeUnknownError,
+)
 from branespace.kernel.services.capabilities.registry import (
     ActiveCapabilityProviderDescriptor,
 )
@@ -59,7 +62,6 @@ from .dtos import ModelEmbeddingAuthorityCommandResult
 MODEL_EMBEDDING_AUTHORITY_GRANT_COMMAND = "kernel.model_embedding.authority.grant"
 MODEL_EMBEDDING_AUTHORITY_REVOKE_COMMAND = "kernel.model_embedding.authority.revoke"
 
-HOME_NOT_INITIALIZED_REASON = "Branespace home is not initialized; run `branespace init` first."
 PROVIDER_UNAVAILABLE_REASON = "embedding provider is not active for model.embed."
 PROVIDER_RISK_MISMATCH_REASON = "embedding provider risk must be high."
 AUTHORITY_GRANT_OUTCOME_UNKNOWN_REASON = "Model embedding authority grant outcome is unknown."
@@ -85,6 +87,10 @@ class ModelEmbeddingAuthorityCommandError(RuntimeError):
     """Raised when embedding authority grant or revocation cannot be attempted."""
 
 
+class ModelEmbeddingAuthorityOutcomeUnknown(ModelEmbeddingAuthorityCommandError):
+    """The authority transaction or its acknowledgement could not be confirmed."""
+
+
 @dataclass(frozen=True)
 class DerivedModelEmbeddingAuthority:
     app_home: Path
@@ -93,11 +99,14 @@ class DerivedModelEmbeddingAuthority:
     binding: ModelEmbeddingOperationBindingContext
     vector_space_schema_id: str
     scope: ModelEmbeddingAuthorityScope
+    runtime: PluginRuntimeLoadingResult = field(repr=False)
+    storage_provider: PluginRuntimeStorageProvider = field(repr=False)
 
 
 def grant_model_embedding_authority(
     *,
     home: Path | None,
+    storage_provider: PluginRuntimeStorageProvider,
     caller_plugin_id: str,
     provider_id: str,
     model_id: str,
@@ -112,6 +121,7 @@ def grant_model_embedding_authority(
     )
     derived = derive_model_embedding_authority(
         home=home,
+        storage_provider=storage_provider,
         caller_plugin_id=caller_plugin_id,
         provider_id=provider_id,
         model_id=model_id,
@@ -119,9 +129,13 @@ def grant_model_embedding_authority(
     )
 
     try:
-        with closing(connect_database(database_path(derived.app_home))) as connection:
-            grant_store = SQLiteScopedPermissionGrantStore(connection)
-            existing = grant_store.get(
+        with runtime_authority_transaction(
+            home=derived.app_home,
+            runtime_loading_result=derived.runtime,
+            storage_provider=derived.storage_provider,
+        ) as (session, transaction_scope):
+            grant_store = session.scoped_permissions
+            existing, _ = grant_store.get_current_with_event_revision(
                 caller_plugin_id=derived.caller_plugin_id,
                 capability_name=MODEL_EMBED_CAPABILITY_NAME,
                 risk_class=derived.provider_descriptor.risk_class,
@@ -136,9 +150,10 @@ def grant_model_embedding_authority(
             )
             record = ScopedPermissionGrantService(
                 grants=grant_store,
-                events=SQLiteEventStore(connection),
-                transactions=SQLiteUnitOfWork(connection),
-            ).grant(
+                events=session.events,
+                transactions=session.transactions,
+            ).grant_in_current_transaction(
+                scope=transaction_scope,
                 caller_plugin_id=derived.caller_plugin_id,
                 capability_name=MODEL_EMBED_CAPABILITY_NAME,
                 risk_class=derived.provider_descriptor.risk_class,
@@ -148,10 +163,16 @@ def grant_model_embedding_authority(
                 actor_id=actor_id,
             )
     except TransactionOutcomeUnknownError as exc:
-        raise ModelEmbeddingAuthorityCommandError(AUTHORITY_GRANT_OUTCOME_UNKNOWN_REASON) from exc
+        raise ModelEmbeddingAuthorityOutcomeUnknown(AUTHORITY_GRANT_OUTCOME_UNKNOWN_REASON) from exc
     except (PermissionValidationError, ScopedPermissionValidationError) as exc:
         raise ModelEmbeddingAuthorityCommandError(str(exc)) from exc
-    except DATABASE_OPERATION_ERRORS as exc:
+    except (
+        CoreStorageUnavailable,
+        ConversationStorageError,
+        ProfilePreparationChangesUnavailable,
+        ScopedPermissionGrantReadError,
+        TransactionError,
+    ) as exc:
         raise ModelEmbeddingAuthorityCommandError(AUTHORITY_GRANT_FAILED_REASON) from exc
 
     return result_from_derived_authority(
@@ -166,6 +187,7 @@ def grant_model_embedding_authority(
 def revoke_model_embedding_authority(
     *,
     home: Path | None,
+    storage_provider: PluginRuntimeStorageProvider,
     caller_plugin_id: str,
     provider_id: str,
     model_id: str,
@@ -180,6 +202,7 @@ def revoke_model_embedding_authority(
     )
     derived = derive_model_embedding_authority(
         home=home,
+        storage_provider=storage_provider,
         caller_plugin_id=caller_plugin_id,
         provider_id=provider_id,
         model_id=model_id,
@@ -187,12 +210,24 @@ def revoke_model_embedding_authority(
     )
 
     try:
-        with closing(connect_database(database_path(derived.app_home))) as connection:
+        with runtime_authority_transaction(
+            home=derived.app_home,
+            runtime_loading_result=derived.runtime,
+            storage_provider=derived.storage_provider,
+        ) as (session, transaction_scope):
+            session.scoped_permissions.get_current_with_event_revision(
+                caller_plugin_id=derived.caller_plugin_id,
+                capability_name=MODEL_EMBED_CAPABILITY_NAME,
+                risk_class=derived.provider_descriptor.risk_class,
+                authority_scope_schema_id=derived.scope.schema_id,
+                authority_scope_digest=derived.scope.digest,
+            )
             result = ScopedPermissionGrantService(
-                grants=SQLiteScopedPermissionGrantStore(connection),
-                events=SQLiteEventStore(connection),
-                transactions=SQLiteUnitOfWork(connection),
-            ).revoke(
+                grants=session.scoped_permissions,
+                events=session.events,
+                transactions=session.transactions,
+            ).revoke_in_current_transaction(
+                scope=transaction_scope,
                 caller_plugin_id=derived.caller_plugin_id,
                 capability_name=MODEL_EMBED_CAPABILITY_NAME,
                 risk_class=derived.provider_descriptor.risk_class,
@@ -201,10 +236,18 @@ def revoke_model_embedding_authority(
                 actor_id=actor_id,
             )
     except TransactionOutcomeUnknownError as exc:
-        raise ModelEmbeddingAuthorityCommandError(AUTHORITY_REVOKE_OUTCOME_UNKNOWN_REASON) from exc
+        raise ModelEmbeddingAuthorityOutcomeUnknown(
+            AUTHORITY_REVOKE_OUTCOME_UNKNOWN_REASON
+        ) from exc
     except (PermissionValidationError, ScopedPermissionValidationError) as exc:
         raise ModelEmbeddingAuthorityCommandError(str(exc)) from exc
-    except DATABASE_OPERATION_ERRORS as exc:
+    except (
+        CoreStorageUnavailable,
+        ConversationStorageError,
+        ProfilePreparationChangesUnavailable,
+        ScopedPermissionGrantReadError,
+        TransactionError,
+    ) as exc:
         raise ModelEmbeddingAuthorityCommandError(AUTHORITY_REVOKE_FAILED_REASON) from exc
 
     status = (
@@ -241,20 +284,26 @@ def require_model_embedding_authority_command_allowed(
 def derive_model_embedding_authority(
     *,
     home: Path | None,
+    storage_provider: PluginRuntimeStorageProvider,
     caller_plugin_id: str,
     provider_id: str,
     model_id: str,
     plugin_source_roots: Iterable[Path],
 ) -> DerivedModelEmbeddingAuthority:
+    if storage_provider is None:
+        raise TypeError("Authority commands require startup-supplied storage.")
     app_home = resolve_home(home)
-    if not database_path(app_home).is_file():
-        raise ModelEmbeddingAuthorityCommandError(HOME_NOT_INITIALIZED_REASON)
-
     source_roots = tuple(plugin_source_roots)
-    runtime = load_plugin_runtime_providers(
-        home=app_home,
-        plugin_source_roots=source_roots,
-    )
+    try:
+        runtime = load_plugin_runtime_providers(
+            home=app_home,
+            plugin_source_roots=source_roots,
+            storage_provider=storage_provider,
+        )
+    except CoreStorageUnavailable, ConversationStorageError, PluginConfigurationStorageError:
+        raise ModelEmbeddingAuthorityCommandError(
+            "Selected authority storage is unavailable."
+        ) from None
     _require_runtime_available(runtime, caller_plugin_id=caller_plugin_id)
 
     try:
@@ -262,6 +311,7 @@ def derive_model_embedding_authority(
             home=app_home,
             plugin_source_roots=source_roots,
             runtime_snapshot=runtime,
+            storage_provider=storage_provider,
             caller_plugin_id=caller_plugin_id,
             provider_id=provider_id,
             model_id=model_id,
@@ -291,6 +341,8 @@ def derive_model_embedding_authority(
         binding=binding,
         vector_space_schema_id=vector_space_schema_id,
         scope=scope,
+        runtime=runtime,
+        storage_provider=storage_provider,
     )
 
 

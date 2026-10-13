@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import copy
 import json
+import os
 import shutil
 import tempfile
 import unittest
@@ -55,6 +56,7 @@ from branespace.kernel.domain.governance.remote_channels import (
 )
 from branespace.kernel.domain.substrate.json_values import FrozenJsonArray, freeze_json_like
 from tests.integration.governance.channels.test_http_setup import _route_app
+from tests.support.substrate.home import sqlite_storage_provider
 
 MODULE = "branespace.app.services.governance.channel_setup.service"
 PRESENTER = "11111111-1111-4111-8111-111111111111"
@@ -139,12 +141,16 @@ class SetupServiceTests(unittest.TestCase):
         finally:
             connection.close()
 
-    def setUp(self):
+    def prepare_storage(self):
         folder = tempfile.TemporaryDirectory()
         self.addCleanup(folder.cleanup)
         self.home = Path(folder.name).resolve()
         database_path(self.home).parent.mkdir(parents=True)
         shutil.copyfile(self.baseline, database_path(self.home))
+        self.storage_provider = sqlite_storage_provider(self.home)
+
+    def setUp(self):
+        self.prepare_storage()
         self.scope = f"app_home:{self.home}"
         self.native = copy.deepcopy(NATIVE)
         self.action_result = {
@@ -189,6 +195,7 @@ class SetupServiceTests(unittest.TestCase):
         )
         self.grant = self._patch("_grant_permission_through_lifecycle")
         self.options = {
+            "storage_provider": self.storage_provider,
             "home": self.home,
             "roots": (),
             "mounted": self.mounted,
@@ -240,28 +247,31 @@ class SetupServiceTests(unittest.TestCase):
 
     def test_journal_persists_in_progress_and_completed_replay_fences(self):
         arguments = {"action_id": "action-a", "operation": "confirm", "payload": {"review_id": "a"}}
-        first = journal.reserve(self.home, **arguments)
+        first = journal.reserve(self.home, storage_provider=self.storage_provider, **arguments)
         self.assertIs(first.state, Reservation.RESERVED)
         self.assertIs(
-            journal.reserve(self.home, **arguments).state, Reservation.DUPLICATE_IN_PROGRESS
+            journal.reserve(self.home, storage_provider=self.storage_provider, **arguments).state,
+            Reservation.DUPLICATE_IN_PROGRESS,
         )
-        journal.finish(self.home, first)
+        journal.finish(self.home, reservation=first, storage_provider=self.storage_provider)
         self.assertIs(
-            journal.reserve(self.home, **arguments).state, Reservation.DUPLICATE_COMPLETED
+            journal.reserve(self.home, storage_provider=self.storage_provider, **arguments).state,
+            Reservation.DUPLICATE_COMPLETED,
         )
 
     def test_journal_rejects_changed_requests_before_and_after_completion(self):
         arguments = {"action_id": "action-a", "operation": "confirm", "payload": {"review_id": "a"}}
-        first = journal.reserve(self.home, **arguments)
+        first = journal.reserve(self.home, storage_provider=self.storage_provider, **arguments)
         changed = arguments | {"payload": {"review_id": "b"}}
         with self.assertRaises(ChannelSetupConflict):
-            journal.reserve(self.home, **changed)
-        journal.finish(self.home, first)
+            journal.reserve(self.home, storage_provider=self.storage_provider, **changed)
+        journal.finish(self.home, reservation=first, storage_provider=self.storage_provider)
         with self.assertRaises(ChannelSetupConflict):
-            journal.reserve(self.home, **changed)
+            journal.reserve(self.home, storage_provider=self.storage_provider, **changed)
 
     def test_actual_http_composition_reviews_then_dispatches_one_native_effect(self):
         endpoint = AppChannelSetupEndpoint(
+            storage_provider=self.storage_provider,
             app_home=self.home,
             plugin_source_roots=(),
             mounted_runtime=self.mounted,
@@ -325,6 +335,7 @@ class SetupServiceTests(unittest.TestCase):
         derive = self._patch("derive_policy")
         pair = self._patch("pair_channel")
         endpoint = AppChannelSetupEndpoint(
+            storage_provider=self.storage_provider,
             app_home=self.home,
             plugin_source_roots=(),
             mounted_runtime=self.mounted,
@@ -581,8 +592,6 @@ class SetupServiceTests(unittest.TestCase):
                 _published_activation_candidates=(), provider_contract_sidecars=()
             )
         )
-        presets = self._patch("FunctionToolPresetService").return_value
-        presets.list.return_value = SimpleNamespace(presets=(), next_after_preset_id=None)
         revoked = tuple(
             SimpleNamespace(state="revoked", source_event_id=f"event-{1000 - index}")
             for index in range(100)
@@ -610,7 +619,10 @@ class SetupServiceTests(unittest.TestCase):
         )
 
     def test_revoke_completion_loss_never_returns_a_confirmed_route_or_replays(self):
-        with _channel_records(self.home) as (authority, tx), tx.transaction():
+        with (
+            _channel_records(self.storage_provider, readonly=False) as (authority, tx),
+            tx.transaction(),
+        ):
             event = authority.events.append(
                 event_type="fixture.source",
                 source="fixture",
@@ -628,14 +640,20 @@ class SetupServiceTests(unittest.TestCase):
             )
         finish = journal.finish
 
-        def finish_then_lose_acknowledgement(home, reservation):
-            finish(home, reservation)
+        def finish_then_lose_acknowledgement(home, reservation, *, storage_provider):
+            finish(home, reservation, storage_provider=storage_provider)
             raise RuntimeError("synthetic journal completion acknowledgement lost")
 
         for failure in ("stop", "finish"):
             with self.subTest(failure=failure):
                 route_id = "route-" + failure
-                with _channel_records(self.home) as (authority, tx), tx.transaction() as scope:
+                with (
+                    _channel_records(self.storage_provider, readonly=False) as (
+                        authority,
+                        tx,
+                    ),
+                    tx.transaction() as scope,
+                ):
                     route = authority.create_route(
                         ChannelRouteConfiguration(
                             route_id,
@@ -687,11 +705,16 @@ class SetupServiceTests(unittest.TestCase):
                         route_id=route_id,
                     )
                 stop.assert_called_once_with(route_id)
-                with _channel_records(self.home) as (authority, _):
+                with _channel_records(self.storage_provider, readonly=False) as (
+                    authority,
+                    _,
+                ):
                     revoked = authority.route(route_id)
                     before = authority.events.list_events()
                 self.assertEqual((revoked.state, revoked.revision), ("revoked", route.revision + 1))
-                reservation = journal.reserve(self.home, **operation)
+                reservation = journal.reserve(
+                    self.home, storage_provider=self.storage_provider, **operation
+                )
                 self.assertIs(
                     reservation.state,
                     Reservation.DUPLICATE_IN_PROGRESS
@@ -706,10 +729,34 @@ class SetupServiceTests(unittest.TestCase):
                         action_id=operation["action_id"],
                         route_id=route_id,
                     )
-                with _channel_records(self.home) as (authority, _):
+                with _channel_records(self.storage_provider, readonly=False) as (
+                    authority,
+                    _,
+                ):
                     self.assertEqual(authority.events.list_events(), before)
         self.grant.assert_not_called()
         self.assertEqual(self.native_effects, [])
+
+
+@unittest.skipUnless(
+    os.environ.get("BRANESPACE_TEST_POSTGRES_ENV")
+    and os.environ.get("BRANESPACE_TEST_POSTGRES_PORT"),
+    "disposable PostgreSQL was not explicitly supplied",
+)
+class PostgreSQLSetupServiceTests(SetupServiceTests):
+    @classmethod
+    def setUpClass(cls):
+        pass
+
+    def prepare_storage(self):
+        from tests.integration.substrate.persistence.test_conversation_storage import (
+            PostgreSQLConversationStorageTests,
+        )
+
+        fixture = PostgreSQLConversationStorageTests()
+        self.addCleanup(fixture.doCleanups)
+        fixture.setUp()
+        self.home, self.storage_provider = fixture.home.resolve(), fixture.provider
 
 
 if __name__ == "__main__":

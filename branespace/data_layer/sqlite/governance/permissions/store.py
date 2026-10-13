@@ -4,6 +4,11 @@ import sqlite3
 from pathlib import Path
 
 from branespace.data_layer.sqlite.database.manager import connect_readonly_database
+from branespace.data_layer.sqlite.governance.permissions.current import (
+    get_current_grant,
+    list_current_grants,
+    read_audit_after,
+)
 from branespace.kernel.domain.governance.permissions import (
     PermissionGrant,
     PermissionGrantRecord,
@@ -11,6 +16,9 @@ from branespace.kernel.domain.governance.permissions import (
     PermissionValidationError,
     RiskClass,
     require_non_empty,
+)
+from branespace.kernel.ports.governance.permissions import (
+    PermissionGrantReadError as CanonicalPermissionGrantReadError,
 )
 
 PERMISSION_GRANTS_TABLE = "permission_grants"
@@ -75,7 +83,7 @@ class SQLitePermissionGrantStore:
                 granted_by,
             ),
         )
-        record = self.get(
+        record = self._get_projection(
             caller_plugin_id=grant.caller_plugin_id,
             capability_name=grant.capability_name,
             risk_class=grant.risk_class,
@@ -121,7 +129,7 @@ class SQLitePermissionGrantStore:
                 grant.risk_class.value,
             ),
         )
-        record = self.get(
+        record = self._get_projection(
             caller_plugin_id=grant.caller_plugin_id,
             capability_name=grant.capability_name,
             risk_class=grant.risk_class,
@@ -139,6 +147,16 @@ class SQLitePermissionGrantStore:
         caller_plugin_id: str,
         capability_name: str,
         risk_class: RiskClass,
+    ) -> PermissionGrantRecord | None:
+        return get_current_grant(
+            self,
+            caller_plugin_id=caller_plugin_id,
+            capability_name=capability_name,
+            risk_class=risk_class,
+        )
+
+    def _get_projection(
+        self, *, caller_plugin_id: str, capability_name: str, risk_class: RiskClass
     ) -> PermissionGrantRecord | None:
         grant = PermissionGrant(
             caller_plugin_id=caller_plugin_id,
@@ -166,41 +184,26 @@ class SQLitePermissionGrantStore:
         return None if row is None else record_from_row(row)
 
     def list_grants(self) -> tuple[PermissionGrantRecord, ...]:
-        rows = self._connection.execute(
-            """
-            SELECT
-                caller_plugin_id,
-                capability_name,
-                risk_class,
-                granted_by,
-                granted_at,
-                status,
-                revoked_by,
-                revoked_at
-            FROM permission_grants
-            ORDER BY caller_plugin_id, capability_name, risk_class
-            """
-        ).fetchall()
-        return tuple(record_from_row(row) for row in rows)
+        return list_current_grants(self)
 
     def list_active_grants(self) -> tuple[PermissionGrantRecord, ...]:
-        rows = self._connection.execute(
-            """
-            SELECT
-                caller_plugin_id,
-                capability_name,
-                risk_class,
-                granted_by,
-                granted_at,
-                status,
-                revoked_by,
-                revoked_at
-            FROM permission_grants
-            WHERE status = 'active'
-            ORDER BY caller_plugin_id, capability_name, risk_class
-            """
-        ).fetchall()
-        return tuple(record_from_row(row) for row in rows)
+        return list_current_grants(self, status=PermissionGrantStatus.ACTIVE)
+
+    def list_filtered_grants(
+        self, *, caller_plugin_id=None, capability_name=None, status=None, limit=100
+    ):
+        if limit is None:
+            raise ValueError("limit must be an integer between 1 and 100.")
+        return list_current_grants(
+            self,
+            caller_plugin_id=caller_plugin_id,
+            capability_name=capability_name,
+            status=status,
+            limit=limit,
+        )
+
+    def read_audit_after(self, *, after_sequence, limit):
+        return read_audit_after(self, after_sequence=after_sequence, limit=limit)
 
 
 def read_permission_grants(
@@ -233,6 +236,8 @@ def read_permission_grants(
             )
         finally:
             connection.close()
+    except CanonicalPermissionGrantReadError:
+        raise PermissionGrantReadError(PERMISSION_GRANT_INVALID_REASON) from None
     except (OSError, sqlite3.Error, OverflowError) as exc:
         raise PermissionGrantReadError(PERMISSION_GRANT_READ_FAILED_REASON) from exc
     except (ValueError, PermissionValidationError) as exc:
@@ -247,39 +252,13 @@ def query_permission_grants(
     status: PermissionGrantStatus | None,
     limit: int | None,
 ) -> tuple[PermissionGrantRecord, ...]:
-    clauses: list[str] = []
-    parameters: list[str | int] = []
-    if caller_plugin_id is not None:
-        clauses.append("caller_plugin_id = ?")
-        parameters.append(caller_plugin_id)
-    if capability_name is not None:
-        clauses.append("capability_name = ?")
-        parameters.append(capability_name)
-    if status is not None:
-        clauses.append("status = ?")
-        parameters.append(status.value)
-
-    statement = """
-        SELECT
-            caller_plugin_id,
-            capability_name,
-            risk_class,
-            granted_by,
-            granted_at,
-            status,
-            revoked_by,
-            revoked_at
-        FROM permission_grants
-    """
-    if clauses:
-        statement += " WHERE " + " AND ".join(clauses)
-    statement += " ORDER BY caller_plugin_id, capability_name, risk_class"
-    if limit is not None:
-        statement += " LIMIT ?"
-        parameters.append(limit)
-
-    rows = connection.execute(statement, tuple(parameters)).fetchall()
-    return tuple(record_from_row(row) for row in rows)
+    return list_current_grants(
+        SQLitePermissionGrantStore(connection),
+        caller_plugin_id=caller_plugin_id,
+        capability_name=capability_name,
+        status=status,
+        limit=limit,
+    )
 
 
 def record_from_row(row: sqlite3.Row) -> PermissionGrantRecord:

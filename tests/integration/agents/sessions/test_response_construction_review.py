@@ -139,8 +139,12 @@ class ConversationConstructionReviewTests(unittest.TestCase):
         }
 
     def new_owner(self):
+        provider = self.service._execution.provider
+        with provider.session(readonly=True) as session, session.read_snapshot():
+            history = session.history.current()
         return ConversationConstructionReviews(
-            home=self.service.app_home,
+            storage_provider=provider,
+            expected_history=history,
             presenter_registry=self.registry,
             authority_scope=AUTHORITY_SCOPE,
             shell_origin=SHELL_ORIGIN,

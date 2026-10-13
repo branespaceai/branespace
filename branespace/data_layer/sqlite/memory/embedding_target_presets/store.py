@@ -21,8 +21,9 @@ class ModelEmbeddingTargetPresetReadError(RuntimeError):
 
 
 class SQLiteModelEmbeddingTargetPresetStore:
-    def __init__(self, connection: sqlite3.Connection) -> None:
+    def __init__(self, connection: sqlite3.Connection, *, transactions=None) -> None:
         self._connection = connection
+        self._transactions = transactions
 
     def create(
         self,
@@ -129,37 +130,13 @@ class SQLiteModelEmbeddingTargetPresetStore:
             )
         return self._required_record(preset_id)
 
-    def get(self, preset_id: str) -> ModelEmbeddingTargetPresetRecord | None:
+    def _get_projection(self, preset_id: str) -> ModelEmbeddingTargetPresetRecord | None:
         preset_id = validate_embedding_preset_id(preset_id)
         row = self._connection.execute(
             _PRESET_SELECT + " WHERE preset_id = ?",
             (preset_id,),
         ).fetchone()
         return None if row is None else _record_from_row(row)
-
-    def list_records(
-        self,
-        *,
-        limit: int,
-        after_preset_id: str | None,
-        include_deleted: bool,
-    ) -> tuple[ModelEmbeddingTargetPresetRecord, ...]:
-        if type(limit) is not int or not 1 <= limit <= 101:
-            raise ModelEmbeddingTargetPresetValidationError("limit must be between 1 and 101.")
-        after = None if after_preset_id is None else validate_embedding_preset_id(after_preset_id)
-        clauses: list[str] = []
-        values: list[object] = []
-        if not include_deleted:
-            clauses.append("status = 'active'")
-        if after is not None:
-            clauses.append("preset_id > ?")
-            values.append(after)
-        where = "" if not clauses else " WHERE " + " AND ".join(clauses)
-        rows = self._connection.execute(
-            _PRESET_SELECT + where + " ORDER BY preset_id LIMIT ?",
-            (*values, limit),
-        ).fetchall()
-        return tuple(_record_from_row(row) for row in rows)
 
     def set_default(
         self,
@@ -194,14 +171,14 @@ class SQLiteModelEmbeddingTargetPresetStore:
             """,
             (default.preset_id, default.preset_revision, default.set_at),
         )
-        stored = self.get_default()
+        stored = self._get_default_projection()
         if stored is None:
             raise ModelEmbeddingTargetPresetValidationError(
                 "embedding preset default was not persisted."
             )
         return stored
 
-    def get_default(self) -> ModelEmbeddingTargetPresetDefault | None:
+    def _get_default_projection(self) -> ModelEmbeddingTargetPresetDefault | None:
         row = self._connection.execute(
             """
             SELECT preset_id, preset_revision, set_at
@@ -228,8 +205,28 @@ class SQLiteModelEmbeddingTargetPresetStore:
             "DELETE FROM model_embedding_target_preset_default WHERE singleton = 1"
         )
 
+    def get(self, preset_id):
+        from .current import get_current
+
+        return get_current(self, preset_id)
+
+    def list_records(self, *, limit, after_preset_id, include_deleted):
+        from .current import list_current
+
+        return list_current(
+            self,
+            limit=limit,
+            after_preset_id=after_preset_id,
+            include_deleted=include_deleted,
+        )
+
+    def get_default(self):
+        from .current import get_current_default
+
+        return get_current_default(self)
+
     def _required_record(self, preset_id: str) -> ModelEmbeddingTargetPresetRecord:
-        record = self.get(preset_id)
+        record = self._get_projection(preset_id)
         if record is None:
             raise ModelEmbeddingTargetPresetValidationError("embedding preset was not persisted.")
         return record

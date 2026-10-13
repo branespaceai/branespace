@@ -38,6 +38,7 @@ from tests.integration.agents.function_tool_preparation.profiles import (
 from tests.integration.governance.channels import test_imessage_plugin as transport_fixture
 from tests.integration.governance.channels import test_run_start as startup
 from tests.support.plugins.lifecycle import install_enable_activate_plugin
+from tests.support.substrate.home import sqlite_storage_provider
 
 _HELPER = """
 import json, re, sys, threading, time
@@ -168,7 +169,10 @@ class InstalledChannelConversationTests(unittest.TestCase):
             allow_review=True,
             host_policy=ChannelHostPolicy(request["computer_predicates"], 1, 600),
         )
-        with _channel_records(h.home) as (authority, tx), tx.transaction() as scope:
+        with (
+            _channel_records(sqlite_storage_provider(h.home), readonly=False) as (authority, tx),
+            tx.transaction() as scope,
+        ):
             authority.transition_route(
                 paired.configuration.route_id,
                 expected_revision=paired.revision,
@@ -195,7 +199,12 @@ class InstalledChannelConversationTests(unittest.TestCase):
                 )
             finally:
                 grants.close()
-        supervisor = ChannelHostSupervisor(home=h.home, roots=(h.root,), mounted=h.mounted)
+        supervisor = ChannelHostSupervisor(
+            storage_provider=sqlite_storage_provider(h.home),
+            home=h.home,
+            roots=(h.root,),
+            mounted=h.mounted,
+        )
         supervisor.start()
         self.assertEqual(supervisor.status(paired.configuration.route_id).state, "listening")
         host = supervisor._hosts[paired.configuration.route_id].host
@@ -227,7 +236,12 @@ class InstalledChannelConversationTests(unittest.TestCase):
         self.assertEqual(len(h.requests()), 1)
         # A new host receives the same synthetic external message identity with
         # fresh transport metadata. Durable admission prevents a second Run/reply.
-        restarted = ChannelHostSupervisor(home=h.home, roots=(h.root,), mounted=h.mounted)
+        restarted = ChannelHostSupervisor(
+            storage_provider=sqlite_storage_provider(h.home),
+            home=h.home,
+            roots=(h.root,),
+            mounted=h.mounted,
+        )
         restarted.start()
         host = restarted._hosts[paired.configuration.route_id].host
         try:

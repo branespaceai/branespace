@@ -25,6 +25,64 @@ const DIGEST_C = `sha256:${"c".repeat(64)}`;
 const DIGEST_D = `sha256:${"d".repeat(64)}`;
 
 describe("trusted relevance semantic-record bridge", () => {
+  test("inspects omitted implicit local authorities before and after canonical reads", async () => {
+    const records = recordOperations();
+    const authorities = authorityOperations();
+    vi.mocked(authorities.listDomainRecordAuthorities).mockResolvedValue({ authorities: [] });
+    vi.mocked(authorities.inspectDomainRecordAuthority).mockResolvedValue(authorityProjection());
+    const post = vi.fn<TrustedRouteClient["post"]>().mockResolvedValue(federation());
+    const result = await queryRelevanceSemanticRecordNeighborhood(
+      { post } as unknown as TrustedRouteClient, records, authorities,
+      { focusSessionId: SESSION_ID },
+    );
+    expect(result.records).toHaveLength(1);
+    expect(authorities.inspectDomainRecordAuthority).toHaveBeenCalledTimes(2);
+    expect(authorities.inspectDomainRecordAuthority).toHaveBeenCalledWith({
+      pluginId: "ai.example.records", signal: undefined,
+    });
+    expect(authorities.selectLocalDomainRecordAuthority).not.toHaveBeenCalled();
+  });
+
+  test("does not synthesize local authority when exact inspection fails", async () => {
+    const records = recordOperations();
+    const authorities = authorityOperations();
+    vi.mocked(authorities.listDomainRecordAuthorities).mockResolvedValue({ authorities: [] });
+    vi.mocked(authorities.inspectDomainRecordAuthority).mockRejectedValue(new Error("unavailable"));
+    const post = vi.fn<TrustedRouteClient["post"]>();
+    await expect(queryRelevanceSemanticRecordNeighborhood(
+      { post } as unknown as TrustedRouteClient, records, authorities,
+      { focusSessionId: SESSION_ID },
+    )).rejects.toBeInstanceOf(SpatialRelevanceQueryError);
+    expect(post).not.toHaveBeenCalled();
+    expect(records.readDomainRecord).not.toHaveBeenCalled();
+  });
+
+  test("withholds a canonical result if its implicit authority scope changes", async () => {
+    const authorities = authorityOperations();
+    vi.mocked(authorities.listDomainRecordAuthorities).mockResolvedValue({ authorities: [] });
+    vi.mocked(authorities.inspectDomainRecordAuthority)
+      .mockResolvedValueOnce(authorityProjection())
+      .mockResolvedValueOnce({ ...authorityProjection(), authorityScopeDigest: DIGEST_D });
+    const result = await query(federation(), recordOperations(), authorities);
+    expect(result.records).toEqual([]);
+    expect(result.edges).toEqual([]);
+    expect(result.federationState).toBe("unavailable");
+  });
+
+  test("rejects an implicit authority response for another plugin before ranking", async () => {
+    const authorities = authorityOperations();
+    vi.mocked(authorities.listDomainRecordAuthorities).mockResolvedValue({ authorities: [] });
+    vi.mocked(authorities.inspectDomainRecordAuthority).mockResolvedValue({
+      ...authorityProjection(), pluginId: "ai.example.other",
+    });
+    const post = vi.fn<TrustedRouteClient["post"]>();
+    await expect(queryRelevanceSemanticRecordNeighborhood(
+      { post } as unknown as TrustedRouteClient, recordOperations(), authorities,
+      { focusSessionId: SESSION_ID },
+    )).rejects.toBeInstanceOf(SpatialRelevanceQueryError);
+    expect(post).not.toHaveBeenCalled();
+  });
+
   test.each([undefined, null])("preserves unknown record contributions (%s), never inferring cosine from rank or provider", async score => {
     const value = federation();
     if (score !== undefined) Object.assign(value.results[0]!.contributions[0]!, { score_details: score });
@@ -179,6 +237,10 @@ describe("trusted relevance semantic-record bridge", () => {
   test("queries each declared record source once without adding conversation sources", async () => {
     const post = vi.fn<TrustedRouteClient["post"]>().mockResolvedValue(federation());
     const records = recordOperations();
+    const authorities = authorityOperations();
+    vi.mocked(authorities.inspectDomainRecordAuthority).mockResolvedValue({
+      ...authorityProjection(), pluginId: "ai.example.other", recordTypeIds: ["example.record.other"],
+    });
     const catalog = await records.listDomainRecordTypes();
     vi.mocked(records.listDomainRecordTypes).mockResolvedValue({ schemaVersion: 1, recordTypes: [
       ...catalog.recordTypes,
@@ -186,7 +248,7 @@ describe("trusted relevance semantic-record bridge", () => {
       { ...catalog.recordTypes[0]!, declaringPluginId: "ai.example.other", recordTypeId: "example.record.other", stableBraneType: "example.other", versionBraneType: "example.other.version" },
     ] });
     await queryRelevanceSemanticRecordNeighborhood(
-      { post } as unknown as TrustedRouteClient, records, authorityOperations(),
+      { post } as unknown as TrustedRouteClient, records, authorities,
       { focusSessionId: SESSION_ID },
     );
     expect(post).toHaveBeenCalledOnce();

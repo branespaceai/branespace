@@ -2,7 +2,10 @@
 
 Date: 2026-10-05
 
-Status: R&D planning only. No implementation or architecture acceptance.
+Status: non-authoritative design record. The owner authorized R&D implementation
+on 2026-10-05 after the causal review. ADR-173/174/175 now govern their respective
+boundaries. Follow the [implementation ledger](core-storage-execution.md) for
+current evidence; the original proposals below are not implementation claims.
 This incorporates the owner's enterprise identity requirement into the
 [storage feasibility proposal](core-storage-feasibility.md) and
 [handover](core-storage-handover.md). Accepted ADRs remain authoritative.
@@ -13,6 +16,183 @@ administration and upgrade mechanisms below are proposals pending ADR work.
 The subsequent [causal and transition review](identity-shared-core-causal-review.md)
 adds explicit disclosure, maintenance, evidence-intake and revocation constraints.
 Its executable abstraction is planning evidence, not runtime verification.
+
+### Completion scope selected by the owner — 2026-10-12
+
+Finish this goal with the working first managed profile: private conversations,
+model runs, exact-version attachments and queues, plus its identity, private
+disclosure, administration, maintenance and same-deployment recovery boundaries.
+The owner explicitly deferred managed tools/computer actions, Memory/Relevance,
+channels and schedules. Their personal workflows continue to use selected Core
+storage. Later managed search and stream exposure require their own scoped
+admission; no unavailable feature is implicitly enabled by this decision.
+
+This bounds delivery without changing ADR-173/174/175 authority or reducing the
+five-engine Core adapter target. Full release qualification is also excluded from
+this goal; the owner will manually test a fresh environment after implementation,
+focused checks and adversarial review. The current [workflow checklist](core-storage-workflows.md)
+distinguishes deferred extensions from implementation gaps and evidence limits.
+Historical stage and remaining-work text below does not override this later scope.
+
+The owner separately deferred Branespace-managed backup/restore for personal Core
+using a remote database. This extension is outside the current delivery; operator
+database backups are not represented as a Branespace-coordinated home restore.
+The future local pairing/permission policy remains unaccepted. Existing local
+SQLite backup behavior and the managed same-deployment recovery slice remain in scope.
+
+The [final R&D delivery review](core-storage-coverage.md#final-rd-delivery-review--2026-10-12)
+now closes that selected implementation scope. It records native five-engine
+evidence, the first private ID/managed service journeys, preserved local backup
+and adversarial review. Historical proposed choices and wider qualification work
+below do not reopen this delivery. Public ID account methods, project licensing
+before distribution and unqualified deployment variants retain their stated limits.
+
+### ID restoration: owner decision and bounded implementation, 2026-10-12
+
+The owner chose password preservation only after reconciliation with independent
+current-state evidence. ADR-173 now owns that rule. The native PostgreSQL rollback
+counterexample revived an old password, a revoked browser session and a consumed
+authorization code; stable issuer/account IDs alone did not prevent it.
+
+The first implementation uses a separate protected operator journal captured from
+the current ID namespace while all ID writers and ingress are excluded. It binds
+the exact issuer, runtime target and configuration, and retains credential/account
+and client/resource fingerprints rather than passwords or reusable tokens. After
+native restore, reconciliation preserves only unchanged credential bindings;
+conflicting accounts require the existing operator password-recovery flow. Clients
+also need explicit selected-ID approval against current registration/resource
+evidence. Sessions, one-time credentials, token rows, consent and signing keys are
+retired. Reconciliation leaves a closed repair window. Supported clients can be
+explicitly repaired only when the restored and independently captured client
+identity, owner and authentication method match. Confidential-client secrets are
+rotated and durably retained before activation; native clients keep public PKCE.
+A separate completion command verifies every approved registration and retires
+temporary operator sessions before consuming that window. A completed journal
+cannot authorize another repair or restore.
+
+This is a same-deployment, closed-maintenance procedure. The journal must remain
+outside the backup/restore set; a timestamp cannot prove it is the latest state.
+The operator/platform owns writer exclusion and retained-state freshness. Service
+maintenance configuration remains outside ID's database. Missing evidence or an
+interrupted reconciliation keeps service admission closed; no automatic reopen,
+disaster reconstruction, issuer clone, or immediate cached-token revocation is
+claimed. Native database tools own backup replacement and schema migration;
+shared Better Auth adapter operations own credential reconciliation. PostgreSQL
+and D1 need separate native rehearsals through the same operator policy.
+
+The causal admission condition is conjunctive: independent current capture plus
+matching restored credential/account facts permits password preservation; current
+client/resource facts plus explicit approval permits client reopening. Neither
+condition alone admits a login while maintenance remains closed. Any failure
+removes admission, rather than restoring authority from the older database.
+
+### ID encryption keys: bounded operation, 2026-10-12
+
+The existing ID credential owner now provides planned encryption-secret rotation
+through explicit protected versioned keys and the pinned library's cryptography.
+Closed-maintenance rewrapping preserves accounts, clients and signing keys; it
+verifies current-key decryptability before the operator retires overlap. Native
+PostgreSQL and D1 interruption/resume and real OIDC behavior are recorded in the
+[coverage report](core-storage-coverage.md#id-encryption-secret-rotation--2026-10-12).
+Old ID cookies require fresh sign-in. Already issued codes/tokens retain their
+normal lifetime; this does not claim emergency revocation or renew Core authority.
+Pairwise identities and external-provider credential storage remain unadmitted by
+this bounded operation. The complete key configuration is part of restoration's
+independent evidence binding, so rotation cannot silently change an open restore.
+
+### Managed attachments: current implementation boundary, 2026-10-12
+
+The service now admits the existing text and exact-version contextual Agent
+profiles through separate negotiated contracts. M08 composes ADR-136's contextual
+contract with ADR-173 private ownership and ADR-174 enrolled-origin custody.
+Private file import remains distinct from attachment/model disclosure consent.
+There is no new identity system, generic storage RPC or human credential in an Agent.
+
+The origin executor, canonical acceptance, native client and durable origin
+custody now carry `agent.run.single_move.contextual.v1`. The first acknowledged
+acceptance response contains transient verified material; duplicate receipts
+contain only status, never a second assignment or material release. Current
+service and origin authority still gate the single model child. The
+[service/origin evidence](core-storage-coverage.md#managed-contextual-transfer-and-native-service-custody--2026-10-12)
+covers all five native adapters. The [queue composition](core-storage-coverage.md#managed-contextual-queue-promotion--2026-10-12)
+now has local HTTP and native TLS evidence on SQLite/PostgreSQL, with typed Shell
+inspection of selected file versions. The [Shell selection evidence](core-storage-coverage.md#managed-attachment-selection-and-exact-recipient--2026-10-12)
+adds private upload, exact model-recipient display and fresh consent for Send and
+Queue. Real ID, a PostgreSQL service and a SQLite origin complete both browser
+paths with exact bytes, explicit queue Resume, one model call per turn and settled
+custody. Scoped search and stream batches remain unfinished in M08. Additional
+transcript file controls/reuse are optional Shell enhancements, not completion
+requirements for the storage/identity goal.
+
+The queue composition preserves the object-backed command and exact origin
+arm. Its additive `managed-contextual-inputs.v1` transport carries bounded exact
+selectors and consent; only first promotion may return the existing contextual
+assignment. Plain text commands retain their original encoding and contract.
+Enqueue checks current private material ownership; promotion checks it again
+under the canonical acceptance transaction. Text edits preserve the captured
+material and recipient. This extends existing ADR-134/136/173/174 owners without
+a new state machine or durable choice: the admission gate's novelty and stability
+tests do not justify a numbered ADR for this transport/composition step.
+The private recipient-read endpoint returns the exact current model authority and
+its digest for the selected preset revision. The native client verifies that pair;
+the Shell displays it before confirmation. Enqueue/acceptance and the origin
+assignment each compare the captured digest, so a changed recipient cannot inherit
+that confirmation. Recipient reads grant neither file access nor model authority.
+
+The implementation preserves this causal order:
+
+1. Fresh human admission displays the current recipient and selects exact owned
+   versions. Explicit confirmation captures that recipient digest. Queue expiry/sign-out still prevents unaccepted starts until fresh
+   sign-in and explicit Resume.
+2. Canonical acceptance binds those selectors, recipient, consent, node and
+   attempt. Retrying its key inspects the same receipt and cannot redispatch.
+3. Before bounded material release, the service rechecks current namespace,
+   history, membership, private ownership, exact accepted relations and model
+   authority, and verifies the content digest and size. Only the exact enrolled
+   origin receives these bytes; it gets no directory/catalog access.
+4. The origin verifies the acknowledged recipient against the captured digest
+   before invoking the registered contextual Engine with transient material.
+   Before the model effect, current service dispatch and origin provider/grant
+   checks must still pass. The Engine cannot replace or omit selected artifacts.
+5. Independent prior-attempt authority admits evidence after ordinary authority
+   expires, without granting another release, dispatch or retry.
+
+Already accepted work retains custody after human expiry; this follows the
+owner's existing lifetime choice. Every later release still requires current
+Core authority. Revocation committed before its authorization point denies it;
+bytes already released cannot be recalled. Prior-attempt credentials alone never
+authorize content disclosure. These are existing boundaries, not a request for a
+second owner decision about sign-out.
+
+The text wire retains its 256 KiB exchange limit. The separate
+`managed-origin-contextual.v1` contract permits 24 MiB JSON model bodies/responses
+and a 34 MiB isolated-worker envelope, sufficient for eight artifacts/16 MiB
+aggregate plus base64 and control overhead. Ordinary contextual commands retain
+the small request limit. Large model-start/evidence messages authenticate exact
+node/attempt headers before body intake, then repeat operation authority checks
+after parsing. No separate reusable download authority is minted by acceptance.
+Prior-attempt intake needs no continuing login or readable source object.
+
+This slice verifies unknown/changed versions, byte/metadata substitution, current
+membership revocation, duplicate receipts, lost dispatch acknowledgements and
+late evidence after attachment loss. Raw material enters neither events nor
+origin custody records. The full 16 MiB bound has a real TLS transport check;
+canonical native workflows use a 369,000-byte synthetic file. The queue adds
+360,000-byte material and explicit sign-out/Resume, lost-acknowledgement and
+material-substitution checks. Shell intent capture, changed-recipient refusal,
+context/conversation switches, late uploads and failed-selection refusal now have
+focused evidence. The combined browser journey uses 44-byte and 384,000-byte
+files. Completed contextual text remains readable under current private authority
+without fetching artifact bytes. Additional completed-version transcript controls
+are outside this goal's completion requirements.
+
+ADR admission review: the real consumer is M08; ownership, trust, canonical
+truth and effect rules are already assigned by ADR-136/173/174. Deferral or a
+different bounded transfer encoding changes implementation scope, not those
+owners. No independent durable choice or new decision number is justified for
+the origin/transfer composition or adapter owner-thread correction. Any later
+transfer mechanism that requires broader authority must
+return to the register's amendment process before implementation.
 
 ## 1. Confirmed requirements and proposed choices
 
@@ -38,8 +218,9 @@ Confirmed:
   remain viable; an enterprise must not need our public identity service.
 - Prefer cohosting private ID and Core in the same enterprise database.
   Authentication, publishing rights and Core resource authority remain distinct.
-- Preserve unrelated source work. Do not deploy, provision paid infrastructure,
-  initialize Git, accept architecture, or implement from this document alone.
+- Preserve unrelated source work. Do not deploy, provision paid infrastructure
+  or initialize Git. Implementation follows the owner's subsequent authorization
+  and Accepted ADRs, not this design document alone.
 
 Proposed, not confirmed: a designated headless Core service governed by deployment
 administrators; the exact upgrade/compatibility and audit rules; PostgreSQL as the

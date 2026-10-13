@@ -601,11 +601,13 @@ def _require_current_database_facet_authority(
         _require_current_memory_observe_authority(
             app_home=prepared._app_home,
             participant=participant,
+            runtime_snapshot=prepared._mounted_runtime.loading_result,
         )
     elif type(participant) is PreparedMemoryRecallParticipant:
         _require_current_memory_recall_authority(
             app_home=prepared._app_home,
             participant=participant,
+            runtime_snapshot=prepared._mounted_runtime.loading_result,
         )
     else:
         raise ValueError

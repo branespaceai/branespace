@@ -1,0 +1,339 @@
+"""Explicit HTTP recovery of actual private-index work on the selected store."""
+
+import tempfile
+import unittest
+from contextlib import contextmanager
+from dataclasses import replace
+from pathlib import Path
+from unittest.mock import patch
+from uuid import uuid4
+
+from branespace.app.server.features.operational_status.composition import AppOperationalEndpoint
+from branespace.app.services.operational_failures import commands
+from branespace.app.services.relevance.sources.storage import RelevanceSourceStorage
+from branespace.data_layer.sqlite.relevance.projections.provider_database import (
+    RelevanceProviderDatabaseMode,
+)
+from branespace.kernel.domain.extensions.runtime import JobState
+from branespace.kernel.ports.substrate.transactions import TransactionOutcomeUnknownError
+from branespace.kernel.services.extensions.runtime.service import RuntimeService
+from tests.integration.relevance.runtime import test_selected_worker as worker
+from tests.integration.relevance.runtime import test_selected_worker_reporting as reporting
+from tests.integration.substrate.operational import test_http_operational as http
+from tests.integration.substrate.restore.native.fixture import PostgreSQLRestoreFixture
+
+
+class SelectedWorkerRecoveryContract:
+    arrange = worker.SelectedWorkerContract.arrange
+    message = worker.SelectedWorkerContract.message
+    prepare = worker.SelectedWorkerContract.prepare
+    route = worker.SelectedWorkerContract.route
+    authorize = worker.SelectedWorkerContract.authorize
+    start = worker.SelectedWorkerContract.start
+    finish = worker.SelectedWorkerContract.finish
+    failure = reporting.SelectedWorkerReportingContract.failure
+    restart = reporting.SelectedWorkerReportingContract.restart
+
+    def frozen(self):
+        service, authorization = self.start()
+        invoke = worker.worker_protocol._invoke_presealed_model_embedding
+
+        def lose_response(**values):
+            invoke(**values)
+            raise RuntimeError("Synthetic lost model response")
+
+        with patch.object(
+            worker.worker_protocol, "_invoke_presealed_model_embedding", lose_response
+        ):
+            attempt = service.run_once()
+        self.assertEqual(str(attempt.state), "retry")
+        self.assertEqual(str(service.run_once().state), "outcome_unknown")
+        record = service.read_recovery_record(attempt.job_id)
+        failure = self.failure(record)
+        self.assertEqual(failure.outcome, "outcome_unknown")
+        return service, authorization, record, failure
+
+    def recovery_client(self, service):
+        endpoint = AppOperationalEndpoint(
+            app_home=self.home,
+            mounted_runtime=self.mounted,
+            plugin_source_roots=(self.catalog,),
+            maintenance_service=service,
+            storage_provider=self.storage,
+            expected_history=self.history,
+        )
+        return self.enterContext(http._client(endpoint))
+
+    def command(self, failure, *, action_id="rebuild_index"):
+        return dict(
+            action_id=action_id, expected_revision=failure.revision, request_id=str(uuid4())
+        )
+
+    def post(self, client, failure, command):
+        return client.post(
+            f"/api/v1/operational-failures/{failure.failure_id}/actions",
+            headers=http.AUTHORIZATION,
+            json=command,
+        )
+
+    def assert_retired(self, service, record, failure):
+        with self.storage.session(readonly=True) as session, session.read_snapshot():
+            self.assertEqual(session.relevance_projections.get(record.job_id), record)
+            event = session.relevance_projections.read_abandonment(record)
+            self.assertIsNotNone(event)
+            self.assertEqual(event.payload["previous_effect_outcome"], "outcome_unknown")
+            self.assertEqual(session.runtime.get_job(record.job_id).state, JobState.FAILED)
+            current = session.operational_failures.get(failure.failure_id)
+            self.assertFalse(current.active)
+            self.assertEqual(current.outcome, "outcome_unknown")
+        self.assertEqual(self.call_log.read_text().splitlines(), ["called"])
+
+    def test_http_retry_of_known_failure_finishes_only_the_existing_job(self):
+        service, _authorization = self.start()
+        with patch.object(service, "_build_batch", side_effect=RuntimeError("Synthetic no effect")):
+            attempt = service.run_once()
+        self.assertEqual(str(attempt.state), "retry")
+        self.assertFalse(self.call_log.exists())
+        record = service.read_recovery_record(attempt.job_id)
+        self.assertIsNone(record.inflight_operation)
+        failure = self.failure(record)
+        client = self.recovery_client(service)
+        command = self.command(failure, action_id="retry_indexing")
+        result = self.post(client, failure, command)
+        self.assertEqual(result.status_code, 200, result.text)
+        self.assertTrue(result.json()["resolved"], result.text)
+        with self.storage.session(readonly=True) as session, session.read_snapshot():
+            current = session.relevance_projections.get(record.job_id)
+            self.assertEqual(str(current.lifecycle_state), "promoted")
+            self.assertEqual(session.runtime.get_job(record.job_id).state, JobState.COMPLETED)
+        with patch.object(service, "run_exact", side_effect=AssertionError("terminal Job replay")):
+            repeated = self.post(client, failure, command)
+        self.assertEqual(repeated.status_code, 200, repeated.text)
+        self.assertEqual(
+            repeated.json()["resolution_event_id"], result.json()["resolution_event_id"]
+        )
+        self.assertEqual(self.call_log.read_text().splitlines(), ["called"])
+
+    def test_http_outcome_check_imports_exact_receipt_without_repeating_model_call(self):
+        service, authorization = self.start()
+        record = reporting.SelectedWorkerReportingContract.lose_response(self, service)
+        failure = self.failure(record)
+        client = self.recovery_client(service)
+        command = self.command(failure, action_id="check_indexing_outcome")
+        with patch.object(
+            worker.worker_protocol,
+            "_invoke_presealed_model_embedding",
+            side_effect=AssertionError("receipt inspection cannot invoke a model"),
+        ):
+            result = self.post(client, failure, command)
+        self.assertEqual(result.status_code, 200, result.text)
+        self.assertFalse(result.json()["resolved"], result.text)
+        self.assertIsNone(service.read_recovery_record(record.job_id).inflight_operation)
+        self.assertEqual(self.call_log.read_text().splitlines(), ["called"])
+        self.finish(service, authorization)
+        result = self.post(client, failure, command)
+        self.assertEqual(result.status_code, 200, result.text)
+        self.assertTrue(result.json()["resolved"], result.text)
+        self.assertEqual(self.call_log.read_text().splitlines(), ["called"])
+
+    def test_http_retirement_preserves_uncertainty_and_admits_a_fresh_generation(self):
+        service, authorization, record, failure = self.frozen()
+        client = self.recovery_client(service)
+        status = client.get(http.STATUS, headers=http.AUTHORIZATION)
+        self.assertEqual(status.status_code, 200, status.text)
+        view = next(item for item in status.json()["failures"] if item["id"] == failure.failure_id)
+        action = next(item for item in view["actions"] if item["id"] == "rebuild_index")
+        self.assertTrue(action["available"], action)
+        command = self.command(failure)
+        invoke = service._worker_invoker.invoke
+        independent = []
+
+        def independent_writer(**values):
+            with self.storage.session() as session, session.transaction():
+                event = session.events.append(
+                    event_type="synthetic.retirement.independent_writer",
+                    actor_id="synthetic.operator",
+                    source="synthetic.test",
+                    payload={"schema_version": 1},
+                )
+            independent.append(event.id)
+            return invoke(**values)
+
+        with patch.object(service._worker_invoker, "invoke", independent_writer):
+            result = self.post(client, failure, command)
+        self.assertEqual(len(independent), 1)
+        self.assertEqual(result.status_code, 200, result.text)
+        self.assertTrue(result.json()["resolved"], result.text)
+        self.assert_retired(service, record, failure)
+        repeated = self.post(client, failure, command)
+        self.assertEqual(repeated.status_code, 200, repeated.text)
+        self.assertEqual(
+            repeated.json()["resolution_event_id"], result.json()["resolution_event_id"]
+        )
+        reconciled = service.reconcile()
+        self.assertEqual((reconciled.created, reconciled.unavailable), (1, 0), reconciled)
+        self.finish(service, authorization, calls=2)
+
+    def test_lost_retirement_response_is_reconciled_by_read_only_receipt_lookup(self):
+        service, _authorization, record, failure = self.frozen()
+        client = self.recovery_client(service)
+        command = self.command(failure)
+        invoke = service._worker_invoker.invoke
+        binding = worker.worker_protocol.prepare_relevance_provider_database_binding
+        modes = []
+
+        def lose_response(**values):
+            invoke(**values)
+            raise ConnectionError("Synthetic lost retirement response")
+
+        def observe_mode(**values):
+            modes.append(values["mode"])
+            return binding(**values)
+
+        with patch.object(
+            worker.worker_protocol, "prepare_relevance_provider_database_binding", observe_mode
+        ):
+            with patch.object(service._worker_invoker, "invoke", lose_response):
+                result = self.post(client, failure, command)
+            self.assertEqual(result.status_code, 200, result.text)
+            self.assertFalse(result.json()["resolved"])
+            self.assertEqual(self.failure(record).last_request.status, "outcome_unknown")
+            with self.storage.session(readonly=True) as session, session.read_snapshot():
+                self.assertIsNone(session.relevance_projections.read_abandonment(record))
+            restarted = self.restart(service)
+            result = self.post(self.recovery_client(restarted), failure, command)
+        self.assertEqual(result.status_code, 200, result.text)
+        self.assertTrue(result.json()["resolved"], result.text)
+        self.assertEqual(
+            modes, [RelevanceProviderDatabaseMode.MAINTENANCE, RelevanceProviderDatabaseMode.READ]
+        )
+        self.assert_retired(restarted, record, failure)
+
+    def test_lost_core_commit_acknowledgement_reuses_canonical_retirement_proof(self):
+        service, _authorization, record, failure = self.frozen()
+        client = self.recovery_client(service)
+        command = self.command(failure)
+        with service._storage.open() as storage:
+            store_type = type(storage.projections)
+        append = store_type.append_abandonment
+        transaction = RelevanceSourceStorage.transaction
+        pending = []
+
+        def append_retirement(store, **values):
+            result = append(store, **values)
+            pending.append(True)
+            return result
+
+        @contextmanager
+        def lose_commit_acknowledgement(source):
+            with transaction(source) as scope:
+                yield scope
+            if pending:
+                pending.pop()
+                raise TransactionOutcomeUnknownError(
+                    "Synthetic lost retirement commit acknowledgement"
+                )
+
+        with (
+            patch.object(store_type, "append_abandonment", append_retirement),
+            patch.object(RelevanceSourceStorage, "transaction", lose_commit_acknowledgement),
+        ):
+            result = self.post(client, failure, command)
+        self.assertEqual(result.status_code, 200, result.text)
+        self.assertFalse(result.json()["resolved"])
+        with self.storage.session(readonly=True) as session, session.read_snapshot():
+            self.assertIsNotNone(session.relevance_projections.read_abandonment(record))
+            self.assertEqual(session.runtime.get_job(record.job_id).state, JobState.FAILED)
+        with patch.object(
+            service._worker_invoker, "invoke", side_effect=AssertionError("canonical proof only")
+        ):
+            result = self.post(client, failure, command)
+        self.assertEqual(result.status_code, 200, result.text)
+        self.assertTrue(result.json()["resolved"], result.text)
+        self.assert_retired(service, record, failure)
+
+    def test_foreign_maintenance_home_or_history_cannot_claim_recovery(self):
+        service, _authorization, record, failure = self.frozen()
+        client = self.recovery_client(service)
+        foreign = replace(
+            self.history, identity=replace(self.history.identity, store_id=str(uuid4()))
+        )
+        for owner, field, value in (
+            (service._storage, "_history", foreign),
+            (service, "_app_home", self.home / "another-home"),
+        ):
+            with (
+                self.subTest(field=field),
+                patch.object(owner, field, value),
+                patch.object(
+                    service._worker_invoker, "invoke", side_effect=AssertionError("foreign owner")
+                ),
+            ):
+                result = self.post(client, failure, self.command(failure))
+            self.assertEqual(result.status_code, 503, result.text)
+            self.assertEqual(self.failure(record), failure)
+        self.assertEqual(self.call_log.read_text().splitlines(), ["called"])
+
+    def test_failed_job_terminalization_rolls_back_retirement_proof_together(self):
+        service, _authorization, record, failure = self.frozen()
+        client = self.recovery_client(service)
+        command = self.command(failure)
+        transition = RuntimeService.transition_job_in_current_transaction
+        failed = []
+
+        def lose_terminalization(runtime, **values):
+            result = transition(runtime, **values)
+            if values["job_id"] == record.job_id and values["state"] is JobState.FAILED:
+                failed.append(True)
+                raise RuntimeError("Synthetic failure after terminal projection")
+            return result
+
+        with patch.object(
+            RuntimeService, "transition_job_in_current_transaction", lose_terminalization
+        ):
+            result = self.post(client, failure, command)
+        self.assertEqual(failed, [True])
+        self.assertEqual(result.status_code, 200, result.text)
+        self.assertFalse(result.json()["resolved"])
+        with self.storage.session(readonly=True) as session, session.read_snapshot():
+            self.assertIsNone(session.relevance_projections.read_abandonment(record))
+            self.assertEqual(session.runtime.get_job(record.job_id).state, JobState.RUNNING)
+        result = self.post(client, failure, command)
+        self.assertEqual(result.status_code, 200, result.text)
+        self.assertTrue(result.json()["resolved"], result.text)
+        self.assert_retired(service, record, failure)
+
+    def test_stale_incident_revision_cannot_dispatch_retirement(self):
+        service, _authorization, record, failure = self.frozen()
+        client = self.recovery_client(service)
+        newer = commands.record_observation(
+            self.home,
+            replace(
+                failure.observation, evidence=(replace(failure.evidence[0], revision="newer"),)
+            ),
+            storage_provider=self.storage,
+            expected_history=self.history,
+        )
+        self.assertIsNotNone(newer)
+        with patch.object(
+            service._worker_invoker, "invoke", side_effect=AssertionError("stale revision")
+        ):
+            result = self.post(client, failure, self.command(failure))
+        self.assertEqual(result.status_code, 409, result.text)
+        self.assertEqual(self.failure(record), newer)
+        self.assertEqual(self.call_log.read_text().splitlines(), ["called"])
+
+
+class SQLiteSelectedWorkerRecoveryTests(SelectedWorkerRecoveryContract, unittest.TestCase):
+    setUp = reporting.SQLiteSelectedWorkerReportingTests.setUp
+
+
+class PostgreSQLSelectedWorkerRecoveryTests(
+    SelectedWorkerRecoveryContract, PostgreSQLRestoreFixture
+):
+    def setUp(self):
+        super().setUp()
+        self.home = Path(self.enterContext(tempfile.TemporaryDirectory())) / "home"
+        with self.provider().session(readonly=True) as session, session.read_snapshot():
+            self.history = session.history.current()
+        self.storage = self.provider(self.history)

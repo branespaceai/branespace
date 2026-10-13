@@ -235,6 +235,8 @@ class SequentialAgentConsumptionAuthorityFenceTests(unittest.TestCase):
                 binding_digest="sha256:" + ("a" * 64),
                 physical_resource_lock_id="sha256:" + ("b" * 64),
                 owner_thread_id=get_ident(),
+                storage_provider=None,
+                history=None,
             )
 
     def test_approved_production_consumption_rejects_both_omitted_seals(self) -> None:
@@ -500,7 +502,7 @@ class SequentialAgentConsumptionAuthorityFenceTests(unittest.TestCase):
             selected: list[object] = []
             original = authority_service._consumption_authority_drift_in_current_transaction
 
-            def verify_then_continue(*, connection: object, sealed: object):
+            def verify_then_continue(*, connection: object, sealed: object, storage=None):
                 assert type(sealed) is _SequentialRunConsumptionAuthoritySnapshot
                 grant = next(
                     item
@@ -512,7 +514,7 @@ class SequentialAgentConsumptionAuthorityFenceTests(unittest.TestCase):
                 verifier_entered.set()
                 if writer_attempted.wait(timeout=5.0) and not writer_finished.is_set():
                     blocked_observed.set()
-                return original(connection=connection, sealed=sealed)
+                return original(connection=connection, storage=storage, sealed=sealed)
 
             def revoke_after_begin() -> None:
                 if not verifier_entered.wait(timeout=5.0):

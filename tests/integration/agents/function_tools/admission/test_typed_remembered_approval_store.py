@@ -6,6 +6,7 @@ from unittest.mock import patch
 from uuid import uuid4
 
 from branespace.app.services.agents.tools.authority.consent_management import (
+    RememberedConsentManagementUnavailable,
     list_remembered_tool_consents,
 )
 from branespace.data_layer.sqlite.agents.delegations.remembered_approvals import (
@@ -36,6 +37,7 @@ from tests.contract.tools.agent.test_remembered_approvals import (
 )
 from tests.contract.tools.agent.test_run_approvals import NOW, approval_payload
 from tests.integration.agents.function_tools.admission import test_invocation_journal as fixture
+from tests.support.substrate.home import sqlite_storage_provider
 
 
 def execution_approval_payload(bindings):
@@ -131,9 +133,10 @@ class TypedRememberedApprovalStoreTests(unittest.TestCase):
             )
             self.assertEqual(fresh.get(record.payload["consent_id"]).payload["state"], "revoked")
             self.assertEqual(fresh.require_operation(derived), record)
-        inspected = list_remembered_tool_consents(home=f.home, profile_id=PROFILE)["approvals"]
-        self.assertEqual(len(inspected), 1)
-        self.assertIsNone(inspected[0]["connection_binding_digest"])
+        with self.assertRaises(RememberedConsentManagementUnavailable):
+            list_remembered_tool_consents(
+                storage_provider=sqlite_storage_provider(f.home), profile_id=PROFILE
+            )
 
     def test_populated_pre78_upgrade_preserves_mcp_bytes_and_admits_typed_variant(self):
         f, migrations = self.configure(typed=False, legacy=True)
@@ -152,7 +155,10 @@ class TypedRememberedApprovalStoreTests(unittest.TestCase):
         index_before = f.connection.execute(
             "SELECT sql FROM sqlite_master WHERE name='agent_tool_one_pending_approval_per_run'"
         ).fetchone()[0]
-        self.assertEqual(manager.run_migrations(f.connection, migrations), 1)
+        self.assertEqual(
+            manager.run_migrations(f.connection, migrations),
+            sum(int(m.version) >= 78 for m in migrations),
+        )
         self.assertEqual(
             tuple(
                 tuple(row)

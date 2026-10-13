@@ -6,6 +6,12 @@ Date: 2026-08-20
 
 Accepted
 
+Amended by ADR-175 on 2026-10-05: the same verified Shell artifact and bounded
+same-origin proxy may address an explicit temporary pre-Core setup profile before
+normal Core is available. It is not another feature backend or a generic proxy
+target. Normal runtime admission begins only after setup settlement and teardown;
+artifact custody, loopback limits and ordinary Core authority remain unchanged.
+
 Accepted on 2026-08-20 after the owner selected the separate-artifact option.
 
 Amended by ADR-153 on 2026-08-29. The pinned trusted Shell may fetch exact

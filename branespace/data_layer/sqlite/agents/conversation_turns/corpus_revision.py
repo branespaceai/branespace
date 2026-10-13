@@ -21,6 +21,25 @@ def read_corpus_revision_watermarks(
     feedback_event_type: str,
     projection_job_type: str,
 ) -> tuple[int, int]:
+    try:
+        with closing(connect_readonly_database(path)) as connection:
+            return corpus_revision_watermarks(
+                connection,
+                event_types=event_types,
+                feedback_event_type=feedback_event_type,
+                projection_job_type=projection_job_type,
+            )
+    except sqlite3.Error as exc:
+        raise EventReadError(EVENT_READ_FAILED_REASON) from exc
+
+
+def corpus_revision_watermarks(
+    connection: sqlite3.Connection,
+    *,
+    event_types: tuple[str, ...],
+    feedback_event_type: str,
+    projection_job_type: str,
+) -> tuple[int, int]:
     """Return (overall, non-feedback) from one SQLite statement snapshot.
 
     Separate connection reads could misclassify a concurrent deletion followed
@@ -32,9 +51,8 @@ def read_corpus_revision_watermarks(
     feedback_event_type = require_non_empty("feedback_event_type", feedback_event_type)
     projection_job_type = require_non_empty("projection_job_type", projection_job_type)
     try:
-        with closing(connect_readonly_database(path)) as connection:
-            row = connection.execute(
-                f"""
+        row = connection.execute(
+            f"""
                 SELECT
                     (SELECT COALESCE(MAX(sequence), 0) FROM events
                      WHERE event_type IN ({placeholders})) AS corpus_revision,
@@ -47,8 +65,8 @@ def read_corpus_revision_watermarks(
                        AND e.event_type IN ('kernel.job.created', 'kernel.job.state_changed')
                        AND j.job_type = ?) AS projection_revision
                 """,
-                (*normalized, feedback_event_type, projection_job_type),
-            ).fetchone()
+            (*normalized, feedback_event_type, projection_job_type),
+        ).fetchone()
     except sqlite3.Error as exc:
         raise EventReadError(EVENT_READ_FAILED_REASON) from exc
     non_feedback = max(int(row["corpus_revision"]), int(row["projection_revision"]))

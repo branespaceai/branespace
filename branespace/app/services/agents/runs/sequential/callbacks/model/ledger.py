@@ -60,8 +60,22 @@ class SequentialAgentModelFactLedgerAdapter:
     def get_event(self, event_id: str) -> Event | None:
         return self._events.get_event(event_id)
 
-    def list_events_by_type(self, *, event_types: tuple[str, ...]) -> tuple[Event, ...]:
-        return self._events.list_events_by_type(event_types=event_types)
+    def list_events_by_type(
+        self,
+        *,
+        event_types: tuple[str, ...],
+        limit: int | None = None,
+        move_id: str | None = None,
+        invocation_id: str | None = None,
+        capability_name: str | None = None,
+    ) -> tuple[Event, ...]:
+        return self._events.list_events_by_type(
+            event_types=event_types,
+            limit=limit,
+            move_id=move_id,
+            invocation_id=invocation_id,
+            capability_name=capability_name,
+        )
 
     def create_relation_in_current_transaction(
         self,

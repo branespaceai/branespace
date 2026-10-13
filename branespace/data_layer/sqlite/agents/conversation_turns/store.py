@@ -518,6 +518,15 @@ class SQLiteAgentSessionTurnStore:
         ).fetchone()
         return None if row is None else self._record_from_row(row)
 
+    def latest_for_conversation(self, conversation_id: str) -> AgentSessionTurnRecord | None:
+        from .history import latest_turn_record
+
+        return latest_turn_record(
+            self._connection,
+            conversation_id=conversation_id,
+            record_from_row=self._record_from_row,
+        )
+
     def active_for_conversation(self, conversation_id: str) -> AgentSessionTurnRecord | None:
         conversation_id = validate_uuid("conversation_id", conversation_id)
         row = self._connection.execute(
@@ -593,6 +602,17 @@ class SQLiteAgentSessionTurnStore:
                 (conversation_id, after_sequence, limit),
             ).fetchall()
         return tuple(self._record_from_row(row) for row in rows)
+
+    def history_before(self, *, conversation_id, before_sequence, limit):
+        from .history import terminal_history_records
+
+        return terminal_history_records(
+            self._connection,
+            conversation_id=conversation_id,
+            before_sequence=before_sequence,
+            limit=limit,
+            record_from_row=self._record_from_row,
+        )
 
     def completed_before(
         self,

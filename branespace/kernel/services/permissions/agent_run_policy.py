@@ -15,8 +15,10 @@ class AgentRunPolicyService:
     def inspect(self) -> AgentRunPolicySnapshot:
         return self._store.inspect()
 
-    def replace(self, *, expected_revision, policy) -> AgentRunPolicySnapshot:
+    def replace(self, *, expected_revision, policy, scope=None) -> AgentRunPolicySnapshot:
         validate_policy_revision(expected_revision)
         return self._store.replace_policy(
-            expected_revision=expected_revision, policy=agent_run_policy_from_value(policy)
+            expected_revision=expected_revision,
+            scope=scope,
+            policy=agent_run_policy_from_value(policy),
         )

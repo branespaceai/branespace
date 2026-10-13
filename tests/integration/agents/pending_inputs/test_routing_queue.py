@@ -1,12 +1,16 @@
 """Queue promotion reuses the real routing owner and ordinary acceptance transaction."""
 
 import unittest
+from contextlib import closing
 from uuid import uuid4
 
 from branespace.app.server.features.agents.agent_sessions.pending_inputs import (
     AppPendingInputEndpoint,
 )
 from branespace.app.services.agents.routing.invocation import RoutingInvocationResult
+from branespace.data_layer.sqlite.agents.pending_inputs.store import SQLitePendingInputStore
+from branespace.data_layer.sqlite.database.manager import connect_existing_database, database_path
+from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
 from tests.integration.agents.routing import test_submission as routing
 
 
@@ -80,15 +84,26 @@ class RoutingQueueTests(unittest.TestCase):
                 endpoint.control(session_id=f.session, surface=f.surface, revision=0, paused=True)
                 endpoint.control(session_id=f.session, surface=f.surface, revision=1, paused=False)
                 if state == "cancelled":
-                    f.owner.cancel(session_id=f.session, attempt_id=receipt["attempt_id"],
-                                   idempotency_key="cancel-original", **f.surface)
+                    f.owner.cancel(
+                        session_id=f.session,
+                        attempt_id=receipt["attempt_id"],
+                        idempotency_key="cancel-original",
+                        **f.surface,
+                    )
                 self.settle(f)
                 self.assertIsNone(endpoint.service.claim(f.session))
                 snapshot = endpoint.snapshot(session_id=f.session)
                 self.assertTrue(snapshot["control"]["paused"])
                 self.assertEqual(snapshot["items"][0]["state"], "pending")
-                endpoint.control(session_id=f.session, surface=f.surface,
-                                 revision=snapshot["control"]["revision"], paused=False)
-                with endpoint.service.transaction() as store:
-                    store.rebuild()
+                endpoint.control(
+                    session_id=f.session,
+                    surface=f.surface,
+                    revision=snapshot["control"]["revision"],
+                    paused=False,
+                )
+                with (
+                    closing(connect_existing_database(database_path(f.service.app_home))) as db,
+                    SQLiteUnitOfWork(db).transaction(),
+                ):
+                    SQLitePendingInputStore(db).rebuild()
                 self.assertEqual(endpoint.service.claim(f.session).input_id, item.input_id)

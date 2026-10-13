@@ -355,6 +355,7 @@ class _UnavailableLifecycleWorker(_LifecycleWorker):
 
 def _endpoint(worker: _WakeWorker) -> AppMemoryRevectorizationEndpoint:
     return AppMemoryRevectorizationEndpoint(
+        storage_provider=object(),
         app_home=Path("/tmp/memory-revectorization-http"),
         plugin_source_roots=(Path("/tmp/plugins"),),
         mounted_runtime=object(),  # type: ignore[arg-type]

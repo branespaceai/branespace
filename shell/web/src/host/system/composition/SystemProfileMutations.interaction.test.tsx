@@ -230,8 +230,8 @@ describe("SystemSurface Core projection boundary", () => {
     });
     const { host } = renderSystem(undefined, undefined, operations);
 
-    await waitFor(() => listCompositionPresets.mock.calls.length === 1);
     clickButton(host, "Profiles");
+    await waitFor(() => listCompositionPresets.mock.calls.length === 1);
     await waitFor(() => !buttonByLabel(document.body, "Create profile").disabled);
     clickButton(host, "Create profile");
     await waitForRunProviderSelection(host);
@@ -420,8 +420,8 @@ describe("SystemSurface Core projection boundary", () => {
       onRunProfilesChanged,
     );
 
-    await waitFor(() => listEmbeddingTargetPresets.mock.calls.length === 1);
     clickButton(host, "Profiles");
+    await waitFor(() => listEmbeddingTargetPresets.mock.calls.length === 1);
     selectProfileCategory(host, "embedding");
     await waitFor(() => document.body.textContent?.includes("Organization embeddings"));
     clickButton(host, "Make default Organization embeddings");
@@ -485,8 +485,8 @@ describe("SystemSurface Core projection boundary", () => {
       expect(alertsWithMessage(message)).toEqual([alert]);
     }
 
-    await waitFor(() => listEmbeddingTargetPresets.mock.calls.length === 1);
     clickButton(host, "Profiles");
+    await waitFor(() => listEmbeddingTargetPresets.mock.calls.length === 1);
     selectProfileCategory(host, "embedding");
     await waitFor(() => document.body.textContent?.includes("Organization embeddings"));
     await waitFor(() => !buttonByLabel(document.body, "Create embedding target").disabled);

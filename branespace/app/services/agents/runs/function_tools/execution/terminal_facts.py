@@ -8,17 +8,6 @@ from branespace.app.services.agents.runs.function_tools.execution.currentness im
 from branespace.app.services.agents.runs.sequential.execution.lifecycle.lifecycle_types import (
     SequentialMoveRole,
 )
-from branespace.data_layer.sqlite.agents.delegations.tool_invocations import (
-    SQLiteToolInvocationStore,
-)
-from branespace.data_layer.sqlite.agents.delegations.tool_operation_approvals import (
-    SQLiteToolOperationApprovalStore,
-)
-from branespace.data_layer.sqlite.agents.delegations.tool_proposal_rejections import (
-    SQLiteToolProposalRejectionStore,
-)
-from branespace.data_layer.sqlite.substrate.events.store import SQLiteEventStore
-from branespace.data_layer.sqlite.substrate.relations.store import SQLiteRelationStore
 from branespace.kernel.domain.extensions.runtime import MoveState
 from branespace.kernel.domain.tools.agent.authority.execution_authority import (
     TypedToolExecutionAuthorityScope,
@@ -52,24 +41,36 @@ class FunctionToolTerminalFacts:
         if (
             type(currentness) is not FunctionToolRunCurrentness
             or transactions is not currentness._transactions
-            or type(events) is not SQLiteEventStore
-            or type(relations) is not SQLiteRelationStore
-            or events._connection is not currentness._connection
-            or relations._connection is not currentness._connection
         ):
             raise TypeError("function_tool_terminal_facts_affinity_invalid")
         self._currentness = currentness
-        self._invocations = SQLiteToolInvocationStore(
-            currentness._connection, transactions=transactions
-        )
-        self._approvals = SQLiteToolOperationApprovalStore(
-            currentness._connection, transactions=transactions
-        )
-        self._rejections = SQLiteToolProposalRejectionStore(
-            currentness._connection, transactions=transactions
+        self._selected = currentness._selected
+        storage = self._selected.storage
+        if (
+            transactions is not storage
+            or events is not storage.events
+            or relations is not storage.relations
+        ):
+            raise TypeError("function_tool_terminal_facts_affinity_invalid")
+        self._invocations, self._approvals, self._rejections = (
+            storage.tool_invocations,
+            storage.tool_approvals,
+            storage.tool_rejections,
         )
 
+    def _require_storage(self):
+        storage = self._selected.storage
+        self._selected._require_identity()
+        if (
+            self._currentness._selected is not self._selected
+            or self._invocations is not storage.tool_invocations
+            or self._approvals is not storage.tool_approvals
+            or self._rejections is not storage.tool_rejections
+        ):
+            raise ValueError("function_tool_terminal_facts_storage_changed")
+
     def require(self, *, metadata, delegation, moves, lifecycle):
+        self._require_storage()
         live = self._currentness
         if (
             metadata["binding"] != live._binding.payload
@@ -140,6 +141,7 @@ class FunctionToolTerminalFacts:
         ):
             raise ValueError("function_tool_terminal_proposal_order_changed")
         self._require_invocations(invocations, records, moves, rejections)
+        self._require_storage()
         return frozenset(move.id for move in actual)
 
     def _require_approval(self, approval, metadata, moves):

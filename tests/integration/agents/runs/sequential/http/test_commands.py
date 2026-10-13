@@ -68,6 +68,7 @@ from tests.support.agents.sequential.http_cancellation import (
     FakeSequentialHttpCancellationPreflightReader,
 )
 from tests.support.substrate.command_idempotency import initialize_home
+from tests.support.substrate.home import sqlite_storage_provider
 
 AUTHORITY_SCOPE = "app_home:/tmp/brane"
 NOW = "2026-08-02T12:00:00Z"
@@ -340,7 +341,9 @@ class SequentialHttpCommandCoordinatorTests(unittest.TestCase):
             delegation_id=self.cancellation_input.delegation_id,
         )
         self.cancellation_preflight_reader = cancellation_preflight_reader
-        idempotency = SequentialHttpIdempotencyCoordinator(home=self.home)
+        idempotency = SequentialHttpIdempotencyCoordinator(
+            storage_provider=sqlite_storage_provider(self.home)
+        )
         coordinator = SequentialHttpAgentRunCommandCoordinator(
             custody_manager=manager,  # type: ignore[arg-type]
             idempotency_coordinator=idempotency,

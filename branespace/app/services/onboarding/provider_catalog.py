@@ -59,6 +59,11 @@ ONBOARDING_COMMON_FOUNDATIONS = (
         readiness_requirement=ACTIVATION_READINESS,
     ),
     OnboardingFoundationDefinition(
+        plugin_id="ai.branespace.core.artifacts",
+        label="Core artifact contracts",
+        readiness_requirement=SOURCE_READINESS,
+    ),
+    OnboardingFoundationDefinition(
         plugin_id="ai.branespace.core.models",
         label="Core model contracts",
         readiness_requirement=SOURCE_READINESS,

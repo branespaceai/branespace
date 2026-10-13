@@ -11,6 +11,7 @@ from unittest.mock import patch
 
 from fastapi.testclient import TestClient
 
+from branespace.app.runtime.storage.selection import select_core_storage
 from branespace.app.server.features.agents.agent_sessions import AppAgentSessionEndpoint
 from branespace.app.services.agents.sessions import (
     AgentSessionBusy,
@@ -23,7 +24,6 @@ from branespace.data_layer.sqlite.agents.conversation_turns.store import SQLiteA
 from branespace.data_layer.sqlite.database.manager import (
     connect_database,
     database_path,
-    inspect_database,
 )
 from branespace.data_layer.sqlite.substrate.statistics.repository import SQLiteNativeStatsRepository
 from branespace.kernel.domain.agents.sessions.session_turns import (
@@ -79,7 +79,7 @@ class DurableAgentSessionServiceTests(unittest.TestCase):
             history = service.read_bounded_conversation_history(
                 claimed=claimed,
                 generation_id=generation,
-                authority_revalidator=lambda _connection: None,
+                authority_revalidator=lambda _connection, _scope: None,
             )
             result = finish_canonical_agent_run(fixture, outcome="completed")
             repo = SQLiteNativeStatsRepository(database_path(service.app_home))
@@ -202,8 +202,8 @@ class DurableAgentSessionServiceTests(unittest.TestCase):
                 plugin_source_roots=(CORE_PLUGIN_SOURCE_ROOT,),
             )
             with patch(
-                "branespace.app.services.agents.sessions.lifecycle.commands.inspect_database",
-                wraps=inspect_database,
+                "branespace.app.services.agents.sessions.personal.storage.select_core_storage",
+                wraps=select_core_storage,
             ) as inspect:
                 service.list_sessions()
                 service.list_sessions()
@@ -628,10 +628,15 @@ class DurableAgentSessionServiceTests(unittest.TestCase):
                 authority_scope=AUTHORITY_SCOPE,
                 idempotency_key="legacy-history-create",
             )
-            with patch(
-                "branespace.app.services.agents.sessions.lifecycle.submission."
-                "AGENT_SESSION_CONVERSATION_HISTORY_EXECUTION_PROFILE",
-                AGENT_SESSION_EXECUTION_PROFILE,
+            with (
+                patch(
+                    "branespace.app.services.agents.sessions.personal.submission.AGENT_SESSION_CONVERSATION_HISTORY_EXECUTION_PROFILE",
+                    AGENT_SESSION_EXECUTION_PROFILE,
+                ),
+                patch(
+                    "branespace.app.services.agents.sessions.personal.submission.SELECTED_SINGLE_MOVE_PROFILES",
+                    (AGENT_SESSION_EXECUTION_PROFILE,),
+                ),
             ):
                 legacy = service.submit_turn(
                     session_id=created.session.session_id,
@@ -669,7 +674,7 @@ class DurableAgentSessionServiceTests(unittest.TestCase):
                 service.read_bounded_conversation_history(
                     claimed=legacy_claimed,
                     generation_id=legacy_generation_id,
-                    authority_revalidator=lambda _connection: None,
+                    authority_revalidator=lambda _connection, _scope: None,
                 )
 
             fixture = begin_canonical_agent_run(
@@ -724,7 +729,7 @@ class DurableAgentSessionServiceTests(unittest.TestCase):
             history = restarted.read_bounded_conversation_history(
                 claimed=successor_claimed,
                 generation_id=successor_generation_id,
-                authority_revalidator=lambda _connection: None,
+                authority_revalidator=lambda _connection, _scope: None,
             )
 
         self.assertEqual(completed.execution_profile, AGENT_SESSION_EXECUTION_PROFILE)

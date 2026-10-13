@@ -12,11 +12,8 @@ from branespace.app.services.models.inference import (
     invoke_prepared_model_inference_provider,
     local_model_inference_request_payload,
     prepare_model_inference_provider_invocation,
-    read_model_invocation_terminal_event_after,
 )
 from branespace.bootstrap.home.paths import resolve_home
-from branespace.data_layer.sqlite.database.manager import database_path
-from branespace.data_layer.sqlite.substrate.events.store import read_latest_event_sequence
 from branespace.kernel.domain.models.model_inference import (
     ModelInferenceContractValidationError,
     ModelInferenceResponse,
@@ -33,18 +30,19 @@ from ..contracts.identities import (
 )
 from ..messages.commands import (
     CONVERSATION_MODEL_TURN_COMMAND,
+    ConversationCommandError,
     _require_core_conversations_source_contract,
-    _require_existing_conversation,
-    _require_initialized_database,
     require_conversation_command_allowed,
 )
 from ..messages.message_graph import (
     MessageGraphRecord,
     MessageGraphWriteError,
+    MessageGraphWriteUnconfirmedError,
     record_message_model_invocation_relation,
     record_text_blocks_message_for_conversation,
     record_text_blocks_message_with_model_invocation_relation_for_conversation,
 )
+from .storage import conversation_history, event_head, terminal_model_fact
 
 CONVERSATION_MODEL_TURN_COMPLETED_REASON = "conversation model turn completed."
 CONVERSATION_MODEL_TURN_PRE_ADMISSION_FAILED_REASON = (
@@ -80,6 +78,8 @@ def run_conversation_model_turn(
     actor_id: str | None = None,
     reveal_output: bool = False,
     vault: SecretVault | None = None,
+    storage_provider,
+    native_stats_repository=None,
 ) -> ConversationModelTurnResult:
     effective_command_origin = require_conversation_command_allowed(
         CONVERSATION_MODEL_TURN_COMMAND,
@@ -89,7 +89,6 @@ def run_conversation_model_turn(
     app_home = resolve_home(home)
     source_roots = tuple(plugin_source_roots)
 
-    _require_initialized_database(app_home)
     _require_core_conversations_source_contract(
         source_roots,
         extra_required_relation_types=(
@@ -97,7 +96,7 @@ def run_conversation_model_turn(
             CORE_MESSAGE_GENERATED_BY_MODEL_INVOCATION_RELATION_TYPE,
         ),
     )
-    _require_existing_conversation(app_home, conversation_id)
+    history = conversation_history(storage_provider, conversation_id)
 
     try:
         payload = local_model_inference_request_payload(
@@ -124,6 +123,8 @@ def run_conversation_model_turn(
         )
 
     prepared = prepare_model_inference_provider_invocation(
+        native_stats_repository=native_stats_repository,
+        storage_provider=storage_provider,
         home=app_home,
         caller_plugin_id=caller_plugin_id,
         command_origin=effective_command_origin,
@@ -146,11 +147,17 @@ def run_conversation_model_turn(
 
     try:
         user_record = record_text_blocks_message_for_conversation(
+            storage_provider=storage_provider,
+            expected_history=history,
             app_home=app_home,
             conversation_id=conversation_id,
             text_blocks=(input_text,),
             actor_id=actor_id,
         )
+    except MessageGraphWriteUnconfirmedError:
+        raise ConversationCommandError(
+            "Conversation change is unconfirmed; inspect before retrying."
+        ) from None
     except MessageGraphWriteError:
         return _failed_result(
             app_home=app_home,
@@ -162,7 +169,7 @@ def run_conversation_model_turn(
             selected_provider_plugin_id=prepared_selected["selected_provider_plugin_id"],
         )
 
-    before_model_events = read_latest_event_sequence(database_path(app_home))
+    before_model_events = event_head(storage_provider, conversation_id, history)
     invocation_result = invoke_prepared_model_inference_provider(prepared)
     traced = trace_capability_provider_invocation_result(invocation_result)
 
@@ -171,8 +178,9 @@ def run_conversation_model_turn(
     selected = _selected_metadata_from_invocation(invocation_result, prepared)
     terminal = None
     if invocation_id is not None:
-        terminal = read_model_invocation_terminal_event_after(
-            database_path(app_home),
+        terminal = terminal_model_fact(
+            storage_provider,
+            history,
             invocation_id=invocation_id,
             after_sequence=before_model_events,
         )
@@ -181,12 +189,18 @@ def run_conversation_model_turn(
     if terminal is not None:
         try:
             input_provenance_relation_id = record_message_model_invocation_relation(
+                storage_provider=storage_provider,
+                expected_history=history,
                 app_home=app_home,
                 message_id=user_record.message_id,
                 terminal_event_id=terminal.event_id,
                 relation_type=CORE_MESSAGE_USED_AS_MODEL_INVOCATION_INPUT_RELATION_TYPE,
                 actor_id=actor_id,
             )
+        except MessageGraphWriteUnconfirmedError:
+            raise ConversationCommandError(
+                "Conversation change is unconfirmed; inspect before retrying."
+            ) from None
         except MessageGraphWriteError:
             return _failed_result(
                 app_home=app_home,
@@ -302,6 +316,8 @@ def run_conversation_model_turn(
             output_record,
             output_provenance_relation_id,
         ) = record_text_blocks_message_with_model_invocation_relation_for_conversation(
+            storage_provider=storage_provider,
+            expected_history=history,
             app_home=app_home,
             conversation_id=conversation_id,
             text_blocks=text_outputs,
@@ -309,6 +325,10 @@ def run_conversation_model_turn(
             relation_type=CORE_MESSAGE_GENERATED_BY_MODEL_INVOCATION_RELATION_TYPE,
             actor_id=caller_plugin_id,
         )
+    except MessageGraphWriteUnconfirmedError:
+        raise ConversationCommandError(
+            "Conversation change is unconfirmed; inspect before retrying."
+        ) from None
     except MessageGraphWriteError:
         return _failed_result(
             app_home=app_home,

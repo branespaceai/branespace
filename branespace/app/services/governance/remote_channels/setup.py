@@ -91,7 +91,11 @@ def pair_channel(
         remote_catalog=remote_catalog,
     )
     provider = _channel_provider(calls.runtime, calls.plugin_id, CHANNEL_RECEIVE_CAPABILITY)
-    sessions = AgentSessionService(app_home=calls.home, plugin_source_roots=calls.roots)
+    sessions = AgentSessionService(
+        app_home=calls.home,
+        plugin_source_roots=calls.roots,
+        storage_provider=calls._storage_provider,
+    )
     if require_authority is not None and require_authority() is not True:
         raise RemoteChannelUnavailable("channel_setup_authority_unavailable")
     session = sessions.create_session(
@@ -119,7 +123,10 @@ def pair_channel(
     )
     if require_authority is not None and require_authority() is not True:
         raise RemoteChannelUnavailable("channel_setup_authority_unavailable")
-    with _channel_records(calls.home) as (authority, tx), tx.transaction() as scope:
+    with (
+        _channel_records(calls._storage_provider, readonly=False) as (authority, tx),
+        tx.transaction() as scope,
+    ):
         return authority.create_route(config, actor_id="local.node.operator", scope=scope)
 
 
@@ -140,7 +147,7 @@ class _ChannelGrantReview:
         self.command_origin, self.surface = command_origin, surface
         self.host_generation = calls.mounted.computer_resources.host_generation_id
         self._thread = current_thread()
-        with _channel_records(self.home) as (authority, _):
+        with _channel_records(self.calls._storage_provider) as (authority, _):
             self.route = authority.route(route_id)
         self.actor_id = self.route.configuration.binding(
             revision=self.route.revision,
@@ -184,7 +191,7 @@ class _ChannelGrantReview:
             CHANNEL_RECEIVE_CAPABILITY,
             runtime_revision=config.runtime_revision,
         )
-        with _channel_records(self.home) as (authority, _):
+        with _channel_records(self.calls._storage_provider) as (authority, _):
             if (
                 authority.route(config.route_id) != self.route
                 or self.route.state == "revoked"

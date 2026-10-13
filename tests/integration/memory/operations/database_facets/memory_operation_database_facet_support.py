@@ -56,6 +56,7 @@ def _prepare_recall_facet(fixture, mounted, participant):
 
 def _revoke_exact_observe_authority(fixture, participant) -> None:
     revoke_memory_observe_authority(
+        storage_provider=fixture.runtime._publication_metadata.storage_provider,
         home=fixture.app_home,
         caller_plugin_id=participant.binding.caller_plugin_id,
         selection=participant.selection,

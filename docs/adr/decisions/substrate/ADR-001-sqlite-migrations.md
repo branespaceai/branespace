@@ -6,6 +6,8 @@ Date: 2026-06-05
 
 Accepted
 
+Amended by ADR-175 on 2026-10-05 for separately admitted Core storage adapters with their own forward migration/recovery semantics; the SQLite migration rules below remain exact.
+
 ## Context
 
 The local node uses SQLite for canonical kernel metadata. Schema evolution must

@@ -12,8 +12,9 @@ import time
 import unittest
 from contextlib import closing, suppress
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
-from unittest.mock import patch
+from unittest.mock import Mock
 
 from branespace.app.services.agents.runs.core.inspection import inspect_agent_run
 from branespace.data_layer.sqlite.database.manager import (
@@ -40,6 +41,7 @@ from tests.support.plugins.lifecycle import (
     invoke_fixture,
     write_fixture_plugins,
 )
+from tests.support.substrate.home import sqlite_storage_provider
 from tools.repository.repository_paths import REPOSITORY_ROOT
 
 _HARNESS_MODULE = "tests.support.agents.release_resilience.hard_crash"
@@ -496,7 +498,9 @@ class AgentRunInspectionTests(unittest.TestCase):
     def test_fresh_connection_failed_inspection_preserves_reason_and_shape(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             home, result = _invoke(Path(tmpdir), behavior="double")
-            inspected = inspect_agent_run(home, result.job_id)
+            inspected = inspect_agent_run(
+                home, result.job_id, storage_provider=sqlite_storage_provider(home)
+            )
 
         self.assertEqual(inspected.inspection_state, "failed")
         self.assertEqual(inspected.inspection_reason, "bound_model_cardinality_violated")
@@ -514,7 +518,9 @@ class AgentRunInspectionTests(unittest.TestCase):
             with closing(connect_database(database_path(home))) as connection:
                 _rewind_completed_to_running(connection, result, remove_relation=True)
 
-            inspected = inspect_agent_run(home, result.job_id)
+            inspected = inspect_agent_run(
+                home, result.job_id, storage_provider=sqlite_storage_provider(home)
+            )
 
         self.assertEqual(inspected.inspection_state, "interrupted")
         self.assertEqual(
@@ -528,24 +534,23 @@ class AgentRunInspectionTests(unittest.TestCase):
     def test_missing_database_is_unavailable_without_creating_home(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             home = Path(tmpdir) / "not-created" / ".branespace"
-            inspected = inspect_agent_run(home, "job-1")
+            inspected = inspect_agent_run(
+                home, "job-1", storage_provider=sqlite_storage_provider(home)
+            )
 
             self.assertFalse(home.exists())
 
         self.assertEqual(inspected.inspection_state, "unavailable")
-        self.assertEqual(inspected.inspection_reason, "database_missing")
-        self.assertEqual(inspected.errors, ("database is missing.",))
+        self.assertEqual(inspected.inspection_reason, AGENT_RUN_FACTS_UNAVAILABLE_REASON)
+        self.assertEqual(inspected.errors, ("agent run durable facts could not be read.",))
         self.assertIsNone(inspected.job_state)
 
     def test_read_exception_is_unavailable_and_does_not_leak_exception(self) -> None:
         private_detail = "PRIVATE-DATABASE-FAILURE-DETAIL"
         with tempfile.TemporaryDirectory() as tmpdir:
             home, result = _invoke(Path(tmpdir), behavior="success")
-            with patch(
-                "branespace.app.services.agents.runs.core.inspection.connect_readonly_database",
-                side_effect=RuntimeError(private_detail),
-            ):
-                inspected = inspect_agent_run(home, result.job_id)
+            provider = SimpleNamespace(session=Mock(side_effect=RuntimeError(private_detail)))
+            inspected = inspect_agent_run(home, result.job_id, storage_provider=provider)
 
         self.assertEqual(inspected.inspection_state, "unavailable")
         self.assertEqual(inspected.inspection_reason, AGENT_RUN_FACTS_UNAVAILABLE_REASON)
@@ -570,7 +575,9 @@ class AgentRunInspectionTests(unittest.TestCase):
                     (encode_canonical_json(payload), intent.id),
                 )
 
-            inspected = inspect_agent_run(home, result.job_id)
+            inspected = inspect_agent_run(
+                home, result.job_id, storage_provider=sqlite_storage_provider(home)
+            )
 
         self.assertEqual(inspected.inspection_state, "invalid")
         self.assertEqual(inspected.inspection_reason, "bound_model_provenance_invalid")
@@ -613,7 +620,9 @@ class AgentRunInspectionTests(unittest.TestCase):
                     (encode_canonical_json(replacement), child_trace.id),
                 )
 
-            inspected = inspect_agent_run(home, result.job_id)
+            inspected = inspect_agent_run(
+                home, result.job_id, storage_provider=sqlite_storage_provider(home)
+            )
 
         self.assertEqual(inspected.inspection_state, "invalid")
         self.assertEqual(inspected.inspection_reason, "bound_model_provenance_invalid")
@@ -643,8 +652,11 @@ from dataclasses import asdict
 from pathlib import Path
 
 from branespace.app.services.agents.runs.core.inspection import inspect_agent_run
+from tests.support.substrate.home import sqlite_storage_provider
 
-result = inspect_agent_run(Path(sys.argv[1]), sys.argv[2])
+result = inspect_agent_run(
+    Path(sys.argv[1]), sys.argv[2], storage_provider=sqlite_storage_provider(Path(sys.argv[1]))
+)
 payload = asdict(result)
 payload["app_home"] = str(payload["app_home"])
 print(json.dumps(payload, sort_keys=True))

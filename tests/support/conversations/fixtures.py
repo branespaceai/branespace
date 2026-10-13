@@ -56,3 +56,47 @@ def message_text_blocks(window: object) -> tuple[str, ...]:
         self_content = message.content_objects[0]
         blocks.extend(self_content.text_blocks)
     return tuple(blocks)
+
+
+class ProjectionOnlyStorage:
+    """In-memory ownership facts for ranking/projection unit fixtures only.
+
+    Native provider and canonical provenance behavior is exercised by the
+    selected spatial CLI contract, not by these synthetic ranking inputs.
+    """
+
+    def __init__(self, session_ids=()):
+        self.session_ids = frozenset(session_ids)
+        self.history = object()
+
+    def session(self, *, readonly=False):
+        from contextlib import nullcontext
+        from types import SimpleNamespace
+
+        from branespace.kernel.domain.governance.identity import PrincipalScope
+        from branespace.kernel.domain.substrate.storage import CoreStorageUnavailable
+
+        principal = PrincipalScope(
+            "00000000-0000-4000-8000-000000000001", "00000000-0000-4000-8000-000000000002"
+        )
+
+        def require_history(expected):
+            if expected is not None and expected is not self.history:
+                raise CoreStorageUnavailable("Fixture history changed.")
+            return self.history
+
+        def private(session_id, scope):
+            if scope != principal or session_id not in self.session_ids:
+                return None
+            return SimpleNamespace(archived=False)
+
+        return nullcontext(
+            SimpleNamespace(
+                read_snapshot=nullcontext,
+                require_coherent_read=lambda: None,
+                history=SimpleNamespace(require_current=require_history),
+                local_identity=SimpleNamespace(read=lambda: principal),
+                ownership=SimpleNamespace(require_private_scope=lambda scope: None),
+                conversations=SimpleNamespace(get_private_session=private),
+            )
+        )

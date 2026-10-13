@@ -6,7 +6,7 @@ canonical turn state, exact saved selection and approved request must agree.
 
 from __future__ import annotations
 
-from contextlib import closing
+from contextlib import contextmanager
 
 from branespace.app.services.agents.conversations.contracts.identities import (
     CORE_CONVERSATION_BRANE_TYPE,
@@ -17,16 +17,10 @@ from branespace.app.services.agents.conversations.contracts.identities import (
 from branespace.app.services.agents.runs.function_tools.inspection.turn_facts import (
     require_function_tool_turn,
 )
-from branespace.bootstrap.adapters.object_store.local.store import LocalObjectStore
-from branespace.data_layer.sqlite.agents.conversation_turns.store import SQLiteAgentSessionTurnStore
-from branespace.data_layer.sqlite.agents.delegations.function_tool_turns import (
-    function_tool_turn_by_id,
+from branespace.app.services.agents.sessions.lifecycle.personal_storage import (
+    require_private_turn_in_session,
 )
-from branespace.data_layer.sqlite.database.manager import connect_readonly_database, database_path
-from branespace.data_layer.sqlite.substrate.branes.store import SQLiteBraneStore
-from branespace.data_layer.sqlite.substrate.events.store import SQLiteEventStore
-from branespace.data_layer.sqlite.substrate.relations.store import SQLiteRelationStore
-from branespace.data_layer.sqlite.transactions.snapshots import sqlite_read_snapshot
+from branespace.bootstrap.adapters.object_store.local.store import LocalObjectStore
 from branespace.kernel.domain.agents.runs.agent_run_contracts import AgentRunRequest
 from branespace.kernel.domain.agents.sequential.admission.sequential_run_challenges import (
     SequentialRunSupervisedChallengeState,
@@ -59,9 +53,9 @@ class FunctionToolTurnBindingUnavailable(RuntimeError):
         super().__init__("function_tool_turn_binding_unavailable")
 
 
-def require_unbound_function_tool_turn(connection, *, consent):
+def require_unbound_function_tool_turn(connection=None, *, consent, storage):
     try:
-        rows = _turn_for_consent(connection, consent)
+        rows = _turn_for_consent(connection, consent, storage=storage)
         turn = rows.turn
         if any(
             getattr(turn, key) is not None
@@ -75,33 +69,49 @@ def require_unbound_function_tool_turn(connection, *, consent):
         raise FunctionToolTurnBindingUnavailable() from None
 
 
-def bind_consumed_function_tool_turn(*, connection, transactions, scope, consent, challenge):
-    transactions.require_active_for_connection(scope, connection=connection)
-    turn = require_unbound_function_tool_turn(connection, consent=consent)
+def bind_consumed_function_tool_turn(
+    *,
+    connection=None,
+    transactions=None,
+    scope,
+    consent,
+    challenge,
+    storage,
+    expected_history=None,
+):
+    if connection is not None or transactions is not None or expected_history is None:
+        raise FunctionToolTurnBindingUnavailable()
+    storage.require_participants(scope)
+    storage.history.require_current(expected_history, scope=scope)
+    events = storage.events
+    turn = require_unbound_function_tool_turn(connection, consent=consent, storage=storage)
     payload = _payload(turn, consent, challenge, previous_revision=turn.revision)
-    event = SQLiteEventStore(connection).append(
+    event = events.append(
         event_type=FUNCTION_TOOL_TURN_RUN_BOUND_EVENT_TYPE,
         source=AGENT_SESSION_TURN_EVENT_SOURCE,
         actor_id=consent.prepare_result.plan.payload["actor_id"],
         payload=payload,
     )
-    return SQLiteAgentSessionTurnStore(connection).mark_function_tool_run_bound(
+    transition = dict(
         expected=turn,
         payload=payload,
         event_id=event.id,
         event_sequence=event.sequence,
         timestamp=event.created_at,
     )
+    return storage.function_tool_turns.mark_run_bound(scope=scope, **transition)
 
 
-def read_bound_function_tool_turn(*, consent, challenge):
+def read_bound_function_tool_turn(
+    *, consent, challenge, storage_provider=None, expected_history=None
+):
     """Strict live-launch readback; cancellation or projection drift never launches."""
     try:
-        with (
-            closing(connect_readonly_database(database_path(consent.profile.home))) as connection,
-            sqlite_read_snapshot(connection),
+        with _read_binding_snapshot(consent, storage_provider, expected_history) as (
+            connection,
+            storage,
         ):
-            rows = _turn_for_consent(connection, consent)
+            rows = _turn_for_consent(connection, consent, storage=storage)
             turn, event = rows.turn, rows.lifecycle[-1]
             if (
                 event.event_type != FUNCTION_TOOL_TURN_RUN_BOUND_EVENT_TYPE
@@ -115,15 +125,27 @@ def read_bound_function_tool_turn(*, consent, challenge):
         raise FunctionToolTurnBindingUnavailable() from None
 
 
-def _turn_for_consent(connection, consent):
+@contextmanager
+def _read_binding_snapshot(consent, provider, history):
+    if history is None:
+        raise FunctionToolTurnBindingUnavailable()
+    with provider.session(readonly=True) as session, session.read_snapshot():
+        session.history.require_current(history)
+        yield None, session
+
+
+def _turn_for_consent(connection, consent, *, storage):
     plan = consent.prepare_result.plan.payload
+    if connection is not None:
+        raise ValueError
     if consent.remote is not None:
-        consent.remote.require_in_connection(connection)
+        consent.remote.require_in_session(storage)
     metadata = plan["request"]["metadata"]["branespace.conversation_turn.v1"]
-    rows = function_tool_turn_by_id(connection, turn_id=metadata["turn_id"])
+    rows = storage.function_tool_turns.by_id(metadata["turn_id"])
     if rows is None:
         raise ValueError
     turn = require_function_tool_turn(rows)
+    require_private_turn_in_session(storage, turn)
     profile, binding = consent.profile.record, consent.binding.payload
     if (
         turn.state is not AgentSessionTurnState.RUNNING
@@ -166,21 +188,22 @@ def _turn_for_consent(connection, consent):
         turn=turn,
         text_blocks=request.text_goals,
         actor=plan["actor_id"],
+        storage=storage,
     )
     from branespace.app.services.agents.sessions.context.function_tool_context import (
         require_function_tool_turn_context,
     )
 
-    require_function_tool_turn_context(connection, consent=consent, rows=rows)
+    require_function_tool_turn_context(connection, consent=consent, rows=rows, storage=storage)
     return rows
 
 
-def _require_submitted_input(connection, *, home, turn, text_blocks, actor="local.node.operator"):
-    events, branes, relations = (
-        SQLiteEventStore(connection),
-        SQLiteBraneStore(connection),
-        SQLiteRelationStore(connection),
-    )
+def _require_submitted_input(
+    connection, *, home, turn, text_blocks, actor="local.node.operator", storage
+):
+    if connection is not None:
+        raise ValueError
+    events, branes, relations = storage.events, storage.branes, storage.relations
     for identity, kind in (
         (turn.conversation_id, CORE_CONVERSATION_BRANE_TYPE),
         (turn.submitted_message_id, CORE_MESSAGE_BRANE_TYPE),

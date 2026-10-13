@@ -10,6 +10,7 @@ from types import SimpleNamespace
 from unittest.mock import patch
 from uuid import uuid4
 
+from branespace.app.runtime.storage.selection import select_core_storage
 from branespace.app.services.agents.sequential_presets.function_tool_authority import (
     FunctionToolProfileAuthority,
 )
@@ -38,27 +39,38 @@ from branespace.kernel.domain.governance.scoped_permissions import (
 from tests.integration.governance.channels import test_run_start as startup
 from tests.integration.governance.channels import test_submission as submission
 from tests.support.memory.operations import operation_plans as memory
+from tests.support.substrate.home import sqlite_storage_provider
 
 
 class ChannelConversationHostTests(unittest.TestCase):
-    def fixture(self):
-        f = submission.RemoteSubmissionTests()
-        self.addCleanup(f.doCleanups)
-        with patch.object(
-            startup.model_fixture, "WORKER_SOURCE", startup.worker_fixture.WORKER_SOURCE
-        ):
-            f.setUp()
-        selectors = f.f.arguments(f.h)
+    def fixture(self, *, selected=None):
+        if selected is None:
+            f = submission.RemoteSubmissionTests()
+            self.addCleanup(f.doCleanups)
+            with patch.object(
+                startup.model_fixture, "WORKER_SOURCE", startup.worker_fixture.WORKER_SOURCE
+            ):
+                f.setUp()
+            selectors = f.f.arguments(f.h)
+            home, mounted, provider = f.h.home, f.h.mounted, sqlite_storage_provider(f.h.home)
+        else:
+            selected.arrange_channel()
+            f = selected
+            f.h = selected.source
+            selectors = selected.arguments()
+            home, mounted, provider = selected.home, selected.mounted, selected.provider
         for name in ("core.conversations", "core.artifacts"):
             shutil.copytree(submission.REPOSITORY_ROOT / "plugins" / name, f.h.root / name)
         calls = object.__new__(_ChannelProviderCalls)
         calls.home, calls.roots, calls.mounted = (
-            f.h.home,
+            home,
             selectors["plugin_source_roots"],
-            f.h.mounted,
+            mounted,
         )
+        calls._storage_provider = provider
         calls.plugin_id = f.transport.route.configuration.plugin_id
         calls.runtime = SimpleNamespace(
+            _publication_metadata=mounted.loading_result._publication_metadata,
             provider_contract_sidecars=(
                 SimpleNamespace(
                     provider_id=f.transport.binding.provider_id,
@@ -69,7 +81,7 @@ class ChannelConversationHostTests(unittest.TestCase):
                     contract_id=CHANNEL_RECEIVE_CAPABILITY + ".v1",
                     contract_digest=CHANNEL_CONTRACT_DIGESTS[CHANNEL_RECEIVE_CAPABILITY],
                 ),
-            )
+            ),
         )
         calls.participant = SimpleNamespace(_require_current=lambda **kwargs: None)
         self.enterContext(
@@ -120,7 +132,13 @@ class ChannelConversationHostTests(unittest.TestCase):
         texts = []
 
         def send(*, source_event_id, purpose, text, chunk=0):
-            with _channel_records(f.h.home) as (authority, tx), tx.transaction() as scope:
+            with (
+                _channel_records(provider, readonly=False) as (
+                    authority,
+                    tx,
+                ),
+                tx.transaction() as scope,
+            ):
                 intent = authority.begin_delivery(
                     f.transport.binding.route_id,
                     expected_revision=f.transport.binding.revision,
@@ -133,7 +151,13 @@ class ChannelConversationHostTests(unittest.TestCase):
             if not intent.fresh:
                 return intent.delivery
             texts.append((purpose, text))
-            with _channel_records(f.h.home) as (authority, tx), tx.transaction() as scope:
+            with (
+                _channel_records(provider, readonly=False) as (
+                    authority,
+                    tx,
+                ),
+                tx.transaction() as scope,
+            ):
                 return authority.finish_delivery(
                     intent.delivery.delivery_id, state="accepted", scope=scope
                 )
@@ -186,7 +210,15 @@ class ChannelConversationHostTests(unittest.TestCase):
         message = replace(f.message, external_id=str(uuid4()), text="/new")
         result = new_channel_session(f.transport, message)
         self.assertNotEqual(result.session.session_id, f.transport.binding.session_id)
-        with _channel_records(f.h.home) as (authority, _):
+        self.assertIn(
+            result.session.session_id,
+            {item.session_id for item in f.sessions.list_sessions()},
+        )
+        self.assertEqual(
+            f.sessions.get_session(session_id=result.session.session_id).summary.session_id,
+            result.session.session_id,
+        )
+        with _channel_records(sqlite_storage_provider(f.h.home), readonly=False) as (authority, _):
             route = authority.route(f.transport.binding.route_id)
             self.assertEqual(route.configuration.session_id, result.session.session_id)
             self.assertEqual(route.revision, f.transport.binding.revision + 1)
@@ -359,6 +391,7 @@ class ChannelConversationHostTests(unittest.TestCase):
         def revoke_before_dispatch(**kwargs):
             child = kwargs["child"]
             revoke_model_embedding_authority(
+                storage_provider=select_core_storage(f.h.home).conversation_storage(),
                 home=f.h.home,
                 plugin_source_roots=(f.h.root,),
                 caller_plugin_id=child.binding.caller_plugin_id,
@@ -492,7 +525,9 @@ class ChannelConversationHostTests(unittest.TestCase):
         self.assertIsNotNone(host.last_terminal, texts)
         self.assertEqual(host.last_terminal.state.value, "completed", texts)
         self.assertIn("Synthetic native answer", json.dumps(f.h.requests()[0]))
-        view = host.sessions._turn_view(host.last_terminal)
+        view = host.sessions.get_turn(
+            session_id=host.last_terminal.conversation_id, turn_id=host.last_terminal.turn_id
+        )
         self.assertEqual([a.display_name for a in view.output_artifacts], ["native.png"])
         self.assertIn("Files are available", texts[-1][1])
 
@@ -504,7 +539,7 @@ class ChannelConversationHostTests(unittest.TestCase):
         message = replace(f.message, external_id=str(uuid4()), text="/cancel")
         result = cancel_channel_turn(f.transport, message, turn_id=claimed.turn_id)
         self.assertEqual(result.turn.state, "cancellation_requested")
-        with _channel_records(f.h.home) as (authority, _):
+        with _channel_records(sqlite_storage_provider(f.h.home), readonly=False) as (authority, _):
             self.assertIsNotNone(
                 authority.admission(f.transport.binding.route_id, message.external_id)
             )

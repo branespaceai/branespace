@@ -11,10 +11,8 @@ from branespace.app.services.governance.connections.catalog.discovery import (
 from branespace.app.services.governance.connections.catalog.saved_observations import (
     selected_binding_observations,
 )
-from branespace.data_layer.sqlite.governance.connections.remote_catalog import (
-    CatalogObservationChanged,
-)
 from branespace.kernel.domain.capabilities.contract_encoding import canonical_json_bytes
+from branespace.kernel.ports.tools.catalog_operations import CatalogObservationChanged
 
 _CATALOG_SETTLEMENT_WAIT_NS = 10_000_000_000
 

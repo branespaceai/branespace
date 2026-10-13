@@ -7,22 +7,12 @@ Re-observing the same owner fact uses the same immutable notification identity.
 
 from __future__ import annotations
 
-from contextlib import closing
-from pathlib import Path
+from contextlib import contextmanager
 
 from branespace.app.services.governance.notifications.publication import publish_core_notification
-from branespace.data_layer.sqlite.agents.conversation_turns.store import (
-    SQLiteAgentSessionTurnStore,
+from branespace.app.services.governance.notifications.storage import (
+    require_local_notification_scope,
 )
-from branespace.data_layer.sqlite.database.manager import (
-    connect_readonly_database,
-    database_path,
-)
-from branespace.data_layer.sqlite.extensions.runtime.store import SQLiteRuntimeStore
-from branespace.data_layer.sqlite.relevance.projections.store import (
-    SQLiteRelevanceHostProjectionCoordinationStore,
-)
-from branespace.data_layer.sqlite.substrate.events.store import SQLiteEventStore
 from branespace.kernel.domain.agents.sessions.session_turns import (
     AGENT_SESSION_TURN_CANCELLED_EVENT_TYPE,
     AGENT_SESSION_TURN_COMPLETED_EVENT_TYPE,
@@ -41,6 +31,7 @@ from branespace.kernel.domain.relevance.host_projection_jobs import (
 )
 from branespace.kernel.domain.substrate.branes import RelationTargetType
 from branespace.kernel.domain.substrate.notifications import NotificationEvidence
+from branespace.kernel.ports.agents.conversation_storage import ConversationStorageProvider
 
 _TURN_NOTICES = {
     AgentSessionTurnState.COMPLETED: (
@@ -70,15 +61,22 @@ _TURN_NOTICES = {
 }
 
 
-def publish_agent_turn_completion(app_home: Path, turn_id: str) -> None:
+def publish_agent_turn_completion(
+    turn_id: str, *, storage_provider: ConversationStorageProvider, expected_history=None
+) -> None:
     """Observe one terminal turn; never copy request, response, or error text."""
     try:
-        with closing(connect_readonly_database(database_path(app_home))) as connection:
-            turn = SQLiteAgentSessionTurnStore(connection).get(turn_id)
+        provider = storage_provider
+        with provider.session(readonly=True) as storage, storage.read_snapshot():
+            history = storage.history.require_current(expected_history)
+            principal = require_local_notification_scope(storage)
+            turn = storage.turns.get(turn_id)
             if turn is None or turn.state not in _TURN_NOTICES:
                 return
+            if storage.conversations.get_private_session(turn.conversation_id, principal) is None:
+                return
             event_type, title, body, severity = _TURN_NOTICES[turn.state]
-            event = SQLiteEventStore(connection).get_event(turn.latest_event_id)
+            event = storage.events.get_event(turn.latest_event_id)
             if (
                 event is None
                 or event.source != AGENT_SESSION_TURN_EVENT_SOURCE
@@ -89,8 +87,8 @@ def publish_agent_turn_completion(app_home: Path, turn_id: str) -> None:
                 or event.payload.get("previous_revision") != turn.revision - 1
             ):
                 return
+            storage.history.require_current(history)
         publish_core_notification(
-            app_home,
             source_id="agent.conversation.turn",
             source_key=f"{turn.turn_id}:{event.id}",
             title=title,
@@ -101,6 +99,8 @@ def publish_agent_turn_completion(app_home: Path, turn_id: str) -> None:
                 NotificationEvidence(RelationTargetType.BRANE, turn.turn_id),
                 NotificationEvidence(RelationTargetType.EVENT, event.id),
             ),
+            storage_provider=provider,
+            expected_history=history,
         )
     except Exception:
         # The owner outcome is already committed. Notice failure must not turn
@@ -108,12 +108,27 @@ def publish_agent_turn_completion(app_home: Path, turn_id: str) -> None:
         return
 
 
-def publish_index_completion(app_home: Path, job_id: str) -> None:
+@contextmanager
+def _index_completion_storage(storage_provider, expected_history):
+    with storage_provider.session(readonly=True) as session, session.read_snapshot():
+        history = session.history.require_current(expected_history)
+        require_local_notification_scope(session)
+        yield session.relevance_projections, session.runtime, session.events, history
+        session.history.require_current(history)
+
+
+def publish_index_completion(
+    job_id: str, *, storage_provider: ConversationStorageProvider, expected_history=None
+) -> None:
     """Publish only a completed host-local Job with an exact promoted generation."""
+    from branespace.app.services.relevance.sources.storage import require_relevance_storage_provider
+
     try:
-        with closing(connect_readonly_database(database_path(app_home))) as connection:
-            record = SQLiteRelevanceHostProjectionCoordinationStore(connection).get(job_id)
-            job = SQLiteRuntimeStore(connection).get_job(job_id)
+        storage_provider = require_relevance_storage_provider(storage_provider)
+        with _index_completion_storage(storage_provider, expected_history) as owners:
+            projections, runtime, events, history = owners
+            record = projections.get(job_id)
+            job = runtime.get_job(job_id)
             if (
                 record is None
                 or record.promotion is None
@@ -125,9 +140,7 @@ def publish_index_completion(app_home: Path, job_id: str) -> None:
                 return
             terminal_events = tuple(
                 event
-                for event in SQLiteEventStore(connection).list_events_for_job_or_run(
-                    job_id=job_id, run_id=job_id
-                )
+                for event in events.list_events_for_job_or_run(job_id=job_id, run_id=job_id)
                 if event.source == RUNTIME_EVENT_SOURCE
                 and event.event_type == JOB_STATE_CHANGED_EVENT_TYPE
                 and event.payload.get("job_id") == job_id
@@ -138,12 +151,13 @@ def publish_index_completion(app_home: Path, job_id: str) -> None:
                 return
             event = terminal_events[0]
         publish_core_notification(
-            app_home,
             source_id="relevance.host_local.index",
             source_key=f"{job_id}:{event.id}",
             title="Local index updated",
             body="Local indexing completed for the recorded source revision.",
             severity="success",
+            storage_provider=storage_provider,
+            expected_history=history,
             evidence=(
                 NotificationEvidence(RelationTargetType.JOB, job_id),
                 NotificationEvidence(RelationTargetType.EVENT, event.id),

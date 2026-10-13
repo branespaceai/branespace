@@ -7,16 +7,6 @@ from pathlib import Path
 from typing import Any
 
 from branespace.bootstrap.adapters.object_store.local.store import LocalObjectStore
-from branespace.data_layer.sqlite.relevance.spatial_neighborhoods import (
-    MAX_SPATIAL_SEMANTIC_FOCUS_PAGE_MESSAGE_ITEMS,
-    MAX_SPATIAL_SEMANTIC_FOCUS_PAGE_TURNS,
-    SpatialSemanticCandidateRecord,
-    SpatialSemanticCandidateStoreError,
-    SpatialSemanticFocusPage,
-    SpatialSemanticFocusPageCursor,
-    SpatialSemanticFocusPageValidationError,
-    read_spatial_semantic_candidate_snapshot,
-)
 from branespace.kernel.domain.agents.sessions.session_turns import (
     AgentSessionTurnValidationError,
     validate_session_title,
@@ -46,6 +36,14 @@ from branespace.kernel.domain.substrate.objects import (
     ObjectIdValidationError,
     ObjectNotFoundError,
     ObjectStoreIntegrityError,
+)
+from branespace.kernel.ports.relevance.spatial_candidates import (
+    MAX_SPATIAL_SEMANTIC_FOCUS_PAGE_MESSAGE_ITEMS,
+    MAX_SPATIAL_SEMANTIC_FOCUS_PAGE_TURNS,
+    SpatialSemanticCandidateRecord,
+    SpatialSemanticFocusPage,
+    SpatialSemanticFocusPageCursor,
+    SpatialSemanticFocusPageValidationError,
 )
 
 from .dtos import (
@@ -233,24 +231,6 @@ def _validate_focus_page_record(
         (record.accepted_event_sequence, turn_id),
         frozenset((submitted_message_id, output_message_id)),
     )
-
-
-def _read_candidate_snapshot(
-    *,
-    app_home: Path,
-    focus_session_id: str,
-    focus_turn_id: str | None,
-) -> Any:
-    try:
-        return read_spatial_semantic_candidate_snapshot(
-            app_home=app_home,
-            focus_session_id=focus_session_id,
-            focus_turn_id=focus_turn_id,
-        )
-    except (SpatialSemanticCandidateStoreError, AgentSessionTurnValidationError) as exc:
-        raise SpatialSemanticNeighborhoodUnavailable(
-            "semantic candidate facts are unavailable."
-        ) from exc
 
 
 def _materialize_records(

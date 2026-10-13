@@ -11,13 +11,14 @@ from branespace.app.services.governance.authorizations.custody.credentials impor
 from branespace.app.services.governance.authorizations.lifecycle import refresh as refresh_attempt
 from branespace.app.services.governance.authorizations.registration import observation
 from branespace.app.services.governance.connections import update_connection
+from branespace.data_layer.authorization_journal.metadata_effects import (
+    AuthorizationMetadataEffectStore,
+)
 from branespace.data_layer.sqlite.governance.authorizations.ceremonies import (
     SQLiteAuthorizationCeremonyStore,
 )
-from branespace.data_layer.sqlite.governance.authorizations.metadata_effects import (
-    SQLiteAuthorizationMetadataEffectStore,
-)
 from tests.integration.extensions.authorization.discovery import test_discovery_attempt as scenario
+from tests.support.substrate.home import sqlite_storage_provider
 
 from . import test_refresh as fixture
 
@@ -35,7 +36,7 @@ class OAuthRefreshSourceCurrentnessTests(scenario.OAuthDiscoveryScenario, unitte
     def _reject_final_publication_check(self, method):
         previous, vault = self.initial()
         owner = (
-            SQLiteAuthorizationMetadataEffectStore
+            AuthorizationMetadataEffectStore
             if method == "dispatch"
             else SQLiteAuthorizationCeremonyStore
         )
@@ -116,6 +117,7 @@ class OAuthRefreshSourceCurrentnessTests(scenario.OAuthDiscoveryScenario, unitte
         def read(*args, **kwargs):
             result = original(*args, **kwargs)
             update_connection(
+                storage_provider=sqlite_storage_provider(self.home),
                 home=self.home,
                 plugin_source_roots=self.roots,
                 connection_id=self.connection.connection_id,

@@ -39,21 +39,6 @@ from branespace.app.services.governance.connections.network.policy import (
     CatalogNetworkPolicy,
     RemoteNetworkPolicyUnavailable,
 )
-from branespace.data_layer.sqlite.database.manager import (
-    connect_existing_database,
-    connect_readonly_database,
-    database_path,
-)
-from branespace.data_layer.sqlite.governance.command_idempotency.store import (
-    SQLiteCommandIdempotencyRegistry,
-)
-from branespace.data_layer.sqlite.governance.connections.remote_catalog import (
-    SQLiteCatalogOperationStore,
-)
-from branespace.data_layer.sqlite.governance.permissions.scoped_store import (
-    SQLiteScopedPermissionGrantStore,
-)
-from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
 from branespace.kernel.domain.capabilities.capability_invocations import (
     CapabilityInvocationRequestEnvelope,
     CapabilityInvocationResponseEnvelope,
@@ -186,7 +171,7 @@ class RemoteCatalogDiscovery:
         if type(authority) is not RemoteCatalogAuthority:
             raise RemoteCatalogDiscoveryUnavailable("remote_catalog_authority_unavailable")
         self._authority, self._mounted = authority, authority._mounted
-        self._path = database_path(authority._home)
+        self._provider = authority._provider
         self._network = CatalogNetworkPolicy()
         self._closed, self._lock = Event(), RLock()
         self._busy, self._live = False, None
@@ -375,10 +360,10 @@ class RemoteCatalogDiscovery:
                     requirement, maintenance=True, _runtime_observation=observation
                 )
                 route = self._route(requirement)
-                with closing(connect_readonly_database(self._path)) as database:
-                    grant, revision = SQLiteScopedPermissionGrantStore(
-                        database
-                    ).get_current_with_event_revision(**asdict(requirement.grant))
+                with self._provider.session(readonly=True) as storage, storage.read_snapshot():
+                    grant, revision = storage.scoped_permissions.get_current_with_event_revision(
+                        **asdict(requirement.grant)
+                    )
                     self._authority._require_record(requirement, grant)
                     if grant is None or grant.status != ScopedPermissionGrantStatus.ACTIVE:
                         raise RemoteCatalogDiscoveryConflict(
@@ -601,10 +586,12 @@ class RemoteCatalogDiscovery:
             raise ValueError
         return cutoff
 
-    def _require_current(self, context):
+    def _require_current(self, context, *, _storage_session=None):
         context._require_live()
         with self._authority._lock:
-            self._authority._require_operation_current(context._requirement)
+            self._authority._require_operation_current(
+                context._requirement, _storage_session=_storage_session
+            )
         _revalidate_exact_provider_runtime_route(
             runtime_snapshot=context._requirement.generation,
             seal=context._route,
@@ -624,27 +611,30 @@ class RemoteCatalogDiscovery:
         # Grant/revoke and client-selection commands take authority before the
         # writer queue. Settlement must use that same order: owning the writer
         # while awaiting their authority lock deadlocks both operations.
-        with self._authority._lock, closing(connect_existing_database(self._path)) as database:
-            transactions = SQLiteUnitOfWork(database)
-            store = SQLiteCatalogOperationStore(database, transactions=transactions)
-            with transactions.transaction() as scope:
+        with self._authority._lock, self._provider.session() as storage:
+            store = storage.catalog_operations
+            with storage.transaction() as scope:
                 if command is not None:
                     if method != "reserve" or requirement is None:
                         raise ValueError
                     self._require_command_current(command)
                     self._authority._require_current(
-                        requirement, _runtime_observation=runtime_observation
+                        requirement,
+                        _runtime_observation=runtime_observation,
+                        _storage_session=storage,
                     )
-                    self._reserve_command(database, command, fields["record"])
+                    self._reserve_command(storage, command, fields["record"])
                 if context is not None:
-                    self._require_current(context)
+                    self._require_current(context, _storage_session=storage)
                     if fields["expected"].record != context._record:
                         raise ValueError
                 result = getattr(store, method)(scope=scope, **fields)
                 if command is not None:
                     self._require_command_current(command)
                     self._authority._require_current(
-                        requirement, _runtime_observation=runtime_observation
+                        requirement,
+                        _runtime_observation=runtime_observation,
+                        _storage_session=storage,
                     )
                 if context is not None:
                     context._require_live()
@@ -655,16 +645,14 @@ class RemoteCatalogDiscovery:
             return result
 
     def _duplicate(self, command):
-        with closing(connect_readonly_database(self._path)) as database:
-            entry = SQLiteCommandIdempotencyRegistry(database).get(
-                scope=command.scope, idempotency_key=command.key
-            )
-        if entry is None:
-            return None
-        if entry.request_digest != command.digest:
-            raise RemoteCatalogDiscoveryConflict("remote_catalog_idempotency_conflict")
-        # Registry state suppresses replay; canonical operation facts describe outcome.
-        current = self._read(entry.invocation_id)
+        with self._provider.session(readonly=True) as storage, storage.read_snapshot():
+            entry = storage.idempotency.get(scope=command.scope, idempotency_key=command.key)
+            if entry is None:
+                return None
+            if entry.request_digest != command.digest:
+                raise RemoteCatalogDiscoveryConflict("remote_catalog_idempotency_conflict")
+            # Registry state suppresses replay; canonical operation facts describe outcome.
+            current = storage.catalog_operations.get(entry.invocation_id)
         if current is None or (
             current.record.payload["authority_scope"]["remote_source_id"],
             current.record.payload["connection_id"],
@@ -677,12 +665,12 @@ class RemoteCatalogDiscovery:
             entry.selected_provider_id,
         ):
             raise RemoteCatalogDiscoveryOutcomeUnknown("remote_catalog_command_outcome_unknown")
-        return replace(self.inspect_operation(operation_id=entry.invocation_id), duplicate=True)
+        return replace(self._inspect_current(current), duplicate=True)
 
     @staticmethod
-    def _reserve_command(database, command, record):
+    def _reserve_command(storage, command, record):
         now = datetime.now(UTC)
-        result = SQLiteCommandIdempotencyRegistry(database).reserve(
+        result = storage.idempotency.reserve(
             scope=command.scope,
             idempotency_key=command.key,
             request_digest=command.digest,
@@ -698,14 +686,11 @@ class RemoteCatalogDiscovery:
 
     def _complete_command(self, command, result):
         try:
-            with closing(connect_existing_database(self._path)) as database:
-                transactions = SQLiteUnitOfWork(database)
-                commands = SQLiteCommandIdempotencyRegistry(database)
-                with transactions.transaction():
+            with self._provider.session() as storage:
+                commands = storage.idempotency
+                with storage.transaction():
                     entry = commands.get(scope=command.scope, idempotency_key=command.key)
-                    current = SQLiteCatalogOperationStore(database, transactions=transactions).get(
-                        result.operation_id
-                    )
+                    current = storage.catalog_operations.get(result.operation_id)
                     if (
                         entry is None
                         or entry.request_digest != command.digest
@@ -725,10 +710,8 @@ class RemoteCatalogDiscovery:
                         trace_event_sequence=None,
                         now=datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ"),
                     )
-            with closing(connect_readonly_database(self._path)) as database:
-                after = SQLiteCommandIdempotencyRegistry(database).get(
-                    scope=command.scope, idempotency_key=command.key
-                )
+            with self._provider.session(readonly=True) as storage, storage.read_snapshot():
+                after = storage.idempotency.get(scope=command.scope, idempotency_key=command.key)
             if after != completed:
                 raise ValueError
             return result
@@ -740,11 +723,8 @@ class RemoteCatalogDiscovery:
             ) from None
 
     def _read(self, identity):
-        with closing(connect_readonly_database(self._path)) as database:
-            return SQLiteCatalogOperationStore(
-                database,
-                transactions=SQLiteUnitOfWork(database),
-            ).get(identity)
+        with self._provider.session(readonly=True) as storage, storage.read_snapshot():
+            return storage.catalog_operations.get(identity)
 
     def _failed(self, operation_id, diagnostic):
         # Never reconstruct dispatch state from a possibly stale local value.
@@ -785,11 +765,8 @@ class RemoteCatalogDiscovery:
                         runtime_snapshot=item.requirement.generation,
                         seal=item.route,
                     )
-                    with closing(connect_readonly_database(self._path)) as database:
-                        SQLiteCatalogOperationStore(
-                            database,
-                            transactions=SQLiteUnitOfWork(database),
-                        ).require_observation_current(item.journal)
+                    with self._provider.session(readonly=True) as storage, storage.read_snapshot():
+                        storage.catalog_operations.require_observation_current(item.journal)
                     with self._lock:
                         self._expire()
                         if self._observations.get(operation_id) is not item:
@@ -813,15 +790,18 @@ class RemoteCatalogDiscovery:
             item = self._observations[operation_id]
             if item.result is not result:
                 raise ValueError
-        with closing(connect_readonly_database(self._path)) as database:
-            revision = SQLiteCatalogOperationStore(
-                database,
-                transactions=SQLiteUnitOfWork(database),
-            ).require_observation_current(item.journal)
+        with self._provider.session(readonly=True) as storage, storage.read_snapshot():
+            revision = storage.catalog_operations.require_observation_current(item.journal)
         return item, revision
 
     def _saved_binding_observation_at(
-        self, revision, snapshot_id, *, maintenance=False, readiness_revision=None
+        self,
+        revision,
+        snapshot_id,
+        *,
+        maintenance=False,
+        readiness_revision=None,
+        _storage_session=None,
     ):
         """Require current readiness without recovering discovery contents."""
         return saved_binding_observation(
@@ -831,10 +811,11 @@ class RemoteCatalogDiscovery:
             maintenance=maintenance,
             readiness_revision=readiness_revision,
             require_readiness=True,
+            storage_session=_storage_session,
         )
 
     def _saved_run_source_observation_at(
-        self, revision, snapshot_id, *, readiness_revision, maintenance=False
+        self, revision, snapshot_id, *, readiness_revision, maintenance=False, _storage_session=None
     ):
         """Read an admitted Run's exact lineage; never renew its original lease."""
         return saved_binding_observation(
@@ -844,9 +825,12 @@ class RemoteCatalogDiscovery:
             maintenance=maintenance,
             readiness_revision=readiness_revision,
             require_readiness=False,
+            storage_session=_storage_session,
         )
 
-    def _saved_result_source_observation_at(self, revision, snapshot_id, *, readiness_revision):
+    def _saved_result_source_observation_at(
+        self, revision, snapshot_id, *, readiness_revision, _storage_session=None
+    ):
         """Revalidate a completed result's pinned lineage, never invocation readiness.
 
         The exact earlier readiness event is mandatory. This cannot select a new
@@ -859,6 +843,7 @@ class RemoteCatalogDiscovery:
             maintenance=True,
             readiness_revision=readiness_revision,
             require_readiness=False,
+            storage_session=_storage_session,
         )
 
     def inspect_operation(self, *, operation_id: str, source_id=None, connection_id=None):
@@ -872,42 +857,40 @@ class RemoteCatalogDiscovery:
                 current.record.payload["connection_id"],
             ) != (source_id, connection_id):
                 raise ValueError
-            return CatalogDiscoveryResult(
-                operation_id,
-                current.state,
-                "started" if current.dispatched else "not_started",
-                current.terminal_fact.get("diagnostic_code") if current.terminal_fact else None,
-                expires_at_epoch_ms=(
-                    current.terminal_fact.get("expires_at_epoch_ms")
-                    if current.terminal_fact
-                    else None
-                ),
-                accepted_count=(
-                    current.terminal_fact["accepted_count"] if current.state == "observed" else None
-                ),
-                rejected_count=(
-                    current.terminal_fact["rejected_count"] if current.state == "observed" else None
-                ),
-            )
+            return self._inspect_current(current)
         except Exception:
             raise RemoteCatalogDiscoveryUnavailable(
                 "remote_catalog_operation_unavailable"
             ) from None
 
+    @staticmethod
+    def _inspect_current(current):
+        return CatalogDiscoveryResult(
+            current.record.payload["operation_id"],
+            current.state,
+            "started" if current.dispatched else "not_started",
+            current.terminal_fact.get("diagnostic_code") if current.terminal_fact else None,
+            expires_at_epoch_ms=(
+                current.terminal_fact.get("expires_at_epoch_ms") if current.terminal_fact else None
+            ),
+            accepted_count=(
+                current.terminal_fact["accepted_count"] if current.state == "observed" else None
+            ),
+            rejected_count=(
+                current.terminal_fact["rejected_count"] if current.state == "observed" else None
+            ),
+        )
+
     def inspect_latest(self, *, source_id: str, connection_id: str):
         """Find durable state after response or page loss without live custody."""
         try:
-            with closing(connect_readonly_database(self._path)) as database:
-                current = SQLiteCatalogOperationStore(
-                    database, transactions=SQLiteUnitOfWork(database)
-                ).latest_for_source(source_id=source_id, connection_id=connection_id)
+            with self._provider.session(readonly=True) as storage, storage.read_snapshot():
+                current = storage.catalog_operations.latest_for_source(
+                    source_id=source_id, connection_id=connection_id
+                )
             if current is None:
                 return None
-            return self.inspect_operation(
-                operation_id=current.record.payload["operation_id"],
-                source_id=source_id,
-                connection_id=connection_id,
-            )
+            return self._inspect_current(current)
         except Exception:
             raise RemoteCatalogDiscoveryUnavailable(
                 "remote_catalog_operation_unavailable"

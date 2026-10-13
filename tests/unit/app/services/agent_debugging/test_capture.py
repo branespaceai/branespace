@@ -281,6 +281,6 @@ class CaptureTests(unittest.TestCase):
                         branes=None,
                         lifecycle=None,
                         model_input_capture=self.store,
-                        connection=object(),
+                        storage=object(),
                     )
                 self.assertIsNone(callback.call_args.kwargs["capture_profile"])

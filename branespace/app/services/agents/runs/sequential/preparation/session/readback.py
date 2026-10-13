@@ -1,20 +1,9 @@
-"""Strict fresh SQLite readback for initialized sequential agent sessions."""
+"""Strict fresh selected-store readback for initialized sequential agent sessions."""
 
 from __future__ import annotations
 
-from contextlib import closing
 from pathlib import Path
 
-from branespace.data_layer.sqlite.agents.delegations.store import (
-    SQLiteSequentialRunDelegationStore,
-)
-from branespace.data_layer.sqlite.database.manager import (
-    connect_readonly_database,
-    database_path,
-)
-from branespace.data_layer.sqlite.extensions.runtime.store import SQLiteRuntimeStore
-from branespace.data_layer.sqlite.substrate.events.store import SQLiteEventStore
-from branespace.data_layer.sqlite.transactions.snapshots import sqlite_read_snapshot
 from branespace.kernel.domain.agents.runs.agent_run_contracts import AgentRunInitiator
 from branespace.kernel.domain.agents.sequential.admission.sequential_run_delegations import (
     SequentialRunDelegation,
@@ -34,9 +23,11 @@ from branespace.kernel.domain.extensions.runtime import (
     Run,
     RunState,
 )
+from branespace.kernel.domain.substrate.storage import CoreHistoryAdmission
 from branespace.kernel.domain.tools.agent.authority.initial_consent import (
     FUNCTION_TOOL_TURN_RUN_BOUND_EVENT_TYPE,
 )
+from branespace.kernel.ports.agents.conversation_storage import ConversationStorageProvider
 
 
 def _strict_session_initialization_readback(
@@ -50,18 +41,20 @@ def _strict_session_initialization_readback(
     binding: SequentialAgentRunBinding,
     authority_scope: SequentialAgentRunAuthorityScope,
     require_turn_binding: bool = False,
+    storage_provider: ConversationStorageProvider,
+    expected_history: CoreHistoryAdmission | None = None,
 ) -> tuple[Job, Run, SequentialRunDelegation]:
-    with (
-        closing(connect_readonly_database(database_path(app_home))) as connection,
-        sqlite_read_snapshot(connection),
-    ):
-        runtime = SQLiteRuntimeStore(connection)
-        delegation_store = SQLiteSequentialRunDelegationStore(connection)
+    provider = storage_provider
+    with provider.session(readonly=True) as session, session.read_snapshot():
+        if expected_history is not None:
+            session.history.require_current(expected_history)
+        runtime = session.runtime
+        delegation_store = session.sequential_delegations
         job = runtime.get_job(expected_job.id)
         run = runtime.get_run(expected_run.id)
         delegation = delegation_store.get(expected_delegation.delegation_id)
         move_prefix = delegation_store.get_move_prefix(expected_run.id)
-        matching_events = SQLiteEventStore(connection).list_events_for_job_or_run(
+        matching_events = session.events.list_events_for_job_or_run(
             job_id=expected_job.id, run_id=expected_run.id
         )
     if (

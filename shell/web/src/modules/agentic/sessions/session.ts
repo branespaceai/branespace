@@ -118,7 +118,6 @@ export class SessionController {
     }
     const snapshotSequence = this.#sessionSnapshotSequence;
     const request = this.options.request(QUERY_DEADLINE_MS);
-    elements.refreshHistory.disabled = true;
     elements.sessionStatus.setAttribute("aria-busy", "true");
     try {
       void this.options.recoverSubmission();
@@ -162,7 +161,6 @@ export class SessionController {
       if (sequence === this.#sessionReadSequence && this.options.getElements() !== undefined) {
         elements.sessionStatus.removeAttribute("aria-busy");
         this.hideSessionLoading(sequence);
-        this.options.getElements()!.refreshHistory.disabled = false;
         this.options.onChange();
       }
     }

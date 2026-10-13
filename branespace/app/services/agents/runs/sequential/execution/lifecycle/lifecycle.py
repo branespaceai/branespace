@@ -9,7 +9,6 @@ from typing import Any, NoReturn, final
 from branespace.app.services.agents.runs.sequential.execution.currentness.transactions import (
     runtime_currentness_transaction,
 )
-from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
 from branespace.kernel.domain.agents.runs.agent_run_primitives import AGENT_RUN_JOB_TYPE
 from branespace.kernel.domain.extensions.runtime import (
     Job,
@@ -26,6 +25,7 @@ from branespace.kernel.domain.tools.agent.authority.scopes import (
 )
 from branespace.kernel.ports.extensions.runtime import RuntimeStore
 from branespace.kernel.ports.substrate.transactions import (
+    RollbackVerifyingTransactionManager,
     TransactionOutcomeUnknownError,
     TransactionScope,
 )
@@ -75,8 +75,8 @@ class SequentialAgentMoveLifecycleOwner:
     """Own sequential Memory/model/computer callback admission for one live Run.
 
     The owner deliberately receives already-composed persistence participants.
-    A coordinator must bind all of them to the same SQLite connection, and its
-    session predicate must serialize delegation admission on that connection.
+    A coordinator must bind them to the same selected transaction owner, and its
+    session predicate must serialize delegation admission within that session.
     Provider selection, role effects, role facts, and aggregate terminalization
     remain outside this class.
     """
@@ -113,7 +113,7 @@ class SequentialAgentMoveLifecycleOwner:
         actor_id: str,
         runtime_store: RuntimeStore,
         runtime: RuntimeService,
-        transactions: SQLiteUnitOfWork,
+        transactions: RollbackVerifyingTransactionManager,
         session: SequentialMoveSessionPredicate,
         read_acknowledged_prefix=None,
     ) -> None:
@@ -128,7 +128,11 @@ class SequentialAgentMoveLifecycleOwner:
             raise _unavailable()
         if not isinstance(actor_id, str) or not actor_id or actor_id != actor_id.strip():
             raise _unavailable()
-        if type(runtime) is not RuntimeService or type(transactions) is not SQLiteUnitOfWork:
+        if (
+            type(runtime) is not RuntimeService
+            or runtime._runtime is not runtime_store
+            or runtime._transactions is not transactions
+        ):
             raise _unavailable()
         if not all(
             callable(candidate)
@@ -137,6 +141,9 @@ class SequentialAgentMoveLifecycleOwner:
                 getattr(runtime_store, "get_run", None),
                 getattr(runtime_store, "get_move", None),
                 getattr(runtime_store, "list_moves_for_run", None),
+                getattr(transactions, "transaction", None),
+                getattr(transactions, "require_active", None),
+                getattr(transactions, "require_rolled_back", None),
                 getattr(session, "require_callback_admission_in_current_transaction", None),
                 getattr(session, "callback_delivery_is_current", None),
             )

@@ -7,6 +7,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
+from branespace.app.runtime.storage.selection import select_core_storage
 from branespace.app.services.extensions.management.lifecycle.commands import (
     activate_plugin,
     enable_plugin,
@@ -27,7 +28,7 @@ from branespace.kernel.domain.models.model_embedding import (
     ModelEmbeddingResponse,
 )
 from tests.support.plugins.catalog import PLUGIN_SOURCE_ROOTS
-from tests.support.substrate.home import initialized_home
+from tests.support.substrate.home import initialized_home, sqlite_storage_provider
 
 OLLAMA_PLUGIN_ID = "ai.branespace.provider.ollama"
 OLLAMA_EMBEDDING_PROVIDER_ID = "ai.branespace.provider.ollama.embedding"
@@ -56,6 +57,7 @@ class OllamaEmbeddingLiveSmokeTests(unittest.TestCase):
                     plugin_source_roots=source_roots,
                 )
             connection = create_connection(
+                storage_provider=sqlite_storage_provider(app_home),
                 home=app_home,
                 plugin_source_roots=source_roots,
                 connection_type_id=OLLAMA_CONNECTION_TYPE_ID,
@@ -66,6 +68,7 @@ class OllamaEmbeddingLiveSmokeTests(unittest.TestCase):
                 actor_id="live-smoke",
             )
             set_global_default_connection(
+                storage_provider=sqlite_storage_provider(app_home),
                 home=app_home,
                 connection_type_id=OLLAMA_CONNECTION_TYPE_ID,
                 connection_id=connection.connection_id,
@@ -73,6 +76,7 @@ class OllamaEmbeddingLiveSmokeTests(unittest.TestCase):
                 actor_id="live-smoke",
             )
             grant = grant_model_embedding_authority(
+                storage_provider=select_core_storage(app_home).conversation_storage(),
                 home=app_home,
                 caller_plugin_id=OLLAMA_CALLER_PLUGIN_ID,
                 provider_id=OLLAMA_EMBEDDING_PROVIDER_ID,

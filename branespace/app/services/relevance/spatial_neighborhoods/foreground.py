@@ -5,8 +5,9 @@ from collections.abc import Iterable
 from pathlib import Path
 
 from branespace.app.runtime.plugins.sources import discover_source_plugins
+from branespace.app.runtime.storage.selection import select_core_storage
 from branespace.app.services.extensions.management.lifecycle.queries import (
-    lifecycle_records_for_home,
+    configuration_facts_for_session,
 )
 from branespace.app.services.extensions.runtime import load_and_mount_plugin_runtime
 from branespace.bootstrap.home.paths import resolve_home
@@ -24,13 +25,17 @@ def query_spatial_semantic_neighborhood_from_local_operator(
     """Run one local query against a started, lifecycle-admitted runtime generation."""
 
     app_home = resolve_home(home)
+    storage_provider = select_core_storage(app_home).conversation_storage()
+    with storage_provider.session(readonly=True) as session, session.read_snapshot():
+        lifecycle_records, _ = configuration_facts_for_session(session)
     source_roots = _lifecycle_aligned_source_roots(
-        app_home=app_home,
+        lifecycle_records=lifecycle_records,
         source_roots=_snapshot_source_roots(plugin_source_roots),
     )
     mounted_runtime = load_and_mount_plugin_runtime(
         home=app_home,
         plugin_source_roots=source_roots,
+        storage_provider=storage_provider,
     )
     try:
         asyncio.run(mounted_runtime.start())
@@ -38,6 +43,7 @@ def query_spatial_semantic_neighborhood_from_local_operator(
             app_home=app_home,
             plugin_source_roots=source_roots,
             runtime_loading_result=mounted_runtime.loading_result,
+            storage_provider=storage_provider,
         ).query(query)
     finally:
         asyncio.run(mounted_runtime.stop())
@@ -54,13 +60,12 @@ def _snapshot_source_roots(source_roots: Iterable[Path]) -> tuple[Path, ...]:
 
 def _lifecycle_aligned_source_roots(
     *,
-    app_home: Path,
+    lifecycle_records,
     source_roots: tuple[Path, ...],
 ) -> tuple[Path, ...]:
     """Use the equivalent explicit root spelling that matches durable lifecycle identity."""
 
-    lifecycle_records, lifecycle_error = lifecycle_records_for_home(app_home)
-    if lifecycle_error is not None or not lifecycle_records:
+    if not lifecycle_records:
         return source_roots
     lifecycle_manifest_paths = frozenset(record.manifest_path for record in lifecycle_records)
     aligned_roots: list[Path] = []

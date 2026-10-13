@@ -32,7 +32,7 @@ def resolved_tool(*, effect="non_idempotent_write", risk="high", egress="none", 
 
 
 def prepared_service(**overrides):
-    return SimpleNamespace(
+    service = SimpleNamespace(
         **(
             {
                 "effect_floor": "non_idempotent_write",
@@ -46,6 +46,8 @@ def prepared_service(**overrides):
             | overrides
         )
     )
+    service.accepts_binding_fingerprint = lambda fingerprint: fingerprint == service.fingerprint
+    return service
 
 
 class ToolServicePreparationTests(unittest.TestCase):
@@ -56,6 +58,7 @@ class ToolServicePreparationTests(unittest.TestCase):
             mounted_runtime=None,
             resolved=resolved,
             binding=binding,
+            storage_provider=object(),
         )
 
     def test_mutation_requires_effect_and_risk_floors_before_context_open(self):

@@ -20,11 +20,6 @@ from branespace.app.services.extensions.runtime.mounted.mounted_currentness impo
     _borrow_published_runtime_sources,
 )
 from branespace.bootstrap.adapters.secrets.registry import default_secret_vault_registry
-from branespace.data_layer.sqlite.database.manager import (
-    SQLiteDatabaseSessionFactory,
-    database_path,
-)
-from branespace.data_layer.sqlite.extensions.plugin_settings.store import SQLitePluginSettingsStore
 from branespace.kernel.domain.capabilities.contract_encoding import canonical_json_bytes
 from branespace.kernel.domain.domain_records.external_authority import (
     DomainRecordExternalAuthorityRequest,
@@ -44,9 +39,11 @@ from branespace.kernel.domain.substrate.json_values import (
     freeze_json_like,
     to_json_compatible,
 )
+from branespace.kernel.ports.agents.conversation_storage import ConversationStorageProvider
 from branespace.kernel.ports.substrate.secrets import SecretVault
 
 from .authority import (
+    CoreLocalRecordStorage,
     DomainRecordAuthorityConflict,
     DomainRecordAuthorityUnavailable,
     ResolvedDomainRecordAuthority,
@@ -139,6 +136,7 @@ def prepare_domain_record_service(
     mounted_runtime: MountedPluginRuntime | None,
     provider_plugin_id: str,
     scope: Mapping[str, Any],
+    storage_provider: ConversationStorageProvider,
     vault: SecretVault | None = None,
 ) -> PreparedDomainRecordService:
     return PreparedDomainRecordService(
@@ -147,17 +145,40 @@ def prepare_domain_record_service(
         mounted_runtime=mounted_runtime,
         provider_plugin_id=provider_plugin_id,
         scope=scope,
+        storage_provider=storage_provider,
         vault=vault if vault is not None else default_secret_vault_registry(),
     )
 
 
 class PreparedDomainRecordService:
     def __init__(
-        self, *, home, plugin_source_roots, mounted_runtime, provider_plugin_id, scope, vault
+        self,
+        *,
+        home,
+        plugin_source_roots,
+        mounted_runtime,
+        provider_plugin_id,
+        scope,
+        vault,
+        storage_provider: ConversationStorageProvider,
     ):
         self._home = Path(home)
         self._roots = tuple(Path(root) for root in plugin_source_roots)
         self._runtime, self._plugin, self._vault = mounted_runtime, provider_plugin_id, vault
+        if storage_provider is None:
+            raise TypeError("domain-record tool services require a storage provider")
+        history = None
+        if mounted_runtime is not None:
+            publication = mounted_runtime.loading_result_for_host(
+                app_home=self._home, source_roots=self._roots
+            )._publication_metadata
+            if publication is not None:
+                if publication.home != self._home.resolve():
+                    raise DomainRecordServiceUnavailable("domain_record_service_source_unavailable")
+                history = publication.history
+        self._storage = CoreLocalRecordStorage(
+            self._home, provider=storage_provider, expected_history=history
+        )
         self._scope = validate_domain_record_service_scope(scope)
         self._source_inputs = None
         self._source = self._capture()
@@ -187,8 +208,8 @@ class PreparedDomainRecordService:
         anchor = source.records[0]
         if not source.selected.is_core_local or anchor.authority is None:
             return False
-        with SQLiteDatabaseSessionFactory(database_path(self._home)).readonly() as connection:
-            for snapshot in SQLitePluginSettingsStore(connection).history(plugin_id=self._plugin):
+        with self._storage.snapshot() as session:
+            for snapshot in session.settings.history(plugin_id=self._plugin):
                 if (
                     snapshot.plugin_version != anchor.plugin_version
                     or snapshot.manifest_digest != anchor.manifest_digest
@@ -224,17 +245,21 @@ class PreparedDomainRecordService:
             return self._capture_with_sources(inputs)
 
     def _capture_with_sources(self, inputs) -> _Source:
+        with self._storage.snapshot() as session:
+            return self._capture_snapshot(inputs, session)
+
+    def _capture_snapshot(self, inputs, session) -> _Source:
         previous = getattr(self, "_source", None)
         if inputs is not None and inputs is self._source_inputs and previous is not None:
             records = previous.records
         else:
             catalog = (
                 list_activated_domain_record_types(
-                    app_home=self._home, plugin_source_roots=self._roots
+                    app_home=self._home, plugin_source_roots=self._roots, storage_session=session
                 )
                 if inputs is None
                 else _list_activated_domain_record_types_from_sources(
-                    app_home=self._home, activation_candidates=inputs[1]
+                    app_home=self._home, activation_candidates=inputs[1], storage_session=session
                 )
             )
             records = tuple(
@@ -242,7 +267,9 @@ class PreparedDomainRecordService:
             )
         if not records:
             raise DomainRecordServiceUnavailable("domain_record_service_source_unavailable")
-        selected = resolve_domain_record_authority(app_home=self._home, activated=records[0])
+        selected = resolve_domain_record_authority(
+            app_home=self._home, activated=records[0], storage_session=session
+        )
         dependencies = {("plugin", self._plugin)}
         if selected.is_core_local:
             if (
@@ -420,6 +447,7 @@ class _DomainRecordInvocation:
         return {
             "app_home": self._prepared._home,
             "plugin_source_roots": self._prepared._roots,
+            "storage": self._prepared._storage,
             "declaring_plugin_id": self._prepared._plugin,
             "record_type_id": record.declaration.record_type_id,
             "declaration_digest": record.declaration_digest,

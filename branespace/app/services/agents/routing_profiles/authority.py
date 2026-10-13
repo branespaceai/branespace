@@ -2,9 +2,6 @@
 
 from dataclasses import asdict
 
-from branespace.data_layer.sqlite.governance.permissions.scoped_store import (
-    SQLiteScopedPermissionGrantStore,
-)
 from branespace.kernel.domain.agents.routing.disclosure import (
     ROUTING_DISCLOSURE_CALLER,
     RoutingProfileDisclosureScope,
@@ -77,8 +74,7 @@ def routing_profile_grant_requests(*, record, binding):
     return tuple(requests)
 
 
-def routing_grant_states(connection, requests):
-    store = SQLiteScopedPermissionGrantStore(connection)
+def routing_grant_states(store, requests):
     result = []
     for _, request, _, _ in requests:
         record, revision = store.get_current_with_event_revision(**asdict(request.grant))
@@ -88,9 +84,9 @@ def routing_grant_states(connection, requests):
     return tuple(result)
 
 
-def require_routing_profile_authority(connection, *, record, binding):
+def require_routing_profile_authority(store, *, record, binding):
     requests = routing_profile_grant_requests(record=record, binding=binding)
-    states = routing_grant_states(connection, requests)
+    states = routing_grant_states(store, requests)
     if any(item is None or item.status.value != "active" for item, _ in states):
         raise RoutingProfileUnavailable("routing_permission_required")
     return requests

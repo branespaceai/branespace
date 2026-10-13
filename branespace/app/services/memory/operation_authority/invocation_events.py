@@ -1,11 +1,11 @@
 from __future__ import annotations
 
 from collections.abc import Callable, Mapping
-from contextlib import closing
 from pathlib import Path
 from threading import Lock
 from typing import Any
 
+from branespace.app.runtime.storage.selection import select_core_storage
 from branespace.app.services.memory.operation_authority.prepared_pair_snapshot import (
     _PreparedMemoryParticipantSnapshot,
 )
@@ -14,12 +14,6 @@ from branespace.app.services.memory.operation_coordination.plans.models import (
     PreparedMemoryRecallParticipant,
 )
 from branespace.bootstrap.home.paths import resolve_home
-from branespace.data_layer.sqlite.database.manager import (
-    connect_existing_database,
-    database_path,
-)
-from branespace.data_layer.sqlite.substrate.events.store import SQLiteEventStore
-from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
 from branespace.kernel.domain.memory.memory_operation_invocations import (
     MEMORY_OBSERVE_PERSISTENCE_DENIED_REASON,
     MEMORY_OPERATION_EVENT_SOURCE,
@@ -32,6 +26,7 @@ from branespace.kernel.domain.memory.memory_operation_invocations import (
     parse_memory_operation_outcome_payload,
 )
 from branespace.kernel.domain.substrate.events import Event
+from branespace.kernel.ports.agents.conversation_storage import ConversationEventStore
 from branespace.kernel.ports.substrate.transactions import TransactionOutcomeUnknownError
 
 __all__: tuple[str, ...] = ()
@@ -76,6 +71,8 @@ class _ProvenMemoryOperationIntent:
         "_participant_snapshot",
         "_caller_owned_outcome",
         "_seal",
+        "_storage_provider",
+        "_storage_history",
     )
 
     def __init__(
@@ -104,6 +101,7 @@ class _ProvenMemoryOperationIntent:
         self._outcome_taken = False
         self._lock = Lock()
         self._consumed = False
+        self._storage_provider = self._storage_history = None
         self._seal = _intent_token_seal(self)
 
     def __repr__(self) -> str:
@@ -327,6 +325,7 @@ def _record_memory_operation_intent(
     parent_operation_id: str,
     participant: PreparedMemoryObserveParticipant | PreparedMemoryRecallParticipant,
     participant_snapshot: _PreparedMemoryParticipantSnapshot | None = None,
+    runtime_snapshot=None,
 ) -> _ProvenMemoryOperationIntent:
     draft = _prepare_memory_operation_intent_draft(
         app_home=app_home,
@@ -336,9 +335,12 @@ def _record_memory_operation_intent(
         participant_snapshot=participant_snapshot,
     )
     actor_id, payload = _memory_operation_intent_draft_values(draft)
+    provider, history = _capture_event_storage(draft._app_home, runtime_snapshot)
 
     written = _append_and_confirm(
         app_home=draft._app_home,
+        storage_provider=provider,
+        expected_history=history,
         event_type=MEMORY_OPERATION_INTENT_RECORDED_EVENT_TYPE,
         actor_id=actor_id,
         payload=payload,
@@ -349,6 +351,7 @@ def _record_memory_operation_intent(
     )
     proven = _prove_memory_operation_intent_draft(draft=draft, intent_event=written)
     proven._caller_owned_outcome = False
+    proven._storage_provider, proven._storage_history = provider, history
     proven._seal = _intent_token_seal(proven)
     return proven
 
@@ -392,7 +395,7 @@ def _record_memory_operation_outcome(
             claimed._outcome_payload = parse_memory_operation_outcome_payload(payload)
         return None
 
-    def require_intent(events: SQLiteEventStore) -> Event:
+    def require_intent(events: ConversationEventStore) -> Event:
         try:
             readback = events.get_event(claimed._intent_event.id)
         except Exception as exc:
@@ -418,6 +421,8 @@ def _record_memory_operation_outcome(
 
     return _append_and_confirm(
         app_home=claimed._app_home,
+        storage_provider=claimed._storage_provider,
+        expected_history=claimed._storage_history,
         event_type=MEMORY_OPERATION_OUTCOME_RECORDED_EVENT_TYPE,
         actor_id=actor_id,
         payload=payload,
@@ -432,6 +437,7 @@ def _record_memory_observe_persistence_denied_outcome(
     parent_operation_id: str,
     participant: PreparedMemoryObserveParticipant,
     participant_snapshot: _PreparedMemoryParticipantSnapshot | None = None,
+    runtime_snapshot=None,
 ) -> Event:
     try:
         resolved_app_home = resolve_home(app_home)
@@ -454,8 +460,11 @@ def _record_memory_observe_persistence_denied_outcome(
     except Exception:
         raise _unavailable() from None
 
+    provider, history = _capture_event_storage(resolved_app_home, runtime_snapshot)
     return _append_and_confirm(
         app_home=resolved_app_home,
+        storage_provider=provider,
+        expected_history=history,
         event_type=MEMORY_OPERATION_OUTCOME_RECORDED_EVENT_TYPE,
         actor_id=actor_id,
         payload=payload,
@@ -466,21 +475,42 @@ def _record_memory_observe_persistence_denied_outcome(
     )
 
 
+def _capture_event_storage(app_home, runtime_snapshot):
+    publication = None if runtime_snapshot is None else runtime_snapshot._publication_metadata
+    if publication is not None and publication.home != app_home:
+        raise _unavailable()
+    provider = (
+        select_core_storage(app_home).conversation_storage()
+        if publication is None
+        else publication.storage_provider
+    )
+    with provider.session(readonly=True) as session, session.read_snapshot():
+        if publication is not None:
+            changes = session.preparation_changes.read(cursor=publication.cursor, runtime_only=True)
+            if changes.invalidate_all or changes.changed_keys:
+                raise _unavailable()
+        return provider, session.history.current()
+
+
 def _append_and_confirm(
     *,
     app_home: Path,
     event_type: str,
     actor_id: str,
     payload: Mapping[str, Any],
-    before_append: Callable[[SQLiteEventStore], Event | None],
+    before_append: Callable[[ConversationEventStore], Event | None],
+    storage_provider=None,
+    expected_history=None,
 ) -> Event:
     commit_confirmed = False
     try:
-        with closing(connect_existing_database(database_path(app_home))) as connection:
-            events = SQLiteEventStore(connection)
-            transactions = SQLiteUnitOfWork(connection)
+        if storage_provider is None or expected_history is None:
+            raise _unavailable()
+        with storage_provider.session() as transactions:
+            events = transactions.events
             with transactions.transaction() as scope:
-                transactions.require_active(scope)
+                transactions.require_participants(scope)
+                transactions.history.require_current(expected_history, scope=scope)
                 preceding = before_append(events)
                 written = events.append(
                     event_type=event_type,
@@ -499,7 +529,9 @@ def _append_and_confirm(
                     raise _MemoryOperationFactInvariantError
             commit_confirmed = True
             try:
-                readback = events.get_event(written.id)
+                with transactions.read_snapshot():
+                    transactions.history.require_current(expected_history)
+                    readback = events.get_event(written.id)
             except Exception as exc:
                 raise _outcome_unknown() from exc
             _require_exact_event(
@@ -614,6 +646,8 @@ def _intent_token_seal(intent: _ProvenMemoryOperationIntent) -> tuple[Any, ...]:
         id(intent._participant_snapshot),
         intent._intent_event,
         intent._caller_owned_outcome,
+        id(intent._storage_provider),
+        intent._storage_history,
     )
 
 
@@ -670,7 +704,7 @@ def _claim_intent_draft(draft: object) -> _PreparedMemoryOperationIntentDraft:
 
 
 def _require_operation_id_unused(
-    events: SQLiteEventStore,
+    events: ConversationEventStore,
     *,
     operation_id: str,
 ) -> None:
@@ -683,12 +717,16 @@ def _require_operation_id_unused(
 
 
 def _facts_for_operation_id(
-    events: SQLiteEventStore,
+    events: ConversationEventStore,
     *,
     operation_id: str,
 ) -> tuple[tuple[Event, ...], tuple[Event, ...]]:
     try:
-        facts = events.list_events_by_type(event_types=_MEMORY_OPERATION_FACT_EVENT_TYPES)
+        # A valid operation has at most one intent and one outcome; a third
+        # matching fact is sufficient to retain any cardinality violation.
+        facts = events.list_events_by_type(
+            event_types=_MEMORY_OPERATION_FACT_EVENT_TYPES, operation_id=operation_id, limit=3
+        )
     except Exception as exc:
         raise _MemoryOperationFactInvariantError from exc
     intents: list[Event] = []
@@ -705,8 +743,9 @@ def _facts_for_operation_id(
                 raise _MemoryOperationFactInvariantError
         except Exception as exc:
             raise _MemoryOperationFactInvariantError from exc
-        if parsed["operation_id"] == operation_id:
-            target.append(fact)
+        if parsed["operation_id"] != operation_id:
+            raise _MemoryOperationFactInvariantError
+        target.append(fact)
     return tuple(intents), tuple(outcomes)
 
 

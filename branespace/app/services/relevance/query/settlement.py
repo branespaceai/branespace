@@ -7,11 +7,13 @@ from uuid import UUID
 
 from branespace.app.services.operational_failures.commands import (
     mark_reporting_unavailable,
-    service_for_connection,
 )
 from branespace.app.services.operational_failures.query import publish_query_settlement
 from branespace.app.services.relevance.maintenance.diagnostics import failure_evidence
-from branespace.data_layer.sqlite.relevance.queries.store import SQLiteRelevanceQueryOperationStore
+from branespace.app.services.relevance.persistence.operations import (
+    ReceiptIdentityUnavailable,
+    query_storage,
+)
 from branespace.kernel.domain.relevance.query_operations import (
     RelevanceQueryOperationRecord,
     RelevanceQueryOperationState,
@@ -20,38 +22,6 @@ from branespace.kernel.domain.relevance.query_operations import (
 from .preparation_values import _timestamp
 
 _LOGGER = logging.getLogger(__name__)
-
-
-class _ReceiptIdentityUnavailable(ValueError):
-    """Retained metadata cannot prove custody of the durable operation."""
-
-
-def _require_same_operation(operation, current) -> None:
-    if current is None or any(
-        getattr(operation, field) != getattr(current, field)
-        for field in (
-            "operation_id",
-            "operation_nonce",
-            "operation_kind",
-            "runtime_generation",
-            "route_key_digest",
-            "operation_route_digest",
-            "source_plugin_id",
-            "provider_plugin_id",
-            "authority_id",
-            "caller_plugin_id",
-            "purpose_id",
-            "focus_digest",
-            "focus_session_id",
-            "created_at",
-        )
-    ):
-        raise _ReceiptIdentityUnavailable("Query receipt identity is unavailable.")
-    if (
-        operation.authority_scope_digest is not None
-        and operation.authority_scope_digest != current.authority_scope_digest
-    ):
-        raise _ReceiptIdentityUnavailable("Query receipt authority is unavailable.")
 
 
 def _report_settlement_failure(operation, error: Exception) -> None:
@@ -89,9 +59,8 @@ def settle_query_operation(
     _retained_reporting_custody: bool = False,
 ) -> bool:
     try:
-        with owner._database_sessions.existing() as connection:
-            service, transactions, _ = service_for_connection(connection)
-            store = SQLiteRelevanceQueryOperationStore(connection)
+        with query_storage(owner) as storage:
+            service, store = storage.service, storage.queries
             availability_revision = None
             if (
                 succeeded
@@ -110,12 +79,11 @@ def settle_query_operation(
                     candidate = store.capture_availability_revision()
                     if availability_is_current() is True:
                         availability_revision = candidate
-            with transactions.transaction() as scope:
-                current = store.get(operation.operation_id)
-                _require_same_operation(operation, current)
+            with storage.transaction() as scope:
+                current = storage.retained_operation(operation)
                 if current.provider_plugin_id is not None:
                     if provider_plugin_id not in (None, current.provider_plugin_id):
-                        raise _ReceiptIdentityUnavailable("Query receipt provider is unavailable.")
+                        raise ReceiptIdentityUnavailable("Query receipt provider is unavailable.")
                     provider_plugin_id = current.provider_plugin_id
                 if current.is_terminal:
                     return True
@@ -153,7 +121,7 @@ def settle_query_operation(
         # Never invent terminal certainty after a failed commit. Startup keeps
         # an unfinished invocation unknown, without replaying it.
         _report_settlement_failure(operation, error)
-        if not _retained_reporting_custody or isinstance(error, _ReceiptIdentityUnavailable):
+        if not _retained_reporting_custody or isinstance(error, ReceiptIdentityUnavailable):
             mark_reporting_unavailable(owner._app_home)
         return False
 

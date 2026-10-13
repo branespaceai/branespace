@@ -156,8 +156,12 @@ class SQLiteDatabaseSessionFactory:
         yield from self._session(lambda path: connect_existing_database(path, busy_timeout_ms=0))
 
     @contextmanager
-    def readonly(self) -> Iterator[DatabaseConnection]:
-        yield from self._session(connect_readonly_database)
+    def readonly(self, *, wait_for_locks: bool = True) -> Iterator[DatabaseConnection]:
+        yield from self._session(
+            lambda path: connect_readonly_database(
+                path, busy_timeout_ms=None if wait_for_locks else 0
+            )
+        )
 
     def _session(
         self,

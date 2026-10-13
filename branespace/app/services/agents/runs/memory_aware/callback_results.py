@@ -6,6 +6,11 @@ from uuid import UUID
 
 from branespace.app.services.agents.runs.core.context import AgentRunBoundModelAttemptResult
 from branespace.app.services.agents.runs.core.lifecycle import AgentRunLifecycle
+from branespace.app.services.agents.runs.core.terminal_values import (
+    LIFECYCLE_INVALID_REASON,
+    OUTCOME_UNKNOWN_REASON,
+    TERMINALIZATION_UNAVAILABLE_REASON,
+)
 from branespace.app.services.agents.runs.memory_aware.context import (
     _AgentRunMemoryAwareControllerSnapshot,
     _AgentRunMemoryAwareModelAttemptEvidence,
@@ -259,3 +264,29 @@ def _is_canonical_uuid(value: object) -> bool:
         return str(UUID(value)) == value
     except TypeError, ValueError, AttributeError:
         return False
+
+
+def _nonterminal_result(
+    *,
+    app_home: Path,
+    lifecycle: AgentRunLifecycle,
+    invocation_id: str,
+    attempt: AgentRunBoundModelAttemptResult | None,
+    terminal_state: str,
+) -> _AgentRunMemoryAwareCoordinationResult:
+    return _result(
+        app_home=app_home,
+        state=("outcome_unknown" if terminal_state == "outcome_unknown" else "unavailable"),
+        reason=(
+            OUTCOME_UNKNOWN_REASON
+            if terminal_state == "outcome_unknown"
+            else (
+                LIFECYCLE_INVALID_REASON
+                if terminal_state == "structural_invalid"
+                else TERMINALIZATION_UNAVAILABLE_REASON
+            )
+        ),
+        invocation_id=invocation_id,
+        lifecycle=lifecycle,
+        attempt=attempt,
+    )

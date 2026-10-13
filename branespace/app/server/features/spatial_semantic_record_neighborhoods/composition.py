@@ -48,15 +48,18 @@ class AppSpatialSemanticRecordNeighborhoodEndpoint:
         self,
         *,
         app_home: Path,
+        storage_provider,
         plugin_source_roots: Iterable[str | Path],
         runtime_loading_result: PluginRuntimeLoadingResult | MountedPluginRuntime | None = None,
     ) -> None:
         self._app_home = app_home
+        self._storage_provider = storage_provider
         self._plugin_source_roots = tuple(Path(root) for root in plugin_source_roots)
         self._runtime_loading_result = runtime_loading_result
         self._provider_invocation_lane = SpatialProviderInvocationLane()
         self._service = self._new_service()
         self._v2_service = SpatialSemanticRecordNeighborhoodV2Service(
+            storage_provider=self._storage_provider,
             app_home=self._app_home,
             plugin_source_roots=self._plugin_source_roots,
             runtime_loading_result=self._runtime_loading_result,
@@ -66,6 +69,7 @@ class AppSpatialSemanticRecordNeighborhoodEndpoint:
 
     def _new_service(self) -> SpatialSemanticRecordNeighborhoodService:
         return SpatialSemanticRecordNeighborhoodService(
+            storage_provider=self._storage_provider,
             app_home=self._app_home,
             plugin_source_roots=self._plugin_source_roots,
             runtime_loading_result=self._runtime_loading_result,

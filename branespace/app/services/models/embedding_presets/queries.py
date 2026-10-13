@@ -2,14 +2,6 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from branespace.bootstrap.home.paths import resolve_home
-from branespace.data_layer.sqlite.database.manager import database_path
-from branespace.data_layer.sqlite.memory.embedding_target_presets import (
-    ModelEmbeddingTargetPresetReadError,
-    read_model_embedding_target_preset,
-    read_model_embedding_target_preset_default,
-    read_model_embedding_target_presets,
-)
 from branespace.kernel.domain.models.embedding_presets import (
     MODEL_EMBEDDING_TARGET_PRESET_FAMILY,
     ModelEmbeddingTargetPresetDefault,
@@ -21,6 +13,7 @@ from .dtos import (
     ModelEmbeddingTargetPresetListResult,
     ModelEmbeddingTargetPresetResult,
 )
+from .storage import EMBEDDING_PRESET_STORAGE_ERRORS, embedding_preset_read_session
 
 
 class ModelEmbeddingTargetPresetQueryError(RuntimeError):
@@ -35,15 +28,12 @@ def get_model_embedding_target_preset(
     *,
     home: Path | None,
     preset_id: str,
+    storage_provider=None,
 ) -> ModelEmbeddingTargetPresetResult:
-    path = database_path(resolve_home(home))
-    if not path.is_file():
-        raise ModelEmbeddingTargetPresetQueryError(
-            "Branespace home is not initialized; run `branespace init` first."
-        )
     try:
-        record = read_model_embedding_target_preset(path, preset_id=preset_id)
-    except (ModelEmbeddingTargetPresetReadError, ValueError) as exc:
+        with embedding_preset_read_session(home, storage_provider) as session:
+            record = session.embedding_presets.get(preset_id)
+    except (*EMBEDDING_PRESET_STORAGE_ERRORS, ValueError) as exc:
         raise ModelEmbeddingTargetPresetQueryError(
             "embedding preset registry is unavailable."
         ) from exc
@@ -57,22 +47,19 @@ def list_model_embedding_target_presets(
     home: Path | None,
     limit: int = 50,
     after_preset_id: str | None = None,
+    storage_provider=None,
 ) -> ModelEmbeddingTargetPresetListResult:
     if type(limit) is not int or not 1 <= limit <= 100:
         raise ModelEmbeddingTargetPresetQueryError("limit must be between 1 and 100.")
-    path = database_path(resolve_home(home))
-    if not path.is_file():
-        raise ModelEmbeddingTargetPresetQueryError(
-            "Branespace home is not initialized; run `branespace init` first."
-        )
     try:
-        records = read_model_embedding_target_presets(
-            path,
-            limit=limit + 1,
-            after_preset_id=after_preset_id,
-        )
-        default = read_model_embedding_target_preset_default(path)
-    except (ModelEmbeddingTargetPresetReadError, ValueError) as exc:
+        with embedding_preset_read_session(home, storage_provider) as session:
+            records = session.embedding_presets.list_records(
+                limit=limit + 1,
+                after_preset_id=after_preset_id,
+                include_deleted=False,
+            )
+            default = session.embedding_presets.get_default()
+    except (*EMBEDDING_PRESET_STORAGE_ERRORS, ValueError) as exc:
         raise ModelEmbeddingTargetPresetQueryError(
             "embedding preset registry is unavailable."
         ) from exc

@@ -14,6 +14,7 @@ from fastapi.testclient import TestClient
 
 from branespace.app.cli.commands.agentic import computer_executions as computer_cli
 from branespace.app.cli.main import main
+from branespace.app.runtime.storage.selection import initialize_selected_core, select_core_storage
 from branespace.app.server.features.computer_executions.composition import (
     AppComputerExecutionEndpoint,
 )
@@ -37,7 +38,6 @@ from branespace.app.services.extensions.runtime.computer.computer_mounts import 
     MountedComputerResourceCatalog,
 )
 from branespace.bootstrap.home.paths import ensure_home
-from branespace.data_layer.sqlite.database.manager import initialize_database
 from branespace.kernel.domain.capabilities.contract_encoding import canonical_json_bytes
 from branespace.kernel.domain.computer.executions.supervision_plans import (
     computer_execution_plan_commitment,
@@ -110,6 +110,7 @@ class _MountedRuntime:
 @dataclass(frozen=True, slots=True)
 class _ProductionSurfaceFixture:
     app_home: Path
+    storage_provider: object
     runtime: _MountedRuntime
     provider_response: ComputerExecutionResponse
     invocations: list[_Invocation]
@@ -118,19 +119,23 @@ class _ProductionSurfaceFixture:
 def _approve_prepared_packet(
     *,
     app_home: Path,
+    storage_provider,
     packet_payload: object,
 ) -> LocalComputerExecutionPresenterState:
     return presenter.approve_prepared_supervised_computer_execution_from_local_controlling_terminal(
+        storage_provider=storage_provider,
         app_home=app_home,
         packet_payload=packet_payload,
     )
 
 
 @contextmanager
-def _production_surface_fixture() -> Iterator[_ProductionSurfaceFixture]:
+def _production_surface_fixture(storage_provider=None) -> Iterator[_ProductionSurfaceFixture]:
     with tempfile.TemporaryDirectory() as tmpdir:
         app_home = ensure_home(Path(tmpdir) / ".branespace")
-        initialize_database(app_home)
+        if storage_provider is None:
+            initialize_selected_core(app_home)
+            storage_provider = select_core_storage(app_home).conversation_storage()
         manager = _FakeSupervisorManager()
         provider_response = _succeeded_result().provider_response
         if provider_response is None:
@@ -178,6 +183,7 @@ def _production_surface_fixture() -> Iterator[_ProductionSurfaceFixture]:
             try:
                 yield _ProductionSurfaceFixture(
                     app_home=app_home,
+                    storage_provider=storage_provider,
                     runtime=runtime,
                     provider_response=provider_response,
                     invocations=invocations,
@@ -192,6 +198,7 @@ class ComputerExecutionSurfaceParityTests(unittest.TestCase):
     ) -> None:
         with _production_surface_fixture() as fixture:
             endpoint = AppComputerExecutionEndpoint(
+                storage_provider=fixture.storage_provider,
                 app_home=fixture.app_home,
                 mounted_runtime=fixture.runtime,  # type: ignore[arg-type]
                 process_gates=ComputerExecutionProcessGates(),
@@ -252,6 +259,7 @@ class ComputerExecutionSurfaceParityTests(unittest.TestCase):
                     ):
                         approval_state = (
                             approve_supervised_computer_execution_from_local_controlling_terminal(
+                                storage_provider=fixture.storage_provider,
                                 app_home=fixture.app_home,
                             )
                         )
@@ -260,6 +268,7 @@ class ComputerExecutionSurfaceParityTests(unittest.TestCase):
                         LocalComputerExecutionPresenterState.APPROVED,
                     )
                     approved = read_durable_challenge(
+                        storage_provider=fixture.storage_provider,
                         app_home=fixture.app_home,
                         challenge_id=prepared.plan.challenge_id,
                     )
@@ -325,6 +334,7 @@ class ComputerExecutionSurfaceParityTests(unittest.TestCase):
             )
             self.assertEqual(len(fixture.invocations), 1)
             consumed = read_durable_challenge(
+                storage_provider=fixture.storage_provider,
                 app_home=fixture.app_home,
                 challenge_id=prepared.plan.challenge_id,
             )
@@ -347,11 +357,13 @@ class ComputerExecutionSurfaceParityTests(unittest.TestCase):
             def capture_and_approve(
                 *,
                 app_home: Path,
+                storage_provider,
                 packet_payload: object,
             ) -> LocalComputerExecutionPresenterState:
                 captured_packets.append(packet_payload)
                 return _approve_prepared_packet(
                     app_home=app_home,
+                    storage_provider=storage_provider,
                     packet_payload=packet_payload,
                 )
 
@@ -407,6 +419,7 @@ class ComputerExecutionSurfaceParityTests(unittest.TestCase):
             self.assertIsNotNone(parsed)
             assert parsed is not None
             durable = read_durable_challenge(
+                storage_provider=fixture.storage_provider,
                 app_home=fixture.app_home,
                 challenge_id=parsed.challenge_id,
             )

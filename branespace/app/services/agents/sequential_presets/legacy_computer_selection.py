@@ -1,24 +1,12 @@
 from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
-from contextlib import closing
-from pathlib import Path
 from typing import Any
 from uuid import UUID
 
 from branespace.app.services.onboarding.provider_catalog import (
     LOCAL_COMPUTER_PLUGIN_ID,
     LOCAL_COMPUTER_PROVIDER_ID,
-)
-from branespace.bootstrap.home.paths import resolve_home
-from branespace.data_layer.sqlite.database.manager import (
-    connect_readonly_database,
-    database_path,
-)
-from branespace.data_layer.sqlite.extensions.runtime.store import SQLiteRuntimeStore
-from branespace.data_layer.sqlite.substrate.events.store import (
-    EventReadResult,
-    read_event_results_by_types_after,
 )
 from branespace.kernel.domain.agents.presets.composition_presets import (
     AGENT_RUN_COMPOSITION_PRESET_CREATED_EVENT_TYPE,
@@ -62,6 +50,7 @@ from branespace.kernel.domain.extensions.runtime import (
     validate_job_transition,
 )
 from branespace.kernel.domain.substrate.events import Event
+from branespace.kernel.ports.agents.conversation_storage import ConversationStorageProvider
 
 from .managed_standard_identity import standard_sequential_preset_id
 
@@ -84,7 +73,7 @@ class LegacyV4ComputerSelectionLineageUnavailable(RuntimeError):
 
 def resolve_legacy_v4_computer_selection_from_managed_lineage(
     *,
-    home: Path | None,
+    storage_provider: ConversationStorageProvider,
     preset_id: str,
     preset_revision: str,
     computer_resource_reference: str,
@@ -102,24 +91,24 @@ def resolve_legacy_v4_computer_selection_from_managed_lineage(
         exact_preset_id = validate_preset_id(preset_id)
         exact_revision = validate_preset_revision(preset_revision)
         exact_reference = _canonical_resource_reference(computer_resource_reference)
-        path = database_path(resolve_home(home))
-        events = _read_bounded_lineage_events(path)
-        if not _has_exact_v4_snapshot(
-            events,
-            preset_id=exact_preset_id,
-            preset_revision=exact_revision,
-            computer_resource_reference=exact_reference,
-        ):
-            raise LegacyV4ComputerSelectionLineageUnavailable
-        if exact_reference not in _managed_default_resource_references(events):
-            raise LegacyV4ComputerSelectionLineageUnavailable
-        provider_plugin_id, provider_id, provider_resource_id = (
-            _exact_historical_computer_binding_identity(
+        with storage_provider.session(readonly=True) as session, session.read_snapshot():
+            events = _read_bounded_lineage_events(session)
+            if not _has_exact_v4_snapshot(
                 events,
-                path=path,
+                preset_id=exact_preset_id,
+                preset_revision=exact_revision,
                 computer_resource_reference=exact_reference,
+            ):
+                raise LegacyV4ComputerSelectionLineageUnavailable
+            if exact_reference not in _managed_default_resource_references(events):
+                raise LegacyV4ComputerSelectionLineageUnavailable
+            provider_plugin_id, provider_id, provider_resource_id = (
+                _exact_historical_computer_binding_identity(
+                    events,
+                    session=session,
+                    computer_resource_reference=exact_reference,
+                )
             )
-        )
         return derive_computer_selection_id(
             provider_plugin_id=provider_plugin_id,
             provider_id=provider_id,
@@ -135,13 +124,12 @@ def resolve_legacy_v4_computer_selection_from_managed_lineage(
         ) from None
 
 
-def _read_bounded_lineage_events(path: Path) -> tuple[Event, ...]:
+def _read_bounded_lineage_events(session) -> tuple[Event, ...]:
     events: list[Event] = []
     after_sequence = 0
     while True:
         remaining_with_overflow_witness = _MAX_LINEAGE_EVENTS + 1 - len(events)
-        page = read_event_results_by_types_after(
-            path,
+        page = session.events.list_events_by_type(
             event_types=_LINEAGE_EVENT_TYPES,
             after_sequence=after_sequence,
             limit=min(_EVENT_PAGE_SIZE, remaining_with_overflow_witness),
@@ -158,22 +146,13 @@ def _read_bounded_lineage_events(path: Path) -> tuple[Event, ...]:
 
 def _append_exact_page(
     events: list[Event],
-    page: Sequence[EventReadResult],
+    page: Sequence[Event],
     *,
     after_sequence: int,
 ) -> None:
     previous_sequence = after_sequence
-    for result in page:
-        event = result.event
-        if (
-            result.error is not None
-            or event is None
-            or event.sequence != result.sequence
-            or event.id != result.event_id
-            or event.event_type != result.event_type
-            or event.created_at != result.created_at
-            or event.sequence <= previous_sequence
-        ):
+    for event in page:
+        if type(event) is not Event or event.sequence <= previous_sequence:
             raise LegacyV4ComputerSelectionLineageUnavailable
         events.append(event)
         previous_sequence = event.sequence
@@ -350,7 +329,7 @@ def _v4_default_identity(payload: Mapping[str, Any]) -> tuple[str, str]:
 def _exact_historical_computer_binding_identity(
     events: Sequence[Event],
     *,
-    path: Path,
+    session,
     computer_resource_reference: str,
 ) -> tuple[str, str, str]:
     candidates: list[tuple[Event, Mapping[str, Any]]] = []
@@ -392,7 +371,7 @@ def _exact_historical_computer_binding_identity(
             raise LegacyV4ComputerSelectionLineageUnavailable
 
     ordered_job_ids = tuple(event.payload["job_id"] for event, _metadata in candidates)
-    mirrored_jobs = _read_mirrored_jobs(path, job_ids=ordered_job_ids)
+    mirrored_jobs = _read_mirrored_jobs(session, job_ids=ordered_job_ids)
     if len(mirrored_jobs) != len(candidates):
         raise LegacyV4ComputerSelectionLineageUnavailable
 
@@ -423,13 +402,11 @@ def _exact_historical_computer_binding_identity(
 
 
 def _read_mirrored_jobs(
-    path: Path,
+    session,
     *,
     job_ids: Sequence[str],
 ) -> tuple[Job | None, ...]:
-    with closing(connect_readonly_database(path)) as connection:
-        store = SQLiteRuntimeStore(connection)
-        return tuple(store.get_job(job_id) for job_id in job_ids)
+    return tuple(session.runtime.get_job(job_id) for job_id in job_ids)
 
 
 def _validate_mirrored_job(

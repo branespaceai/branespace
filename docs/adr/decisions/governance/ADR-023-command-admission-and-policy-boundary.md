@@ -6,6 +6,11 @@ Date: 2026-06-21
 
 Accepted
 
+Amended by ADR-173 on 2026-10-05 for authenticated resource authority for managed reads and mutations, separate from the existing mutation admission gate.
+
+
+Amended by ADR-174 on 2026-10-05 for the separately authenticated managed.http origin with explicit command descriptors; no wholesale exposure of local commands.
+
 Amended by ADR-170 on 2026-09-25 for a locally paired remote channel route and
 host-owned, route-bound single-use approval presenter. Existing grants remain
 conjunctive; remote access and outbound disclosure require separate local

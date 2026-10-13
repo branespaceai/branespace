@@ -1,0 +1,317 @@
+"""Oracle committed-prefix observations for runtime publication/preparation."""
+
+import json
+from contextlib import ExitStack, contextmanager, suppress
+from threading import RLock
+
+from branespace.data_layer.oracle.database.connection import open_connection
+from branespace.data_layer.oracle.database.statements import (
+    numbered_bindings as native_bindings,
+)
+from branespace.data_layer.oracle.database.statements import (
+    row as native_row,
+)
+from branespace.data_layer.oracle.database.statements import (
+    rows as native_rows,
+)
+from branespace.data_layer.oracle.runtime.history import OracleHistoryReader
+from branespace.data_layer.oracle.runtime.provider_selection import require_session_admission
+from branespace.data_layer.oracle.transactions.unit_of_work import OracleUnitOfWork
+from branespace.kernel.domain.extensions.preparation_changes import (
+    MAX_PREPARATION_PAYLOAD_BYTES,
+    ProfilePreparationChangeCursor,
+    ProfilePreparationChanges,
+    ProfilePreparationChangesUnavailable,
+    preparation_change_keys,
+    preparation_event_filter,
+)
+from branespace.kernel.domain.substrate.json_values import (
+    json_object_without_duplicate_keys,
+    to_json_compatible,
+)
+
+_HEAD_COLUMNS = "sequence, id, event_type, source"
+
+
+class OracleProfilePreparationSessionReader:
+    def __init__(
+        self,
+        connection,
+        expected_store_id,
+        *,
+        is_snapshot_active,
+        transactions=None,
+        expected_revision=None,
+        expected_history=None,
+    ):
+        self._connection = connection
+        self._is_snapshot_active = is_snapshot_active
+        self._expected_store_id = expected_store_id
+        self._transactions = transactions
+        self._expected_revision = expected_revision
+        self._expected_history = expected_history
+
+    def require_runtime_current(self, cursor, *, scope):
+        try:
+            if type(cursor) is not ProfilePreparationChangeCursor or self._transactions is None:
+                raise ValueError
+            self._transactions.require_active_for_connection(scope, connection=self._connection)
+            observation = _read(
+                self._connection,
+                self._expected_store_id,
+                cursor,
+                512,
+                True,
+                self._expected_history,
+                expected_revision=self._expected_revision,
+                transactions=self._transactions,
+            )
+            if observation.invalidate_all or observation.changed_keys:
+                raise ValueError
+        except Exception:
+            raise ProfilePreparationChangesUnavailable("runtime_publication_changed") from None
+
+    def read(self, *, cursor=None, max_events=512, runtime_only=False, scope=None):
+        try:
+            if scope is None:
+                if not self._is_snapshot_active():
+                    raise ValueError
+            else:
+                if self._is_snapshot_active() or self._transactions is None:
+                    raise ValueError
+                self._transactions.require_active_for_connection(scope, connection=self._connection)
+            if (
+                self._transactions is None
+                or (cursor is not None and type(cursor) is not ProfilePreparationChangeCursor)
+                or type(max_events) is not int
+                or (not 1 <= max_events <= 4096)
+                or (type(runtime_only) is not bool)
+            ):
+                raise ValueError
+            return _read(
+                self._connection,
+                self._expected_store_id,
+                cursor,
+                max_events,
+                runtime_only,
+                self._expected_history,
+                expected_revision=self._expected_revision,
+                transactions=self._transactions,
+            )
+        except Exception:
+            raise ProfilePreparationChangesUnavailable(
+                "profile_preparation_changes_unavailable"
+            ) from None
+
+
+class OracleProfilePreparationChangeReader:
+    """One serialized read-only transport; each observation owns a fresh snapshot.
+
+    No observed history, cursor or authorization result is retained. A failed observation
+    discards the connection; only a later explicit call may open another one.
+    """
+
+    def __init__(
+        self, destination, expected_store_id, *, expected_revision=None, expected_history=None
+    ):
+        self._destination = destination
+        self._expected_revision = expected_revision
+        self._expected_history = expected_history
+        self._expected_store_id = expected_store_id
+        self._lock = RLock()
+        self._connection = None
+        self._custody = None
+        self._closed = False
+
+    @contextmanager
+    def _snapshot(self):
+        if self._closed:
+            raise ValueError
+        if self._connection is None:
+            self._custody = ExitStack()
+            self._connection = self._custody.enter_context(open_connection(self._destination))
+        transactions = OracleUnitOfWork(self._connection, readonly=True)
+        with transactions.read_snapshot():
+            yield OracleProfilePreparationSessionReader(
+                self._connection,
+                self._expected_store_id,
+                is_snapshot_active=lambda: True,
+                transactions=transactions,
+                expected_revision=self._expected_revision,
+                expected_history=self._expected_history,
+            )
+
+    def _discard(self):
+        custody = self._custody
+        self._connection = self._custody = None
+        if custody is not None:
+            custody.close()
+
+    def read(self, *, cursor=None, max_events=512, runtime_only=False):
+        with self._lock:
+            try:
+                with self._snapshot() as reader:
+                    return reader.read(
+                        cursor=cursor, max_events=max_events, runtime_only=runtime_only
+                    )
+            except BaseException as error:
+                with suppress(BaseException):
+                    self._discard()
+                if not isinstance(error, Exception):
+                    raise
+                raise ProfilePreparationChangesUnavailable(
+                    "profile_preparation_changes_unavailable"
+                ) from None
+
+    def read_runtime_history(self, *, cursor, **selectors):
+        from .runtime_history import read_runtime_history
+
+        with self._lock:
+            try:
+                if type(cursor) is not ProfilePreparationChangeCursor:
+                    raise ValueError
+                with self._snapshot() as reader:
+                    observation = reader.read(cursor=cursor, runtime_only=True)
+                    if observation.invalidate_all:
+                        raise ValueError
+                    return read_runtime_history(self._connection, **selectors)
+            except BaseException as error:
+                with suppress(BaseException):
+                    self._discard()
+                if not isinstance(error, Exception):
+                    raise
+                raise ProfilePreparationChangesUnavailable(
+                    "profile_preparation_history_unavailable"
+                ) from None
+
+    def close(self):
+        with self._lock:
+            self._closed = True
+            self._discard()
+
+
+def _head(row):
+    if row is None:
+        return (0, None, None, None)
+    values = tuple(row[name] for name in ("sequence", "id", "event_type", "source"))
+    if (
+        type(values[0]) is not int
+        or not 1 <= values[0] < 2**63
+        or any(type(value) is not str or not value for value in values[1:])
+    ):
+        raise ValueError
+    return values
+
+
+def _read(
+    connection,
+    expected_store_id,
+    cursor,
+    max_events,
+    runtime_only,
+    expected_history,
+    *,
+    expected_revision=None,
+    transactions,
+):
+    transactions.require_readable(connection)
+    if expected_revision is None:
+        history = OracleHistoryReader(
+            connection, transactions, expected_store_id=expected_store_id
+        ).require_current(expected_history)
+    else:
+        history = require_session_admission(
+            connection,
+            expected_store_id=expected_store_id,
+            expected_revision=expected_revision,
+            expected_history=expected_history,
+            transactions=transactions,
+        )
+    identity = history.identity
+    head = _head(
+        native_row(
+            connection,
+            f"SELECT {_HEAD_COLUMNS} FROM events ORDER BY sequence DESC FETCH FIRST 1 ROW ONLY",
+        )
+    )
+    current = ProfilePreparationChangeCursor(identity.store_id, history.history_id, *head)
+
+    def reset(reason):
+        return ProfilePreparationChanges(current, frozenset(), True, reason)
+
+    if cursor is None:
+        return reset("initial_snapshot")
+    if (cursor.store_id, cursor.history_id) != (identity.store_id, history.history_id):
+        return reset("database_changed")
+    if type(cursor.sequence) is not int or not 0 <= cursor.sequence < 2**63:
+        raise ValueError
+    previous = (cursor.sequence, cursor.event_id, cursor.event_type, cursor.event_source)
+    if previous == head:
+        return ProfilePreparationChanges(current, frozenset(), False, None)
+    if cursor.sequence > head[0]:
+        return reset("history_changed")
+    if cursor.sequence == 0:
+        if previous != (0, None, None, None):
+            raise ValueError
+    elif (
+        _head(
+            native_row(
+                connection,
+                f"SELECT {_HEAD_COLUMNS} FROM events WHERE sequence = :1",
+                native_bindings((cursor.sequence,)),
+            )
+        )
+        != previous
+    ):
+        return reset("history_changed")
+    event_types, sources = preparation_event_filter(runtime_only)
+    rows = native_rows(
+        connection,
+        f"SELECT {_HEAD_COLUMNS}, DBMS_LOB.GETLENGTH(payload_json) AS payload_characters "
+        "FROM events WHERE sequence > :start_sequence AND sequence <= :end_sequence "
+        "AND (event_type IN (SELECT value FROM JSON_TABLE(:event_types, '$[*]' "
+        "COLUMNS(value VARCHAR2(512 CHAR) PATH '$'))) OR source IN (SELECT value "
+        "FROM JSON_TABLE(:sources, '$[*]' COLUMNS(value VARCHAR2(512 CHAR) PATH '$')))) "
+        "ORDER BY sequence FETCH FIRST :maximum ROWS ONLY",
+        {
+            "start_sequence": cursor.sequence,
+            "end_sequence": head[0],
+            "event_types": json.dumps(event_types),
+            "sources": json.dumps(sources),
+            "maximum": max_events + 1,
+        },
+        clob_parameters=("event_types", "sources"),
+    )
+    if len(rows) > max_events:
+        return reset("configuration_batch_overflow")
+    if any(
+        type(row["payload_characters"]) is not int or row["payload_characters"] < 0 for row in rows
+    ):
+        return reset("configuration_invalid")
+    if sum(row["payload_characters"] for row in rows) > MAX_PREPARATION_PAYLOAD_BYTES:
+        return reset("configuration_batch_overflow")
+    changed = set()
+    payload_bytes = 0
+    for row in rows:
+        _head(row)
+        payload_row = native_row(
+            connection,
+            "SELECT payload_json FROM events WHERE sequence = :1",
+            native_bindings((row["sequence"],)),
+        )
+        try:
+            if payload_row is None or type(payload_row["payload_json"]) is not str:
+                raise ValueError
+            payload_bytes += len(payload_row["payload_json"].encode("utf-8"))
+            if payload_bytes > MAX_PREPARATION_PAYLOAD_BYTES:
+                return reset("configuration_batch_overflow")
+            payload = to_json_compatible(
+                json.loads(
+                    payload_row["payload_json"],
+                    object_pairs_hook=json_object_without_duplicate_keys,
+                )
+            )
+            changed.update(preparation_change_keys(row["event_type"], row["source"], payload))
+        except ValueError, TypeError, KeyError:
+            return reset("configuration_invalid")
+    return ProfilePreparationChanges(current, frozenset(changed), False, None)

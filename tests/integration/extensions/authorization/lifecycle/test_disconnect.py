@@ -16,6 +16,7 @@ from tests.integration.extensions.authorization.discovery.test_discovery_attempt
     OAuthDiscoveryScenario,
     PendingVault,
 )
+from tests.support.substrate.home import sqlite_storage_provider
 
 
 class OAuthDisconnectTests(OAuthDiscoveryScenario, unittest.TestCase):
@@ -52,6 +53,7 @@ class OAuthDisconnectTests(OAuthDiscoveryScenario, unittest.TestCase):
         ):
             with self.assertRaises(ConnectionCommandError):
                 delete_connection(
+                    storage_provider=sqlite_storage_provider(self.home),
                     home=self.home,
                     connection_id=self.connection.connection_id,
                     command_origin="local.cli",
@@ -63,6 +65,7 @@ class OAuthDisconnectTests(OAuthDiscoveryScenario, unittest.TestCase):
                 )
             self.assertTrue(self.inspect().disconnect_requested)
             result = delete_connection(
+                storage_provider=sqlite_storage_provider(self.home),
                 home=self.home,
                 connection_id=self.connection.connection_id,
                 command_origin="local.cli",
@@ -75,7 +78,9 @@ class OAuthDisconnectTests(OAuthDiscoveryScenario, unittest.TestCase):
     def disconnect(self, vault):
         with patch.object(credential_custody, "default_secret_vault_registry", return_value=vault):
             return disconnect_oauth_authorization(
-                home=self.home, connection_id=self.connection.connection_id
+                storage_provider=sqlite_storage_provider(self.home),
+                home=self.home,
+                connection_id=self.connection.connection_id,
             )
 
     def test_uncertain_deletion_keeps_the_same_operation_and_proves_absence_on_resume(self):
@@ -186,7 +191,10 @@ class OAuthDisconnectTests(OAuthDiscoveryScenario, unittest.TestCase):
         ):
             with self.assertRaises(OAuthDisconnectUnavailable):
                 disconnect_oauth_authorization(
-                    home=self.home, connection_id=connection_id, expected_authorization=stale
+                    storage_provider=sqlite_storage_provider(self.home),
+                    home=self.home,
+                    connection_id=connection_id,
+                    expected_authorization=stale,
                 )
             self.assertEqual(self.inspect(), before)
         deleted, original = [], vault.delete_secret
@@ -216,12 +224,22 @@ class OAuthDisconnectTests(OAuthDiscoveryScenario, unittest.TestCase):
             patch("socket.getaddrinfo", side_effect=AssertionError("disconnect used network")),
         ):
             result = disconnect_oauth_authorization(
-                home=self.home, connection_id=connection_id, expected_authorization=expected
+                storage_provider=sqlite_storage_provider(self.home),
+                home=self.home,
+                connection_id=connection_id,
+                expected_authorization=expected,
             )
-            again = disconnect_oauth_authorization(home=self.home, connection_id=connection_id)
+            again = disconnect_oauth_authorization(
+                storage_provider=sqlite_storage_provider(self.home),
+                home=self.home,
+                connection_id=connection_id,
+            )
             with self.assertRaises(OAuthDisconnectUnavailable):
                 disconnect_oauth_authorization(
-                    home=self.home, connection_id=connection_id, expected_authorization=expected
+                    storage_provider=sqlite_storage_provider(self.home),
+                    home=self.home,
+                    connection_id=connection_id,
+                    expected_authorization=expected,
                 )
         self.assertEqual(result, again)
         self.assertEqual(result.lifecycle.state, "disconnected")
@@ -321,7 +339,7 @@ class LegacyToolCustodyRecoveryTests(unittest.TestCase):
         from tests.support.extensions.mcp_gateway import fault_server
 
         if sys.platform != "darwin":
-            self.skipTest("legacy process witness is explicitly macOS-only")
+            self.skipTest("stopped-owner process witness is explicitly macOS-only")
         OAuthRemoteToolExecutionTests.prepare(self, prepare_execution=False)
         self.f = RemoteFunctionToolExecutionTests()
         self.addCleanup(self.f.doCleanups)
@@ -334,21 +352,23 @@ class LegacyToolCustodyRecoveryTests(unittest.TestCase):
         )
         generation = self.h.binding.payload["host_generation_id"]
         code = """
-import http.server,json,sqlite3,sys,threading
-connection=sqlite3.connect(sys.argv[1])
+import http.server,json,sys,threading
+from pathlib import Path
+from branespace.bootstrap.storage.runtime import personal_storage_runtime
 class Handler(http.server.BaseHTTPRequestHandler):
  def do_GET(self):
   body=json.dumps({'runtime_generation_id':sys.argv[2]}).encode()
   self.send_response(200);self.end_headers();self.wfile.write(body)
  def log_message(self,*args):pass
-server=http.server.HTTPServer(('127.0.0.1',0),Handler)
-threading.Thread(target=server.serve_forever,daemon=True).start()
-print(server.server_port,flush=True)
-sys.stdin.readline()
-server.shutdown();server.server_close();connection.close()
+with personal_storage_runtime(Path(sys.argv[1])):
+ server=http.server.HTTPServer(('127.0.0.1',0),Handler)
+ threading.Thread(target=server.serve_forever,daemon=True).start()
+ print(server.server_port,flush=True)
+ sys.stdin.readline()
+ server.shutdown();server.server_close()
 """
         process = subprocess.Popen(
-            [sys.executable, "-B", "-c", code, str(database_path(self.h.home)), generation],
+            [sys.executable, "-B", "-c", code, str(self.h.home), generation],
             stdin=subprocess.PIPE,
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
@@ -365,7 +385,9 @@ server.shutdown();server.server_close();connection.close()
         from time import sleep
 
         owner_birth = oauth_writer_owner._macos_process_birth(process.pid)
-        while datetime.now(UTC).timestamp() < owner_birth[2] + 1:
+        guard = self.h.home / "config" / "core-runtime.lock"
+        guard_birth = int(guard.stat().st_birthtime)
+        while datetime.now(UTC).timestamp() < max(owner_birth[2], guard_birth) + 1:
             sleep(0.02)
         self.h.now = datetime.now(UTC).replace(microsecond=0)
         command = self.f.proposal(index=0)
@@ -386,7 +408,16 @@ server.shutdown();server.server_close();connection.close()
         invocation_id = original.reservation.payload["invocation_id"]
         from dataclasses import replace
 
+        from branespace.app.services.governance.connections.lifecycle.storage import (
+            connection_storage,
+        )
         from branespace.data_layer.sqlite.extensions.runtime.store import SQLiteRuntimeStore
+
+        provider = connection_storage(sqlite_storage_provider(self.h.home))
+
+        def recovery_inputs():
+            with provider.session(readonly=True) as storage, storage.read_snapshot():
+                return reconciliation._tool_recovery_inputs(storage, invocation_id)
 
         runtime = SQLiteRuntimeStore(self.h.connection)
         job = runtime.get_job(self.h.job.id)
@@ -395,9 +426,7 @@ server.shutdown();server.server_close();connection.close()
             patch.object(SQLiteRuntimeStore, "get_job", return_value=changed_job),
             self.assertRaises(ValueError),
         ):
-            reconciliation._legacy_tool_recovery_inputs(
-                self.h.connection, self.h.transactions, invocation_id
-            )
+            recovery_inputs()
         run = runtime.get_run(self.h.run.id)
         from uuid import uuid4
 
@@ -409,9 +438,7 @@ server.shutdown();server.server_close();connection.close()
             ),
             self.assertRaises(reconciliation.OAuthDiscoveryUnavailable),
         ):
-            reconciliation._legacy_tool_recovery_inputs(
-                self.h.connection, self.h.transactions, invocation_id
-            )
+            recovery_inputs()
         original_history = self.h.events.list_events_for_job_or_run(job_id=job.id, run_id=run.id)
         changed_history = tuple(
             replace(event, actor_id="foreign.actor")
@@ -425,10 +452,9 @@ server.shutdown();server.server_close();connection.close()
             ),
             self.assertRaises(reconciliation.OAuthDiscoveryUnavailable),
         ):
-            reconciliation._legacy_tool_recovery_inputs(
-                self.h.connection, self.h.transactions, invocation_id
-            )
+            recovery_inputs()
         arguments = dict(
+            storage_provider=sqlite_storage_provider(self.h.home),
             home=self.h.home,
             invocation_id=invocation_id,
             owner_pid=process.pid,
@@ -464,14 +490,25 @@ server.shutdown();server.server_close();connection.close()
         )
         self.assertEqual(self.f.invocation(), original)
         before_events = self.h.events.list_events()
-        # Release this fixture's SQLite handles: recovery must reject any other
-        # process still holding the same home, including this test process.
+        # End the fixture's mounted runtime before the external CLI takes
+        # exclusive home custody. Database handles do not prove process lifetime.
         import asyncio
 
         self.f.doCleanups()
         self.base.doCleanups()
         asyncio.run(self.h.mounted.stop())
         self.h.connection.close()
+        self.assertLess(
+            guard.stat().st_birthtime,
+            int(datetime.fromisoformat(original.dispatch["dispatched_at"]).timestamp()),
+        )
+        oauth_writer_owner._StoppedToolOwnerWitness(
+            home=self.h.home,
+            owner_pid=process.pid,
+            core_port=port,
+            runtime_generation=generation,
+            dispatched_at=original.dispatch["dispatched_at"],
+        )
         module_names = (
             "branespace.app.runtime.oauth.writer_owner",
             "branespace.app.services.governance.authorizations.lifecycle.reconciliation",

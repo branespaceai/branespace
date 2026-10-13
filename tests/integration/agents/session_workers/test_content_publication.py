@@ -12,6 +12,9 @@ from branespace.app.services.agents.conversations.messages.message_graph import 
 )
 from branespace.app.services.artifacts import import_artifact
 from branespace.bootstrap.adapters.object_store.local.store import LocalObjectStore
+from branespace.data_layer.sqlite.agents.conversation_turns.composition import (
+    SQLiteConversationStorageProvider,
+)
 from branespace.data_layer.sqlite.database.manager import connect_database, database_path
 from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
 from branespace.kernel.domain.agents.sessions.session_turns import new_worker_generation_id
@@ -121,6 +124,7 @@ class ContentPublicationDeletionTests(unittest.TestCase):
             )
         if producer == "message":
             return lambda: record_text_blocks_message_for_conversation(
+                storage_provider=SQLiteConversationStorageProvider(database_path(service.app_home)),
                 app_home=service.app_home,
                 conversation_id=session_id,
                 text_blocks=(TEXT,),
@@ -132,6 +136,7 @@ class ContentPublicationDeletionTests(unittest.TestCase):
                 plugin_source_roots=(CORE_PLUGIN_SOURCE_ROOT,),
                 text=TEXT,
                 command_origin="local.cli",
+                storage_provider=SQLiteConversationStorageProvider(database_path(service.app_home)),
             )
         if producer == "artifact":
             return lambda: import_artifact(
@@ -156,7 +161,7 @@ class ContentPublicationDeletionTests(unittest.TestCase):
         history = service.read_bounded_conversation_history(
             claimed=claimed,
             generation_id=generation,
-            authority_revalidator=lambda _: None,
+            authority_revalidator=lambda _, _scope: None,
         )
         fixture = begin_canonical_agent_run(
             app_home=service.app_home,

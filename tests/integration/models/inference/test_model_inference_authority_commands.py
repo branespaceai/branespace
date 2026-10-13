@@ -4,6 +4,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
+from branespace.app.runtime.storage.selection import select_core_storage
 from branespace.app.services.models.inference import (
     ModelInferenceAuthorityCommandError,
     grant_model_inference_authority,
@@ -36,6 +37,7 @@ class ModelInferenceAuthorityCommandTests(unittest.TestCase):
             app_home, plugin_source_root, call_log_path = scoped_fixture(root)
 
             result = grant_model_inference_authority(
+                storage_provider=select_core_storage(app_home).conversation_storage(),
                 home=app_home,
                 caller_plugin_id=SCOPED_MODEL_CALLER_PLUGIN_ID,
                 provider_id=SCOPED_MODEL_PROVIDER_ID,
@@ -81,6 +83,7 @@ class ModelInferenceAuthorityCommandTests(unittest.TestCase):
             root = Path(tmpdir)
             app_home, plugin_source_root, call_log_path = scoped_fixture(root)
             grant_model_inference_authority(
+                storage_provider=select_core_storage(app_home).conversation_storage(),
                 home=app_home,
                 caller_plugin_id=SCOPED_MODEL_CALLER_PLUGIN_ID,
                 provider_id=SCOPED_MODEL_PROVIDER_ID,
@@ -109,6 +112,7 @@ class ModelInferenceAuthorityCommandTests(unittest.TestCase):
             app_home, plugin_source_root, _ = scoped_fixture(root)
 
             first = grant_model_inference_authority(
+                storage_provider=select_core_storage(app_home).conversation_storage(),
                 home=app_home,
                 caller_plugin_id=SCOPED_MODEL_CALLER_PLUGIN_ID,
                 provider_id=SCOPED_MODEL_PROVIDER_ID,
@@ -117,6 +121,7 @@ class ModelInferenceAuthorityCommandTests(unittest.TestCase):
                 plugin_source_roots=(plugin_source_root,),
             )
             second = grant_model_inference_authority(
+                storage_provider=select_core_storage(app_home).conversation_storage(),
                 home=app_home,
                 caller_plugin_id=SCOPED_MODEL_CALLER_PLUGIN_ID,
                 provider_id=SCOPED_MODEL_PROVIDER_ID,
@@ -125,6 +130,7 @@ class ModelInferenceAuthorityCommandTests(unittest.TestCase):
                 plugin_source_roots=(plugin_source_root,),
             )
             revoked = revoke_model_inference_authority(
+                storage_provider=select_core_storage(app_home).conversation_storage(),
                 home=app_home,
                 caller_plugin_id=SCOPED_MODEL_CALLER_PLUGIN_ID,
                 provider_id=SCOPED_MODEL_PROVIDER_ID,
@@ -133,6 +139,7 @@ class ModelInferenceAuthorityCommandTests(unittest.TestCase):
                 plugin_source_roots=(plugin_source_root,),
             )
             third = grant_model_inference_authority(
+                storage_provider=select_core_storage(app_home).conversation_storage(),
                 home=app_home,
                 caller_plugin_id=SCOPED_MODEL_CALLER_PLUGIN_ID,
                 provider_id=SCOPED_MODEL_PROVIDER_ID,
@@ -155,6 +162,7 @@ class ModelInferenceAuthorityCommandTests(unittest.TestCase):
             root = Path(tmpdir)
             app_home, plugin_source_root, call_log_path = scoped_fixture(root)
             granted = grant_model_inference_authority(
+                storage_provider=select_core_storage(app_home).conversation_storage(),
                 home=app_home,
                 caller_plugin_id=SCOPED_MODEL_CALLER_PLUGIN_ID,
                 provider_id=SCOPED_MODEL_PROVIDER_ID,
@@ -164,6 +172,7 @@ class ModelInferenceAuthorityCommandTests(unittest.TestCase):
             )
 
             revoked = revoke_model_inference_authority(
+                storage_provider=select_core_storage(app_home).conversation_storage(),
                 home=app_home,
                 caller_plugin_id=SCOPED_MODEL_CALLER_PLUGIN_ID,
                 provider_id=SCOPED_MODEL_PROVIDER_ID,
@@ -200,6 +209,7 @@ class ModelInferenceAuthorityCommandTests(unittest.TestCase):
             app_home, plugin_source_root, _ = scoped_fixture(root)
 
             result = revoke_model_inference_authority(
+                storage_provider=select_core_storage(app_home).conversation_storage(),
                 home=app_home,
                 caller_plugin_id=SCOPED_MODEL_CALLER_PLUGIN_ID,
                 provider_id=SCOPED_MODEL_PROVIDER_ID,
@@ -224,6 +234,7 @@ class ModelInferenceAuthorityCommandTests(unittest.TestCase):
                 "caller plugin does not require model.infer",
             ):
                 grant_model_inference_authority(
+                    storage_provider=select_core_storage(app_home).conversation_storage(),
                     home=app_home,
                     caller_plugin_id=NON_MODEL_CALLER_PLUGIN_ID,
                     provider_id=SCOPED_MODEL_PROVIDER_ID,
@@ -237,6 +248,7 @@ class ModelInferenceAuthorityCommandTests(unittest.TestCase):
                 "caller plugin is not active",
             ):
                 grant_model_inference_authority(
+                    storage_provider=select_core_storage(app_home).conversation_storage(),
                     home=app_home,
                     caller_plugin_id="ai.branespace.fixture.missing_caller",
                     provider_id=SCOPED_MODEL_PROVIDER_ID,
@@ -255,6 +267,7 @@ class ModelInferenceAuthorityCommandTests(unittest.TestCase):
                 "model provider is not active for model.infer",
             ):
                 grant_model_inference_authority(
+                    storage_provider=select_core_storage(app_home).conversation_storage(),
                     home=app_home,
                     caller_plugin_id=SCOPED_MODEL_CALLER_PLUGIN_ID,
                     provider_id="ai.branespace.fixture.missing_provider.default",
@@ -273,6 +286,7 @@ class ModelInferenceAuthorityCommandTests(unittest.TestCase):
                 "model provider is not active for model.infer",
             ):
                 grant_model_inference_authority(
+                    storage_provider=select_core_storage(app_home).conversation_storage(),
                     home=app_home,
                     caller_plugin_id=SCOPED_MODEL_CALLER_PLUGIN_ID,
                     provider_id=provider_id,
@@ -288,6 +302,7 @@ class ModelInferenceAuthorityCommandTests(unittest.TestCase):
 
             with self.assertRaises(ModelInferenceAuthorityCommandError):
                 grant_model_inference_authority(
+                    storage_provider=select_core_storage(app_home).conversation_storage(),
                     home=app_home,
                     caller_plugin_id=SCOPED_MODEL_CALLER_PLUGIN_ID,
                     provider_id=SCOPED_MODEL_PROVIDER_ID,

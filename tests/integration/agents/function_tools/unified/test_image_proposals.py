@@ -19,6 +19,7 @@ from tests.integration.agents.function_tool_preparation.coordinators import (
 )
 from tests.integration.agents.function_tool_preparation.coordinators import test_native as native
 from tests.integration.agents.function_tool_preparation.profiles import test_preparation as profile
+from tests.support.substrate.home import sqlite_storage_provider
 
 WORKER = """
 from branespace.plugin_api.contracts.model_infer_tools_v1 import ModelAssistantOutput
@@ -179,7 +180,9 @@ class UnifiedImageProposalTests(unittest.TestCase):
         self.assertEqual(
             json.loads(exchange[1]["arguments_canonical_json"])["display_name"], "synthetic.png"
         )
-        observed = inspect_function_tool_run(home=h.home, job_id=result.job_id)
+        observed = inspect_function_tool_run(
+            storage_provider=sqlite_storage_provider(h.home), home=h.home, job_id=result.job_id
+        )
         moves = h.store.list_moves_for_run(observed["record"]["run_id"])
         self.assertEqual(
             [move.move_type for move in moves],

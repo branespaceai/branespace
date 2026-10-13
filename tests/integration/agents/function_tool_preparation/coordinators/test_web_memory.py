@@ -44,6 +44,7 @@ from tests.integration.agents.function_tool_preparation.submissions import (
     test_web_controls as http_fixture,
 )
 from tests.integration.agents.function_tools.profiles.test_http_presets import AUTHORIZATION
+from tests.support.substrate.home import sqlite_storage_provider
 
 
 class FunctionToolWebMemoryHttpTests(unittest.TestCase):
@@ -276,7 +277,11 @@ class FunctionToolWebMemoryHttpTests(unittest.TestCase):
         completed = self.http.f.f.sessions.get_session(session_id=self.http.f.f.session_id).turns[
             -1
         ]
-        inspected = inspect_function_tool_run(home=self.http.h.home, job_id=completed.job_id)
+        inspected = inspect_function_tool_run(
+            storage_provider=sqlite_storage_provider(self.http.h.home),
+            home=self.http.h.home,
+            job_id=completed.job_id,
+        )
         self.assertEqual(inspected["classification"], "completed", inspected)
         self.assertEqual(inspected["record"]["move_count"], 4)
         self.assertEqual(inspected["record"]["known_attempt_count"], 1)

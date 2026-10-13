@@ -36,6 +36,7 @@ from tests.integration.domain_records.test_domain_record_commands import (
     _write_plugin,
 )
 from tests.support.plugins.lifecycle import initialized_home, install_enable_activate_plugin
+from tests.support.substrate.home import sqlite_storage_provider
 
 
 class LocalDomainRecordAuthorityFenceTests(unittest.TestCase):
@@ -43,6 +44,7 @@ class LocalDomainRecordAuthorityFenceTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temporary:
             home, roots, _, _, expected = self._fixture(Path(temporary))
             ceremony = DomainRecordAuthorityCeremony(
+                storage_provider=sqlite_storage_provider(home),
                 app_home=home,
                 plugin_source_roots=roots,
                 mounted_runtime=None,
@@ -132,7 +134,13 @@ class LocalDomainRecordAuthorityFenceTests(unittest.TestCase):
         install_enable_activate_plugin(home, PLUGIN_ID, source_root)
         roots = (source_root,)
         records = list_activated_domain_record_types(app_home=home, plugin_source_roots=roots)
-        selected = authority.resolve_domain_record_authority(app_home=home, activated=records[0])
+        with (
+            sqlite_storage_provider(home).session(readonly=True) as session,
+            session.read_snapshot(),
+        ):
+            selected = authority.resolve_domain_record_authority(
+                app_home=home, activated=records[0], storage_session=session
+            )
         expected = {
             "mode_id": selected.mode.id,
             "settings_revision": selected.settings_revision,
@@ -193,7 +201,7 @@ class ExternalDomainRecordAuthorityFenceTests(_ExternalAuthorityInvocationFixtur
         )
         with patch.object(
             admission,
-            "resolve_global_default_connection",
+            "resolve_global_default_connection_in_session",
             return_value=replacement_default,
         ):
             self.scope = self._inspect(settings_revision=SETTINGS_REVISION).scope

@@ -1,0 +1,161 @@
+"""Installed CRM tools and an actual worker against either native Core store."""
+
+import json
+from dataclasses import replace
+from unittest.mock import patch
+
+from branespace.app.services.agents.runs.function_tools.execution.host_session import (
+    FunctionToolWorkerHostSession,
+)
+from branespace.app.services.agents.sessions.runtime.function_tool_execution import (
+    execute_function_tool_cli_turn,
+)
+from branespace.app.services.extensions.domain_records.authority import CoreLocalRecordStorage
+from branespace.app.services.extensions.domain_records.catalog import (
+    list_activated_domain_record_types,
+)
+from branespace.app.services.extensions.domain_records.queries import (
+    query_domain_records,
+    read_domain_record,
+)
+from branespace.app.services.extensions.domain_records.tool_service import (
+    prepare_domain_record_service,
+)
+from branespace.app.services.governance.identity.local import initialize_local_identity_in_session
+from tests.integration.agents.function_tool_approval.worker.test_remote_worker import FINAL
+from tests.integration.agents.function_tool_preparation.storage import fixture
+from tests.integration.agents.function_tools.profiles import test_business_plugin_dml as business
+from tests.integration.agents.function_tools.profiles.test_saved_presets import ORIGIN, TIME
+from tests.integration.agents.function_tools.profiles.test_tool_options import QUERY
+from tests.integration.extensions.plugin_views.tool_result_fixture import ToolResultFixture
+
+
+class SelectedRecordToolFixture(ToolResultFixture):
+    def setup_records(self, setup):
+        for name in ("crm.simple", "erp.simple"):
+            self.assertTrue((business.SIBLINGS / name / "plugin.json").is_file())
+        with patch.object(
+            business.fixture.FunctionToolOptionsTests, "setUp", business.business_setup
+        ):
+            self.setup_worker(setup)
+        with self.provider.session() as session, session.transaction() as scope:
+            initialize_local_identity_in_session(session, scope=scope)
+        catalog = self.catalog()
+        options = catalog.issue(**QUERY)
+        choices = [item.binding_id for item in options.options if item.public_name == "crm_dml"]
+        self.assertEqual(len(choices), 1, [item.public_name for item in options.options])
+        bindings = catalog.resolve(
+            tool_options_snapshot_id=options.tool_options_snapshot_id,
+            binding_ids=choices,
+            **QUERY,
+        )
+        self.document = replace(self.document, function_tool_bindings=bindings)
+        with self.provider.session() as session:
+            self.preset = (
+                fixture.preset_service(session)
+                .replace(
+                    preset_id=self.preset.preset_id,
+                    expected_revision=self.preset.revision,
+                    document=self.document,
+                    timestamp=TIME,
+                    **ORIGIN,
+                )
+                .record
+            )
+        (self.binding,) = self.preset.document.function_tool_bindings.bindings
+        self.assertEqual(self.binding.payload["public_name"], "crm_dml")
+        self.records = CoreLocalRecordStorage(self.home, provider=self.reopen())
+        with self.records.snapshot() as session:
+            self.record_type = next(
+                record
+                for record in list_activated_domain_record_types(
+                    app_home=self.home, plugin_source_roots=(self.root,), storage_session=session
+                )
+                if record.declaration.record_type_id == "crm.contact.v2"
+            )
+
+    def record_arguments(self, *, storage=None):
+        return dict(
+            app_home=self.home,
+            plugin_source_roots=(self.root,),
+            storage=self.records if storage is None else storage,
+            declaring_plugin_id=self.record_type.declaring_plugin_id,
+            record_type_id=self.record_type.declaration.record_type_id,
+            declaration_digest=self.record_type.declaration_digest,
+        )
+
+    def read_contacts(self):
+        return query_domain_records(**self.record_arguments(), limit=50, cursor=None)
+
+    def read_contact(self, record_id):
+        return read_domain_record(**self.record_arguments(), record_id=record_id)
+
+    def prepare_record_service(self, *, provider=None):
+        return prepare_domain_record_service(
+            home=self.home,
+            plugin_source_roots=(self.root,),
+            mounted_runtime=self.mounted,
+            provider_plugin_id=self.record_type.declaring_plugin_id,
+            scope={
+                "record_access": [
+                    {
+                        "record_type_id": "crm.contact.v2",
+                        "operations": [
+                            "describe",
+                            "query",
+                            "read",
+                            "create",
+                            "replace",
+                            "tombstone",
+                        ],
+                    }
+                ]
+            },
+            storage_provider=self.reopen() if provider is None else provider,
+        )
+
+    def tool_settlements(self):
+        with self.reopen().session(readonly=True) as session, session.read_snapshot():
+            return session.events.list_events_by_type(
+                event_types=("kernel.agent_tool.invocation.settled",)
+            )
+
+    def run_statements(self, statements, *, decision=True):
+        custody = self.consume()
+        original = FunctionToolWorkerHostSession.invoke_bound_tool_model_inference
+        self.displays, self.model_responses = [], []
+
+        def model(host, **values):
+            index = len(self.model_responses)
+            if index < len(statements):
+                statement = statements[index]
+                if callable(statement):
+                    statement = statement()
+                response = {
+                    "schema_version": 1,
+                    "response_kind": "tool_proposal",
+                    "proposal": {
+                        "tool_alias": self.binding.definition.payload["tool_alias"],
+                        "arguments_json": json.dumps({"statement_json": json.dumps(statement)}),
+                    },
+                }
+            else:
+                response = FINAL
+            self.model_responses.append(response)
+            self.source.control.write_text(json.dumps(response))
+            return original(host, **values)
+
+        with (
+            patch.object(FunctionToolWorkerHostSession, "invoke_bound_tool_model_inference", model),
+            self.terminal(decision),
+        ):
+            self.result_turn = execute_function_tool_cli_turn(custody)
+        return self.result_turn
+
+
+def insert_contact():
+    return dict(
+        operation="insert",
+        record_type_id="crm.contact.v2",
+        document={"full_name": "Selected private contact", "lifecycle_stage": "lead"},
+    )

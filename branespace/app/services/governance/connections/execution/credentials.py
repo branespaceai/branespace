@@ -4,10 +4,6 @@ from __future__ import annotations
 
 from branespace.app.services.governance.secrets.mcp_bearer_response import McpBearerResponseCustody
 from branespace.bootstrap.adapters.secrets.registry import default_secret_vault_registry
-from branespace.data_layer.sqlite.governance.connections.recipient_acceptance import (
-    SQLiteRecipientAcceptanceStore,
-)
-from branespace.data_layer.sqlite.governance.connections.store import SQLiteConnectionStore
 from branespace.kernel.domain.substrate.connections import connection_binding_digest
 from branespace.kernel.domain.substrate.secrets import SecretRef
 from branespace.kernel.domain.tools.agent.values.primitives import MAX_RESULT_BYTES
@@ -54,14 +50,11 @@ def require_tool_bearer_current(context):
     if current.dispatch is None or current.settlement is not None:
         raise ValueError("tool_bearer_unavailable")
     if current.reservation.approval.payload["authentication_class"] == "oauth_bearer":
-        from branespace.data_layer.sqlite.governance.authorizations.resource_use import (
-            require_resource_reservation,
-        )
-
         journal = context._owner._journal
-        require_resource_reservation(
-            journal._store._connection, journal._transactions, current.reservation, kind="tool"
-        )
+        storage = journal._storage
+        with storage.read_snapshot():
+            journal._require_storage()
+            journal._store.require_oauth_fence(current.reservation)
     context._require_live()
 
 
@@ -83,9 +76,12 @@ def _read_bearer(context, selected):
             return material.take_access_token()
         finally:
             material.close()
-    connection, revision = SQLiteConnectionStore(
-        context._owner._admission._connection
-    ).get_active_with_event_revision(selected.connection_id)
+    journal = context._owner._journal
+    storage = journal._storage
+    with storage.read_snapshot():
+        journal._require_storage()
+        connections = storage.connections
+        connection, revision = connections.get_active_with_event_revision(selected.connection_id)
     if (
         revision != selected.connection_revision
         or connection_binding_digest(connection) != selected.connection_binding_digest
@@ -101,11 +97,10 @@ def _read_bearer(context, selected):
 def _invalidate(context, expected):
     """Fence the exact recipient without manufacturing a known tool settlement."""
     journal = context._owner._journal
-    recipients = SQLiteRecipientAcceptanceStore(
-        journal._store._connection, transactions=journal._transactions
-    )
+    storage = journal._storage
+    recipients = storage.recipient_acceptance
     try:
-        with journal._transactions.transaction() as scope:
+        with journal._transaction() as scope:
             expected_operation = journal.inspect(context._seal)
             current = journal._store.get(expected_operation.reservation.payload["invocation_id"])
             if (
@@ -115,10 +110,6 @@ def _invalidate(context, expected):
             ):
                 raise ValueError("tool_bearer_unavailable")
             if expected is None:
-                from branespace.data_layer.sqlite.governance.authorizations.resource_use import (
-                    inspect_tool_recipient_rejection,
-                    invalidate_tool_recipient,
-                )
 
                 def proved(observed):
                     if (
@@ -128,30 +119,28 @@ def _invalidate(context, expected):
                     ):
                         raise ValueError("tool_bearer_unavailable")
 
-                invalidated = invalidate_tool_recipient(
-                    journal._store._connection,
-                    journal._transactions,
+                invalidated = journal._store.invalidate_oauth_recipient(
                     scope=scope,
                     expected=current,
                     require_evidence=proved,
                 )
             else:
                 invalidated = recipients.invalidate(scope=scope, expected=expected)
-        if (
-            expected is None
-            and inspect_tool_recipient_rejection(
-                journal._store._connection,
-                journal._transactions,
-                current.reservation.payload["invocation_id"],
-            )
-            != invalidated
-        ):
-            raise ValueError("tool_bearer_invalidation_unknown")
-        if (
-            expected is not None
-            and recipients.get(expected.payload["acceptance_id"]) != invalidated
-        ):
-            raise ValueError("tool_bearer_invalidation_unknown")
+        with storage.read_snapshot():
+            journal._require_storage()
+            if (
+                expected is None
+                and journal._store.inspect_oauth_recipient_rejection(
+                    current.reservation.payload["invocation_id"]
+                )
+                != invalidated
+            ):
+                raise ValueError("tool_bearer_invalidation_unknown")
+            if (
+                expected is not None
+                and recipients.get(expected.payload["acceptance_id"]) != invalidated
+            ):
+                raise ValueError("tool_bearer_invalidation_unknown")
     except Exception:
         # No response or later credential release may depend on an unconfirmed fence.
         context._owner._closed.set()

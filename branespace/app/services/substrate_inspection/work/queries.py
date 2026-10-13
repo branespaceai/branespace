@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import base64
 import json
-from contextlib import closing
 from dataclasses import replace
 from pathlib import Path
 
@@ -10,16 +9,13 @@ from branespace.app.services.memory.revectorizations.operator.queries import (
     project_memory_revectorization_status,
 )
 from branespace.app.services.relevance.maintenance.operator import project_index_work_progress
-from branespace.data_layer.sqlite.database.manager import connect_readonly_database, database_path
-from branespace.data_layer.sqlite.substrate.work.queries import (
-    BackgroundWorkSource,
-    read_background_work_snapshot,
-)
 from branespace.kernel.domain.agents.runs.agent_run_primitives import AGENT_RUN_JOB_TYPE
 from branespace.kernel.domain.relevance.host_projection_jobs import (
     RelevanceHostProjectionJobAuthorization,
     RelevanceHostProjectionJobMetadata,
 )
+from branespace.kernel.ports.agents.conversation_storage import ConversationStorageProvider
+from branespace.kernel.ports.substrate.notifications import BackgroundWorkSource
 
 from .dtos import (
     BackgroundWorkInvalidRequest,
@@ -31,21 +27,27 @@ from .dtos import (
 
 
 def read_background_work(
-    home: Path, *, limit: int = 50, cursor: str | None = None
+    home: Path,
+    *,
+    limit: int = 50,
+    cursor: str | None = None,
+    storage_provider: ConversationStorageProvider,
+    expected_history=None,
 ) -> BackgroundWorkPage:
     """Read ongoing owner records, not a scheduler or a claim about process liveness."""
     if not isinstance(home, Path) or type(limit) is not int or not 1 <= limit <= 100:
         raise BackgroundWorkInvalidRequest("Background work page input is invalid.")
     after = _decode_cursor(cursor)
     try:
-        with closing(connect_readonly_database(database_path(home))) as connection:
-            snapshot = read_background_work_snapshot(
-                connection,
+        with storage_provider.session(readonly=True) as storage, storage.read_snapshot():
+            history = storage.history.require_current(expected_history)
+            snapshot = storage.background_work.read_snapshot(
                 limit=limit,
                 after=after,
                 authority_scope=f"app_home:{home.expanduser().resolve()}",
             )
-        items = tuple(_project(source) for source in snapshot.sources)
+            items = tuple(_project(source) for source in snapshot.sources)
+            storage.history.require_current(history)
         next_cursor = None
         if snapshot.has_more:
             last = snapshot.sources[-1]

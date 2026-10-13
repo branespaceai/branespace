@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
+from branespace.app.services.extensions.runtime import PluginRuntimeLoadingResult
 from branespace.app.services.memory.operation_authority.authority_commands import (
     _grant_prepared_memory_operation_authority,
 )
@@ -19,18 +20,21 @@ from branespace.app.services.memory.operation_coordination.plans.models import (
     PreparedMemoryRecallParticipant,
     PreparedMemoryRecallPlan,
 )
+from branespace.kernel.ports.agents.conversation_storage import ConversationStorageProvider
 
 __all__: tuple[str, ...] = ()
 
 
 def _grant_sequential_memory_profile_pair_authority(
     *,
+    storage_provider: ConversationStorageProvider,
     home: Path | None,
     execution_identity: _MemoryProfileCallerExecutionIdentity,
     recall_plan: PreparedMemoryRecallPlan,
     observe_plan: PreparedMemoryObservePlan,
     command_origin: str | None,
     actor_id: str | None = None,
+    runtime_snapshot: PluginRuntimeLoadingResult,
 ) -> tuple[
     MemoryOperationAuthorityCommandResult,
     MemoryOperationAuthorityCommandResult,
@@ -62,20 +66,24 @@ def _grant_sequential_memory_profile_pair_authority(
         ):
             raise RuntimeError("sequential Memory pair authority unavailable")
         recall = _grant_prepared_memory_operation_authority(
+            storage_provider=storage_provider,
             home=home,
             prepared=recall_plan.participants[0],
             command_origin=command_origin,
             actor_id=actor_id,
+            runtime_snapshot=runtime_snapshot,
         )
         execution_identity._revalidate_pair_structure(
             recall_plan=recall_plan,
             observe_plan=observe_plan,
         )
         observe = _grant_prepared_memory_operation_authority(
+            storage_provider=storage_provider,
             home=home,
             prepared=observe_plan.participants[0],
             command_origin=command_origin,
             actor_id=actor_id,
+            runtime_snapshot=runtime_snapshot,
         )
         execution_identity._revalidate_pair_structure(
             recall_plan=recall_plan,

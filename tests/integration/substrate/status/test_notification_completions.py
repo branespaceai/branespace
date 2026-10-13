@@ -12,9 +12,7 @@ from branespace.app.services.governance.notifications.completions import (
     publish_agent_turn_completion,
     publish_index_completion,
 )
-from branespace.app.services.governance.notifications.publication import (
-    notification_service_for_connection,
-)
+from branespace.app.services.governance.notifications.storage import notification_session
 from branespace.data_layer.sqlite.database.manager import connect_database, database_path
 from branespace.kernel.domain.agents.sessions.session_turns import (
     AgentSessionTurnState,
@@ -35,6 +33,7 @@ from tests.support.agents.runs.session_service import (
     configured_service,
     create_and_submit,
 )
+from tests.support.substrate.home import sqlite_storage_provider
 
 PUBLICATION = (
     "branespace.app.services.governance.notifications.completions.publish_core_notification"
@@ -42,8 +41,7 @@ PUBLICATION = (
 
 
 def notices(home):
-    with closing(connect_database(database_path(home))) as connection:
-        service, _, _ = notification_service_for_connection(connection)
+    with notification_session(sqlite_storage_provider(home), readonly=True) as (service, _):
         return service.list_page().items
 
 
@@ -96,13 +94,13 @@ class AgentCompletionNotificationTests(unittest.TestCase):
         )
         self.assertNotIn("Completed question", notice.body)
         self.assertNotIn("Completed answer", notice.body)
-        publish_agent_turn_completion(self.home, completed.turn_id)
+        publish_agent_turn_completion(
+            completed.turn_id, storage_provider=sqlite_storage_provider(self.home)
+        )
         self.assertEqual(notices(self.home), first)
-        with closing(connect_database(database_path(self.home))) as connection:
-            service, transactions, store = notification_service_for_connection(connection)
-            with transactions.transaction():
-                store.rebuild()
-            self.assertEqual(service.list_page().items, first)
+        with sqlite_storage_provider(self.home).session() as session, session.transaction():
+            session.notifications.rebuild()
+        self.assertEqual(notices(self.home), first)
 
     def test_queued_cancellation_is_notified_once_and_never_dispatches(self):
         submitted = self.submit()
@@ -148,7 +146,9 @@ class AgentCompletionNotificationTests(unittest.TestCase):
         publish.assert_called_once()
         self.assertIs(failed.state, AgentSessionTurnState.FAILED)
         self.assertEqual(notices(self.home), ())
-        publish_agent_turn_completion(self.home, submitted.turn_id)
+        publish_agent_turn_completion(
+            submitted.turn_id, storage_provider=sqlite_storage_provider(self.home)
+        )
         first = notices(self.home)
         self.assertEqual(len(first), 1)
         self.assertEqual(first[0].severity, "error")
@@ -169,7 +169,9 @@ class AgentCompletionNotificationTests(unittest.TestCase):
                 (submitted.turn_id,),
             )
         with patch(PUBLICATION) as publish:
-            publish_agent_turn_completion(self.home, submitted.turn_id)
+            publish_agent_turn_completion(
+                submitted.turn_id, storage_provider=sqlite_storage_provider(self.home)
+            )
         publish.assert_not_called()
         self.assertEqual(notices(self.home), ())
 
@@ -205,7 +207,10 @@ class IndexCompletionNotificationTests(unittest.TestCase):
             {(item.target_type, item.target_id) for item in first[0].evidence},
         )
         requests = len(self.owner.requests)
-        publish_index_completion(self.home, self.record.job_id)
+        publish_index_completion(
+            self.record.job_id,
+            storage_provider=sqlite_storage_provider(self.home),
+        )
         self.assertEqual(notices(self.home), first)
         self.assertIs(self.owner.run_once().state, RelevanceHostProjectionMaintenanceState.IDLE)
         self.assertEqual(len(self.owner.requests), requests)
@@ -218,7 +223,10 @@ class IndexCompletionNotificationTests(unittest.TestCase):
         self.assertIs(self.fixture._job(self.record.job_id).state, JobState.COMPLETED)
         self.assertEqual(notices(self.home), ())
         self.assertIs(self.owner.run_once().state, RelevanceHostProjectionMaintenanceState.IDLE)
-        publish_index_completion(self.home, self.record.job_id)
+        publish_index_completion(
+            self.record.job_id,
+            storage_provider=sqlite_storage_provider(self.home),
+        )
         self.assertEqual(len(notices(self.home)), 1)
         self.assertEqual(len(self.owner.requests), 2)
 

@@ -1,0 +1,119 @@
+"""Installed Shell endpoint reservation, readiness, and per-home lock custody."""
+
+from __future__ import annotations
+
+import http.client
+import os
+import socket
+import stat
+import time
+from pathlib import Path
+
+from branespace.bootstrap.home.paths import ensure_home
+
+from .processes import (
+    WEB_SHELL_PROCESS_POLL_SECONDS,
+    WebShellLaunchError,
+    WebShellRuntimeAlreadyActiveError,
+    _close_quietly,
+)
+
+WEB_SHELL_STARTUP_TIMEOUT_SECONDS = 30.0
+WEB_SHELL_PROBE_TIMEOUT_SECONDS = 5.0
+MAX_PROBE_BODY_BYTES = 1024 * 1024
+WEB_SHELL_RUNTIME_LOCK_FILENAME = "installed-runtime.lock"
+
+
+def _reserve_loopback_listener(port: int = 0, *, reuse_address: bool = False) -> socket.socket:
+    if type(port) is not int or not 0 <= port <= 65535:
+        raise WebShellLaunchError("reserved loopback port is invalid.")
+    listener = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    try:
+        listener.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, int(reuse_address))
+        listener.bind(("127.0.0.1", port))
+        listener.set_inheritable(False)
+        address = listener.getsockname()
+        if address[0] != "127.0.0.1" or not 1 <= address[1] <= 65535:
+            raise WebShellLaunchError("reserved loopback listener is invalid.")
+        return listener
+    except BaseException:
+        listener.close()
+        raise
+
+
+def _reserve_different_loopback_listener(prior_port: int) -> socket.socket:
+    if type(prior_port) is not int or not 1 <= prior_port <= 65535:
+        raise WebShellLaunchError("prior Shell port is invalid.")
+    for _attempt in range(8):
+        listener = _reserve_loopback_listener()
+        if listener.getsockname()[1] != prior_port:
+            return listener
+        listener.close()
+    raise WebShellLaunchError("a different Shell origin could not be reserved.")
+
+
+def _probe_shell(port: int) -> None:
+    deadline = time.monotonic() + WEB_SHELL_STARTUP_TIMEOUT_SECONDS
+    for target in ("/", "/api/v1/status"):
+        while True:
+            connection = http.client.HTTPConnection(
+                "127.0.0.1",
+                port,
+                timeout=WEB_SHELL_PROBE_TIMEOUT_SECONDS,
+            )
+            try:
+                connection.request(
+                    "GET",
+                    target,
+                    headers={"Host": f"127.0.0.1:{port}"},
+                )
+                response = connection.getresponse()
+                body = response.read(MAX_PROBE_BODY_BYTES + 1)
+                if response.status == 200 and len(body) <= MAX_PROBE_BODY_BYTES:
+                    break
+            except ConnectionError, OSError, TimeoutError, http.client.HTTPException:
+                pass
+            finally:
+                connection.close()
+            if time.monotonic() >= deadline:
+                raise WebShellLaunchError("Web Shell readiness probe failed.")
+            time.sleep(WEB_SHELL_PROCESS_POLL_SECONDS)
+
+
+def _acquire_installed_runtime_lock(home: Path) -> int:
+    if os.name != "posix":
+        raise WebShellLaunchError("installed Web Shell runtime locking is unsupported.")
+    try:
+        import fcntl
+    except ImportError:
+        raise WebShellLaunchError("installed Web Shell runtime locking is unsupported.") from None
+    app_home = ensure_home(home)
+    config = app_home / "config"
+    flags = os.O_RDWR | os.O_CREAT | os.O_CLOEXEC | os.O_NOFOLLOW
+    try:
+        descriptor = os.open(
+            config / WEB_SHELL_RUNTIME_LOCK_FILENAME,
+            flags,
+            0o600,
+        )
+        os.fchmod(descriptor, 0o600)
+        status = os.fstat(descriptor)
+        if (
+            not stat.S_ISREG(status.st_mode)
+            or stat.S_IMODE(status.st_mode) != 0o600
+            or status.st_nlink != 1
+            or hasattr(os, "getuid")
+            and status.st_uid != os.getuid()
+        ):
+            raise WebShellLaunchError("installed Web Shell runtime lock is invalid.")
+        try:
+            fcntl.flock(descriptor, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            raise WebShellRuntimeAlreadyActiveError(
+                "installed Web Shell runtime is already active."
+            ) from None
+        return descriptor
+    except BaseException:
+        if "descriptor" in locals():
+            _close_quietly(descriptor)
+        raise

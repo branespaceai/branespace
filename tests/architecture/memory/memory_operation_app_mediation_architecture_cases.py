@@ -78,10 +78,18 @@ class _MemoryOperationAppMediationArchitectureCases:
             if isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef)
         }
         expected_functions = {
-            "_inspect_memory_observe_plan_authority": ("app_home", "plan"),
-            "_inspect_memory_recall_plan_authority": ("app_home", "plan"),
-            "_require_current_memory_observe_authority": ("app_home", "participant"),
-            "_require_current_memory_recall_authority": ("app_home", "participant"),
+            "_inspect_memory_observe_plan_authority": ("app_home", "runtime_snapshot", "plan"),
+            "_inspect_memory_recall_plan_authority": ("app_home", "runtime_snapshot", "plan"),
+            "_require_current_memory_observe_authority": (
+                "app_home",
+                "runtime_snapshot",
+                "participant",
+            ),
+            "_require_current_memory_recall_authority": (
+                "app_home",
+                "runtime_snapshot",
+                "participant",
+            ),
         }
         self.assertIn("__all__: tuple[str, ...] = ()", source)
         self.assertEqual(
@@ -164,6 +172,8 @@ class _MemoryOperationAppMediationArchitectureCases:
                 "operation_id",
                 "parent_operation_id",
                 "participant",
+                "participant_snapshot",
+                "runtime_snapshot",
             ),
             "_record_memory_operation_outcome": (
                 "intent",
@@ -177,6 +187,8 @@ class _MemoryOperationAppMediationArchitectureCases:
                 "operation_id",
                 "parent_operation_id",
                 "participant",
+                "participant_snapshot",
+                "runtime_snapshot",
             ),
         }
         self.assertIn("__all__: tuple[str, ...] = ()", source)
@@ -609,7 +621,7 @@ class _MemoryOperationAppMediationArchitectureCases:
                 ),
                 (
                     "_run_memory_recall_profile_participant",
-                    "participant.handler.handler",
+                    "metadata.handler.handler",
                     ("request", "provider_context"),
                     (),
                 ),

@@ -190,11 +190,13 @@ def _core_descendants(pid):
 class _StoppedToolOwnerWitness:
     """One live-captured owner; not serializable and not remote-outcome evidence."""
 
-    def __init__(self, *, home, owner_pid, core_port, runtime_generation):
+    def __init__(self, *, home, owner_pid, core_port, runtime_generation, dispatched_at):
         import http.client
         import json
         from threading import get_ident
 
+        from branespace.bootstrap.storage.runtime import RUNTIME_LOCK_FILENAME
+        from branespace.kernel.domain.tools.agent.values.primitives import tool_timestamp
         from branespace.plugin_api.contracts.connection_authorization_oauth_v1._protocol.values import (
             identity,
         )
@@ -206,11 +208,26 @@ class _StoppedToolOwnerWitness:
         self.birth = _macos_process_birth(owner_pid)
         if self.birth is None or _core_listener_pids(core_port) != {owner_pid}:
             raise StoppedToolOwnerUnavailable
-        database = home / "data" / "branespace.sqlite3"
-        status = database.lstat()
-        if not stat.S_ISREG(status.st_mode) or status.st_nlink != 1 or status.st_uid != os.getuid():
+        self._home = home
+        directory = (home / "config").lstat()
+        guard = home / "config" / RUNTIME_LOCK_FILENAME
+        status = guard.lstat()
+        dispatch_seconds = int(tool_timestamp(dispatched_at).timestamp())
+        if (
+            not stat.S_ISDIR(directory.st_mode)
+            or stat.S_IMODE(directory.st_mode) != 0o700
+            or directory.st_uid != os.getuid()
+            or not stat.S_ISREG(status.st_mode)
+            or stat.S_IMODE(status.st_mode) != 0o600
+            or status.st_nlink != 1
+            or status.st_uid != os.getuid()
+            # macOS exposes birth time in seconds. Reject equality too: a
+            # whole-second dispatch cannot order births within that second.
+            or getattr(status, "st_birthtime", float("inf")) >= dispatch_seconds
+        ):
             raise StoppedToolOwnerUnavailable
-        self._database, self._database_identity = database, (status.st_dev, status.st_ino)
+        self._guard, self._guard_identity = guard, (status.st_dev, status.st_ino)
+        self._directory_identity = directory.st_dev, directory.st_ino
         holders = _owner_process_output(
             [
                 "/usr/sbin/lsof",
@@ -219,7 +236,7 @@ class _StoppedToolOwnerWitness:
                 "-a",
                 "-p",
                 str(owner_pid),
-                str(database),
+                str(guard),
             ]
         )
         if holders.splitlines() != [str(owner_pid)]:
@@ -258,7 +275,7 @@ class _StoppedToolOwnerWitness:
                 try:
                     self.require_stopped()
                 except StoppedToolOwnerUnavailable:
-                    # Child exit and final database-handle release may follow
+                    # Child exit and final runtime-guard release may follow
                     # the parent exit. Wait for all evidence; never write early.
                     pass
                 else:
@@ -279,10 +296,18 @@ class _StoppedToolOwnerWitness:
             raise StoppedToolOwnerUnavailable
         if any(_macos_process_birth(pid) is not None for pid in self._descendants):
             raise StoppedToolOwnerUnavailable
-        status = self._database.lstat()
-        if (status.st_dev, status.st_ino) != self._database_identity:
+        status = self._guard.lstat()
+        directory = (self._home / "config").lstat()
+        if (
+            (status.st_dev, status.st_ino) != self._guard_identity
+            or (directory.st_dev, directory.st_ino) != self._directory_identity
+            or not stat.S_ISREG(status.st_mode)
+            or stat.S_IMODE(status.st_mode) != 0o600
+            or status.st_nlink != 1
+            or status.st_uid != os.getuid()
+        ):
             raise StoppedToolOwnerUnavailable
-        holders = _owner_process_output(["/usr/sbin/lsof", "-nP", "-t", str(self._database)])
+        holders = _owner_process_output(["/usr/sbin/lsof", "-nP", "-t", str(self._guard)])
         if {int(item) for item in holders.splitlines()} - {os.getpid()}:
             raise StoppedToolOwnerUnavailable
 

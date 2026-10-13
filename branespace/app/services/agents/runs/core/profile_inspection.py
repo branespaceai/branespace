@@ -9,7 +9,6 @@ Selection cannot mount a plugin, resolve a provider, or acquire a live owner.
 
 from __future__ import annotations
 
-from contextlib import closing
 from dataclasses import dataclass
 from enum import StrEnum
 from pathlib import Path
@@ -23,16 +22,10 @@ from branespace.app.services.agents.runs.sequential.inspection.inspection import
     SequentialAgentRunInspection,
     SequentialAgentRunInspector,
 )
-from branespace.app.services.agents.runs.sequential.inspection.sqlite import (
-    SQLiteSequentialInspectionSnapshotReader,
+from branespace.app.services.agents.runs.sequential.inspection.selected import (
+    SelectedSequentialInspectionReader,
 )
 from branespace.bootstrap.home.paths import resolve_home
-from branespace.data_layer.sqlite.database.manager import (
-    connect_readonly_database,
-    database_path,
-    inspect_database,
-)
-from branespace.data_layer.sqlite.extensions.runtime.store import SQLiteRuntimeStore
 from branespace.kernel.domain.agents.memory_aware.memory_aware_facts import (
     parse_agent_run_memory_aware_job_metadata_payload,
 )
@@ -51,6 +44,8 @@ from branespace.kernel.domain.agents.sequential.contracts.sequential_requirement
     AGENT_RUN_RECORDED_SEQUENTIAL_EXECUTION_PROFILES,
 )
 from branespace.kernel.domain.substrate.events import require_non_empty
+from branespace.kernel.domain.substrate.storage import CoreHistoryAdmission
+from branespace.kernel.ports.agents.conversation_storage import ConversationStorageProvider
 
 __all__ = (
     "AgentRunInspectionDispatchReason",
@@ -160,23 +155,33 @@ def inspect_agent_run_by_profile(
     home: Path | None,
     job_id: str,
     *,
+    storage_provider: ConversationStorageProvider,
+    expected_history: CoreHistoryAdmission | None = None,
     after_sequence: int = 0,
     page_limit: int = SEQUENTIAL_INSPECTION_DEFAULT_PAGE_LIMIT,
 ) -> ProfileAwareAgentRunInspectionResult:
     """Select one metadata-only inspector from one fresh Job discriminator."""
 
+    if storage_provider is None:
+        raise TypeError("Agent Run inspection requires selected storage.")
     normalized_job_id = require_non_empty("job_id", job_id)
     _require_paging_bounds(
         after_sequence=after_sequence,
         page_limit=page_limit,
     )
     app_home = resolve_home(home)
-    profile, unavailable_reason = _read_validated_execution_profile(
-        app_home=app_home,
+    profile, unavailable_reason, history = _read_validated_execution_profile(
+        storage_provider=storage_provider,
+        expected_history=expected_history,
         job_id=normalized_job_id,
     )
     if unavailable_reason is AgentRunInspectionDispatchReason.JOB_NOT_FOUND:
-        legacy = inspect_agent_run(app_home, normalized_job_id)
+        legacy = inspect_agent_run(
+            app_home,
+            normalized_job_id,
+            storage_provider=storage_provider,
+            expected_history=history,
+        )
         if not _is_exact_missing_job_legacy_inspection(legacy):
             # A second-read mismatch means the missing-Job premise changed or
             # became unreadable.  Never expose a newly appeared sequential root
@@ -213,7 +218,12 @@ def inspect_agent_run_by_profile(
             job_id=normalized_job_id,
             profile_kind=AgentRunInspectionProfileKind.LEGACY,
             execution_profile=profile,
-            legacy_inspection=inspect_agent_run(app_home, normalized_job_id),
+            legacy_inspection=inspect_agent_run(
+                app_home,
+                normalized_job_id,
+                storage_provider=storage_provider,
+                expected_history=history,
+            ),
             sequential_inspection=None,
             reason_code=None,
         )
@@ -225,7 +235,9 @@ def inspect_agent_run_by_profile(
         )
 
     sequential = SequentialAgentRunInspector(
-        SQLiteSequentialInspectionSnapshotReader(app_home=app_home)
+        SelectedSequentialInspectionReader(
+            storage_provider=storage_provider, expected_history=history
+        )
     ).inspect(
         job_id=normalized_job_id,
         after_sequence=after_sequence,
@@ -244,37 +256,30 @@ def inspect_agent_run_by_profile(
 
 def _read_validated_execution_profile(
     *,
-    app_home: Path,
+    storage_provider: ConversationStorageProvider,
+    expected_history: CoreHistoryAdmission | None,
     job_id: str,
-) -> tuple[str | None, AgentRunInspectionDispatchReason | None]:
-    path = database_path(app_home)
+) -> tuple[str | None, AgentRunInspectionDispatchReason | None, CoreHistoryAdmission | None]:
     try:
-        database = inspect_database(path)
+        with storage_provider.session(readonly=True) as storage, storage.read_snapshot():
+            history = storage.history.require_current(expected_history)
+            job = storage.runtime.get_job(job_id)
+            storage.history.require_current(history)
     except Exception:
-        return None, AgentRunInspectionDispatchReason.DATABASE_UNAVAILABLE
-    if not database.exists:
-        return None, AgentRunInspectionDispatchReason.DATABASE_MISSING
-    if not database.reachable:
-        return None, AgentRunInspectionDispatchReason.DATABASE_UNAVAILABLE
-    if database.migration_problem is not None:
-        return None, AgentRunInspectionDispatchReason.DATABASE_INCOMPATIBLE
-
-    try:
-        with closing(connect_readonly_database(path)) as connection:
-            job = SQLiteRuntimeStore(connection).get_job(job_id)
-    except Exception:
-        return None, AgentRunInspectionDispatchReason.DATABASE_UNAVAILABLE
+        return None, AgentRunInspectionDispatchReason.DATABASE_UNAVAILABLE, None
     if job is None:
-        return None, AgentRunInspectionDispatchReason.JOB_NOT_FOUND
+        return None, AgentRunInspectionDispatchReason.JOB_NOT_FOUND, history
     if job.job_type != AGENT_RUN_JOB_TYPE:
-        return None, None
+        return None, None, history
 
     profile = job.payload.get("execution_profile")
+    if not isinstance(profile, str):
+        return None, None, history
     if profile in AGENT_RUN_RECORDED_SEQUENTIAL_EXECUTION_PROFILES:
         # The exact Job/profile pair is the routing discriminator.  The
         # sequential inspector owns validation of every remaining root fact so
         # corruption becomes its exact invalid/structural_invalid null record.
-        return profile, None
+        return profile, None, history
 
     try:
         if profile in AGENT_RUN_SUPPORTED_SINGLE_MOVE_EXECUTION_PROFILES:
@@ -282,10 +287,10 @@ def _read_validated_execution_profile(
         elif profile == AGENT_RUN_MEMORY_AWARE_EXECUTION_PROFILE:
             parse_agent_run_memory_aware_job_metadata_payload(job.payload)
         else:
-            return None, None
+            return None, None, history
     except Exception:
-        return None, None
-    return profile, None
+        return None, None, history
+    return profile, None, history
 
 
 def _require_paging_bounds(*, after_sequence: int, page_limit: int) -> None:

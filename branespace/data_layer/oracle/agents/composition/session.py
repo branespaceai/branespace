@@ -1,0 +1,730 @@
+"""Explicitly composed Oracle conversation proof; no default host selection."""
+
+from __future__ import annotations
+
+from collections.abc import Iterator
+from contextlib import contextmanager
+from dataclasses import dataclass, field
+
+from oracledb import Connection
+
+from branespace.data_layer.oracle.agents.conversations.debugging import OracleProfileHistoryReader
+from branespace.data_layer.oracle.agents.conversations.deletions import (
+    OracleAgentSessionDeletionStore,
+)
+from branespace.data_layer.oracle.agents.conversations.intake import OracleDirectIntakeGuard
+from branespace.data_layer.oracle.agents.conversations.metadata import (
+    OracleConversationMetadataStore,
+)
+from branespace.data_layer.oracle.agents.conversations.personal import OraclePersonalTurnStore
+from branespace.data_layer.oracle.agents.conversations.turns import OracleAgentSessionTurnStore
+from branespace.data_layer.oracle.agents.inputs.managed import OraclePendingInputStore
+from branespace.data_layer.oracle.agents.inputs.origin import OracleOriginAttemptStore
+from branespace.data_layer.oracle.agents.inputs.personal import OraclePersonalPendingInputStore
+from branespace.data_layer.oracle.agents.inspection.diagnostics import (
+    OracleSequentialDiagnosticReader,
+)
+from branespace.data_layer.oracle.agents.profiles.model_only import (
+    OracleAgentRunCompositionPresetStore,
+)
+from branespace.data_layer.oracle.agents.profiles.revisions import OracleSequentialPresetRevisionUse
+from branespace.data_layer.oracle.agents.profiles.routing import OracleRoutingProfileStore
+from branespace.data_layer.oracle.agents.profiles.sequential import (
+    OracleSequentialAgentRunCompositionPresetStore,
+)
+from branespace.data_layer.oracle.agents.routing.attempts import OracleRoutingAttemptStore
+from branespace.data_layer.oracle.agents.scheduling.store import OracleScheduleStore
+from branespace.data_layer.oracle.computer.approvals import OracleSequentialComputerApprovalStore
+from branespace.data_layer.oracle.computer.direct_store import OracleComputerExecutionStore
+from branespace.data_layer.oracle.computer.operations import OracleSequentialComputerOperationStore
+from branespace.data_layer.oracle.computer.quarantine import OracleComputerQuarantineReader
+from branespace.data_layer.oracle.database.connection import (
+    OracleCleanupReceipt,
+    OracleDestination,
+    open_connection,
+)
+from branespace.data_layer.oracle.database.statements import row as native_row
+from branespace.data_layer.oracle.extensions.agent_activity import (
+    OraclePluginLifecycleActivityReader,
+)
+from branespace.data_layer.oracle.extensions.domain_records import OracleDomainRecordProjectionStore
+from branespace.data_layer.oracle.extensions.plugin_registry_sources import (
+    OraclePluginRegistrySourceStore,
+)
+from branespace.data_layer.oracle.extensions.plugins import OraclePluginLifecycleStore
+from branespace.data_layer.oracle.extensions.preparation_changes import (
+    OracleProfilePreparationChangeReader,
+    OracleProfilePreparationSessionReader,
+)
+from branespace.data_layer.oracle.extensions.runtime import OracleRuntimeStore
+from branespace.data_layer.oracle.extensions.settings import (
+    OraclePluginSettingsSchemaCurrentReader,
+    OraclePluginSettingsStore,
+)
+from branespace.data_layer.oracle.extensions.view_results import OraclePluginViewResultStore
+from branespace.data_layer.oracle.governance.authority.commands import (
+    OracleCommandIdempotencyRegistry,
+)
+from branespace.data_layer.oracle.governance.authority.policies import (
+    OracleAgentRunPolicyStore,
+    OracleComputerDelegationPolicyStore,
+    OracleResponseConstructionSelectionStore,
+)
+from branespace.data_layer.oracle.governance.channels.records import OracleRemoteChannelRecords
+from branespace.data_layer.oracle.governance.connections.store import OracleConnectionStore
+from branespace.data_layer.oracle.governance.identity.contexts import OracleManagedContextStore
+from branespace.data_layer.oracle.governance.identity.enrolled_nodes import OracleEnrolledNodeStore
+from branespace.data_layer.oracle.governance.identity.local_identity import OracleLocalIdentityStore
+from branespace.data_layer.oracle.governance.identity.local_nodes import OracleLocalNodeBindingStore
+from branespace.data_layer.oracle.governance.identity.managed_identity import (
+    OracleManagedIdentityStore,
+)
+from branespace.data_layer.oracle.governance.identity.ownership import OracleResourceOwnershipStore
+from branespace.data_layer.oracle.governance.permissions.grants import OraclePermissionGrantStore
+from branespace.data_layer.oracle.governance.permissions.scoped import (
+    OracleScopedPermissionGrantStore,
+)
+from branespace.data_layer.oracle.models.embedding_presets import (
+    OracleModelEmbeddingTargetPresetStore,
+)
+from branespace.data_layer.oracle.models.native_tool_checks import OracleNativeToolCheckStore
+from branespace.data_layer.oracle.operational_failures.store import OracleOperationalFailureStore
+from branespace.data_layer.oracle.relevance.domain_record_changes import (
+    OracleDomainRecordRelevanceChangeStore,
+)
+from branespace.data_layer.oracle.relevance.feedback import OracleFeedbackStore
+from branespace.data_layer.oracle.relevance.messages import OracleMessageRelevanceSource
+from branespace.data_layer.oracle.relevance.projections import (
+    OracleRelevanceHostProjectionCoordinationStore,
+)
+from branespace.data_layer.oracle.relevance.queries import OracleRelevanceQueryOperationStore
+from branespace.data_layer.oracle.relevance.spatial_candidates import OracleSpatialCandidateReader
+from branespace.data_layer.oracle.runtime.history import OracleHistoryReader
+from branespace.data_layer.oracle.runtime.provider_selection import require_session_admission
+from branespace.data_layer.oracle.sequential.artifact_approvals import (
+    OracleComputerArtifactApprovalStore,
+)
+from branespace.data_layer.oracle.sequential.challenges import OracleSequentialRunChallengeStore
+from branespace.data_layer.oracle.sequential.delegations import OracleSequentialRunDelegationStore
+from branespace.data_layer.oracle.sequential.initialization import (
+    OracleSequentialInitializationRuntimeStore,
+)
+from branespace.data_layer.oracle.sequential.turn_binding import OracleFunctionToolTurnStore
+from branespace.data_layer.oracle.substrate.branes import OracleBraneStore
+from branespace.data_layer.oracle.substrate.events import OracleEventStore
+from branespace.data_layer.oracle.substrate.memory_jobs import (
+    OracleMemoryRevectorizeJobAuthorizationStore,
+)
+from branespace.data_layer.oracle.substrate.notifications import OracleNotificationRepository
+from branespace.data_layer.oracle.substrate.relations import OracleRelationStore
+from branespace.data_layer.oracle.substrate.settings import OracleSettingsStore
+from branespace.data_layer.oracle.substrate.work import OracleBackgroundWorkReader
+from branespace.data_layer.oracle.tools.approvals import OracleToolOperationApprovalStore
+from branespace.data_layer.oracle.tools.catalog_operations import OracleCatalogOperationStore
+from branespace.data_layer.oracle.tools.direct_invocations import (
+    OracleDirectResourceInvocationStore,
+)
+from branespace.data_layer.oracle.tools.invocations import OracleToolInvocationStore
+from branespace.data_layer.oracle.tools.recipient_acceptance import OracleRecipientAcceptanceStore
+from branespace.data_layer.oracle.tools.registration_selections import (
+    OracleAuthorizationRegistrationSelectionStore,
+)
+from branespace.data_layer.oracle.tools.registrations import (
+    OracleAuthorizationRegistrationStore,
+    OracleOAuthClientSetupStore,
+)
+from branespace.data_layer.oracle.tools.rejections import OracleToolProposalRejectionStore
+from branespace.data_layer.oracle.tools.remote_client_selections import (
+    OracleRemoteClientSelectionStore,
+)
+from branespace.data_layer.oracle.tools.remote_sources import OracleRemoteSourceStore
+from branespace.data_layer.oracle.transactions.unit_of_work import OracleUnitOfWork
+from branespace.data_layer.turn_custody.idle_proof import NoWorkProof
+from branespace.kernel.domain.substrate.storage import CoreHistoryAdmission, CoreStorageRevision
+from branespace.kernel.ports.substrate.transactions import TransactionScope, TransactionScopeError
+
+
+class OracleConversationSession:
+    def __init__(
+        self,
+        connection: Connection,
+        expected_store_id: str | None = None,
+        *,
+        expected_revision: CoreStorageRevision | None = None,
+        expected_history: CoreHistoryAdmission | None = None,
+        idle_proof=None,
+        readonly=False,
+        wait_for_locks=True,
+    ) -> None:
+        self._connection = connection
+        self._idle_proof = idle_proof
+        self._preparation_snapshot_active = False
+        self.transactions = OracleUnitOfWork(
+            connection, readonly=readonly, wait_for_locks=wait_for_locks
+        )
+        self.agent_run_policy = OracleAgentRunPolicyStore(
+            connection, transactions=self.transactions
+        )
+        self.computer_delegation_policy = OracleComputerDelegationPolicyStore(
+            connection, transactions=self.transactions
+        )
+        self.response_construction_selection = OracleResponseConstructionSelectionStore(
+            connection, transactions=self.transactions
+        )
+        self._expected_history = expected_history
+        self.history = OracleHistoryReader(
+            connection, self.transactions, expected_store_id=expected_store_id
+        )
+        self.deletions = OracleAgentSessionDeletionStore(connection, self.transactions)
+        self.events = OracleEventStore(connection, self.transactions)
+        self.preparation_changes = OracleProfilePreparationSessionReader(
+            connection,
+            expected_store_id,
+            is_snapshot_active=lambda: self._preparation_snapshot_active,
+            transactions=self.transactions,
+            expected_revision=expected_revision,
+            expected_history=expected_history,
+        )
+        self.branes = OracleBraneStore(connection, self.transactions)
+        self.relations = OracleRelationStore(connection, self.transactions)
+        self.notifications = OracleNotificationRepository(connection, self.transactions)
+        self.idempotency = OracleCommandIdempotencyRegistry(connection, self.transactions)
+        self.ownership = OracleResourceOwnershipStore(connection, self.transactions)
+        self.domain_records = OracleDomainRecordProjectionStore(
+            connection, transactions=self.transactions, ownership=self.ownership
+        )
+        self.local_identity = OracleLocalIdentityStore(connection, transactions=self.transactions)
+        self.origin_attempts = OracleOriginAttemptStore(connection, transactions=self.transactions)
+        self.managed_contexts = OracleManagedContextStore(
+            connection, transactions=self.transactions
+        )
+        self.local_node_bindings = OracleLocalNodeBindingStore(
+            connection, transactions=self.transactions
+        )
+        self.managed_identities = OracleManagedIdentityStore(
+            connection, transactions=self.transactions
+        )
+        self.conversations = OracleConversationMetadataStore(
+            connection, self.transactions, self.ownership
+        )
+        self.turns = OracleAgentSessionTurnStore(
+            connection,
+            self.transactions,
+            self.conversations,
+            history=self.history,
+            expected_history=expected_history,
+        )
+        self.personal_turns = OraclePersonalTurnStore(
+            connection,
+            self.transactions,
+            turns=self.turns,
+            identities=self.local_identity,
+            ownership=self.ownership,
+            history=self.history,
+            no_work_proof=idle_proof,
+            expected_history=expected_history,
+        )
+        self.profile_history = OracleProfileHistoryReader(connection, self.transactions)
+        self.presets = OracleAgentRunCompositionPresetStore(connection, self.transactions)
+        self.embedding_presets = OracleModelEmbeddingTargetPresetStore(
+            connection, self.transactions
+        )
+        self.sequential_presets = OracleSequentialAgentRunCompositionPresetStore(
+            connection, self.transactions, legacy_only=True
+        )
+        self.agent_profile_presets = OracleSequentialAgentRunCompositionPresetStore(
+            connection, self.transactions
+        )
+        self.sequential_revision_use = OracleSequentialPresetRevisionUse(
+            connection,
+            self.transactions,
+            turns=self.turns,
+            history=self.history,
+            expected_history=expected_history,
+        )
+        self.computer_quarantine = OracleComputerQuarantineReader(connection, self.transactions)
+        self.computer_executions = OracleComputerExecutionStore(
+            connection, transactions=self.transactions
+        )
+        self.sequential_challenges = OracleSequentialRunChallengeStore(
+            connection, transactions=self.transactions
+        )
+        self.function_tool_turns = OracleFunctionToolTurnStore(
+            connection,
+            self.transactions,
+            turns=self.turns,
+            events=self.events,
+            branes=self.branes,
+            relations=self.relations,
+            challenges=self.sequential_challenges,
+        )
+        self.runtime = OracleRuntimeStore(connection, self.transactions)
+        self.memory_authorizations = OracleMemoryRevectorizeJobAuthorizationStore(
+            connection, self.transactions
+        )
+        self.artifact_approvals = OracleComputerArtifactApprovalStore(
+            connection,
+            self.transactions,
+            events=self.events,
+            branes=self.branes,
+            history=self.history,
+            expected_history=expected_history,
+        )
+        self.sequential_diagnostics = OracleSequentialDiagnosticReader(
+            self._connection, self.transactions
+        )
+        self.client_setups = OracleOAuthClientSetupStore(self._connection, self.transactions)
+        self.native_tool_checks = OracleNativeToolCheckStore(
+            self._connection, transactions=self.transactions
+        )
+        self.tool_approvals = OracleToolOperationApprovalStore(
+            connection, transactions=self.transactions
+        )
+        self.tool_invocations = OracleToolInvocationStore(
+            connection, transactions=self.transactions
+        )
+        self.plugin_view_results = OraclePluginViewResultStore(
+            connection,
+            self.transactions,
+            turns=self.function_tool_turns,
+            invocations=self.tool_invocations,
+            conversations=self.conversations,
+            events=self.events,
+            branes=self.branes,
+            relations=self.relations,
+        )
+        self.direct_resource_invocations = OracleDirectResourceInvocationStore(
+            self._connection, transactions=self.transactions
+        )
+        self.catalog_operations = OracleCatalogOperationStore(
+            connection, transactions=self.transactions
+        )
+        self.recipient_acceptance = OracleRecipientAcceptanceStore(
+            connection, transactions=self.transactions
+        )
+        self.remote_client_selections = OracleRemoteClientSelectionStore(
+            connection, transactions=self.transactions
+        )
+        self.remote_sources = OracleRemoteSourceStore(connection, transactions=self.transactions)
+        self.tool_rejections = OracleToolProposalRejectionStore(
+            connection, transactions=self.transactions
+        )
+        self.sequential_delegations = OracleSequentialRunDelegationStore(
+            connection, transactions=self.transactions
+        )
+        self.sequential_computer_operations = OracleSequentialComputerOperationStore(
+            connection,
+            self.transactions,
+            delegations=self.sequential_delegations,
+            runtime=self.runtime,
+            events=self.events,
+            history=self.history,
+            expected_history=expected_history,
+        )
+        self.sequential_computer_approvals = OracleSequentialComputerApprovalStore(
+            connection,
+            self.transactions,
+            delegations=self.sequential_delegations,
+            quarantine=self.computer_quarantine,
+            history=self.history,
+            expected_history=expected_history,
+        )
+        self.plugin_activity = OraclePluginLifecycleActivityReader(
+            connection,
+            self.transactions,
+            turns=self.turns,
+            history=self.history,
+            expected_history=expected_history,
+        )
+        self.routing_profiles = OracleRoutingProfileStore(connection, self.transactions)
+        self.routing_attempts = OracleRoutingAttemptStore(connection, self.transactions)
+        self.schedules = OracleScheduleStore(connection, self.transactions)
+        self.channel_records = OracleRemoteChannelRecords(connection, self.transactions)
+        self.lifecycle = OraclePluginLifecycleStore(connection, self.transactions)
+        self.settings = OraclePluginSettingsStore(connection, self.transactions)
+        self.settings_registry = OracleSettingsStore(connection, self.transactions)
+        self.registry_sources = OraclePluginRegistrySourceStore(connection, self.transactions)
+        self.operational_failures = OracleOperationalFailureStore(connection, self.transactions)
+        self.relevance_projections = OracleRelevanceHostProjectionCoordinationStore(
+            connection, transactions=self.transactions
+        )
+        self.background_work = OracleBackgroundWorkReader(
+            connection,
+            self.transactions,
+            turns=self.turns,
+            runtime=self.runtime,
+            identities=self.local_identity,
+            conversations=self.conversations,
+            memory_authorizations=self.memory_authorizations,
+            relevance_projections=self.relevance_projections,
+            idempotency=self.idempotency,
+            delegations=self.sequential_delegations,
+        )
+        self.relevance_queries = OracleRelevanceQueryOperationStore(connection, self.transactions)
+        self.relevance_messages = OracleMessageRelevanceSource(connection)
+        self.spatial_candidates = OracleSpatialCandidateReader(connection, ownership=self.ownership)
+        self.domain_record_changes = OracleDomainRecordRelevanceChangeStore(connection)
+        self.feedback = OracleFeedbackStore(connection, self.transactions)
+        self.pending_inputs = OraclePendingInputStore(
+            connection,
+            self.transactions,
+            turns=self.turns,
+            history=self.history,
+            expected_history=expected_history,
+        )
+        self.intake = OracleDirectIntakeGuard(connection, self.transactions, self.pending_inputs)
+        self.personal_inputs = OraclePersonalPendingInputStore(
+            connection,
+            self.transactions,
+            personal_turns=self.personal_turns,
+            conversations=self.conversations,
+            identities=self.local_identity,
+            ownership=self.ownership,
+            history=self.history,
+            events=self.events,
+            branes=self.branes,
+            relations=self.relations,
+            intake=self.intake,
+            deletions=self.deletions,
+            managed_inputs=self.pending_inputs,
+            expected_history=expected_history,
+        )
+        self.permissions = OraclePermissionGrantStore(connection, self.transactions)
+        self.scoped_permissions = OracleScopedPermissionGrantStore(connection, self.transactions)
+        self.connections = OracleConnectionStore(connection, self.transactions)
+        self.enrolled_nodes = OracleEnrolledNodeStore(connection, transactions=self.transactions)
+
+    def transaction(self):
+        return self._transaction()
+
+    def admission_transaction(self):
+        return self._transaction(defer_unstarted=True)
+
+    @contextmanager
+    def _transaction(self, *, defer_unstarted=False):
+        try:
+            with self.transactions.transaction(defer_unstarted=defer_unstarted) as scope:
+                self.require_participants(scope)
+                yield scope
+                self.require_participants(scope)
+        except BaseException:
+            if self._idle_proof is not None:
+                self._idle_proof.fail()
+            raise
+
+    def transaction_utc_timestamp(self, scope):
+        self.require_participants(scope)
+        return native_row(
+            self._connection,
+            'SELECT TO_CHAR(SYS_EXTRACT_UTC(SYSTIMESTAMP), \'YYYY-MM-DD"T"HH24:MI:SS"Z"\') AS value FROM dual',
+        )["value"]
+
+    def sequential_initialization_runtime(self, *, scope, job_id, run_id):
+        self.require_participants(scope)
+        return OracleSequentialInitializationRuntimeStore(
+            self._connection,
+            transactions=self.transactions,
+            scope=scope,
+            job_id=job_id,
+            run_id=run_id,
+        )
+
+    def require_active(self, scope):
+        self.require_participants(scope)
+
+    def require_rolled_back(self, scope):
+        if self.transactions._connection is not self._connection:
+            raise TransactionScopeError("Rollback proof belongs to another storage session.")
+        self.transactions.require_rolled_back(scope)
+
+    def settings_schema_reader(self, resolver):
+        return OraclePluginSettingsSchemaCurrentReader(
+            connection=self._connection, transactions=self.transactions, resolver=resolver
+        )
+
+    def authorization_ceremony_store(
+        self, *, require_parents_current, require_presenter_decision, require_coordinator_start
+    ):
+        from branespace.data_layer.oracle.tools.authorization_ceremonies import (
+            OracleAuthorizationCeremonyStore,
+        )
+
+        return OracleAuthorizationCeremonyStore(
+            self._connection,
+            transactions=self.transactions,
+            require_parents_current=require_parents_current,
+            require_presenter_decision=require_presenter_decision,
+            require_coordinator_start=require_coordinator_start,
+        )
+
+    def registration_store(self, *, require_origin_current):
+        return OracleAuthorizationRegistrationStore(
+            self._connection,
+            transactions=self.transactions,
+            require_origin_current=require_origin_current,
+        )
+
+    def registration_selection_store(self, *, require_choice_current):
+        return OracleAuthorizationRegistrationSelectionStore(
+            self._connection,
+            transactions=self.transactions,
+            require_choice_current=require_choice_current,
+        )
+
+    def require_participants(self, scope: TransactionScope) -> None:
+        for participant in (
+            self.history,
+            self.agent_run_policy,
+            self.computer_delegation_policy,
+            self.response_construction_selection,
+            self.deletions,
+            self.preparation_changes,
+            self.lifecycle,
+            self.settings,
+            self.settings_registry,
+            self.registry_sources,
+            self.operational_failures,
+            self.relevance_projections,
+            self.relevance_queries,
+            self.relevance_messages,
+            self.spatial_candidates,
+            self.domain_records,
+            self.domain_record_changes,
+            self.feedback,
+            self.notifications,
+            self.background_work,
+            self.profile_history,
+            self.turns,
+            self.personal_turns,
+            self.function_tool_turns,
+            self.presets,
+            self.routing_profiles,
+            self.routing_attempts,
+            self.schedules,
+            self.channel_records,
+            self.embedding_presets,
+            self.sequential_presets,
+            self.agent_profile_presets,
+            self.sequential_revision_use,
+            self.computer_quarantine,
+            self.computer_executions,
+            self.sequential_computer_operations,
+            self.sequential_computer_approvals,
+            self.runtime,
+            self.memory_authorizations,
+            self.tool_approvals,
+            self.artifact_approvals,
+            self.tool_invocations,
+            self.plugin_view_results,
+            self.direct_resource_invocations,
+            self.tool_rejections,
+            self.remote_sources,
+            self.remote_client_selections,
+            self.recipient_acceptance,
+            self.catalog_operations,
+            self.sequential_delegations,
+            self.sequential_challenges,
+            self.plugin_activity,
+            self.intake,
+            self.pending_inputs,
+            self.personal_inputs,
+            self.permissions,
+            self.scoped_permissions,
+            self.connections,
+            self.enrolled_nodes,
+            self.events,
+            self.branes,
+            self.relations,
+            self.idempotency,
+            self.conversations,
+            self.ownership,
+            self.local_identity,
+            self.managed_identities,
+            self.managed_contexts,
+            self.local_node_bindings,
+            self.origin_attempts,
+        ):
+            self.transactions.require_active_for_connection(
+                scope, connection=participant._connection
+            )
+        self.history.require_current(self._expected_history, scope=scope)
+        self.transactions.require_active_for_connection(
+            scope, connection=self.tool_approvals.remembered._db
+        )
+        self.transactions.require_active_for_connection(
+            scope, connection=self.tool_approvals.delegations._db
+        )
+        self.transactions.require_active_for_connection(
+            scope, connection=self.native_tool_checks._db
+        )
+        self.transactions.require_active_for_connection(scope, connection=self.client_setups._db)
+        self.transactions.require_active_for_connection(
+            scope, connection=self.sequential_diagnostics._db
+        )
+
+    def _require_read_participants(self):
+        if self.sequential_diagnostics._db is not self._connection:
+            raise TransactionScopeError("Read participant belongs to another storage session.")
+        if self.client_setups._db is not self._connection:
+            raise TransactionScopeError("Read participant belongs to another storage session.")
+        if self.native_tool_checks._db is not self._connection:
+            raise TransactionScopeError("Read participant belongs to another storage session.")
+        if self.tool_approvals.delegations._db is not self._connection:
+            raise TransactionScopeError("Read participant belongs to another storage session.")
+        if self.tool_approvals.remembered._db is not self._connection:
+            raise TransactionScopeError("Read participant belongs to another storage session.")
+        for participant in (
+            self.history,
+            self.agent_run_policy,
+            self.computer_delegation_policy,
+            self.response_construction_selection,
+            self.deletions,
+            self.preparation_changes,
+            self.lifecycle,
+            self.settings,
+            self.settings_registry,
+            self.registry_sources,
+            self.operational_failures,
+            self.relevance_projections,
+            self.relevance_queries,
+            self.relevance_messages,
+            self.spatial_candidates,
+            self.domain_records,
+            self.domain_record_changes,
+            self.feedback,
+            self.notifications,
+            self.background_work,
+            self.profile_history,
+            self.turns,
+            self.personal_turns,
+            self.function_tool_turns,
+            self.presets,
+            self.routing_profiles,
+            self.routing_attempts,
+            self.schedules,
+            self.channel_records,
+            self.embedding_presets,
+            self.sequential_presets,
+            self.agent_profile_presets,
+            self.sequential_revision_use,
+            self.computer_quarantine,
+            self.computer_executions,
+            self.sequential_computer_operations,
+            self.sequential_computer_approvals,
+            self.runtime,
+            self.memory_authorizations,
+            self.tool_approvals,
+            self.artifact_approvals,
+            self.tool_invocations,
+            self.plugin_view_results,
+            self.direct_resource_invocations,
+            self.tool_rejections,
+            self.remote_sources,
+            self.remote_client_selections,
+            self.recipient_acceptance,
+            self.catalog_operations,
+            self.sequential_delegations,
+            self.sequential_challenges,
+            self.plugin_activity,
+            self.intake,
+            self.pending_inputs,
+            self.personal_inputs,
+            self.permissions,
+            self.scoped_permissions,
+            self.connections,
+            self.enrolled_nodes,
+            self.events,
+            self.branes,
+            self.relations,
+            self.idempotency,
+            self.local_identity,
+            self.managed_identities,
+            self.managed_contexts,
+            self.local_node_bindings,
+            self.origin_attempts,
+            self.conversations,
+            self.ownership,
+        ):
+            if participant._connection is not self._connection:
+                raise TransactionScopeError("Read participant belongs to another storage session.")
+
+    def require_coherent_read(self):
+        from branespace.data_layer.oracle.database.snapshots import authority_snapshot
+
+        self._require_read_participants()
+        self.transactions.require_readable(self._connection)
+        with authority_snapshot(self._connection, self.transactions):
+            pass
+
+    @contextmanager
+    def read_snapshot(self):
+        if self._idle_proof is not None:
+            self._idle_proof.begin_snapshot()
+        try:
+            self._require_read_participants()
+            with self.transactions.read_snapshot():
+                self.history.require_current(self._expected_history)
+                self._preparation_snapshot_active = True
+                try:
+                    yield
+                    self._require_read_participants()
+                finally:
+                    self._preparation_snapshot_active = False
+        except BaseException:
+            if self._idle_proof is not None:
+                self._idle_proof.fail()
+            raise
+        else:
+            if self._idle_proof is not None:
+                self._idle_proof.settle_snapshot()
+
+
+@dataclass(frozen=True, slots=True)
+class OracleConversationProofProvider:
+    destination: OracleDestination
+    expected_store_id: str
+    expected_revision: CoreStorageRevision | None = None
+    expected_history: CoreHistoryAdmission | None = None
+    _no_work_proof: NoWorkProof = field(
+        default_factory=NoWorkProof, init=False, repr=False, compare=False
+    )
+
+    @contextmanager
+    def session(
+        self, *, readonly: bool = False, wait_for_locks: bool = True
+    ) -> Iterator[OracleConversationSession]:
+        proof = self._no_work_proof.lease(readonly=readonly)
+        cleanup = OracleCleanupReceipt()
+        try:
+            with open_connection(self.destination, cleanup_receipt=cleanup) as connection:
+                require_session_admission(
+                    connection,
+                    expected_store_id=self.expected_store_id,
+                    expected_revision=self.expected_revision,
+                    expected_history=self.expected_history,
+                )
+                yield OracleConversationSession(
+                    connection,
+                    self.expected_store_id,
+                    expected_revision=self.expected_revision,
+                    expected_history=self.expected_history,
+                    idle_proof=proof,
+                    readonly=readonly,
+                    wait_for_locks=wait_for_locks,
+                )
+        except BaseException:
+            proof.fail()
+            raise
+        else:
+            proof.finish_session(clean=cleanup.confirmed)
+
+    def runtime_session(self, *, readonly: bool = False):
+        return self.session(readonly=readonly)
+
+    def preparation_reader(self):
+        return OracleProfilePreparationChangeReader(
+            self.destination,
+            self.expected_store_id,
+            expected_revision=self.expected_revision,
+            expected_history=self.expected_history,
+        )

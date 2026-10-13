@@ -8,7 +8,6 @@ from contextlib import closing
 from unittest.mock import patch
 from uuid import uuid4
 
-from branespace.app.services.governance.connections.catalog import credentials
 from branespace.data_layer.sqlite.database.manager import connect_existing_database, database_path
 from branespace.data_layer.sqlite.governance.authorizations.ceremonies import (
     AuthorizationCeremonyUnavailable,
@@ -31,6 +30,7 @@ from branespace.plugin_api.contracts.connection_authorization_oauth_v1._operatio
 from tests.support.extensions.mcp_gateway import fault_server, reply
 
 from . import test_oauth_mcp as fixture
+from .selected_readers import bearer_readers
 
 
 class _RollbackFixtureMutation(Exception):
@@ -133,7 +133,7 @@ class CatalogBearerReadIntegrityTests(unittest.TestCase):
             return database
 
         with (
-            patch.object(credentials, "connect_readonly_database", connect),
+            bearer_readers(self.f.catalog, connect),
             patch.object(
                 self.f.vault,
                 "read_secret",

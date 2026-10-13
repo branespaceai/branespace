@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import os
 import shutil
 import tempfile
 import threading
@@ -12,6 +13,7 @@ from unittest.mock import patch
 
 from fastapi.testclient import TestClient
 
+from branespace.app.runtime.storage.selection import initialize_selected_core as initialize_database
 from branespace.app.server.application.main import create_server_app
 from branespace.app.services.extensions.management.lifecycle.commands import (
     activate_plugin,
@@ -22,9 +24,7 @@ from branespace.app.services.extensions.runtime import (
     expand_mounted_onboarding_runtime,
     load_and_mount_plugin_runtime,
 )
-from branespace.app.services.onboarding import apply_onboarding
 from branespace.bootstrap.home.paths import ensure_home
-from branespace.data_layer.sqlite.database.manager import initialize_database
 from branespace.kernel.domain.governance.commands import LOCAL_CLI_COMMAND_ORIGIN
 from tests.support.secrets.local_http import RecordingSecretVault
 
@@ -46,7 +46,9 @@ MODEL_ID = "granite3.2:latest"
 MODEL_DIGEST = "d" * 64
 REPOSITORY_ROOT = Path(__file__).resolve().parents[3]
 CORE_PLUGIN_SOURCE_ROOT = REPOSITORY_ROOT / "plugins"
-EXTERNAL_PLUGIN_SOURCE_ROOT = REPOSITORY_ROOT.parent / "branespace_plugins"
+EXTERNAL_PLUGIN_SOURCE_ROOT = Path(
+    os.environ.get("BRANESPACE_TEST_ENGINE_ROOT", REPOSITORY_ROOT.parent / "branespace_plugins")
+).resolve()
 
 
 class FirstRunRuntimeExpansionTests(unittest.TestCase):
@@ -321,28 +323,33 @@ class FirstRunRuntimeExpansionTests(unittest.TestCase):
             initialize_database(home)
             source_roots = stage_first_run_bundle_catalogs(root / "verified-release-bundle")
 
-            applied = apply_onboarding(
-                home=home,
-                plugin_source_roots=source_roots,
-                inference_provider_key="ollama",
-                inference_model_id=MODEL_ID,
-                inference_settings={"base_url": ollama_url},
-                inference_secret_values={},
-                embedding_provider_key="ollama",
-                embedding_model_id=MODEL_ID,
-                embedding_settings={"base_url": ollama_url},
-                embedding_secret_values={},
-                command_origin=LOCAL_CLI_COMMAND_ORIGIN,
-                expand_runtime_generation=True,
-            )
+            import io
+            from contextlib import redirect_stderr, redirect_stdout
 
-            self.assertTrue(applied.restart_required)
-            self.assertTrue(
-                any(step.startswith("memory_settings:") for step in applied.completed_steps)
-            )
-            self.assertTrue(
-                any(step.startswith("sequential_preset:") for step in applied.completed_steps)
-            )
+            from branespace.app.cli.main import main
+
+            output, error = io.StringIO(), io.StringIO()
+            arguments = ["onboarding", "apply", "--home", str(home)]
+            for source in source_roots:
+                arguments.extend(("--plugin-source-root", str(source)))
+            for role in ("inference", "embedding"):
+                arguments.extend(
+                    (
+                        f"--{role}-provider",
+                        "ollama",
+                        f"--{role}-model",
+                        MODEL_ID,
+                        f"--{role}-setting",
+                        f"base_url={json.dumps(ollama_url)}",
+                    )
+                )
+            with redirect_stdout(output), redirect_stderr(error):
+                code = main(arguments)
+            self.assertEqual(code, 0, output.getvalue() + error.getvalue())
+            self.assertEqual(error.getvalue(), "")
+            self.assertIn("restart_required: yes", output.getvalue())
+            self.assertIn("memory_settings:", output.getvalue())
+            self.assertIn("sequential_preset:", output.getvalue())
 
             with patch(
                 "branespace.app.server.application.main._generate_http_command_authority_secret",
@@ -420,6 +427,7 @@ class FirstRunRuntimeExpansionTests(unittest.TestCase):
                         "gpt-5.6-luna",
                         "gpt-5.6-sol",
                         "gpt-5.6-terra",
+                        "gpt-6-sol",
                     ],
                 )
                 self.assertNotIn("test-only-secret", models.text)
@@ -665,6 +673,7 @@ def stage_first_run_bundle_catalogs(bundle_root: Path) -> tuple[Path, ...]:
     core = catalogs / "core"
     for directory in (
         "core.conversations",
+        "core.artifacts",
         "core.domain_records",
         "core.models",
         "core.agent_runtime",

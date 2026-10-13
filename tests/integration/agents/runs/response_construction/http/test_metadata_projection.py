@@ -29,7 +29,7 @@ from branespace.app.services.agents.runs.sequential.http.construction import (
     metadata as metadata_subject,
 )
 from branespace.app.services.agents.runs.sequential.http.construction import (
-    sqlite_metadata as sqlite_metadata_subject,
+    metadata_classification as classification_subject,
 )
 from branespace.app.services.agents.runs.sequential.http.construction.command_projections import (
     project_sequential_http_response_construction_fresh_classification,
@@ -39,9 +39,6 @@ from branespace.app.services.agents.runs.sequential.http.construction.command_pr
 from branespace.app.services.agents.runs.sequential.http.construction.metadata import (
     SequentialHttpResponseConstructionMetadataEvidence,
 )
-from branespace.app.services.agents.runs.sequential.http.construction.sqlite_metadata import (
-    SQLiteSequentialHttpResponseConstructionMetadataAdapter,
-)
 from branespace.app.services.agents.runs.sequential.preparation.session.contracts import (
     _delegation_scope_seed_for_response_construction_consumed_challenge,
 )
@@ -50,6 +47,9 @@ from branespace.app.services.agents.runs.sequential.preparation.session.fixture_
 )
 from branespace.data_layer.sqlite.agents.challenges.store import (
     SQLiteSequentialRunChallengeStore,
+)
+from branespace.data_layer.sqlite.agents.conversation_turns.composition import (
+    SQLiteConversationSession,
 )
 from branespace.data_layer.sqlite.database.manager import (
     connect_existing_database,
@@ -104,7 +104,11 @@ from tests.integration.agents.runs.response_construction.preparation.test_app_pe
 from tests.integration.agents.runs.sequential.admission.test_initial_challenge import (
     _prepared_fixture,
 )
-from tests.support.substrate.home import initialized_home
+from tests.support.agents.storage_inspection import construction as sqlite_metadata_subject
+from tests.support.agents.storage_inspection.construction import (
+    SQLiteSequentialHttpResponseConstructionMetadataAdapter,
+)
+from tests.support.substrate.home import initialized_home, sqlite_storage_provider
 from tests.unit.agents.run_contracts.test_sequential_response_construction_challenge_states import (
     _display,
     _fixture,
@@ -472,7 +476,7 @@ class SequentialResponseConstructionHttpMetadataProjectionTests(unittest.TestCas
             _assert_fixed_private_failure(
                 self,
                 preflight_error,
-                module_names={sqlite_metadata_subject.__name__},
+                module_names={sqlite_metadata_subject.__name__, classification_subject.__name__},
                 forbidden=(private_canary, reader_error, token_canary),
             )
 
@@ -496,7 +500,7 @@ class SequentialResponseConstructionHttpMetadataProjectionTests(unittest.TestCas
                     side_effect=classifier_error,
                 ),
                 patch.object(
-                    sqlite_metadata_subject,
+                    classification_subject,
                     "_absent",
                     side_effect=fallback_error,
                 ),
@@ -512,7 +516,7 @@ class SequentialResponseConstructionHttpMetadataProjectionTests(unittest.TestCas
             _assert_fixed_private_failure(
                 self,
                 classifier,
-                module_names={sqlite_metadata_subject.__name__},
+                module_names={sqlite_metadata_subject.__name__, classification_subject.__name__},
                 forbidden=(
                     private_canary,
                     private_rows,
@@ -583,13 +587,15 @@ def _consumed_http_v2_lifecycle(root: Path):
     approved_at = _after(issued_at, seconds=1)
     consumed_at = _after(issued_at, seconds=2)
     with patch.object(
-        challenge_persistence,
-        "_transaction_utc_timestamp",
+        SQLiteConversationSession,
+        "transaction_utc_timestamp",
         return_value=issued_at,
     ):
         persisted = (
             challenge_persistence.prepare_durable_sequential_run_response_construction_challenge(
                 app_home=fixture.app_home,
+                storage_provider=sqlite_storage_provider(fixture.app_home),
+                expected_history=None,
                 challenge=challenge,
                 now=issued_at,
             )
@@ -597,12 +603,14 @@ def _consumed_http_v2_lifecycle(root: Path):
     if persisted.challenge != challenge:
         raise AssertionError("selected-v2 HTTP challenge was not persisted")
     with patch.object(
-        challenge_persistence,
-        "_transaction_utc_timestamp",
+        SQLiteConversationSession,
+        "transaction_utc_timestamp",
         return_value=approved_at,
     ):
         approved = challenge_persistence.apply_cli_sequential_run_response_construction_challenge_decision_with_receipt(
             app_home=fixture.app_home,
+            storage_provider=sqlite_storage_provider(fixture.app_home),
+            expected_history=None,
             expected=challenge,
             prepare_result=prepare_result,
             approval_phrase=sequential_run_response_construction_cli_approval_phrase(
@@ -655,6 +663,8 @@ def _consumed_http_v2_lifecycle(root: Path):
         raise AssertionError("selected-v2 HTTP challenge was not consumed")
     consumed = challenge_persistence.read_durable_sequential_run_response_construction_challenge(
         app_home=fixture.app_home,
+        storage_provider=sqlite_storage_provider(fixture.app_home),
+        expected_history=None,
         challenge_id=challenge.challenge_id,
     )
     if consumed != receipt.challenge:

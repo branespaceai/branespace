@@ -8,13 +8,14 @@ from unittest.mock import patch
 
 from fastapi.testclient import TestClient
 
+from branespace.app.runtime.storage.selection import initialize_selected_core
+from branespace.app.runtime.storage.selection import initialize_selected_core as initialize_database
 from branespace.app.server.application.main import create_server_app
 from branespace.app.services.extensions.management.lifecycle.admission import (
     PluginLifecycleAdmission,
 )
 from branespace.app.services.onboarding import commands as onboarding_commands
 from branespace.bootstrap.home.paths import ensure_home
-from branespace.data_layer.sqlite.database.manager import initialize_database
 from tests.integration.onboarding.test_first_run_runtime_expansion import (
     AUTHORIZATION,
     MODEL_ID,
@@ -36,7 +37,7 @@ class OnboardingUpgradeRecoveryTests(unittest.TestCase):
             tempfile.TemporaryDirectory() as directory,
             ollama_fixture() as ollama_url,
             patch(
-                "branespace.app.server.application.main.generate_local_http_command_authority_token",
+                "branespace.app.server.application.main._generate_http_command_authority_secret",
                 return_value="local-secret",
             ),
         ):
@@ -117,7 +118,7 @@ class OnboardingUpgradeRecoveryTests(unittest.TestCase):
         with (
             tempfile.TemporaryDirectory() as directory,
             patch(
-                "branespace.app.server.application.main.generate_local_http_command_authority_token",
+                "branespace.app.server.application.main._generate_http_command_authority_secret",
                 return_value="local-secret",
             ),
         ):
@@ -149,8 +150,8 @@ class OnboardingUpgradeRecoveryTests(unittest.TestCase):
                 before = entry()
                 self.assertFalse(before["runtime_reconciliation_required"])
                 with patch(
-                    "branespace.app.server.features.extensions.plugin_management.composition.activation_statuses_for_home",
-                    return_value=({}, "unavailable"),
+                    "branespace.app.server.features.extensions.plugin_management.composition.configuration_facts_for_home",
+                    return_value=(None, ({}, "unavailable")),
                 ):
                     self.assertIsNone(entry()["runtime_reconciliation_required"])
                 moved = roots[1] / "provider.ollama-new-path"
@@ -184,7 +185,7 @@ class OnboardingUpgradeRecoveryTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             home = ensure_home(root / "home")
-            initialize_database(home)
+            initialize_selected_core(home)
             roots = stage_first_run_bundle_catalogs(root / "plugins")
             gate = PluginLifecycleAdmission()
             selection = {
@@ -195,7 +196,7 @@ class OnboardingUpgradeRecoveryTests(unittest.TestCase):
             }
             with (
                 patch(
-                    "branespace.app.server.application.main.generate_local_http_command_authority_token",
+                    "branespace.app.server.application.main._generate_http_command_authority_secret",
                     return_value="local-secret",
                 ),
                 patch(
@@ -234,14 +235,13 @@ class OnboardingUpgradeRecoveryTests(unittest.TestCase):
             tempfile.TemporaryDirectory() as directory,
             ollama_fixture() as ollama_url,
             patch(
-                "branespace.app.server.application.main."
-                "generate_local_http_command_authority_token",
+                "branespace.app.server.application.main._generate_http_command_authority_secret",
                 return_value="local-secret",
             ),
         ):
             root = Path(directory)
             home = ensure_home(root / "home")
-            initialize_database(home)
+            initialize_selected_core(home)
             roots = stage_first_run_bundle_catalogs(root / "plugins")
             preparation = {
                 "provider_key": "ollama",
@@ -318,8 +318,7 @@ class OnboardingUpgradeRecoveryTests(unittest.TestCase):
             tempfile.TemporaryDirectory() as directory,
             ollama_fixture() as ollama_url,
             patch(
-                "branespace.app.server.application.main."
-                "generate_local_http_command_authority_token",
+                "branespace.app.server.application.main._generate_http_command_authority_secret",
                 return_value="local-secret",
             ),
         ):

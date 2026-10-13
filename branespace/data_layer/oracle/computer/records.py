@@ -1,0 +1,342 @@
+from __future__ import annotations
+
+import json
+import re
+from collections.abc import Mapping
+from datetime import UTC, datetime
+from uuid import RFC_4122, UUID
+
+from branespace.data_layer.oracle.database.statements import row as native_row
+from branespace.data_layer.oracle.substrate.events import _event
+from branespace.kernel.domain.computer.executions.execution_operations import (
+    ComputerExecutionOperationRecord,
+    parse_computer_execution_operation_record,
+    revalidate_computer_execution_operation_record,
+)
+from branespace.kernel.domain.computer.executions.supervised_challenges import (
+    ComputerSupervisedAuthority,
+    ComputerSupervisedChallenge,
+    parse_computer_supervised_authority,
+    parse_computer_supervised_challenge,
+    revalidate_computer_supervised_authority,
+    revalidate_computer_supervised_challenge,
+)
+from branespace.kernel.domain.computer.executions.supervision_primitives import (
+    ComputerExecutionSupervisionValidationError,
+)
+from branespace.kernel.domain.substrate.events import Event, EventValidationError
+from branespace.kernel.domain.substrate.json_values import (
+    json_object_without_duplicate_keys,
+    to_json_compatible,
+)
+from branespace.kernel.ports.computer.computer_executions import ComputerExecutionPersistenceError
+
+_CHALLENGE_COLUMNS = (
+    "schema_id",
+    "challenge_id",
+    "profile_id",
+    "state",
+    "actor_id",
+    "command_name",
+    "command_origin",
+    "authority_scope",
+    "presenter_id",
+    "approval_method",
+    "host_generation_id",
+    "resource_reference",
+    "physical_resource_lock_id",
+    "binding_digest",
+    "policy_digest",
+    "limits_digest",
+    "plan_commitment",
+    "fingerprint",
+    "request_schema_id",
+    "warning_id",
+    "issued_at",
+    "expires_at",
+    "state_changed_at",
+    "approved_at",
+    "consumed_at",
+    "authority_id",
+    "operation_id",
+    "invalidation_code",
+)
+_AUTHORITY_COLUMNS = (
+    "schema_id",
+    "authority_id",
+    "authority_form",
+    "actor_id",
+    "command_origin",
+    "authority_scope",
+    "presenter_id",
+    "approval_method",
+    "challenge_id",
+    "operation_id",
+    "host_generation_id",
+    "binding_digest",
+    "policy_digest",
+    "limits_digest",
+    "plan_commitment",
+    "approved_at",
+    "consumed_at",
+    "expires_at",
+    "authority_digest",
+)
+_OPERATION_COLUMNS = (
+    "schema_id",
+    "operation_id",
+    "profile_id",
+    "state",
+    "actor_id",
+    "command_name",
+    "command_origin",
+    "authority_scope",
+    "challenge_id",
+    "authority_id",
+    "authority_digest",
+    "binding_digest",
+    "policy_digest",
+    "limits_digest",
+    "plan_commitment",
+    "physical_resource_lock_id",
+    "request_schema_id",
+    "warning_id",
+    "http_idempotency_request_digest",
+    "intent_event_id",
+    "terminal_event_id",
+    "provider_outcome",
+    "created_at",
+    "updated_at",
+)
+_CHALLENGE_COLUMNS_SQL = ",\n                ".join(_CHALLENGE_COLUMNS)
+_AUTHORITY_COLUMNS_SQL = ",\n                ".join(_AUTHORITY_COLUMNS)
+_OPERATION_COLUMNS_SQL = ",\n                ".join(_OPERATION_COLUMNS)
+
+
+def _challenge_from_row(row: Mapping[str, object]) -> ComputerSupervisedChallenge:
+    try:
+        return parse_computer_supervised_challenge(
+            {column: row[column] for column in _CHALLENGE_COLUMNS}
+        )
+    except (ComputerExecutionSupervisionValidationError, IndexError, KeyError) as exc:
+        raise ComputerExecutionPersistenceError("durable supervised challenge is invalid.") from exc
+
+
+def _authority_from_row(row: Mapping[str, object]) -> ComputerSupervisedAuthority:
+    try:
+        return parse_computer_supervised_authority(
+            {column: row[column] for column in _AUTHORITY_COLUMNS}
+        )
+    except (ComputerExecutionSupervisionValidationError, IndexError, KeyError) as exc:
+        raise ComputerExecutionPersistenceError("durable supervised authority is invalid.") from exc
+
+
+def _operation_from_row(row: Mapping[str, object]) -> ComputerExecutionOperationRecord:
+    try:
+        return parse_computer_execution_operation_record(
+            {column: row[column] for column in _OPERATION_COLUMNS}
+        )
+    except (ComputerExecutionSupervisionValidationError, IndexError, KeyError) as exc:
+        raise ComputerExecutionPersistenceError(
+            "durable computer execution operation is invalid."
+        ) from exc
+
+
+def _require_uuid(field_name: str, value: object) -> str:
+    if type(value) is not str:
+        raise ComputerExecutionPersistenceError(f"{field_name} must be a canonical UUID.")
+    try:
+        parsed = UUID(value)
+    except (ValueError, AttributeError) as exc:
+        raise ComputerExecutionPersistenceError(f"{field_name} must be a canonical UUID.") from exc
+    if parsed.variant != RFC_4122 or str(parsed) != value:
+        raise ComputerExecutionPersistenceError(f"{field_name} must be a canonical UUID.")
+    return value
+
+
+class OracleComputerAdmissionReader:
+    def __init__(self, connection):
+        self._connection = connection
+
+    def get_challenge(self, challenge_id):
+        row = native_row(
+            self._connection,
+            "SELECT schema_id, challenge_id, profile_id, state, actor_id, command_name, command_origin, "
+            "authority_scope, presenter_id, approval_method, host_generation_id, resource_reference, "
+            "physical_resource_lock_id, binding_digest, policy_digest, limits_digest, plan_commitment, "
+            "fingerprint, request_schema_id, warning_id, issued_at, expires_at, state_changed_at, "
+            "approved_at, consumed_at, authority_id, operation_id, invalidation_code FROM "
+            "computer_supervised_challenges WHERE challenge_id = :1",
+            (_require_uuid("challenge_id", challenge_id),),
+        )
+        return None if row is None else _challenge_from_row(row)
+
+    def get_authority(self, authority_id):
+        row = native_row(
+            self._connection,
+            "SELECT schema_id, authority_id, authority_form, actor_id, command_origin, authority_scope, "
+            "presenter_id, approval_method, challenge_id, operation_id, host_generation_id, binding_digest,"
+            " policy_digest, limits_digest, plan_commitment, approved_at, consumed_at, expires_at, "
+            "authority_digest FROM computer_supervised_authorities WHERE authority_id = :1",
+            (_require_uuid("authority_id", authority_id),),
+        )
+        return None if row is None else _authority_from_row(row)
+
+
+_EVENT_COLUMNS_SQL = "sequence, id, event_type, actor_id, source, payload_json, created_at"
+_RUN_OPERATION_COLUMNS = (
+    "schema_id",
+    "schema_version",
+    "operation_id",
+    "invocation_id",
+    "job_id",
+    "run_id",
+    "move_id",
+    "move_sequence",
+    "delegation_id",
+    "delegation_scope_digest",
+    "allowance_ordinal",
+    "physical_resource_lock_id",
+    "binding_digest",
+    "policy_digest",
+    "limits_digest",
+    "plan_commitment",
+    "operation_request_commitment",
+    "state",
+    "intent_event_id",
+    "terminal_event_id",
+    "provider_outcome",
+    "created_at",
+    "updated_at",
+)
+_RUN_OPERATION_COLUMNS_SQL = ", ".join(_RUN_OPERATION_COLUMNS)
+
+
+def _canonical_event_from_row(
+    row: Mapping[str, object],
+    *,
+    expected_event_id: str | None,
+    expected_type: str,
+    expected_actor_id: str | None,
+    expected_source: str,
+) -> Event:
+    try:
+        event = _event(row)
+        canonical_payload = encode_canonical_json(dict(event.payload))
+    except (EventValidationError, ValueError, IndexError, KeyError) as exc:
+        raise ComputerExecutionPersistenceError(
+            "computer execution canonical event is invalid."
+        ) from exc
+    if (
+        expected_event_id is not None
+        and event.id != expected_event_id
+        or event.event_type != expected_type
+        or event.source != expected_source
+        or (expected_actor_id is not None and event.actor_id != expected_actor_id)
+        or (row["payload_json"] != canonical_payload)
+    ):
+        raise ComputerExecutionPersistenceError(
+            "computer execution canonical event identity is invalid."
+        )
+    return event
+
+
+def decode_json(value):
+    return to_json_compatible(
+        json.loads(value, object_pairs_hook=json_object_without_duplicate_keys)
+    )
+
+
+def encode_canonical_json(value):
+    return json.dumps(
+        to_json_compatible(value),
+        sort_keys=True,
+        separators=(",", ":"),
+        ensure_ascii=False,
+        allow_nan=False,
+    )
+
+
+_CANONICAL_TIMESTAMP_FORMAT = "%Y-%m-%dT%H:%M:%SZ"
+_SHA256_PATTERN = re.compile("^sha256:[0-9a-f]{64}$", re.ASCII)
+
+
+def _challenge_from_required_row(row: Mapping[str, object] | None) -> ComputerSupervisedChallenge:
+    if row is None:
+        raise ComputerExecutionPersistenceError(
+            "supervised challenge write returned no durable record."
+        )
+    return _challenge_from_row(row)
+
+
+def _authority_from_required_row(row: Mapping[str, object] | None) -> ComputerSupervisedAuthority:
+    if row is None:
+        raise ComputerExecutionPersistenceError(
+            "supervised authority write returned no durable record."
+        )
+    return _authority_from_row(row)
+
+
+def _operation_from_required_row(
+    row: Mapping[str, object] | None,
+) -> ComputerExecutionOperationRecord:
+    if row is None:
+        raise ComputerExecutionPersistenceError(
+            "computer execution operation write returned no durable record."
+        )
+    return _operation_from_row(row)
+
+
+def _payload_values(payload: dict[str, object], columns: tuple[str, ...]) -> tuple[object, ...]:
+    return tuple(payload[column] for column in columns)
+
+
+def _revalidate_challenge(value: object) -> ComputerSupervisedChallenge:
+    try:
+        return revalidate_computer_supervised_challenge(value)
+    except ComputerExecutionSupervisionValidationError as exc:
+        raise ComputerExecutionPersistenceError(
+            "supervised challenge is not an exact durable value."
+        ) from exc
+
+
+def _revalidate_authority(value: object) -> ComputerSupervisedAuthority:
+    try:
+        return revalidate_computer_supervised_authority(value)
+    except ComputerExecutionSupervisionValidationError as exc:
+        raise ComputerExecutionPersistenceError(
+            "supervised authority is not an exact durable value."
+        ) from exc
+
+
+def _revalidate_operation(value: object) -> ComputerExecutionOperationRecord:
+    try:
+        return revalidate_computer_execution_operation_record(value)
+    except ComputerExecutionSupervisionValidationError as exc:
+        raise ComputerExecutionPersistenceError(
+            "computer execution operation is not an exact durable value."
+        ) from exc
+
+
+def _require_sha256(field_name: str, value: object) -> str:
+    if type(value) is not str or _SHA256_PATTERN.fullmatch(value) is None:
+        raise ComputerExecutionPersistenceError(f"{field_name} must be a canonical SHA-256 digest.")
+    return value
+
+
+def _require_timestamp(field_name: str, value: object) -> datetime:
+    if type(value) is not str:
+        raise ComputerExecutionPersistenceError(f"{field_name} must be a canonical UTC timestamp.")
+    try:
+        parsed = datetime.strptime(value, _CANONICAL_TIMESTAMP_FORMAT).replace(tzinfo=UTC)
+    except ValueError as exc:
+        raise ComputerExecutionPersistenceError(
+            f"{field_name} must be a canonical UTC timestamp."
+        ) from exc
+    if parsed.strftime(_CANONICAL_TIMESTAMP_FORMAT) != value:
+        raise ComputerExecutionPersistenceError(f"{field_name} must be a canonical UTC timestamp.")
+    return parsed
+
+
+def _timestamp_value(value: str) -> datetime:
+    return _require_timestamp("timestamp", value)

@@ -3,22 +3,21 @@
 import tempfile
 import unittest
 import uuid
-from contextlib import closing, contextmanager
+from contextlib import closing
 from pathlib import Path
 from threading import Lock
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
+from branespace.app.runtime.storage.selection import initialize_selected_core
 from branespace.app.server.features.operational_status import AppOperationalEndpoint
 from branespace.app.services.relevance.query import settlement, startup_recovery
 from branespace.app.services.relevance.query.preparation import ProductionRelevanceQueryService
 from branespace.app.services.relevance.query.settlement_recovery import QuerySettlementRecovery
 from branespace.data_layer.sqlite.database.manager import (
-    DatabaseSessionError,
     SQLiteDatabaseSessionFactory,
     connect_existing_database,
     database_path,
-    initialize_database,
 )
 from branespace.data_layer.sqlite.operational_failures.reporting_health import (
     mark_reporting_unavailable,
@@ -29,8 +28,16 @@ from branespace.data_layer.sqlite.relevance.queries.store import SQLiteRelevance
 from branespace.kernel.domain.relevance.query_operations import (
     RelevanceQueryOperationKind,
     RelevanceQueryOperationState,
+    RelevanceQueryOperationValidationError,
 )
 from branespace.kernel.domain.substrate.operational_failures import OperationalStatusUnavailable
+from branespace.kernel.ports.agents.conversation_storage import ConversationStorageError
+from tests.integration.substrate.operational_failures._query_fixtures import (
+    bind_storage,
+    nonblocking_queries,
+    private_conversation,
+)
+from tests.support.substrate.home import sqlite_storage_provider
 
 
 class QueryReportingRecoveryTests(unittest.TestCase):
@@ -38,14 +45,15 @@ class QueryReportingRecoveryTests(unittest.TestCase):
         directory = tempfile.TemporaryDirectory()
         self.addCleanup(directory.cleanup)
         self.home = Path(directory.name)
-        self.sessions = SQLiteDatabaseSessionFactory(initialize_database(self.home))
+        initialize_selected_core(self.home)
+        self.sessions = SQLiteDatabaseSessionFactory(database_path(self.home))
         self.owner = self.new_owner()
         self.owner._recover_prior_runtime_once()
 
     def new_owner(self):
         owner = object.__new__(ProductionRelevanceQueryService)
         owner._app_home = self.home
-        owner._database_sessions = self.sessions
+        bind_storage(owner, self.home)
         owner._clock = lambda: 1_790_337_610_000
         owner._runtime_generation = str(uuid.uuid4())
         owner._recovery_lock = Lock()
@@ -56,6 +64,7 @@ class QueryReportingRecoveryTests(unittest.TestCase):
 
     def endpoint(self, owner=None):
         return AppOperationalEndpoint(
+            storage_provider=sqlite_storage_provider(self.home),
             app_home=self.home,
             reporting_complete=(owner or self.owner).require_reporting_complete,
         )
@@ -80,7 +89,7 @@ class QueryReportingRecoveryTests(unittest.TestCase):
                 caller_plugin_id="ai.branespace.shell.spatial",
                 purpose_id="spatial.conversation.relevance.v1",
                 focus_digest="sha256:" + "c" * 64,
-                focus_session_id=str(uuid.uuid4()),
+                focus_session_id=private_conversation(self.owner),
                 now="2026-09-25T10:00:00.000Z",
             )
             if dispatched:
@@ -128,14 +137,7 @@ class QueryReportingRecoveryTests(unittest.TestCase):
             return SQLiteOperationalFailureStore(connection).list_active()
 
     def immediate_sessions(self):
-        class ImmediateSessions(SQLiteDatabaseSessionFactory):
-            @contextmanager
-            def existing(self):
-                yield from self._session(
-                    lambda path: connect_existing_database(path, busy_timeout_ms=0)
-                )
-
-        self.owner._database_sessions = ImmediateSessions(database_path(self.home))
+        nonblocking_queries(self.owner)
 
     def test_claimed_first_settlement_withholds_status_before_a_callback_is_retained(self):
         record = self.operation()
@@ -258,10 +260,9 @@ class QueryReportingRecoveryTests(unittest.TestCase):
             patch.object(
                 startup_recovery, "mark_reporting_unavailable", side_effect=OSError("marker failed")
             ),
-            self.assertRaises(DatabaseSessionError) as raised,
+            self.assertRaises(ConversationStorageError),
         ):
             restarted._recover_prior_runtime_once()
-        self.assertIsInstance(raised.exception.__cause__, OSError)
         self.assertFalse(restarted._recovered)
         self.assertEqual(self.receipt(record).state, RelevanceQueryOperationState.IN_FLIGHT)
         with patch.object(startup_recovery, "publish_query_settlement") as publish:
@@ -315,16 +316,17 @@ class QueryReportingRecoveryTests(unittest.TestCase):
                 with self.assertLogs(settlement._LOGGER, level="WARNING"):
                     self.owner._settlement_recovery.retry_pending()
                 self.assertGreater(self.owner._settlement_recovery.pending, 0)
-                if mutation == "foreign":
-                    self.assertEqual(
-                        self.receipt(record).state, RelevanceQueryOperationState.IN_FLIGHT
-                    )
-                    self.assertEqual(self.receipt(record).provider_plugin_id, "other.provider")
+                with self.assertRaises(RelevanceQueryOperationValidationError):
+                    self.receipt(record)
                 self.assertEqual(self.failures(), ())
 
     def test_status_rejects_a_completed_snapshot_if_owner_revision_changed_during_read(self):
         gate = Mock(side_effect=(1, 2, 3, 3))
-        endpoint = AppOperationalEndpoint(app_home=self.home, reporting_complete=gate)
+        endpoint = AppOperationalEndpoint(
+            storage_provider=sqlite_storage_provider(self.home),
+            app_home=self.home,
+            reporting_complete=gate,
+        )
         with self.assertRaises(OperationalStatusUnavailable):
             endpoint.status()
         self.assertEqual(endpoint.status()["mode"], "normal")

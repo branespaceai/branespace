@@ -6,6 +6,7 @@ from contextlib import closing
 from pathlib import Path
 from unittest.mock import patch
 
+from branespace.app.runtime.storage.selection import initialize_selected_core
 from branespace.app.services.agents.conversations import (
     ConversationCommandError,
     append_text_message,
@@ -19,10 +20,12 @@ from branespace.app.services.agents.conversations.messages.message_graph import 
 )
 from branespace.bootstrap.adapters.object_store.local.store import LocalObjectStore
 from branespace.bootstrap.home.paths import ensure_home
+from branespace.data_layer.sqlite.agents.conversation_turns.composition import (
+    SQLiteConversationStorageProvider,
+)
 from branespace.data_layer.sqlite.database.manager import (
     connect_database,
     database_path,
-    initialize_database,
 )
 from branespace.data_layer.sqlite.substrate.branes.store import read_branes
 from branespace.data_layer.sqlite.substrate.events.store import SQLiteEventStore, read_events_after
@@ -59,6 +62,7 @@ class ConversationCommandTests(unittest.TestCase):
                 plugin_source_roots=PLUGIN_SOURCE_ROOTS,
                 text="Input message",
                 command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+                storage_provider=SQLiteConversationStorageProvider(database_path(app_home)),
             )
             terminal_event = append_fixture_event(
                 app_home,
@@ -66,6 +70,7 @@ class ConversationCommandTests(unittest.TestCase):
             )
 
             relation_id = record_message_model_invocation_relation(
+                storage_provider=SQLiteConversationStorageProvider(database_path(app_home)),
                 app_home=app_home,
                 message_id=created.message_id,
                 terminal_event_id=terminal_event.id,
@@ -91,6 +96,7 @@ class ConversationCommandTests(unittest.TestCase):
                 plugin_source_roots=PLUGIN_SOURCE_ROOTS,
                 text="First message",
                 command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+                storage_provider=SQLiteConversationStorageProvider(database_path(app_home)),
             )
             appended = append_text_message(
                 home=app_home,
@@ -98,6 +104,7 @@ class ConversationCommandTests(unittest.TestCase):
                 conversation_id=created.conversation_id,
                 text="Second message",
                 command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+                storage_provider=SQLiteConversationStorageProvider(database_path(app_home)),
             )
 
             branes = read_branes(database_path(app_home), limit=10)
@@ -139,7 +146,7 @@ class ConversationCommandTests(unittest.TestCase):
 
             with self.assertRaisesRegex(
                 ConversationCommandError,
-                "conversation was not found.",
+                "Conversation graph could not be recorded.",
             ):
                 append_text_message(
                     home=app_home,
@@ -147,6 +154,7 @@ class ConversationCommandTests(unittest.TestCase):
                     conversation_id="missing-conversation",
                     text="must not be stored",
                     command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+                    storage_provider=SQLiteConversationStorageProvider(database_path(app_home)),
                 )
 
             object_file_count = len(
@@ -165,11 +173,12 @@ class ConversationCommandTests(unittest.TestCase):
                 plugin_source_roots=PLUGIN_SOURCE_ROOTS,
                 text="Original message",
                 command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+                storage_provider=SQLiteConversationStorageProvider(database_path(app_home)),
             )
 
             with self.assertRaisesRegex(
                 ConversationCommandError,
-                "expected core.conversation.",
+                "Conversation graph could not be recorded.",
             ):
                 append_text_message(
                     home=app_home,
@@ -177,6 +186,7 @@ class ConversationCommandTests(unittest.TestCase):
                     conversation_id=created.message_id,
                     text="must not be stored",
                     command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+                    storage_provider=SQLiteConversationStorageProvider(database_path(app_home)),
                 )
 
             object_file_count = len(
@@ -188,6 +198,9 @@ class ConversationCommandTests(unittest.TestCase):
     def test_create_text_message_writes_content_object_and_generic_graph_events(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             app_home = initialized_home(tmpdir)
+            before_sequence = read_events_after(
+                database_path(app_home), after_sequence=0, limit=100
+            )[-1].sequence
 
             result = create_text_message(
                 home=app_home,
@@ -195,6 +208,7 @@ class ConversationCommandTests(unittest.TestCase):
                 text="Hello graph",
                 command_origin=LOCAL_CLI_COMMAND_ORIGIN,
                 actor_id="local-user",
+                storage_provider=SQLiteConversationStorageProvider(database_path(app_home)),
             )
 
             object_store = LocalObjectStore(root=app_home / "objects")
@@ -218,20 +232,26 @@ class ConversationCommandTests(unittest.TestCase):
                 target_id=result.content_object_id,
                 limit=10,
             )
-            events = read_events_after(database_path(app_home), after_sequence=0, limit=10)
+            events = read_events_after(
+                database_path(app_home), after_sequence=before_sequence, limit=100
+            )
 
         self.assertEqual(result.command_name, "kernel.conversations.create_text_message")
         self.assertEqual(result.command_origin, LOCAL_CLI_COMMAND_ORIGIN)
         self.assertEqual(result.content_schema_id, "core.message.content.v1")
         self.assertEqual(result.content_size_bytes, len(CANONICAL_HELLO_BYTES))
         self.assertEqual(content_bytes, CANONICAL_HELLO_BYTES)
-        branes_by_id = {brane.id: brane for brane in branes}
+        branes_by_id = {
+            brane.id: brane
+            for brane in branes
+            if brane.brane_type in ("core.conversation", "core.message")
+        }
         self.assertEqual(set(branes_by_id), {result.conversation_id, result.message_id})
         self.assertEqual(branes_by_id[result.conversation_id].brane_type, "core.conversation")
         self.assertEqual(branes_by_id[result.message_id].brane_type, "core.message")
         self.assertEqual(
-            [relation.relation_type for relation in conversation_relations],
-            ["core.conversation.has_message"],
+            sorted(relation.relation_type for relation in conversation_relations),
+            ["core.conversation.has_message", "kernel.identity.owns_resource.v1"],
         )
         self.assertEqual(
             [relation.relation_type for relation in object_relations],
@@ -245,7 +265,9 @@ class ConversationCommandTests(unittest.TestCase):
                     participant.target_id,
                     participant.position,
                 )
-                for participant in conversation_relations[0].participants
+                for relation in conversation_relations
+                if relation.relation_type == "core.conversation.has_message"
+                for participant in relation.participants
             ],
             [
                 ("conversation", RelationTargetType.BRANE, result.conversation_id, 1),
@@ -278,6 +300,7 @@ class ConversationCommandTests(unittest.TestCase):
             [event.event_type for event in events],
             [
                 "kernel.brane.created",
+                "kernel.relation.created",
                 "kernel.brane.created",
                 "kernel.relation.created",
                 "kernel.relation.created",
@@ -292,6 +315,8 @@ class ConversationCommandTests(unittest.TestCase):
     ) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             app_home = initialized_home(tmpdir)
+            before_branes = read_branes(database_path(app_home), limit=10)
+            before_events = read_events_after(database_path(app_home), after_sequence=0, limit=100)
 
             with self.assertRaisesRegex(
                 ConversationCommandError,
@@ -302,14 +327,15 @@ class ConversationCommandTests(unittest.TestCase):
                     plugin_source_roots=(),
                     text="Hello graph",
                     command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+                    storage_provider=SQLiteConversationStorageProvider(database_path(app_home)),
                 )
 
             branes = read_branes(database_path(app_home), limit=10)
-            events = read_events_after(database_path(app_home), after_sequence=0, limit=10)
+            events = read_events_after(database_path(app_home), after_sequence=0, limit=100)
             object_files = tuple((app_home / "objects").rglob("*"))
 
-        self.assertEqual(branes, ())
-        self.assertEqual(events, ())
+        self.assertEqual(branes, before_branes)
+        self.assertEqual(events, before_events)
         self.assertEqual([path for path in object_files if path.is_file()], [])
 
     def test_create_text_message_rejects_uninitialized_database_file_before_object_write(
@@ -321,13 +347,14 @@ class ConversationCommandTests(unittest.TestCase):
 
             with self.assertRaisesRegex(
                 ConversationCommandError,
-                "Branespace home is not initialized; run `branespace init` first.",
+                "Conversation graph could not be recorded.",
             ):
                 create_text_message(
                     home=app_home,
                     plugin_source_roots=PLUGIN_SOURCE_ROOTS,
                     text="Hello graph",
                     command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+                    storage_provider=SQLiteConversationStorageProvider(database_path(app_home)),
                 )
 
             object_files = tuple((app_home / "objects").rglob("*"))
@@ -342,15 +369,17 @@ class ConversationCommandTests(unittest.TestCase):
         content_object_id = ObjectId.from_bytes(message_content_bytes_from_text(text))
         with tempfile.TemporaryDirectory() as tmpdir:
             app_home = initialized_home(tmpdir)
+            before_branes = read_branes(database_path(app_home), limit=10)
+            before_events = read_events_after(database_path(app_home), after_sequence=0, limit=100)
 
             with (
                 patch(
-                    "branespace.app.services.agents.conversations.messages.commands.SQLiteRelationStore.create_relation",
+                    "branespace.app.services.agents.conversations.messages.commands._record_message_graph_in_current_transaction",
                     side_effect=BraneValidationError("forced relation failure."),
                 ),
                 self.assertRaisesRegex(
                     ConversationCommandError,
-                    "conversation graph could not be recorded.",
+                    "Conversation graph could not be recorded.",
                 ) as raised,
             ):
                 create_text_message(
@@ -358,15 +387,16 @@ class ConversationCommandTests(unittest.TestCase):
                     plugin_source_roots=PLUGIN_SOURCE_ROOTS,
                     text=text,
                     command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+                    storage_provider=SQLiteConversationStorageProvider(database_path(app_home)),
                 )
 
             object_store = LocalObjectStore(root=app_home / "objects")
             branes = read_branes(database_path(app_home), limit=10)
-            events = read_events_after(database_path(app_home), after_sequence=0, limit=10)
+            events = read_events_after(database_path(app_home), after_sequence=0, limit=100)
 
             self.assertEqual(object_store.get(content_object_id), content_bytes)
-            self.assertEqual(branes, ())
-            self.assertEqual(events, ())
+            self.assertEqual(branes, before_branes)
+            self.assertEqual(events, before_events)
             self.assertNotIn(text, str(raised.exception))
 
     def test_create_text_message_preserves_existing_content_object_when_graph_write_fails(
@@ -377,17 +407,19 @@ class ConversationCommandTests(unittest.TestCase):
         content_object_id = ObjectId.from_bytes(content_bytes)
         with tempfile.TemporaryDirectory() as tmpdir:
             app_home = initialized_home(tmpdir)
+            before_branes = read_branes(database_path(app_home), limit=10)
+            before_events = read_events_after(database_path(app_home), after_sequence=0, limit=100)
             object_store = LocalObjectStore(root=app_home / "objects")
             object_store.put(content_bytes)
 
             with (
                 patch(
-                    "branespace.app.services.agents.conversations.messages.commands.SQLiteRelationStore.create_relation",
+                    "branespace.app.services.agents.conversations.messages.commands._record_message_graph_in_current_transaction",
                     side_effect=BraneValidationError("forced relation failure."),
                 ),
                 self.assertRaisesRegex(
                     ConversationCommandError,
-                    "conversation graph could not be recorded.",
+                    "Conversation graph could not be recorded.",
                 ),
             ):
                 create_text_message(
@@ -395,15 +427,16 @@ class ConversationCommandTests(unittest.TestCase):
                     plugin_source_roots=PLUGIN_SOURCE_ROOTS,
                     text=text,
                     command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+                    storage_provider=SQLiteConversationStorageProvider(database_path(app_home)),
                 )
 
             still_stored = object_store.get(content_object_id)
             branes = read_branes(database_path(app_home), limit=10)
-            events = read_events_after(database_path(app_home), after_sequence=0, limit=10)
+            events = read_events_after(database_path(app_home), after_sequence=0, limit=100)
 
             self.assertEqual(still_stored, content_bytes)
-            self.assertEqual(branes, ())
-            self.assertEqual(events, ())
+            self.assertEqual(branes, before_branes)
+            self.assertEqual(events, before_events)
 
     def test_create_text_message_allows_whitespace_only_text_content(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
@@ -414,6 +447,7 @@ class ConversationCommandTests(unittest.TestCase):
                 plugin_source_roots=PLUGIN_SOURCE_ROOTS,
                 text=" \n\t ",
                 command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+                storage_provider=SQLiteConversationStorageProvider(database_path(app_home)),
             )
 
             content_bytes = LocalObjectStore(root=app_home / "objects").get(
@@ -438,6 +472,7 @@ class ConversationCommandTests(unittest.TestCase):
                     plugin_source_roots=PLUGIN_SOURCE_ROOTS,
                     text="",
                     command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+                    storage_provider=SQLiteConversationStorageProvider(database_path(app_home)),
                 )
 
         self.assertFalse(app_home.exists())
@@ -456,6 +491,7 @@ class ConversationCommandTests(unittest.TestCase):
                     plugin_source_roots=PLUGIN_SOURCE_ROOTS,
                     text="Hello graph",
                     command_origin=LOCAL_HTTP_COMMAND_ORIGIN,
+                    storage_provider=SQLiteConversationStorageProvider(database_path(app_home)),
                 )
 
         self.assertFalse(app_home.exists())
@@ -463,7 +499,7 @@ class ConversationCommandTests(unittest.TestCase):
 
 def initialized_home(tmpdir: str) -> Path:
     app_home = ensure_home(Path(tmpdir) / ".branespace")
-    initialize_database(app_home)
+    initialize_selected_core(app_home)
     return app_home
 
 

@@ -140,6 +140,7 @@ def _build_profile_fixture_with_model(
     recall_count: int,
     observe_count: int,
     agent_runtime_source: str,
+    report_native_statistics: bool = False,
 ):
     original_writer = fanout_fixtures._ORIGINAL_OUTER_PLUGIN_WRITER
 
@@ -159,6 +160,8 @@ def _build_profile_fixture_with_model(
         or any(set(block) != {{"type", "text"}} or block["type"] != "text" for block in request.payload["input"])
     ):
         raise AssertionError("model provider received a non-ordinary or attributed payload")
+    if {report_native_statistics!r}:
+        context.record_native_stats({{"ai.tokens.input": 3, "ai.tokens.output": 2}})
     with open({str(model_calls)!r}, "a", encoding="utf-8") as stream:
         stream.write(repr(tuple(block["text"] for block in request.payload["input"])) + "\\n")
     return {{

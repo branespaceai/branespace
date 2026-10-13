@@ -328,10 +328,22 @@ async function loadCanonicalCoordinates(
   signal: AbortSignal | undefined,
 ): Promise<[DomainRecordTypeCatalog, DomainRecordAuthorityList]> {
   try {
-    return await Promise.all([
+    const [catalog, listed] = await Promise.all([
       domainRecords.listDomainRecordTypes({ signal }),
       authorities.listDomainRecordAuthorities({ signal }),
     ]);
+    // The selection inventory omits implicit Core-local datasets. Obtain their
+    // exact Core-issued coordinates; absence never implies local authority.
+    const known = new Set(listed.authorities.map(authority => authority.pluginId));
+    const missing = [...new Set(catalog.recordTypes.map(type => type.declaringPluginId))]
+      .filter(pluginId => !known.has(pluginId));
+    if (missing.length > 64) throw new TypeError("Record authority bound is invalid.");
+    const inspected = await boundedMap(missing, MAX_CANONICAL_READ_CONCURRENCY, async pluginId => {
+      const authority = await authorities.inspectDomainRecordAuthority({ pluginId, signal });
+      if (authority.pluginId !== pluginId) throw new TypeError("Record authority identity changed.");
+      return authority;
+    });
+    return [catalog, { authorities: [...listed.authorities, ...inspected] }];
   } catch {
     throw new SpatialRelevanceQueryError(
       "unavailable",

@@ -258,7 +258,8 @@ class RemoteFunctionToolExecutor:
                 admission.require_settlement_current,
             }
             or journal._transactions is not admission._transactions
-            or journal._store._connection is not admission._connection
+            or journal._storage is not admission._storage
+            or journal._history != admission._history
             or journal._bindings != admission._bindings
             or (journal._run_id, journal._worker_generation, journal._model_scope)
             != (admission._run_id, admission._worker_generation, admission.model_scope)
@@ -494,8 +495,9 @@ class RemoteFunctionToolExecutor:
 
                     report_unknown_tool(
                         home=report_home,
-                        connection=self._admission._connection,
                         invocation_id=invocation_id,
+                        storage=self._admission._storage,
+                        expected_history=self._admission._history,
                     )
             raise
         except BaseException as error:
@@ -517,18 +519,8 @@ class RemoteFunctionToolExecutor:
                 or context._prepared.binding.payload["authentication_class"] != "oauth_bearer"
             ):
                 return
-            from branespace.data_layer.sqlite.agents.delegations.tool_invocations import (
-                SQLiteToolInvocationStore,
-            )
-            from branespace.data_layer.sqlite.governance.authorizations.resource_use import (
-                close_tool_credential_custody,
-            )
-
-            database, transactions = self._admission._connection, self._admission._transactions
-            with transactions.transaction() as scope:
-                record = SQLiteToolInvocationStore(database, transactions=transactions).get(
-                    context._invocation_id
-                )
+            with self._journal._transaction() as scope:
+                record = self._journal._store.get(context._invocation_id)
                 if record is None:
                     raise ValueError
                 if record.dispatch is None or record.settlement is not None:
@@ -549,9 +541,7 @@ class RemoteFunctionToolExecutor:
                     ):
                         raise RemoteToolExecutionUnavailable("remote_tool_custody_not_closed")
 
-                close_tool_credential_custody(
-                    database,
-                    transactions,
+                self._journal._store.close_credential_custody(
                     scope=scope,
                     expected=record,
                     closure_method="provider_call_ended",
@@ -588,6 +578,7 @@ class RemoteFunctionToolExecutor:
                 expected_pointer_digest=value_digest(POINTER_SCHEMA_ID, oauth.snapshot.pointer),
                 operation_deadline_epoch_ms=deadline,
                 vault=catalog._vault,
+                storage_provider=catalog._authority._provider,
             )
             if refreshed.lifecycle.state == "outcome_unknown" or refreshed.lease.unresolved:
                 raise ToolOAuthPreparationUnavailable("authorization_reconciliation_required")

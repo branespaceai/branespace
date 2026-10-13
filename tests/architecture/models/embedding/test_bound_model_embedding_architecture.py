@@ -23,6 +23,42 @@ CAPABILITY_INVOCATIONS = (
 
 
 class BoundModelEmbeddingArchitectureTests(unittest.TestCase):
+    def test_embedding_persistence_requires_runtime_and_has_no_concrete_adapter_imports(self):
+        from inspect import Parameter, signature
+        from pathlib import Path
+
+        from branespace.app.services.models.embedding import (
+            bound_storage,
+            commands,
+            invocation_events,
+            provider_artifact_compatibility,
+        )
+
+        for operation in (
+            bound_storage._exact_grant_state,
+            bound_storage.read_exact_embedding_grant,
+            commands._exact_embedding_grant_state,
+            invocation_events.record_model_embedding_started_event,
+            invocation_events.record_model_embedding_terminal_event,
+            provider_artifact_compatibility.resolve_compatible_model_embedding_vector_space,
+        ):
+            self.assertIs(
+                signature(operation).parameters["runtime_snapshot"].default, Parameter.empty
+            )
+        for module in (bound_storage, commands, invocation_events, provider_artifact_compatibility):
+            tree = ast.parse(Path(module.__file__).read_text())
+            imports = [
+                node.module
+                for node in ast.walk(tree)
+                if isinstance(node, ast.ImportFrom) and node.module
+            ] + [
+                item.name
+                for node in ast.walk(tree)
+                if isinstance(node, ast.Import)
+                for item in node.names
+            ]
+            self.assertFalse(any(name.startswith("branespace.data_layer") for name in imports))
+
     def test_long_input_amendment_preserves_provider_and_authority_boundaries(self) -> None:
         decision = (
             PROJECT_ROOT

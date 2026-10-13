@@ -1,0 +1,68 @@
+"""ADR-175 factory contract for one admitted personal Core storage implementation.
+
+The host verifies the artifact and captures its selection before calling a
+factory. Constructing these values grants no admission or maintenance authority.
+Factories return ports without opening or initializing storage. Individual port
+operations retain the exact revision and the adapter's transaction guarantees.
+"""
+
+from collections.abc import Callable
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Protocol
+
+from branespace.kernel.domain.substrate.secrets import SecretRef, SecretValue
+from branespace.kernel.domain.substrate.storage import CoreStorageRevision
+from branespace.kernel.ports.agents.conversation_storage import ConversationStorageProvider
+from branespace.kernel.ports.extensions.configuration import PluginConfigurationProvider
+from branespace.kernel.ports.governance.browser_bindings import LocalShellBrowserBindingStore
+from branespace.kernel.ports.substrate.native_stats import NativeStatsRepository
+from branespace.kernel.ports.substrate.storage import CoreStorageBootstrap
+
+CORE_STORAGE_CONTRACT = "branespace.core-storage.v1"
+
+
+class CoreStorageCredentials(Protocol):
+    """Read a provisioned reference; ownership and vault mutation remain with the host."""
+
+    def read_secret(self, secret_ref: SecretRef) -> SecretValue: ...
+
+
+@dataclass(frozen=True, slots=True)
+class CoreStorageContext:
+    """One captured selection: absolute local path or canonical non-secret coordinates.
+
+    The adapter validates its own destination format. It must not discover or read
+    host selection files. Credential values are resolved only for the operation
+    requiring them; merely constructing runtime services must not read credentials.
+    """
+
+    revision: CoreStorageRevision
+    destination: Path | bytes = field(repr=False)
+    credentials: CoreStorageCredentials = field(repr=False)
+
+
+@dataclass(frozen=True, slots=True)
+class CoreStorageServices:
+    bootstrap: CoreStorageBootstrap
+    conversations: ConversationStorageProvider
+    configuration: PluginConfigurationProvider
+    statistics: NativeStatsRepository
+    browser_bindings: LocalShellBrowserBindingStore
+    probe_initialization: Callable[[], None]
+    require_revision: Callable[[], None]
+    migration_digest: Callable[[], str]
+    require_maintenance_target: Callable[[], None]
+    maintain: Callable[[CoreStorageRevision, CoreStorageRevision, str], int]
+    location: str
+
+
+CoreStorageFactory = Callable[[CoreStorageContext], CoreStorageServices]
+
+__all__ = (
+    "CORE_STORAGE_CONTRACT",
+    "CoreStorageContext",
+    "CoreStorageCredentials",
+    "CoreStorageFactory",
+    "CoreStorageServices",
+)

@@ -8,6 +8,7 @@ from branespace.app.services.extensions.runtime import (
     MountedPluginRuntime,
     load_and_mount_plugin_runtime,
 )
+from branespace.kernel.ports.agents.conversation_storage import ConversationStorageProvider
 
 from ..execution.driver import _MemoryRevectorizationDriver
 from .cancel import cancel_memory_revectorization_from_local_operator
@@ -29,6 +30,7 @@ _LIVE_JOB_STATES = frozenset(("queued", "running"))
 
 def start_and_drive_memory_revectorization_from_local_operator(
     *,
+    storage_provider: ConversationStorageProvider,
     home: Path | None,
     memory_provider_id: str,
     memory_scope_id: str,
@@ -42,6 +44,7 @@ def start_and_drive_memory_revectorization_from_local_operator(
 
     source_roots = _snapshot_source_roots(plugin_source_roots)
     mounted_runtime = load_and_mount_plugin_runtime(
+        storage_provider=storage_provider,
         home=home,
         plugin_source_roots=source_roots,
     )
@@ -78,6 +81,7 @@ def start_and_drive_memory_revectorization_from_local_operator(
         result = command_result
         try:
             status = _drive_live_job(
+                storage_provider=storage_provider,
                 result_app_home=result.app_home,
                 source_roots=source_roots,
                 mounted_runtime=mounted_runtime,
@@ -101,6 +105,7 @@ def start_and_drive_memory_revectorization_from_local_operator(
 
 def cancel_and_drive_memory_revectorization_from_local_operator(
     *,
+    storage_provider: ConversationStorageProvider,
     home: Path | None,
     job_id: str,
     plugin_source_roots: Iterable[Path],
@@ -110,6 +115,7 @@ def cancel_and_drive_memory_revectorization_from_local_operator(
 
     source_roots = _snapshot_source_roots(plugin_source_roots)
     result = cancel_memory_revectorization_from_local_operator(
+        storage_provider=storage_provider,
         home=home,
         job_id=job_id,
         actor_id=actor_id,
@@ -124,11 +130,13 @@ def cancel_and_drive_memory_revectorization_from_local_operator(
     foreground_failed = False
     try:
         mounted_runtime = load_and_mount_plugin_runtime(
+            storage_provider=storage_provider,
             home=home,
             plugin_source_roots=source_roots,
         )
         asyncio.run(mounted_runtime.start())
         status = _drive_live_job(
+            storage_provider=storage_provider,
             result_app_home=result.app_home,
             source_roots=source_roots,
             mounted_runtime=mounted_runtime,
@@ -149,6 +157,7 @@ def cancel_and_drive_memory_revectorization_from_local_operator(
 
 def _drive_live_job(
     *,
+    storage_provider: ConversationStorageProvider,
     result_app_home: Path | None,
     source_roots: tuple[Path, ...],
     mounted_runtime: MountedPluginRuntime,
@@ -166,6 +175,7 @@ def _drive_live_job(
     )
     driver.wake_job(job_id=job_id)
     status = get_memory_revectorization_status(
+        storage_provider=storage_provider,
         app_home=result_app_home,
         job_id=job_id,
     )

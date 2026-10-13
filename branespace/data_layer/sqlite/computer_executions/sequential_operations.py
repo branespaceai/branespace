@@ -158,6 +158,27 @@ class SQLiteSequentialRunComputerExecutionStore:
             ) from exc
         return None if row is None else _record_from_row(row)
 
+    def read_operations_for_run(
+        self, *, run_id: str, limit: int, after_operation_id: str | None = None
+    ) -> tuple[SequentialRunComputerOperationRecord, ...]:
+        run_id = _require_uuid("run_id", run_id)
+        after = (
+            "" if after_operation_id is None else _require_uuid("operation_id", after_operation_id)
+        )
+        if type(limit) is not int or not 1 <= limit <= 256:
+            raise ValueError("computer operation page limit is invalid.")
+        try:
+            rows = self._connection.execute(
+                f"SELECT {_COLUMNS_SQL} FROM {_TABLE} WHERE run_id = ? "
+                "AND operation_id COLLATE BINARY > ? ORDER BY operation_id COLLATE BINARY LIMIT ?",
+                (run_id, after, limit),
+            ).fetchall()
+        except sqlite3.Error as exc:
+            raise SequentialRunComputerExecutionPersistenceError(
+                "run-delegated computer operations could not be read."
+            ) from exc
+        return tuple(_record_from_row(row) for row in rows)
+
     def get_physical_resource_reservation(
         self,
         physical_resource_lock_id: str,

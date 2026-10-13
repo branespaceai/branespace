@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import time
-from contextlib import closing, contextmanager
+from contextlib import contextmanager
 from uuid import uuid4
 
 from branespace.app.runtime.oauth.registration_terminal import review_oauth_client_registration
@@ -11,16 +11,8 @@ from branespace.app.services.extensions.runtime import MountedPluginRuntime
 from branespace.app.services.governance.authorizations.registration.sources import (
     resolve_oauth_source_origin,
 )
+from branespace.app.services.governance.connections.lifecycle.storage import connection_storage
 from branespace.bootstrap.home.paths import resolve_home
-from branespace.data_layer.sqlite.database.manager import (
-    connect_existing_database,
-    connect_readonly_database,
-    database_path,
-)
-from branespace.data_layer.sqlite.governance.connections.oauth_registrations import (
-    SQLiteAuthorizationRegistrationStore,
-)
-from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
 from branespace.kernel.domain.governance.commands import (
     LOCAL_CLI_COMMAND_ORIGIN,
     CommandDescriptor,
@@ -81,7 +73,7 @@ def oauth_callback_uri(core_port):
 
 
 class OAuthClientRegistrationCommands:
-    def __init__(self, *, home, plugin_source_roots, mounted_runtime, core_port):
+    def __init__(self, *, home, plugin_source_roots, mounted_runtime, core_port, storage_provider):
         from pathlib import Path
 
         self._home = resolve_home(home)
@@ -89,6 +81,7 @@ class OAuthClientRegistrationCommands:
         if type(mounted_runtime) is not MountedPluginRuntime:
             raise ClientRegistrationUnavailable
         self._mounted = mounted_runtime
+        self._provider = connection_storage(storage_provider)
         self._callback = oauth_callback_uri(core_port)
 
     def register_from_controlling_terminal(self, *, source_id, expected_source_revision, fields):
@@ -120,26 +113,23 @@ class OAuthClientRegistrationCommands:
                     raise ClientRegistrationDeclined
 
                 def publish():
-                    with closing(connect_existing_database(database_path(self._home))) as database:
-                        transactions = SQLiteUnitOfWork(database)
+                    with self._provider.session() as storage:
 
                         def admitted(registration, scope):
-                            transactions.require_active_for_connection(scope, connection=database)
+                            storage.require_active(scope)
                             if (
                                 time.time() >= expires_at
                                 or time.monotonic() >= monotonic_end
                                 or registration != prepared
-                                or self._origin(database, source_id, expected_source_revision)
+                                or self._origin(storage, source_id, expected_source_revision)
                                 != origin
                             ):
                                 raise ClientRegistrationUnavailable
                             if time.time() >= expires_at or time.monotonic() >= monotonic_end:
                                 raise ClientRegistrationUnavailable
 
-                        store = SQLiteAuthorizationRegistrationStore(
-                            database, transactions=transactions, require_origin_current=admitted
-                        )
-                        with transactions.transaction() as scope:
+                        store = storage.registration_store(require_origin_current=admitted)
+                        with storage.transaction() as scope:
                             return store.publish(
                                 scope=scope,
                                 expected=expected_slot,
@@ -156,7 +146,9 @@ class OAuthClientRegistrationCommands:
                 try:
                     if (
                         inspect_oauth_client_registration(
-                            home=self._home, registration_id=prepared.payload["registration_id"]
+                            home=self._home,
+                            registration_id=prepared.payload["registration_id"],
+                            storage_provider=self._provider,
                         )
                         != result
                     ):
@@ -168,64 +160,60 @@ class OAuthClientRegistrationCommands:
                     ) from None
 
     def _prepare(self, source_id, revision, fields):
-        with closing(connect_existing_database(database_path(self._home))) as database:
-            transactions = SQLiteUnitOfWork(database)
-            with transactions.transaction():
-                origin = self._origin(database, source_id, revision)
-                value = origin.source.content.payload
-                profile = origin.profile.profile.payload
-                source_origin = {
-                    "origin_class": "local_operator",
-                    "remote_source_brane_id": source_id,
-                    "source_revision": revision,
-                    "source_content_digest": origin.source.content.digest,
-                    "source_relation_digest": origin.source.relation_digest,
-                    "command_operation_id": str(uuid4()),
+        with self._provider.session() as storage, storage.transaction():
+            origin = self._origin(storage, source_id, revision)
+            value = origin.source.content.payload
+            profile = origin.profile.profile.payload
+            source_origin = {
+                "origin_class": "local_operator",
+                "remote_source_brane_id": source_id,
+                "source_revision": revision,
+                "source_content_digest": origin.source.content.digest,
+                "source_relation_digest": origin.source.relation_digest,
+                "command_operation_id": str(uuid4()),
+            }
+            registration = OAuthClientRegistration(
+                {
+                    "schema_id": OAUTH_CLIENT_REGISTRATION_SCHEMA_ID,
+                    "schema_version": 1,
+                    "registration_id": str(uuid4()),
+                    "origin": source_origin,
+                    "slot_digest": value_digest(
+                        "connection.authorization.oauth.client_registration.slot.v1",
+                        {"origin_class": "local_operator", "remote_source_brane_id": source_id},
+                    ),
+                    "connection_type_id": value["connection_type_id"],
+                    "connection_type_declaration_digest": value[
+                        "connection_type_declaration_digest"
+                    ],
+                    "authorization_profile_id": value["authorization_profile_id"],
+                    "authorization_profile_digest": value["authorization_profile_digest"],
+                    "endpoint_setting_field": value["endpoint_setting_field"],
+                    "callback_uri": self._callback,
+                    **{
+                        name: profile[name]
+                        for name in (
+                            "scope_derivation_policy",
+                            "audience_mechanism",
+                            "issuer_response_validation",
+                        )
+                    },
+                    **fields,
                 }
-                registration = OAuthClientRegistration(
-                    {
-                        "schema_id": OAUTH_CLIENT_REGISTRATION_SCHEMA_ID,
-                        "schema_version": 1,
-                        "registration_id": str(uuid4()),
-                        "origin": source_origin,
-                        "slot_digest": value_digest(
-                            "connection.authorization.oauth.client_registration.slot.v1",
-                            {"origin_class": "local_operator", "remote_source_brane_id": source_id},
-                        ),
-                        "connection_type_id": value["connection_type_id"],
-                        "connection_type_declaration_digest": value[
-                            "connection_type_declaration_digest"
-                        ],
-                        "authorization_profile_id": value["authorization_profile_id"],
-                        "authorization_profile_digest": value["authorization_profile_digest"],
-                        "endpoint_setting_field": value["endpoint_setting_field"],
-                        "callback_uri": self._callback,
-                        **{
-                            name: profile[name]
-                            for name in (
-                                "scope_derivation_policy",
-                                "audience_mechanism",
-                                "issuer_response_validation",
-                            )
-                        },
-                        **fields,
-                    }
-                )
-                requirement = registration.payload["client_secret_requirement"]
-                if origin.allowed_secret_names != (
-                    frozenset() if requirement is None else frozenset((requirement,))
-                ) or not oauth_resource_matches_endpoint(
-                    registration.payload["protected_resource"], origin.endpoint
-                ):
-                    raise ClientRegistrationUnavailable
-                store = SQLiteAuthorizationRegistrationStore(
-                    database, transactions=transactions, require_origin_current=_inspection_only
-                )
-                return registration, store.get_slot(registration.payload["slot_digest"]), origin
+            )
+            requirement = registration.payload["client_secret_requirement"]
+            if origin.allowed_secret_names != (
+                frozenset() if requirement is None else frozenset((requirement,))
+            ) or not oauth_resource_matches_endpoint(
+                registration.payload["protected_resource"], origin.endpoint
+            ):
+                raise ClientRegistrationUnavailable
+            store = storage.registration_store(require_origin_current=_inspection_only)
+            return registration, store.get_slot(registration.payload["slot_digest"]), origin
 
-    def _origin(self, database, source_id, revision):
+    def _origin(self, storage, source_id, revision):
         return resolve_oauth_source_origin(
-            database=database,
+            storage_session=storage,
             runtime=self._mounted.loading_result_for_host(
                 app_home=self._home, source_roots=self._roots
             ),
@@ -240,16 +228,15 @@ def _inspection_only(*_args):
     raise ClientRegistrationUnavailable
 
 
-def inspect_oauth_client_registration(*, home, registration_id):
+def inspect_oauth_client_registration(*, home, registration_id, storage_provider):
     with (
         _boundary(),
-        closing(connect_readonly_database(database_path(resolve_home(home)))) as database,
+        connection_storage(storage_provider).session(readonly=True) as storage,
+        storage.read_snapshot(),
     ):
-        return SQLiteAuthorizationRegistrationStore(
-            database,
-            transactions=SQLiteUnitOfWork(database),
-            require_origin_current=_inspection_only,
-        ).get_registration(registration_id)
+        return storage.registration_store(require_origin_current=_inspection_only).get_registration(
+            registration_id
+        )
 
 
 @contextmanager

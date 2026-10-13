@@ -12,6 +12,12 @@ from pathlib import Path
 from branespace.app.runtime.plugins.artifacts import (
     verify_plugin_runtime_artifact_stage,
 )
+from branespace.app.runtime.storage.selection import select_core_storage
+from branespace.app.services.extensions.management.lifecycle import (
+    activate_plugin,
+    enable_plugin,
+    install_plugin,
+)
 from branespace.app.services.extensions.runtime import (
     ModelEmbeddingProviderRuntimeArtifactFacet,
     PluginRuntimeLoadingResult,
@@ -41,6 +47,7 @@ from branespace.kernel.domain.extensions.plugins import (
     PLUGIN_ACTIVATION_SUCCEEDED_EVENT_TYPE,
     PLUGIN_EVENT_SOURCE,
 )
+from branespace.kernel.domain.governance.commands import LOCAL_CLI_COMMAND_ORIGIN
 from branespace.kernel.domain.models.model_embedding import (
     MODEL_EMBED_CAPABILITY_NAME,
     MODEL_EMBED_QUERY_PURPOSE,
@@ -55,7 +62,6 @@ from tests.support.models.embedding_provider import (
     ModelEmbeddingProviderFixture,
     build_model_embedding_fixture,
 )
-from tests.support.plugins.lifecycle import install_enable_activate_plugin
 from tests.support.substrate.home import initialized_home
 
 _MISSING = object()
@@ -255,6 +261,7 @@ class ModelEmbeddingProviderArtifactCompatibilityTests(unittest.TestCase):
             current = _resolve_binding(arranged.fixture, runtime)
             result = resolve_compatible_model_embedding_vector_space(
                 app_home=arranged.fixture.app_home,
+                runtime_snapshot=runtime,
                 current_vector_space=current.vector_space,
                 artifact_facet=_embedding_artifact_facet(runtime),
                 expected_vector_space_digest=historical.digest,
@@ -492,17 +499,8 @@ class ModelEmbeddingProviderArtifactCompatibilityTests(unittest.TestCase):
 
     def test_duplicate_activation_history_does_not_exhaust_candidate_bound(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
-            arranged = _arrange_replaced_provider(Path(tmpdir))
-            historical_revision = arranged.historical_vector_space.payload[
-                "provider_artifact_digest"
-            ]
-            historical_event = _activation_event_for_revision(
-                arranged.fixture,
-                historical_revision,
-            )
-            _append_activation_payloads(
-                arranged.fixture,
-                (dict(historical_event.payload) for _ in range(4_097)),
+            arranged = _arrange_replaced_provider(
+                Path(tmpdir), activation_payloads=lambda payload: (payload for _ in range(4_097))
             )
 
             compatible = _resolve_historical_vector_space(arranged)
@@ -511,19 +509,10 @@ class ModelEmbeddingProviderArtifactCompatibilityTests(unittest.TestCase):
 
     def test_exact_distinct_candidate_bound_remains_available(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
-            arranged = _arrange_replaced_provider(Path(tmpdir))
-            historical_revision = arranged.historical_vector_space.payload[
-                "provider_artifact_digest"
-            ]
-            historical_event = _activation_event_for_revision(
-                arranged.fixture,
-                historical_revision,
-            )
-            template = dict(historical_event.payload)
-            _append_activation_payloads(
-                arranged.fixture,
-                (
-                    template | {"runtime_artifact_revision": f"sha256:{index:064x}"}
+            arranged = _arrange_replaced_provider(
+                Path(tmpdir),
+                activation_payloads=lambda payload: (
+                    payload | {"runtime_artifact_revision": f"sha256:{index:064x}"}
                     for index in range(1, 4_095)
                 ),
             )
@@ -534,19 +523,10 @@ class ModelEmbeddingProviderArtifactCompatibilityTests(unittest.TestCase):
 
     def test_distinct_candidate_history_remains_bounded(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
-            arranged = _arrange_replaced_provider(Path(tmpdir))
-            historical_revision = arranged.historical_vector_space.payload[
-                "provider_artifact_digest"
-            ]
-            historical_event = _activation_event_for_revision(
-                arranged.fixture,
-                historical_revision,
-            )
-            template = dict(historical_event.payload)
-            _append_activation_payloads(
-                arranged.fixture,
-                (
-                    template | {"runtime_artifact_revision": f"sha256:{index:064x}"}
+            arranged = _arrange_replaced_provider(
+                Path(tmpdir),
+                activation_payloads=lambda payload: (
+                    payload | {"runtime_artifact_revision": f"sha256:{index:064x}"}
                     for index in range(4_096)
                 ),
             )
@@ -614,6 +594,7 @@ def _arrange_replaced_provider(
     root: Path,
     *,
     change_included_artifact: bool = False,
+    activation_payloads=None,
 ) -> _ReplacedProviderFixture:
     fixture = build_model_embedding_fixture(root)
     historical_runtime = _load_runtime(fixture)
@@ -621,6 +602,9 @@ def _arrange_replaced_provider(
     historical_revision = historical_binding.provider_runtime_artifact_revision
     if historical_binding.vector_space.payload["provider_artifact_digest"] != historical_revision:
         raise AssertionError("legacy fixture did not bind the whole runtime artifact")
+    if activation_payloads is not None:
+        event = _activation_event_for_revision(fixture, historical_revision)
+        _append_activation_payloads(fixture, activation_payloads(dict(event.payload)))
 
     _replace_provider_release(
         fixture,
@@ -668,11 +652,17 @@ def _replace_provider_release(
             runtime_path.read_text(encoding="utf-8") + "\nEMBEDDING_RELEASE = 'included-change'\n",
             encoding="utf-8",
         )
-    install_enable_activate_plugin(
-        fixture.app_home,
-        FIXTURE_PROVIDER_PLUGIN_ID,
-        fixture.plugin_source_root,
-    )
+    provider = select_core_storage(fixture.app_home).conversation_storage()
+    for operation in (install_plugin, enable_plugin, activate_plugin):
+        arguments = dict(
+            home=fixture.app_home,
+            plugin_id=FIXTURE_PROVIDER_PLUGIN_ID,
+            command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+            storage_provider=provider,
+        )
+        if operation is not enable_plugin:
+            arguments["plugin_source_roots"] = (fixture.plugin_source_root,)
+        operation(**arguments)
 
 
 def _load_runtime(fixture: ModelEmbeddingProviderFixture) -> PluginRuntimeLoadingResult:
@@ -726,6 +716,7 @@ def _resolve_expected_vector_space(
 ) -> ModelEmbeddingVectorSpace:
     return resolve_compatible_model_embedding_vector_space(
         app_home=arranged.fixture.app_home,
+        runtime_snapshot=arranged.current_runtime,
         current_vector_space=arranged.current_vector_space,
         artifact_facet=arranged.artifact_facet,
         expected_vector_space_digest=expected_vector_space_digest,

@@ -24,6 +24,7 @@ from tests.integration.spatial.spatial_adversarial_fixtures import (
     _provider_invoking_runtime,
     _service_with_admitted_test_provider,
     _spatial_http_client,
+    _spatial_storage,
     _stored_record,
 )
 from tests.support.plugins.catalog import CONFORMANCE_PLUGIN_SOURCE_ROOT
@@ -35,6 +36,7 @@ class SpatialSemanticNeighborhoodHttpAdversarialTests(unittest.TestCase):
             app_home = Path(tmpdir)
             initialize_database(app_home)
             endpoint = AppSpatialSemanticNeighborhoodEndpoint(
+                storage_provider=_spatial_storage(app_home, None),
                 app_home=app_home,
                 plugin_source_roots=(
                     CORE_PLUGIN_SOURCE_ROOT,
@@ -47,10 +49,15 @@ class SpatialSemanticNeighborhoodHttpAdversarialTests(unittest.TestCase):
                 focus_records=(),
                 candidate_records=(),
             )
-            with patch.object(
-                endpoint._service,
-                "_read_snapshot",
-                return_value=no_focus,
+            with (
+                patch.object(
+                    endpoint._service,
+                    "_read_snapshot",
+                    return_value=no_focus,
+                ),
+                patch(
+                    "branespace.app.services.relevance.spatial_neighborhoods.candidates.SpatialCandidateAccess.require_disclosure"
+                ),
             ):
                 response = _spatial_http_client(endpoint).post(
                     SPATIAL_QUERY_PATH,
@@ -110,12 +117,18 @@ class SpatialSemanticNeighborhoodHttpAdversarialTests(unittest.TestCase):
                 candidate_records=(related,),
             )
             endpoint = AppSpatialSemanticNeighborhoodEndpoint(
+                storage_provider=_spatial_storage(app_home, None),
                 app_home=app_home,
                 plugin_source_roots=(),
             )
             endpoint._service = service
 
-            with patch.object(service, "_read_snapshot", return_value=snapshot):
+            with (
+                patch.object(service, "_read_snapshot", return_value=snapshot),
+                patch(
+                    "branespace.app.services.relevance.spatial_neighborhoods.candidates.SpatialCandidateAccess.require_disclosure"
+                ),
+            ):
                 response = _spatial_http_client(endpoint).post(
                     SPATIAL_QUERY_PATH,
                     headers=AUTHORIZATION,
@@ -183,13 +196,19 @@ class SpatialSemanticNeighborhoodHttpAdversarialTests(unittest.TestCase):
                 candidate_records=(candidate,),
             )
             endpoint = AppSpatialSemanticNeighborhoodEndpoint(
+                storage_provider=_spatial_storage(app_home, None),
                 app_home=app_home,
                 plugin_source_roots=(),
             )
             endpoint._service = service
             client = _spatial_http_client(endpoint)
 
-            with patch.object(service, "_read_snapshot", return_value=snapshot):
+            with (
+                patch.object(service, "_read_snapshot", return_value=snapshot),
+                patch(
+                    "branespace.app.services.relevance.spatial_neighborhoods.candidates.SpatialCandidateAccess.require_disclosure"
+                ),
+            ):
                 response = client.post(
                     SPATIAL_QUERY_PATH,
                     headers=AUTHORIZATION,

@@ -210,6 +210,8 @@ async def deliver_app_lifecycle_ready(
     loading_result: AppLifecycleLoadingSnapshot,
     *,
     home: Path | None = None,
+    storage_provider=None,
+    expected_history=None,
     observation_recorder: PluginRuntimeObservationRecorder | None = None,
     per_hook_timeout_seconds: float = APP_LIFECYCLE_PER_HOOK_TIMEOUT_SECONDS,
     total_timeout_seconds: float = APP_LIFECYCLE_TOTAL_TIMEOUT_SECONDS,
@@ -217,6 +219,8 @@ async def deliver_app_lifecycle_ready(
     return await deliver_app_lifecycle_signal(
         signal_name=APP_LIFECYCLE_READY_SIGNAL,
         home=home,
+        storage_provider=storage_provider,
+        expected_history=expected_history,
         descriptors=loading_result.app_lifecycle_hooks,
         handlers=loading_result.app_lifecycle_hook_handlers,
         activated_manifest_digests=loading_result.activated_manifest_digests,
@@ -229,6 +233,8 @@ async def deliver_app_lifecycle_ready(
 async def deliver_app_lifecycle_signal(
     *,
     home: Path | None = None,
+    storage_provider=None,
+    expected_history=None,
     signal_name: str,
     descriptors: Iterable[AppLifecycleHookDescriptor],
     handlers: Iterable[AppLifecycleHookHandlerReference],
@@ -259,7 +265,9 @@ async def deliver_app_lifecycle_signal(
     }
     loaded_releases = tuple(activated_manifest_digests)
     results: list[AppLifecycleHookDeliveryResult] = []
-    previous_failures = capture_lifecycle_failures(home, descriptors)
+    previous_failures = capture_lifecycle_failures(
+        home, descriptors, storage_provider=storage_provider, expected_history=expected_history
+    )
     loop = asyncio.get_running_loop()
     delivery_deadline = loop.time() + total_timeout_seconds
     for descriptor in descriptors:
@@ -307,6 +315,8 @@ async def deliver_app_lifecycle_signal(
                     handler_ref,
                     descriptor=descriptor,
                     home=home,
+                    storage_provider=storage_provider,
+                    expected_history=expected_history,
                     loaded_releases=loaded_releases,
                     observation_recorder=observation_recorder,
                     deadline=loop.time() + timeout_seconds,
@@ -348,7 +358,13 @@ async def deliver_app_lifecycle_signal(
                     "app lifecycle hook failed.",
                 )
             )
-    report_lifecycle_delivery(home, results, previous_failures)
+    report_lifecycle_delivery(
+        home,
+        results,
+        previous_failures,
+        storage_provider=storage_provider,
+        expected_history=expected_history,
+    )
     return AppLifecycleSignalDeliveryResult(
         signal_name=signal_name,
         hook_results=tuple(results),
@@ -360,6 +376,8 @@ async def _invoke_lifecycle_hook(
     *,
     descriptor: AppLifecycleHookDescriptor,
     home: Path | None,
+    storage_provider,
+    expected_history,
     loaded_releases: tuple[ActivatedPluginManifestDigest, ...],
     observation_recorder: PluginRuntimeObservationRecorder | None,
     deadline: float,
@@ -373,12 +391,14 @@ async def _invoke_lifecycle_hook(
     # still run, but receive no publisher until their loaded release is pinned.
     if (
         home is not None
+        and storage_provider is not None
         and len(releases) == 1
         and releases[0].runtime_artifact_revision is not None
     ):
         release = releases[0]
         publisher, revoke = create_lifecycle_notification_publisher(
-            home=home,
+            storage_provider=storage_provider,
+            expected_history=expected_history,
             plugin_id=descriptor.hook_plugin_id,
             manifest_digest=release.manifest_digest,
             runtime_artifact_revision=release.runtime_artifact_revision,

@@ -20,6 +20,9 @@ from branespace.app.services.memory.revectorizations.execution.terminal_reconcil
     _reconcile_memory_revectorization_terminal,
 )
 from branespace.bootstrap.home.paths import ensure_home
+from branespace.data_layer.sqlite.agents.conversation_turns.composition import (
+    SQLiteConversationStorageProvider,
+)
 from branespace.data_layer.sqlite.database.manager import (
     connect_existing_database,
     database_path,
@@ -313,12 +316,14 @@ class MemoryRevectorizationTerminalReconciliationTests(unittest.TestCase):
             terminal_kind=_MemoryRevectorizationTerminalKind.PROMOTION,
         )
         open_kind = _reconcile_memory_revectorization_terminal(
+            storage_provider=SQLiteConversationStorageProvider(database_path(self.home)),
             app_home=self.home,
             acquisition=acquisition,
             terminal_kind="ordinary_failure",  # type: ignore[arg-type]
             clock=lambda: FIXED_TIME,
         )
         wrong_acquisition = _reconcile_memory_revectorization_terminal(
+            storage_provider=SQLiteConversationStorageProvider(database_path(self.home)),
             app_home=self.home,
             acquisition=object(),  # type: ignore[arg-type]
             terminal_kind=_MemoryRevectorizationTerminalKind.ABANDONMENT,
@@ -531,6 +536,7 @@ class MemoryRevectorizationTerminalReconciliationTests(unittest.TestCase):
         ),
     ) -> _MemoryRevectorizationJobAcquisition:
         result = _acquire_memory_revectorization_job(
+            storage_provider=SQLiteConversationStorageProvider(database_path(self.home)),
             app_home=self.home,
             job_id=job_id,
             lane=lane,
@@ -550,6 +556,7 @@ class MemoryRevectorizationTerminalReconciliationTests(unittest.TestCase):
         terminal_kind: _MemoryRevectorizationTerminalKind,
     ):
         return _reconcile_memory_revectorization_terminal(
+            storage_provider=SQLiteConversationStorageProvider(database_path(self.home)),
             app_home=self.home,
             acquisition=acquisition,
             terminal_kind=terminal_kind,

@@ -16,6 +16,7 @@ from branespace.data_layer.sqlite.substrate.events.store import SQLiteEventStore
 from branespace.kernel.domain.tools.remote.sources import REMOTE_SOURCE_EVENTS
 from tests.integration.extensions.mcp_gateway.clients import test_custom_sources as fixture
 from tests.support.connections.fixtures import last_event_sequence
+from tests.support.substrate.home import sqlite_storage_provider
 
 
 class RemoteSourceCommandTests(unittest.TestCase):
@@ -32,7 +33,9 @@ class RemoteSourceCommandTests(unittest.TestCase):
         self.addCleanup(self.f.doCleanups)
         self.f.setUp()
         self.commands = CustomRemoteSourceCommands(
-            home=self.f.home, plugin_source_roots=self.f.roots
+            storage_provider=sqlite_storage_provider(self.f.home),
+            home=self.f.home,
+            plugin_source_roots=self.f.roots,
         )
         self.body = dict(
             connection_id=self.f.connection.connection_id,
@@ -68,7 +71,11 @@ class RemoteSourceCommandTests(unittest.TestCase):
             self.assertEqual(disabled.source.state, "disabled")
             deleted = self.commands.delete(**self.transition(disabled.source))
             self.assertEqual((deleted.source.state, deleted.source.revision), ("deleted", 4))
-            restarted = CustomRemoteSourceCommands(home=self.f.home, plugin_source_roots=())
+            restarted = CustomRemoteSourceCommands(
+                storage_provider=sqlite_storage_provider(self.f.home),
+                home=self.f.home,
+                plugin_source_roots=(),
+            )
             duplicate = restarted.create(**self.body)
             self.assertTrue(duplicate.duplicate)
             self.assertEqual(duplicate.source, deleted.source)

@@ -59,6 +59,13 @@ from branespace.kernel.domain.agents.runs.agent_run_primitives import (
     _validate_model_provider_binding,
     _validate_text_blocks,
 )
+from branespace.kernel.domain.agents.runs.managed_execution import (
+    MANAGED_AGENT_RUN_AUTHORITY_MODE,
+    MANAGED_AGENT_RUN_INITIATOR_KIND,
+    MANAGED_AGENT_RUN_INITIATOR_SCHEMA_ID,
+    MANAGED_COMMAND_ORIGIN,
+    ManagedAgentRunOrigin,
+)
 from branespace.kernel.domain.governance.remote_channels import (
     RemoteRouteBinding,
     require_remote_approval_context,
@@ -138,6 +145,24 @@ class AgentRunInitiator:
                 "authority_mode": "paired_channel",
                 "caller_plugin_id": None,
                 "remote_channel": route.approval_context(turn_id),
+            }
+        )
+
+    @classmethod
+    def for_managed_origin(cls, origin: ManagedAgentRunOrigin) -> AgentRunInitiator:
+        """Attribution only; the operation owner must prove live admission separately."""
+        if type(origin) is not ManagedAgentRunOrigin:
+            raise AgentRunContractValidationError("managed execution origin is invalid.")
+        return cls(
+            {
+                "schema_id": MANAGED_AGENT_RUN_INITIATOR_SCHEMA_ID,
+                "schema_version": 1,
+                "kind": MANAGED_AGENT_RUN_INITIATOR_KIND,
+                "actor_id": origin.principal_id,
+                "command_origin": MANAGED_COMMAND_ORIGIN,
+                "authority_mode": MANAGED_AGENT_RUN_AUTHORITY_MODE,
+                "caller_plugin_id": None,
+                "managed": origin.payload(),
             }
         )
 
@@ -459,15 +484,21 @@ class AgentRunAuthorityScope:
 def validate_agent_run_initiator_payload(payload: Any) -> Mapping[str, Any]:
     contract_payload = _json_object(payload, "agent run initiator")
     remote = contract_payload.get("schema_id") == REMOTE_AGENT_RUN_INITIATOR_SCHEMA_ID
+    managed = contract_payload.get("schema_id") == MANAGED_AGENT_RUN_INITIATOR_SCHEMA_ID
+    extra = {"managed"} if managed else {"remote_channel"} if remote else set()
     _require_exact_fields(
         contract_payload,
-        AGENT_RUN_INITIATOR_FIELDS | {"remote_channel"} if remote else AGENT_RUN_INITIATOR_FIELDS,
+        AGENT_RUN_INITIATOR_FIELDS | extra,
         "agent run initiator",
     )
     _require_fixed_text(
         "schema_id",
         contract_payload["schema_id"],
-        REMOTE_AGENT_RUN_INITIATOR_SCHEMA_ID if remote else AGENT_RUN_INITIATOR_SCHEMA_ID,
+        MANAGED_AGENT_RUN_INITIATOR_SCHEMA_ID
+        if managed
+        else REMOTE_AGENT_RUN_INITIATOR_SCHEMA_ID
+        if remote
+        else AGENT_RUN_INITIATOR_SCHEMA_ID,
     )
     _require_schema_version(
         contract_payload["schema_version"],
@@ -480,7 +511,17 @@ def validate_agent_run_initiator_payload(payload: Any) -> Mapping[str, Any]:
     authority_mode = _required_text("authority_mode", contract_payload["authority_mode"])
     caller_plugin_id = contract_payload["caller_plugin_id"]
 
-    if remote:
+    if managed:
+        origin = ManagedAgentRunOrigin.from_payload(contract_payload["managed"])
+        if (
+            kind != MANAGED_AGENT_RUN_INITIATOR_KIND
+            or caller_plugin_id is not None
+            or command_origin != MANAGED_COMMAND_ORIGIN
+            or authority_mode != MANAGED_AGENT_RUN_AUTHORITY_MODE
+            or actor_id != origin.principal_id
+        ):
+            raise AgentRunContractValidationError("managed initiator fields are invalid.")
+    elif remote:
         try:
             require_remote_approval_context(contract_payload["remote_channel"])
         except ValueError:

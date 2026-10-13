@@ -15,11 +15,7 @@ from branespace.app.services.extensions.runtime.loading.queries import (
 from branespace.app.services.extensions.runtime.mounted.mounted_currentness import (
     _capture_published_runtime_participant,
 )
-from branespace.data_layer.sqlite.database.manager import database_path
-from branespace.data_layer.sqlite.extensions.plugin_settings.store import (
-    SQLitePluginSettingsStore,
-    read_plugin_settings,
-)
+from branespace.app.services.governance.permissions.storage import runtime_authority_snapshot
 from branespace.kernel.domain.agents.routing.contract import (
     PROFILE_ROUTING_CAPABILITY_NAME,
     PROFILE_ROUTING_CONTRACT_DIGEST,
@@ -36,6 +32,7 @@ from branespace.kernel.domain.models.model_inference import (
 )
 from branespace.kernel.domain.models.model_inference_authority import ModelInferenceAuthorityScope
 from branespace.kernel.domain.substrate.json_values import freeze_json_like
+from branespace.kernel.ports.agents.conversation_storage import ConversationStorageProvider
 from branespace.kernel.services.extensions.plugins.activation import manifest_contract_digest
 
 
@@ -68,10 +65,35 @@ class RouterBinding:
     publication: Any = field(repr=False)
     home: Path = field(repr=False)
     source_roots: tuple[Path, ...] = field(repr=False)
+    storage_provider: ConversationStorageProvider = field(repr=False)
 
-    def require_current(self, connection):
+    def require_current(self, session, *, scope=None):
         self.require_runtime_current(self.home, self.source_roots)
-        snapshot = SQLitePluginSettingsStore(connection).get(plugin_id=self.plugin_id)
+        self.require_session_current(session, scope=scope)
+
+    def require_session_current(self, session, *, scope=None):
+        """Check canonical publication/settings using only the caller's snapshot.
+
+        Live runtime observation precedes a read snapshot: its independent
+        reader must not wait behind a writer whose commit that snapshot blocks.
+        """
+        publication = self.runtime._publication_metadata
+        if (
+            publication is None
+            or publication.storage_provider is not self.storage_provider
+            or publication.home != self.home
+            or publication.history is None
+        ):
+            raise RouterBindingUnavailable("Router storage currentness is unavailable.")
+        session.require_coherent_read()
+        session.history.require_current(publication.history, scope=scope)
+        if scope is None:
+            changes = session.preparation_changes.read(cursor=publication.cursor, runtime_only=True)
+            if changes.invalidate_all or changes.changed_keys:
+                raise RouterBindingUnavailable("Router runtime changed.")
+        else:
+            session.preparation_changes.require_runtime_current(publication.cursor, scope=scope)
+        snapshot = session.settings.get(plugin_id=self.plugin_id)
         if (None if snapshot is None else snapshot.revision) != self.settings_revision:
             raise RouterBindingUnavailable("Router settings changed.")
         if snapshot is not None and (
@@ -93,13 +115,17 @@ class RouterBinding:
         )
 
 
-def _runtime(home, roots, mounted):
+def _runtime(home, roots, mounted, *, storage_provider):
+    if storage_provider is None:
+        raise TypeError("Routing inspection requires a storage provider.")
     if mounted is not None:
         result = mounted.loading_result_for_host(app_home=home, source_roots=roots)
         if result is None:
             raise RouterBindingUnavailable("Router runtime is unavailable.")
         return result
-    return load_plugin_runtime_providers(home=home, plugin_source_roots=roots)
+    return load_plugin_runtime_providers(
+        home=home, plugin_source_roots=roots, storage_provider=storage_provider
+    )
 
 
 def inspect_router_binding(
@@ -107,9 +133,11 @@ def inspect_router_binding(
     router_provider_id: str,
     plugin_source_roots: tuple[Path, ...] = (),
     mounted_runtime=None,
+    *,
+    storage_provider: ConversationStorageProvider,
 ) -> RouterBinding:
     roots = tuple(Path(root) for root in plugin_source_roots)
-    runtime = _runtime(Path(home), roots, mounted_runtime)
+    runtime = _runtime(Path(home), roots, mounted_runtime, storage_provider=storage_provider)
     try:
         (provider,) = (
             item
@@ -129,7 +157,10 @@ def inspect_router_binding(
         )
         activation = route._activation
         manifest = _manifest(runtime, activation)
-        snapshot = read_plugin_settings(database_path(home), plugin_id=activation.plugin_id)
+        with runtime_authority_snapshot(
+            home=home, runtime_loading_result=runtime, storage_provider=storage_provider
+        ) as session:
+            snapshot = session.settings.get(plugin_id=activation.plugin_id)
         if snapshot is not None and (
             snapshot.plugin_version != manifest.version
             or snapshot.manifest_digest != activation.manifest_digest
@@ -176,6 +207,7 @@ def inspect_router_binding(
             publication=publication,
             home=Path(home),
             source_roots=roots,
+            storage_provider=storage_provider,
         )
     except Exception:
         raise RouterBindingUnavailable("Router binding is unavailable.") from None
@@ -255,8 +287,20 @@ def _classifier(runtime, selector):
     )
 
 
-def list_router_bindings(home, plugin_source_roots=(), mounted_runtime=None):
-    runtime = _runtime(Path(home), tuple(plugin_source_roots), mounted_runtime)
+def list_router_bindings(
+    home,
+    plugin_source_roots=(),
+    mounted_runtime=None,
+    *,
+    storage_provider: ConversationStorageProvider,
+):
+    runtime = _runtime(
+        Path(home), tuple(plugin_source_roots), mounted_runtime, storage_provider=storage_provider
+    )
+    with runtime_authority_snapshot(
+        home=home, runtime_loading_result=runtime, storage_provider=storage_provider
+    ):
+        pass
     result = []
     for provider in sorted(
         runtime.active_capabilities.descriptors_for(PROFILE_ROUTING_CAPABILITY_NAME),
@@ -265,7 +309,11 @@ def list_router_bindings(home, plugin_source_roots=(), mounted_runtime=None):
         try:
             result.append(
                 inspect_router_binding(
-                    home, provider.provider_id, plugin_source_roots, mounted_runtime
+                    home,
+                    provider.provider_id,
+                    plugin_source_roots,
+                    mounted_runtime,
+                    storage_provider=storage_provider,
                 )
             )
         except RouterBindingUnavailable:

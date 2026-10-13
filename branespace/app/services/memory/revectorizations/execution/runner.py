@@ -1,34 +1,27 @@
 from __future__ import annotations
 
 from collections.abc import Iterable
-from contextlib import closing, suppress
+from contextlib import suppress
 from dataclasses import dataclass
 from enum import StrEnum
 from pathlib import Path
 
+from branespace.app.services.agents.tools.preparation.storage import runtime_storage_provider
 from branespace.app.services.extensions.runtime import MountedPluginRuntime
 from branespace.app.services.memory.provider_databases.commands import (
     MemoryProviderDatabaseOperation,
     _open_memory_provider_database,
 )
 from branespace.bootstrap.home.paths import resolve_home
-from branespace.data_layer.sqlite.database.manager import (
-    connect_existing_database,
-    database_path,
-)
 from branespace.data_layer.sqlite.extensions.plugins.active_generation_fences import (
     acquire_memory_active_generation_exclusive_scope_fence,
 )
-from branespace.data_layer.sqlite.extensions.runtime.store import SQLiteRuntimeStore
-from branespace.data_layer.sqlite.memory.revectorizations import (
-    SQLiteMemoryRevectorizeJobAuthorizationStore,
-)
-from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
 from branespace.kernel.domain.extensions.runtime import JobState
 from branespace.kernel.domain.memory.memory_operations import MemoryRevectorizeRequest
 from branespace.kernel.domain.memory.revectorization_jobs import (
     MemoryRevectorizeJobAuthorizationState,
 )
+from branespace.kernel.ports.agents.conversation_storage import ConversationStorageProvider
 from branespace.kernel.ports.substrate.transactions import TransactionOutcomeUnknownError
 
 from ..provider.checkpoints import (
@@ -142,6 +135,7 @@ def _run_memory_revectorization_job_once(
         return _result(_MemoryRevectorizationRunnerResultState.LIVE_UNAVAILABLE)
 
     acquired = _acquire_memory_revectorization_job(
+        storage_provider=runtime_storage_provider(exact_home, mounted_runtime.loading_result),
         app_home=exact_home,
         job_id=job_id,
         lane=lane,
@@ -151,6 +145,9 @@ def _run_memory_revectorization_job_once(
     if acquired.state is not _MemoryRevectorizationJobAcquisitionResultState.ACQUIRED:
         try:
             next_lane = _stale_active_lane_successor(
+                storage_provider=runtime_storage_provider(
+                    exact_home, mounted_runtime.loading_result
+                ),
                 app_home=exact_home,
                 job_id=job_id,
                 requested_lane=lane,
@@ -391,6 +388,9 @@ def _result_from_proof(
         return _result(_MemoryRevectorizationRunnerResultState.LIVE_UNAVAILABLE)
 
     reconciled = _reconcile_memory_revectorization_terminal(
+        storage_provider=runtime_storage_provider(
+            app_home, attempt.prepared_database._mounted_runtime.loading_result
+        ),
         app_home=app_home,
         acquisition=attempt.acquisition,
         terminal_kind=terminal_kind,
@@ -436,6 +436,7 @@ def _monotonic_next_lane(
 
 def _stale_active_lane_successor(
     *,
+    storage_provider: ConversationStorageProvider,
     app_home: Path,
     job_id: str,
     requested_lane: _MemoryRevectorizationJobAcquisitionLane,
@@ -445,10 +446,10 @@ def _stale_active_lane_successor(
     if requested_lane is not _MemoryRevectorizationJobAcquisitionLane.ACTIVE_BATCH:
         return None
     try:
-        with closing(connect_existing_database(database_path(app_home))) as connection:
-            transactions = SQLiteUnitOfWork(connection)
-            runtime_store = SQLiteRuntimeStore(connection)
-            authorization_store = SQLiteMemoryRevectorizeJobAuthorizationStore(connection)
+        with storage_provider.session() as session:
+            transactions = session
+            runtime_store = session.runtime
+            authorization_store = session.memory_authorizations
             with transactions.transaction():
                 job = runtime_store.get_job(job_id)
                 record = authorization_store.get(job_id)

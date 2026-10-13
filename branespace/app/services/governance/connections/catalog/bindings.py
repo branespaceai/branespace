@@ -234,19 +234,31 @@ class PreparedRemoteFunctionTool:
     def require_current(self) -> None:
         self._require_current_with_observations({})
 
-    def _require_current_with_observations(self, observations) -> None:
+    def _require_current_with_observations(self, observations, *, _storage_session=None) -> None:
         """Share exact witness reads within one caller-owned checkpoint only."""
-        self._require_source_current(observations, result_release=False)
+        self._require_source_current(
+            observations, result_release=False, _storage_session=_storage_session
+        )
 
-    def _require_admitted_run_current_with_observations(self, observations) -> None:
+    def _require_admitted_run_current_with_observations(
+        self, observations, *, _storage_session=None
+    ) -> None:
         """Recheck frozen lineage; the admitted Run owner enforces its original lease."""
-        self._require_source_current(observations, result_release=False, admitted_run=True)
+        self._require_source_current(
+            observations, result_release=False, admitted_run=True, _storage_session=_storage_session
+        )
 
-    def _require_result_release_with_observations(self, observations) -> None:
+    def _require_result_release_with_observations(
+        self, observations, *, _storage_session=None
+    ) -> None:
         """Recheck a completed result's authority, without renewing invocation."""
-        self._require_source_current(observations, result_release=True)
+        self._require_source_current(
+            observations, result_release=True, _storage_session=_storage_session
+        )
 
-    def _require_source_current(self, observations, *, result_release, admitted_run=False):
+    def _require_source_current(
+        self, observations, *, result_release, admitted_run=False, _storage_session=None
+    ):
         try:
             with self._catalog._mounted.open_operation_scope() as scope:
 
@@ -265,6 +277,7 @@ class PreparedRemoteFunctionTool:
                             maintenance=True,
                             result_release=result_release,
                             admitted_run=admitted_run,
+                            _storage_session=_storage_session,
                         )
                     self._require_binding_observation_current(
                         observations[key], result_release=result_release, admitted_run=admitted_run
@@ -275,20 +288,30 @@ class PreparedRemoteFunctionTool:
         except Exception:
             raise RemoteFunctionToolUnavailable("remote_tool_preparation_unavailable") from None
 
-    def _binding_observation(self, *, maintenance=False, result_release=False, admitted_run=False):
+    def _binding_observation(
+        self, *, maintenance=False, result_release=False, admitted_run=False, _storage_session=None
+    ):
         value = self.binding.payload
         arguments = (value["observed_catalog_revision"], value["remote_client_options_snapshot_id"])
         if result_release:
             item = self._catalog._saved_result_source_observation_at(
-                *arguments, readiness_revision=self._readiness_revision
+                *arguments,
+                readiness_revision=self._readiness_revision,
+                _storage_session=_storage_session,
             )
         elif admitted_run:
             item = self._catalog._saved_run_source_observation_at(
-                *arguments, maintenance=maintenance, readiness_revision=self._readiness_revision
+                *arguments,
+                maintenance=maintenance,
+                readiness_revision=self._readiness_revision,
+                _storage_session=_storage_session,
             )
         else:
             item = self._catalog._saved_binding_observation_at(
-                *arguments, maintenance=maintenance, readiness_revision=self._readiness_revision
+                *arguments,
+                maintenance=maintenance,
+                readiness_revision=self._readiness_revision,
+                _storage_session=_storage_session,
             )
         self._require_binding_observation_current(
             item, result_release=result_release, admitted_run=admitted_run

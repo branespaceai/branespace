@@ -33,6 +33,7 @@ from tests.support.extensions.mcp_gateway import (
     load_gateway,
     save_client_selection,
 )
+from tests.support.substrate.home import sqlite_storage_provider
 
 OWNER = "ai.branespace.integration.mcp"
 ENDPOINT = "https://mcp.example/endpoint"
@@ -70,6 +71,7 @@ class RemoteCatalogAuthorityTests(unittest.TestCase):
 
     def new_authority(self):
         return RemoteCatalogAuthority(
+            storage_provider=sqlite_storage_provider(self.home),
             home=self.home,
             plugin_source_roots=self.roots,
             mounted_runtime=self.mounted,
@@ -78,6 +80,7 @@ class RemoteCatalogAuthorityTests(unittest.TestCase):
 
     def create(self, *, static=False):
         return create_connection(
+            storage_provider=sqlite_storage_provider(self.home),
             home=self.home,
             plugin_source_roots=self.roots,
             connection_type_id=OWNER + (".static_bearer" if static else ".public"),
@@ -148,6 +151,7 @@ class RemoteCatalogAuthorityTests(unittest.TestCase):
         inspection = self.inspect()
         self.command("authorize", inspection)
         update_connection(
+            storage_provider=sqlite_storage_provider(self.home),
             home=self.home,
             plugin_source_roots=self.roots,
             connection_id=self.connection.connection_id,
@@ -172,6 +176,7 @@ class RemoteCatalogAuthorityTests(unittest.TestCase):
         self.assertEqual(current.grant_status, "missing")
         self.command("authorize", current)
         disable_connection(
+            storage_provider=sqlite_storage_provider(self.home),
             home=self.home,
             connection_id=self.connection.connection_id,
             command_origin=LOCAL_CLI_COMMAND_ORIGIN,

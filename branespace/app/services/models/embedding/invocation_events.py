@@ -3,20 +3,14 @@ from __future__ import annotations
 import hashlib
 import json
 from collections.abc import Callable
-from contextlib import closing
 from dataclasses import asdict, dataclass
 from pathlib import Path
 
+from branespace.app.services.extensions.runtime import PluginRuntimeLoadingResult
 from branespace.app.services.governance.capabilities.invocations.dtos import (
     PreparedCapabilityProviderInvocation,
 )
 from branespace.app.services.operational_failures.fallback import capture_model_invocation
-from branespace.data_layer.sqlite.database.manager import (
-    connect_existing_database,
-    database_path,
-)
-from branespace.data_layer.sqlite.substrate.events.store import SQLiteEventStore
-from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
 from branespace.kernel.domain.models.model_embedding import (
     MODEL_EMBED_DOCUMENT_PURPOSE,
     MODEL_EMBED_QUERY_PURPOSE,
@@ -42,6 +36,8 @@ from branespace.kernel.domain.models.model_embedding_invocations import (
 )
 from branespace.kernel.domain.substrate.events import Event
 from branespace.kernel.ports.substrate.transactions import TransactionOutcomeUnknownError
+
+from .bound_storage import embedding_fact_storage
 
 __all__ = (
     "MODEL_EMBEDDING_AUTHORITY_DENIED_REASON",
@@ -132,6 +128,7 @@ def record_model_embedding_started_event(
     *,
     app_home: Path,
     context: ModelEmbeddingInvocationEventContext,
+    runtime_snapshot: PluginRuntimeLoadingResult,
 ) -> Event:
     multimodal = context.contract_id == "model.embed.multimodal.v1"
     payload = _multimodal_payload(context) if multimodal else _started_payload(context)
@@ -145,6 +142,7 @@ def record_model_embedding_started_event(
         actor_id=context.caller_plugin_id,
         payload=payload,
         readback_error="model-embedding started fact readback is uncertain.",
+        runtime_snapshot=runtime_snapshot,
     )
 
 
@@ -157,6 +155,7 @@ def record_model_embedding_terminal_event(
     provider_error_type: str | None,
     provider_error_reason: str | None,
     response_error: str | None,
+    runtime_snapshot: PluginRuntimeLoadingResult,
 ) -> Event:
     multimodal = context.contract_id == "model.embed.multimodal.v1"
     payload_factory = _multimodal_payload if multimodal else _terminal_payload
@@ -178,6 +177,7 @@ def record_model_embedding_terminal_event(
         actor_id=context.caller_plugin_id,
         payload=payload,
         readback_error="model-embedding terminal fact readback is uncertain.",
+        runtime_snapshot=runtime_snapshot,
     )
 
 
@@ -188,25 +188,34 @@ def _append_and_confirm_event(
     actor_id: str,
     payload,
     readback_error: str,
+    runtime_snapshot: PluginRuntimeLoadingResult,
 ) -> Event:
-    with closing(connect_existing_database(database_path(app_home))) as connection:
-        events = SQLiteEventStore(connection)
-        transactions = SQLiteUnitOfWork(connection)
-        with transactions.transaction() as scope:
-            transactions.require_active(scope)
-            written = events.append(
-                event_type=event_type,
-                actor_id=actor_id,
-                source=MODEL_EMBEDDING_EVENT_SOURCE,
-                payload=payload,
-            )
-        try:
-            readback = events.get_event(written.id)
-        except Exception as exc:
+    committed = False
+    try:
+        with embedding_fact_storage(app_home, runtime_snapshot) as (session, require_current):
+            with session.transaction() as scope:
+                require_current(scope)
+                written = session.events.append(
+                    event_type=event_type,
+                    actor_id=actor_id,
+                    source=MODEL_EMBEDDING_EVENT_SOURCE,
+                    payload=payload,
+                )
+                require_current(scope)
+            committed = True
+            with session.read_snapshot():
+                session.require_coherent_read()
+                require_current()
+                readback = session.events.get_event(written.id)
+                if readback != written:
+                    raise TransactionOutcomeUnknownError(readback_error)
+                return readback
+    except TransactionOutcomeUnknownError:
+        raise
+    except Exception as exc:
+        if committed:
             raise TransactionOutcomeUnknownError(readback_error) from exc
-        if readback != written:
-            raise TransactionOutcomeUnknownError(readback_error)
-        return readback
+        raise
 
 
 def _started_payload(context: ModelEmbeddingInvocationEventContext):

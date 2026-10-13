@@ -35,10 +35,9 @@ from branespace.kernel.domain.tools.agent.values.primitives import (
     MAX_PROPOSALS,
     require_correlation_id,
 )
-
-
-class ToolProposalRejectionPersistenceError(RuntimeError):
-    """A fixed integrity failure, never rejected content or an effect outcome."""
+from branespace.kernel.ports.tools.rejections import (
+    ToolProposalRejectionPersistenceError as ToolProposalRejectionPersistenceError,
+)
 
 
 class SQLiteToolProposalRejectionStore:
@@ -192,6 +191,14 @@ class SQLiteToolProposalRejectionStore:
     @contextmanager
     def _read_boundary(self):
         try:
+            if (
+                any(
+                    participant._connection is not self._connection
+                    for participant in (self._events, self._runtime, self._approvals)
+                )
+                or self._approvals._transactions is not self._transactions
+            ):
+                raise ToolProposalRejectionPersistenceError("tool_rejection_participants_changed")
             yield
         except sqlite3.Error, ValueError, KeyError, TypeError:
             raise ToolProposalRejectionPersistenceError(

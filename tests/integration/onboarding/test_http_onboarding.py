@@ -5,6 +5,8 @@ from dataclasses import replace
 
 from fastapi.testclient import TestClient
 
+from branespace.app.runtime.storage.selection import select_core_storage
+from branespace.app.services.onboarding.storage import onboarding_storage_from_selection
 from branespace.kernel.domain.substrate.status import KernelStatus, StatusCheck, StatusState
 from branespace.surfaces.http.application.asgi import create_asgi_app
 from branespace.surfaces.http.application.services import HttpServices
@@ -22,6 +24,96 @@ from tests.support.http.fakes import FakeAuthorityVerifier, StaticStatusService
 
 
 class HttpOnboardingTests(unittest.TestCase):
+    def test_native_transaction_uncertainty_reaches_apply_and_prepare_http(self):
+        import tempfile
+        from pathlib import Path
+        from unittest.mock import patch
+
+        from branespace.app.runtime.storage.selection import initialize_selected_core
+        from branespace.app.server.features.onboarding.composition import AppOnboardingCommand
+        from branespace.kernel.ports.substrate.transactions import (
+            TransactionCommitOutcomeUnknownError,
+            TransactionRollbackOutcomeUnknownError,
+        )
+
+        with tempfile.TemporaryDirectory() as directory:
+            home = Path(directory) / "home"
+            initialize_selected_core(home)
+            command = AppOnboardingCommand(
+                storage_context=onboarding_storage_from_selection(select_core_storage(home)),
+                app_home=home,
+                plugin_source_roots=(),
+            )
+            with TestClient(_app(_Reader(), command=command)) as client:
+                for failure in (
+                    TransactionCommitOutcomeUnknownError,
+                    TransactionRollbackOutcomeUnknownError,
+                ):
+                    for operation, body in (
+                        ("apply", _apply_body()),
+                        (
+                            "prepare-provider",
+                            {"provider_key": "openai", "settings": {}, "secret_values": {}},
+                        ),
+                    ):
+                        with (
+                            self.subTest(failure=failure.__name__, operation=operation),
+                            patch("branespace.app.services.onboarding.commands._preflight_apply"),
+                            patch(
+                                "branespace.app.services.onboarding.commands._preflight_provider_preparation"
+                            ),
+                            patch(
+                                "branespace.app.services.onboarding.commands.require_current_onboarding_runtime"
+                            ),
+                            patch(
+                                "branespace.app.services.onboarding.commands._reconcile_source_only_plugin",
+                                return_value=False,
+                            ),
+                            patch(
+                                "branespace.app.services.onboarding.commands._ensure_plugin_enabled",
+                                side_effect=failure("synthetic private native detail"),
+                            ) as attempt,
+                            patch(
+                                "branespace.app.services.onboarding.commands._ensure_plugin_activated",
+                                side_effect=AssertionError(
+                                    "No subsequent activation after uncertainty"
+                                ),
+                            ),
+                        ):
+                            response = client.post(
+                                "/api/v1/onboarding/" + operation,
+                                headers={"Authorization": "Bearer test"},
+                                json=body,
+                            )
+                        self.assertEqual(response.status_code, 503, response.text)
+                        self.assertIn("do not retry", response.text)
+                        self.assertEqual(attempt.call_count, 1)
+                        self.assertNotIn("synthetic private native detail", response.text)
+
+    def test_full_onboarding_requires_profile_admission_beyond_a_supplied_provider(self):
+        import tempfile
+        from pathlib import Path
+
+        from branespace.app.runtime.storage.selection import (
+            initialize_selected_core,
+            select_core_storage,
+        )
+        from branespace.app.services.onboarding.command_errors import OnboardingCommandError
+        from branespace.app.services.onboarding.storage import (
+            onboarding_storage_from_selection,
+            select_onboarding_storage,
+        )
+
+        with tempfile.TemporaryDirectory() as directory:
+            home = Path(directory)
+            initialize_selected_core(home)
+            admitted = onboarding_storage_from_selection(select_core_storage(home))
+            admitted.require_full_apply()
+            supplied = select_onboarding_storage(home, admitted.provider)
+            self.assertIs(supplied.provider, admitted.provider)
+            with self.assertRaises(OnboardingCommandError):
+                supplied.require_full_apply()
+
     def test_projection_is_protected_no_store_and_contains_no_secret_values(self) -> None:
         client = TestClient(_app(_Reader()))
 

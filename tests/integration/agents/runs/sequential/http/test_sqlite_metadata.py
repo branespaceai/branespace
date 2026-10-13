@@ -17,8 +17,7 @@ from branespace.app.services.agents.runs.sequential.http.commands.metadata impor
     SequentialHttpDurableMetadataState,
     SequentialHttpMetadataReadPurpose,
 )
-from branespace.app.services.agents.runs.sequential.http.commands.sqlite_metadata import (
-    SQLiteSequentialHttpDurableMetadataAdapter,
+from branespace.app.services.agents.runs.sequential.http.commands.metadata_classification import (
     _cancellation_lifecycle_state,
     _classified_lifecycle,
 )
@@ -74,6 +73,9 @@ from branespace.kernel.domain.computer.resources.resource_descriptors import (
 )
 from tests.integration.agents.runs.sequential.admission.test_initial_challenge import (
     _prepared_fixture,
+)
+from tests.support.agents.storage_inspection.commands import (
+    SQLiteSequentialHttpDurableMetadataAdapter,
 )
 from tests.support.computer.resources.descriptors import _declaration, _descriptor
 

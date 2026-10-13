@@ -211,42 +211,50 @@ class _MemoryOperationAppInvocationArchitectureCases:
             "_MemoryObserveParticipantInvocationResult",
         )
 
-        context_class = next(
-            node
-            for node in context_tree.body
-            if isinstance(node, ast.ClassDef) and node.name == "_MemoryObserveProviderContext"
-        )
-        context_properties = tuple(
-            node.name
-            for node in context_class.body
-            if isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef)
-            and any(
-                isinstance(decorator, ast.Name) and decorator.id == "property"
-                for decorator in node.decorator_list
-            )
-        )
-        self.assertEqual(
-            context_properties,
-            (
-                "memory_scope_id",
-                "causal_exclusion_id",
-                "observation_id",
-                "operation_binding_digest",
-                "provider_database",
-                "infer_retention",
-                "embed_documents",
-                "embedding_generation",
-            ),
-        )
-        self.assertEqual(
-            tuple(
-                node.name
-                for node in context_class.body
-                if isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef)
-                and not node.name.startswith("_")
-            ),
-            context_properties,
-        )
+        context_classes = {
+            node.name: node for node in context_tree.body if isinstance(node, ast.ClassDef)
+        }
+        shared_name = "_MemoryObserveSharedProviderContext"
+        shared = context_classes[shared_name]
+        self.assertEqual(shared.bases, [])
+        common_properties = {
+            "memory_scope_id",
+            "causal_exclusion_id",
+            "observation_id",
+            "operation_binding_digest",
+            "provider_database",
+            "embed_documents",
+            "embedding_generation",
+        }
+        for context_name, retention in (
+            ("_MemoryObserveProviderContext", "infer_retention"),
+            ("_MemoryObserveStructuredProviderContext", "infer_retention_structured"),
+        ):
+            with self.subTest(context=context_name):
+                context_class = context_classes[context_name]
+                self.assertEqual([ast.unparse(base) for base in context_class.bases], [shared_name])
+                context_properties = set()
+                for owner, expected in ((shared, common_properties), (context_class, {retention})):
+                    properties = {
+                        node.name
+                        for node in owner.body
+                        if isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef)
+                        and any(
+                            isinstance(decorator, ast.Name) and decorator.id == "property"
+                            for decorator in node.decorator_list
+                        )
+                    }
+                    self.assertEqual(properties, expected)
+                    self.assertEqual(
+                        {
+                            node.name
+                            for node in owner.body
+                            if isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef)
+                            and not node.name.startswith("_")
+                        },
+                        properties,
+                    )
+                    context_properties.update(properties)
         forbidden_exposed_names = frozenset(
             {
                 "capability",
@@ -499,7 +507,7 @@ class _MemoryOperationAppInvocationArchitectureCases:
                 ),
                 (
                     "_run_memory_observe_profile_participant",
-                    "participant.handler.handler",
+                    "metadata.handler.handler",
                     ("envelope.request", "provider_context"),
                     (),
                 ),

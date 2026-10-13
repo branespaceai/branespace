@@ -53,6 +53,8 @@ from branespace.app.services.governance.local_access.http_memory_aware_agent_run
 )
 from branespace.kernel.domain.agents.runs.agent_run_primitives import AGENT_RUN_EXECUTION_PROFILE
 from branespace.kernel.domain.governance.commands import LOCAL_HTTP_COMMAND_ORIGIN
+from branespace.kernel.ports.agents.conversation_storage import ConversationStorageProvider
+from branespace.kernel.ports.substrate.native_stats import NativeStatsRepository
 from branespace.surfaces.http.features.agents.agent_runs.model_profiles.contracts import (
     AgentRunCommandProjection,
     AgentRunModelAuthorityEndpointOutcomeUnknown,
@@ -74,22 +76,33 @@ def compose_agent_run_metadata_endpoints(
     mounted_runtime,
     *,
     computer_process_gates,
+    storage_provider,
+    expected_history,
     presenter_registry=None,
     shell_origin=None,
     activity_hub=None,
     lifecycle_admission=None,
     model_input_capture=None,
+    sequential_storage_context,
 ):
     """Assemble Profile, model-authority and durable inspection endpoints together."""
+    if (
+        storage_provider is None
+        or sequential_storage_context is None
+        or sequential_storage_context.provider is not storage_provider
+    ):
+        raise ValueError("Agent Run endpoints require one composed storage provider.")
     presets, tool_presets = compose_preset_endpoints(
         app_home,
         plugin_source_roots,
         mounted_runtime,
         presenter_registry=presenter_registry,
         shell_origin=shell_origin,
+        storage_context=sequential_storage_context,
     )
     return {
         "agent_run_model_authority_endpoint": AppAgentRunModelAuthorityEndpoint(
+            storage_provider=storage_provider,
             app_home=app_home,
             plugin_source_roots=plugin_source_roots,
             runtime_snapshot=mounted_runtime,
@@ -102,9 +115,15 @@ def compose_agent_run_metadata_endpoints(
         "sequential_agent_run_composition_preset_endpoint": presets,
         "function_tool_preset_endpoint": tool_presets,
         "remote_tool_endpoint": tool_presets.remote_tools,
-        "function_tool_inspection_endpoint": AppFunctionToolInspectionEndpoint(app_home=app_home),
+        "function_tool_inspection_endpoint": AppFunctionToolInspectionEndpoint(
+            app_home=app_home,
+            storage_provider=sequential_storage_context.provider,
+            expected_history=expected_history,
+        ),
         "agent_debugger_endpoint": AppAgentDebuggerEndpoint(
             app_home=app_home,
+            storage_provider=storage_provider,
+            expected_history=expected_history,
             capture_store=model_input_capture,
             presenter_registry=presenter_registry,
             shell_origin=shell_origin,
@@ -112,6 +131,8 @@ def compose_agent_run_metadata_endpoints(
         ),
         "function_tool_web_endpoint": AppFunctionToolWebEndpoint(
             app_home=app_home,
+            storage_provider=storage_provider,
+            expected_history=expected_history,
             plugin_source_roots=plugin_source_roots,
             mounted_runtime=mounted_runtime,
             remote_catalog=None
@@ -135,11 +156,26 @@ class AppAgentRunCommand:
         plugin_source_roots: Iterable[str | Path],
         runtime_loading_result: PluginRuntimeLoadingResult | MountedPluginRuntime,
         lifecycle_admission: PluginLifecycleAdmission | None = None,
+        storage_provider,
     ) -> None:
         self._lifecycle_admission = lifecycle_admission or PluginLifecycleAdmission()
+        if storage_provider is None:
+            raise ValueError("Agent Run composition requires selected storage.")
+        self._storage_provider = storage_provider
         self._app_home = app_home
         self._plugin_source_roots = tuple(Path(root) for root in plugin_source_roots)
         self._runtime_loading_result = runtime_loading_result
+
+    def contextual_materialization_authority(self, *, claimed):
+        from branespace.app.services.agents.sessions.context.artifact_authority import (
+            contextual_materialization_authority,
+        )
+
+        return contextual_materialization_authority(
+            home=self._app_home,
+            runtime_snapshot=self._runtime_loading_result,
+            claimed=claimed,
+        )
 
     def invoke(
         self,
@@ -158,6 +194,7 @@ class AppAgentRunCommand:
             self._lifecycle_admission.run_agent(
                 invoke_agent_run_from_local_http,
                 home=self._app_home,
+                storage_provider=self._storage_provider,
                 authority_scope=authority_scope,
                 idempotency_key=idempotency_key,
                 agent_provider_id=agent_provider_id,
@@ -214,7 +251,11 @@ class AppAgentRunModelAuthorityEndpoint:
         app_home: Path,
         plugin_source_roots: Iterable[str | Path] = (),
         runtime_snapshot: PluginRuntimeLoadingResult | MountedPluginRuntime,
+        storage_provider,
     ) -> None:
+        if storage_provider is None:
+            raise ValueError("Agent Run composition requires selected storage.")
+        self._storage_provider = storage_provider
         self._app_home = app_home
         self._plugin_source_roots = tuple(Path(root) for root in plugin_source_roots)
         self._runtime_snapshot = runtime_snapshot
@@ -381,6 +422,7 @@ class AppAgentRunModelAuthorityEndpoint:
         try:
             result = operation(
                 home=self._app_home,
+                storage_provider=self._storage_provider,
                 runtime_snapshot=self._runtime_snapshot,
                 plugin_source_roots=self._plugin_source_roots,
                 command_origin=LOCAL_HTTP_COMMAND_ORIGIN,
@@ -452,11 +494,17 @@ class AppMemoryAwareAgentRunCommand:
         self,
         *,
         app_home: Path,
+        storage_provider: ConversationStorageProvider,
         plugin_source_roots: Iterable[str | Path],
         mounted_runtime: MountedPluginRuntime,
         lifecycle_admission: PluginLifecycleAdmission | None = None,
+        native_stats_repository: NativeStatsRepository | None = None,
     ) -> None:
         self._lifecycle_admission = lifecycle_admission or PluginLifecycleAdmission()
+        if storage_provider is None:
+            raise TypeError("HTTP commands require a storage provider.")
+        self._storage_provider = storage_provider
+        self._native_stats_repository = native_stats_repository
         self._app_home = app_home
         self._plugin_source_roots = tuple(Path(root) for root in plugin_source_roots)
         self._mounted_runtime = mounted_runtime
@@ -494,6 +542,8 @@ class AppMemoryAwareAgentRunCommand:
         return memory_aware_agent_run_projection_from_result(
             self._lifecycle_admission.run_agent(
                 invoke_memory_aware_agent_run_from_local_http,
+                native_stats_repository=self._native_stats_repository,
+                storage_provider=self._storage_provider,
                 home=self._app_home,
                 authority_scope=authority_scope,
                 idempotency_key=idempotency_key,

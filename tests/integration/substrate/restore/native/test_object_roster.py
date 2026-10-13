@@ -1,0 +1,285 @@
+"""Actual native snapshot over canonical message/input owners; no filesystem-copy claim."""
+
+from contextlib import contextmanager
+from dataclasses import replace
+from datetime import UTC, datetime
+from unittest.mock import patch
+from uuid import uuid4
+
+from branespace.app.services.agents.conversations.messages.message_graph import (
+    record_message_graph_in_current_transaction,
+)
+from branespace.app.services.agents.runs.managed.turns import brane_registry, node_registry
+from branespace.app.services.agents.sessions.lifecycle.private_storage import (
+    create_private_conversation_in_transaction,
+)
+from branespace.app.services.governance.identity.managed import registry_for_session
+from branespace.data_layer.postgresql.database.object_manifest import capture_object_roster
+from branespace.kernel.domain.agents.sessions.managed_pending_inputs import (
+    ManagedPendingInputCapture,
+    input_relation_id,
+)
+from branespace.kernel.domain.agents.sessions.pending_inputs import PendingInput
+from branespace.kernel.domain.governance.identity import ResourceAuthorityError
+from branespace.kernel.domain.governance.managed_identity import (
+    ExternalIdentityKey,
+    NodeAuthorityScope,
+)
+from branespace.kernel.domain.substrate.branes import RelationParticipant, RelationTargetType
+from branespace.kernel.domain.substrate.storage import CoreStorageUnavailable
+from tests.integration.substrate.restore.native import fixture
+
+
+class PostgreSQLObjectRosterTests(fixture.PostgreSQLRestoreFixture):
+    def setUp(self):
+        super().setUp()
+        self.history = self.enroll()
+        self.storage = self.provider(self.history, operator=True)
+        self.current_namespace = self.bound_namespace(self.history)
+        with self.writer() as (session, scope):
+            self.member = registry_for_session(session).provision(
+                ExternalIdentityKey("work", "https://id.example.test", "roster-owner"),
+                actor_id="local.node.operator",
+                scope=scope,
+            )
+            self.conversation = self.create(session, scope, "first")
+            self.other = self.create(session, scope, "second")
+            self.message = self.message_graph(session, scope, self.conversation)
+            self.message_graph(session, scope, self.other)
+            authority = NodeAuthorityScope(
+                self.identity.store_id, self.history.history_id, "work", self.member.principal_scope
+            )
+            node = node_registry(session).enroll(
+                authority,
+                credential_id=str(uuid4()),
+                verifier_digest="b" * 64,
+                actor_id="local.node.operator",
+                scope=scope,
+            )
+            self.input = PendingInput(
+                str(uuid4()), self.conversation, "queue", 1, "pending", 1, "c" * 64, "d" * 64
+            )
+            capture = ManagedPendingInputCapture(
+                self.input.input_id,
+                self.conversation,
+                authority,
+                node.node_id,
+                node.enrollment_event_id,
+            )
+            session.pending_inputs.create(self.input, capture, scope=scope)
+
+    @contextmanager
+    def writer(self):
+        with self.storage.session() as session, session.transaction() as scope:
+            yield session, scope
+
+    def create(self, session, scope, key):
+        record, _ = create_private_conversation_in_transaction(
+            session=session,
+            transaction_scope=scope,
+            principal_scope=self.member.principal_scope,
+            clock=lambda: datetime(2026, 10, 5, tzinfo=UTC),
+            authority_scope="roster-test",
+            idempotency_key=key,
+        )
+        return record.conversation_id
+
+    def message_graph(self, session, scope, conversation):
+        return record_message_graph_in_current_transaction(
+            registry=brane_registry(session),
+            scope=scope,
+            conversation_id=conversation,
+            content_object_id="a" * 64,
+            content_size_bytes=42,
+            actor_id=self.member.principal_scope.principal_id,
+        )
+
+    def capture(self):
+        departed = self.current_namespace.drain()
+        with (
+            self.current_namespace.capture(
+                expected_history=self.history, departed=departed
+            ) as lease,
+            lease.snapshot() as snapshot,
+        ):
+            return capture_object_roster(snapshot)
+
+    def edit_input(self, *, content=None, position=None):
+        with self.writer() as (session, scope):
+            current = session.pending_inputs.get(
+                self.conversation, self.input.input_id, scope=scope
+            )
+            return session.pending_inputs.update(
+                replace(
+                    current.record,
+                    revision=current.record.revision + 1,
+                    command_object_id=content or current.record.command_object_id,
+                    position=position or current.record.position,
+                ),
+                previous=current,
+                scope=scope,
+            )
+
+    def test_known_message_and_input_objects_map_to_exact_private_resources(self):
+        self.assertEqual(
+            self.capture(),
+            tuple(
+                sorted(
+                    (
+                        (self.conversation, "a" * 64),
+                        (self.conversation, "c" * 64),
+                        (self.other, "a" * 64),
+                    )
+                )
+            ),
+        )
+
+    def test_missing_canonical_private_owner_denies_object_capture(self):
+        with self.writer() as (session, _scope):
+            session._connection.execute(
+                "DELETE FROM resource_ownerships WHERE resource_id=%s", (self.conversation,)
+            )
+        with self.assertRaises(CoreStorageUnavailable):
+            self.capture()
+
+    def test_projected_owner_cannot_substitute_another_canonical_source(self):
+        with self.writer() as (session, _scope):
+            session._connection.execute(
+                "UPDATE resource_ownerships SET source_event_id="
+                "(SELECT source_event_id FROM branes WHERE id=%s) "
+                "WHERE resource_id=%s",
+                (self.message.message_id, self.conversation),
+            )
+        with self.assertRaises(ResourceAuthorityError):
+            self.capture()
+
+    def test_message_content_projection_must_match_canonical_relation(self):
+        with self.writer() as (session, _scope):
+            session._connection.execute(
+                "UPDATE relations SET weight=0.5 WHERE id=%s",
+                (self.message.message_content_relation_id,),
+            )
+        with self.assertRaises(ResourceAuthorityError):
+            self.capture()
+
+    def test_message_private_context_cannot_be_missing(self):
+        with self.writer() as (session, _scope):
+            session._connection.execute(
+                "DELETE FROM relations WHERE id=%s",
+                (self.message.conversation_message_relation_id,),
+            )
+        with self.assertRaises(CoreStorageUnavailable):
+            self.capture()
+
+    def test_live_message_cannot_lose_its_only_canonical_content_projection(self):
+        with self.writer() as (session, _scope):
+            session._connection.execute(
+                "DELETE FROM relations WHERE id=%s", (self.message.message_content_relation_id,)
+            )
+        with self.assertRaises(CoreStorageUnavailable):
+            self.capture()
+
+    def test_message_with_two_canonical_content_relations_is_unsupported(self):
+        with self.writer() as (session, scope):
+            brane_registry(session).create_relation_in_current_transaction(
+                scope=scope,
+                relation_type="core.message.has_content_object",
+                participants=(
+                    RelationParticipant(
+                        "message", RelationTargetType.BRANE, self.message.message_id, 1
+                    ),
+                    RelationParticipant("content", RelationTargetType.OBJECT, "f" * 64, 2),
+                ),
+                actor_id=self.member.principal_scope.principal_id,
+            )
+        with self.assertRaises(CoreStorageUnavailable):
+            self.capture()
+
+    def test_every_extra_object_relation_requires_a_supported_owner_contract(self):
+        with self.writer() as (session, scope):
+            brane_registry(session).create_relation_in_current_transaction(
+                scope=scope,
+                relation_type="test.unsupported.content",
+                participants=(
+                    RelationParticipant(
+                        "conversation", RelationTargetType.BRANE, self.conversation, 1
+                    ),
+                    RelationParticipant("content", RelationTargetType.OBJECT, "f" * 64, 2),
+                ),
+                actor_id=self.member.principal_scope.principal_id,
+            )
+        with self.assertRaises(CoreStorageUnavailable):
+            self.capture()
+
+    def test_known_input_projection_cannot_lose_its_content_graph(self):
+        with self.writer() as (session, _scope):
+            session._connection.execute(
+                "DELETE FROM relations WHERE id=%s",
+                (input_relation_id(self.input.input_id, "content:1"),),
+            )
+        with self.assertRaises(CoreStorageUnavailable):
+            self.capture()
+
+    def test_historical_input_content_survives_edits_without_inventing_revision_links(self):
+        self.edit_input(content="e" * 64)
+        self.edit_input(position=2)
+        self.assertEqual(
+            set(self.capture()),
+            {
+                (self.conversation, "a" * 64),
+                (self.conversation, "c" * 64),
+                (self.conversation, "e" * 64),
+                (self.other, "a" * 64),
+            },
+        )
+
+    def test_historical_input_body_cannot_disappear_when_current_body_still_exists(self):
+        self.edit_input(content="e" * 64)
+        with self.writer() as (session, _scope):
+            session._connection.execute(
+                "DELETE FROM relations WHERE id=%s",
+                (input_relation_id(self.input.input_id, "content:1"),),
+            )
+        with self.assertRaises(CoreStorageUnavailable):
+            self.capture()
+
+    def test_input_content_relation_parameters_are_canonical(self):
+        with self.writer() as (session, _scope):
+            session._connection.execute(
+                "UPDATE relations SET weight=0.5 WHERE id=%s",
+                (input_relation_id(self.input.input_id, "content:1"),),
+            )
+        with self.assertRaises(CoreStorageUnavailable):
+            self.capture()
+
+    def test_input_content_relation_cannot_be_cloned_under_a_different_identity(self):
+        with self.writer() as (session, _scope):
+            relation = session.relations.get_relation(
+                input_relation_id(self.input.input_id, "content:1")
+            )
+            session.relations.create_relation(
+                relation_id=str(uuid4()),
+                relation_type=relation.relation_type,
+                participants=relation.participants,
+                source_event_id=relation.source_event_id,
+            )
+        with self.assertRaises(CoreStorageUnavailable):
+            self.capture()
+
+    def test_input_conversation_relation_is_required_before_object_custody(self):
+        with self.writer() as (session, _scope):
+            session._connection.execute(
+                "DELETE FROM relations WHERE id=%s",
+                (input_relation_id(self.input.input_id, "conversation"),),
+            )
+        with self.assertRaises(CoreStorageUnavailable):
+            self.capture()
+
+    def test_reference_bound_fails_closed(self):
+        with (
+            patch(
+                "branespace.data_layer.postgresql.database.object_manifest.MAX_OBJECT_REFERENCES", 1
+            ),
+            self.assertRaises(CoreStorageUnavailable),
+        ):
+            self.capture()

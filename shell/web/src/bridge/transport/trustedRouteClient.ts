@@ -39,6 +39,7 @@ export interface TrustedRouteClient {
     options?: TrustedRouteRequestOptions,
   ): Promise<Blob>;
   post(path: string, options: TrustedRoutePostOptions): Promise<unknown>;
+  postJsonBinary?(path: string, options: TrustedRoutePostOptions): Promise<Blob>;
   postBinary(
     path: string,
     options: TrustedRouteBinaryPostOptions,

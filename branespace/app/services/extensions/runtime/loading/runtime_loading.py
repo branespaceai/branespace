@@ -16,20 +16,12 @@ from branespace.app.runtime.plugins.sources import (
     discover_activation_manifest_candidates,
     discover_source_plugins,
 )
-from branespace.app.services.extensions.management.lifecycle.queries import (
-    activation_statuses_for_home,
-    lifecycle_records_for_home,
-)
+from branespace.app.runtime.storage.selection import select_core_storage
 from branespace.app.services.operational_failures.fallback import (
     capture_runtime_failure,
     report_runtime_loading,
 )
 from branespace.bootstrap.home.paths import resolve_home
-from branespace.data_layer.sqlite.database.manager import database_path
-from branespace.data_layer.sqlite.substrate.events.profile_preparation_changes import (
-    ProfilePreparationChangesUnavailable,
-    read_profile_preparation_changes,
-)
 from branespace.kernel.domain.agents.memory_aware.memory_aware_primitives import (
     AgentRunMemoryAwareContractValidationError,
 )
@@ -49,6 +41,9 @@ from branespace.kernel.domain.models.model_inference_composites import (
     ModelInferenceCompositeValidationError,
     ModelInferenceDownstreamProviderRequirementDescriptor,
 )
+from branespace.kernel.domain.substrate.storage import CoreHistoryAdmission
+from branespace.kernel.ports.extensions.runtime_storage import PluginRuntimeStorageProvider
+from branespace.kernel.ports.substrate.native_stats import NativeStatsRepository
 from branespace.kernel.services.capabilities.provider_contracts import (
     ProviderContractSidecarValidationError,
 )
@@ -112,12 +107,14 @@ def inspect_plugin_runtime_loading(
     *,
     home: Path | None,
     plugin_source_roots: Iterable[Path],
+    storage_provider: PluginRuntimeStorageProvider | None = None,
 ) -> PluginRuntimeInspectionResult:
     source_roots = tuple(plugin_source_roots)
     return runtime_inspection_from_loading_result(
         load_plugin_runtime_providers(
             home=home,
             plugin_source_roots=source_roots,
+            storage_provider=storage_provider,
         ),
         source_roots=source_roots,
     )
@@ -128,21 +125,27 @@ def load_plugin_runtime_providers(
     home: Path | None,
     plugin_source_roots: Iterable[Path],
     included_plugin_ids: Iterable[str] | None = None,
+    storage_provider: PluginRuntimeStorageProvider | None = None,
+    expected_history: CoreHistoryAdmission | None = None,
+    native_stats_repository: NativeStatsRepository | None = None,
 ) -> PluginRuntimeLoadingResult:
     """Load activated runtimes, optionally narrowed by a host-owned pre-import set."""
 
     app_home = resolve_home(home)
     source_roots = tuple(plugin_source_roots)
     included = _included_plugin_ids(included_plugin_ids)
-    try:
-        publication_cursor = read_profile_preparation_changes(
-            database_path(app_home), runtime_only=True
-        ).cursor
-    except ProfilePreparationChangesUnavailable:
-        publication_cursor = None
+    if storage_provider is None:
+        selected = select_core_storage(app_home)
+        storage_provider = selected.conversation_storage()
+        if native_stats_repository is None:
+            native_stats_repository = selected.native_statistics_repository()
+    from .storage import selected_runtime_facts
+
+    publication_cursor, lifecycle_records, activation_statuses, publication_history = (
+        selected_runtime_facts(storage_provider, expected_history=expected_history)
+    )
+    lifecycle_error = activation_error = None
     discovery = discover_source_plugins(source_roots)
-    lifecycle_records, lifecycle_error = lifecycle_records_for_home(app_home)
-    activation_statuses, activation_error = activation_statuses_for_home(app_home)
     activation_candidates = discover_activation_manifest_candidates(discovery)
 
     if lifecycle_error is None and activation_error is None:
@@ -165,6 +168,10 @@ def load_plugin_runtime_providers(
             activated_plugins,
             activation_namespace=activation_namespace,
             activation_candidates=activation_candidates,
+            storage_provider=storage_provider,
+            native_stats_repository=native_stats_repository,
+            history=publication_history,
+            home=app_home,
         )
         if publication_cursor is not None
         else None
@@ -194,7 +201,9 @@ def load_plugin_runtime_providers(
             continue
 
         previous_failures[activated.plugin_id] = capture_runtime_failure(
-            app_home, activated.plugin_id
+            activated.plugin_id,
+            storage_provider=storage_provider,
+            expected_history=publication_history,
         )
         (
             plugin_result,
@@ -283,7 +292,14 @@ def load_plugin_runtime_providers(
         active_plugins=active_plugins,
         contributions=contributions,
     )
-    report_runtime_loading(app_home, plugin_results, activated_by_plugin_id, previous_failures)
+    report_runtime_loading(
+        app_home,
+        plugin_results,
+        activated_by_plugin_id,
+        previous_failures,
+        storage_provider=storage_provider,
+        expected_history=publication_history,
+    )
     loaded_plugin_ids = {
         result.plugin_id
         for result in plugin_results

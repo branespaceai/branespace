@@ -40,6 +40,7 @@ from tests.support.memory.operations.operation_plan_dependencies import (
 from tests.support.memory.operations.operation_plans import _provider_id
 from tests.support.models import provider_options
 from tests.support.plugins.lifecycle import install_enable_activate_plugin
+from tests.support.substrate.home import sqlite_storage_provider
 
 
 class SequentialMemoryChildAuthorityTests(unittest.TestCase):
@@ -82,6 +83,7 @@ def resolve_options(query, context):
                 fixture.app_home, provider_options.PROVIDER_PLUGIN_ID, fixture.source_root
             )
             connection = create_connection(
+                storage_provider=sqlite_storage_provider(fixture.app_home),
                 home=fixture.app_home,
                 plugin_source_roots=(fixture.source_root,),
                 connection_type_id=provider_options.CONNECTION_TYPE_ID,
@@ -91,6 +93,7 @@ def resolve_options(query, context):
                 command_origin=LOCAL_CLI_COMMAND_ORIGIN,
             )
             set_global_default_connection(
+                storage_provider=sqlite_storage_provider(fixture.app_home),
                 home=fixture.app_home,
                 connection_type_id=provider_options.CONNECTION_TYPE_ID,
                 connection_id=connection.connection_id,
@@ -102,8 +105,13 @@ def resolve_options(query, context):
                     home=fixture.app_home, plugin_source_roots=(fixture.source_root,)
                 ),
             )
-            current = get_plugin_settings(home=fixture.app_home, plugin_id=PROVIDER_ONE_PLUGIN_ID)
+            current = get_plugin_settings(
+                storage_provider=sqlite_storage_provider(fixture.app_home),
+                home=fixture.app_home,
+                plugin_id=PROVIDER_ONE_PLUGIN_ID,
+            )
             replace_plugin_settings(
+                storage_provider=sqlite_storage_provider(fixture.app_home),
                 home=fixture.app_home,
                 plugin_source_roots=(fixture.source_root,),
                 plugin_id=PROVIDER_ONE_PLUGIN_ID,
@@ -186,8 +194,13 @@ def resolve_options(query, context):
                 with_retention_settings=True,
             )
             self.assertEqual(_prepare(fixture).requirements[0].model_id, RETENTION_MODEL_ID)
-            current = get_plugin_settings(home=fixture.app_home, plugin_id=PROVIDER_ONE_PLUGIN_ID)
+            current = get_plugin_settings(
+                storage_provider=sqlite_storage_provider(fixture.app_home),
+                home=fixture.app_home,
+                plugin_id=PROVIDER_ONE_PLUGIN_ID,
+            )
             replace_plugin_settings(
+                storage_provider=sqlite_storage_provider(fixture.app_home),
                 home=fixture.app_home,
                 plugin_source_roots=(fixture.source_root,),
                 plugin_id=PROVIDER_ONE_PLUGIN_ID,
@@ -291,7 +304,8 @@ def resolve_options(query, context):
                 memory_scope_id="fixture.memory.scope.clean_home.v1",
             )
             legacy = replace(fixture, runtime=replace(fixture.runtime, _publication_metadata=None))
-            self.assertEqual(_prepare(legacy), prepared)
+            with self.assertRaises(SequentialMemoryChildAuthorityUnavailable):
+                _prepare(legacy)
 
             self.assertEqual(
                 tuple(requirement.kind for requirement in prepared.requirements),

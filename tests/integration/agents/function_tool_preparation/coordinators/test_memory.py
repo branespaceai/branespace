@@ -83,6 +83,7 @@ from tests.support.extensions.mcp_gateway import fault_server, reply
 from tests.support.memory.operations import operation_plan_dependencies as dependencies
 from tests.support.memory.operations import operation_plans as memory
 from tests.support.plugins.lifecycle import install_enable_activate_plugin
+from tests.support.substrate.home import sqlite_storage_provider
 from tests.unit.agents.run_contracts import test_function_tool_initial_challenges as consent
 from tools.repository.repository_paths import REPOSITORY_ROOT
 
@@ -140,6 +141,7 @@ def install_memory(harness, *, model_children=False):
     _seed_memory_recall_items(home, ("Synthetic remembered preference.",))
     runtime = load_plugin_runtime_providers(home=home, plugin_source_roots=(root,))
     replace_plugin_settings(
+        storage_provider=sqlite_storage_provider(home),
         home=home,
         plugin_source_roots=(root,),
         plugin_id=memory.PROVIDER_ONE_PLUGIN_ID,
@@ -247,7 +249,7 @@ def _observe_commit(context, database):
     runtime_path.write_text(source)
 
 
-def _seed_memory_generation(harness, runtime):
+def _seed_memory_generation(harness, runtime, *, storage_provider=None):
     from branespace.app.services.models.embedding.bindings import (
         resolve_model_embedding_operation_binding,
     )
@@ -261,6 +263,7 @@ def _seed_memory_generation(harness, runtime):
         home=harness.home,
         plugin_source_roots=(harness.root,),
         runtime_snapshot=runtime,
+        storage_provider=storage_provider,
         caller_plugin_id=memory.PROVIDER_ONE_PLUGIN_ID,
         provider_id=dependencies.MODEL_EMBED_PROVIDER_ID,
         model_id=dependencies.MODEL_ID,
@@ -605,7 +608,11 @@ class FunctionToolMemoryTests(unittest.TestCase):
                 self.assertEqual(len(cancellations), 1)
                 cancellation = cancellations[0].result(timeout=30)
                 self.assertEqual(cancellation.state, "revoked", cancellation.reason_code)
-        observed = inspect_function_tool_run(home=harness.home, job_id=terminal.job_id)
+        observed = inspect_function_tool_run(
+            storage_provider=sqlite_storage_provider(harness.home),
+            home=harness.home,
+            job_id=terminal.job_id,
+        )
         if recall_failure:
             self.assertEqual(terminal.state.value, "failed", observed)
             self.assertEqual(observed["classification"], "failed", observed)
@@ -649,7 +656,7 @@ class FunctionToolMemoryTests(unittest.TestCase):
         if cancel:
             self.assertEqual(harness.requests(), [])
             self.assertIsNone(terminal.output_message_id)
-            self.assertEqual(terminal.reason, "The function-tool Run was cancelled.")
+            self.assertEqual(terminal.reason, "Core cancelled the durable turn.")
         elif preview_case == "cancel":
             self.assertIsNone(terminal.output_message_id)
             self.assertEqual(observed["record"]["run_state"], "completed")

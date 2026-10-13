@@ -6,6 +6,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
+from branespace.app.runtime.storage.selection import initialize_selected_core
 from branespace.app.services.relevance.maintenance.contracts import (
     RelevanceHostProjectionBatch,
     RelevanceHostProjectionMaintenanceUnavailable,
@@ -17,7 +18,6 @@ from branespace.app.services.relevance.maintenance.worker_protocol import (
 from branespace.data_layer.sqlite.database.manager import (
     SQLiteDatabaseSessionFactory,
     database_path,
-    initialize_database,
 )
 from branespace.data_layer.sqlite.relevance.projections.message_source import (
     MESSAGE_SOURCE_PLUGIN_ID,
@@ -40,7 +40,7 @@ class MessageGrowthWorkerTests(unittest.TestCase):
         directory = tempfile.TemporaryDirectory()
         self.addCleanup(directory.cleanup)
         self.home = Path(directory.name)
-        initialize_database(self.home)
+        initialize_selected_core(self.home)
         self.sessions = SQLiteDatabaseSessionFactory(database_path(self.home))
         self.message("input")
         created = _create_coordination(self.home, target=1)
@@ -58,13 +58,12 @@ class MessageGrowthWorkerTests(unittest.TestCase):
         object.__setattr__(
             self.prepared, "source", SimpleNamespace(source_plugin_id=MESSAGE_SOURCE_PLUGIN_ID)
         )
-        self.planner = MagicMock()
+        self.planner = MagicMock(_storage=harness._storage)
         self.planner.revalidate_prepared.return_value = self.prepared
         self.invoker = RelevanceHostProjectionWorkerInvoker(
             app_home=self.home,
             plugin_source_roots=(),
             mounted_runtime=_MountedRuntime(),
-            database_sessions=self.sessions,
             planner=self.planner,
             vault=None,
         )
@@ -91,6 +90,7 @@ class MessageGrowthWorkerTests(unittest.TestCase):
 
     def invoke(self):
         request = build_relevance_host_projection_worker_request(
+            storage=self.planner._storage,
             record=self.record,
             prepared=self.prepared,
             operation=self.operation,

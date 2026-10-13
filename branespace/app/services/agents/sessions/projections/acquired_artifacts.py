@@ -10,9 +10,6 @@ from branespace.app.services.agents.runs.sequential.execution.terminal.acquisiti
 from branespace.app.services.agents.runs.sequential.execution.terminal.fact_contracts import (
     SequentialMoveFactEvidence,
 )
-from branespace.app.services.agents.sessions.context.artifact_graph import (
-    _require_current_attachment_graph,
-)
 from branespace.app.services.agents.sessions.contracts.errors import AgentSessionUnavailable
 from branespace.app.services.agents.tools.execution.artifact_custody import (
     ACQUIRED_ARTIFACT_RELATION,
@@ -20,11 +17,11 @@ from branespace.app.services.agents.tools.execution.artifact_custody import (
     AcquiredRunArtifact,
     RunArtifactCustodyIdentity,
 )
-from branespace.data_layer.sqlite.extensions.runtime.store import SQLiteRuntimeStore
-from branespace.data_layer.sqlite.substrate.events.store import SQLiteEventStore
-from branespace.data_layer.sqlite.substrate.relations.store import SQLiteRelationStore
+from branespace.app.services.artifacts.graph import require_owned_artifact_version
+from branespace.bootstrap.adapters.object_store.local.store import LocalObjectStore
 from branespace.kernel.domain.agents.sessions.session_turns import (
     AGENT_SESSION_TURN_EVENT_SOURCE,
+    CORE_CONVERSATION_TURN_BRANE_TYPE,
     AgentSessionTurnAttachment,
     AgentSessionTurnRecord,
 )
@@ -34,6 +31,7 @@ from branespace.kernel.domain.models.model_inference_contextual import (
     MAX_CONTEXTUAL_ARTIFACTS,
 )
 from branespace.kernel.domain.substrate.branes import RelationParticipant, RelationTargetType
+from branespace.kernel.domain.substrate.objects import ObjectId
 from branespace.kernel.domain.tools.agent.authority.scopes import (
     INSTRUCTION_CONTEXT_FUNCTION_TOOLS_PROFILE,
     OPTIONAL_CONTEXT_FUNCTION_TOOLS_PROFILE,
@@ -46,25 +44,36 @@ from branespace.kernel.domain.tools.agent.execution.artifact_acquisition_facts i
     ComputerArtifactAcquisitionTerminal,
     validate_acquisition_move_metadata,
 )
+from branespace.kernel.services.branes.identity_facts import (
+    require_brane_fact,
+    require_relation_fact,
+)
 
 _UNAVAILABLE = "Acquired file metadata could not be verified."
+ACQUIRED_ARTIFACT_PROFILES = (
+    OPTIONAL_CONTEXT_FUNCTION_TOOLS_PROFILE,
+    INSTRUCTION_CONTEXT_FUNCTION_TOOLS_PROFILE,
+    UNIFIED_FUNCTION_TOOLS_PROFILE,
+)
 
 
 def read_acquired_artifacts(
-    connection, *, app_home: Path, record: AgentSessionTurnRecord
+    *,
+    app_home: Path,
+    record: AgentSessionTurnRecord,
+    storage,
+    principal_scope,
 ) -> tuple[AgentSessionTurnAttachment, ...]:
     """Return only exact committed snapshots, independent of final Run success."""
-    if record.execution_profile not in {
-        OPTIONAL_CONTEXT_FUNCTION_TOOLS_PROFILE,
-        INSTRUCTION_CONTEXT_FUNCTION_TOOLS_PROFILE,
-        UNIFIED_FUNCTION_TOOLS_PROFILE,
-    }:
+    if record.execution_profile not in ACQUIRED_ARTIFACT_PROFILES:
         return ()
     if record.job_id is None or record.run_id is None:
         return ()
-    events = SQLiteEventStore(connection)
-    relations = SQLiteRelationStore(connection)
-    runtime = SQLiteRuntimeStore(connection)
+    try:
+        storage.ownership.require_private_scope(principal_scope)
+    except Exception:
+        raise AgentSessionUnavailable(_UNAVAILABLE) from None
+    events, relations, runtime = storage.events, storage.relations, storage.runtime
     facts = events.list_events_for_run_by_type(
         run_id=record.run_id, event_type=ARTIFACT_ACQUIRED_EVENT, limit=MAX_CONTEXTUAL_ARTIFACTS + 1
     )
@@ -99,17 +108,37 @@ def read_acquired_artifacts(
                 raise ValueError
             _require_snapshot_receipt(events, relations, runtime, record, event, identity, artifact)
             relation = relations.get_relation(artifact.relation_id)
+            relation_event = (
+                None if relation is None else events.get_event(relation.source_event_id)
+            )
+            require_relation_fact(
+                relation,
+                relation_event,
+                relation_type=ACQUIRED_ARTIFACT_RELATION,
+                participants=_participants(record.turn_id, artifact),
+            )
+            turn = storage.branes.get_brane(record.turn_id)
+            turn_event = None if turn is None else events.get_event(turn.source_event_id)
+            require_brane_fact(turn, turn_event, brane_type=CORE_CONVERSATION_TURN_BRANE_TYPE)
+            graph_sequence = require_owned_artifact_version(
+                storage,
+                principal_scope,
+                artifact_id=artifact.artifact_id,
+                version_id=artifact.artifact_version_id,
+                content_object_id=artifact.content_object_id,
+            )
             if (
-                relation is None
-                or relation.relation_type != ACQUIRED_ARTIFACT_RELATION
-                or relation.schema_version != 1
-                or relation.participants != _participants(record.turn_id, artifact)
+                not max(graph_sequence, turn_event.sequence)
+                < relation_event.sequence
+                < event.sequence
             ):
                 raise ValueError
             attachment = artifact.attachment()
-            _require_current_attachment_graph(
-                connection, app_home=app_home, attachments=(attachment,)
+            stored = LocalObjectStore(root=app_home / "objects").inspect_metadata(
+                ObjectId(attachment.content_object_id)
             )
+            if stored.size_bytes != attachment.size_bytes:
+                raise ValueError
             acquired.append(attachment)
             operations.add(artifact.acquisition_operation_id)
             versions.add(artifact.artifact_version_id)
