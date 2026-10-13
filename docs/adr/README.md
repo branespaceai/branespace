@@ -158,6 +158,8 @@ publisher enrollment, immutable private submissions, explicit license policy,
 proved declarative automatic approval, human review and isolated release signing.
 Ordinary braneID sessions, scanners and public intake never gain signing authority;
 private deployments retain independent issuers, stores and roots.
+Its 2026-10-14 notification clarification keeps email invitations and status
+notifications outside reviewer grants and signed publication authority.
 
 [ADR-173](decisions/governance/ADR-173-stable-principals-and-private-resource-authority.md)
 owns stable offline principals, optional context-scoped external identity and
@@ -180,6 +182,10 @@ repair and final completion. Completion verifies the approved registrations and
 consumes the repair window; fresh confidential credentials are retained before
 activation. No current revocation, owner binding or shared resource policy is
 implicitly replaced by repair.
+Its owner-approved 2026-10-14 enrollment amendment admits explicitly configured
+self-service registration with verified email, library-owned recovery and bounded
+transactional mail. Consented verified contact claims grant no application role;
+private enrollment and transport remain independently configured.
 [ADR-174](decisions/surfaces/ADR-174-managed-core-service-and-maintenance-authority.md)
 owns the designated managed Core service, independently enrolled opaque node
 credentials, origin-node execution, current disclosure authority, independent

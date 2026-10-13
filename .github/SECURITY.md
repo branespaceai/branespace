@@ -29,6 +29,13 @@ computer output, or other sensitive user data.
 
 ## Current trust boundaries
 
+- Hosted ID self-service enrollment requires verified email and Better Auth's
+  credential/recovery flows. The deployment supplies its mail transport and
+  sender; no mail token enters ordinary settings or logs. Consented verified
+  email claims provide notification contacts only, never identity linking or
+  reviewer grants. Mail-provider acceptance is not inbox-delivery proof, and
+  uncertain sends are not automatically repeated.
+
 - ADR-173/174/175 admit optional external identity, private managed Core access
   and replaceable storage as architecture. Each runtime path still needs its own
   conformance evidence before managed exposure; acceptance does not make current

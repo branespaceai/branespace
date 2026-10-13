@@ -26,6 +26,10 @@ evidence; restored credential state alone cannot renew authentication authority.
 Clarified in place on 2026-10-12: reconciliation leaves admission closed for
 explicit client repair; separate completion consumes that recovery window.
 
+Amended in place on 2026-10-14 with owner approval for hosted self-service
+registration and deployment-owned transactional email. Verified contact claims
+remain distinct from principal identity and application authorization.
+
 ## Admission Gate
 
 - **Concrete pressure:** independently running teammates need private data in
@@ -86,6 +90,22 @@ account does not cascade-delete Core resources. Personal and company identities
 never merge implicitly. Linking does not upload personal data or change storage.
 
 ### Authentication and resource authorization are separate
+
+An explicitly enabled hosted ID deployment may admit self-service email/password
+registration. It requires email verification before ordinary sign-in, library-owned
+verification and recovery tokens, bounded abuse controls, and a configured mail
+transport. Registration, resend and recovery responses do not disclose account
+existence. Private deployments may retain operator enrollment and use their own
+mail infrastructure; neither account creation nor mail delivery contacts the
+public service implicitly. Better Auth retains credential and token ownership.
+
+Email delivery is an external effect owned by the sending application. Only
+bounded application templates and admitted recipients reach the configured
+transport. Mail acceptance is not proof of inbox delivery; uncertain sends are
+not automatically replayed. Tokens remain confined to their authentication
+purpose and protected mail, never logs or ordinary delivery receipts. Explicit
+OIDC email consent may disclose a verified contact address to a relying app for
+notifications, but matching that address does not link identities or grant roles.
 
 Hosted braneID, self-hosted braneID and an enterprise OIDC issuer are external
 identity authorities. Core need not run our ID service to use enterprise OIDC.

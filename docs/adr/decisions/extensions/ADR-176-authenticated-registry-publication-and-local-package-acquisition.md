@@ -16,6 +16,9 @@ separate release signer. The initial first-party-only publication restriction
 is replaced by the bounded publisher authority below; existing immutable
 releases and local installation authority are unchanged.
 
+Clarified in place on 2026-10-14 with owner approval for deployment-owned
+transactional notifications; invitations do not confer reviewer authority.
+
 Amends: ADR-007, ADR-040, ADR-129, ADR-130
 
 Normative companion: docs/adr/companions/2026-10-13-registry-package-acquisition.md
@@ -70,6 +73,17 @@ cannot claim later rollback knowledge; acquisition requires exact history
 reconciliation or explicit trust recovery after a generation change.
 
 ### Immutable release and publication
+
+The owner-approved 2026-10-14 notification clarification admits deployment-owned
+transactional email for reviewer invitations and submission progress. An
+invitation records operator intent and provides an onboarding link; neither mail
+possession nor a matching verified address grants reviewer authority. The operator
+still binds an exact issuer/subject. Consented, verified notification contacts are
+scoped to that same principal and kept separate from membership. Durable delivery
+receipts distinguish queued, accepted and uncertain effects without changing
+submission truth or automatically replaying an uncertain send. Emails contain
+bounded status and links; private packages, evidence and approval controls remain
+behind the current portal permissions.
 
 One release binds plugin ID/version, registry identity, source repository,
 immutable commit plus plugin subpath, manifest and package digests, package size,
