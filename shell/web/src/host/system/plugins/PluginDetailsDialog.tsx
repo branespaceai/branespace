@@ -123,14 +123,20 @@ export function PluginDetailsDialog(props: PluginDetailsDialogProps) {
   );
 }
 
-export function RegistryPluginDetailsDialog(props: { detail: PluginCatalogDetail; onClose: () => void }) {
+export function RegistryPluginDetailsDialog(props: { detail: PluginCatalogDetail; onClose: () => void;
+  onInstall?: () => void; busy?: boolean; error?: string; status?: string }) {
   return <DialogWindow class="plugin-detail-dialog" size="large" title={props.detail.item.displayName}
     description={`v${props.detail.item.currentVersion} · ${props.detail.item.pluginId}`}
     closeLabel="Close plugin details" onClose={props.onClose}
     footer={<div class="plugin-detail-dialog__footer">
-      <span>{props.detail.source.acquisitionUnavailableReason}</span>
-      <Button variant="secondary" onClick={props.onClose}>Close</Button>
+      <span>{props.detail.source.acquisitionAvailable ? "Installation keeps activation and permissions under your control."
+        : props.detail.source.acquisitionUnavailableReason}</span>
+      <Show when={props.onInstall}><Button variant="primary" disabled={props.busy || !props.detail.source.acquisitionAvailable}
+        onClick={props.onInstall}>{props.busy ? "Installing…" : "Install"}</Button></Show>
+      <Button variant="secondary" disabled={props.busy} onClick={props.onClose}>Close</Button>
     </div>}>
+    <Show when={props.error}>{(text) => <UiAlert severity="error" role="alert">{text()}</UiAlert>}</Show>
+    <Show when={props.status}>{(text) => <UiAlert severity="success" role="status">{text()}</UiAlert>}</Show>
     <PluginDetailContent name={props.detail.item.displayName} pluginId={props.detail.item.pluginId}
       catalogDetail={props.detail} />
   </DialogWindow>;

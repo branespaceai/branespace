@@ -36,6 +36,50 @@ export function createPluginRegistryOperations(
   client: TrustedRouteClient,
 ): PluginRegistryOperations {
   return Object.freeze({
+    async probeRegistryAcquisition(input: { sourceId: string; expectedRevision: string }) {
+      const sourceId = sourceIdValue(input.sourceId);
+      const response = exactRecord(await client.post(
+        `/api/v1/plugin-registries/${encodeURIComponent(sourceId)}/acquisition/probe`,
+        { body: { expected_revision: revision(input.expectedRevision) }, maxResponseBytes: 8192 },
+      ), ["source_id", "source_revision", "registry_id", "root_sha256", "requires_explicit_confirmation"],
+      "Registry signing-root response is invalid.");
+      if (response.source_id !== sourceId || response.source_revision !== input.expectedRevision
+        || response.requires_explicit_confirmation !== true) throw new TypeError("Registry trust identity changed.");
+      return { sourceId, sourceRevision: revision(response.source_revision), rootSha256: packageDigest(response.root_sha256) };
+    },
+    async trustRegistryAcquisition(input: { sourceId: string; expectedRevision: string; expectedRootSha256: string }) {
+      const sourceId = sourceIdValue(input.sourceId);
+      const response = exactRecord(await client.post(
+        `/api/v1/plugin-registries/${encodeURIComponent(sourceId)}/acquisition/trust`,
+        { body: { expected_revision: revision(input.expectedRevision), expected_root_sha256: packageDigest(input.expectedRootSha256) },
+          maxResponseBytes: 8192 },
+      ), ["source_id", "source_revision", "root_sha256", "changed"], "Registry signing-root confirmation is invalid.");
+      if (response.source_id !== sourceId || response.root_sha256 !== input.expectedRootSha256) {
+        throw new TypeError("Registry signing-root confirmation changed identity.");
+      }
+      bool(response.changed);
+      return { sourceId, sourceRevision: revision(response.source_revision) };
+    },
+    async acquireRegistryPlugin(input: { sourceId: string; expectedRevision: string; pluginId: string; version: string }) {
+      const sourceId = sourceIdValue(input.sourceId);
+      const pluginId = boundedString(input.pluginId, 1, 128);
+      if (!PLUGIN_ID.test(pluginId)) throw new TypeError("Plugin id is invalid.");
+      const version = boundedString(input.version, 1, 128);
+      const response = exactRecord(await client.post(
+        `/api/v1/plugin-registries/${encodeURIComponent(sourceId)}/acquisition/install`,
+        { body: { expected_revision: revision(input.expectedRevision), plugin_id: pluginId, version }, maxResponseBytes: 8192 },
+      ), ["source_id", "source_revision", "plugin_id", "version", "package_sha256", "state", "acquired", "activation_changed", "runtime_reconciliation"],
+      "Registry installation response is invalid.");
+      if (response.source_id !== sourceId || response.plugin_id !== pluginId || response.version !== version
+        || response.acquired !== true || response.activation_changed !== false
+        || !["installed", "enabled", "disabled"].includes(String(response.state))
+        || !["managed_reconnect", "manual_development_restart", "not_required"].includes(String(response.runtime_reconciliation))) {
+        throw new TypeError("Registry installation identity or outcome is invalid.");
+      }
+      revision(response.source_revision);
+      packageDigest(response.package_sha256);
+      return { pluginId, version, runtimeReconciliation: String(response.runtime_reconciliation) };
+    },
     async listPluginRegistries(options: { signal?: AbortSignal } = {}) {
       return parsePluginRegistryList(
         await client.get("/api/v1/plugin-registries", {
@@ -238,7 +282,7 @@ export function parsePluginRegistryList(value: unknown): PluginRegistryList {
       ),
       allowInsecureHttp: bool(recommended.allow_insecure_http),
     },
-    acquisitionAvailable: falseValue(source.acquisition_available),
+    acquisitionAvailable: bool(source.acquisition_available),
     acquisitionUnavailableReason: boundedString(
       source.acquisition_unavailable_reason,
       1,
@@ -311,7 +355,7 @@ function parseSource(value: unknown): PluginRegistrySource {
     updatedAt,
     deletedAt,
     acquisitionReady: bool(source.acquisition_ready),
-    acquisitionAvailable: falseValue(source.acquisition_available),
+    acquisitionAvailable: bool(source.acquisition_available),
     acquisitionUnavailableReason: boundedString(
       source.acquisition_unavailable_reason,
       1,
@@ -356,7 +400,7 @@ function parseProbe(
     anonymousAccess: bool(source.anonymous_access),
     identityDigest: digest(source.identity_digest),
     acquisitionReady: bool(source.acquisition_ready),
-    acquisitionAvailable: falseValue(source.acquisition_available),
+    acquisitionAvailable: bool(source.acquisition_available),
     acquisitionUnavailableReason: boundedString(
       source.acquisition_unavailable_reason,
       1,
@@ -419,7 +463,7 @@ function parseCatalogPage(value: unknown): PluginRegistryCatalogPage {
     pageSize,
     total: nonnegativeInteger(source.total, 1_000_000_000),
     totalPages: positiveInteger(source.total_pages, 1_000_000_000),
-    acquisitionAvailable: falseValue(source.acquisition_available),
+    acquisitionAvailable: bool(source.acquisition_available),
     items,
   };
 }
@@ -627,18 +671,18 @@ function digest(value: unknown): string {
   return value;
 }
 
+function packageDigest(value: unknown): string {
+  if (typeof value !== "string" || !/^[0-9a-f]{64}$/.test(value)) {
+    throw new TypeError("Registry package digest is invalid.");
+  }
+  return value;
+}
+
 function bool(value: unknown): boolean {
   if (typeof value !== "boolean") {
     throw new TypeError("Plugin registry response boolean is invalid.");
   }
   return value;
-}
-
-function falseValue(value: unknown): false {
-  if (value !== false) {
-    throw new TypeError("Plugin registry acquisition state is invalid.");
-  }
-  return false;
 }
 
 function priority(value: unknown): number {

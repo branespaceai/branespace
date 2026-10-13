@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from dataclasses import replace
 from pathlib import Path
 
 from branespace.app.runtime.plugins.registry_http import UrllibRegistryReadTransport
@@ -158,7 +159,7 @@ def get_plugin_registry_source(
         ) from None
     if record is None:
         raise PluginRegistrySourceQueryNotFound("plugin registry source was not found.")
-    return source_result(record)
+    return _with_acquisition_state(provider, record, source_result(record))
 
 
 def list_plugin_registry_sources(
@@ -191,10 +192,13 @@ def list_plugin_registry_sources(
             key=lambda record: (record.document.priority, record.source_id),
         )
     )
+    sources = tuple(
+        _with_acquisition_state(provider, record, source_result(record)) for record in ordered
+    )
     return PluginRegistrySourceListResult(
         recommended=recommendation or recommend_plugin_registry_source(),
-        sources=tuple(source_result(record) for record in ordered),
-        acquisition_available=False,
+        sources=sources,
+        acquisition_available=any(source.acquisition_available for source in sources),
         acquisition_unavailable_reason=(PLUGIN_REGISTRY_ACQUISITION_UNAVAILABLE_REASON),
     )
 
@@ -250,7 +254,7 @@ def list_plugin_registry_catalog(
     except RegistryClientError:
         raise PluginRegistrySourceQueryError("plugin registry catalog was rejected.") from None
     _require_unchanged_source(provider, record)
-    return catalog_page_result(record, catalog)
+    return _with_acquisition_state(provider, record, catalog_page_result(record, catalog))
 
 
 def _active_catalog_source(
@@ -502,3 +506,34 @@ def _require_unchanged_source(
         raise PluginRegistrySourceQueryUnavailable(
             "Plugin registry source changed; refetch before browsing."
         )
+
+
+def _with_acquisition_state(provider, record, result):
+    from branespace.kernel.services.extensions.registry_acquisition.facts import read_state
+
+    try:
+        with provider.session(readonly=True) as session, session.read_snapshot():
+            current = session.registry_sources.get(record.source_id)
+            if current != record:
+                raise ValueError("Registry source changed during inspection.")
+            state = read_state(session, current)
+            history = session.history.current()
+            available = (
+                record.document.enabled
+                and record.status.value == "active"
+                and state.binding_id is not None
+                and state.history_id == history.history_id
+            )
+    except ValueError, RuntimeError:
+        raise PluginRegistrySourceQueryUnavailable(
+            "Registry acquisition history is unavailable."
+        ) from None
+    return replace(
+        result,
+        acquisition_available=available,
+        acquisition_unavailable_reason=(
+            "Signed package trust is confirmed for this source."
+            if available
+            else PLUGIN_REGISTRY_ACQUISITION_UNAVAILABLE_REASON
+        ),
+    )

@@ -55,6 +55,32 @@ class PluginRegistrySourceDeleteRequest(BaseModel):
     expected_revision: str = Field(pattern=REVISION_PATTERN)
 
 
+class PluginAcquisitionTrustRequest(PluginRegistrySourceDeleteRequest):
+    expected_root_sha256: str = Field(pattern=r"^[0-9a-f]{64}$")
+
+
+class PluginAcquisitionInstallRequest(PluginRegistrySourceDeleteRequest):
+    plugin_id: str = Field(pattern=r"^[a-zA-Z0-9][a-zA-Z0-9._-]{0,127}$")
+    version: str = Field(pattern=r"^[a-zA-Z0-9][a-zA-Z0-9._-]{0,127}$")
+
+
+class PluginAcquisitionResponse(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+    source_id: str = Field(pattern=SOURCE_ID_PATTERN)
+    source_revision: str = Field(pattern=REVISION_PATTERN)
+    registry_id: str | None = None
+    root_sha256: str | None = Field(default=None, pattern=r"^[0-9a-f]{64}$")
+    requires_explicit_confirmation: bool | None = None
+    changed: bool | None = None
+    plugin_id: str | None = None
+    version: str | None = None
+    package_sha256: str | None = Field(default=None, pattern=r"^[0-9a-f]{64}$")
+    state: Literal["installed", "enabled", "disabled"] | None = None
+    acquired: bool | None = None
+    activation_changed: Literal[False] | None = None
+
+
 class PluginRegistryTrustedKeyResponse(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -108,7 +134,7 @@ class PluginRegistrySourceResponse(BaseModel):
     updated_at: str = Field(pattern=TIMESTAMP_PATTERN)
     deleted_at: str | None = Field(pattern=TIMESTAMP_PATTERN)
     acquisition_ready: bool
-    acquisition_available: Literal[False]
+    acquisition_available: bool
     acquisition_unavailable_reason: str = Field(
         min_length=1,
         max_length=MAX_ACQUISITION_REASON_LENGTH,
@@ -153,7 +179,7 @@ class PluginRegistrySourceListResponse(BaseModel):
 
     schema_version: Literal[1] = 1
     recommended: PluginRegistryRecommendedSourceResponse
-    acquisition_available: Literal[False]
+    acquisition_available: bool
     acquisition_unavailable_reason: str = Field(
         min_length=1,
         max_length=MAX_ACQUISITION_REASON_LENGTH,
@@ -189,7 +215,7 @@ class PluginRegistryProbeProjectionResponse(BaseModel):
     anonymous_access: bool
     identity_digest: str = Field(pattern=SHA256_DIGEST_PATTERN)
     acquisition_ready: bool
-    acquisition_available: Literal[False]
+    acquisition_available: bool
     acquisition_unavailable_reason: str = Field(
         min_length=1,
         max_length=MAX_ACQUISITION_REASON_LENGTH,
@@ -297,7 +323,7 @@ class PluginRegistryCatalogResponse(BaseModel):
     page_size: int = Field(ge=1, le=50)
     total: int = Field(ge=0)
     total_pages: int = Field(ge=1)
-    acquisition_available: Literal[False]
+    acquisition_available: bool
     items: list[PluginRegistryCatalogItemResponse]
 
     @classmethod

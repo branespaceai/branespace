@@ -65,6 +65,10 @@ class MySQLPluginConfigurationSession:
             expected_history=expected_history,
         )
 
+    @property
+    def history(self):
+        return self._history
+
     def require_participants(self, scope: TransactionScope) -> None:
         for participant in (
             self._history,

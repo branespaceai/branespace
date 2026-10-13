@@ -400,6 +400,7 @@ def plugin_registry_source_event_payload(
     *,
     previous_revision: str | None,
     command_origin: str,
+    acquisition_fact_digest: str | None = None,
 ) -> Mapping[str, Any]:
     if previous_revision is not None:
         previous_revision = validate_plugin_registry_source_revision(previous_revision)
@@ -436,6 +437,10 @@ def plugin_registry_source_event_payload(
         "deleted_at": record.deleted_at,
         "command_origin": validate_plugin_registry_command_origin(command_origin),
     }
+    if acquisition_fact_digest is not None:
+        payload["acquisition_fact_digest"] = validate_sha256_digest(
+            "acquisition_fact_digest", acquisition_fact_digest
+        )
     try:
         validate_payload(payload)
     except Exception as exc:

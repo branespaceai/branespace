@@ -3,7 +3,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 
 PLUGIN_REGISTRY_ACQUISITION_UNAVAILABLE_REASON = (
-    "Remote plugin acquisition is not admitted in this milestone."
+    "Confirm this registry’s package signing root before installing plugins."
 )
 
 

@@ -126,6 +126,8 @@ class PluginRegistryCatalogProjection:
 
 
 class PluginRegistrySourceEndpoint(Protocol):
+    def acquisition(self, *, operation: str, source_id: str, **values) -> dict: ...
+
     def list_sources(self) -> PluginRegistrySourceListProjection: ...
 
     def get_source(

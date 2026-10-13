@@ -584,6 +584,10 @@ def has_malformed_plugin_registry_leaf(argv: Sequence[str]) -> bool:
         "replace",
         "delete",
         "catalog",
+        "acquisition-probe",
+        "trust",
+        "install",
+        "reconcile-install",
         "-h",
         "--help",
     }

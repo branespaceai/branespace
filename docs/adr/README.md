@@ -145,6 +145,15 @@ otherwise it merely builds on the prior decision.
 
 ## Current Decision Spine
 
+[ADR-176](decisions/extensions/ADR-176-authenticated-registry-publication-and-local-package-acquisition.md)
+admits TUF-authenticated publication and explicit local package acquisition into
+the existing plugin lifecycle. Separately consented trust, immutable release
+coordinates, bounded package verification and canonical receipts preserve local
+source authority. Publication atomically couples visible membership with verified
+package availability. Acquisition observations advance the source revision; v1
+browse identity remains unchanged. Official plugins may share an owner-maintained
+monorepo. Its exact companion defines the signed repository and archive profile.
+
 [ADR-173](decisions/governance/ADR-173-stable-principals-and-private-resource-authority.md)
 owns stable offline principals, optional context-scoped external identity and
 private resource authority. Login, resource access, capabilities and administrator
@@ -1293,13 +1302,13 @@ is a host-curated recommendation, not an implicit persisted source or silent
 fallback. Every network read is an explicit local operation against one exact
 enabled source; endpoint plus pinned-key identity outranks remote claims, and
 priority never hides same-coordinate digest conflicts. Registry metadata stays
-inert. Remote package acquisition remains unadmitted until a later exact
-signed-package, provenance, hostile-archive, and local-materialization
-amendment; existing local source discovery and lifecycle install identities do
-not accept marketplace URLs.
+inert. ADR-176 separately admits authenticated package acquisition, provenance,
+hostile-archive verification and local materialization; existing local source
+discovery and lifecycle install identities do not accept marketplace URLs.
 
 ADR-130 assigns concrete first-party plugin implementations to independently
-versioned repositories, keeps only inert Core contract stewards in the Core
+versioned sources (including the monorepo admitted by ADR-176), keeps only
+inert Core contract stewards in the Core
 catalog, and moves conformance-only plugins to explicit test fixtures. It keeps
 onboarding as irreducible host behavior shared by CLI and HTTP/Web application
 consumers. Local registry development uses explicit source roots, an explicit
@@ -1721,7 +1730,7 @@ is preserved at annotated tag `adr-baseline-2026-07-12`, commit
 its current anchor where one exists. Current files must not cite removed ADRs;
 historical records available through named baselines may retain old references
 that resolve through the map and baseline. Removed and allocated numbers are
-permanently reserved. The next eligible number is `176`.
+permanently reserved. The next eligible number is `177`.
 
 Do not create redirect stubs, symlink forests, duplicate archive ADRs, or a
 second authoritative register.

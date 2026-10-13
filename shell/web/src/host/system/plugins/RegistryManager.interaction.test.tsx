@@ -388,10 +388,10 @@ describe("RegistryManager trusted interaction boundary", () => {
       signal: expect.any(AbortSignal),
     });
     expect(
-      Array.from(document.body.querySelectorAll("button")).some((item) =>
-        /install|acquire/i.test(item.textContent ?? ""),
-      ),
-    ).toBe(false);
+      Array.from(document.body.querySelectorAll("button")).find((item) =>
+        /^Install$/.test(item.textContent ?? ""),
+      )?.disabled,
+    ).toBe(true);
   });
 
   test("inspects and refetches an ambiguous edit without replaying the command", async () => {

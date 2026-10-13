@@ -35,6 +35,28 @@ PUBLIC_KEY_SENTINEL = "PUBLIC-KEY-MATERIAL-MUST-NOT-APPEAR"
 
 
 class PluginRegistryCliTests(LocalCliTestCase):
+    def test_acquisition_commands_pass_the_sensitive_leaf_gate_with_exact_arguments(self):
+        for leaf, operation, extra in (
+            ("acquisition-probe", "probe_acquisition", []),
+            ("trust", "trust_acquisition", ["--expected-root-sha256", "d" * 64]),
+            ("install", "acquire_plugin", ["ai.branespace.skill.github", "--version", "0.1.0"]),
+            ("reconcile-install", "reconcile_install", ["ai.branespace.skill.github", "--version", "0.1.0"]),
+        ):
+            with self.subTest(leaf=leaf), patch(
+                "branespace.app.services.extensions.registry_acquisition.commands." + operation,
+                return_value={"source_id": SOURCE_ID, "state": "installed"},
+            ) as command:
+                code, stdout, stderr = self.run_cli([
+                    "plugin-registries", leaf, SOURCE_ID, "--expected-revision", REVISION,
+                    "--home", "/tmp/explicit-acquisition-cli-home", *extra,
+                ])
+                self.assertEqual(code, 0, stderr)
+                self.assertIn(SOURCE_ID, stdout)
+                self.assertEqual(command.call_count, 1)
+                self.assertEqual(command.call_args.kwargs["command_origin"], "local.cli")
+                self.assertEqual(command.call_args.kwargs["expected_revision"], REVISION)
+                self.assertEqual(command.call_args.kwargs["home"], Path("/tmp/explicit-acquisition-cli-home"))
+
     def test_real_list_reads_initialized_local_state_without_network_egress(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             app_home = ensure_home(Path(tmpdir) / ".branespace")
@@ -428,7 +450,7 @@ class PluginRegistryCliTests(LocalCliTestCase):
         self.assertIn("page-size must not exceed 50", bound_stderr)
         bounded_catalog.assert_not_called()
 
-    def test_unknown_arguments_are_redacted_and_no_install_leaf_exists(self) -> None:
+    def test_unknown_arguments_and_unadmitted_publication_leaf_are_redacted(self) -> None:
         code, stdout, stderr = self.run_cli(
             [
                 "plugin-registries",
@@ -440,7 +462,7 @@ class PluginRegistryCliTests(LocalCliTestCase):
             ]
         )
         install_code, install_stdout, install_stderr = self.run_cli(
-            ["plugin-registries", "install"]
+            ["plugin-registries", "publish"]
         )
 
         self.assertEqual(code, 2)

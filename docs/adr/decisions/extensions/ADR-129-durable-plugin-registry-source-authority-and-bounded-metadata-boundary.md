@@ -6,6 +6,11 @@ Date: 2026-08-20
 
 Accepted
 
+Amended by ADR-176 on 2026-10-13 for separately consented TUF acquisition
+trust, immutable signed packages, canonical observations and receipts. Source
+revision also advances atomically with acquisition facts; v1 browse identity
+and its inert metadata protocol remain unchanged.
+
 Accepted on 2026-08-20 after the owner required the official Branespace
 registry and operator-selected private registries to be first-class onboarding
 and System configuration.

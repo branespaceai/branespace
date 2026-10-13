@@ -60,8 +60,14 @@ def record_from_registry_source_event(event: Event) -> PluginRegistrySourceRecor
             record,
             previous_revision=payload["previous_revision"],
             command_origin=payload["command_origin"],
+            acquisition_fact_digest=payload.get("acquisition_fact_digest"),
         )
         if payload != to_json_compatible(expected):
+            raise ValueError
+        if (
+            "acquisition_fact_digest" in payload
+            and event.event_type != PLUGIN_REGISTRY_SOURCE_REPLACED_EVENT_TYPE
+        ):
             raise ValueError
         if event.event_type == PLUGIN_REGISTRY_SOURCE_CREATED_EVENT_TYPE:
             if (
@@ -116,7 +122,9 @@ def validate_registry_source_transition(
         or (
             event.event_type == PLUGIN_REGISTRY_SOURCE_REPLACED_EVENT_TYPE
             and record.document == previous.document
+            and "acquisition_fact_digest" not in event.payload
         )
+        or ("acquisition_fact_digest" in event.payload and record.document != previous.document)
     ):
         raise PluginRegistrySourceValidationError("Registry source canonical history is invalid.")
     return record

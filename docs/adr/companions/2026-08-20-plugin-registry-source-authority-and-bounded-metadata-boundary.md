@@ -8,6 +8,10 @@ Authority: This document inherits only ADR-129's Accepted status and scope.
 
 Governing ADR: ADR-129. No other ADR incorporates this file.
 
+ADR-176 separately admits authenticated package acquisition. This companion
+continues to govern only the v1 browse-source protocol; it confers no acquisition
+trust. Source revisions may additionally advance with canonical acquisition facts.
+
 ## 1. Scope
 
 This specification fixes the first durable registry-source identity and the

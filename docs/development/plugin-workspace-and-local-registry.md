@@ -336,7 +336,7 @@ delete the durable artifact.
 | The selected onboarding model is not shown | Confirm the default with `branespace onboarding status`, then use **Refresh Core**. The Workspace reads saved profiles and must not substitute the first model from a provider catalog. |
 | A provider model is visible but disabled | The configured account advertises it, but the installed provider adapter has not declared that model compatible with inference. Choose an adapter-supported model. |
 | Selecting a file disables `Run in Core` | The file was imported locally, but the current `agent.run.single_move.model_only.v1` profile is text-only. Remove it from this composition to run; an attachment-aware execution profile is required before an Agent can consume it. |
-| Registry browsing works but onboarding says a plugin source is missing | Registry acquisition is intentionally not admitted yet. Start Core with the explicit local `branespace_plugins` source root. |
+| Registry browsing works but onboarding says a plugin source is missing | Browsing does not install code. Install the compatible release after explicitly confirming its HTTPS registry signing root, or start development Core with the explicit local `branespace_plugins` source root. |
 | Registry startup reports `Port 5179 is already in use` | A Registry instance is usually already running. Inspect `lsof -nP -iTCP:5179 -sTCP:LISTEN`, then call `curl -fsS http://127.0.0.1:5179/api/registry/v1/health`. Reuse a healthy expected Registry; otherwise stop only the exact owning process and start it once. Do not move the Registry to an arbitrary port. |
 | Registry startup says inspector port `9229` is unavailable and selects another inspector port | This is a development-inspector message, not an application-port assignment. With `5179` also occupied, it is another sign that a Registry development process may already be running; verify `5179` as above. |
 | One of `5173`, `5179`, or `8774` refuses connections | Check the process table above: Shell, Registry, and Core are separate listeners. Restart only the missing process with the documented command. |
@@ -456,9 +456,11 @@ Use the exact registry id and identity digest returned by `probe` when running
 `add`. The Web Shell presents the same recommendation and calls the same
 application service through authenticated loopback HTTP.
 
-Remote package acquisition is not admitted in this milestone. Registry catalog
-browsing and lifecycle/onboarding are therefore connected by explicit local
-source material, not by an unverified download. Start Core with both catalogs:
+ADR-176 admits signed acquisition from an explicitly trusted HTTPS registry.
+Local HTTP registries remain metadata-only in normal runtime composition. For
+source development, keep the explicit local catalogs below; for staging package
+installation, follow the signing-root confirmation and exact-version commands
+in the repository README. Start source-development Core with both catalogs:
 
 ```sh
 branespace init --home /tmp/branespace-dev
@@ -663,8 +665,9 @@ ceremony:
    current. Yank, quarantine, rollback, and key rotation are explicit audited
    state changes.
 
-Until that boundary and Core's signed acquisition/materialization boundary are
-Accepted and implemented, production package submission remains closed. Manual
+ADR-176 and its exact companion now govern the implemented first-party staging
+publication and Core acquisition path. Production submission and open publisher
+enrollment remain closed. Manual
 D1 SQL may support disposable local R&D and, if absolutely necessary, a
 reviewed production metadata correction, but it is not a plugin publication
 API and must not imply install authority.

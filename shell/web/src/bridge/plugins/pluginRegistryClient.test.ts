@@ -12,6 +12,38 @@ const SOURCE_ID = "registry_source_00000000000000000000000000000001";
 const REVISION = "rev_00000000000000000000000000000001";
 
 describe("plugin registry trusted HTTP adapter", () => {
+  test("binds package confirmation and installation to exact source and release identities", async () => {
+    const root = "c".repeat(64);
+    const pluginId = "ai.branespace.skill.github";
+    const post = vi.fn<TrustedRouteClient["post"]>();
+    const operations = createPluginRegistryOperations({ post, get: vi.fn(), put: vi.fn(),
+      delete: vi.fn(), postBinary: vi.fn(), postWithoutBody: vi.fn() });
+    post.mockResolvedValueOnce({ source_id: SOURCE_ID, source_revision: REVISION,
+      registry_id: "ai.branespace.registry.staging", root_sha256: root, requires_explicit_confirmation: true });
+    expect(await operations.probeRegistryAcquisition!({ sourceId: SOURCE_ID, expectedRevision: REVISION }))
+      .toEqual({ sourceId: SOURCE_ID, sourceRevision: REVISION, rootSha256: root });
+    post.mockResolvedValueOnce({ source_id: SOURCE_ID, source_revision: REVISION, root_sha256: root, changed: true });
+    await operations.trustRegistryAcquisition!({ sourceId: SOURCE_ID, expectedRevision: REVISION, expectedRootSha256: root });
+    expect(post).toHaveBeenLastCalledWith(`/api/v1/plugin-registries/${SOURCE_ID}/acquisition/trust`, {
+      body: { expected_revision: REVISION, expected_root_sha256: root }, maxResponseBytes: 8192,
+    });
+    const result = { source_id: SOURCE_ID, source_revision: REVISION, plugin_id: pluginId,
+      version: "0.1.0", package_sha256: "d".repeat(64), state: "installed", acquired: true,
+      activation_changed: false, runtime_reconciliation: "manual_development_restart" };
+    const input = { sourceId: SOURCE_ID, expectedRevision: REVISION, pluginId, version: "0.1.0" };
+    post.mockResolvedValueOnce(result);
+    expect(await operations.acquireRegistryPlugin!(input)).toEqual({ pluginId, version: "0.1.0",
+      runtimeReconciliation: "manual_development_restart" });
+    expect(post).toHaveBeenLastCalledWith(`/api/v1/plugin-registries/${SOURCE_ID}/acquisition/install`, {
+      body: { expected_revision: REVISION, plugin_id: pluginId, version: "0.1.0" }, maxResponseBytes: 8192,
+    });
+    for (const changed of [{ plugin_id: "ai.branespace.other" }, { version: "0.2.0" },
+      { activation_changed: true }, { package_sha256: "invalid" }, { unexpected: true }]) {
+      post.mockResolvedValueOnce({ ...result, ...changed });
+      await expect(operations.acquireRegistryPlugin!(input)).rejects.toThrow();
+    }
+  });
+
   test("uses only fixed registry routes with exact probe and CAS payloads", async () => {
     const get = vi.fn<TrustedRouteClient["get"]>(async (path) => {
       if (path === "/api/v1/plugin-registries") return listing();

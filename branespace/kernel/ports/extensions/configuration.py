@@ -19,6 +19,7 @@ from branespace.kernel.ports.extensions.preparation_changes import (
 )
 from branespace.kernel.ports.substrate.events import EventAppender
 from branespace.kernel.ports.substrate.settings import SettingsStore
+from branespace.kernel.ports.substrate.storage import CoreHistoryReader
 from branespace.kernel.ports.substrate.transactions import (
     ScopedTransactionManager,
     TransactionScope,
@@ -38,6 +39,7 @@ class PluginConfigurationSettings(PluginSettingsStore, Protocol):
 
 
 class PluginConfigurationSession(ScopedTransactionManager, Protocol):
+    history: CoreHistoryReader
     settings_registry: SettingsStore
     registry_sources: PluginRegistrySourceStore
     lifecycle: PluginLifecycleStore

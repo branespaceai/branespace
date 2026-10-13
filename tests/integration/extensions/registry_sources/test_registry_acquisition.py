@@ -1,0 +1,307 @@
+"""Disposable selected-database rehearsal with real signed HTTP downloads."""
+
+import tempfile
+import unittest
+from functools import partial
+from pathlib import Path
+from unittest.mock import patch
+
+from branespace.app.runtime.registry_acquisition.profile import AcquisitionRejected, digest
+from branespace.app.runtime.registry_acquisition.transport import RegistryFetcher
+from branespace.app.runtime.storage.selection import initialize_selected_core, select_core_storage
+from branespace.app.services.extensions.registry_acquisition.commands import (
+    acquire_plugin,
+    probe_acquisition,
+    reconcile_install,
+    trust_acquisition,
+)
+from branespace.app.services.extensions.registry_sources import (
+    create_plugin_registry_source,
+    probe_plugin_registry_source,
+    replace_plugin_registry_source,
+)
+from branespace.bootstrap.home.paths import ensure_home
+from branespace.kernel.services.commands import CommandPolicyDenied
+from branespace.kernel.services.extensions.registry_acquisition.facts import (
+    AcquisitionAuthorityError,
+    read_state,
+)
+from tests.unit.app.services.registry_acquisition.repository_fixture import (
+    PLUGIN,
+    REGISTRY,
+    VERSION,
+    SignedRepository,
+)
+
+from .test_plugin_registry_source_services import _discovery, _FakeTransport, _json_response
+
+
+def test_fetcher(origin):
+    return RegistryFetcher(origin, allow_test_loopback=True)
+
+
+class RegistryAcquisitionTests(unittest.TestCase):
+    def setUp(self):
+        self.temporary = tempfile.TemporaryDirectory(prefix="branespace-acquisition-test-")
+        self.addCleanup(self.temporary.cleanup)
+        self.home = ensure_home(Path(self.temporary.name).resolve() / "home")
+        initialize_selected_core(self.home)
+        self.provider = select_core_storage(self.home).plugin_configuration_storage()
+        self.repository = SignedRepository()
+        self.origin = self.enterContext(self.repository.serve())
+        discovery = _discovery(origin=self.origin, registry_id=REGISTRY)
+        probe = probe_plugin_registry_source(
+            base_url=self.origin,
+            allow_insecure_http=True,
+            command_origin="local.cli",
+            transport=_FakeTransport([_json_response(discovery)]),
+        )
+        created = create_plugin_registry_source(
+            home=self.home,
+            kind="custom",
+            base_url=self.origin,
+            display_name="Disposable registry",
+            enabled=True,
+            priority=0,
+            allow_insecure_http=True,
+            expected_registry_id=REGISTRY,
+            expected_identity_digest=probe.identity_digest,
+            command_origin="local.cli",
+            transport=_FakeTransport([_json_response(discovery)]),
+        )
+        self.source_id = created.source.source_id
+
+    def source(self):
+        with self.provider.session(readonly=True) as session, session.read_snapshot():
+            return session.registry_sources.get(self.source_id)
+
+    def arguments(self):
+        return {
+            "home": self.home,
+            "source_id": self.source_id,
+            "expected_revision": self.source().revision,
+            "command_origin": "local.cli",
+            "storage_provider": self.provider,
+        }
+
+    def trust(self):
+        return trust_acquisition(
+            **self.arguments(),
+            expected_root_sha256=digest(self.repository.bootstrap),
+            fetcher_factory=test_fetcher,
+        )
+
+    def acquire(self):
+        return acquire_plugin(
+            **self.arguments(), plugin_id=PLUGIN, version=VERSION, fetcher_factory=test_fetcher
+        )
+
+    def test_real_download_install_restart_and_no_implicit_activation(self):
+        probe = probe_acquisition(**self.arguments(), fetcher_factory=test_fetcher)
+        self.assertEqual(probe["root_sha256"], digest(self.repository.bootstrap))
+        self.trust()
+        result = self.acquire()
+        self.assertEqual(result["state"], "installed")
+        with self.provider.session(readonly=True) as session, session.read_snapshot():
+            lifecycle = session.lifecycle.get(PLUGIN)
+            state = read_state(session, session.registry_sources.get(self.source_id))
+        self.assertEqual(lifecycle.state.value, "installed")
+        self.assertEqual(len(state.receipts), 1)
+        self.assertTrue(Path(lifecycle.manifest_path).is_file())
+        from branespace.app.services.extensions.registry_acquisition.sources import (
+            acquired_source_roots,
+        )
+
+        self.assertEqual(
+            acquired_source_roots(self.home, (), storage_provider=self.provider),
+            (Path(lifecycle.source_root),),
+        )
+
+        # New composition reconstructs canonical receipt state. Local reconciliation
+        # performs no network operation, even when the remote repository is absent.
+        self.provider = select_core_storage(self.home).plugin_configuration_storage()
+        self.repository.files.clear()
+        before = list(self.repository.requests)
+        repeated = reconcile_install(**self.arguments(), plugin_id=PLUGIN, version=VERSION)
+        self.assertEqual(repeated["state"], "installed")
+        self.assertEqual(self.repository.requests, before)
+
+    def test_same_release_can_be_reacquired_after_metadata_renewal(self):
+        self.trust()
+        first = self.acquire()
+        with self.provider.session(readonly=True) as session, session.read_snapshot():
+            original = read_state(session, session.registry_sources.get(self.source_id))
+        self.repository.publish(version=2)
+
+        repeated = self.acquire()
+        with self.provider.session(readonly=True) as session, session.read_snapshot():
+            renewed = read_state(session, session.registry_sources.get(self.source_id))
+            lifecycle = session.lifecycle.get(PLUGIN)
+        self.assertEqual(repeated["package_sha256"], first["package_sha256"])
+        self.assertEqual(repeated["state"], "installed")
+        self.assertFalse(repeated["activation_changed"])
+        self.assertEqual(lifecycle.state.value, "installed")
+        self.assertEqual(len(renewed.receipts), 1)
+        before, after = original.receipts[(PLUGIN, VERSION)], renewed.receipts[(PLUGIN, VERSION)]
+        for name in ("source_root", "package_sha256", "manifest_sha256", "release_sha256"):
+            self.assertEqual(after[name], before[name])
+        self.assertEqual(after["metadata"], renewed.high_water)
+        self.assertEqual(after["metadata"]["targets"]["version"], 2)
+
+    def test_acquisition_requires_separate_trust(self):
+        with self.assertRaises(AcquisitionAuthorityError):
+            self.acquire()
+        self.assertEqual(self.repository.requests, [])
+
+    def test_untrusted_origin_denied_before_storage_or_network(self):
+        with patch(
+            "branespace.app.services.extensions.registry_acquisition.commands.plugin_configuration_storage"
+        ) as storage:
+            with self.assertRaises(CommandPolicyDenied):
+                acquire_plugin(
+                    home=self.home,
+                    source_id=self.source_id,
+                    expected_revision=self.source().revision,
+                    plugin_id=PLUGIN,
+                    version=VERSION,
+                    command_origin="remote.http",
+                )
+            storage.assert_not_called()
+
+    def test_source_revision_and_disablement_fence_download(self):
+        self.trust()
+        stale = self.arguments()
+        current = self.source()
+        replace_plugin_registry_source(
+            home=self.home,
+            source_id=self.source_id,
+            expected_revision=current.revision,
+            display_name=current.document.display_name,
+            enabled=False,
+            priority=0,
+            command_origin="local.cli",
+        )
+        before = list(self.repository.requests)
+        with self.assertRaises(AcquisitionAuthorityError):
+            acquire_plugin(**stale, plugin_id=PLUGIN, version=VERSION, fetcher_factory=test_fetcher)
+        self.assertEqual(before, self.repository.requests)
+
+    def test_modified_custody_is_rejected_after_restart(self):
+        self.trust()
+        self.acquire()
+        with self.provider.session(readonly=True) as session:
+            record = session.lifecycle.get(PLUGIN)
+        Path(record.manifest_path).write_text("{}")
+        with self.assertRaises(AcquisitionRejected):
+            reconcile_install(**self.arguments(), plugin_id=PLUGIN, version=VERSION)
+
+    def test_missing_metadata_fails_closed_before_network(self):
+        self.trust()
+        root_cache = (
+            self.home / "data/registry-acquisition/metadata" / digest(self.repository.bootstrap)
+        )
+        root_cache.unlink()
+        before = list(self.repository.requests)
+        with self.assertRaises(AcquisitionRejected):
+            self.acquire()
+        self.assertEqual(before, self.repository.requests)
+
+    def test_source_changed_during_root_fetch_cannot_commit_trust(self):
+        def changed_source(origin):
+            current = self.source()
+            replace_plugin_registry_source(
+                home=self.home,
+                source_id=self.source_id,
+                expected_revision=current.revision,
+                display_name=current.document.display_name,
+                enabled=False,
+                priority=0,
+                command_origin="local.cli",
+            )
+            return test_fetcher(origin)
+
+        with self.assertRaises(AcquisitionAuthorityError):
+            trust_acquisition(
+                **self.arguments(),
+                expected_root_sha256=digest(self.repository.bootstrap),
+                fetcher_factory=changed_source,
+            )
+        with self.provider.session(readonly=True) as session, session.read_snapshot():
+            self.assertIsNone(
+                read_state(session, session.registry_sources.get(self.source_id)).binding_id
+            )
+
+    def test_http_authority_precedes_body_and_real_install_uses_lifecycle_admission(self):
+        from fastapi.testclient import TestClient
+
+        from branespace.app.server.features.extensions.plugin_registry_sources.composition import (
+            AppPluginRegistrySourceEndpoint,
+        )
+        from branespace.app.services.extensions.management.lifecycle.admission import (
+            PluginLifecycleAdmission,
+        )
+        from tests.integration.extensions.registry.test_http_plugin_registry_sources import (
+            AUTHORIZATION,
+            PATH,
+            route_app,
+        )
+
+        admission = PluginLifecycleAdmission()
+        endpoint = AppPluginRegistrySourceEndpoint(
+            app_home=self.home,
+            storage_provider=self.provider,
+            lifecycle_admission=admission,
+        )
+        route = f"{PATH}/{self.source_id}/acquisition/"
+        denied = TestClient(route_app(endpoint, allowed=False))
+        response = denied.post(route + "install", content="not-json-private-sentinel")
+        self.assertEqual(response.status_code, 401)
+        self.assertEqual(self.repository.requests, [])
+        self.trust()
+        client = TestClient(route_app(endpoint))
+
+        def body():
+            return {
+                "expected_revision": self.source().revision,
+                "plugin_id": PLUGIN,
+                "version": VERSION,
+            }
+
+        with patch(
+            "branespace.app.services.extensions.registry_acquisition.commands.acquire_plugin",
+            partial(acquire_plugin, fetcher_factory=test_fetcher),
+        ):
+            with admission.agent_activity():
+                blocked = client.post(route + "install", headers=AUTHORIZATION, json=body())
+            self.assertEqual(blocked.status_code, 503)
+            with self.provider.session(readonly=True) as session:
+                self.assertIsNone(session.lifecycle.get(PLUGIN))
+            # The immutable receipt was retained; local reconciliation needs no second download.
+            requests = list(self.repository.requests)
+            response = client.post(route + "reconcile", headers=AUTHORIZATION, json=body())
+            self.assertEqual(response.status_code, 200, response.text)
+            self.assertEqual(response.json()["state"], "installed")
+            self.assertEqual(
+                response.json()["runtime_reconciliation"], "manual_development_restart"
+            )
+            self.assertFalse(response.json()["activation_changed"])
+            self.assertEqual(self.repository.requests, requests)
+
+    def test_history_rebinding_is_rejected_before_egress(self):
+        self.trust()
+        with self.provider.session(readonly=True) as session, session.read_snapshot():
+            state = read_state(session, session.registry_sources.get(self.source_id))
+        from uuid import uuid4
+
+        with self.assertRaises(AcquisitionAuthorityError):
+            state.require_history(str(uuid4()))
+
+    def test_linux_only_release_is_rejected_on_macos_before_materialization(self):
+        self.trust()
+        self.repository.release["compatibility"]["platforms"] = ["linux"]
+        # The fixture publication updates its release descriptor and signed targets.
+        self.repository.publish(version=2)
+        with patch("sys.platform", "darwin"), self.assertRaises(AcquisitionRejected):
+            self.acquire()
+        with self.provider.session(readonly=True) as session:
+            self.assertIsNone(session.lifecycle.get(PLUGIN))

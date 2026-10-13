@@ -58,11 +58,67 @@ class AppPluginRegistrySourceEndpoint:
         recommendation: PluginRegistrySourceRecommendationResult | None = None,
         transport: RegistryReadTransport | None = None,
         storage_provider: PluginConfigurationProvider | None = None,
+        acquisition_storage_provider: PluginConfigurationProvider | None = None,
+        lifecycle_admission=None,
     ) -> None:
         self._app_home = app_home
         self._recommendation = recommendation or recommend_plugin_registry_source()
         self._transport = transport
         self._storage_provider = storage_provider
+        self._acquisition_storage_provider = acquisition_storage_provider or storage_provider
+        self._lifecycle_admission = lifecycle_admission
+
+    def acquisition(self, *, operation: str, source_id: str, **values) -> dict:
+        from branespace.app.services.extensions.registry_acquisition.commands import (
+            acquire_plugin,
+            probe_acquisition,
+            reconcile_install,
+            trust_acquisition,
+        )
+        from branespace.kernel.ports.substrate.transactions import TransactionOutcomeUnknownError
+        from branespace.kernel.services.extensions.registry_acquisition.facts import (
+            AcquisitionAuthorityError,
+        )
+
+        operations = {
+            "probe": probe_acquisition,
+            "trust": trust_acquisition,
+            "install": acquire_plugin,
+            "reconcile": reconcile_install,
+        }
+        if operation not in operations:
+            raise PluginRegistrySourceEndpointRejected("Unknown acquisition operation.")
+        if operation in {"install", "reconcile"}:
+            if self._lifecycle_admission is None:
+                raise PluginRegistrySourceEndpointUnavailable(
+                    "Plugin lifecycle admission is unavailable."
+                )
+            values["lifecycle_admission"] = self._lifecycle_admission
+        try:
+            return operations[operation](
+                home=self._app_home,
+                source_id=source_id,
+                storage_provider=self._acquisition_storage_provider,
+                command_origin=LOCAL_HTTP_COMMAND_ORIGIN,
+                actor_id=LOCAL_OPERATOR_ACTOR_ID,
+                **values,
+            )
+        except TransactionOutcomeUnknownError:
+            raise PluginRegistrySourceEndpointOutcomeUnknown(
+                "Inspect acquisition state before retrying."
+            ) from None
+        except AcquisitionAuthorityError:
+            raise PluginRegistrySourceEndpointConflict(
+                "Registry acquisition authority changed."
+            ) from None
+        except ValueError:
+            raise PluginRegistrySourceEndpointRejected(
+                "Registry signing, compatibility or package verification failed."
+            ) from None
+        except RuntimeError, OSError:
+            raise PluginRegistrySourceEndpointUnavailable(
+                "Registry acquisition is unavailable."
+            ) from None
 
     def list_sources(self) -> PluginRegistrySourceListProjection:
         try:

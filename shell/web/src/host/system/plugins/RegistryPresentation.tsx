@@ -79,10 +79,24 @@ export function RegistryCatalogDialog(props: { manager: RegistryManagerControlle
       {(source) => (
         <RegistrySubdialog
           title={`${source().displayName} catalog`}
-          description="Descriptive registry metadata only; browsing does not acquire or install plugins."
+          description="Browse published releases and install them into this Branespace."
           wide
-          onClose={closeDialog}
+          onClose={() => { if (!props.manager.busy()) closeDialog(); }}
         >
+          <Show when={props.manager.error()}>{(text) => <UiAlert severity="error" role="alert">{text()}</UiAlert>}</Show>
+          <Show when={props.manager.status()}>{(text) => <UiAlert severity="success" role="status">{text()}</UiAlert>}</Show>
+          <Show when={!source().acquisitionAvailable}>
+            <p>Confirm this registry’s signing root before installing its plugins.</p>
+            <Show when={props.manager.packageRoot()} fallback={
+              <Button variant="secondary" disabled={props.manager.busy()}
+                onClick={() => void props.manager.checkPackageRoot(source())}>Check package signing root</Button>
+            }>{(root) => <section aria-label="Confirm registry signing root">
+              <p>Compare this fingerprint with the one provided by the registry owner. Trusting it allows this registry to supply plugin code.</p>
+              <code style={{ "overflow-wrap": "anywhere" }}>{root().rootSha256}</code>
+              <Button variant="primary" disabled={props.manager.busy() || source().revision !== root().sourceRevision}
+                onClick={() => void props.manager.trustPackageRoot(source())}>Trust this signing root</Button>
+            </section>}</Show>
+          </Show>
           <form class="registry-catalog-search" onSubmit={(event) => { event.preventDefault(); if (!catalogLoading()) void browseSource(source()); }}>
             <label>
               <span>Search catalog</span>
@@ -123,10 +137,13 @@ export function RegistryCatalogDialog(props: { manager: RegistryManagerControlle
             )}
           </Show>
           <Show when={selectedPlugin()}>{(detail) =>
-            <RegistryPluginDetailsDialog detail={detail()} onClose={() => setSelectedPlugin(undefined)} />
+            <RegistryPluginDetailsDialog detail={{ ...detail(), source: source() }}
+              busy={props.manager.busy()} error={props.manager.error()} status={props.manager.status()}
+              onInstall={() => void props.manager.installCatalogPlugin(source(), detail().item)}
+              onClose={() => { if (!props.manager.busy()) setSelectedPlugin(undefined); }} />
           }</Show>
           <div class="registry-subdialog__actions">
-            <Button variant="secondary" class="system-action" type="button" onClick={closeDialog}>Close</Button>
+            <Button variant="secondary" class="system-action" type="button" disabled={props.manager.busy()} onClick={closeDialog}>Close</Button>
           </div>
         </RegistrySubdialog>
       )}

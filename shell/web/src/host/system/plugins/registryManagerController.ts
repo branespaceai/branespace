@@ -8,6 +8,7 @@ import {
 import { ApiClientError } from "../../../bridge/transport/apiClient";
 import type {
   PluginRegistryCatalogPage,
+  PluginRegistryCatalogItem,
   PluginRegistryKind,
   PluginRegistryList,
   PluginRegistryOperations,
@@ -68,6 +69,7 @@ export function createRegistryManagerController(props: RegistryManagerProps) {
   const [editEnabled, setEditEnabled] = createSignal(false);
   const [dialogKind, setDialogKind] = createSignal<RegistryDialog>();
   const [dialogSourceId, setDialogSourceId] = createSignal<string>();
+  const [packageRoot, setPackageRoot] = createSignal<{ sourceId: string; sourceRevision: string; rootSha256: string }>();
   let controller: AbortController | undefined;
   let catalogController: AbortController | undefined;
 
@@ -507,13 +509,54 @@ export function createRegistryManagerController(props: RegistryManagerProps) {
     setDialogKind(undefined);
     setDialogSourceId(undefined);
     setDeleteConfirmation(undefined);
+    setPackageRoot(undefined);
   }
 
   function openCatalog(source: PluginRegistrySource): void {
+    setPackageRoot(undefined);
     setQuery("");
     setCatalog(undefined);
     openDialog("catalog", source);
     void browseSource(source);
+  }
+
+  async function checkPackageRoot(source: PluginRegistrySource) {
+    const operation = props.operations?.probeRegistryAcquisition;
+    if (!operation || busy()) return;
+    setBusy(true); setError(undefined); setStatus(undefined); setPackageRoot(undefined);
+    try {
+      setPackageRoot(await operation({ sourceId: source.sourceId, expectedRevision: source.revision }));
+    } catch (caught) { setError(registryMessage(caught)); }
+    finally { setBusy(false); }
+  }
+
+  async function trustPackageRoot(source: PluginRegistrySource) {
+    const operation = props.operations?.trustRegistryAcquisition;
+    const root = packageRoot();
+    if (!operation || !root || busy() || root.sourceId !== source.sourceId || root.sourceRevision !== source.revision) return;
+    setBusy(true); setError(undefined); setStatus(undefined);
+    try {
+      await operation({ sourceId: source.sourceId, expectedRevision: source.revision, expectedRootSha256: root.rootSha256 });
+      setPackageRoot(undefined);
+      await refreshSources({ preserveNotice: true });
+      setStatus("Package signing root confirmed. You can now install releases from this registry.");
+    } catch (caught) { await handleMutationFailure(caught, source.sourceId); }
+    finally { setBusy(false); }
+  }
+
+  async function installCatalogPlugin(source: PluginRegistrySource, plugin: PluginRegistryCatalogItem) {
+    const operation = props.operations?.acquireRegistryPlugin;
+    if (!operation || busy() || !source.acquisitionAvailable) return;
+    setBusy(true); setError(undefined); setStatus(undefined);
+    try {
+      const result = await operation({ sourceId: source.sourceId, expectedRevision: source.revision,
+        pluginId: plugin.pluginId, version: plugin.currentVersion });
+      setStatus(result.runtimeReconciliation === "manual_development_restart"
+        ? `${plugin.displayName} is installed. Restart Core, then enable and activate it in Plugins.`
+        : `${plugin.displayName} is installed. Core is reconnecting; enable and activate it in Plugins when ready.`);
+      if (result.runtimeReconciliation === "not_required") await refreshSources({ preserveNotice: true });
+    } catch (caught) { await handleMutationFailure(caught, source.sourceId); }
+    finally { setBusy(false); }
   }
 
   async function handleMutationFailure(caught: unknown, sourceId?: string) {
@@ -557,6 +600,10 @@ export function createRegistryManagerController(props: RegistryManagerProps) {
   }
 
   return {
+    packageRoot,
+    checkPackageRoot,
+    trustPackageRoot,
+    installCatalogPlugin,
     listing,
     selection,
     customUrl,

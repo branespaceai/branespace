@@ -6,6 +6,10 @@ Date: 2026-08-21
 
 Accepted
 
+Amended by ADR-176 on 2026-10-13 to permit the official owner-maintained
+plugin monorepo with independently versioned plugin subpaths and to admit
+authenticated publication and acquisition beyond this local development mode.
+
 Accepted on 2026-08-21 after the owner required concrete first-party plugins
 to leave the Core repository and required CLI, HTTP, and Web onboarding to
 share transport-neutral application behavior.

@@ -6,6 +6,10 @@ Date: 2026-06-12
 
 Accepted
 
+Amended by ADR-176 on 2026-10-13 to admit authenticated, privately custodied
+registry packages as inert sources. Explicit discovery and lifecycle authority
+remain unchanged; first-party sources may share an owner-maintained monorepo.
+
 Clarification on 2026-09-24: optional source-owned catalog prose is inert
 presentation metadata, separate from executable manifest and release identity.
 

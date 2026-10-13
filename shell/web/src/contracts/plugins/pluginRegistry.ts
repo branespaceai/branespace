@@ -27,7 +27,7 @@ export interface PluginRegistrySource {
   readonly updatedAt: string;
   readonly deletedAt: string | null;
   readonly acquisitionReady: boolean;
-  readonly acquisitionAvailable: false;
+  readonly acquisitionAvailable: boolean;
   readonly acquisitionUnavailableReason: string;
   readonly trustedKeys: readonly PluginRegistryTrustedKey[];
 }
@@ -41,7 +41,7 @@ export interface PluginRegistryProbe {
   readonly anonymousAccess: boolean;
   readonly identityDigest: string;
   readonly acquisitionReady: boolean;
-  readonly acquisitionAvailable: false;
+  readonly acquisitionAvailable: boolean;
   readonly acquisitionUnavailableReason: string;
   readonly trustedKeys: readonly PluginRegistryTrustedKey[];
 }
@@ -53,7 +53,7 @@ export interface PluginRegistryList {
     readonly baseUrl: string;
     readonly allowInsecureHttp: boolean;
   };
-  readonly acquisitionAvailable: false;
+  readonly acquisitionAvailable: boolean;
   readonly acquisitionUnavailableReason: string;
   readonly sources: readonly PluginRegistrySource[];
 }
@@ -90,11 +90,20 @@ export interface PluginRegistryCatalogPage {
   readonly pageSize: number;
   readonly total: number;
   readonly totalPages: number;
-  readonly acquisitionAvailable: false;
+  readonly acquisitionAvailable: boolean;
   readonly items: readonly PluginRegistryCatalogItem[];
 }
 
 export interface PluginRegistryOperations {
+  probeRegistryAcquisition?(input: { sourceId: string; expectedRevision: string }): Promise<{
+    sourceId: string; sourceRevision: string; rootSha256: string;
+  }>;
+  trustRegistryAcquisition?(input: {
+    sourceId: string; expectedRevision: string; expectedRootSha256: string;
+  }): Promise<{ sourceId: string; sourceRevision: string }>;
+  acquireRegistryPlugin?(input: {
+    sourceId: string; expectedRevision: string; pluginId: string; version: string;
+  }): Promise<{ pluginId: string; version: string; runtimeReconciliation: string }>;
   listPluginRegistries(options?: {
     signal?: AbortSignal;
   }): Promise<PluginRegistryList>;

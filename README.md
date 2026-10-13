@@ -243,10 +243,27 @@ branespace plugin-registries probe \
 ```
 
 Run `branespace plugin-registries add --help` for the confirmation fields, and
-`plugin-registries catalog` to browse an enabled source. This R&D slice does
-not acquire or install registry packages; plugin lifecycle commands continue
-to operate only on compatible material already present in an explicit local
-source catalog.
+`plugin-registries catalog` to browse an enabled source. Package installation
+requires a separate signing-root confirmation; browsing consent never grants
+code acquisition authority. With the current development Core (`registry` or
+`server` extra), use the source's current ID and revision:
+
+```sh
+branespace plugin-registries acquisition-probe SOURCE_ID --expected-revision SOURCE_REVISION
+branespace plugin-registries trust SOURCE_ID --expected-revision SOURCE_REVISION --expected-root-sha256 CONFIRMED_ROOT_SHA256
+branespace plugin-registries inspect SOURCE_ID
+branespace plugin-registries install SOURCE_ID PLUGIN_ID --version PLUGIN_VERSION --expected-revision NEW_SOURCE_REVISION
+```
+
+Use the same `--home` on each home-scoped command when selecting a non-default
+home. Core verifies TUF metadata, exact package contents and host compatibility,
+then installs the inert source through the existing lifecycle using the selected
+database. Installation does not enable, activate, configure or grant permissions.
+The Shell exposes these actions in **System → Registries**. Package acquisition
+requires HTTPS; loopback HTTP is limited to explicit disposable test composition.
+After an uncertain result, inspect the source revision and use
+`reconcile-install` for the exact release to reconcile an existing receipt
+without downloading again. This is staging R&D, not release qualification.
 
 ### Plan or apply first-run onboarding from the CLI
 

@@ -6,6 +6,10 @@ Date: 2026-06-24
 
 Accepted
 
+Amended by ADR-176 on 2026-10-13 for dedicated local registry acquisition,
+bootstrap-trust and install commands. Admission precedes parsing, home access
+and egress; registry websites gain no local command authority.
+
 Amended by ADR-175 on 2026-10-05 only for closed native-authenticated pre-Core
 storage commands. Their separate setup authority and bounded bootstrap intent
 custody require no Core database; they neither accept the ordinary local bearer

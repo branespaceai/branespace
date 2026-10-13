@@ -524,8 +524,13 @@ Branespace is currently a local-first, same-user, trusted-host system:
 - Registry probing and catalog browsing are explicit network-egress decisions.
   Core validates and performs those reads, including to operator-approved
   private or loopback destinations; it does not claim DNS pinning or complete
-  SSRF containment. This milestone accepts anonymous registry metadata only
-  and does not grant remote registries plugin-acquisition authority.
+  SSRF containment. Under ADR-176, HTTPS package acquisition requires a separate
+  explicitly confirmed TUF bootstrap root. Core verifies signed metadata,
+  freshness, monotonic versions, exact target bytes and canonical ZIP contents;
+  it binds local receipts to canonical events in the selected database. Source
+  changes and restored histories fence in-flight admission. Downloads neither
+  enable plugins nor grant their capabilities. Private signing keys never enter
+  the Core home, source configuration, logs or acquisition evidence.
 - Secrets are references, not ordinary settings. They must remain in a
   supported external secret source and out of logs, prompts, URLs, telemetry,
   fixtures, snapshots, and release evidence.

@@ -28,6 +28,9 @@ from .contracts import (
 )
 from .schemas import (
     SOURCE_ID_PATTERN,
+    PluginAcquisitionInstallRequest,
+    PluginAcquisitionResponse,
+    PluginAcquisitionTrustRequest,
     PluginRegistryCatalogResponse,
     PluginRegistryProbeRequest,
     PluginRegistryProbeResponse,
@@ -51,6 +54,61 @@ DEFAULT_CATALOG_PAGE_SIZE = 12
 MAX_CATALOG_PAGE = 10_000
 MAX_CATALOG_PAGE_SIZE = 50
 MAX_CATALOG_QUERY_BYTES = 128
+
+
+@router.post("/{source_id}/acquisition/{operation}")
+async def post_registry_acquisition(
+    request: Request,
+    source_id: str,
+    operation: str,
+    services: Annotated[HttpServices, Depends(get_http_services)],
+    authorization: Annotated[list[str] | None, Header(alias="Authorization")] = None,
+) -> JSONResponse:
+    require_authority(services, authorization)
+    require_no_idempotency_key(request)
+    require_empty_query(request)
+    source_id = require_source_id(source_id)
+    requests = {
+        "probe": PluginRegistrySourceDeleteRequest,
+        "trust": PluginAcquisitionTrustRequest,
+        "install": PluginAcquisitionInstallRequest,
+        "reconcile": PluginAcquisitionInstallRequest,
+    }
+    if operation not in requests:
+        raise_http_error(404, "Unknown registry acquisition operation.")
+    body = await parse_request(request, requests[operation])
+    # Acquisition includes a bounded network preparation and a local mutation.
+    # Preserve settlement if a browser disconnects; never replay an unknown result.
+    from branespace.surfaces.http.features.extensions.plugin_management.routes import (
+        _run_lifecycle_command_to_settlement,
+        arm_runtime_rollover_after_response,
+        runtime_reconciliation,
+    )
+
+    try:
+        result, cancellation = await _run_lifecycle_command_to_settlement(
+            require_endpoint(services).acquisition,
+            operation=operation,
+            source_id=source_id,
+            **body.model_dump(),
+        )
+    except PluginRegistrySourceEndpointConflict:
+        raise_http_error(409, "Registry source changed; refresh it before another operation.")
+    except PluginRegistrySourceEndpointOutcomeUnknown:
+        raise_unknown_outcome()
+    except PluginRegistrySourceEndpointRejected as exc:
+        raise_http_error(422, str(exc))
+    except PluginRegistrySourceEndpointUnavailable:
+        raise_http_error(503, "Registry acquisition is temporarily unavailable.")
+    payload = PluginAcquisitionResponse.model_validate(result).model_dump(exclude_none=True)
+    if operation in {"install", "reconcile"}:
+        reconciliation = runtime_reconciliation(required=True, services=services)
+        payload["runtime_reconciliation"] = reconciliation
+        if reconciliation == "managed_reconnect":
+            arm_runtime_rollover_after_response(request.scope)
+    if cancellation is not None:
+        raise cancellation
+    return JSONResponse(payload, headers=NO_STORE_HEADERS)
 
 
 @router.get("", response_model=PluginRegistrySourceListResponse)

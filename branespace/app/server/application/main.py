@@ -266,6 +266,14 @@ def create_server_app(
     selected_storage, conversation_storage, database_is_current = (
         local_storage.compose_local_core_storage(app_home)
     )
+    from branespace.app.services.extensions.registry_acquisition.sources import (
+        acquired_source_roots,
+    )
+
+    if database_is_current:
+        source_roots = acquired_source_roots(
+            app_home, source_roots, storage_provider=selected_storage.plugin_configuration_storage()
+        )
     native_statistics = local_storage.optional_native_statistics(selected_storage)
     onboarding_storage = onboarding_storage_from_selection(selected_storage)
     profile_storage = local_storage.compose_sequential_profile_storage(
@@ -859,7 +867,8 @@ def create_server_app(
         plugin_registry_source_endpoint=AppPluginRegistrySourceEndpoint(
             app_home=app_home,
             recommendation=registry_recommendation,
-            storage_provider=conversation_storage,
+            storage_provider=selected_storage.plugin_configuration_storage(),
+            lifecycle_admission=lifecycle_admission,
         ),
         plugin_runtime_inspection_reader=AppPluginRuntimeInspectionReader(
             mounted_runtime=mounted_runtime,

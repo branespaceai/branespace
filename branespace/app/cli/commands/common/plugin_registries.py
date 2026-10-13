@@ -130,6 +130,23 @@ def register_plugin_registry_parsers(
     )
     catalog_parser.set_defaults(func=run_plugin_registries_catalog)
 
+    for name, help_text in (
+        ("acquisition-probe", "Inspect the signed package root for explicit confirmation."),
+        ("trust", "Confirm one exact package root for this source."),
+        ("install", "Verify, acquire and install an exact registry release."),
+        ("reconcile-install", "Finish a receipt-backed local installation without network access."),
+    ):
+        command = registry_commands.add_parser(name, help=help_text)
+        command.add_argument("source_id")
+        command.add_argument("--expected-revision", required=True)
+        add_home_argument(command)
+        if name == "trust":
+            command.add_argument("--expected-root-sha256", required=True)
+        if name in {"install", "reconcile-install"}:
+            command.add_argument("plugin_id")
+            command.add_argument("--version", required=True)
+        command.set_defaults(func=run_registry_acquisition)
+
 
 def run_plugin_registries_list(args: argparse.Namespace) -> int:
     try:
@@ -461,7 +478,12 @@ def _print_browsing_only_notice(
 ) -> None:
     print(f"{prefix}acquisition_available: {yes_no(acquisition_available)}")
     print(f"{prefix}acquisition_unavailable_reason: {format_cli_value(reason)}")
-    print(f"{prefix}Browsing only: plugin acquisition and installation are not available yet.")
+    notice = (
+        "Signed package installation is available for confirmed sources. Activation remains separate."
+        if acquisition_available
+        else "Browsing only: plugin acquisition and installation require separate root confirmation."
+    )
+    print(f"{prefix}{notice}")
 
 
 def _print_failure(label: str, exc: Exception) -> int:
@@ -474,3 +496,54 @@ def _parse_cli_int(label: str, value: str) -> int:
         return int(value)
     except (TypeError, ValueError) as exc:
         raise ValueError(f"{label} must be an integer.") from exc
+
+
+def run_registry_acquisition(args: argparse.Namespace) -> int:
+    import json
+
+    from branespace.kernel.ports.substrate.transactions import TransactionOutcomeUnknownError
+
+    try:
+        from branespace.app.services.extensions.registry_acquisition.commands import (
+            acquire_plugin,
+            probe_acquisition,
+            reconcile_install,
+            trust_acquisition,
+        )
+
+        operations = {
+            "acquisition-probe": probe_acquisition,
+            "trust": trust_acquisition,
+            "install": acquire_plugin,
+            "reconcile-install": reconcile_install,
+        }
+        values = {
+            "home": args.home,
+            "source_id": args.source_id,
+            "expected_revision": args.expected_revision,
+            "command_origin": LOCAL_CLI_COMMAND_ORIGIN,
+        }
+        for field in ("plugin_id", "version", "expected_root_sha256"):
+            if hasattr(args, field):
+                values[field] = getattr(args, field)
+        result = operations[args.plugin_registry_command](**values)
+    except ModuleNotFoundError:
+        return _print_failure(
+            "Registry acquisition unavailable",
+            ValueError("Install branespace[registry] for signed acquisition."),
+        )
+    except TransactionOutcomeUnknownError:
+        return _print_failure(
+            "Registry acquisition outcome unknown",
+            ValueError("Inspect the current source revision and receipt before retrying."),
+        )
+    except ValueError, RuntimeError, OSError:
+        return _print_failure(
+            "Registry acquisition rejected",
+            ValueError(
+                "Source authority, compatibility, signed metadata or package verification failed. "
+                "Inspect the source before retrying."
+            ),
+        )
+    print(json.dumps(result, sort_keys=True))
+    return 0
