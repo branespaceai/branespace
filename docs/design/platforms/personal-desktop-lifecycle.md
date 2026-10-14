@@ -1194,8 +1194,10 @@ Safari tabs remained open.
 The owner approved this approach on 2026-10-14 for implementation and staging
 preparation, separately from public release and qualification. ADR-162's matching
 in-place amendment is the architecture authority; this remains an implementation
-plan. The owner does not yet have an Apple Developer Program membership, so real
-Developer ID signing and notarization cannot run yet. ADR-176 authenticates plugin
+plan. The owner purchased an individual Apple Developer Program membership on
+2026-10-14; Apple reports the enrollment as pending and says processing may take
+up to 48 hours. No usable Developer ID identity is available yet, so real signing
+and notarization remain pending. ADR-176 authenticates plugin
 packages; its Registry publisher and signing service must not acquire authority
 to replace the application, Python interpreter or native launcher.
 
@@ -1262,8 +1264,8 @@ one native launcher, 90 Python/runtime files and 51 dependency images. It also
 contains Python.app and Tcl/Tk frameworks. There is no Node executable in this
 observed bundle. Its existing signatures are not a public distribution signature.
 Both ordinary and unsandboxed `security find-identity -v -p codesigning` found
-zero usable identities on this Mac. The owner separately confirmed that Apple
-Developer Program enrollment has not happened yet.
+zero usable identities on this Mac. After that probe, the owner purchased Apple
+Developer Program membership; activation is still pending as recorded above.
 
 Use an explicit inventory and sign nested items inside out, then seal the app.
 Apple warns against `codesign --deep` for signing because components can require
@@ -1486,9 +1488,53 @@ the existing test-tier manifest exception was unchanged. `git diff --check` pass
 Actual Developer ID/notarized acceptance, offline first launch, signing inventory
 and interpreter entitlements remain untested. No staging release route/R2 object,
 public download, release repin or canonical qualification artifact was produced.
-The next independent slice is the isolated staging delivery route; signing awaits
-the owner's Apple enrollment. Full download/install/setup/update rehearsal and
-qualification remain later gates.
+That acquisition-bootstrap slice left staging delivery for the next step below.
+Full download/install/setup/update rehearsal and qualification remain later gates.
+
+### Isolated application delivery (R&D, 2026-10-14)
+
+The sibling web repository now routes exact application downloads through the
+existing Site staging Worker and a separate private R2 bucket,
+`branespace-app-releases-staging`. The plugin Registry has no binding to that
+bucket. A small deployment map binds each version/OS/architecture/build path to
+a content-addressed object, expected SHA-256 and size. GET streams matching bytes;
+HEAD reads only object metadata. A missing or mismatched mapped object returns
+503. Unknown installer paths return plain-text 404 instead of the site's HTML
+fallback. No upload endpoint, automatic release discovery or update is added.
+
+The handler uses R2's stored, upload-verified checksum. Conditional object puts
+were rehearsed and refused replacement. These checks do not make R2 inherently
+immutable or authorize a release: future publication must preserve existing
+coordinates, complete signing/notarization before hashing final bytes, and review
+the map before deployment. The application release publication workflow remains
+unfinished. The checked-in configuration and final live staging map are empty.
+
+Verification in the isolated web checkout:
+
+```sh
+node --test apps/site/tests/launch-mode.test.cjs
+# 18 passed, covering existing presentation behavior and download failures.
+./node_modules/.bin/tsc --noEmit --strict --target ES2022 --lib ES2022,DOM --module ESNext --moduleResolution Bundler --skipLibCheck apps/site/src/worker/index.ts apps/site/src/worker/downloads.ts apps/site/src/worker/html.d.ts
+node apps/site/scripts/verify-downloads.mjs
+# Strict typecheck and five disposable local R2 checks passed.
+```
+
+A remote rehearsal uploaded only 95 bytes of inert text, checked conditional
+replacement refusal, then exercised HTTP GET/HEAD, complete Range responses,
+wrong methods and unknown/query paths. The map and owned object were removed
+afterwards. Staging's final Worker version is
+`4042b868-2cef-41c1-84eb-d9f6629d5f44`. Existing site assets were retained;
+staging homepage/OAuth hashes and production deployment/homepage hashes were
+unchanged. No frontend design work was included. Private observations and operator
+scripts are retained at `/private/tmp/branespace-download-staging-20261014/`.
+
+This establishes delivery behavior only. No signed application was hosted or
+executed, no installed user's service or data changed, and no release artifact,
+dependent-repository repin or canonical qualification evidence was generated.
+Signing inventory/entitlement work can continue while Apple activation is pending;
+real Developer ID acceptance, notarization and the complete integrated workflow
+remain unrun. The web repository's `docs/CLOUDFLARE_DEPLOYMENT.md` records the
+mapping contract and focused rehearsal procedure.
 
 ### Remaining work
 
@@ -1496,8 +1542,9 @@ qualification remain later gates.
    Resolve the public pipeline's host/dependency policy gaps
    before qualification.
 2. Test actual sleep/wake and logout/reboot, and extend repair coverage beyond
-   idle-instance crash recovery. Complete the approved download path with isolated
-   staging hosting, real Mac signing/notarization and an integrated rehearsal.
+   idle-instance crash recovery. Complete the approved download path with real Mac
+   signing/notarization, release publication and an integrated rehearsal; isolated
+   staging delivery has passed its inert-file checks.
 3. Linux startup and Windows installed-runtime portability, then their installers.
 4. Homebrew, Chocolatey and signed APT/DNF distributions sharing installation behavior.
 5. Provider-aware backup/recovery and updates respecting package-manager ownership.
