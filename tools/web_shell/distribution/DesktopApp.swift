@@ -12,11 +12,13 @@ final class DesktopApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private var pairButton: NSButton!
     private var stopButton: NSButton!
     private var chooseButton: NSButton!
+    private var storageButton: NSButton!
     private var installButton: NSButton!
     private var timer: Timer?
     private var polling = false
     private var busy = false
     private var foreground: Process?
+    private var reviewingStorage = false
     private var stoppingForeground = false
     private var quitting = false
     private var state = "loading"
@@ -46,7 +48,7 @@ final class DesktopApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
         menu.addItem(item)
         NSApp.mainMenu = menu
 
-        window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 580, height: 390),
+        window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 580, height: 430),
                           styleMask: [.titled, .closable, .miniaturizable], backing: .buffered, defer: false)
         window.title = "Branespace"
         window.delegate = self
@@ -63,14 +65,18 @@ final class DesktopApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
         pairButton = button("Pair this browser…", #selector(pairBrowser))
         stopButton = button("Stop Branespace…", #selector(stopBranespace))
         chooseButton = button("Choose instance…", #selector(chooseInstance))
+        storageButton = button("Review storage…", #selector(reviewStorage))
         installButton = button("Install in Applications", #selector(installApp))
         let actions = NSStackView(views: [openButton, enableButton])
         actions.orientation = .horizontal
         actions.spacing = 10
-        let controls = NSStackView(views: [pairButton, stopButton, chooseButton])
+        let controls = NSStackView(views: [pairButton, stopButton])
         controls.orientation = .horizontal
         controls.spacing = 8
-        let stack = NSStackView(views: [heading, detail, actions, installButton, controls, location])
+        let instanceActions = NSStackView(views: [chooseButton, storageButton])
+        instanceActions.orientation = .horizontal
+        instanceActions.spacing = 8
+        let stack = NSStackView(views: [heading, detail, actions, installButton, controls, instanceActions, location])
         stack.orientation = .vertical
         stack.alignment = .leading
         stack.spacing = 22
@@ -99,12 +105,15 @@ final class DesktopApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
         location.stringValue = "Instance: " + home.path
         installButton.isHidden = installed
         openButton.isHidden = !installed
-        enableButton.isHidden = !installed || startAtLogin || !["foreground", "prepared"].contains(state)
-        openButton.isEnabled = !busy && !["loading", "starting", "setting_up"].contains(state)
+        enableButton.isHidden = !installed || !["foreground", "prepared"].contains(state)
+        enableButton.title = startAtLogin ? "Resume background startup" : "Enable background startup"
+        openButton.isEnabled = !busy && !["loading", "starting", "setting_up", "reviewing_storage"].contains(state)
         enableButton.isEnabled = !busy
         pairButton.isEnabled = installed && !busy && ["running", "foreground"].contains(state)
         stopButton.isEnabled = installed && !busy && (["running", "foreground", "starting"].contains(state) || foreground?.isRunning == true)
         chooseButton.isEnabled = !busy && foreground?.isRunning != true
+        storageButton.isHidden = !installed
+        storageButton.isEnabled = !busy && !["loading", "starting", "setting_up", "reviewing_storage"].contains(state)
         openButton.title = state == "setup_required" ? "Set up Branespace" : "Open Branespace"
         if !installed {
             heading.stringValue = "Install Branespace"
@@ -118,14 +127,19 @@ final class DesktopApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
                 heading.stringValue = "Welcome to Branespace"
                 detail.stringValue = "Set up your instance in your browser and choose its database. Then return here to enable background startup."
             case "foreground", "prepared":
-                heading.stringValue = "Finish setting up"
-                detail.stringValue = "Complete browser pairing, then enable background startup. Branespace will restart once and reconnect your workspace."
+                heading.stringValue = startAtLogin ? "Ready to resume background startup" : "Finish setting up"
+                detail.stringValue = startAtLogin
+                    ? "Your workspace is open. Resume background startup to finish; Branespace will restart once and reconnect your browser."
+                    : "Complete browser pairing, then enable background startup. Branespace will restart once and reconnect your workspace."
             case "running":
                 heading.stringValue = "Branespace is running"
                 detail.stringValue = "Your workspace is ready in your browser. You can close this app; Branespace will keep running and start when you sign in to your Mac."
             case "setting_up":
                 heading.stringValue = "Complete setup in your browser"
                 detail.stringValue = "Choose your database and finish pairing. Keep this app open until you enable background startup."
+            case "reviewing_storage":
+                heading.stringValue = "Review storage in your browser"
+                detail.stringValue = "Review the saved database and confirm any required update there. Then open Branespace in the browser and return here to finish. Keep this app open during the review."
             case "stopped":
                 heading.stringValue = "Branespace is stopped"
                 detail.stringValue = "Open your workspace to start it again. Background startup remains enabled for your next Mac login."
@@ -145,6 +159,8 @@ final class DesktopApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
             return "Finish pairing in the browser first. If the link expired, choose Pair this browser and try again."
         case "registration_changed", "installation_changed":
             return "This app does not match the registered instance. Open the matching installed app before changing its service. Your data has been retained."
+        case "service_registration_required":
+            return "Background startup is not registered for this instance. Open Branespace and enable background startup to finish."
         case "service_start_unverified", "service_stop_unverified", "service_operation_unverified":
             return "The operation has not been confirmed. Check the instance status before retrying. Your data has been retained."
         case "invalid_app_bundle", "app_runtime_unavailable":
@@ -154,7 +170,7 @@ final class DesktopApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
         case "instance_path_too_long":
             return "This instance folder path is too long for the local service connection. Choose an instance folder closer to your home folder. Your data has been retained."
         default:
-            return "Branespace could not complete the operation. Check that its release files and selected database are available, then open it to retry. Your data has been retained."
+            return "Branespace could not complete the operation. Check that its release files are available. If its saved database needs an update, choose Review storage. Your data has been retained."
         }
     }
 
@@ -203,8 +219,12 @@ final class DesktopApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
             guard self.home == requestedHome else { self.refresh(); return }
             guard !self.busy else { return }
             self.state = reply["state"] as? String ?? "needs_attention"
-            if ["setup_required", "prepared"].contains(self.state) && self.foreground?.isRunning == true {
-                self.state = "setting_up"
+            if self.foreground?.isRunning == true {
+                if self.reviewingStorage && !["foreground", "running"].contains(self.state) {
+                    self.state = "reviewing_storage"
+                } else if ["setup_required", "prepared"].contains(self.state) {
+                    self.state = "setting_up"
+                }
             }
             self.startAtLogin = reply["start_at_login"] as? Bool ?? false
             self.render(reply["reason"] as? String ?? "")
@@ -215,22 +235,28 @@ final class DesktopApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
     }
 
     @objc private func openBranespace() {
-        guard !busy, !["loading", "starting", "setting_up"].contains(state) else { return }
+        guard !busy, !["loading", "starting", "setting_up", "reviewing_storage"].contains(state) else { return }
         if startAtLogin || foreground?.isRunning == true {
             perform("open")
             return
         }
-        let task = process("open")
+        launchForeground("open")
+    }
+
+    private func launchForeground(_ action: String) {
+        let task = process(action)
         task.standardOutput = FileHandle.nullDevice
         task.terminationHandler = { finished in
             DispatchQueue.main.async {
+                guard self.foreground === finished else { return }
                 self.foreground = nil
+                self.reviewingStorage = false
                 if self.stoppingForeground {
                     self.stoppingForeground = false
                     self.busy = false
                 }
                 if finished.terminationStatus != 0 && !self.quitting {
-                    self.showError("Branespace could not open", "Check the release files and selected database, then try again. No database fallback was selected.")
+                    self.showError("Branespace could not open", "Check the release files and selected database. Use Review storage if the database needs an update. Your data has been retained.")
                 }
                 self.refresh()
             }
@@ -238,6 +264,7 @@ final class DesktopApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
         do {
             try task.run()
             foreground = task
+            reviewingStorage = action == "storage-review"
             state = "starting"
             render()
             openButton.isEnabled = false
@@ -257,7 +284,13 @@ final class DesktopApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
         }
     }
 
-    @objc private func enableBackground() { perform("enable") }
+    @objc private func enableBackground() { perform(startAtLogin ? "resume" : "enable") }
+
+    @objc private func reviewStorage() {
+        guard !busy, !["loading", "starting", "setting_up", "reviewing_storage"].contains(state) else { return }
+        guard confirm("Review this instance’s storage?", "Branespace will stop this instance and open its saved database for review in your browser. Any database update requires a separate confirmation there. Return here afterward to resume background startup.", "Stop and review") else { return }
+        launchForeground("storage-review")
+    }
 
     @objc private func pairBrowser() {
         if confirm("Pair this browser?", "This grants this browser profile access to the selected local instance.", "Pair browser") { perform("pair") }
@@ -266,7 +299,7 @@ final class DesktopApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
     @objc private func stopBranespace() {
         guard !busy else { return }
         guard confirm("Stop Branespace?", "The workspace will be unavailable until you open it again. Current work will be settled before shutdown.", "Stop Branespace") else { return }
-        if foreground?.isRunning == true && ["starting", "setting_up"].contains(state) {
+        if foreground?.isRunning == true && ["starting", "setting_up", "reviewing_storage"].contains(state) {
             stoppingForeground = true
             busy = true
             render()
@@ -332,7 +365,10 @@ final class DesktopApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
         if busy { return .terminateCancel }
         guard let task = foreground, task.isRunning else { return .terminateNow }
-        guard confirm("Stop first-time setup?", "Background startup is not enabled yet. Closing this app will stop this first-run workspace; its data will be kept.", "Stop and close") else { return .terminateCancel }
+        let closeMessage = reviewingStorage
+            ? "Closing this app stops the storage review and its workspace. Your data and any pending maintenance are retained. Open Branespace again to continue; background startup has not resumed."
+            : "Background startup is not enabled yet. Closing this app will stop this first-run workspace; its data will be kept."
+        guard confirm(reviewingStorage ? "Stop storage review?" : "Stop first-time setup?", closeMessage, "Stop and close") else { return .terminateCancel }
         quitting = true
         task.terminate()
         DispatchQueue.global().async {

@@ -5,6 +5,7 @@ from __future__ import annotations
 import re
 import sys
 from collections.abc import Callable
+from dataclasses import replace
 from pathlib import Path
 
 from branespace.app.runtime.storage.selection import select_core_storage
@@ -16,6 +17,7 @@ from branespace.app.runtime.web_shell.control import (
     request_installed_runtime_control,
 )
 from branespace.app.runtime.web_shell.processes import WebShellLaunchSpec
+from branespace.app.runtime.web_shell.release_custody import verify_web_shell_release
 from branespace.app.runtime.web_shell.supervisor import wait_for_web_shell_runtime_exit
 from branespace.bootstrap.home.installed_runtime import load_installed_runtime_metadata
 
@@ -81,6 +83,11 @@ def observation(paths: ServicePaths, spec: WebShellLaunchSpec) -> dict[str, obje
     """Status never initializes storage or opens the selected database."""
     if require_same_selection(paths, spec):
         result = management.status(paths)
+        if result["state"] not in {"running", "starting"} and running_origin(paths):
+            # Explicit storage review may have continued into a foreground Core
+            # while the registered login job is stopped. Opening must attach to
+            # it; only the operator's Resume action hands it back to launchd.
+            result = {**result, "state": "foreground", "reason": ""}
         return {key: result[key] for key in ("state", "reason", "start_at_login")}
     origin = running_origin(paths)
     config = paths.home / "config"
@@ -111,15 +118,46 @@ def running_origin(paths: ServicePaths) -> str | None:
 def open_running(
     paths: ServicePaths, spec: WebShellLaunchSpec, *, open_url: Callable[[str], None]
 ) -> bool:
-    origin = (
-        management.start(paths)["origin"]
-        if require_same_selection(paths, spec)
-        else running_origin(paths)
-    )
+    registered = require_same_selection(paths, spec)
+    origin = running_origin(paths)
+    if origin is not None and registered:
+        load(paths).verify_release()
+    if origin is None and registered:
+        origin = management.start(paths)["origin"]
     if origin is None:
         return False
     open_url(origin)
     return True
+
+
+def storage_review_spec(paths: ServicePaths, spec: WebShellLaunchSpec) -> WebShellLaunchSpec:
+    """Explicit native entry into ADR-175's existing temporary setup authority.
+
+    Verify the selected app before stopping anything. Opening the review neither
+    migrates storage nor replaces a registration; its browser operation owns the
+    exact database decision and exclusive maintenance custody.
+    """
+    if spec.app_home != paths.home or spec.storage_setup or spec.rebind_origin:
+        raise DesktopServiceError("installation_changed")
+    registered = require_same_selection(paths, spec)
+    verify_web_shell_release(
+        **{key: getattr(spec, key) for key in RELEASE_FILES},
+        expected_compatibility_record_sha256=spec.expected_compatibility_record_sha256,
+    )
+    if registered:
+        management.stop(paths)
+    stop_foreground(paths)
+    return replace(spec, storage_setup=True)
+
+
+def resume_background(paths: ServicePaths, spec: WebShellLaunchSpec) -> dict[str, object]:
+    """Explicitly return a reviewed instance to its unchanged login registration."""
+    if not require_same_selection(paths, spec):
+        raise DesktopServiceError("service_registration_required")
+    select(spec)  # Exact installed release/home, before stopping the foreground.
+    select_core_storage(paths.home)  # Failed or unsettled maintenance cannot finish.
+    stop_foreground(paths)
+    return management.start(paths)
 
 
 def enable_background(paths: ServicePaths, spec: WebShellLaunchSpec) -> dict[str, object]:

@@ -28,13 +28,17 @@ _REASONS = frozenset(
         "service_stop_unverified",
         "service_operation_unverified",
         "foreground_runtime_active",
+        "service_registration_required",
     }
 )
 
 
 def register_app_parser(commands, *, add_home_argument) -> None:
     parser = commands.add_parser("desktop", help="Private interface for the macOS application.")
-    parser.add_argument("action", choices=("verify", "status", "open", "enable", "stop", "pair"))
+    parser.add_argument(
+        "action",
+        choices=("verify", "status", "open", "enable", "stop", "pair", "storage-review", "resume"),
+    )
     parser.add_argument("--resources", type=Path, required=True)
     add_home_argument(parser)
     parser.set_defaults(func=run_app_command)
@@ -59,8 +63,11 @@ def run_app_command(args) -> int:
             result = {"state": "verified"}
         elif args.action == "status":
             result = application.observation(paths, spec)
-        elif args.action == "open":
-            if not application.open_running(
+        elif args.action in {"open", "storage-review"}:
+            review = args.action == "storage-review"
+            if review:
+                spec = application.storage_review_spec(paths, spec)
+            if review or not application.open_running(
                 paths, spec, open_url=lambda url: _open_browser_url(url, browser="default")
             ):
                 code = launch_web_shell(
@@ -76,6 +83,9 @@ def run_app_command(args) -> int:
         elif args.action == "enable":
             application.enable_background(paths, spec)
             result = application.observation(paths, spec)
+        elif args.action == "resume":
+            application.resume_background(paths, spec)
+            result = application.observation(paths, spec)
         elif args.action == "pair":
             args.browser = "default"
             if run_web_shell_pair(args):
@@ -84,8 +94,7 @@ def run_app_command(args) -> int:
         else:
             if application.require_same_selection(paths, spec):
                 management.stop(paths)
-            else:
-                application.stop_foreground(paths)
+            application.stop_foreground(paths)
             result = {"state": "stopped"}
         print(json.dumps(result, separators=(",", ":")))
         return 0

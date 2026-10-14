@@ -836,12 +836,42 @@ quality and non-SQLite provider qualification remain separate checks. Related
 source permissions remained independently ungranted; conversation authorization
 did not implicitly enable that feature.
 
+### Native storage review (R&D, 2026-10-14)
+
+The desktop application exposes **Review storage…** for an explicit operator
+entry into ADR-175's existing temporary setup surface. It verifies the same
+installed release before stopping the selected instance, settles its registered
+service and any foreground supervisor, then opens the saved selection in the
+browser. Opening the review performs no migration and grants no ordinary Core
+authority. The existing browser confirmation owns the exact binding digest and
+exclusive storage maintenance; unavailable storage never selects a replacement.
+
+After a successful review, the browser's **Open Branespace** action retires setup
+authority and starts normal Core. The launcher then offers **Resume background
+startup** for an already registered instance, or the existing **Enable background
+startup** for an unregistered one. Resume revalidates release, instance identity
+and selected storage before settling foreground Core and starting the unchanged
+login job. A failed or uncertain phase does not advance or retry automatically.
+Closing an unfinished review retains the database and pending maintenance.
+
+The private desktop actions are `storage-review` and `resume`. Ordinary Open can
+attach to the reviewed foreground without starting a second Core; Stop settles
+both the service and review foreground. These are application compositions of
+ADR-162/175, not new maintenance authority or an alternate migration mechanism.
+The native UI retains ownership of the review process, and an older foreground's
+exit cannot clear a newer process's status.
+
+This does not implement app downloads, app replacement, changing an existing
+release registration, storage-provider replacement, rollback or backup/restore.
+An app differing from the registered release is still refused before stopping it.
+The full updater must separately coordinate those exact release transitions.
+
 ### Remaining work
 
 1. Repeat the installed permission/conversation workflow on a clean machine.
    Resolve the public pipeline's host/dependency policy gaps
    before qualification.
-2. Compose explicit update/storage maintenance and test sleep/reopen/reboot/repair
+2. Complete the explicit app-update workflow and test sleep/reopen/reboot/repair
    against the installed product, then authenticated download scripts and Mac signing.
 3. Linux startup and Windows installed-runtime portability, then their installers.
 4. Homebrew, Chocolatey and signed APT/DNF distributions sharing installation behavior.
