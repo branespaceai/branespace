@@ -1187,13 +1187,226 @@ its owned processes and listener were gone, and retained the app, prior native
 executable and instance data. The two test tabs were closed; all 16 pre-existing
 Safari tabs remained open.
 
+### First authenticated macOS download — proposal (2026-10-14)
+
+This is a review proposal, not Accepted architecture or permission to publish a
+release. ADR-162 currently admits replacement of a trusted local bundle and
+explicitly excludes download authentication. ADR-176 authenticates plugin
+packages; its Registry publisher and signing service must not acquire authority
+to replace the application, Python interpreter or native launcher.
+
+The smallest next public delivery profile would use an explicitly selected,
+immutable macOS release, signed with the owner's Apple Developer ID and notarized
+by Apple. Manual download and a small Bash bootstrap would deliver the same app
+to the existing native installation, setup and update review. The existing
+compatibility record and lock remain the release identity and compatibility
+authority; a delivery listing only maps those coordinates to packaged bytes.
+
+#### Proposed trust and ownership
+
+1. The owner chooses the Developer ID team and controls signing credentials.
+   A release workflow signs only reviewed, frozen inputs; a public website,
+   Registry submission or plugin signer cannot request arbitrary application
+   signing. The public Team ID and bundle identifier are pinned in the reviewed
+   installer source. Private keys remain in the signing environment.
+2. Authenticate the app before executing any of its Python, native helpers or
+   self-verification code. On macOS, require Apple's certificate chain, the
+   pinned team and app identifier, complete resource/code integrity and successful
+   Gatekeeper assessment. Check the exact requested release coordinates and
+   archive digest as well. An ad-hoc signature, any other valid developer, or a
+   self-reported compatibility digest is insufficient.
+3. The first bootstrap script is obtained through the official HTTPS website.
+   That website and the script are initial trust inputs: a malicious replacement
+   script could remove its own checks. A checksum obtained from the same
+   compromised location does not solve this. Document that limitation rather
+   than claim independent bootstrap authentication or protection against a
+   compromised website. A previously trusted verifier or independently supplied
+   digest is needed for stronger bootstrap assurance.
+4. Start with explicit version selection. No unattended application updater,
+   automatic downgrade, or claim of signed channel freshness is introduced.
+   Authenticated automated release discovery, if added later, needs its own
+   application release root and a standard updater implementation. Do not reuse
+   the plugin Registry root or implement TUF in shell. Native signatures alone
+   do not establish that a release is the newest one.
+5. Acquisition grants no service, pairing, provider, storage migration or plugin
+   permission. After authentication, the existing native installer owns copying
+   or replacement and the existing setup/storage review owns activation. The
+   first profile retains the current personal app path and rejects conflicting
+   ownership. Package-manager support must establish its update owner before
+   that channel ships; the script must not overwrite another manager's files.
+
+The durable change would be a bounded ADR-162 amendment admitting a separate
+application acquisition authority before its existing trusted-local replacement
+boundary. ADR-176 retains plugin-only scope. Apply the register, security guidance
+and executable boundary checks together after owner approval. A new numbered
+ADR is unnecessary: the concrete consumer and durable trust choice are clear,
+but this is a bounded extension of the existing installed-runtime owner, not a
+new kernel or general package-management authority.
+
+#### Signing the actual runtime
+
+The retained R&D app contains 244,560,603 payload bytes and 142 Mach-O files:
+one native launcher, 90 Python/runtime files and 51 dependency images. It also
+contains Python.app and Tcl/Tk frameworks. There is no Node executable in this
+observed bundle. Its existing signatures are not a public distribution signature.
+Both ordinary and unsandboxed `security find-identity -v -p codesigning` found
+zero usable identities on this Mac; that does not establish whether the owner
+has an Apple Developer Program membership.
+
+Use an explicit inventory and sign nested items inside out, then seal the app.
+Apple warns against `codesign --deep` for signing because components can require
+different entitlements and code outside standard locations may be missed. The
+current runtime under Resources needs that explicit treatment and a notarization
+rehearsal; successful resource sealing alone does not qualify its layout.
+See [Apple's distribution signing guidance](https://developer.apple.com/documentation/xcode/creating-distribution-signed-code-for-the-mac/).
+
+Keep the native launcher hardened without interpreter exceptions. Review the
+Python entry processes separately: Apple's default library validation permits
+Apple-signed libraries or libraries from the same team, which conflicts with
+independently supplied native plugin dependencies. The proposed interpreter
+profile permits the narrowly placed `disable-library-validation` entitlement
+where the supported plugin loading path actually needs it. This does not admit
+new dependency installation behavior or sandbox plugins. JIT, unsigned executable
+memory, DYLD injection and debugging exceptions are not blanket defaults; any
+needed exception requires a concrete runtime probe. See [Apple's library
+validation contract](https://developer.apple.com/documentation/bundleresources/entitlements/com.apple.security.cs.disable-library-validation).
+
+Signing changes native bytes. Preserve upstream provenance while producing
+derived, signed dependency records before final runtime inventories and exact
+artifact digests; never attribute transformed bytes to upstream wheel hashes.
+The current wheel-normalization path already records such transformations.
+Keep the pure-Python Core wheel and its exact installed-file checks intact.
+Replace the prototype's fixed bundle version fields with the selected release's
+coordinates before signing. App resource sealing follows all content changes;
+notarization/stapling and the final container follow Apple's packaging sequence.
+The final downloadable bytes receive their own digest after those operations.
+See [Apple's packaging guidance](https://developer.apple.com/documentation/xcode/packaging-mac-software-for-distribution).
+
+The proposed initial container is a signed, notarized disk image with a stapled
+ticket. It avoids extracting arbitrary archive paths in a shell script and allows
+a read-only mount. Validate both the container and contained app, including the
+expected identity, before launch. Keep mounted/staged material available through
+the native install/update handoff; cleanup must not interrupt a still-running
+installer. Offline assessment and a clean-machine first launch remain empirical
+gates, not promises established by stapling alone.
+
+#### Hosting and staged implementation
+
+Reuse the existing website Worker for installer paths. Store large versioned
+artifacts in a separate application-release R2 bucket, with separate staging and
+production resources and no plugin publisher/signing binding. Worker Static
+Assets have a [25 MiB per-file limit](https://developers.cloudflare.com/workers/platform/limits/).
+The compressed container size has not yet been measured; R2 is the proposed
+binary delivery store, not a new runtime database or compatibility authority.
+
+Serve only explicitly mapped release keys through a download-only handler with
+streaming responses, correct content types, lengths and ordinary 404s. Do not
+turn missing installer/artifact paths into the site's HTML fallback. Publication
+must refuse replacement of existing release coordinates with different bytes.
+That publish policy is not a claim that R2 objects are inherently immutable.
+Production DNS, public artifacts and package-manager publication remain separate
+owner-authorized rollout steps. Existing website design changes stay untouched.
+
+After approval, the focused implementation order is:
+
+1. Finish the bundled CLI entry point and release-version metadata. Exercise
+   direct invocation, symlinks, spaces, relocation and a fresh shell without a
+   system Python prerequisite; do not edit shell profiles silently.
+2. Prepare the signing inventory and narrowly scoped entitlements. Rehearse with
+   the owner's Developer ID, then notarize disposable artifacts only with the
+   required credential access and permission to submit those bytes to Apple.
+3. Build the macOS Bash download/verification flow against disposable fixtures.
+   Reject wrong identity/version/architecture, changed resources, missing or
+   partial downloads and non-app responses before any candidate code runs.
+4. Add the isolated staging delivery route and perform the complete disposable
+   download → install → onboarding → login startup → explicit update rehearsal.
+   Keep database selection and provider admission unchanged.
+5. Seek release qualification only after the integrated rehearsal passes and its
+   duration/scope are approved. Freeze, finalize signed bytes and qualify once;
+   a source defect returns to R&D. Linux, Windows and package managers reuse the
+   release coordinates and lifecycle, with their own platform trust enrollment.
+
+The simpler alternative is continued local transfer of operator-trusted bundles,
+which is useful for R&D but does not meet public frictionless installation.
+A separate TUF application repository from the outset would add signed release
+freshness, expiry and root rotation, but still needs a trusted first verifier on a
+Mac without Python. It is not justified by the first explicit-version installer;
+do not silently claim those guarantees for the smaller proposal.
+
+#### Disposable resource-sealing probe
+
+Evidence is local and non-canonical at
+`/private/tmp/branespace-delivery-20261014/{probe.py,result.json,*.log}`.
+The probe copied the previously trusted R&D app without executing it. Strict
+recursive signature verification rejected the original unsealed bundle. A new
+ad-hoc outer seal passed that check; adding one space to `desktop.json` then
+failed with a resource-integrity error. The original resource remained unchanged.
+No `--deep` signing was used. This establishes resource tamper detection only:
+ad-hoc sealing neither authenticates Branespace nor proves notarization,
+Gatekeeper acceptance, hardened-runtime plugin loading or release qualification.
+
+### Bundled terminal launcher (R&D, 2026-10-14)
+
+App assembly now includes `Contents/MacOS/branespace`. This small native entry
+point locates its own executable through symlinks and executes the adjacent
+bundled Python with `-I -B -m branespace`, forwarding arguments directly. It
+preserves the caller's working directory, terminal streams, process identity and
+exit status. It never searches PATH for a replacement interpreter. Copying the
+launcher out of its bundle or removing its runtime produces an actionable error.
+The existing Python entry point still owns bundled TLS setup and CLI behavior.
+
+Packaging verification now uses this command for exact installed-release
+verification before and after relocation. This adds no download trust and does
+not install a command into the real user's PATH or edit shell profiles; the
+download/bootstrap work must provide explicit, ownership-aware CLI integration.
+
+Six native regression cases cover argument boundaries (including empty, Unicode
+and shell-like values), terminal IO/exit status, relative symlink chains, app
+relocation, process replacement/termination, a missing runtime and a copied
+launcher. The packaging, TLS and desktop architecture checks passed together:
+
+```sh
+.venv/bin/python -m unittest \
+  tests.unit.release.web_shell_distribution.test_desktop_app \
+  tests.unit.app.desktop.test_tls \
+  tests.architecture.application.test_desktop_service_boundary -v
+# 24 passed in 1.306 seconds.
+
+.venv/bin/ruff check tools/web_shell/distribution/desktop_app.py \
+  tests/unit/release/web_shell_distribution/test_desktop_app.py
+.venv/bin/ruff format --check tools/web_shell/distribution/desktop_app.py \
+  tests/unit/release/web_shell_distribution/test_desktop_app.py
+.venv/bin/python tools/repository/test_tiers.py validate
+# 18,701 discovered tests; inventory validation only, not suite execution.
+```
+
+The real-runtime rehearsal is retained at
+`/private/tmp/branespace-cli-20261014/{rehearse.py,result.json,*.log}`. Only the new
+native command was compiled into a copy of the existing disposable app; no Core,
+Shell, dependency or compatibility artifact was rebuilt. A fresh `zsh -f` in an
+unrelated directory resolved a temporary `branespace` symlink with no Python in
+PATH. Help and exact installed-release verification passed even with an invalid
+`PYTHONHOME` and a `PYTHONPATH` containing a deliberately failing fake Branespace
+module. Invalid arguments returned exit 2. The relocated app worked through an
+updated symlink. The disposable user home stayed empty and no instance was
+created. No real user command, service, shell configuration or database changed.
+
+The challenge pass checked that the launcher neither invokes a shell for user
+arguments nor introduces a parent process that could absorb termination. The
+failure-path tests establish that it does not fall back to an ambient Python.
+Scoped structure checks passed for distribution tools, their tests, this
+documentation directory and repository tooling. The existing approved test-tier
+manifest size exception remains unchanged. This is focused R&D evidence, not a clean-machine,
+signed-download, public installation or release-qualification result.
+
 ### Remaining work
 
 1. Repeat the installed permission/conversation workflow on a clean machine.
    Resolve the public pipeline's host/dependency policy gaps
    before qualification.
 2. Test actual sleep/wake and logout/reboot, and extend repair coverage beyond
-   idle-instance crash recovery. Add authenticated download scripts and Mac signing.
+   idle-instance crash recovery. Review the authenticated-download proposal above,
+   then add download scripts and Mac signing.
 3. Linux startup and Windows installed-runtime portability, then their installers.
 4. Homebrew, Chocolatey and signed APT/DNF distributions sharing installation behavior.
 5. Provider-aware backup/recovery and updates respecting package-manager ownership.

@@ -2,6 +2,10 @@ import hashlib
 import json
 import os
 import platform
+import select
+import shutil
+import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -81,7 +85,7 @@ class DesktopAppPackagingTests(unittest.TestCase):
             )
         self.assertEqual(sentinel.read_text(), "preserve")
 
-    def test_bundle_verification_uses_its_own_isolated_interpreter(self):
+    def test_bundle_verification_uses_its_bundled_command_launcher(self):
         root = self.root()
         workspace = root / ("deep-build-directory-" * 8)
         app = workspace / "Branespace.app"
@@ -93,13 +97,12 @@ class DesktopAppPackagingTests(unittest.TestCase):
             desktop_app.verify_app(app, environment={"HOME": str(root)}, workspace=workspace)
         command = run.call_args.args[0]
         self.assertEqual(
-            command[:5],
+            command[:4],
             [
-                str(app / "Contents/Resources/runtime/bin/python3.14"),
-                "-I",
-                "-B",
-                "-m",
-                "branespace",
+                str(app / "Contents/MacOS/branespace"),
+                "shell",
+                "desktop",
+                "verify",
             ],
         )
         self.assertNotIn("PYTHONPATH", run.call_args.kwargs["environment"])
@@ -130,3 +133,119 @@ class DesktopAppPackagingTests(unittest.TestCase):
         ):
             desktop_app.verify_app(root / "App.app", environment={}, workspace=root)
         run.assert_called_once()
+
+
+@unittest.skipUnless(sys.platform == "darwin", "native macOS command launcher")
+class DesktopCommandLauncherTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.build = tempfile.TemporaryDirectory()
+        cls.addClassCleanup(cls.build.cleanup)
+        cls.binary = Path(cls.build.name) / "branespace"
+        subprocess.run(
+            [
+                "/usr/bin/xcrun",
+                "swiftc",
+                "-swift-version",
+                "5",
+                "-module-cache-path",
+                str(Path(cls.build.name) / "module-cache"),
+                str(Path(desktop_app.__file__).with_name("DesktopCLI.swift")),
+                "-o",
+                str(cls.binary),
+            ],
+            capture_output=True,
+            check=True,
+            timeout=60,
+        )
+
+    def setUp(self):
+        self.root = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
+        self.app = self.root / "Branespace with spaces.app"
+        self.command = self.app / "Contents/MacOS/branespace"
+        self.command.parent.mkdir(parents=True)
+        shutil.copyfile(self.binary, self.command)
+        self.command.chmod(0o700)
+        self.runtime = self.app / "Contents/Resources/runtime/bin/python3.14"
+        self.runtime.parent.mkdir(parents=True)
+        self.runtime.write_text(
+            '#!/bin/sh\nprintf "%s\\0" "$@"\nprintf "cwd=%s\\0" "$PWD"\n/bin/cat\nexit 23\n'
+        )
+        self.runtime.chmod(0o700)
+        self.cwd = self.root / "unrelated"
+        self.cwd.mkdir()
+        self.bin = self.root / "bin"
+        self.bin.mkdir()
+
+    def invoke(self, command, *arguments):
+        return subprocess.run(
+            [str(command), *arguments],
+            input=b"terminal input",
+            capture_output=True,
+            cwd=self.cwd,
+            env={"PATH": str(self.bin), "HOME": str(self.root)},
+            timeout=10,
+            check=False,
+        )
+
+    def assert_forwarded(self, result, *arguments):
+        expected = ["-I", "-B", "-m", "branespace", *arguments, "cwd=" + str(self.cwd)]
+        self.assertEqual(
+            result.stdout, b"\0".join(s.encode() for s in expected) + b"\0terminal input"
+        )
+        self.assertEqual(result.stderr, b"")
+        self.assertEqual(result.returncode, 23)
+
+    def test_arguments_io_working_directory_and_exit_status_are_preserved(self):
+        arguments = ("--name", "two words", "Žluťoučký", "$(not-a-command);*", "")
+        self.assert_forwarded(self.invoke(self.command, *arguments), *arguments)
+
+    def test_path_symlink_chain_uses_the_apps_runtime(self):
+        alias = self.bin / "relative link"
+        alias.symlink_to(os.path.relpath(self.command, self.bin))
+        (self.bin / "branespace").symlink_to(alias.name)
+        self.assert_forwarded(self.invoke("branespace", "--help"), "--help")
+
+    def test_relocated_app_keeps_its_runtime(self):
+        moved = self.root / "Relocated app.app"
+        self.app.rename(moved)
+        self.assert_forwarded(self.invoke(moved / "Contents/MacOS/branespace", "status"), "status")
+
+    def test_python_replaces_launcher_and_receives_termination(self):
+        self.runtime.write_text('#!/bin/sh\nprintf "%s\\n" "$$"\nexec /bin/sleep 30\n')
+        process = subprocess.Popen(
+            [str(self.command)],
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            cwd=self.cwd,
+        )
+        try:
+            ready, _, _ = select.select([process.stdout], [], [], 5)
+            self.assertTrue(ready, "bundled runtime did not report its PID")
+            self.assertEqual(int(process.stdout.readline()), process.pid)
+            process.terminate()
+            process.communicate(timeout=5)
+            self.assertEqual(process.returncode, -15)
+        finally:
+            if process.poll() is None:
+                process.kill()
+            process.communicate(timeout=5)
+
+    def test_missing_runtime_fails_without_searching_path(self):
+        self.runtime.unlink()
+        fallback = self.bin / "python3.14"
+        fallback.write_text("#!/bin/sh\nprintf ambient-python-ran\n")
+        fallback.chmod(0o700)
+        result = self.invoke(self.command)
+        self.assertEqual(result.returncode, 126)
+        self.assertEqual(result.stdout, b"")
+        self.assertIn(b"bundled Python runtime could not start", result.stderr)
+
+    def test_copied_launcher_without_bundle_is_rejected(self):
+        stray = self.bin / "branespace"
+        shutil.copy2(self.command, stray)
+        result = self.invoke(stray)
+        self.assertEqual(result.returncode, 126)
+        self.assertEqual(result.stdout, b"")
+        self.assertIn(b"link to it instead of copying it", result.stderr)

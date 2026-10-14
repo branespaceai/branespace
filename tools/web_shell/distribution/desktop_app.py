@@ -119,11 +119,7 @@ def verify_app(app: Path, *, environment: dict[str, str], workspace: Path) -> No
         unused_home = Path(temporary).resolve() / "instance"
         result = _run(
             [
-                interpreter,
-                "-I",
-                "-B",
-                "-m",
-                "branespace",
+                str(app / "Contents/MacOS/branespace"),
                 "shell",
                 "desktop",
                 "verify",
@@ -197,23 +193,27 @@ def build_app(
             "CLANG_MODULE_CACHE_PATH": str(workspace / "clang-cache"),
             "SWIFT_MODULECACHE_PATH": str(workspace / "swift-cache"),
         }
-        _run(
-            [
-                "/usr/bin/xcrun",
-                "swiftc",
-                "-swift-version",
-                "5",
-                "-O",
-                "-framework",
-                "AppKit",
-                str(Path(__file__).with_name("DesktopApp.swift")),
-                "-o",
-                str(executable),
-            ],
-            cwd=workspace,
-            environment=environment,
-            timeout=120,
-        )
+        for source, destination, framework in (
+            ("DesktopApp.swift", executable, "AppKit"),
+            ("DesktopCLI.swift", executable.with_name("branespace"), "Foundation"),
+        ):
+            _run(
+                [
+                    "/usr/bin/xcrun",
+                    "swiftc",
+                    "-swift-version",
+                    "5",
+                    "-O",
+                    "-framework",
+                    framework,
+                    str(Path(__file__).with_name(source)),
+                    "-o",
+                    str(destination),
+                ],
+                cwd=workspace,
+                environment=environment,
+                timeout=120,
+            )
         (app / "Contents/Info.plist").write_bytes(
             plistlib.dumps(
                 {
