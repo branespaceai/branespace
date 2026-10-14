@@ -1110,7 +1110,14 @@ has a fresh identity; another live page is never evicted. Repeated opening is
 not a conversation or lifetime-use quota, and durable browser-profile binding
 quotas remain separate. Bookmarks with a retained binding retry transient
 renewal failures when Core is unavailable; this introduces no implicit pairing,
-application-effect replay, or machine-login autostart claim.
+application-effect replay. The owner-approved 2026-10-14 in-place amendment admits
+personal OS-user login startup around the existing installed supervisor, with
+exact installation/release selection, bounded outer recovery and explicit removal.
+Automatic startup grants no pairing, setup, database-selection or effect authority;
+private service metadata remains operational. This is a bounded amendment because
+ADR-162 already owns installed-runtime identity/listeners and ADR-164 owns child
+rollover; no independent owner or new ADR number is needed. Managed boot-before-login
+service authority remains with ADR-174.
 
 ADR-164 admits one supervisor-owned controlled runtime-generation rollover
 under ADR-040's 2026-09-24 admission amendment: HTTP plugin lifecycle commands

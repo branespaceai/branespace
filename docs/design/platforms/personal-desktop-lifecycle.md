@@ -1,0 +1,163 @@
+# Personal desktop lifecycle — R&D
+
+The owner approved the installation/lifecycle plan on 2026-10-14. ADR-162 owns
+the bounded personal desktop startup amendment; ADR-164 retains child recovery
+and settlement, and ADR-174 retains managed-service authority. This document is
+an implementation plan, not additional architecture authority.
+
+## First slice: macOS login startup
+
+Register an already configured, stopped installed Core/Shell pair as a current-user
+LaunchAgent. Retain exact release inputs, interpreter and installation identity in
+private operational configuration outside the Core home. Reuse release verification
+on registration and every startup. No source checkout or development server is an
+installed-release substitute.
+
+Automatic starts are quiet and never issue pairing or database setup authority.
+The existing supervisor owns children, listener custody and bounded graceful exit.
+launchd may recover an unexpected outer exit, with private bounded restart accounting;
+a known startup error or exhausted child budget stops for explicit attention.
+That failure remains stopped across later logins until an explicit start/open.
+The service must not compete with an already running foreground supervisor.
+
+Native commands cover install, start, status, open, stop and remove. Open waits
+for verified local control readiness and opens only the stable origin. Stop
+unloads this login session's job; the registration still starts at the next login.
+Remove unregisters only owned files and never deletes the Core home or bindings.
+First-run setup, a clickable application launcher, download scripts and package
+manager integration follow this slice.
+
+## Native commands
+
+Use the Python environment that owns the installed release, as the signed-in
+macOS user. Complete its database setup and initial browser pairing interactively,
+then stop its foreground launcher. Keep its exact release inputs in persistent
+paths. These are the same inputs accepted by `branespace shell launch`:
+
+```sh
+branespace shell service install --home /absolute/instance/home \
+  --shell-artifact /absolute/release/shell.tar.gz \
+  --shell-compatibility /absolute/release/shell-compatibility.json \
+  --expected-shell-compatibility-sha256 "sha256:<authenticated-record-digest>" \
+  --core-compatibility-lock /absolute/release/compatibility-lock.json \
+  --core-wheel /absolute/release/branespace.whl \
+  --integration-contract /absolute/release/integration-contract.md
+```
+
+Replace all example paths and the digest with the selected release's actual
+coordinates. Supply any required `--plugin-source-root` paths from that same
+launch selection. Installation registers and starts the service. Repeating it
+accepts only the identical selection; a changed release requires explicit removal
+and registration. This command does not acquire Python, artifacts or dependencies.
+
+```sh
+branespace shell service status --home /absolute/instance/home
+branespace shell service open --home /absolute/instance/home --browser safari
+branespace shell service stop --home /absolute/instance/home
+branespace shell service start --home /absolute/instance/home
+branespace shell service remove --home /absolute/instance/home
+```
+
+Status reports `running`, `starting`, `stopped` or `needs_attention`, plus a bounded
+reason, current registration and a ready origin when available. A retained failure
+requires explicit retry. Status, stop and removal do not open the Core database.
+`start_at_login` describes the saved registration, not a check of macOS's disabled
+background-item overrides.
+An unconfirmed stop retains registration; inspect status before another action.
+Removal keeps the Core home, browser bindings, release files and empty lock
+directory. It is not an instance or application uninstall.
+
+Registration lives under `~/Library/LaunchAgents/ai.branespace.desktop.<home-hash>.plist`.
+Its private selection and bounded operational state live under
+`~/Library/Application Support/branespace/desktop/<label>/`. They contain no browser
+credentials. No system daemon, elevated identity or startup-before-login is installed.
+If macOS disables the background item, re-enable it through macOS settings;
+the command does not override that OS choice. This first slice has no graphical
+service-status or repair launcher.
+
+## Observable checks
+
+- Exact prepared release starts without a browser or terminal lifetime dependency.
+- Duplicate start/open retains one per-home runtime and the same origin.
+- Native shutdown settles children; known failures do not cause restart storms.
+- Unexpected outer exit has bounded recovery; explicit start can retry a stopped job.
+- Changed installation/release, unsafe paths, wrong owner and incomplete setup fail closed.
+- Removing registration preserves data and browser bindings.
+- Browser expiry/reopening continues through ADR-162's existing binding renewal.
+
+Use focused unit tests and an isolated launchd rehearsal. Record actual integrated
+Core/Shell and browser evidence separately from native service-manager evidence.
+A user reboot/login, real Safari/Chrome continuity, and clean-machine installation
+are independent checks; do not infer them from a generated plist or a mocked test.
+
+### Focused R&D observations — 2026-10-14
+
+The native launchd probe used a disposable home and a synthetic HTTP runtime
+behind the real desktop runner. It observed background startup, an unchanged PID
+on duplicate start, recovery to the same origin after unexpected exit, stopping
+after three repeated crashes, graceful unregistering and retained data. All test
+jobs were removed. The initial probe exposed asynchronous `bootout` settlement;
+the implementation now waits for observed removal and has a regression test.
+
+A second native probe used the actual `python -m branespace shell service run`
+entrypoint with a deliberately unavailable release. It exposed premature global
+CLI storage admission, now corrected. The command quietly records startup failure,
+does not initialize storage, and retains the failure on a later automatic start.
+
+These probes do not establish full installed Core/Shell availability or browser
+continuity after a real reboot. No release artifacts, compatibility locks or
+canonical qualification receipts were rebuilt. The existing three focused browser
+renewal/restart files passed 33 tests without frontend changes.
+
+Focused Python checks cover the desktop commands, release/home selection, private
+files, retry accounting, existing Shell CLI, supervisor recovery, private control
+and governing ADR boundaries. The repository-wide structure guard still reports
+eight unchanged baseline violations outside this slice (five directory budgets
+and three source-file limits); the touched directories and source files conform.
+
+Validation commands from the Core checkout:
+
+```sh
+.venv/bin/python -m unittest \
+  tests.unit.app.desktop.test_cli \
+  tests.unit.app.desktop.test_management \
+  tests.unit.app.desktop.test_runner \
+  tests.unit.app.desktop.test_selection \
+  tests.unit.app.development.test_storage_runtime_admission -v
+# 43 passed.
+
+.venv/bin/python -m unittest \
+  tests.architecture.application.test_desktop_service_boundary \
+  tests.architecture.repository.test_project_metadata.AcceptedBrowserShellBindingAdrTests \
+  tests.architecture.repository.test_project_metadata.AcceptedControlledRuntimeRolloverAdrTests \
+  tests.unit.app.cli.test_web_shell_cli \
+  tests.unit.app.runtime.test_web_shell_supervisor \
+  tests.unit.app.runtime.test_web_shell_supervisor_restart_safety \
+  tests.unit.app.runtime.test_web_shell_control -v
+# 60 passed initially; one Unix-socket bind was denied by the command sandbox.
+.venv/bin/python -m unittest \
+  tests.unit.app.runtime.test_web_shell_control.WebShellControlTests.test_private_socket_round_trip_is_exact_and_secret_redacted -v
+# The same socket test passed with permission for disposable local socket binding.
+
+npm --prefix shell/web run test:interaction -- \
+  src/bridge/authority/stableShellAuthority.test.ts \
+  src/bootstrap/startShell.interaction.test.tsx \
+  src/bridge/operational/runtimeRestartClient.test.ts
+# 33 passed.
+```
+
+Ruff lint and formatting checks passed on all touched Python files. Test inventory
+discovery/validation registered the 33 new test IDs without executing the full suite.
+`git diff --check` passed. This is focused R&D evidence, not release qualification.
+
+## Following slices
+
+1. Clean macOS installation with runtime acquisition, onboarding and native launcher.
+2. Sleep/reopen/reboot/update/repair checks against the installed product.
+3. Linux startup and Windows installed-runtime portability, then their installers.
+4. Homebrew, Chocolatey and signed APT/DNF distributions sharing installation behavior.
+5. Provider-aware backup/recovery and updates respecting package-manager ownership.
+
+The first profile starts after OS login. A continuously available headless instance
+needs the separate managed service profile and appropriate noninteractive credentials.
+Database selection remains explicit and never silently falls back to SQLite.

@@ -1,0 +1,39 @@
+import ast
+import unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[3]
+
+
+class DesktopServiceBoundaryTests(unittest.TestCase):
+    def test_login_startup_has_no_browser_pairing_or_storage_setup_consumer(self):
+        path = ROOT / "branespace/app/runtime/desktop/runner.py"
+        source = path.read_text()
+        tree = ast.parse(source)
+        imports = [node.module for node in ast.walk(tree) if isinstance(node, ast.ImportFrom)]
+        self.assertNotIn("webbrowser", imports)
+        self.assertNotIn("branespace.app.server.application.storage_setup", imports)
+        self.assertIn("trusted_launch_sink=_deny_launch", source)
+        self.assertNotIn("setup_launch_sink=", source)
+        self.assertIn("selection.require_runtime()", source)
+
+    def test_accepted_login_amendment_retains_authority_and_canonical_boundaries(self):
+        adr = (
+            ROOT
+            / "docs/adr/decisions/surfaces"
+            / "ADR-162-durable-browser-profile-shell-binding-and-stable-installed-origin-boundary.md"
+        )
+        source = " ".join(adr.read_text().split())
+        for clause in (
+            "2026-10-14",
+            "OS-user login",
+            "exact release",
+            "bounded outer",
+            "Automatic startup",
+            "pairing",
+            "initializes storage",
+            "operational",
+        ):
+            self.assertIn(clause, source)
+        register = (ROOT / "docs/adr/README.md").read_text()
+        self.assertIn("owner-approved 2026-10-14 in-place amendment", register)

@@ -1,0 +1,127 @@
+"""Quiet launchd entry: no browser launch, setup, implicit pairing or effect replay."""
+
+from __future__ import annotations
+
+import math
+import signal
+import time
+from contextlib import suppress
+
+from branespace.app.runtime.web_shell.supervisor import start_web_shell
+
+from .files import DesktopServiceError, json_bytes, locked, read_json, write_bytes
+from .selection import ServicePaths, load
+
+START_LIMIT = 3
+START_WINDOW_SECONDS = 60
+STATES = frozenset({"starting", "running", "stopped", "needs_attention"})
+REASONS = frozenset(
+    {
+        "",
+        "recovery_limit",
+        "startup_failed",
+        "runtime_recovery_failed",
+        "interrupted_start",
+    }
+)
+
+
+def read_state(paths: ServicePaths) -> dict[str, object]:
+    try:
+        value = read_json(paths.state)
+    except FileNotFoundError:
+        return {"state": "stopped", "reason": "", "attempts": [], "updated_at": 0.0}
+    if (
+        set(value) != {"state", "reason", "attempts", "updated_at"}
+        or type(value["state"]) is not str
+        or type(value["reason"]) is not str
+        or value["state"] not in STATES
+        or value["reason"] not in REASONS
+        or type(value["attempts"]) is not list
+        or len(value["attempts"]) > START_LIMIT
+    ):
+        raise DesktopServiceError("invalid_service_file")
+    for number in [value["updated_at"], *value["attempts"]]:
+        if type(number) not in {float, int} or not math.isfinite(number) or number < 0:
+            raise DesktopServiceError("invalid_service_file")
+    return value
+
+
+def record(paths: ServicePaths, state: str, *, attempts: list[float], reason: str = "") -> None:
+    if state not in STATES or reason not in REASONS:
+        raise DesktopServiceError("invalid_service_file")
+    write_bytes(
+        paths.state,
+        json_bytes(
+            {
+                "state": state,
+                "reason": reason,
+                "attempts": attempts,
+                "updated_at": time.time(),
+            }
+        ),
+        replace=True,
+    )
+
+
+def _deny_launch(_launch: object) -> None:
+    raise DesktopServiceError("interactive_setup_required")
+
+
+def _terminate(_signal: int, _frame: object) -> None:
+    # Also unwinds startup's own cleanup if launchd stops the job before it is
+    # ready. The supervisor remains the sole child-settlement owner.
+    raise KeyboardInterrupt
+
+
+def run(paths: ServicePaths) -> int:
+    """Known failures exit cleanly so launchd cannot reset the child retry budget."""
+    previous = signal.signal(signal.SIGTERM, _terminate)
+    try:
+        with locked(paths.directory / "runner.lock"):
+            return _run_owned(paths)
+    except Exception, KeyboardInterrupt:
+        # No exception text or launch material reaches launchd diagnostics.
+        return 0
+    finally:
+        signal.signal(signal.SIGTERM, previous)
+
+
+def _run_owned(paths: ServicePaths) -> int:
+    attempts: list[float] = []
+    try:
+        selection = load(paths)
+        selection.require_runtime()
+        state = read_state(paths)
+        if state["state"] == "needs_attention":
+            # A new login is not an operator retry of an exhausted supervisor
+            # or failed startup. Only explicit start/open clears this latch.
+            return 0
+        floor = time.time() - START_WINDOW_SECONDS
+        attempts = [stamp for stamp in state["attempts"] if stamp > floor]
+        if len(attempts) >= START_LIMIT:
+            record(paths, "needs_attention", attempts=attempts, reason="recovery_limit")
+            return 0
+        attempts.append(time.time())
+        record(paths, "starting", attempts=attempts)
+        # start_web_shell verifies the exact selected release again. The marker
+        # check above prohibits initial pairing and pre-Core setup on login.
+        session = start_web_shell(selection.spec, trusted_launch_sink=_deny_launch)
+        if session is None:
+            raise DesktopServiceError("interactive_setup_required")
+        with session:
+            record(paths, "running", attempts=attempts)
+            result = session.wait()
+        record(
+            paths,
+            "stopped" if result == 0 else "needs_attention",
+            attempts=attempts,
+            reason="" if result == 0 else "runtime_recovery_failed",
+        )
+    except KeyboardInterrupt:
+        with suppress(Exception):
+            record(paths, "stopped", attempts=attempts)
+    except Exception:
+        with suppress(Exception):
+            record(paths, "needs_attention", attempts=attempts, reason="startup_failed")
+    return 0

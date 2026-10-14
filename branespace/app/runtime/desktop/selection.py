@@ -1,0 +1,181 @@
+"""Exact installed release and home identity selected by the native operator."""
+
+from __future__ import annotations
+
+import hashlib
+import os
+import re
+import sys
+from dataclasses import dataclass
+from pathlib import Path
+
+from branespace.app.runtime.web_shell.processes import WebShellLaunchSpec
+from branespace.app.runtime.web_shell.release_custody import verify_web_shell_release
+from branespace.bootstrap.home.installed_runtime import load_installed_runtime_metadata
+
+from .files import DesktopServiceError, directory, json_bytes, read_json, write_bytes
+
+SCHEMA = "branespace.desktop_service.v1"
+_PATH_FIELDS = (
+    "compatibility_record_path",
+    "compatibility_lock_path",
+    "shell_archive_path",
+    "core_wheel_path",
+    "integration_contract_path",
+    "app_home",
+)
+
+
+def absolute(value: object) -> Path:
+    if type(value) is not str or not value or len(value) > 4096 or any(ord(c) < 32 for c in value):
+        raise DesktopServiceError("invalid_selection")
+    path = Path(value)
+    if not path.is_absolute() or path == path.parent or str(path) != os.path.normpath(value):
+        raise DesktopServiceError("invalid_selection")
+    return path
+
+
+@dataclass(frozen=True)
+class ServicePaths:
+    home: Path
+    user_home: Path
+
+    @property
+    def label(self) -> str:
+        key = hashlib.sha256(str(self.home).encode()).hexdigest()[:24]
+        return "ai.branespace.desktop." + key
+
+    @property
+    def directory(self) -> Path:
+        return self.user_home / "Library/Application Support/branespace/desktop" / self.label
+
+    @property
+    def selection(self) -> Path:
+        return self.directory / "selection.json"
+
+    @property
+    def state(self) -> Path:
+        return self.directory / "state.json"
+
+    @property
+    def plist(self) -> Path:
+        return self.user_home / "Library/LaunchAgents" / (self.label + ".plist")
+
+    def prepare(self) -> None:
+        directory(self.user_home)
+        for suffix in (
+            "Library",
+            "Library/Application Support",
+            "Library/Application Support/branespace",
+        ):
+            directory(self.user_home / suffix, create=True)
+        directory(self.directory.parent, private=True, create=True)
+        directory(self.directory, private=True, create=True)
+        directory(self.plist.parent, create=True)
+
+
+def paths_for(home: Path) -> ServicePaths:
+    if sys.platform != "darwin" or os.getuid() == 0:
+        raise DesktopServiceError("macos_user_required")
+    return ServicePaths(absolute(str(home)), Path.home().resolve())
+
+
+@dataclass(frozen=True)
+class DesktopSelection:
+    spec: WebShellLaunchSpec
+    installation_id: str
+    interpreter: Path
+
+    def payload(self) -> dict[str, object]:
+        return {
+            "schema": SCHEMA,
+            "installation_id": self.installation_id,
+            "interpreter": str(self.interpreter),
+            "release": {
+                **{key: str(getattr(self.spec, key)) for key in _PATH_FIELDS},
+                "expected_compatibility_record_sha256": self.spec.expected_compatibility_record_sha256,
+                "plugin_source_roots": [str(root) for root in self.spec.plugin_source_roots],
+            },
+        }
+
+    def require_home(self) -> None:
+        metadata = load_installed_runtime_metadata(self.spec.app_home)
+        if metadata is None or not metadata.initial_pairing_issued:
+            raise DesktopServiceError("interactive_setup_required")
+        if metadata.installation_id != self.installation_id:
+            raise DesktopServiceError("installation_changed")
+
+    def require_runtime(self) -> None:
+        self.require_home()
+        # Keep the virtualenv path: resolving a Python symlink would select its
+        # base interpreter and lose the installed environment.
+        if self.interpreter != Path(sys.executable).absolute():
+            raise DesktopServiceError("interpreter_changed")
+
+    def verify_release(self) -> None:
+        self.require_runtime()
+        verify_web_shell_release(
+            **{
+                key: getattr(self.spec, key)
+                for key in (*_PATH_FIELDS[:-1], "expected_compatibility_record_sha256")
+            }
+        )
+
+
+def select(spec: WebShellLaunchSpec) -> DesktopSelection:
+    if spec.rebind_origin or spec.storage_setup:
+        raise DesktopServiceError("interactive_setup_required")
+    metadata = load_installed_runtime_metadata(spec.app_home)
+    if metadata is None or not metadata.initial_pairing_issued:
+        raise DesktopServiceError("interactive_setup_required")
+    selection = DesktopSelection(spec, metadata.installation_id, Path(sys.executable).absolute())
+    # Roundtrip through the same closed parser used on automatic startup.
+    selection = parse(selection.payload())
+    selection.verify_release()
+    return selection
+
+
+def parse(payload: dict[str, object]) -> DesktopSelection:
+    if (
+        set(payload) != {"schema", "installation_id", "interpreter", "release"}
+        or payload["schema"] != SCHEMA
+    ):
+        raise DesktopServiceError("invalid_selection")
+    release = payload["release"]
+    if type(release) is not dict or set(release) != {
+        *_PATH_FIELDS,
+        "expected_compatibility_record_sha256",
+        "plugin_source_roots",
+    }:
+        raise DesktopServiceError("invalid_selection")
+    digest = release["expected_compatibility_record_sha256"]
+    if type(digest) is not str or not re.fullmatch(r"sha256:[0-9a-f]{64}", digest):
+        raise DesktopServiceError("invalid_selection")
+    roots = release["plugin_source_roots"]
+    if type(roots) is not list or len(roots) > 32:
+        raise DesktopServiceError("invalid_selection")
+    identity = payload["installation_id"]
+    if type(identity) is not str or not re.fullmatch(
+        r"[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}", identity
+    ):
+        raise DesktopServiceError("invalid_selection")
+    return DesktopSelection(
+        WebShellLaunchSpec(
+            **{key: absolute(release[key]) for key in _PATH_FIELDS},
+            expected_compatibility_record_sha256=digest,
+            plugin_source_roots=tuple(absolute(root) for root in roots),
+        ),
+        identity,
+        absolute(payload["interpreter"]),
+    )
+
+
+def load(paths: ServicePaths) -> DesktopSelection:
+    result = parse(read_json(paths.selection))
+    if result.spec.app_home != paths.home:
+        raise DesktopServiceError("installation_changed")
+    return result
+
+
+def save(paths: ServicePaths, selection: DesktopSelection) -> None:
+    write_bytes(paths.selection, json_bytes(selection.payload()))

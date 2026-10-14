@@ -20,6 +20,9 @@ Normative companion: docs/adr/companions/2026-09-05-local-shell-browser-binding-
 Owner-directed in-place amendment, 2026-09-21: replace the initial concurrent-presenter admission cap
 with expiry- and issuance-rate-bounded retention so ordinary browser use cannot exhaust page access.
 
+Owner-approved in-place amendment, 2026-10-14: personal OS-user login startup wraps
+the installed supervisor, superseding the packaging deferral without changing browser authority.
+
 Amends: ADR-040, ADR-042, ADR-126
 
 Builds on ADR-074, ADR-122, ADR-123, ADR-134, ADR-147, and ADR-153.
@@ -46,15 +49,11 @@ ordinary execution, browser authority and per-effect permissions remain exact.
 
 ## Context
 
-ADR-040's bearer and ADR-042's launch authority expire with their Core process.
-A disposable page must recover after sleep or restart without destroying open
-views. Several browser profiles need independent authority to the same local
-home. Ordinary loopback reachability must not mint trusted access.
+ADR-040's bearer and ADR-042's launch authority expire with their Core process. Disposable pages must recover after sleep or restart without destroying views.
+Browser profiles need independent authority to the same local home. Ordinary loopback reachability must not mint trusted access.
 
-A stable origin and durable asymmetric browser binding meet that need. This
-choice changes installation identity, credential custody, HTTP authority, and
-process topology, satisfying the admission gate. Native wrappers, repeated
-trusted launches, and persisted bearer material have different tradeoffs.
+A stable origin and durable asymmetric browser binding meet that need. Changing installation identity, credential custody, HTTP authority and process topology satisfies the admission gate.
+Native wrappers, repeated trusted launches and persisted bearer material have different tradeoffs.
 
 ## Decision
 
@@ -65,10 +64,9 @@ One Branespace home owns one non-secret `installation_id` and one Shell origin:
 ```text
 http://127.0.0.1:<persisted OS-assigned port>
 ```
-The supervisor acquires one per-home runtime lock. On first launch it binds an actual listener to
-`127.0.0.1:0`, retains it, reads the assigned port, and atomically persists installation metadata before
-passing the bound listener to the Shell child. Later launches bind exactly the persisted port. A conflict
-fails closed; it never silently selects another origin.
+The supervisor acquires one per-home runtime lock. On first launch it binds an actual listener to `127.0.0.1:0` and retains it,
+reads the assigned port, and atomically persists installation metadata before passing the bound listener to the Shell child.
+Later launches bind exactly the persisted port. A conflict fails closed; it never silently selects another origin.
 
 The supervisor separately binds and retains the private Core listener and keeps
 both listeners across bounded child restart. A duplicate ordinary invocation
@@ -84,7 +82,20 @@ shell.pair  -> create one explicit short-lived trusted browser launch
 An explicit OS-user-authorized origin-rebind recovery may select another
 OS-assigned port, preserve Core-owned data, revoke every old-origin binding, and
 require fresh pairing. Stable-listener custody is an installed-runtime concern;
-daemon launch at machine login remains later packaging work.
+OS-user login startup follows the personal desktop profile below.
+
+### Personal desktop startup (2026-10-14 amendment)
+
+Personal OS-user login startup wraps this supervisor with an exact release and
+prepared installation identity. The OS manager owns bounded outer recovery; it
+cannot reset exhausted child recovery. Known startup or settlement failure stops
+for explicit recovery. Private operational registration/status is not domain truth.
+Automatic startup never opens a browser, issues pairing, initializes storage,
+changes databases or resumes unaccepted effects. Interactive setup and the initial
+pairing marker precede registration. Open starts or attaches and opens the stable
+non-secret origin; pairing remains explicit. Changed identity/release requires
+re-registration. Removal retains the Core home and bindings. Managed boot-before-login
+service authority remains with ADR-174; no kernel service or companion is added.
 
 ### One Durable Credential Per Browser Profile
 
@@ -93,13 +104,11 @@ ECDSA P-256 private `CryptoKey` in the Shell origin's IndexedDB. Core durably st
 canonical 91-byte SPKI public key and event-backed binding lifecycle. Several bindings may share the
 same installation, origin, and `local.node.operator`; none of those tuples is unique.
 
-The private key is neither exported nor routinely rotated. A binding remains active until explicit revocation,
-browser key loss, installation identity replacement, deliberate origin rebind, or explicit future credential migration.
+The private key is neither exported nor routinely rotated. A binding remains active until explicit revocation, browser key loss, installation identity replacement, deliberate origin rebind, or explicit future credential migration.
 A transactionally enforced active-binding quota is tunable; sixteen is the initial default, not an architecture constant.
 
-This binding is installation-scoped browser authority, not a Connection, secret-vault entry, account,
-human identity, plugin principal, permission grant, or durable bearer. Every paired browser accesses
-the same Core-owned home; tab state, layout, drafts, scroll, iframes, and ADR-134/ADR-153 composition remain disposable.
+This binding is installation-scoped browser authority, not a Connection, secret-vault entry, account, human identity, plugin principal, permission grant, or durable bearer.
+Every paired browser accesses the same Core-owned home; tab state, layout, drafts, scroll, iframes, and ADR-134/ADR-153 composition remain disposable.
 
 ### Qualified Cryptographic Contract
 
@@ -279,22 +288,13 @@ compromise remain outside the local-personal threat boundary.
 
 ## Alternatives Considered
 
-- **Persist bearer/presenter authority or the rotating HMAC reattachment key.**
-  Rejected: durable shared secrets undermine binding-specific provenance and
-  revocation, and reattachment still requires a stable origin.
-- **Use one binding per origin or installation.** Rejected because independent
-  browser profiles need separate key custody, provenance, quotas, and revocation.
-- **Mint a launch on every ordinary open.** Rejected because loopback process
-  invocation and duplicate starts are not explicit trust decisions.
-- **Destroy and rebuild composition whenever authority changes.** Rejected
-  because ephemeral credential object identity is not durable view ownership.
+- Persisting bearer/presenter authority or rotating HMAC material undermines binding-specific provenance/revocation and still needs a stable origin.
+- One binding per origin/installation loses independent browser-profile keys, provenance, quotas and revocation.
+- Minting authority on ordinary open conflates duplicate invocation with an explicit trust decision.
+- Rebuilding composition on authority changes mistakes ephemeral credential identity for durable view ownership.
 
 ## Consequences
 
-An installed Branespace home can keep one stable Shell origin, recover page authority after browser
-or Core restart without an old bearer, retain views during transient loss, and pair or revoke browser
-profiles independently while all meaningful data remains Core-owned.
-
-The cost is a per-home supervisor/control boundary, one durable public-key projection and event lifecycle,
-strict challenge/coordinator machinery, browser IndexedDB/WebCrypto custody, a richer Shell authority state
-machine, and explicit origin-conflict recovery. Daemon packaging, Windows control IPC, portable selective export, hostile-native-process defense, and immediate per-binding revocation of already bearer-admitted ordinary commands remain separate later work.
+Installed homes retain stable origins, recover authority without an old bearer, preserve views through transient loss and pair/revoke profiles independently while meaningful data remains Core-owned.
+This requires per-home supervision, public-key projections/events, strict challenges/coordinators, IndexedDB/WebCrypto custody and origin-conflict recovery.
+Windows IPC, portable selective export, hostile-native-process defense and immediate revocation of already bearer-admitted commands remain later work.

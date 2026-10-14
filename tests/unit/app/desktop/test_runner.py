@@ -1,0 +1,91 @@
+import signal
+import time
+import unittest
+from dataclasses import replace
+from unittest.mock import MagicMock, patch
+
+from branespace.app.runtime.desktop import runner
+from branespace.app.runtime.desktop.files import DesktopServiceError, write_bytes
+from tests.unit.app.desktop.fixtures import prepared
+
+
+class DesktopRunnerTests(unittest.TestCase):
+    def test_automatic_start_rejects_a_different_python_environment(self):
+        paths, selected = prepared(self)
+        changed = replace(selected, interpreter=paths.directory / "different-python")
+        with (
+            patch.object(runner, "load", return_value=changed),
+            patch.object(runner, "start_web_shell") as start,
+        ):
+            self.assertEqual(runner.run(paths), 0)
+        start.assert_not_called()
+        self.assertEqual(runner.read_state(paths)["reason"], "startup_failed")
+
+    def test_quiet_start_uses_supervisor_and_restores_signal_handler(self):
+        paths, selected = prepared(self)
+        session = MagicMock()
+        session.wait.return_value = 0
+        prior = signal.getsignal(signal.SIGTERM)
+        with patch.object(runner, "start_web_shell", return_value=session) as start:
+            self.assertEqual(runner.run(paths), 0)
+        self.assertEqual(signal.getsignal(signal.SIGTERM), prior)
+        self.assertEqual(start.call_args.args, (selected.spec,))
+        self.assertNotIn("setup_launch_sink", start.call_args.kwargs)
+        with self.assertRaisesRegex(DesktopServiceError, "interactive_setup_required"):
+            start.call_args.kwargs["trusted_launch_sink"]("secret launch")
+        session.__exit__.assert_called_once()
+        self.assertEqual(runner.read_state(paths)["state"], "stopped")
+
+    def test_child_recovery_exhaustion_does_not_restart_outer_service(self):
+        paths, _selected = prepared(self)
+        session = MagicMock()
+        session.wait.return_value = 1
+        with patch.object(runner, "start_web_shell", return_value=session):
+            # Exit 0 intentionally tells launchd not to reset the exhausted
+            # inner supervisor by launching another one indefinitely.
+            self.assertEqual(runner.run(paths), 0)
+        self.assertEqual(runner.read_state(paths)["reason"], "runtime_recovery_failed")
+
+    def test_later_login_does_not_clear_a_recorded_failure(self):
+        paths, _selected = prepared(self)
+        for reason in ("startup_failed", "runtime_recovery_failed", "recovery_limit"):
+            with self.subTest(reason=reason):
+                runner.record(paths, "needs_attention", attempts=[1], reason=reason)
+                with patch.object(runner, "start_web_shell") as start:
+                    self.assertEqual(runner.run(paths), 0)
+                start.assert_not_called()
+                self.assertEqual(runner.read_state(paths)["reason"], reason)
+
+    def test_outer_crash_attempts_survive_process_replacement_and_are_bounded(self):
+        paths, _selected = prepared(self)
+        stamps = [time.time()] * runner.START_LIMIT
+        runner.record(paths, "starting", attempts=stamps)
+        with patch.object(runner, "start_web_shell") as start:
+            self.assertEqual(runner.run(paths), 0)
+            start.assert_not_called()
+        self.assertEqual(runner.read_state(paths)["reason"], "recovery_limit")
+
+    def test_startup_exception_is_retained_without_private_exception_text(self):
+        paths, _selected = prepared(self)
+        with patch.object(
+            runner, "start_web_shell", side_effect=ValueError("private-handoff-canary")
+        ):
+            self.assertEqual(runner.run(paths), 0)
+        self.assertEqual(runner.read_state(paths)["reason"], "startup_failed")
+        self.assertNotIn("canary", paths.state.read_text())
+
+    def test_sigterm_during_ready_wait_settles_session(self):
+        paths, _selected = prepared(self)
+        session = MagicMock()
+        session.wait.side_effect = KeyboardInterrupt
+        with patch.object(runner, "start_web_shell", return_value=session):
+            self.assertEqual(runner.run(paths), 0)
+        session.__exit__.assert_called_once()
+        self.assertEqual(runner.read_state(paths)["state"], "stopped")
+
+    def test_corrupt_budget_does_not_reset_and_launch(self):
+        paths, _selected = prepared(self)
+        write_bytes(paths.state, b'{"attempts": "invalid"}')
+        with patch.object(runner, "start_web_shell") as start:
+            self.assertEqual(runner.run(paths), 0)
+            start.assert_not_called()

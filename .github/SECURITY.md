@@ -295,6 +295,12 @@ Branespace is currently a local-first, same-user, trusted-host system:
 - The supported HTTP node binds to loopback. Remote exposure, Core-managed TLS,
   and a hostile network boundary are not supported. ADR-170's signed push ingress
   for channel plugins is the one exception; see the Teams channel entry.
+- Personal desktop login startup wraps the existing installed supervisor as the
+  same OS user. Registration pins one prepared installation and exact release;
+  automatic startup neither issues browser pairing nor initializes storage.
+  Known failures and exhausted recovery stop for explicit attention. Registration,
+  retry accounting and bounded status are private local operational files, never
+  credentials or canonical domain truth. Removing the service retains user data.
 - An installed home uses one stable `127.0.0.1` Shell Origin and may pair
   several browser profiles independently. Each profile keeps one
   non-extractable ECDSA P-256 private key in origin-scoped IndexedDB; Core stores

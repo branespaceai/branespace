@@ -381,9 +381,9 @@ def _run_serve(args, *, server_runner, app_home, plugin_source_roots, setup):
 
 
 def owns_native_runtime_admission(args: argparse.Namespace) -> bool:
-    """These native owners route setup before taking ordinary Core custody."""
+    """Native owners compose admission; lifecycle controls do not open storage."""
     return (args.command == "serve" and getattr(args, "shell_url", None) is not None) or (
-        args.command == "shell" and getattr(args, "shell_command", None) == "launch"
+        args.command == "shell" and getattr(args, "shell_command", None) in {"launch", "service"}
     )
 
 

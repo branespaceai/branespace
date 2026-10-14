@@ -594,6 +594,8 @@ Memory content, raw computer output, or live handoff tokens in reports.
   reporting, daily token usage, and database-independent Core boundaries.
 - [Release operations](docs/release/README.md) — installation, verification,
   recovery, and versioned operator contracts.
+- [Personal desktop lifecycle](docs/design/platforms/personal-desktop-lifecycle.md)
+  — macOS login-service commands and their current R&D evidence limits.
 - [Web Shell development](shell/web/README.md) — the separate local frontend
   development loop.
 - [Web Shell UX conventions](shell/web/src/brane_uikit/docs/web-shell-ux.md) —

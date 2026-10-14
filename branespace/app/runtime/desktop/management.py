@@ -1,0 +1,137 @@
+"""Native operator lifecycle for one personal desktop LaunchAgent."""
+
+from __future__ import annotations
+
+import time
+
+from branespace.app.runtime.web_shell.control import (
+    WebShellControlRequest,
+    WebShellControlUnavailableError,
+    request_installed_runtime_control,
+)
+from branespace.app.runtime.web_shell.processes import WebShellLaunchSpec
+
+from .files import DesktopServiceError, is_locked, locked, read_bytes
+from .launchd import LaunchAgent
+from .runner import read_state, record
+from .selection import ServicePaths, load, save, select
+
+
+def _origin(paths: ServicePaths) -> str | None:
+    try:
+        result = request_installed_runtime_control(
+            paths.home, WebShellControlRequest.create("status")
+        )
+    except WebShellControlUnavailableError:
+        return None
+    if result.state != "ok":
+        return None
+    return result.shell_origin
+
+
+def _runner_active(paths: ServicePaths) -> bool:
+    return is_locked(paths.directory / "runner.lock")
+
+
+def install(paths: ServicePaths, spec: WebShellLaunchSpec) -> dict[str, object]:
+    selection = select(spec)
+    if spec.app_home != paths.home:
+        raise DesktopServiceError("installation_changed")
+    paths.prepare()
+    with locked(paths.directory / "operator.lock"):
+        if _origin(paths) and not _runner_active(paths):
+            raise DesktopServiceError("foreground_runtime_active")
+        save(paths, selection)
+        agent = LaunchAgent(paths)
+        agent.publish(selection)
+        return _start(paths, agent)
+
+
+def start(paths: ServicePaths) -> dict[str, object]:
+    with locked(paths.directory / "operator.lock"):
+        return _start(paths, LaunchAgent(paths))
+
+
+def _start(paths: ServicePaths, agent: LaunchAgent) -> dict[str, object]:
+    selection = load(paths)
+    selection.verify_release()
+    agent.require_definition(selection)
+    active = _runner_active(paths)
+    origin = _origin(paths)
+    if origin and not active:
+        raise DesktopServiceError("foreground_runtime_active")
+    if not active:
+        record(paths, "stopped", attempts=[])
+        agent.start()
+    _wait_ready(paths)
+    result = status(paths)
+    if result["state"] != "running" or not result["origin"]:
+        raise DesktopServiceError("service_start_unverified")
+    return result
+
+
+def _wait_ready(paths: ServicePaths, *, timeout: float = 65) -> str:
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        origin = _origin(paths)
+        if origin and _runner_active(paths):
+            return origin
+        state = read_state(paths)
+        if state["state"] == "needs_attention":
+            raise DesktopServiceError("service_needs_attention")
+        time.sleep(0.2)
+    raise DesktopServiceError("service_start_unverified")
+
+
+def status(paths: ServicePaths) -> dict[str, object]:
+    selection = load(paths)
+    agent = LaunchAgent(paths)
+    agent.require_definition(selection)
+    selection.require_home()
+    registered = agent.registered()
+    active = _runner_active(paths)
+    origin = _origin(paths) if active else None
+    observation = read_state(paths)
+    state = "running" if origin else "starting" if active else "stopped"
+    if not active and observation["state"] == "needs_attention":
+        state = "needs_attention"
+    reason = observation["reason"] if state == "needs_attention" else ""
+    if not active and observation["state"] in {"starting", "running"}:
+        state, reason = "needs_attention", "interrupted_start"
+    return {
+        "state": state,
+        "registered": registered,
+        "start_at_login": True,
+        "origin": origin,
+        "reason": reason,
+    }
+
+
+def stop(paths: ServicePaths) -> None:
+    with locked(paths.directory / "operator.lock"):
+        _stop(paths)
+
+
+def _stop(paths: ServicePaths) -> None:
+    selection = load(paths)
+    agent = LaunchAgent(paths)
+    agent.require_definition(selection)
+    agent.stop()
+    deadline = time.monotonic() + 240
+    while _runner_active(paths):
+        if time.monotonic() >= deadline:
+            raise DesktopServiceError("service_stop_unverified")
+        time.sleep(0.1)
+
+
+def remove(paths: ServicePaths) -> None:
+    with locked(paths.directory / "operator.lock"):
+        _stop(paths)
+        # Keep the lock directory so a concurrent native caller cannot create a
+        # different lock inode. No Core home, installed artifact or binding is removed.
+        for path in (paths.plist, paths.selection, paths.state):
+            try:
+                read_bytes(path)
+            except FileNotFoundError:
+                continue
+            path.unlink()

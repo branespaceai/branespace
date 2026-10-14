@@ -44,14 +44,10 @@ def register_web_shell_parsers(
         "launch",
         help="Verify and supervise one production Web Shell release.",
     )
-    add_home_argument(launch_parser)
-    add_plugin_source_roots_argument(launch_parser)
-    launch_parser.add_argument("--shell-artifact", type=Path, required=True)
-    launch_parser.add_argument("--shell-compatibility", type=Path, required=True)
-    launch_parser.add_argument(
-        "--expected-shell-compatibility-sha256",
-        required=True,
-        help="Exact authenticated sha256:<hex> digest of the compatibility record.",
+    add_release_arguments(
+        launch_parser,
+        add_home_argument=add_home_argument,
+        add_plugin_source_roots_argument=add_plugin_source_roots_argument,
     )
     launch_parser.add_argument(
         "--rebind-origin",
@@ -68,9 +64,6 @@ def register_web_shell_parsers(
         action="store_true",
         help="Explicitly open database setup for an interrupted or existing home.",
     )
-    launch_parser.add_argument("--core-compatibility-lock", type=Path, required=True)
-    launch_parser.add_argument("--core-wheel", type=Path, required=True)
-    launch_parser.add_argument("--integration-contract", type=Path, required=True)
     launch_parser.add_argument(
         "--browser",
         choices=WEB_SHELL_CONTROL_BROWSER_TARGETS,
@@ -116,15 +109,32 @@ def register_web_shell_parsers(
     add_home_argument(shutdown_parser)
     shutdown_parser.set_defaults(func=run_web_shell_shutdown)
 
+    from branespace.app.cli.commands.desktop.service import register_service_parsers
 
-def run_web_shell_launch(args: argparse.Namespace) -> int:
-    if args.rebind_origin != args.confirm_origin_rebind:
-        print("Production Web Shell origin rebind requires explicit confirmation.", file=sys.stderr)
-        return 1
-    if args.storage_setup and args.rebind_origin:
-        print("Database setup and origin rebind require separate launches.", file=sys.stderr)
-        return 1
-    spec = WebShellLaunchSpec(
+    register_service_parsers(
+        shell_commands,
+        add_home_argument=add_home_argument,
+        add_plugin_source_roots_argument=add_plugin_source_roots_argument,
+    )
+
+
+def add_release_arguments(parser, *, add_home_argument, add_plugin_source_roots_argument) -> None:
+    add_home_argument(parser)
+    add_plugin_source_roots_argument(parser)
+    parser.add_argument("--shell-artifact", type=Path, required=True)
+    parser.add_argument("--shell-compatibility", type=Path, required=True)
+    parser.add_argument(
+        "--expected-shell-compatibility-sha256",
+        required=True,
+        help="Exact authenticated sha256:<hex> digest of the compatibility record.",
+    )
+    parser.add_argument("--core-compatibility-lock", type=Path, required=True)
+    parser.add_argument("--core-wheel", type=Path, required=True)
+    parser.add_argument("--integration-contract", type=Path, required=True)
+
+
+def launch_spec_from_args(args: argparse.Namespace) -> WebShellLaunchSpec:
+    return WebShellLaunchSpec(
         compatibility_record_path=_absolute(args.shell_compatibility),
         expected_compatibility_record_sha256=args.expected_shell_compatibility_sha256,
         compatibility_lock_path=_absolute(args.core_compatibility_lock),
@@ -133,9 +143,19 @@ def run_web_shell_launch(args: argparse.Namespace) -> int:
         integration_contract_path=_absolute(args.integration_contract),
         app_home=resolve_home(args.home),
         plugin_source_roots=tuple(_absolute(root) for root in plugin_source_roots_from_args(args)),
-        rebind_origin=args.rebind_origin,
-        storage_setup=args.storage_setup,
+        rebind_origin=getattr(args, "rebind_origin", False),
+        storage_setup=getattr(args, "storage_setup", False),
     )
+
+
+def run_web_shell_launch(args: argparse.Namespace) -> int:
+    if args.rebind_origin != args.confirm_origin_rebind:
+        print("Production Web Shell origin rebind requires explicit confirmation.", file=sys.stderr)
+        return 1
+    if args.storage_setup and args.rebind_origin:
+        print("Database setup and origin rebind require separate launches.", file=sys.stderr)
+        return 1
+    spec = launch_spec_from_args(args)
     try:
         if args.rebind_origin:
             _request_running_origin_rebind(spec.app_home)

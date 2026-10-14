@@ -1,0 +1,90 @@
+import contextlib
+import io
+import unittest
+from unittest.mock import patch
+
+from branespace.app.cli.main import main, parse_args
+from branespace.app.runtime.desktop.files import DesktopServiceError
+from branespace.app.runtime.desktop.runner import read_state
+from tests.unit.app.desktop.fixtures import prepared
+
+
+class DesktopCliTests(unittest.TestCase):
+    def test_real_quiet_entry_owns_failure_without_global_storage_admission(self):
+        paths, _selected = prepared(self)
+        output, error = io.StringIO(), io.StringIO()
+        with (
+            patch("branespace.app.cli.commands.desktop.service.paths_for", return_value=paths),
+            patch("branespace.bootstrap.storage.runtime.personal_storage_runtime") as storage,
+            contextlib.redirect_stdout(output),
+            contextlib.redirect_stderr(error),
+        ):
+            self.assertEqual(main(["shell", "service", "run", "--home", str(paths.home)]), 0)
+        storage.assert_not_called()
+        self.assertEqual(read_state(paths)["reason"], "startup_failed")
+        self.assertEqual(output.getvalue(), "")
+        self.assertEqual(error.getvalue(), "")
+        self.assertEqual(list((paths.home / "data").iterdir()), [])
+
+    def test_status_and_removal_remain_available_without_opening_the_database(self):
+        paths, _selected = prepared(self)
+        for action in ("status", "stop", "remove"):
+            with (
+                self.subTest(action=action),
+                patch("branespace.app.cli.commands.desktop.service.paths_for", return_value=paths),
+                patch("branespace.bootstrap.storage.runtime.personal_storage_runtime") as storage,
+                patch("branespace.app.runtime.desktop.management." + action, return_value={}),
+                contextlib.redirect_stdout(io.StringIO()),
+            ):
+                self.assertEqual(main(["shell", "service", action, "--home", str(paths.home)]), 0)
+                storage.assert_not_called()
+
+    def test_open_starts_and_uses_only_returned_nonsecret_origin(self):
+        stdout = io.StringIO()
+        with (
+            patch("branespace.app.cli.commands.desktop.service.paths_for"),
+            patch(
+                "branespace.app.runtime.desktop.management.start",
+                return_value={"origin": "http://127.0.0.1:49152", "state": "running"},
+            ),
+            patch("branespace.app.cli.commands.common.web_shell._open_browser_url") as open_url,
+            contextlib.redirect_stdout(stdout),
+        ):
+            self.assertEqual(main(["shell", "service", "open", "--browser", "safari"]), 0)
+        open_url.assert_called_once_with("http://127.0.0.1:49152", browser="safari")
+        self.assertNotIn("handoff", stdout.getvalue())
+
+    def test_closed_install_parser_requires_release_selection(self):
+        args = parse_args(
+            [
+                "shell",
+                "service",
+                "install",
+                "--shell-artifact",
+                "/tmp/shell.tar.gz",
+                "--shell-compatibility",
+                "/tmp/record.json",
+                "--core-wheel",
+                "/tmp/core.whl",
+                "--core-compatibility-lock",
+                "/tmp/lock.json",
+                "--integration-contract",
+                "/tmp/contract.md",
+                "--expected-shell-compatibility-sha256",
+                "sha256:" + "1" * 64,
+            ]
+        )
+        self.assertEqual(args.service_action, "install")
+        self.assertFalse(hasattr(args, "storage_setup"))
+
+    def test_errors_never_echo_private_causes(self):
+        error = io.StringIO()
+        with (
+            patch(
+                "branespace.app.cli.commands.desktop.service.paths_for",
+                side_effect=DesktopServiceError("private-handoff-canary"),
+            ),
+            contextlib.redirect_stderr(error),
+        ):
+            self.assertEqual(main(["shell", "service", "status"]), 1)
+        self.assertNotIn("canary", error.getvalue())
