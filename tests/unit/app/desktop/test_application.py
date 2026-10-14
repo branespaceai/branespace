@@ -116,7 +116,7 @@ class DesktopApplicationTests(unittest.TestCase):
         paths, selected = prepared(self)
         changed = replace(selected.spec, expected_compatibility_record_sha256="sha256:" + "b" * 64)
         with self.assertRaisesRegex(DesktopServiceError, "registration_changed"):
-            application.observation(paths, changed)
+            application.open_running(paths, changed, open_url=Mock())
 
     def test_status_without_service_never_opens_storage(self):
         paths, selected = self.unregistered()

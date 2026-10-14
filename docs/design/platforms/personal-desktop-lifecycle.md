@@ -923,6 +923,36 @@ limitations remain, and no compatibility lock or dependent repository was repinn
 Clean-machine behavior, actual logout/reboot, other database providers, interrupted
 native review, app replacement and signing/notarization remain unqualified.
 
+### Explicit installed-app handoff (R&D, 2026-10-14)
+
+An app already replaced at its existing installation path can now offer **Review
+app update…** when its exact release differs from the saved service registration.
+The native confirmation binds the inspected old and new selections. It accepts
+only an unchanged home, installation identity, interpreter path, release-input
+paths and plugin-source roots; moving the app or changing those coordinates is
+outside this bounded transition. Status does not select a release or open storage.
+
+The private `update-review` action verifies the candidate before stopping the old
+service, settles foreground Core, rechecks the selection and release, persists an
+attention hold, then atomically replaces the saved release selection. The launchd
+definition stays unchanged. If publication is interrupted, the old or new selection
+remains held; neither login nor ordinary Open/Start clears this hold. A second
+invocation with an obsolete confirmation cannot choose another release.
+
+The existing browser storage review owns any separately confirmed migration.
+Closing it leaves a native **Finish reviewing this update** state with **Review
+storage…** available. Browser continuation then offers **Resume background
+startup**. Resume verifies the current release and selected storage and settles
+foreground Core under the same operator lock before clearing the hold and starting
+the service. It preserves browser pairing and installation/origin identity; no
+ordinary effects are replayed.
+
+This implements the registration handoff after app replacement, not the download
+or file-replacement operation itself. It does not authenticate new downloads,
+handle package-manager ownership, change other instances' registrations, undo a
+database migration, or provide automatic rollback. A full installer/updater still
+needs to coordinate stopped app replacement before invoking this path.
+
 ### Remaining work
 
 1. Repeat the installed permission/conversation workflow on a clean machine.

@@ -108,8 +108,8 @@ class DesktopStorageReviewTests(unittest.TestCase):
             ),
             patch.object(
                 application.management,
-                "start",
-                side_effect=lambda _: phases.append("start") or {"state": "running"},
+                "_start",
+                side_effect=lambda *_: phases.append("start") or {"state": "running"},
             ),
         ):
             self.assertEqual(
@@ -135,7 +135,7 @@ class DesktopStorageReviewTests(unittest.TestCase):
                     if phase == "settle"
                     else None,
                 ) as stop,
-                patch.object(application.management, "start") as start,
+                patch.object(application.management, "_start") as start,
                 self.assertRaises(RuntimeError),
             ):
                 application.resume_background(paths, selected.spec)
@@ -148,7 +148,7 @@ class DesktopStorageReviewTests(unittest.TestCase):
         paths.selection.unlink()
         with (
             patch.object(application, "select_core_storage") as storage,
-            patch.object(application.management, "start") as start,
+            patch.object(application.management, "_start") as start,
             self.assertRaisesRegex(DesktopServiceError, "service_registration_required"),
         ):
             application.resume_background(paths, selected.spec)

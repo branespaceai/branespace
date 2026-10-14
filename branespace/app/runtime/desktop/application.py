@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import re
 import sys
 from collections.abc import Callable
@@ -21,10 +22,11 @@ from branespace.app.runtime.web_shell.release_custody import verify_web_shell_re
 from branespace.app.runtime.web_shell.supervisor import wait_for_web_shell_runtime_exit
 from branespace.bootstrap.home.installed_runtime import load_installed_runtime_metadata
 
-from . import management
+from . import management, runner
 from .catalog import catalog_roots
-from .files import DesktopServiceError, directory, read_json
-from .selection import ServicePaths, load, select
+from .files import DesktopServiceError, directory, json_bytes, locked, read_json, write_bytes
+from .launchd import LaunchAgent
+from .selection import DesktopSelection, ServicePaths, load, select
 
 APP_SCHEMA = "branespace.desktop_app.v1"
 RELEASE_FILES = {
@@ -81,13 +83,27 @@ def require_same_selection(paths: ServicePaths, spec: WebShellLaunchSpec) -> boo
 
 def observation(paths: ServicePaths, spec: WebShellLaunchSpec) -> dict[str, object]:
     """Status never initializes storage or opens the selected database."""
-    if require_same_selection(paths, spec):
+    try:
+        registered = require_same_selection(paths, spec)
+    except DesktopServiceError as error:
+        if str(error) != "registration_changed":
+            raise
+        old, replacement = _update_selection(paths, spec)
+        return {
+            "state": "app_update_required",
+            "reason": "",
+            "start_at_login": True,
+            "expected_update": _update_digest(old, replacement),
+        }
+    if registered:
         result = management.status(paths)
         if result["state"] not in {"running", "starting"} and running_origin(paths):
             # Explicit storage review may have continued into a foreground Core
             # while the registered login job is stopped. Opening must attach to
             # it; only the operator's Resume action hands it back to launchd.
             result = {**result, "state": "foreground", "reason": ""}
+        elif result["reason"] == runner.UPDATE_REVIEW_PENDING:
+            result = {**result, "state": "update_review_required"}
         return {key: result[key] for key in ("state", "reason", "start_at_login")}
     origin = running_origin(paths)
     config = paths.home / "config"
@@ -154,10 +170,66 @@ def resume_background(paths: ServicePaths, spec: WebShellLaunchSpec) -> dict[str
     """Explicitly return a reviewed instance to its unchanged login registration."""
     if not require_same_selection(paths, spec):
         raise DesktopServiceError("service_registration_required")
-    select(spec)  # Exact installed release/home, before stopping the foreground.
-    select_core_storage(paths.home)  # Failed or unsettled maintenance cannot finish.
-    stop_foreground(paths)
-    return management.start(paths)
+    with locked(paths.directory / "operator.lock"):
+        if not require_same_selection(paths, spec):
+            raise DesktopServiceError("service_registration_required")
+        select(spec)  # Exact installed release/home, before stopping the foreground.
+        select_core_storage(paths.home)  # Failed or unsettled maintenance cannot finish.
+        stop_foreground(paths)
+        if runner.read_state(paths)["reason"] == runner.UPDATE_REVIEW_PENDING:
+            runner.record(paths, "stopped", attempts=[])
+        return management._start(paths, LaunchAgent(paths))
+
+
+def _update_selection(
+    paths: ServicePaths, spec: WebShellLaunchSpec
+) -> tuple[DesktopSelection, DesktopSelection]:
+    old = load(paths)
+    old.require_runtime()
+    # This bounded handoff changes only the release envelope at the same paths.
+    # Moved apps, catalogs, homes and interpreters need a different explicit flow.
+    if (
+        spec == old.spec
+        or replace(
+            old.spec,
+            expected_compatibility_record_sha256=spec.expected_compatibility_record_sha256,
+        )
+        != spec
+    ):
+        raise DesktopServiceError("registration_changed")
+    LaunchAgent(paths).require_definition(old)
+    return old, replace(old, spec=spec)
+
+
+def _update_digest(old: DesktopSelection, replacement: DesktopSelection) -> str:
+    return hashlib.sha256(
+        json_bytes({"old": old.payload(), "replacement": replacement.payload()})
+    ).hexdigest()
+
+
+def app_update_review_spec(
+    paths: ServicePaths, spec: WebShellLaunchSpec, *, expected_update: str | None
+) -> WebShellLaunchSpec:
+    """Explicitly re-register a replaced app, then enter existing storage review."""
+    if type(expected_update) is not str or not re.fullmatch(r"[0-9a-f]{64}", expected_update):
+        raise DesktopServiceError("update_selection_changed")
+    with locked(paths.directory / "operator.lock"):
+        old, replacement = _update_selection(paths, spec)
+        if _update_digest(old, replacement) != expected_update:
+            raise DesktopServiceError("update_selection_changed")
+        replacement.verify_release()
+        management._stop(paths)
+        stop_foreground(paths)
+        # Settlement may take time: do not publish against changed installation
+        # identity, source files, or an out-of-band registration replacement.
+        if load(paths) != old:
+            raise DesktopServiceError("update_selection_changed")
+        replacement.verify_release()
+        # Persist the stop latch first. Interrupted publication leaves either
+        # old or new selection held, never a new selection eligible for login.
+        runner.record(paths, "needs_attention", attempts=[], reason=runner.UPDATE_REVIEW_PENDING)
+        write_bytes(paths.selection, json_bytes(replacement.payload()), replace=True)
+    return replace(spec, storage_setup=True)
 
 
 def enable_background(paths: ServicePaths, spec: WebShellLaunchSpec) -> dict[str, object]:

@@ -33,6 +33,10 @@ _MESSAGES = {
         "Startup is not confirmed. Check shell service status; the request may still be in progress."
     ),
     "service_stop_unverified": "Shutdown is not confirmed. The registration and instance data have been retained.",
+    "update_review_required": (
+        "App-update review is unfinished. Open the installed app, review storage, "
+        "then explicitly resume background startup."
+    ),
     "service_operation_unverified": (
         "macOS did not confirm the operation. Check shell service status before retrying."
     ),

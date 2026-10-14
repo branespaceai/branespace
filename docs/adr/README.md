@@ -1119,6 +1119,13 @@ ADR-162 already owns installed-runtime identity/listeners and ADR-164 owns child
 rollover; no independent owner or new ADR number is needed. Managed boot-before-login
 service authority remains with ADR-174.
 
+Its same-day re-registration clarification binds explicit personal app-update
+review to the inspected old/new selections at unchanged installation paths and
+identity. Verification and settled shutdown precede atomic replacement; a private
+attention hold blocks login and ordinary Open/Start until explicit, storage-checked
+resume. ADR-175 still owns maintenance. No download trust, app file replacement,
+effect replay, rollback, new ADR identity or companion is introduced.
+
 ADR-162's 2026-10-14 packaging clarification makes the prepared personal runtime's
 pinned public TLS roots explicit at application entry and clean-exec child launch.
 Missing prepared trust fails closed, and connection-specific CA configuration

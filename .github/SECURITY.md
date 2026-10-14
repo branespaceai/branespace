@@ -301,6 +301,11 @@ Branespace is currently a local-first, same-user, trusted-host system:
   Known failures and exhausted recovery stop for explicit attention. Registration,
   retry accounting and bounded status are private local operational files, never
   credentials or canonical domain truth. Removing the service retains user data.
+  Explicit native app-update review binds old/new selections at unchanged paths,
+  verifies the candidate and settles the old runtime before re-registration.
+  A retained attention hold blocks automatic and ordinary starts until explicit
+  storage-checked resume. This does not authenticate a download, replace app files,
+  authorize a database migration, replay effects or imply binary rollback.
 - Prepared personal runtimes supply pinned public CA roots explicitly to the
   application and its clean-exec Python children. TLS verification and hostname
   checks remain enabled; explicit connection CA configuration takes precedence.

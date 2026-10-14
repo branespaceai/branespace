@@ -29,6 +29,8 @@ _REASONS = frozenset(
         "service_operation_unverified",
         "foreground_runtime_active",
         "service_registration_required",
+        "update_selection_changed",
+        "update_review_required",
     }
 )
 
@@ -37,9 +39,20 @@ def register_app_parser(commands, *, add_home_argument) -> None:
     parser = commands.add_parser("desktop", help="Private interface for the macOS application.")
     parser.add_argument(
         "action",
-        choices=("verify", "status", "open", "enable", "stop", "pair", "storage-review", "resume"),
+        choices=(
+            "verify",
+            "status",
+            "open",
+            "enable",
+            "stop",
+            "pair",
+            "storage-review",
+            "update-review",
+            "resume",
+        ),
     )
     parser.add_argument("--resources", type=Path, required=True)
+    parser.add_argument("--expected-update", help="Exact inspected app-update selection digest.")
     add_home_argument(parser)
     parser.set_defaults(func=run_app_command)
 
@@ -63,9 +76,13 @@ def run_app_command(args) -> int:
             result = {"state": "verified"}
         elif args.action == "status":
             result = application.observation(paths, spec)
-        elif args.action in {"open", "storage-review"}:
-            review = args.action == "storage-review"
-            if review:
+        elif args.action in {"open", "storage-review", "update-review"}:
+            review = args.action != "open"
+            if args.action == "update-review":
+                spec = application.app_update_review_spec(
+                    paths, spec, expected_update=args.expected_update
+                )
+            elif review:
                 spec = application.storage_review_spec(paths, spec)
             if review or not application.open_running(
                 paths, spec, open_url=lambda url: _open_browser_url(url, browser="default")

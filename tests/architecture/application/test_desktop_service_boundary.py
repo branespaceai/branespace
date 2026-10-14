@@ -38,6 +38,23 @@ class DesktopServiceBoundaryTests(unittest.TestCase):
         register = (ROOT / "docs/adr/README.md").read_text()
         self.assertIn("owner-approved 2026-10-14 in-place amendment", register)
 
+    def test_app_update_reregistration_retains_independent_storage_and_startup_authority(self):
+        adr = (
+            ROOT
+            / "docs/adr/decisions/surfaces"
+            / "ADR-162-durable-browser-profile-shell-binding-and-stable-installed-origin-boundary.md"
+        )
+        text = " ".join(adr.read_text().split())
+        for clause in (
+            "binds the inspected old and replacement selections",
+            "Ordinary Open/Start cannot clear this update hold",
+            "selected-storage admission",
+            "Re-registration grants no download trust",
+            "ADR-175's separate browser confirmation",
+        ):
+            self.assertIn(clause, text)
+        self.assertIn("re-registration clarification", (ROOT / "docs/adr/README.md").read_text())
+
     def test_prepared_tls_defaults_are_explicit_at_every_python_child_boundary(self):
         for relative in (
             "desktop/tls.py",

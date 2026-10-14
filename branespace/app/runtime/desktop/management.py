@@ -13,7 +13,7 @@ from branespace.app.runtime.web_shell.processes import WebShellLaunchSpec
 
 from .files import DesktopServiceError, is_locked, locked, read_bytes
 from .launchd import LaunchAgent
-from .runner import read_state, record
+from .runner import UPDATE_REVIEW_PENDING, read_state, record
 from .selection import ServicePaths, load, save, select
 
 
@@ -56,6 +56,8 @@ def _start(paths: ServicePaths, agent: LaunchAgent) -> dict[str, object]:
     selection = load(paths)
     selection.verify_release()
     agent.require_definition(selection)
+    if read_state(paths)["reason"] == UPDATE_REVIEW_PENDING:
+        raise DesktopServiceError("update_review_required")
     active = _runner_active(paths)
     origin = _origin(paths)
     if origin and not active:
