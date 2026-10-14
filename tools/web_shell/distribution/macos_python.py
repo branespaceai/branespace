@@ -1,6 +1,6 @@
 """Extract the pinned PSF installer without running any installation scripts.
 
-This prepares a private R&D runtime, not a signed or qualified distribution.
+This prepares a private R&D runtime, not a qualified distribution.
 Copied native load commands/signatures are changed; build-only objects are omitted.
 """
 
@@ -10,9 +10,11 @@ import hashlib
 import json
 import os
 import platform
+import plistlib
 import re
 import shutil
 import stat
+from dataclasses import dataclass
 from pathlib import Path
 
 from tools.release_foundation.bundle_io import read_regular_input
@@ -26,8 +28,104 @@ PYTHON_BUILD = ["v3.14.5:5607950ef23", "May 10 2026 07:38:09"]
 _MACH_MAGICS = {b"\xcf\xfa\xed\xfe", b"\xfe\xed\xfa\xcf", b"\xca\xfe\xba\xbe", b"\xca\xfe\xba\xbf"}
 
 
-def run_step(command: list[str], *, workspace: Path, label: str, timeout: float = 180) -> bytes:
+@dataclass(frozen=True, slots=True)
+class DeveloperID:
+    """An operator-selected public Keychain identity reference, never a private key."""
+
+    certificate_sha1: str
+    team_id: str
+
+    def __post_init__(self) -> None:
+        if (
+            not isinstance(self.certificate_sha1, str)
+            or re.fullmatch(r"[A-Fa-f0-9]{40}", self.certificate_sha1) is None
+            or not isinstance(self.team_id, str)
+            or re.fullmatch(r"[A-Z0-9]{10}", self.team_id) is None
+        ):
+            raise ReleaseValidationError("select an exact Developer ID certificate hash and team")
+
+    def sign(
+        self, path: Path, *, workspace: Path, label: str, python_interpreter: bool = False
+    ) -> None:
+        if python_interpreter and path.parts[-2:] != ("Resources", "Python.app"):
+            raise ReleaseValidationError("plugin library entitlement belongs only to Python.app")
+        entitlements = (
+            {"com.apple.security.cs.disable-library-validation": True} if python_interpreter else {}
+        )
+        profile = workspace / (label + "-entitlements.plist")
+        profile.write_bytes(plistlib.dumps(entitlements))
+        profile.chmod(0o600)
+        run_step(
+            [
+                "/usr/bin/codesign",
+                "--force",
+                "--sign",
+                self.certificate_sha1,
+                "--timestamp",
+                "--options",
+                "runtime",
+                "--entitlements",
+                str(profile),
+                str(path),
+            ],
+            workspace=workspace,
+            label=label + "-sign",
+            user_keychain=True,
+        )
+        requirement = (
+            "=anchor apple generic and certificate 1[field.1.2.840.113635.100.6.2.6] exists "
+            "and certificate leaf[field.1.2.840.113635.100.6.1.13] exists "
+            f'and certificate leaf[subject.OU] = "{self.team_id}"'
+        )
+        run_step(
+            [
+                "/usr/bin/codesign",
+                "--verify",
+                "--strict",
+                "--all-architectures",
+                "-R",
+                requirement,
+                str(path),
+            ],
+            workspace=workspace,
+            label=label + "-verify",
+            user_keychain=True,
+        )
+        actual = run_step(
+            ["/usr/bin/codesign", "--display", "--entitlements", "-", "--xml", str(path)],
+            workspace=workspace,
+            label=label + "-entitlements",
+            user_keychain=True,
+        )
+        if (plistlib.loads(actual) if actual.strip() else {}) != entitlements:
+            raise ReleaseValidationError("signed code has unexpected interpreter entitlements")
+        run_step(
+            ["/usr/bin/codesign", "--display", "--verbose=4", str(path)],
+            workspace=workspace,
+            label=label + "-describe",
+            user_keychain=True,
+        )
+        details = (workspace / (label + "-describe.log")).read_text()
+        flags = re.search(r"^CodeDirectory .*\bflags=0x([0-9a-fA-F]+)", details, re.MULTILINE)
+        if (
+            flags is None
+            or not int(flags[1], 16) & 0x10000
+            or re.search(r"^Timestamp=.+$", details, re.MULTILINE) is None
+        ):
+            raise ReleaseValidationError("signed code lacks hardened runtime or secure timestamp")
+
+
+def run_step(
+    command: list[str],
+    *,
+    workspace: Path,
+    label: str,
+    timeout: float = 180,
+    user_keychain: bool = False,
+) -> bytes:
     """Bound execution and retain private diagnostics, including failed steps."""
+    if user_keychain and command[0] != "/usr/bin/codesign":
+        raise ReleaseValidationError("only native signing may use the operator's Keychain home")
     state = workspace / "progress.json"
     state.write_text(json.dumps({"phase": label, "state": "running"}) + "\n")
     state.chmod(0o600)
@@ -36,7 +134,9 @@ def run_step(command: list[str], *, workspace: Path, label: str, timeout: float 
             command,
             cwd=workspace,
             environment={
-                "HOME": str(workspace),
+                # Runtime probes remain isolated; codesign needs the existing
+                # user's Keychain search list, without inheriting other variables.
+                "HOME": str(Path.home() if user_keychain else workspace),
                 "PATH": "/usr/bin:/bin:/usr/sbin:/sbin",
                 "LANG": "C",
             },
@@ -237,6 +337,48 @@ def relocate_python(runtime: Path, *, workspace: Path) -> list[str]:
         for name in dependency_names(after):
             validate_native_reference(name, binary=binary, runtime=runtime)
     return [path.relative_to(runtime).as_posix() for path in binaries]
+
+
+def sign_python_runtime(
+    runtime: Path, *, signing: DeveloperID, workspace: Path
+) -> dict[str, object]:
+    """Sign the extracted PSF runtime before installing any dependency wheels."""
+    if (runtime / "lib/python3.14/site-packages").exists():
+        raise ReleaseValidationError("sign Python before installing dependency wheels")
+    binaries = native_images(runtime)
+    required = {"Python", "bin/python3.14", "Resources/Python.app/Contents/MacOS/Python"}
+    before = {
+        path.relative_to(runtime).as_posix(): hashlib.sha256(path.read_bytes()).hexdigest()
+        for path in binaries
+    }
+    if not required.issubset(before):
+        raise ReleaseValidationError("Python signing inventory is incomplete")
+    for index, binary in enumerate(binaries):
+        signing.sign(binary, workspace=workspace, label=f"python-image-{index}")
+    signing.sign(
+        runtime / "Resources/Python.app",
+        workspace=workspace,
+        label="python-interpreter",
+        python_interpreter=True,
+    )
+    for name in ("Tcl", "Tk"):
+        signing.sign(
+            runtime / "Frameworks" / f"{name}.framework",
+            workspace=workspace,
+            label=f"python-framework-{name}",
+        )
+    return {
+        "certificate_sha1": signing.certificate_sha1,
+        "team_id": signing.team_id,
+        "plugin_interpreter": "Resources/Python.app",
+        "images": {
+            relative: {
+                "relocated_sha256": digest,
+                "signed_sha256": hashlib.sha256((runtime / relative).read_bytes()).hexdigest(),
+            }
+            for relative, digest in before.items()
+        },
+    }
 
 
 def inspect_wheel_native_images(runtime: Path, *, workspace: Path) -> dict[str, list[str]]:

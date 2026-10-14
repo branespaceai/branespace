@@ -1630,11 +1630,86 @@ Core/Shell release with Core pin `094323a26259c8defcc05dfe44f6d298e4439323`.
 Current native launchers were added; the pure-Python Core files and exact Core
 wheel remained unchanged. Its pre-signing runtime/dependency inventories are
 retained as inputs, not misrepresented as final signed-byte provenance. Derived
-signed dependency records and final runtime inventories still need integration
-before any publication or qualification. No compatibility lock was regenerated,
-dependent repository repinned, installed service changed or public artifact
+signed dependency records and final runtime inventories were still outstanding
+at this rehearsal; the following R&D slice addresses runtime preparation.
+No compatibility lock was regenerated, dependent repository repinned,
+installed service changed or public artifact
 published. Clean-machine, Intel, offline and complete staged installation/update
 checks remain outstanding.
+
+#### Signed dependency provenance (R&D, 2026-10-14)
+
+The manually signed rehearsal exposed a concrete provenance defect: signing
+`pydantic_core` changed its native library bytes after the upstream wheel's
+RECORD had been installed. The retained before-check in
+`/private/tmp/branespace-signed-inputs-20261014/before.json` records that mismatch.
+The existing runtime preparation path now signs the extracted PSF runtime
+before installing dependencies, and signs native wheel contents before creating
+derived archives, updating their RECORDs and installing them offline. Original
+archives and lock hashes remain unchanged; derived archives have their own
+hashes and are not attributed to the upstream download URL. Pure Python wheels,
+including Core, remain byte-exact.
+
+Optional `--signing-identity` and `--signing-team-id` arguments select an exact
+public certificate fingerprint and expected Apple team. Each signing operation
+verifies the Developer ID chain/team, strict integrity across architectures,
+hardened runtime, secure timestamp and exact entitlements. Only the nested
+Python.app interpreter receives `disable-library-validation`; other images have
+empty entitlements. The final runtime inventory is captured after signing and
+dependency installation. Its `packages` retain upstream hashes, while
+`installed_packages` identify the actual derived installation inputs.
+
+The first native probe found that the isolated build HOME hid the operator's
+Keychain from codesign. The failed diagnostic is preserved. Only native codesign
+commands now receive the operator's HOME; runtime probes and dependency tools
+retain their isolated HOME and minimal environment. No key or password is read,
+exported or recorded.
+
+A controlled native wheel was signed with the configured Developer ID, repacked,
+installed with pip offline and checked against its derived archive and installed
+RECORD. The hardened bundled interpreter loaded its library and returned 42.
+Changing the installed library afterward was rejected. Private inputs, the
+changed negative fixture and result are retained under
+`/private/tmp/branespace-signed-inputs-20261014/wheel-rehearsal`.
+
+The full preparation rehearsal then reused the existing portability fixture's
+immutable inputs, with Core source `b27e22e26d5d5fc36a5438572611a7990ee3441a` and
+plugin source `a6c374ecce7813a8f25a7bb2785bf16ef7623b2f`. It signed 89 Python images
+and 51 native images across eight dependency wheels, installed all 28 packages
+offline and passed strict installed RECORD validation. Interpreter identity,
+Tcl, TLS defaults and the entire final inventory survived relocation. Actual
+Pydantic conversion, NumPy calculation, Pillow JPEG encoding/decoding,
+cryptography hashing, USearch indexing/search and SQLite operations passed.
+All input wheel hashes and the pure-Python Core archive remained unchanged.
+The private `signed-runtime-result.json` and runtime inventory retain the facts;
+neither marks the output publication-eligible or release-qualified.
+
+Focused regression and boundary verification:
+
+```sh
+.venv/bin/python -B /private/tmp/branespace-signed-inputs-20261014/prepare_signed_runtime.py
+# Disposable full runtime preparation and native operations passed.
+.venv/bin/python -m unittest \
+  tests.unit.release.web_shell_distribution.test_desktop_runtime \
+  tests.unit.release.web_shell_distribution.test_macos_wheels \
+  tests.unit.release.web_shell_distribution.test_desktop_dependencies \
+  tests.architecture.application.test_desktop_service_boundary -v
+# 41 passed in 0.327 seconds, outside the sandbox for native process probes.
+.venv/bin/python tools/repository/test_tiers.py validate
+# 18,726 discovered tests; inventory validation only, not suite execution.
+```
+
+The challenge pass checked post-signing hashes, untouched upstream inputs,
+failure before output publication, pure-Python preservation, Keychain environment
+scope and confinement of interpreter exceptions. Seven new regressions cover
+these signing boundaries. Ruff and scoped structure checks passed; the latter
+reported 37 sources, 14 directories, no errors and the same two pre-existing size
+warnings. No new source file, architecture boundary or release authority was
+introduced. App/container signing integration, accepted-ticket verification and
+the complete staged installation/update rehearsal remain separate work. Apple's
+corrected submission above still reported `In Progress` at this closeout; no
+duplicate was submitted and no ticket was stapled. Release qualification was
+not entered, and no installed instance, source pin or canonical artifact changed.
 
 ### Remaining work
 

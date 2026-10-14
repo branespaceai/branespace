@@ -2,10 +2,12 @@ import hashlib
 import json
 import os
 import platform
+import plistlib
 import sys
 import tempfile
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import patch
 
 from tools.release_foundation.errors import ReleaseValidationError
@@ -16,6 +18,150 @@ class DesktopRuntimePreparationTests(unittest.TestCase):
     def setUp(self):
         self.root = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
         self.runtime = self.root / "runtime"
+
+    def test_signing_requires_unambiguous_public_identity_references(self):
+        for identity, team in (
+            ("-", "A1B2C3D4E5"),
+            ("Developer ID", "A1B2C3D4E5"),
+            ("A" * 40, "*"),
+            (None, "A1B2C3D4E5"),
+            ("A" * 40, None),
+        ):
+            with (
+                self.subTest(identity=identity, team=team),
+                self.assertRaises(ReleaseValidationError),
+            ):
+                macos_python.DeveloperID(identity, team)
+
+    def test_signing_checks_actual_identity_entitlements_hardening_and_timestamp(self):
+        signing = macos_python.DeveloperID("A" * 40, "A1B2C3D4E5")
+        path = self.root / "library.dylib"
+        path.write_bytes(b"inert native fixture")
+
+        def native(command, **kwargs):
+            self.assertTrue(kwargs["user_keychain"])
+            self.assertNotIn("--deep", command)
+            if "--sign" in command:
+                self.assertEqual(command[command.index("--sign") + 1], signing.certificate_sha1)
+                self.assertIn("--timestamp", command)
+                self.assertEqual(command[command.index("--options") + 1], "runtime")
+                self.assertEqual(
+                    plistlib.loads(Path(command[command.index("--entitlements") + 1]).read_bytes()),
+                    {},
+                )
+            if "--verify" in command:
+                self.assertTrue(
+                    command[command.index("-R") + 1].startswith("=anchor apple generic")
+                )
+                self.assertIn(signing.team_id, command[command.index("-R") + 1])
+                self.assertIn("--all-architectures", command)
+            if "--display" in command and "--entitlements" in command:
+                return plistlib.dumps(actual_entitlements)
+            if "--verbose=4" in command:
+                (self.root / (kwargs["label"] + ".log")).write_text(details)
+            return b""
+
+        actual_entitlements = {}
+        details = "CodeDirectory v=20500 size=1 flags=0x10000(runtime)\nTimestamp=fixture\n"
+        with patch.object(macos_python, "run_step", side_effect=native):
+            signing.sign(path, workspace=self.root, label="valid")
+            actual_entitlements = {"com.apple.security.get-task-allow": True}
+            with self.assertRaisesRegex(ReleaseValidationError, "entitlements"):
+                signing.sign(path, workspace=self.root, label="unexpected-entitlements")
+            actual_entitlements = {}
+            for details in (
+                "CodeDirectory v=20500 size=1 flags=0x0(none)\nTimestamp=fixture\n",
+                "CodeDirectory v=20500 size=1 flags=0x10000(runtime)\n",
+            ):
+                with (
+                    self.subTest(details=details),
+                    self.assertRaisesRegex(
+                        ReleaseValidationError, "hardened runtime or secure timestamp"
+                    ),
+                ):
+                    signing.sign(path, workspace=self.root, label="missing-hardening")
+        with (
+            patch.object(macos_python, "run_step") as run,
+            self.assertRaises(ReleaseValidationError),
+        ):
+            signing.sign(path, workspace=self.root, label="bad-profile", python_interpreter=True)
+        run.assert_not_called()
+
+    def test_keychain_home_is_available_only_to_codesign(self):
+        result = SimpleNamespace(returncode=0, stdout=b"ok", stderr=b"")
+        with patch.object(macos_python, "run_captured_process_result", return_value=result) as run:
+            macos_python.run_step([sys.executable, "-V"], workspace=self.root, label="isolated")
+            self.assertEqual(run.call_args.kwargs["environment"]["HOME"], str(self.root))
+            macos_python.run_step(
+                ["/usr/bin/codesign", "--verify", "fixture"],
+                workspace=self.root,
+                label="keychain",
+                user_keychain=True,
+            )
+            self.assertEqual(
+                run.call_args.kwargs["environment"],
+                {
+                    "HOME": str(Path.home()),
+                    "PATH": "/usr/bin:/bin:/usr/sbin:/sbin",
+                    "LANG": "C",
+                },
+            )
+            with self.assertRaisesRegex(ReleaseValidationError, "only native signing"):
+                macos_python.run_step(
+                    [sys.executable, "-V"],
+                    workspace=self.root,
+                    label="rejected",
+                    user_keychain=True,
+                )
+        self.assertEqual(run.call_count, 2)
+
+    def test_python_signing_captures_final_bytes_and_limits_interpreter_exception(self):
+        relatives = (
+            "Python",
+            "bin/python3.14",
+            "Resources/Python.app/Contents/MacOS/Python",
+            "Frameworks/Tcl.framework/Tcl",
+            "Frameworks/Tk.framework/Tk",
+        )
+        for relative in relatives:
+            path = self.runtime / relative
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(b"\xcf\xfa\xed\xfeoriginal")
+        before = hashlib.sha256(b"\xcf\xfa\xed\xfeoriginal").hexdigest()
+
+        def sign(_identity, path, **kwargs):
+            target = path
+            if path.name == "Python.app":
+                target = path / "Contents/MacOS/Python"
+            elif path.suffix == ".framework":
+                target = path / path.stem
+            target.write_bytes(target.read_bytes() + b"signed")
+
+        signing = macos_python.DeveloperID("A" * 40, "A1B2C3D4E5")
+        with patch.object(
+            macos_python.DeveloperID, "sign", autospec=True, side_effect=sign
+        ) as signer:
+            report = macos_python.sign_python_runtime(
+                self.runtime, signing=signing, workspace=self.root
+            )
+        self.assertEqual(set(report["images"]), set(relatives))
+        for relative, image in report["images"].items():
+            self.assertEqual(image["relocated_sha256"], before)
+            self.assertEqual(
+                image["signed_sha256"],
+                hashlib.sha256((self.runtime / relative).read_bytes()).hexdigest(),
+            )
+        exceptions = [
+            call.args[1] for call in signer.call_args_list if call.kwargs.get("python_interpreter")
+        ]
+        self.assertEqual(exceptions, [self.runtime / "Resources/Python.app"])
+        (self.runtime / "lib/python3.14/site-packages").mkdir(parents=True)
+        with (
+            patch.object(macos_python.DeveloperID, "sign") as signer,
+            self.assertRaisesRegex(ReleaseValidationError, "before installing"),
+        ):
+            macos_python.sign_python_runtime(self.runtime, signing=signing, workspace=self.root)
+        signer.assert_not_called()
 
     def test_wrong_installer_hash_is_rejected_before_executing_anything(self):
         package = self.root / "python.pkg"

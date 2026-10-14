@@ -3,6 +3,7 @@
 
 No installer scripts, project build backends, network downloads, system Python
 installation, service registration or release qualification are performed here.
+Optional Developer ID signing uses the operator's Keychain and Apple's timestamp service.
 """
 
 from __future__ import annotations
@@ -32,12 +33,14 @@ from tools.web_shell.distribution.desktop_dependencies import (  # noqa: E402
 from tools.web_shell.distribution.macos_python import (  # noqa: E402
     PYTHON_SHA256,
     PYTHON_URL,
+    DeveloperID,
     extract_python,
     inspect_wheel_native_images,
     private_tree,
     probe_python,
     relocate_python,
     run_step,
+    sign_python_runtime,
 )
 from tools.web_shell.distribution.macos_wheels import prepare_native_wheels  # noqa: E402
 from tools.web_shell.distribution.starter_plugins import (  # noqa: E402
@@ -76,6 +79,7 @@ def prepare_runtime(
     dependency_lock: Path,
     plugin_sources: tuple[PluginSource, ...],
     output: Path,
+    signing: DeveloperID | None = None,
 ) -> Path:
     if sys.platform != "darwin" or platform.machine() not in {"arm64", "x86_64"}:
         raise ReleaseValidationError("prepare each macOS runtime on its matching native host")
@@ -101,10 +105,17 @@ def prepare_runtime(
         runtime = payload / "runtime"
         extract_python(package, workspace=workspace, runtime=runtime)
         binaries = relocate_python(runtime, workspace=workspace)
+        signed_python = (
+            sign_python_runtime(runtime, signing=signing, workspace=workspace)
+            if signing is not None
+            else None
+        )
         identity = probe_python(runtime, workspace=workspace, label="python-before-install")
         if identity["machine"] != platform.machine():
             raise ReleaseValidationError("prepared Python is not native to this build host")
-        install_wheels, transformations = prepare_native_wheels(wheels, workspace=workspace)
+        install_wheels, transformations = prepare_native_wheels(
+            wheels, workspace=workspace, signing=signing
+        )
         install_dependencies(
             runtime,
             workspace=workspace,
@@ -131,12 +142,21 @@ def prepare_runtime(
                 name: {"version": wheel.version, "sha256": wheel.sha256}
                 for name, wheel in sorted(wheels.items())
             },
+            "installed_packages": {
+                name: {"version": wheel.version, "sha256": wheel.sha256}
+                for name, wheel in sorted(install_wheels.items())
+            },
             "python_native_images": binaries,
+            "python_signing": signed_python,
             "wheel_native_images": wheel_images,
             "wheel_transformations": transformations,
             "tls_trust": tls,
             "limitations": [
-                "Ad-hoc native signatures are not Developer ID signing or notarization.",
+                (
+                    "Runtime signing is not app/container signing, notarization or qualification."
+                    if signing is not None
+                    else "Ad-hoc native signatures are not Developer ID signing or notarization."
+                ),
                 "Clean-machine and other-architecture qualification remain pending.",
             ],
             "files": original_inventory,
@@ -180,6 +200,12 @@ def main() -> int:
     parser.add_argument("--dependency-lock", type=Path, required=True)
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument(
+        "--signing-identity", help="Exact Developer ID certificate SHA-1 in Keychain."
+    )
+    parser.add_argument(
+        "--signing-team-id", help="Expected Apple team; required with signing identity."
+    )
+    parser.add_argument(
         "--plugin-source",
         nargs=3,
         action="append",
@@ -188,11 +214,17 @@ def main() -> int:
     )
     args = parser.parse_args()
     try:
+        signing = (
+            DeveloperID(args.signing_identity, args.signing_team_id)
+            if args.signing_identity is not None or args.signing_team_id is not None
+            else None
+        )
         runtime = prepare_runtime(
             package=args.python_installer,
             wheelhouse=args.wheelhouse,
             dependency_lock=args.dependency_lock,
             output=args.output,
+            signing=signing,
             plugin_sources=tuple(
                 PluginSource(Path(root), commit, catalog)
                 for root, commit, catalog in args.plugin_source
@@ -202,7 +234,9 @@ def main() -> int:
         print(f"Runtime preparation failed: {error}", file=sys.stderr)
         return 1
     print(f"R&D runtime prepared: {runtime}")
-    print("Developer ID signing, clean-machine and release qualification remain pending.")
+    print(
+        "App/container signing, notarization, clean-machine and release qualification remain separate."
+    )
     return 0
 
 

@@ -1,4 +1,4 @@
-"""Derive auditable macOS wheels with unused native search paths removed.
+"""Derive auditable macOS wheels after native relocation and optional owner signing.
 
 The original lock and archives are unchanged. Pip installs hash-pinned derived
 archives, whose RECORD and installed payloads receive the usual strict checks.
@@ -19,6 +19,7 @@ from pathlib import Path
 from tools.release_foundation.errors import ReleaseValidationError
 from tools.release_foundation.python_wheel import LockedWheel, locked_wheel_scripts
 from tools.web_shell.distribution.macos_python import (
+    DeveloperID,
     dependency_names,
     native_images,
     native_search_paths,
@@ -67,7 +68,7 @@ def _repack(wheel: LockedWheel, changes: dict[str, bytes]) -> LockedWheel:
 
 
 def prepare_native_wheels(
-    wheels: Mapping[str, LockedWheel], *, workspace: Path
+    wheels: Mapping[str, LockedWheel], *, workspace: Path, signing: DeveloperID | None = None
 ) -> tuple[dict[str, LockedWheel], dict[str, object]]:
     result = dict(wheels)
     records = {}
@@ -87,10 +88,10 @@ def prepare_native_wheels(
                 ["/usr/bin/otool", "-l", str(binary)], workspace=workspace, label=label + "-before"
             )
             paths = native_search_paths(commands)
-            if not paths:
+            if not paths and signing is None:
                 continue
             relative = binary.relative_to(tree).as_posix()
-            if SEARCH_PATH_REMOVALS.get(wheel.sha256, {}).get(relative) != paths:
+            if paths and SEARCH_PATH_REMOVALS.get(wheel.sha256, {}).get(relative) != paths:
                 raise ReleaseValidationError(
                     "native wheel search path has no reviewed transformation"
                 )
@@ -108,20 +109,31 @@ def prepare_native_wheels(
             if any(item.startswith("@rpath/") for item in dependencies - identities):
                 raise ReleaseValidationError("cannot remove a used native wheel search path")
             before = binary.read_bytes()
-            run_step(
-                [
-                    "/usr/bin/install_name_tool",
-                    *(item for path in paths for item in ("-delete_rpath", path)),
-                    str(binary),
-                ],
-                workspace=workspace,
-                label=label + "-remove",
-            )
-            run_step(
-                ["/usr/bin/codesign", "--force", "--sign", "-", "--timestamp=none", str(binary)],
-                workspace=workspace,
-                label=label + "-sign",
-            )
+            if paths:
+                run_step(
+                    [
+                        "/usr/bin/install_name_tool",
+                        *(item for path in paths for item in ("-delete_rpath", path)),
+                        str(binary),
+                    ],
+                    workspace=workspace,
+                    label=label + "-remove",
+                )
+            if signing is None:
+                run_step(
+                    [
+                        "/usr/bin/codesign",
+                        "--force",
+                        "--sign",
+                        "-",
+                        "--timestamp=none",
+                        str(binary),
+                    ],
+                    workspace=workspace,
+                    label=label + "-sign",
+                )
+            else:
+                signing.sign(binary, workspace=workspace, label=label)
             after = run_step(
                 ["/usr/bin/otool", "-l", str(binary)], workspace=workspace, label=label + "-after"
             )
@@ -149,9 +161,18 @@ def prepare_native_wheels(
         archive.write_bytes(result[name].contents)
         archive.chmod(0o600)
         records[name] = {
-            "operation": "remove-unused-rpaths-and-adhoc-sign",
+            "operation": (
+                "prepare-native-images-and-developer-id-sign"
+                if signing is not None
+                else "remove-unused-rpaths-and-adhoc-sign"
+            ),
             "original_wheel_sha256": wheel.sha256,
             "derived_wheel_sha256": result[name].sha256,
             "images": images,
         }
+        if signing is not None:
+            records[name]["signing"] = {
+                "certificate_sha1": signing.certificate_sha1,
+                "team_id": signing.team_id,
+            }
     return result, records
