@@ -5,6 +5,32 @@ the bounded personal desktop startup amendment; ADR-164 retains child recovery
 and settlement, and ADR-174 retains managed-service authority. This document is
 an implementation plan, not additional architecture authority.
 
+## Goal and completion checkpoints — 2026-10-15
+
+The owner explicitly set completion of the whole five-part installation and
+instance-lifecycle plan as the active goal. Work remains in R&D. Completion
+requires working user workflows and their stated verification, not just source
+implementation or a successful artifact build.
+
+| Part | Current evidence | Work still required |
+| --- | --- | --- |
+| Onboarding and browser continuity | macOS installed setup, storage review, pairing and renewal have focused R&D evidence below | Clean-host installation, actual sleep/wake and logout/reboot; repeat on the other platforms |
+| Background availability and native lifecycle | macOS LaunchAgent and Linux systemd user-service adapter have native manager rehearsals | Complete installed Linux Core/Shell rehearsal, Windows portability and startup, remaining repair scenarios |
+| Scripts and authenticated application delivery | Signed macOS runtime/app/DMG preparation and exact-version bootstrap; isolated Site/R2 delivery checks | Apple's pending notarization result, accepted-ticket installation/update rehearsal, Linux and Windows delivery |
+| Package managers | Installation ownership boundaries are explicit | Homebrew, Chocolatey and signed APT/DNF packages and their install/update/remove workflows |
+| Instance updates, backup and recovery | Explicit local macOS app replacement/storage review and existing stopped-node snapshot primitives | Provider-aware personal backup/recovery, package-manager ownership and complete update/uninstall workflows |
+
+The pending Apple job is `67e2b7ab-fd67-4071-93c7-a465f2d0fc50`; it was still
+`In Progress` when checked during the Linux work. Independent work continues.
+The new Docs/Site UX was deployed to isolated staging on 2026-10-15. Its
+installation-channel availability wording must be reconciled with actual
+delivery before public release; staging presentation is not distribution evidence.
+
+Release qualification remains a separate owner-approved gate after focused and
+disposable integrated rehearsals pass and source is ready to freeze. Public
+publication is also separate. This tracker does not amend an ADR or qualify a
+platform, architecture, storage provider or package channel.
+
 ## First slice: macOS login startup
 
 Register an already configured, stopped installed Core/Shell pair as a current-user
@@ -1783,7 +1809,118 @@ job; this new disposable image was not submitted. Accepted-ticket/stapling,
 Gatekeeper-positive, clean-machine, Intel and complete staged install/update
 checks remain outstanding. No canonical release was rebuilt or published.
 
-### Remaining work
+## Linux login startup — focused R&D, 2026-10-15
+
+The same `shell service install/start/open/status/stop/remove/run` commands now
+select a systemd **user** service on Linux. They retain the same prepared-instance
+and exact-release checks, local control protocol, quiet runner and durable retry
+hold. No kernel, plugin contract, browser authority or storage admission changes.
+The macOS native-app and bundle-replacement commands remain macOS-only.
+
+This first Linux implementation requires a non-root user, systemd user services
+with logind, and the default `~/.config` location (unset or empty
+`XDG_CONFIG_HOME` also selects that default). It rejects an enabled user-lingering
+profile at registration, explicit start and automatic runner entry, and never
+changes that OS setting. A boot-before-login deployment belongs to ADR-174.
+It does not install systemd on hosts that use another service manager.
+
+Each unit lives at
+`~/.config/systemd/user/ai.branespace.desktop.<home-hash>.service` and joins the
+user manager's `default.target`. Private selection and state live under
+`~/.local/state/branespace/desktop/<label>/`. Stop retains login enablement;
+remove disables and deletes only the owned registration, selection and status.
+It retains the entire instance home, artifacts and browser bindings. A unit
+disabled outside Branespace stays disabled during an ordinary explicit start;
+status reports that distinction.
+
+Paths are literal systemd arguments, without a shell. Percent specifiers and
+quoting are escaped; environment expansion is disabled for the command. The
+native client selects only the current user's local bus. Changed unit bytes,
+another loaded fragment, drop-ins or a stale loaded definition refuse ordinary
+operations. Native commands discard diagnostics rather than expose possible
+launch material. Runtime readiness still requires the existing protected local
+control response and runner lock; service-manager acceptance alone is insufficient.
+
+Known startup/child-recovery failures stop through the existing retained runner
+hold. Native failed-exec/crash recovery is also bounded to three starts per
+minute. Explicit retry resets both budgets. The supervisor receives the initial
+termination signal; systemd is configured not to force-kill remaining children.
+Start and confirmed shutdown require an empty process group, including when
+systemd labels a unit `inactive`. An unsettled stop preserves the registration
+and data for inspection.
+
+The implementation follows the systemd project's distributed
+[service command and restart semantics](https://manpages.debian.org/trixie/systemd/systemd.service.5.en.html),
+[execution environment rules](https://manpages.debian.org/trixie/systemd/systemd.exec.5.en.html)
+and [termination semantics](https://manpages.debian.org/trixie/systemd/systemd.kill.5.en.html).
+
+### Observed behavior and limits
+
+A disposable Debian 13 container ran systemd 257 and Python 3.14.7 on Linux
+aarch64, with no network or host mounts. It had its own cgroup namespace and a
+temporary non-root account; booting the test manager required `SYS_ADMIN` inside
+that container. No host login service or existing database container was changed.
+This is a service-manager experiment, not an isolation guarantee or a desktop
+login/reboot test.
+
+The real CLI runner and local control socket were exercised with a **synthetic
+runtime**. Observations included:
+
+- background start and duplicate start retaining the same PID and origin;
+- literal instance paths containing spaces, dollar signs, percent signs, quotes
+  and a backslash;
+- enabled startup after restarting the actual user manager;
+- three forced outer crashes stopping automatic recovery, followed by explicit
+  successful retry;
+- graceful stop retaining login enablement, and known startup failure retaining
+  its attention hold across a subsequent native start;
+- disabled startup remaining disabled across explicit stop/start;
+- an actual loaded drop-in being refused; and
+- removal retaining the same installation identity, sentinel data and empty
+  database directory.
+
+The synthetic hook was then disabled. The real CLI rejected deliberately
+unavailable release inputs, quietly recorded `startup_failed`, and created no
+database. Positive installed-release verification was not replaced by this
+negative scenario; a complete installed Linux Core/Shell rehearsal is outstanding.
+
+The first harness failed because its Python `.pth` import ran before shared
+dependencies were available. Moving the test-only hook to `sitecustomize`
+resolved that fixture issue. The native exercise then found a product defect:
+systemd can garbage-collect a disabled, stopped unit before `reset-failed`.
+Explicit start now admits that case only after re-observing the correct loaded,
+inactive, empty unit. A regression covers the refusal cases too.
+
+A separate adversarial probe left an uncooperative synthetic child after the
+runner exited. systemd reported `inactive/dead`, PID zero, **but a populated
+process group**. Branespace refused both removal and another start, retained the
+registration, and did not kill the child. The test harness then explicitly
+cleaned up its own child and removed the registration. This validates the
+empty-group check rather than inferring settlement from a stopped main PID.
+
+Private fixture source, failure state and observations are retained under
+`/private/tmp/branespace-linux-startup-20261015/`. Focused checks:
+
+```sh
+.venv/bin/python -m unittest \
+  tests.unit.app.desktop.test_systemd \
+  tests.unit.app.desktop.test_selection \
+  tests.unit.app.desktop.test_management \
+  tests.unit.app.desktop.test_cli \
+  tests.unit.app.desktop.test_runner \
+  tests.unit.app.desktop.test_app_update \
+  tests.unit.app.desktop.test_replacement \
+  tests.architecture.application.test_desktop_service_boundary -q
+# 74 tests passed on macOS.
+```
+
+The first five modules also passed under the actual Linux interpreter: 42 tests.
+Discovery-only validation accounts for 18,749 tests in 1,620 modules; it does not
+execute those suites. Ruff, diff checks and scoped directory/source-size checks
+also passed. No release input was repinned, artifact rebuilt, compatibility lock
+regenerated or qualification claim advanced for this service change.
+
+## Remaining work
 
 1. Repeat the installed permission/conversation workflow on a clean machine.
    Resolve the public pipeline's host/dependency policy gaps
@@ -1792,7 +1929,8 @@ checks remain outstanding. No canonical release was rebuilt or published.
    idle-instance crash recovery. Complete the approved download path with real Mac
    signing/notarization, release publication and an integrated rehearsal; isolated
    staging delivery has passed its inert-file checks.
-3. Linux startup and Windows installed-runtime portability, then their installers.
+3. Complete the installed Linux Core/Shell startup rehearsal and Windows
+   installed-runtime portability, then their installers.
 4. Homebrew, Chocolatey and signed APT/DNF distributions sharing installation behavior.
 5. Provider-aware backup/recovery and updates respecting package-manager ownership.
 

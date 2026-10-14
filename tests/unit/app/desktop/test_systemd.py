@@ -1,0 +1,244 @@
+import os
+import subprocess
+import unittest
+from dataclasses import replace
+from pathlib import Path
+from unittest.mock import patch
+
+from branespace.app.runtime.desktop import management, runner
+from branespace.app.runtime.desktop.files import DesktopServiceError, write_bytes
+from branespace.app.runtime.desktop.selection import load, paths_for
+from branespace.app.runtime.desktop.systemd import SystemdUserService, definition
+from tests.unit.app.desktop.fixtures import prepared
+
+
+def state(paths, **changes):
+    return {
+        "LoadState": "loaded",
+        "FragmentPath": str(paths.unit),
+        "DropInPaths": "",
+        "NeedDaemonReload": "no",
+        "ActiveState": "inactive",
+        "SubState": "dead",
+        "MainPID": "0",
+        "ControlGroup": "",
+        **changes,
+    }
+
+
+def result(text="", code=0):
+    return subprocess.CompletedProcess([], code, text, "")
+
+
+class SystemdUserServiceTests(unittest.TestCase):
+    def test_platform_paths_keep_macos_identity_and_linux_private_registration_separate(self):
+        paths, selected = prepared(self, platform="linux")
+        self.assertEqual(paths.unit.parent, paths.user_home / ".config/systemd/user")
+        self.assertEqual(
+            paths.directory.parent, paths.user_home / ".local/state/branespace/desktop"
+        )
+        self.assertEqual(paths.label, replace(paths, platform="darwin").label)
+        self.assertEqual(load(paths), selected)
+        self.assertEqual(paths.directory.stat().st_mode & 0o777, 0o700)
+        self.assertIsInstance(management.manager(paths), SystemdUserService)
+        with self.assertRaisesRegex(DesktopServiceError, "macos_user_required"):
+            _ = paths.plist
+
+    def test_path_selection_rejects_root_unsupported_os_and_custom_systemd_config(self):
+        paths, _selected = prepared(self, platform="linux")
+        with (
+            patch("sys.platform", "linux"),
+            patch("os.getuid", return_value=1000),
+            patch("pathlib.Path.home", return_value=paths.user_home),
+            patch.dict(os.environ, {}, clear=True),
+        ):
+            self.assertEqual(paths_for(paths.home), paths)
+            with patch.dict(os.environ, {"XDG_CONFIG_HOME": ""}):
+                self.assertEqual(paths_for(paths.home), paths)
+            with self.assertRaisesRegex(DesktopServiceError, "macos_user_required"):
+                paths_for(paths.home, macos_only=True)
+            with (
+                patch.dict(os.environ, {"XDG_CONFIG_HOME": "/tmp/elsewhere"}),
+                self.assertRaisesRegex(DesktopServiceError, "service_config_home_unsupported"),
+            ):
+                paths_for(paths.home)
+            with (
+                patch("os.getuid", return_value=0),
+                self.assertRaisesRegex(DesktopServiceError, "desktop_user_required"),
+            ):
+                paths_for(paths.home)
+            with (
+                patch("sys.platform", "win32"),
+                self.assertRaisesRegex(DesktopServiceError, "desktop_user_required"),
+            ):
+                paths_for(paths.home)
+
+    def test_unit_keeps_arguments_literal_and_supervisor_shutdown_ownership(self):
+        paths, selected = prepared(self, platform="linux")
+        paths = replace(paths, home=paths.home / 'space $PATH %n "quote" \\name')
+        selected = replace(selected, interpreter=Path('/opt/space $USER %n "quote"/python'))
+        raw = definition(paths, selected).decode()
+        self.assertIn('ExecStart=:"/opt/space $USER %%n \\"quote\\"/python"', raw)
+        self.assertIn('space $PATH %%n \\"quote\\" \\\\name"', raw)
+        for value in (
+            "Restart=on-failure",
+            "StartLimitBurst=3",
+            "KillMode=mixed",
+            "SendSIGKILL=no",
+        ):
+            self.assertIn(value, raw)
+        for forbidden in ("/bin/sh", "User=", "pair", "storage-setup", "multi-user.target"):
+            self.assertNotIn(forbidden, raw)
+        with self.assertRaisesRegex(DesktopServiceError, "invalid_selection"):
+            definition(replace(paths, home=Path("/tmp/new\nsetting")), selected)
+
+    def test_native_command_ignores_remote_bus_and_runs_without_a_shell(self):
+        paths, _selected = prepared(self, platform="linux")
+        with (
+            patch.dict(
+                os.environ, {"DBUS_SESSION_BUS_ADDRESS": "tcp:host=foreign", "TOKEN": "private"}
+            ),
+            patch("subprocess.run", return_value=result()) as run,
+        ):
+            SystemdUserService(paths).command("show", "--", paths.unit.name)
+        args, kwargs = run.call_args
+        self.assertEqual(args[0][:3], ["/usr/bin/systemctl", "--user", "--no-pager"])
+        self.assertEqual(
+            kwargs["env"]["DBUS_SESSION_BUS_ADDRESS"], f"unix:path=/run/user/{os.getuid()}/bus"
+        )
+        self.assertNotIn("TOKEN", kwargs["env"])
+        self.assertNotIn("shell", kwargs)
+        self.assertEqual(kwargs["stderr"], subprocess.DEVNULL)
+
+    def test_changed_files_loaded_paths_dropins_or_stale_manager_are_rejected(self):
+        paths, selected = prepared(self, platform="linux")
+        agent = SystemdUserService(paths)
+        write_bytes(paths.unit, definition(paths, selected))
+        for changes in (
+            {"FragmentPath": "/other/unit"},
+            {"DropInPaths": "/other/override.conf"},
+            {"NeedDaemonReload": "yes"},
+            {"LoadState": "masked"},
+        ):
+            with (
+                self.subTest(changes=changes),
+                patch.object(agent, "_state", return_value=state(paths, **changes)),
+                self.assertRaisesRegex(DesktopServiceError, "registration_changed"),
+            ):
+                agent.require_definition(selected)
+        write_bytes(paths.unit, b"changed", replace=True)
+        with self.assertRaisesRegex(DesktopServiceError, "registration_changed"):
+            agent.require_definition(selected)
+
+    def test_no_manager_malformed_or_duplicate_status_never_become_stopped(self):
+        paths, _selected = prepared(self, platform="linux")
+        agent = SystemdUserService(paths)
+        for output in (
+            result(code=1),
+            result("LoadState=loaded\nLoadState=loaded\n"),
+            result("garbage"),
+        ):
+            with (
+                self.subTest(output=output),
+                patch.object(agent, "command", return_value=output),
+                self.assertRaises(DesktopServiceError),
+            ):
+                agent.registered()
+        with (
+            patch("subprocess.run", side_effect=subprocess.TimeoutExpired("systemctl", 15)),
+            self.assertRaisesRegex(DesktopServiceError, "service_operation_unverified"),
+        ):
+            agent.command("start", paths.unit.name)
+
+    def test_existing_lingering_is_never_boot_before_login_permission(self):
+        paths, selected = prepared(self, platform="linux")
+        agent = SystemdUserService(paths)
+        with (
+            patch.object(agent, "_command", return_value=result("yes\n")),
+            self.assertRaisesRegex(DesktopServiceError, "service_lingering_unsupported"),
+        ):
+            agent.publish(selected)
+        self.assertFalse(paths.unit.exists())
+        with (
+            patch.object(
+                SystemdUserService,
+                "require_login_profile",
+                side_effect=DesktopServiceError("service_lingering_unsupported"),
+            ),
+            patch.object(runner, "start_web_shell") as launch,
+        ):
+            self.assertEqual(runner.run(paths), 0)
+        launch.assert_not_called()
+        self.assertEqual(runner.read_state(paths)["reason"], "startup_failed")
+
+    def test_disabled_login_registration_stays_disabled_during_explicit_start(self):
+        paths, _selected = prepared(self, platform="linux")
+        agent = SystemdUserService(paths)
+        with patch.object(agent, "command", return_value=result("disabled\n", 1)):
+            self.assertFalse(agent.enabled())
+        with (
+            patch.object(agent, "require_login_profile"),
+            patch.object(agent, "_state", return_value=state(paths)),
+            patch.object(agent, "command", return_value=result()) as command,
+        ):
+            agent.start()
+        self.assertEqual(
+            [call.args[0] for call in command.call_args_list], ["reset-failed", "start"]
+        )
+
+    def test_collected_disabled_unit_can_start_but_unknown_or_occupied_unit_cannot(self):
+        paths, _selected = prepared(self, platform="linux")
+        agent = SystemdUserService(paths)
+        for changes in (
+            {},
+            {"ActiveState": "failed"},
+            {"ControlGroup": "/occupied"},
+            {"MainPID": "42"},
+            {"FragmentPath": "/other"},
+        ):
+            with (
+                self.subTest(changes=changes),
+                patch.object(agent, "require_login_profile"),
+                patch.object(agent, "command", return_value=result(code=1)),
+                patch.object(agent, "_state", return_value=state(paths, **changes)),
+                patch.object(agent, "_checked") as checked,
+            ):
+                if not changes:
+                    agent.start()
+                    checked.assert_called_once_with("start", "--", agent.target)
+                else:
+                    with self.assertRaisesRegex(
+                        DesktopServiceError, "service_(operation|start)_unverified"
+                    ):
+                        agent.start()
+                    checked.assert_not_called()
+
+    def test_stop_waits_for_cgroup_settlement_and_does_not_repeat_stop(self):
+        paths, _selected = prepared(self, platform="linux")
+        agent = SystemdUserService(paths)
+        with (
+            patch.object(agent, "_checked") as checked,
+            patch.object(
+                agent, "_state", side_effect=[state(paths, ControlGroup="/remaining"), state(paths)]
+            ),
+            patch("branespace.app.runtime.desktop.systemd.time.sleep") as sleep,
+        ):
+            agent.stop()
+        checked.assert_called_once_with("stop", "--no-block", "--", paths.unit.name)
+        sleep.assert_called_once()
+
+    def test_unsettled_native_stop_preserves_registration_and_instance(self):
+        paths, selected = prepared(self, platform="linux")
+        write_bytes(paths.unit, definition(paths, selected))
+        with (
+            patch.object(SystemdUserService, "require_definition"),
+            patch.object(SystemdUserService, "_checked"),
+            patch.object(
+                SystemdUserService, "_state", return_value=state(paths, ControlGroup="/remaining")
+            ),
+            patch("branespace.app.runtime.desktop.systemd.time.monotonic", side_effect=[0, 251]),
+            self.assertRaisesRegex(DesktopServiceError, "service_stop_unverified"),
+        ):
+            management.remove(paths)
+        self.assertTrue(paths.unit.exists())
+        self.assertEqual(load(paths), selected)

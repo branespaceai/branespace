@@ -39,6 +39,7 @@ def absolute(value: object) -> Path:
 class ServicePaths:
     home: Path
     user_home: Path
+    platform: str = "darwin"
 
     @property
     def label(self) -> str:
@@ -47,6 +48,8 @@ class ServicePaths:
 
     @property
     def directory(self) -> Path:
+        if self.platform == "linux":
+            return self.user_home / ".local/state/branespace/desktop" / self.label
         return self.user_home / "Library/Application Support/branespace/desktop" / self.label
 
     @property
@@ -59,25 +62,45 @@ class ServicePaths:
 
     @property
     def plist(self) -> Path:
+        if self.platform != "darwin":
+            raise DesktopServiceError("macos_user_required")
         return self.user_home / "Library/LaunchAgents" / (self.label + ".plist")
+
+    @property
+    def unit(self) -> Path:
+        if self.platform != "linux":
+            raise DesktopServiceError("linux_user_required")
+        return self.user_home / ".config/systemd/user" / (self.label + ".service")
 
     def prepare(self) -> None:
         directory(self.user_home)
-        for suffix in (
-            "Library",
-            "Library/Application Support",
-            "Library/Application Support/branespace",
-        ):
+        parents = (
+            (".local", ".local/state", ".local/state/branespace", ".config", ".config/systemd")
+            if self.platform == "linux"
+            else (
+                "Library",
+                "Library/Application Support",
+                "Library/Application Support/branespace",
+            )
+        )
+        for suffix in parents:
             directory(self.user_home / suffix, create=True)
         directory(self.directory.parent, private=True, create=True)
         directory(self.directory, private=True, create=True)
-        directory(self.plist.parent, create=True)
+        directory((self.unit if self.platform == "linux" else self.plist).parent, create=True)
 
 
-def paths_for(home: Path) -> ServicePaths:
-    if sys.platform != "darwin" or os.getuid() == 0:
+def paths_for(home: Path, *, macos_only: bool = False) -> ServicePaths:
+    if macos_only and sys.platform != "darwin":
         raise DesktopServiceError("macos_user_required")
-    return ServicePaths(absolute(str(home)), Path.home().resolve())
+    if sys.platform not in {"darwin", "linux"} or os.getuid() == 0:
+        raise DesktopServiceError("desktop_user_required")
+    user_home = Path.home().resolve()
+    if sys.platform == "linux" and (
+        os.environ.get("XDG_CONFIG_HOME") or str(user_home / ".config")
+    ) != str(user_home / ".config"):
+        raise DesktopServiceError("service_config_home_unsupported")
+    return ServicePaths(absolute(str(home)), user_home, sys.platform)
 
 
 @dataclass(frozen=True)

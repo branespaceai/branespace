@@ -1,4 +1,4 @@
-"""Native operator lifecycle for one personal desktop LaunchAgent."""
+"""Native operator lifecycle for one personal desktop login service."""
 
 from __future__ import annotations
 
@@ -15,6 +15,11 @@ from .files import DesktopServiceError, is_locked, locked, read_bytes
 from .launchd import LaunchAgent
 from .runner import UPDATE_REVIEW_PENDING, read_state, record
 from .selection import ServicePaths, load, save, select
+from .systemd import SystemdUserService
+
+
+def manager(paths: ServicePaths) -> LaunchAgent | SystemdUserService:
+    return SystemdUserService(paths) if paths.platform == "linux" else LaunchAgent(paths)
 
 
 def _origin(paths: ServicePaths) -> str | None:
@@ -42,17 +47,17 @@ def install(paths: ServicePaths, spec: WebShellLaunchSpec) -> dict[str, object]:
         if _origin(paths) and not _runner_active(paths):
             raise DesktopServiceError("foreground_runtime_active")
         save(paths, selection)
-        agent = LaunchAgent(paths)
+        agent = manager(paths)
         agent.publish(selection)
         return _start(paths, agent)
 
 
 def start(paths: ServicePaths) -> dict[str, object]:
     with locked(paths.directory / "operator.lock"):
-        return _start(paths, LaunchAgent(paths))
+        return _start(paths, manager(paths))
 
 
-def _start(paths: ServicePaths, agent: LaunchAgent) -> dict[str, object]:
+def _start(paths: ServicePaths, agent: LaunchAgent | SystemdUserService) -> dict[str, object]:
     selection = load(paths)
     selection.verify_release()
     agent.require_definition(selection)
@@ -87,7 +92,7 @@ def _wait_ready(paths: ServicePaths, *, timeout: float = 65) -> str:
 
 def status(paths: ServicePaths) -> dict[str, object]:
     selection = load(paths)
-    agent = LaunchAgent(paths)
+    agent = manager(paths)
     agent.require_definition(selection)
     selection.require_home()
     registered = agent.registered()
@@ -103,7 +108,7 @@ def status(paths: ServicePaths) -> dict[str, object]:
     return {
         "state": state,
         "registered": registered,
-        "start_at_login": True,
+        "start_at_login": agent.enabled(),
         "origin": origin,
         "reason": reason,
     }
@@ -116,7 +121,7 @@ def stop(paths: ServicePaths) -> None:
 
 def _stop(paths: ServicePaths) -> None:
     selection = load(paths)
-    agent = LaunchAgent(paths)
+    agent = manager(paths)
     agent.require_definition(selection)
     agent.stop()
     deadline = time.monotonic() + 240
@@ -129,9 +134,10 @@ def _stop(paths: ServicePaths) -> None:
 def remove(paths: ServicePaths) -> None:
     with locked(paths.directory / "operator.lock"):
         _stop(paths)
+        manager(paths).remove()
         # Keep the lock directory so a concurrent native caller cannot create a
         # different lock inode. No Core home, installed artifact or binding is removed.
-        for path in (paths.plist, paths.selection, paths.state):
+        for path in (paths.selection, paths.state):
             try:
                 read_bytes(path)
             except FileNotFoundError:

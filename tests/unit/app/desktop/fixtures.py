@@ -11,7 +11,7 @@ from branespace.bootstrap.home.installed_runtime import (
 from branespace.bootstrap.home.paths import ensure_home
 
 
-def prepared(test):
+def prepared(test, *, platform="darwin"):
     root = Path(test.enterContext(tempfile.TemporaryDirectory())).resolve()
     home = ensure_home(root / "instance")
     user = root / "user"
@@ -20,7 +20,7 @@ def prepared(test):
         home,
         InstalledRuntimeMetadata.create(shell_port=49152).mark_initial_pairing_issued(),
     )
-    paths = ServicePaths(home, user)
+    paths = ServicePaths(home, user, platform)
     paths.prepare()
     selection = DesktopSelection(
         WebShellLaunchSpec(

@@ -1,4 +1,4 @@
-"""Current-user macOS startup and recovery entrypoints."""
+"""Current-user macOS/Linux startup and recovery entrypoints."""
 
 from __future__ import annotations
 
@@ -16,6 +16,8 @@ from branespace.bootstrap.home.paths import resolve_home
 
 _MESSAGES = {
     "macos_user_required": "This service requires a signed-in macOS user. Do not use sudo.",
+    "desktop_user_required": "This service requires a signed-in macOS or Linux user. Do not use sudo.",
+    "service_config_home_unsupported": "This Linux service currently requires the default ~/.config location.",
     "interactive_setup_required": "Complete the installed application's database setup and browser pairing first.",
     "installation_changed": "The instance identity changed. Remove and explicitly register its service again.",
     "interpreter_changed": "Use the Python environment that owns this installed release.",
@@ -27,7 +29,13 @@ _MESSAGES = {
         "The saved service differs from this release. Inspect it before removing and registering again."
     ),
     "service_busy": "Another service operation is in progress. Check status before trying again.",
-    "service_manager_unavailable": "The macOS login service manager is unavailable. Sign into the desktop first.",
+    "service_manager_unavailable": (
+        "The login service manager is unavailable. Sign in first; Linux requires systemd user services."
+    ),
+    "service_lingering_unsupported": (
+        "This personal service requires Linux user lingering to be disabled. "
+        "Boot-before-login operation uses the managed service profile."
+    ),
     "service_needs_attention": "Branespace could not start. Check shell service status before retrying.",
     "service_start_unverified": (
         "Startup is not confirmed. Check shell service status; the request may still be in progress."
@@ -38,7 +46,7 @@ _MESSAGES = {
         "then explicitly resume background startup."
     ),
     "service_operation_unverified": (
-        "macOS did not confirm the operation. Check shell service status before retrying."
+        "The OS did not confirm the operation. Check shell service status before retrying."
     ),
 }
 
@@ -49,7 +57,7 @@ def register_service_parsers(
     from branespace.app.cli.commands.common.web_shell import add_release_arguments
 
     parser = commands.add_parser(
-        "service", help="Manage macOS background startup for an installed personal instance."
+        "service", help="Manage macOS/Linux background startup for an installed personal instance."
     )
     actions = parser.add_subparsers(dest="service_action", required=True)
     install = actions.add_parser(
@@ -100,7 +108,7 @@ def run_service_command(args: argparse.Namespace) -> int:
             result = management.status(paths)
         elif args.service_action == "stop":
             management.stop(paths)
-            result = {"state": "stopped", "start_at_login": True}
+            result = {"state": "stopped", "start_at_login": management.manager(paths).enabled()}
         else:
             management.remove(paths)
             result = {"state": "removed", "data_retained": True}

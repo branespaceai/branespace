@@ -77,6 +77,14 @@ class LaunchAgent:
     def publish(self, selection: DesktopSelection) -> None:
         write_bytes(self.paths.plist, definition(self.paths, selection))
 
+    def enabled(self) -> bool:
+        # As before, this describes the saved plist, not OS background-item overrides.
+        return True
+
+    def remove(self) -> None:
+        read_bytes(self.paths.plist)
+        self.paths.plist.unlink()
+
     def start(self) -> None:
         if self.registered():
             result = self.command("kickstart", self.target)

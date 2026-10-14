@@ -72,7 +72,7 @@ def run_app_command(args) -> int:
 
     previous = signal.signal(signal.SIGTERM, runner._terminate)
     try:
-        paths = paths_for(resolve_home(args.home))
+        paths = paths_for(resolve_home(args.home), macos_only=True)
         spec = application.app_spec(args.resources, paths.home)
         if args.action == "verify":
             verify_web_shell_release(

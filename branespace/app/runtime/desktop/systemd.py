@@ -1,0 +1,214 @@
+"""One current-user systemd unit; no system service or lingering enrollment."""
+
+from __future__ import annotations
+
+import os
+import subprocess
+import time
+
+from .files import DesktopServiceError, read_bytes, write_bytes
+from .selection import DesktopSelection, ServicePaths
+
+_PROPERTIES = (
+    "LoadState",
+    "FragmentPath",
+    "DropInPaths",
+    "NeedDaemonReload",
+    "ActiveState",
+    "SubState",
+    "MainPID",
+    "ControlGroup",
+)
+
+
+def _quote(value: str) -> str:
+    if any(ord(char) < 32 or ord(char) == 127 for char in value):
+        raise DesktopServiceError("invalid_selection")
+    return '"' + value.replace("\\", "\\\\").replace('"', '\\"').replace("%", "%%") + '"'
+
+
+def definition(paths: ServicePaths, selection: DesktopSelection) -> bytes:
+    arguments = [
+        str(selection.interpreter),
+        "-I",
+        "-B",
+        "-m",
+        "branespace",
+        "shell",
+        "service",
+        "run",
+        "--home",
+        str(paths.home),
+    ]
+    # ':' suppresses environment expansion in ExecStart; '%' is escaped above.
+    # No shell interprets the selected paths, including spaces, '$' and quotes.
+    return (
+        "\n".join(
+            [
+                "[Unit]",
+                "Description=Branespace personal instance",
+                "StartLimitIntervalSec=60",
+                "StartLimitBurst=3",
+                "",
+                "[Service]",
+                "Type=exec",
+                "ExecStart=:" + " ".join(_quote(value) for value in arguments),
+                "WorkingDirectory=/",
+                "Environment=" + _quote("HOME=" + str(paths.user_home)),
+                "Environment=PATH=/usr/local/bin:/usr/bin:/bin",
+                "Restart=on-failure",
+                "RestartSec=10",
+                "TimeoutStopSec=240",
+                "KillMode=mixed",
+                "SendSIGKILL=no",
+                "UMask=0077",
+                "StandardInput=null",
+                "StandardOutput=null",
+                "StandardError=null",
+                "",
+                "[Install]",
+                "WantedBy=default.target",
+                "",
+            ]
+        )
+    ).encode()
+
+
+class SystemdUserService:
+    def __init__(self, paths: ServicePaths):
+        self.paths = paths
+        self.target = paths.unit.name
+
+    def _command(self, program: str, *arguments: str) -> subprocess.CompletedProcess[str]:
+        # Connect only to this user's local manager, never an ambient remote bus.
+        runtime = f"/run/user/{os.getuid()}"
+        try:
+            return subprocess.run(
+                [program, *arguments],
+                env={
+                    "HOME": str(self.paths.user_home),
+                    "PATH": "/usr/bin:/bin",
+                    "XDG_RUNTIME_DIR": runtime,
+                    "DBUS_SESSION_BUS_ADDRESS": f"unix:path={runtime}/bus",
+                    "LC_ALL": "C",
+                },
+                stdin=subprocess.DEVNULL,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.DEVNULL,
+                text=True,
+                timeout=15,
+                check=False,
+            )
+        except (OSError, subprocess.TimeoutExpired) as exc:
+            raise DesktopServiceError("service_operation_unverified") from exc
+
+    def command(self, *arguments: str) -> subprocess.CompletedProcess[str]:
+        return self._command("/usr/bin/systemctl", "--user", "--no-pager", *arguments)
+
+    def require_login_profile(self) -> None:
+        result = self._command(
+            "/usr/bin/loginctl", "show-user", str(os.getuid()), "--property=Linger", "--value"
+        )
+        if result.returncode != 0:
+            raise DesktopServiceError("service_manager_unavailable")
+        if result.stdout.strip() != "no":
+            raise DesktopServiceError("service_lingering_unsupported")
+
+    def _checked(self, *arguments: str) -> None:
+        if self.command(*arguments).returncode != 0:
+            raise DesktopServiceError("service_operation_unverified")
+
+    def _state(self) -> dict[str, str]:
+        result = self.command("show", "--property=" + ",".join(_PROPERTIES), "--", self.target)
+        if result.returncode != 0 or len(result.stdout) > 64 * 1024:
+            raise DesktopServiceError("service_manager_unavailable")
+        values = {}
+        for line in result.stdout.splitlines():
+            key, separator, value = line.partition("=")
+            if not separator or key not in _PROPERTIES or key in values:
+                raise DesktopServiceError("service_operation_unverified")
+            values[key] = value
+        if set(values) != set(_PROPERTIES):
+            raise DesktopServiceError("service_operation_unverified")
+        return values
+
+    def registered(self) -> bool:
+        return self._state()["LoadState"] == "loaded"
+
+    def enabled(self) -> bool:
+        result = self.command("is-enabled", "--", self.target)
+        if result.returncode == 0 and result.stdout.strip() == "enabled":
+            return True
+        if result.returncode == 1 and result.stdout.strip() == "disabled":
+            return False
+        raise DesktopServiceError("registration_changed")
+
+    def require_definition(self, selection: DesktopSelection) -> None:
+        if read_bytes(self.paths.unit) != definition(self.paths, selection):
+            raise DesktopServiceError("registration_changed")
+        state = self._state()
+        if (
+            state["LoadState"] != "loaded"
+            or state["FragmentPath"] != str(self.paths.unit)
+            or state["DropInPaths"]
+            or state["NeedDaemonReload"] != "no"
+        ):
+            raise DesktopServiceError("registration_changed")
+
+    def publish(self, selection: DesktopSelection) -> None:
+        self.require_login_profile()
+        write_bytes(self.paths.unit, definition(self.paths, selection))
+        self._checked("daemon-reload")
+        self.require_definition(selection)
+        self._checked("enable", "--", self.target)
+        if not self.enabled():
+            raise DesktopServiceError("registration_changed")
+
+    def start(self) -> None:
+        self.require_login_profile()
+        state = self._state()
+        if (
+            state["ActiveState"] not in {"inactive", "failed"}
+            or state["MainPID"] != "0"
+            or state["ControlGroup"]
+        ):
+            raise DesktopServiceError("service_start_unverified")
+        # Explicit operator retry may clear systemd's own failed-exec limit.
+        result = self.command("reset-failed", "--", self.target)
+        if result.returncode != 0:
+            # A disabled, stopped unit may be garbage-collected between show
+            # and reset-failed. Only an observed empty inactive unit permits
+            # start to load it again; an unavailable manager still fails closed.
+            state = self._state()
+            if (
+                state["LoadState"] != "loaded"
+                or state["FragmentPath"] != str(self.paths.unit)
+                or state["ActiveState"] != "inactive"
+                or state["MainPID"] != "0"
+                or state["ControlGroup"]
+            ):
+                raise DesktopServiceError("service_operation_unverified")
+        self._checked("start", "--", self.target)
+
+    def stop(self) -> None:
+        self._checked("stop", "--no-block", "--", self.target)
+        deadline = time.monotonic() + 250
+        while True:
+            state = self._state()
+            if (
+                state["ActiveState"] in {"inactive", "failed"}
+                and state["MainPID"] == "0"
+                and not state["ControlGroup"]
+            ):
+                return
+            if time.monotonic() >= deadline:
+                raise DesktopServiceError("service_stop_unverified")
+            time.sleep(0.1)
+
+    def remove(self) -> None:
+        self._checked("disable", "--", self.target)
+        if self.enabled():
+            raise DesktopServiceError("registration_changed")
+        read_bytes(self.paths.unit)
+        self.paths.unit.unlink()
+        self._checked("daemon-reload")

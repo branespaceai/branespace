@@ -1,4 +1,4 @@
-"""Quiet launchd entry: no browser launch, setup, implicit pairing or effect replay."""
+"""Quiet login entry: no browser launch, setup, implicit pairing or effect replay."""
 
 from __future__ import annotations
 
@@ -71,19 +71,19 @@ def _deny_launch(_launch: object) -> None:
 
 
 def _terminate(_signal: int, _frame: object) -> None:
-    # Also unwinds startup's own cleanup if launchd stops the job before it is
+    # Also unwinds startup's own cleanup if the OS stops the job before it is
     # ready. The supervisor remains the sole child-settlement owner.
     raise KeyboardInterrupt
 
 
 def run(paths: ServicePaths) -> int:
-    """Known failures exit cleanly so launchd cannot reset the child retry budget."""
+    """Known failures exit cleanly so OS recovery cannot reset the child retry budget."""
     previous = signal.signal(signal.SIGTERM, _terminate)
     try:
         with locked(paths.directory / "runner.lock"):
             return _run_owned(paths)
     except Exception, KeyboardInterrupt:
-        # No exception text or launch material reaches launchd diagnostics.
+        # No exception text or launch material reaches service-manager diagnostics.
         return 0
     finally:
         signal.signal(signal.SIGTERM, previous)
@@ -99,6 +99,10 @@ def _run_owned(paths: ServicePaths) -> int:
             # A new login is not an operator retry of an exhausted supervisor
             # or failed startup. Only explicit start/open clears this latch.
             return 0
+        if paths.platform == "linux":
+            from .systemd import SystemdUserService
+
+            SystemdUserService(paths).require_login_profile()
         floor = time.time() - START_WINDOW_SECONDS
         attempts = [stamp for stamp in state["attempts"] if stamp > floor]
         if len(attempts) >= START_LIMIT:
