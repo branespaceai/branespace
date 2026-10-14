@@ -1,11 +1,11 @@
 schema_version = 2
-test_count = 18726
-test_id_sha256 = "1efb6139b4060e4197e7b3bccefcbd36a16f1197c87da859abef57dcca47c6d2"
+test_count = 18738
+test_id_sha256 = "3ef56c7840989e848ab7da32567a692539679a97b7dbe35253d920c16b0a81eb"
 live_test_id = "tests.integration.models.providers.test_ollama_embedding_provider_runtime.OllamaEmbeddingLiveSmokeTests.test_qwen3_embedding_0_6b"
 
 [lanes.unit]
-test_count = 2764
-test_id_sha256 = "96ed18652332b15e5a0c7105c753811362d0228fb1e258eaa989a14ccb683f72"
+test_count = 2776
+test_id_sha256 = "1c3e227bd3bc09066425dcd9544ea057c5f89f00a6ae2493f634eb66960a6f80"
 
 [lanes.contract]
 test_count = 1012
@@ -16,8 +16,8 @@ test_count = 637
 test_id_sha256 = "57131573bb03d9e7ec950ab1643dc8b7c92ebc4a7c7edd949950e4d456a16f28"
 
 [lanes.fast]
-test_count = 4413
-test_id_sha256 = "f5cab3f59507581c5c1d2a4c483097e2c311db1329a0bdc74ab1a950521f1ebb"
+test_count = 4425
+test_id_sha256 = "9d700bb027e0bc8eba87353bc9dc0301241d4f61127e1f45984f1e76caf7dfe4"
 
 [lanes.integration]
 test_count = 13432
@@ -1618,6 +1618,7 @@ test_id_sha256 = "d0468b1101958087ae2f22cd50f6961c29ac6e386996b7f41e136daad8c24a
 "tests.unit.release.web_shell_browser.test_web_shell_browser_primitives" = "unit"
 "tests.unit.release.web_shell_browser.test_web_shell_browser_process_custody" = "unit"
 "tests.unit.release.web_shell_delivery.test_macos_delivery" = "unit"
+"tests.unit.release.web_shell_delivery.test_macos_package" = "unit"
 "tests.unit.release.web_shell_distribution.test_desktop_app" = "unit"
 "tests.unit.release.web_shell_distribution.test_desktop_dependencies" = "unit"
 "tests.unit.release.web_shell_distribution.test_desktop_runtime" = "unit"

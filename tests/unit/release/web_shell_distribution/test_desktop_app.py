@@ -49,6 +49,7 @@ class DesktopAppPackagingTests(unittest.TestCase):
                     "schema": "branespace.desktop_runtime_preparation.v1",
                     "release_qualified": False,
                     "starter_inventory_sha256": hashlib.sha256(starter.read_bytes()).hexdigest(),
+                    "files": {},
                 }
             )
         )
@@ -57,6 +58,46 @@ class DesktopAppPackagingTests(unittest.TestCase):
         desktop_app.check_prepared_starter_inventory(runtime, resources)
         starter.write_bytes(b"different requirements")
         with self.assertRaisesRegex(desktop_app.AppBuildError, "inputs differ"):
+            desktop_app.check_prepared_starter_inventory(runtime, resources)
+
+    def test_prepared_runtime_rejects_changed_bytes_without_normalizing_permissions(self):
+        root = self.root()
+        runtime = root / "runtime"
+        runtime.mkdir(mode=0o700)
+        resources = root / "resources"
+        resources.mkdir(mode=0o700)
+        starter = resources / "starter-plugins.json"
+        starter.write_bytes(b"starter inventory")
+        starter.chmod(0o600)
+        library = runtime / "library.dylib"
+        library.write_bytes(b"prepared signed bytes")
+        library.chmod(0o600)
+        marker = runtime / "desktop-runtime.json"
+        marker.write_text(
+            json.dumps(
+                {
+                    "schema": "branespace.desktop_runtime_preparation.v1",
+                    "release_qualified": False,
+                    "starter_inventory_sha256": hashlib.sha256(starter.read_bytes()).hexdigest(),
+                    "files": {
+                        "library.dylib": {
+                            "sha256": hashlib.sha256(library.read_bytes()).hexdigest(),
+                            "size": library.stat().st_size,
+                            "mode": 0o600,
+                        }
+                    },
+                }
+            )
+        )
+        marker.chmod(0o600)
+        desktop_app.check_prepared_starter_inventory(runtime, resources)
+        library.chmod(0o644)
+        with self.assertRaisesRegex(desktop_app.AppBuildError, "inventory"):
+            desktop_app.check_prepared_starter_inventory(runtime, resources)
+        self.assertEqual(library.stat().st_mode & 0o777, 0o644)
+        library.chmod(0o600)
+        library.write_bytes(b"changed native bytes")
+        with self.assertRaisesRegex(desktop_app.AppBuildError, "inventory"):
             desktop_app.check_prepared_starter_inventory(runtime, resources)
 
     def test_fifo_and_hardlink_are_rejected(self):

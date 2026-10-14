@@ -54,11 +54,21 @@ INVENTORY_NAME = "desktop-runtime.json"
 def runtime_inventory(runtime: Path) -> dict[str, object]:
     """Compare relative payload bytes/modes, never timestamps or build paths."""
     private_tree(runtime)
+    return inspect_runtime_inventory(runtime)
+
+
+def inspect_runtime_inventory(runtime: Path) -> dict[str, object]:
+    """Read an already checked tree without repairing modes or changing signed bytes."""
+    records = payload_inventory(runtime)
+    records.pop(INVENTORY_NAME, None)
+    return records
+
+
+def payload_inventory(root: Path) -> dict[str, object]:
+    """Capture every relative entry in an already checked private payload tree."""
     records = {}
-    for path in sorted(runtime.rglob("*")):
-        relative = path.relative_to(runtime).as_posix()
-        if relative == INVENTORY_NAME:
-            continue
+    for path in sorted(root.rglob("*")):
+        relative = path.relative_to(root).as_posix()
         if path.is_symlink():
             records[relative] = {"link": os.readlink(path)}
         elif path.is_file():

@@ -72,25 +72,55 @@ class DeveloperID:
             label=label + "-sign",
             user_keychain=True,
         )
+        self.verify(path, workspace=workspace, label=label, python_interpreter=python_interpreter)
+
+    def requirement(self, identifier: str | None = None) -> str:
         requirement = (
             "=anchor apple generic and certificate 1[field.1.2.840.113635.100.6.2.6] exists "
             "and certificate leaf[field.1.2.840.113635.100.6.1.13] exists "
             f'and certificate leaf[subject.OU] = "{self.team_id}"'
         )
+        if identifier is not None:
+            if re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9.-]{0,254}", identifier) is None:
+                raise ReleaseValidationError("invalid native signing identifier")
+            requirement += f' and identifier "{identifier}"'
+        return requirement
+
+    def verify_signature(
+        self,
+        path: Path,
+        *,
+        workspace: Path,
+        label: str,
+        identifier: str | None = None,
+        deep: bool = False,
+    ) -> None:
+        """Verify native integrity and owner identity without executing or re-signing code."""
         run_step(
             [
                 "/usr/bin/codesign",
                 "--verify",
                 "--strict",
                 "--all-architectures",
+                *(["--deep"] if deep else []),
                 "-R",
-                requirement,
+                self.requirement(identifier),
                 str(path),
             ],
             workspace=workspace,
             label=label + "-verify",
             user_keychain=True,
         )
+
+    def verify(
+        self, path: Path, *, workspace: Path, label: str, python_interpreter: bool = False
+    ) -> None:
+        if python_interpreter and path.parts[-2:] != ("Resources", "Python.app"):
+            raise ReleaseValidationError("plugin library entitlement belongs only to Python.app")
+        entitlements = (
+            {"com.apple.security.cs.disable-library-validation": True} if python_interpreter else {}
+        )
+        self.verify_signature(path, workspace=workspace, label=label)
         actual = run_step(
             ["/usr/bin/codesign", "--display", "--entitlements", "-", "--xml", str(path)],
             workspace=workspace,

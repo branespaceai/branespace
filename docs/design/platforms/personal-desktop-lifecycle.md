@@ -1711,6 +1711,78 @@ corrected submission above still reported `In Progress` at this closeout; no
 duplicate was submitted and no ticket was stapled. Release qualification was
 not entered, and no installed instance, source pin or canonical artifact changed.
 
+#### App sealing and disk-image preparation (R&D, 2026-10-14)
+
+The next slice completes local app/container packaging while the earlier Apple
+submission remains pending. `tools/web_shell/delivery/macos_package.py` consumes
+an assembled app, an explicit compatibility digest/build number and the exact
+Developer ID reference. It checks the release coordinates and prepared runtime,
+captures a private copy, verifies the existing native signatures and entitlement
+profiles, then signs only the two launchers and the outer app. Recursive signing
+is never used. The prepared runtime and all resource bytes remain unchanged.
+
+It creates a compressed read-only HFS+ disk image, signs its pinned
+`ai.branespace.desktop.diskimage` identity with a secure timestamp, verifies both
+the native signature and image checksum, and verifies the relocated app. A new
+output directory is reserved exclusively only after success. Inputs are never
+replaced; bounded native commands and failures retain private diagnostics. The
+output contains the app, image and an R&D record with explicit
+`notarization: not_submitted`, `publication_eligible: false` and
+`release_qualified: false`. This tool does not submit notarization or publish an
+artifact. Stapling later changes the image digest and therefore precedes final
+bootstrap rendering.
+
+Inspection exposed a missing app-assembly check: the runtime marker was matched
+to starter requirements, but its recorded files were not compared with the
+actual tree. A focused regression failed against the previous implementation.
+Assembly and verification now compare the prepared file bytes and modes without
+normalizing away a mismatch. The package stage also checks that neither sealing
+nor verification changed the copied resources. Full payload inventories include
+every file, even a resource named `desktop-runtime.json`; only the runtime's own
+self-describing inventory omits itself.
+
+The disposable rehearsal under `/private/tmp/branespace-package-20261014`
+assembled current native launchers around the previously signed runtime and the
+unchanged Core/Shell inputs described above. The resulting image is 93,485,952
+bytes, with SHA-256
+`8b7f9fe9880eba244722844f406acad0c15b325337ebfea28ff00f1eba78303a` before any
+notarization or stapling. Native verification rejected both a different team and
+a different image identifier. The actual image was mounted read-only; its full
+app inventory matched the signed build, all 28 installed package RECORDs matched
+their exact original/derived archives, and the bundled CLI verified the exact
+release without creating an instance. The mount detached successfully. The
+initial mounted-check harness attempted to mutate an immutable wheelhouse
+snapshot; it detached on failure. Its diagnostics were retained, the harness
+was corrected, and the same unmodified image passed the repeated check.
+
+```sh
+.venv/bin/python -B /private/tmp/branespace-package-20261014/rehearse.py
+.venv/bin/python -B /private/tmp/branespace-package-20261014/verify_mount.py
+# Disposable signed package and read-only mounted verification passed.
+.venv/bin/python -m unittest \
+  tests.unit.release.web_shell_distribution.test_desktop_app \
+  tests.unit.release.web_shell_distribution.test_desktop_runtime \
+  tests.unit.release.web_shell_distribution.test_macos_wheels \
+  tests.unit.release.web_shell_delivery.test_macos_package \
+  tests.unit.release.web_shell_delivery.test_macos_delivery \
+  tests.architecture.application.test_desktop_service_boundary -v
+# 71 passed in 17.796 seconds, including native launcher/requirement checks.
+.venv/bin/python tools/repository/test_tiers.py validate
+# 18,738 discovered tests; discovery validation only.
+```
+
+The challenge pass covered immutable input capture, failure before publication,
+runtime-signature checks before local build verification, complete resource
+preservation, existing-output refusal and the actual mounted image. Twelve new
+regressions cover the changed behavior. Ruff and the scoped structure check
+passed: 39 sources, 14 directories, no errors and the same two existing size
+warnings. Local build verification is separate from public acquisition: the
+download bootstrap still requires Gatekeeper notarization acceptance before
+running downloaded code. The earlier Apple submission remains the only pending
+job; this new disposable image was not submitted. Accepted-ticket/stapling,
+Gatekeeper-positive, clean-machine, Intel and complete staged install/update
+checks remain outstanding. No canonical release was rebuilt or published.
+
 ### Remaining work
 
 1. Repeat the installed permission/conversation workflow on a clean machine.

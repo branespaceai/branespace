@@ -35,6 +35,7 @@ from branespace.app.runtime.web_shell.installed_core import capture_release_file
 from tools.release_foundation.errors import ReleaseValidationError  # noqa: E402
 from tools.web_shell.delivery.macos_release import release_coordinates  # noqa: E402
 from tools.web_shell.distribution.desktop_dependencies import TLS_PROBE  # noqa: E402
+from tools.web_shell.distribution.desktop_runtime import inspect_runtime_inventory  # noqa: E402
 from tools.web_shell.distribution.starter_plugins import (  # noqa: E402
     PluginSource,
     capture_starter_plugins,
@@ -59,6 +60,8 @@ def check_prepared_starter_inventory(runtime: Path, resources: Path) -> None:
         or record.get("starter_inventory_sha256") != hashlib.sha256(inventory.contents).hexdigest()
     ):
         raise AppBuildError("Prepared runtime and starter-plugin inputs differ.")
+    if record.get("files") != inspect_runtime_inventory(runtime):
+        raise AppBuildError("Prepared runtime differs from its recorded file inventory.")
 
 
 def check_runtime_tree(root: Path) -> None:
@@ -99,6 +102,7 @@ def _run(command: list[str], *, cwd: Path, environment: dict[str, str], timeout:
 
 def verify_app(app: Path, *, environment: dict[str, str], workspace: Path) -> None:
     resources = app / "Contents/Resources"
+    check_prepared_starter_inventory(resources / "runtime", resources)
     interpreter = str(resources / "runtime/bin/python3.14")
     architecture = _run(
         [interpreter, "-I", "-B", "-c", "import platform; print(platform.machine())"],
