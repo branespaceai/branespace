@@ -1,14 +1,17 @@
 from __future__ import annotations
 
+import copy
+import json
 import stat
 import unittest
-from contextlib import redirect_stdout
-from dataclasses import fields
+from contextlib import redirect_stderr, redirect_stdout
+from dataclasses import fields, replace
 from io import StringIO
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
+from branespace.app.runtime.web_shell.runtime_support import FEATURES, RuntimeHost
 from tests.unit.release.web_shell_browser.test_web_shell_browser import _coordinates
 from tests.unit.release.web_shell_distribution.test_web_shell_acceptance_artifact_workspace import (
     _extend_source_and_installed_closure,
@@ -16,7 +19,9 @@ from tests.unit.release.web_shell_distribution.test_web_shell_acceptance_artifac
 )
 from tests.unit.release.web_shell_distribution.web_shell_fixtures import WebShellArtifactFixture
 from tools.web_shell.artifact.web_shell_artifact import validate_artifact
-from tools.web_shell.artifact.web_shell_build_receipt import validate_qualified_build_receipt_bytes
+from tools.web_shell.artifact.web_shell_build_receipt import (
+    validate_qualified_build_receipt_bytes,
+)
 from tools.web_shell.distribution import web_shell_candidate_preparation as candidate_preparation
 from tools.web_shell.distribution.web_shell_candidate_preparation import (
     ARTIFACT_FILENAME,
@@ -39,6 +44,7 @@ class WebShellCandidatePreparationTests(unittest.TestCase):
                 "npm_cli",
                 "npm_cache",
                 "output_directory",
+                "support_profile",
             ),
         )
 
@@ -294,6 +300,227 @@ class WebShellCandidatePreparationTests(unittest.TestCase):
             self.assertTrue((output / "same-user-extra").is_file())
         finally:
             fixture.close()
+
+
+def _v2_profile():
+    return {
+        "architecture": "arm64",
+        "python": {"implementation": "cpython", "version": "3.14.5"},
+        "operating_system": {
+            "name": "macos",
+            "versions": {"minimum": "27.0", "maximum_exclusive": "28.0"},
+        },
+        "service": {"manager": "launchd", "scope": "user-login"},
+        "browser": {
+            "name": "safari",
+            "versions": {"minimum": "27.0", "maximum_exclusive": "28.0"},
+            "required_features": list(FEATURES),
+        },
+    }
+
+
+def _profile_digest(profile):
+    return digest(
+        json.dumps(profile, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode()
+    )
+
+
+class V2CandidatePreparationTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self.host = RuntimeHost("macos", "27.0.1", "arm64", "CPython", "3.14.5")
+        self.safari = _coordinates(
+            safari_version="27.0.1",
+            safari_build="22623.1.2",
+            safaridriver_version="Included with Safari 27.0.1",
+        )
+
+    def _fixture(self):
+        fixture = WebShellArtifactFixture()
+        self.addCleanup(fixture.close)
+        _extend_source_and_installed_closure(fixture)
+        node, npm = _fake_node_distribution(fixture)
+        return fixture, WebShellCandidatePreparationSpec(
+            runtime_pin=fixture.source_commit,
+            node_executable=node,
+            npm_cli=npm,
+            npm_cache=fixture.npm_cache,
+            output_directory=fixture.root / "v2-candidate",
+            support_profile=_v2_profile(),
+        )
+
+    def _prepare(self, fixture, spec):
+        return prepare_web_shell_candidate(
+            spec,
+            _source_repository=fixture.source_repository,
+            _project_legal_policy=fixture.project_legal_policy,
+            _safari_coordinates=self.safari,
+        )
+
+    def test_derives_v2_candidate_from_current_observations_and_pinned_profile(self) -> None:
+        fixture, spec = self._fixture()
+        with (
+            patch.object(candidate_preparation, "current_host", return_value=self.host),
+            patch.object(candidate_preparation, "validate_qualified_host") as legacy,
+        ):
+            identity = self._prepare(fixture, spec)
+        legacy.assert_not_called()
+        manifest = json.loads(
+            validate_artifact(spec.output_directory / ARTIFACT_FILENAME).manifest_bytes
+        )
+        self.assertEqual(manifest["schema_version"], 2)
+        self.assertEqual(
+            manifest["support"]["profile_sha256"],
+            _profile_digest(spec.support_profile),
+        )
+        self.assertEqual(manifest["support"]["operating_systems"][0]["version"], "27.0.1")
+        self.assertEqual(manifest["support"]["browsers"][0]["version"], "27.0.1")
+        self.assertEqual(manifest["server"]["runtime"]["version"], "3.14.5")
+        receipt = validate_qualified_build_receipt_bytes(
+            (identity.output_directory / RECEIPT_FILENAME).read_bytes()
+        )
+        self.assertEqual(receipt["toolchain"]["architecture"], "arm64")
+        self.assertEqual(receipt["toolchain"]["platform"], "darwin")
+
+    def test_outside_profile_and_unimplemented_observers_fail_before_install(self) -> None:
+        fixture, spec = self._fixture()
+        for change in ("os", "browser-range", "browser-kind", "python"):
+            profile = copy.deepcopy(spec.support_profile)
+            if change == "os":
+                profile["operating_system"]["versions"]["minimum"] = "27.1"
+            elif change == "browser-range":
+                profile["browser"]["versions"]["minimum"] = "27.1"
+            elif change == "browser-kind":
+                profile["browser"]["name"] = "chrome"
+            else:
+                profile["python"]["version"] = "3.14.6"
+            with (
+                self.subTest(change=change),
+                patch.object(candidate_preparation, "current_host", return_value=self.host),
+                patch.object(candidate_preparation, "install_locked_dependencies") as install,
+                self.assertRaises(WebShellCandidatePreparationError),
+            ):
+                self._prepare(fixture, replace(spec, support_profile=profile))
+            install.assert_not_called()
+            self.assertFalse(spec.output_directory.exists())
+
+    def test_node_cpu_must_match_observed_runtime_cpu(self) -> None:
+        fixture, spec = self._fixture()
+        spec.node_executable.write_text(
+            spec.node_executable.read_text().replace(
+                '"architecture":"arm64"', '"architecture":"x64"'
+            )
+        )
+        with (
+            patch.object(candidate_preparation, "current_host", return_value=self.host),
+            patch.object(candidate_preparation, "install_locked_dependencies") as install,
+            self.assertRaisesRegex(WebShellCandidatePreparationError, "Node and runtime host"),
+        ):
+            self._prepare(fixture, spec)
+        install.assert_not_called()
+        self.assertFalse(spec.output_directory.exists())
+
+    def test_intel_profile_preserves_native_and_node_architecture_spellings(self) -> None:
+        fixture, spec = self._fixture()
+        spec.support_profile["architecture"] = "x86_64"
+        spec.node_executable.write_text(
+            spec.node_executable.read_text().replace(
+                '"architecture":"arm64"', '"architecture":"x64"'
+            )
+        )
+        with patch.object(
+            candidate_preparation,
+            "current_host",
+            return_value=replace(self.host, architecture="x86_64"),
+        ):
+            self._prepare(fixture, spec)
+        manifest = json.loads(
+            validate_artifact(spec.output_directory / ARTIFACT_FILENAME).manifest_bytes
+        )
+        self.assertEqual(manifest["server"]["runtime"]["architecture"], "x86_64")
+        receipt = validate_qualified_build_receipt_bytes(
+            (spec.output_directory / RECEIPT_FILENAME).read_bytes()
+        )
+        self.assertEqual(receipt["toolchain"]["architecture"], "x64")
+
+    def test_changed_host_observation_blocks_publication_even_inside_support_bounds(self) -> None:
+        fixture, spec = self._fixture()
+        changed = replace(self.host, os_version="27.0.2")
+        with (
+            patch.object(candidate_preparation, "current_host", side_effect=[self.host, changed]),
+            self.assertRaisesRegex(WebShellCandidatePreparationError, "observations changed"),
+        ):
+            self._prepare(fixture, spec)
+        self.assertFalse(spec.output_directory.exists())
+
+    def test_declared_profile_is_snapshotted_before_build(self) -> None:
+        fixture, spec = self._fixture()
+        original_profile = copy.deepcopy(spec.support_profile)
+        original_build = candidate_preparation.run_locked_build
+
+        def build_and_change_caller_value(**kwargs):
+            spec.support_profile["operating_system"]["versions"]["maximum_exclusive"] = "99.0"
+            return original_build(**kwargs)
+
+        with (
+            patch.object(candidate_preparation, "current_host", return_value=self.host),
+            patch.object(
+                candidate_preparation, "run_locked_build", side_effect=build_and_change_caller_value
+            ),
+        ):
+            self._prepare(fixture, spec)
+        manifest = json.loads(
+            validate_artifact(spec.output_directory / ARTIFACT_FILENAME).manifest_bytes
+        )
+        self.assertEqual(manifest["support"]["profile_sha256"], _profile_digest(original_profile))
+
+    def test_both_cli_entrypoints_accept_closed_support_profile(self) -> None:
+        from tools.core_release import release
+
+        profile = _v2_profile()
+        identity = WebShellCandidateIdentity(
+            output_directory=Path("/unused/candidate"),
+            source_commit="a" * 40,
+            qualified_build_receipt_sha256="sha256:" + "1" * 64,
+            archive_sha256="sha256:" + "2" * 64,
+            artifact_manifest_sha256="sha256:" + "3" * 64,
+        )
+        common = [
+            "--runtime-pin",
+            "a" * 40,
+            "--node-executable",
+            "/unused/node",
+            "--npm-cli",
+            "/unused/npm-cli.js",
+            "--npm-cache",
+            "/unused/cache",
+            "--output-directory",
+            "/unused/candidate",
+            "--support-profile-json",
+        ]
+        for module, prefix in (
+            (release, ["web-shell-prepare-candidate"]),
+            (candidate_preparation, []),
+        ):
+            with (
+                self.subTest(entrypoint=module.__name__),
+                patch.object(
+                    module, "prepare_web_shell_candidate", return_value=identity
+                ) as prepare,
+                redirect_stdout(StringIO()),
+            ):
+                self.assertEqual(module.main([*prefix, *common, json.dumps(profile)]), 0)
+            self.assertEqual(prepare.call_args.args[0].support_profile, profile)
+            with (
+                self.subTest(invalid_entrypoint=module.__name__),
+                patch.object(module, "prepare_web_shell_candidate") as prepare,
+                redirect_stderr(StringIO()),
+                self.assertRaises(SystemExit) as caught,
+            ):
+                module.main(
+                    [*prefix, *common, json.dumps({**profile, "unverified_override": True})]
+                )
+            self.assertEqual(caught.exception.code, 2)
+            prepare.assert_not_called()
 
 
 if __name__ == "__main__":

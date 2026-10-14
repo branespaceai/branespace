@@ -205,6 +205,8 @@ DIST_FILES = {dist_files!r}
 args = sys.argv[1:]
 if args == ["--version"]:
     print("v24.16.0")
+elif args == ["--print", "JSON.stringify({{platform:process.platform,architecture:process.arch}})"]:
+    print('{{"platform":"darwin","architecture":"arm64"}}')
 elif args and pathlib.Path(args[0]).name == "npm-cli.js":
     if args[1:] == ["--version"]:
         print("11.13.0")

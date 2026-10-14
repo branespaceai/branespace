@@ -74,6 +74,7 @@ from tools.web_shell.accessibility.web_shell_accessibility_preparation import ( 
 from tools.web_shell.distribution.web_shell_candidate_preparation import (  # noqa: E402 - direct-script bootstrap
     WebShellCandidatePreparationSpec,
     prepare_web_shell_candidate,
+    support_profile_argument,
 )
 
 __all__ = (
@@ -347,6 +348,7 @@ def _build_parser() -> argparse.ArgumentParser:
     web_shell_candidate.add_argument("--npm-cli", required=True, type=Path)
     web_shell_candidate.add_argument("--npm-cache", required=True, type=Path)
     web_shell_candidate.add_argument("--output-directory", required=True, type=Path)
+    web_shell_candidate.add_argument("--support-profile-json", type=support_profile_argument)
     accessibility_review = subparsers.add_parser(
         "web-shell-prepare-accessibility-review",
         help="qualify and deliver two secret-safe installed-product accessibility probes",
@@ -625,6 +627,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                     npm_cli=args.npm_cli,
                     npm_cache=args.npm_cache,
                     output_directory=args.output_directory,
+                    support_profile=args.support_profile_json,
                 )
             )
             print(

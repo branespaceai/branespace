@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Prepare one initial strict Web Shell candidate from captured authorities.
 
-The production entry point accepts only source/toolchain/cache coordinates.  It
-derives the qualified-build receipt, legal evidence, support coordinates, and
+The production entry point accepts source/toolchain/cache coordinates and optional
+declared v2 support bounds. It derives exact observations, the build receipt, legal evidence, and
 strict artifact itself, then atomically publishes the receipt/archive pair in
 one absent private directory.  No caller-authored receipt or manifest fields
 are admitted.
@@ -22,6 +22,16 @@ if str(REPOSITORY_ROOT) not in sys.path:
     sys.path.insert(0, str(REPOSITORY_ROOT))
 sys.dont_write_bytecode = True
 
+from branespace.app.runtime.web_shell.runtime_support import (  # noqa: E402
+    PLATFORMS,
+    RuntimeHost,
+    SupportProfileError,
+    architecture,
+    current_host,
+    require_supported_host,
+    validate_observations,
+    validate_profile,
+)
 from tools.release_foundation.errors import ReleaseValidationError  # noqa: E402
 from tools.release_foundation.process import run_captured_process_bytes  # noqa: E402
 from tools.release_foundation.repository import verify_exact_pinned_worktree  # noqa: E402
@@ -84,6 +94,7 @@ from tools.web_shell.legal.web_shell_legal import (  # noqa: E402
 )
 from tools.web_shell.legal.web_shell_legal_inventory import load_lock  # noqa: E402
 from tools.web_shell.legal.web_shell_legal_redistribution import capture_dist  # noqa: E402
+from tools.web_shell.legal.web_shell_legal_scope import portable_build_target  # noqa: E402
 from tools.web_shell.legal.web_shell_legal_support import (  # noqa: E402
     LegalInputError,
     canonical_existing_path,
@@ -109,6 +120,7 @@ class WebShellCandidatePreparationSpec:
     npm_cli: Path
     npm_cache: Path
     output_directory: Path
+    support_profile: dict[str, object] | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -124,6 +136,7 @@ class WebShellCandidateIdentity:
 class _HostToolchain:
     node: dict[str, str]
     npm: dict[str, str]
+    build_target: dict[str, object] | None = None
 
 
 def prepare_web_shell_candidate(
@@ -140,7 +153,15 @@ def prepare_web_shell_candidate(
         raise WebShellCandidatePreparationError("Web Shell candidate specification is invalid")
     try:
         _require_project_legal_assignment(_project_legal_policy)
-        if _validate_host:
+        support = (
+            validate_profile(
+                strict_json(canonical_json_bytes(spec.support_profile), role="support profile")
+            )
+            if spec.support_profile is not None
+            else None
+        )
+        observed = _capture_v2_target(support, _safari_coordinates) if support is not None else None
+        if _validate_host and support is None:
             validate_qualified_host()
         output_authority = _new_output_directory(spec.output_directory)
         source = verify_exact_pinned_worktree(
@@ -166,7 +187,20 @@ def prepare_web_shell_candidate(
                 node_bytes=node_bytes,
                 npm_bytes=npm_bytes,
                 workspace=workspace,
+                capture_target=support is not None,
             )
+            if observed is not None:
+                native, _ = observed
+                if host_toolchain.build_target != portable_build_target(
+                    platform=PLATFORMS[native.operating_system],
+                    architecture={"arm64": "arm64", "x86_64": "x64"}[
+                        architecture(native.architecture)
+                    ],
+                    libc=None,
+                ):
+                    raise WebShellCandidatePreparationError(
+                        "Node and runtime host coordinates differ"
+                    )
             checkout = materialize_pinned_checkout(
                 source,
                 expected_commit=spec.runtime_pin,
@@ -216,6 +250,7 @@ def prepare_web_shell_candidate(
                     document_namespace=(
                         "https://branespace.ai/spdx/web-shell/0.1.0rc1/" + spec.runtime_pin
                     ),
+                    build_target=host_toolchain.build_target,
                 ),
                 _project_legal_policy=_project_legal_policy,
             )
@@ -229,12 +264,26 @@ def prepare_web_shell_candidate(
             )
             receipt_path = workspace / RECEIPT_FILENAME
             _write_new_file(receipt_path, receipt_bytes, mode=0o600)
-            safari = (
-                capture_safari_runtime_coordinates(timeout_seconds=10.0)
-                if _safari_coordinates is None
-                else _safari_coordinates
-            )
-            _require_qualified_safari(safari)
+            if observed is None:
+                safari = (
+                    capture_safari_runtime_coordinates(timeout_seconds=10.0)
+                    if _safari_coordinates is None
+                    else _safari_coordinates
+                )
+                _require_qualified_safari(safari)
+                native = RuntimeHost(
+                    "macos",
+                    QUALIFIED_MACOS_VERSION,
+                    QUALIFIED_MACHINE,
+                    "CPython",
+                    ".".join(str(item) for item in QUALIFIED_PYTHON),
+                )
+            else:
+                native, safari = observed
+            node_target = host_toolchain.build_target or {
+                "platform": QUALIFIED_PLATFORM,
+                "architecture": QUALIFIED_MACHINE,
+            }
             archive_path = workspace / ARTIFACT_FILENAME
             artifact = build_artifact(
                 ArtifactSpec(
@@ -244,9 +293,9 @@ def prepare_web_shell_candidate(
                     artifact_version=ARTIFACT_VERSION,
                     build_command=tuple(COMMANDS[-1]["argv"]),
                     node={
-                        "architecture": QUALIFIED_MACHINE,
+                        "architecture": node_target["architecture"],
                         "implementation": "node",
-                        "platform": QUALIFIED_PLATFORM,
+                        "platform": node_target["platform"],
                         "version": host_toolchain.node["version"],
                     },
                     npm={
@@ -254,16 +303,16 @@ def prepare_web_shell_candidate(
                         "version": host_toolchain.npm["version"],
                     },
                     server_runtime={
-                        "architecture": QUALIFIED_MACHINE,
+                        "architecture": native.architecture,
                         "implementation": "cpython",
-                        "platform": QUALIFIED_PLATFORM,
-                        "version": ".".join(str(item) for item in QUALIFIED_PYTHON),
+                        "platform": PLATFORMS[native.operating_system],
+                        "version": native.python_version,
                     },
                     operating_systems=(
                         {
-                            "architecture": QUALIFIED_MACHINE,
-                            "name": "macos",
-                            "version": QUALIFIED_MACOS_VERSION,
+                            "architecture": native.architecture,
+                            "name": native.operating_system,
+                            "version": native.os_version,
                         },
                     ),
                     browsers=(_browser_coordinate(safari),),
@@ -280,6 +329,7 @@ def prepare_web_shell_candidate(
                     qualified_build_receipt=receipt_path,
                     dependency_npm_cache=cache,
                     strict_public=True,
+                    support_profile=support,
                 ),
                 _project_legal_policy=_project_legal_policy,
                 _source_repository_root=checkout,
@@ -307,6 +357,11 @@ def prepare_web_shell_candidate(
                 host_toolchain=host_toolchain,
                 workspace=workspace,
             )
+            if (
+                observed is not None
+                and _capture_v2_target(support, _safari_coordinates) != observed
+            ):
+                raise WebShellCandidatePreparationError("Runtime or browser observations changed")
             archive_bytes = _capture(
                 archive_path,
                 label="strict Web Shell candidate archive",
@@ -353,6 +408,11 @@ def prepare_web_shell_candidate(
                 host_toolchain=host_toolchain,
                 workspace=workspace,
             )
+            if (
+                observed is not None
+                and _capture_v2_target(support, _safari_coordinates) != observed
+            ):
+                raise WebShellCandidatePreparationError("Published candidate observations changed")
         _require_output_authority_current(output_authority, published=True)
         if _capture_published_pair(published) != published_pair:
             raise WebShellCandidatePreparationError(
@@ -367,6 +427,8 @@ def prepare_web_shell_candidate(
         )
     except WebShellCandidatePreparationError:
         raise
+    except SupportProfileError as exc:
+        raise WebShellCandidatePreparationError(str(exc)) from exc
     except (
         LegalInputError,
         QualifiedBuildReceiptError,
@@ -400,6 +462,10 @@ def _build_receipt_bytes(
         raise WebShellCandidatePreparationError("Web Shell legal manifest identity differs")
     manifest = strict_json(manifest_bytes, role="Web Shell legal bundle manifest")
     inputs = legal_manifest.validate_inputs(manifest.get("inputs"))
+    if host.build_target is not None and inputs["build_target"] != host.build_target:
+        raise WebShellCandidatePreparationError(
+            "Legal build target differs from captured Node facts"
+        )
     source = mapping(manifest.get("source"), role="Web Shell legal source")
     cache = mapping(inputs["npm_cache"], role="Web Shell legal npm cache")
     closure = mapping(inputs["node_modules"], role="Web Shell installed closure")
@@ -443,12 +509,14 @@ def _build_receipt_bytes(
         },
         "source_date_epoch": SOURCE_DATE_EPOCH,
         "toolchain": {
-            "architecture": QUALIFIED_MACHINE,
+            "architecture": host.build_target["architecture"]
+            if host.build_target
+            else QUALIFIED_MACHINE,
             "installed_lock_closure_protocol": closure["schema_id"],
             "installed_lock_closure_tree_sha256": closure["tree_sha256"],
             "node": host.node,
             "npm": host.npm,
-            "platform": QUALIFIED_PLATFORM,
+            "platform": host.build_target["platform"] if host.build_target else QUALIFIED_PLATFORM,
             **installed,
         },
     }
@@ -466,6 +534,7 @@ def _capture_host_toolchain(
     node_bytes: bytes,
     npm_bytes: bytes,
     workspace: Path,
+    capture_target: bool = False,
 ) -> _HostToolchain:
     if node.parent.name != "bin" or npm.parent.name != "bin" or npm.name != "npm-cli.js":
         raise WebShellCandidatePreparationError("Web Shell toolchain layout is invalid")
@@ -473,7 +542,35 @@ def _capture_host_toolchain(
     npm_output = _version_output((str(node), str(npm), "--version"), workspace=workspace)
     node_version = node_output.decode("utf-8").strip().removeprefix("v")
     npm_version = npm_output.decode("utf-8").strip()
+    build_target = None
+    if capture_target:
+        observed = strict_json(
+            _version_output(
+                (
+                    str(node),
+                    "--print",
+                    "JSON.stringify({platform:process.platform,architecture:process.arch})",
+                ),
+                workspace=workspace,
+            ),
+            role="Node host coordinates",
+        )
+        if set(observed) != {"platform", "architecture"} or observed["platform"] != "darwin":
+            raise WebShellCandidatePreparationError(
+                "This candidate path requires native macOS Node"
+            )
+        build_target = portable_build_target(
+            platform=observed["platform"], architecture=observed["architecture"], libc=None
+        )
+        if (
+            node_version != build_target["node_version"]
+            or npm_version != build_target["npm_version"]
+        ):
+            raise WebShellCandidatePreparationError(
+                "Node/npm versions differ from the build profile"
+            )
     return _HostToolchain(
+        build_target=build_target,
         node={
             "distribution_tree_sha256": capture_tree(
                 node.parent.parent,
@@ -585,6 +682,56 @@ def _require_qualified_safari(safari: SafariRuntimeCoordinates) -> None:
         raise WebShellCandidatePreparationError("Web Shell Safari coordinate is not qualified")
 
 
+def _capture_v2_target(
+    support: dict, safari_override: SafariRuntimeCoordinates | None
+) -> tuple[RuntimeHost, SafariRuntimeCoordinates]:
+    if support["operating_system"]["name"] != "macos" or support["browser"]["name"] != "safari":
+        raise WebShellCandidatePreparationError(
+            "Native candidate preparation currently captures macOS/Safari; other observers remain unimplemented"
+        )
+    host = current_host()
+    require_supported_host(support, host)
+    safari = safari_override or capture_safari_runtime_coordinates(timeout_seconds=10.0)
+    if (
+        type(safari) is not SafariRuntimeCoordinates
+        or safari.safari_bundle_identifier != EXPECTED_SAFARI_BUNDLE_ID
+    ):
+        raise WebShellCandidatePreparationError("Safari runtime identity differs")
+    validate_observations(
+        profile=support,
+        envelope={
+            "runtime": {
+                "implementation": "cpython",
+                "version": host.python_version,
+                "platform": PLATFORMS[host.operating_system],
+                "architecture": host.architecture,
+            },
+            "operating_system": {
+                "name": host.operating_system,
+                "version": host.os_version,
+                "architecture": host.architecture,
+            },
+            "browser": _browser_coordinate(safari),
+        },
+        host={
+            "operating_system": host.operating_system,
+            "operating_system_version": host.os_version,
+            "architecture": host.architecture,
+            "python_implementation": host.python_implementation,
+            "python_version": host.python_version,
+        },
+    )
+    return host, safari
+
+
+def support_profile_argument(value: str) -> dict:
+    """Parse declared bounds for both CLIs; observed coordinates remain tool-owned."""
+    try:
+        return validate_profile(strict_json(value.encode(), role="support profile"))
+    except (LegalInputError, SupportProfileError) as exc:
+        raise argparse.ArgumentTypeError(str(exc)) from exc
+
+
 def _require_authorities_current(
     *,
     source: Path,
@@ -610,6 +757,7 @@ def _require_authorities_current(
             node_bytes=node_bytes,
             npm_bytes=npm_bytes,
             workspace=workspace,
+            capture_target=host_toolchain.build_target is not None,
         )
         != host_toolchain
     ):
@@ -677,6 +825,7 @@ def _parse_args(argv: list[str] | None) -> argparse.Namespace:
     parser.add_argument("--npm-cli", required=True, type=Path)
     parser.add_argument("--npm-cache", required=True, type=Path)
     parser.add_argument("--output-directory", required=True, type=Path)
+    parser.add_argument("--support-profile-json", type=support_profile_argument)
     return parser.parse_args(argv)
 
 
@@ -690,6 +839,7 @@ def main(argv: list[str] | None = None) -> int:
                 npm_cli=args.npm_cli,
                 npm_cache=args.npm_cache,
                 output_directory=args.output_directory,
+                support_profile=args.support_profile_json,
             )
         )
     except WebShellCandidatePreparationError:
