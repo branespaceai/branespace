@@ -6,7 +6,7 @@ import json
 import signal
 from pathlib import Path
 
-from branespace.app.runtime.desktop import application, management, runner
+from branespace.app.runtime.desktop import application, management, replacement, runner
 from branespace.app.runtime.desktop.files import DesktopServiceError
 from branespace.app.runtime.desktop.selection import paths_for
 from branespace.app.runtime.web_shell.release_custody import verify_web_shell_release
@@ -31,6 +31,10 @@ _REASONS = frozenset(
         "service_registration_required",
         "update_selection_changed",
         "update_review_required",
+        "replacement_changed",
+        "replacement_shared_app",
+        "replacement_unverified",
+        "app_in_use",
     }
 )
 
@@ -49,6 +53,8 @@ def register_app_parser(commands, *, add_home_argument) -> None:
             "storage-review",
             "update-review",
             "resume",
+            "replacement-plan",
+            "replace-app",
         ),
     )
     parser.add_argument("--resources", type=Path, required=True)
@@ -74,6 +80,10 @@ def run_app_command(args) -> int:
                 expected_compatibility_record_sha256=spec.expected_compatibility_record_sha256,
             )
             result = {"state": "verified"}
+        elif args.action == "replacement-plan":
+            result = replacement.inspect(paths, spec)
+        elif args.action == "replace-app":
+            result = replacement.apply(paths, spec, expected_update=args.expected_update)
         elif args.action == "status":
             result = application.observation(paths, spec)
         elif args.action in {"open", "storage-review", "update-review"}:

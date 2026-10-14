@@ -1009,12 +1009,47 @@ This is same-host SQLite R&D evidence, not release qualification or evidence of
 clean-machine, actual logout/reboot, other-provider, signed-download or complete
 updater behavior.
 
+### Local app-file replacement (R&D, 2026-10-14)
+
+The external native app now offers **Update installed Branespace…** for the
+existing `~/Applications/Branespace.app`. Its explicit confirmation binds the
+old and candidate file inventories and selected registration. This bounded
+profile requires one registered personal instance at those exact paths; it
+refuses another registration sharing the app, an incomplete prior review,
+changed input or unknown remaining consumers. The installed native window must
+be closed first; the updater settles the background service after confirmation.
+
+The candidate is already an explicitly trusted local app. Inspection and isolated
+release verification establish consistency, not download authenticity. The
+updater copies it into a private same-volume workspace, preserves native file
+metadata with `ditto`, and verifies the staged bundle before stopping the instance.
+It holds the existing runtime exclusion and a startup attention hold through
+Darwin's atomic bundle exchange. The old bundle remains retained in the workspace.
+Unsupported exchange fails without a remove/rename fallback. The app path never
+intentionally becomes vacant during this operation.
+
+A private pending intent precedes the exchange. Reopening the same candidate
+inspects exact file positions: an intact old/new pair may continue; a new/old pair
+finishes its receipt without swapping again. Unknown or modified positions fail
+closed. Neither the installer nor its receipt selects the new release or touches
+the database. The installed app then performs the existing **Review app update…**,
+separate storage review and explicit background resume. Retaining the old bundle
+does not roll back database changes or authorize an automatic downgrade.
+
+The workspace is `~/Applications/.branespace-app-updates`; completed attempts retain
+their previous app and receipt, and incomplete staging is kept for inspection.
+There is no automatic old-bundle cleanup in this slice. The operation coordinates
+the selected instance and registered app consumers; it does not contain hostile
+same-user processes or coordinate concurrent out-of-band administration. Download
+signing, package-manager ownership, automatic updates, multi-instance replacement,
+other platforms and clean-machine qualification remain separate work.
+
 ### Remaining work
 
 1. Repeat the installed permission/conversation workflow on a clean machine.
    Resolve the public pipeline's host/dependency policy gaps
    before qualification.
-2. Add coordinated stopped app replacement to the reviewed update handoff and test
+2. Exercise app replacement through the native installer and test
    sleep/reopen/reboot/repair against the installed product, then authenticated
    download scripts and Mac signing.
 3. Linux startup and Windows installed-runtime portability, then their installers.

@@ -107,6 +107,9 @@ final class DesktopApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private func render(_ reason: String = "") {
         location.stringValue = "Instance: " + home.path
         installButton.isHidden = installed
+        installButton.isEnabled = !busy
+        installButton.title = FileManager.default.fileExists(atPath: destination.path)
+            ? "Update installed Branespace…" : "Install in Applications"
         openButton.isHidden = !installed
         enableButton.isHidden = !installed || !["foreground", "prepared"].contains(state)
         enableButton.title = startAtLogin ? "Resume background startup" : "Enable background startup"
@@ -121,8 +124,10 @@ final class DesktopApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
         updateButton.isEnabled = !busy && expectedUpdate != nil
         openButton.title = state == "setup_required" ? "Set up Branespace" : "Open Branespace"
         if !installed {
-            heading.stringValue = "Install Branespace"
-            detail.stringValue = "Install this app in your Applications folder before setting up your instance. Python is included. Your instance data stays outside the app."
+            heading.stringValue = busy ? "Preparing Branespace" : "Install Branespace"
+            detail.stringValue = busy
+                ? "Checking and preparing the app files. Please keep this window open."
+                : "Install this app in your Applications folder, or update the existing app. Python is included. Your instance data stays outside the app."
         } else if busy {
             heading.stringValue = "Getting Branespace ready"
             detail.stringValue = "Please wait. Complete database setup in your browser if it opens."
@@ -176,6 +181,14 @@ final class DesktopApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
             return "The app or its registration changed after the update was shown. Review the current app update again. No different selection was accepted."
         case "update_review_required":
             return "Finish the storage review, then explicitly resume background startup. Your workspace has been retained."
+        case "replacement_shared_app":
+            return "Another instance also uses this installed app. This updater currently handles one registered personal instance. The app and all instance data have been retained."
+        case "replacement_changed":
+            return "The app files or registration changed after inspection. Reopen this installer and review the current update. Existing files and instance data have been retained."
+        case "replacement_unverified":
+            return "The update could not be confirmed. Keep this installer and reopen it to check and continue the same update. The previous app and instance data have been retained."
+        case "app_in_use":
+            return "Close the installed Branespace app and any other processes using it, then reopen this installer. No unknown process was stopped. Your instance data has been retained."
         case "service_start_unverified", "service_stop_unverified", "service_operation_unverified":
             return "The operation has not been confirmed. Check the instance status before retrying. Your data has been retained."
         case "invalid_app_bundle", "app_runtime_unavailable":
@@ -203,8 +216,9 @@ final class DesktopApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
         return task
     }
 
-    private func request(_ action: String, completion: @escaping ([String: Any]) -> Void) {
-        let task = process(action)
+    private func request(_ action: String, expectedUpdate: String? = nil,
+                         completion: @escaping ([String: Any]) -> Void) {
+        let task = process(action, expectedUpdate: expectedUpdate)
         let pipe = Pipe()
         task.standardOutput = pipe
         DispatchQueue.global().async {
@@ -347,9 +361,10 @@ final class DesktopApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
     }
 
     @objc private func installApp() {
+        guard !busy else { return }
         let files = FileManager.default
-        guard !files.fileExists(atPath: destination.path) else {
-            showError("Branespace is already installed", "Open the existing app in your Applications folder. This installer will not overwrite a running or differently registered release.")
+        if files.fileExists(atPath: destination.path) {
+            replaceApp()
             return
         }
         let staging = destination.deletingLastPathComponent().appendingPathComponent(".Branespace-" + UUID().uuidString + ".app")
@@ -357,15 +372,55 @@ final class DesktopApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
             try files.createDirectory(at: destination.deletingLastPathComponent(), withIntermediateDirectories: true)
             try files.copyItem(at: Bundle.main.bundleURL, to: staging)
             try files.moveItem(at: staging, to: destination) // No replace; preserves quarantine.
-            NSWorkspace.shared.openApplication(at: destination, configuration: .init()) { _, error in
-                DispatchQueue.main.async {
-                    if error != nil { self.showError("Installed, but could not open", "Open Branespace from your Applications folder.") }
-                    else { NSApp.terminate(nil) }
-                }
-            }
+            openInstalled()
         } catch {
             try? files.removeItem(at: staging)
             showError("Installation could not finish", "Check that your Applications folder is writable. Existing apps and instance data were retained.")
+        }
+    }
+
+    private func replaceApp() {
+        if NSWorkspace.shared.runningApplications.contains(where: {
+            $0.bundleURL?.standardizedFileURL == destination.standardizedFileURL
+        }) {
+            showError("Close the installed Branespace window", "Close the app in Applications, then return here. Its background workspace may keep running; this updater will stop the selected instance after you confirm.")
+            return
+        }
+        busy = true
+        render()
+        request("replacement-plan") { reply in
+            self.busy = false
+            self.render()
+            let state = reply["state"] as? String
+            if state == "already_installed" { self.openInstalled(); return }
+            guard ["replacement_ready", "replacement_replaced"].contains(state ?? ""),
+                  let inspected = reply["expected_update"] as? String else {
+                self.showError("App update needs attention", self.message(reply["reason"] as? String ?? ""))
+                return
+            }
+            let completed = state == "replacement_replaced"
+            guard self.confirm(completed ? "Finish this app update?" : "Update installed Branespace?",
+                completed
+                    ? "The app files were already replaced. Branespace will confirm the retained previous app and open the installed app for review. It will not replace the files again."
+                    : "Branespace will stop the selected instance, retain the previous app, and replace it with this checked local app. Your database and browser pairing stay in place. The installed app will then guide you through update review before background startup resumes.",
+                completed ? "Finish and open" : "Stop and update") else { return }
+            self.busy = true
+            self.render()
+            self.request("replace-app", expectedUpdate: inspected) { result in
+                self.busy = false
+                self.render()
+                if result["state"] as? String == "replaced" { self.openInstalled() }
+                else { self.showError("App update needs attention", self.message(result["reason"] as? String ?? "")) }
+            }
+        }
+    }
+
+    private func openInstalled() {
+        NSWorkspace.shared.openApplication(at: destination, configuration: .init()) { _, error in
+            DispatchQueue.main.async {
+                if error != nil { self.showError("Installed, but could not open", "Open Branespace from your Applications folder.") }
+                else { NSApp.terminate(nil) }
+            }
         }
     }
 

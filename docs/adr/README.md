@@ -1124,7 +1124,15 @@ review to the inspected old/new selections at unchanged installation paths and
 identity. Verification and settled shutdown precede atomic replacement; a private
 attention hold blocks login and ordinary Open/Start until explicit, storage-checked
 resume. ADR-175 still owns maintenance. No download trust, app file replacement,
-effect replay, rollback, new ADR identity or companion is introduced.
+effect replay, rollback, new ADR identity or companion is introduced by re-registration.
+The subsequent owner-directed local replacement amendment admits a distinct native
+operation for one registered personal instance at the fixed user app path. Exact
+old/candidate bytes and registration bind consent; shared registrations or unknown
+active consumers refuse. A verified staged candidate, settled shutdown, runtime
+exclusion and startup hold precede atomic bundle exchange with the previous bundle
+retained. Exact file positions reconcile interruption without blind exchange replay
+or reversal. The private receipt grants no release selection, storage maintenance,
+download trust or package-manager ownership; those existing owners remain unchanged.
 
 ADR-162's 2026-10-14 packaging clarification makes the prepared personal runtime's
 pinned public TLS roots explicit at application entry and clean-exec child launch.

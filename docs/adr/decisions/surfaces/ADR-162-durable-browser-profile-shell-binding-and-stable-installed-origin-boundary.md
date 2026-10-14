@@ -24,7 +24,7 @@ Owner-approved in-place amendment, 2026-10-14: personal OS-user login startup wr
 the installed supervisor, superseding the packaging deferral without changing browser authority.
 
 Packaging clarification, 2026-10-14: prepared public TLS roots are explicit at entry and clean-exec launch.
-Re-registration clarification, 2026-10-14: explicit app-update review holds startup until storage-checked resume; ADR-175 retains maintenance authority.
+Update amendment, 2026-10-14: explicit local bundle replacement precedes re-registration; startup stays held until storage-checked resume under ADR-175.
 
 Amends: ADR-040, ADR-042, ADR-126
 
@@ -84,22 +84,21 @@ OS-user login startup follows the personal desktop profile below.
 
 ### Personal desktop startup (2026-10-14 amendment)
 
-Personal OS-user login startup wraps the supervisor with an exact release and prepared installation identity. The OS manager owns bounded outer recovery, never resets child budgets, and stops known startup/settlement failures for explicit recovery.
-Private registration/status is operational, not domain truth. Automatic startup never opens a browser, issues pairing, initializes storage, changes databases or resumes unaccepted effects. Setup and initial pairing precede registration.
-Open starts or attaches at the stable non-secret origin; pairing remains explicit. Changed identity/release requires re-registration. Removal retains the Core home and bindings.
-Managed boot-before-login service authority remains with ADR-174; no kernel service or companion is added.
+Personal OS-user login startup wraps the supervisor with an exact release and prepared installation identity. The OS manager owns bounded outer recovery, never resets child budgets, and stops known failures for explicit recovery.
+Private registration/status is operational, not domain truth. Automatic startup never opens a browser, issues pairing, initializes storage, changes databases or resumes unaccepted effects; setup and initial pairing precede registration.
+Open starts or attaches at the stable non-secret origin; pairing stays explicit, changed identity/release requires re-registration, and removal retains the home/bindings. Managed boot-before-login authority stays with ADR-174; no kernel service or companion is added.
 
 Explicit native re-registration at unchanged paths/interpreter/installation identity binds the inspected old and replacement selections. Verify the candidate before old-runtime settlement and again before publication; uncertain shutdown cannot advance.
 Exclusive private operational custody serializes atomic registration replacement. Persist an attention hold first: interruption or login cannot start the new selection. Ordinary Open/Start cannot clear this update hold.
 Explicit resume requires current release verification, selected-storage admission and foreground settlement before starting the unchanged login job. ADR-175's separate browser confirmation owns any required maintenance; failed or closed review stays held.
-Re-registration grants no download trust, app file-replacement authority, migration, pairing, effect replay or rollback. It preserves the home, installation and origin under the existing application boundary.
+Re-registration grants no download trust, migration, pairing, effect replay or rollback; it preserves home, installation and origin. File replacement requires the distinct explicit native operation below.
 
-The prepared runtime carries distribution-pinned public CA roots, following upstream Python macOS setup.
-Application entry and clean-exec children explicitly select them, without ambient or host-Python trust.
-Missing prepared trust fails closed; explicit connection-specific CA configuration retains precedence.
-This authenticates TLS servers without granting network effects, plugin admission or browser authority.
-Roots follow distribution updates rather than host-dependent macOS Keychain changes.
-Managed deployment trust configuration remains governed by ADR-173/174/175.
+The owner-directed local replacement amendment admits one registered personal instance at the fixed user app path. Confirmation binds inspected old/candidate bundle bytes and registration; independent registrations sharing the app and unknown active consumers prevent replacement.
+The native operator verifies a staged local candidate before settled shutdown, holds runtime exclusion and login startup, then atomically exchanges bundles while retaining the previous one. An interrupted intent is reconciled from exact file positions; an uncertain exchange is never blindly repeated or reversed.
+This private operational receipt grants no release selection, database maintenance, download trust or package-manager ownership. The installed app still requires separate re-registration/storage review; retained binaries are not database rollback. Automatic or multi-instance replacement remains outside this profile.
+
+The prepared runtime carries distribution-pinned public CA roots, explicitly selected at application entry and clean-exec launch rather than ambient/host-Python trust. Missing prepared trust fails closed; explicit connection-specific CA configuration retains precedence.
+Roots follow distribution updates, not host-dependent Keychain changes. TLS server authentication grants no network effects, plugin admission or browser authority; managed trust remains governed by ADR-173/174/175.
 
 ### One Durable Credential Per Browser Profile
 

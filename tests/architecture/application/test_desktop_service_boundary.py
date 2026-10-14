@@ -71,3 +71,22 @@ class DesktopServiceBoundaryTests(unittest.TestCase):
         source = (ROOT / "branespace/__main__.py").read_text()
         self.assertLess(source.index("configure_bundled_tls()"), source.index("import main"))
         self.assertIn("pinned public TLS roots", (ROOT / "docs/adr/README.md").read_text())
+
+    def test_local_file_replacement_has_separate_explicit_authority_and_no_storage_owner(self):
+        adr = (
+            ROOT
+            / "docs/adr/decisions/surfaces"
+            / "ADR-162-durable-browser-profile-shell-binding-and-stable-installed-origin-boundary.md"
+        ).read_text()
+        for clause in (
+            "distinct explicit native operation",
+            "registered personal instance",
+            "unknown active consumers",
+            "uncertain exchange is never blindly repeated",
+            "retained binaries are not database rollback",
+        ):
+            self.assertIn(clause, adr)
+        source = (ROOT / "branespace/app/runtime/desktop/replacement.py").read_text()
+        self.assertNotIn("select_core_storage", source)
+        self.assertNotIn("launch_web_shell", source)
+        self.assertNotIn("write_bytes(paths.selection", source)
