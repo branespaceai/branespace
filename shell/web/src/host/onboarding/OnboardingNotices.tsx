@@ -29,9 +29,9 @@ export function MissingPluginSources(props: { model: OnboardingWizardViewModel }
       >
         <p>Setup needs these plugins before you can configure models:</p>
         <ul><For each={model.missingSource()}>{(plugin) => <li>{plugin.label}</li>}</For></ul>
-        <p>Restore the plugin sources and restart Branespace with their source directories enabled,
-          then check again. If someone manages this installation, ask them to repair it.
-          Connecting a registry cannot restore these files; registry downloads are not available yet.</p>
+        <p>The Branespace app includes the plugins needed for setup. If you installed the app,
+          repair or reinstall it, then check again. If someone manages this installation,
+          ask them to restore the missing plugins. Choosing a registry alone does not download them.</p>
         <details>
           <summary>Source setup details</summary>
           <p>Add the directory containing each plugin folder to the server command with

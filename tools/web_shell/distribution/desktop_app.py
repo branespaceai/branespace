@@ -31,6 +31,11 @@ from branespace.app.runtime.desktop.files import (  # noqa: E402
     json_bytes,
 )
 from branespace.app.runtime.web_shell.installed_core import capture_release_file  # noqa: E402
+from tools.release_foundation.errors import ReleaseValidationError  # noqa: E402
+from tools.web_shell.distribution.starter_plugins import (  # noqa: E402
+    PluginSource,
+    capture_starter_plugins,
+)
 
 
 class AppBuildError(ValueError):
@@ -109,7 +114,14 @@ def verify_app(app: Path, *, environment: dict[str, str], workspace: Path) -> No
         raise AppBuildError("Verification unexpectedly initialized an instance.")
 
 
-def build_app(*, runtime: Path, release: Path, expected_digest: str, output: Path) -> None:
+def build_app(
+    *,
+    runtime: Path,
+    release: Path,
+    expected_digest: str,
+    output: Path,
+    plugin_sources: tuple[PluginSource, ...],
+) -> None:
     if sys.platform != "darwin" or platform.machine() not in {"arm64", "x86_64"}:
         raise AppBuildError("Build each macOS architecture on its matching native host.")
     if (
@@ -137,6 +149,7 @@ def build_app(*, runtime: Path, release: Path, expected_digest: str, output: Pat
         executable.parent.mkdir(parents=True, mode=0o700)
         resources.mkdir(mode=0o700)
         (resources / "release").mkdir(mode=0o700)
+        capture_starter_plugins(plugin_sources, resources)
         shutil.copytree(runtime, resources / "runtime", symlinks=True)
         for name, captured in inputs.items():
             path = resources / "release" / name
@@ -209,6 +222,14 @@ def main() -> int:
     parser.add_argument("--release", type=Path, required=True)
     parser.add_argument("--expected-compatibility-sha256", required=True)
     parser.add_argument("--output", type=Path, required=True)
+    parser.add_argument(
+        "--plugin-source",
+        nargs=3,
+        action="append",
+        required=True,
+        metavar=("REPOSITORY", "COMMIT", "CATALOG"),
+        help="Exact clean Git repository and repository-relative catalog (repeatable).",
+    )
     args = parser.parse_args()
     try:
         build_app(
@@ -216,11 +237,21 @@ def main() -> int:
             release=args.release,
             expected_digest=args.expected_compatibility_sha256,
             output=args.output,
+            plugin_sources=tuple(
+                PluginSource(Path(root), commit, catalog)
+                for root, commit, catalog in args.plugin_source
+            ),
         )
     except AppBuildError as error:
         print(f"App assembly failed: {error} No app was published.", file=sys.stderr)
         return 1
-    except DesktopServiceError, OSError, ValueError, subprocess.SubprocessError:
+    except (
+        DesktopServiceError,
+        ReleaseValidationError,
+        OSError,
+        ValueError,
+        subprocess.SubprocessError,
+    ):
         print("App assembly failed; no verified app was published.", file=sys.stderr)
         return 1
     print(

@@ -163,9 +163,11 @@ class DesktopApplicationTests(unittest.TestCase):
             patch.object(application.sys, "executable", str(runtime / "bin/python3.14")),
             patch.object(application.sys, "prefix", str(runtime)),
             patch.object(application.sys, "base_prefix", str(runtime)),
+            patch.object(application, "catalog_roots", return_value=(root / "plugins",)),
         ):
             spec = application.app_spec(root, root / "home")
             self.assertEqual(spec.app_home, root / "home")
+            self.assertEqual(spec.plugin_source_roots, (root / "plugins",))
             self.assertFalse((root / "home").exists())
             write_bytes(
                 root / "desktop.json", json_bytes({**payload, "execute": "no"}), replace=True

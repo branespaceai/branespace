@@ -47,7 +47,11 @@ class DesktopAppPackagingTests(unittest.TestCase):
         sentinel.write_text("preserve")
         with self.assertRaises(desktop_app.AppBuildError):
             desktop_app.build_app(
-                runtime=root / "runtime", release=root / "release", expected_digest="", output=app
+                runtime=root / "runtime",
+                release=root / "release",
+                expected_digest="",
+                output=app,
+                plugin_sources=(),
             )
         self.assertEqual(sentinel.read_text(), "preserve")
 

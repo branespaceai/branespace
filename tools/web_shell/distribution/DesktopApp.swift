@@ -149,6 +149,8 @@ final class DesktopApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
             return "The operation has not been confirmed. Check the instance status before retrying. Your data has been retained."
         case "invalid_app_bundle", "app_runtime_unavailable":
             return "This app is incomplete or its Python runtime is unavailable. Install a complete Branespace app."
+        case "app_plugin_catalog_unavailable":
+            return "This app is missing required starter plugins. Repair or reinstall the complete Branespace app. Your instance data stays outside the app."
         default:
             return "Branespace could not complete the operation. Check that its release files and selected database are available, then open it to retry. Your data has been retained."
         }

@@ -372,6 +372,43 @@ The touched files and directories remain within hard limits.
 
 ## Following slices
 
+### Starter-catalog assembly (R&D)
+
+The native app assembler now requires explicit source repositories, exact commits
+and repository-relative catalog roots. For example, use clean disposable clones:
+
+```sh
+.venv/bin/python -B tools/web_shell/distribution/desktop_app.py \
+  --runtime /private/build/portable-runtime \
+  --release /private/build/release-inputs \
+  --expected-compatibility-sha256 'sha256:<authenticated-digest>' \
+  --plugin-source /private/build/core '<core-commit>' plugins \
+  --plugin-source /private/build/official-plugins '<plugins-commit>' . \
+  --plugin-source /private/build/official-plugins '<plugins-commit>' agentic_computer_resource_local/plugins \
+  --output /private/build/Branespace.app
+```
+
+Onboarding owns the required set: its common foundations, the current host's
+computer provider and all four supported model providers. On macOS this is 19
+plugins. Assembly verifies each exact checkout and copies pinned manifest-declared
+runtime files and migrations, preserving executable bits. Ancestor license and
+notice files are retained separately with per-plugin provenance. Undeclared code,
+tests and repository tooling do not enter the runtime catalog. Missing or ambiguous
+required sources, missing declared files, unsafe source entries and absent license
+text fail assembly before an app is published.
+
+`Contents/Resources/plugins` is an explicit source root in the native launch spec,
+including the saved background-service selection. Discovery remains inert. The
+existing onboarding lifecycle owns installation, activation, model settings and
+permission decisions. There is no startup repository scan or download. These are
+trusted local bundle sources under ADR-130/146; remote acquisition still uses
+ADR-176. The catalog inventory records local input provenance, not a signed
+distribution or qualification receipt. Normal runtime artifact verification remains
+responsible for plugin admission. Public source/legal/dependency qualification and
+app signing remain separate gates.
+
+### Remaining work
+
 1. Include the required starter plugins, repair the onboarding guidance and complete
    model setup from the installed app. Resolve the public pipeline's host/dependency
    policy gaps before requesting qualification.

@@ -98,7 +98,7 @@ export function OnboardingWizardView(props: OnboardingWizardViewProps) {
       title="branespace.ai setup - onboarding Wizard" titleId="onboarding-title"
       closeLabel="Close" closeDisabled={model.busy()} dismissOnOutside={false} onClose={model.close}
       initialFocus={() => document.getElementById("onboarding-title") ?? undefined}
-      titleAccessory={<UiTooltip material="glass" label="Set up Branespace in five steps: choose where to discover plugins, connect a provider and model for Agent responses, choose a separate provider and model for semantic search, review and save your defaults, then explicitly authorize their permissions. Next checks your chosen registry and lets you confirm its identity before it is saved. Registry catalogs currently provide metadata; required plugins must be available locally. You can change model defaults later in Settings.">
+      titleAccessory={<UiTooltip material="glass" label="Set up Branespace in five steps: choose where to discover plugins, connect a provider and model for Agent responses, choose a separate provider and model for semantic search, review and save your defaults, then explicitly authorize their permissions. Next checks your chosen registry and lets you confirm its identity before it is saved. The Branespace app includes the starter plugins; choosing a registry does not install additional plugins. You can change model defaults later in Settings.">
         {id => <Button variant="quiet" class="br-icon-button" aria-label="About onboarding" aria-describedby={id}><InfoIcon /></Button>}
       </UiTooltip>}
       footer={

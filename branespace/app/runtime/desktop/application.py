@@ -18,6 +18,7 @@ from branespace.app.runtime.web_shell.supervisor import wait_for_web_shell_runti
 from branespace.bootstrap.home.installed_runtime import load_installed_runtime_metadata
 
 from . import management
+from .catalog import catalog_roots
 from .files import DesktopServiceError, directory, read_json
 from .selection import ServicePaths, load, select
 
@@ -55,6 +56,7 @@ def app_spec(resources: Path, home: Path) -> WebShellLaunchSpec:
         **{field: resources / "release" / name for field, name in RELEASE_FILES.items()},
         expected_compatibility_record_sha256=value["compatibility_sha256"],
         app_home=home,
+        plugin_source_roots=catalog_roots(resources),
     )
 
 
