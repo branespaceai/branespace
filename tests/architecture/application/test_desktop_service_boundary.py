@@ -37,3 +37,20 @@ class DesktopServiceBoundaryTests(unittest.TestCase):
             self.assertIn(clause, source)
         register = (ROOT / "docs/adr/README.md").read_text()
         self.assertIn("owner-approved 2026-10-14 in-place amendment", register)
+
+    def test_prepared_tls_defaults_are_explicit_at_every_python_child_boundary(self):
+        for relative in (
+            "desktop/tls.py",
+            "agent_worker/session.py",
+            "computer/process.py",
+            "managed/issuer_transport.py",
+            "web_shell/processes.py",
+        ):
+            with self.subTest(relative=relative):
+                self.assertIn(
+                    "bundled_tls_environment(",
+                    (ROOT / "branespace/app/runtime" / relative).read_text(),
+                )
+        source = (ROOT / "branespace/__main__.py").read_text()
+        self.assertLess(source.index("configure_bundled_tls()"), source.index("import main"))
+        self.assertIn("pinned public TLS roots", (ROOT / "docs/adr/README.md").read_text())

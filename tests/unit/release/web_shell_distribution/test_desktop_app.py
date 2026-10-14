@@ -88,7 +88,7 @@ class DesktopAppPackagingTests(unittest.TestCase):
         with patch.object(
             desktop_app,
             "_run",
-            side_effect=[platform.machine().encode(), b'{"state":"verified"}'],
+            side_effect=[platform.machine().encode(), b"{}", b'{"state":"verified"}'],
         ) as run:
             desktop_app.verify_app(app, environment={"HOME": str(root)}, workspace=workspace)
         command = run.call_args.args[0]
@@ -115,7 +115,7 @@ class DesktopAppPackagingTests(unittest.TestCase):
                 patch.object(
                     desktop_app,
                     "_run",
-                    side_effect=[platform.machine().encode(), json.dumps(response).encode()],
+                    side_effect=[platform.machine().encode(), b"{}", json.dumps(response).encode()],
                 ),
                 self.assertRaises(desktop_app.AppBuildError),
             ):

@@ -72,6 +72,7 @@ from branespace.app.runtime.agent_worker.semantic_protocol import (
     _send_operation_result,
     _send_semantic_start,
 )
+from branespace.app.runtime.desktop.tls import bundled_tls_environment
 from branespace.kernel.domain.agents.runs.agent_run_contracts import (
     AgentRunProviderResult,
 )
@@ -576,6 +577,7 @@ def _launch_agent_run_sequential_worker(
             child_liveness,
         ):
             endpoint.set_inheritable(False)
+        environment = {"LANG": "C", "LC_ALL": "C", **bundled_tls_environment()}
         spawn_attempted = True
         process = subprocess.Popen(
             (
@@ -593,7 +595,7 @@ def _launch_agent_run_sequential_worker(
             stderr=subprocess.DEVNULL,
             close_fds=True,
             pass_fds=(child_control.fileno(), child_liveness.fileno()),
-            env={"LANG": "C", "LC_ALL": "C"},
+            env=environment,
             restore_signals=True,
             start_new_session=True,
         )

@@ -1119,6 +1119,11 @@ ADR-162 already owns installed-runtime identity/listeners and ADR-164 owns child
 rollover; no independent owner or new ADR number is needed. Managed boot-before-login
 service authority remains with ADR-174.
 
+ADR-162's 2026-10-14 packaging clarification makes the prepared personal runtime's
+pinned public TLS roots explicit at application entry and clean-exec child launch.
+Missing prepared trust fails closed, and connection-specific CA configuration
+retains precedence. This neither grants network effects nor changes managed trust.
+
 ADR-164 admits one supervisor-owned controlled runtime-generation rollover
 under ADR-040's 2026-09-24 admission amendment: HTTP plugin lifecycle commands
 are refused before effects while this Core has admitted or durable pending

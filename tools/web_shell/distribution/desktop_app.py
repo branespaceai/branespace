@@ -33,6 +33,7 @@ from branespace.app.runtime.desktop.files import (  # noqa: E402
 )
 from branespace.app.runtime.web_shell.installed_core import capture_release_file  # noqa: E402
 from tools.release_foundation.errors import ReleaseValidationError  # noqa: E402
+from tools.web_shell.distribution.desktop_dependencies import TLS_PROBE  # noqa: E402
 from tools.web_shell.distribution.starter_plugins import (  # noqa: E402
     PluginSource,
     capture_starter_plugins,
@@ -106,6 +107,12 @@ def verify_app(app: Path, *, environment: dict[str, str], workspace: Path) -> No
     )
     if architecture.strip() != platform.machine().encode("ascii"):
         raise AppBuildError("Bundled Python and native launcher architectures differ.")
+    _run(
+        [interpreter, "-I", "-B", "-c", TLS_PROBE],
+        cwd=workspace,
+        environment=environment,
+        timeout=15,
+    )
     # Build workspaces can exceed the Unix socket path limit. Verification needs
     # a valid, unused instance path independently of the output bundle location.
     with tempfile.TemporaryDirectory(prefix="bs-verify-", dir="/tmp") as temporary:

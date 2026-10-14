@@ -23,24 +23,21 @@ with expiry- and issuance-rate-bounded retention so ordinary browser use cannot 
 Owner-approved in-place amendment, 2026-10-14: personal OS-user login startup wraps
 the installed supervisor, superseding the packaging deferral without changing browser authority.
 
+Packaging clarification, 2026-10-14: prepared public TLS roots are explicit at entry and clean-exec launch.
+
 Amends: ADR-040, ADR-042, ADR-126
 
 Builds on ADR-074, ADR-122, ADR-123, ADR-134, ADR-147, and ADR-153.
 
-Amended by ADR-164 on 2026-09-05 to bind the existing v2 `authority_generation.generation_id` to
-the issuing Core host generation. It remains stable across same-Core renewals and changes on
-whole-generation replacement, allowing managed reconciliation to reject an early same-Core renewal
-without retaining credentials. The 2026-09-06 amendment adds the required non-secret
-`authority_generation.supervisor_lifetime_id`: stable across automatic child replacement and changed by a new outer launch or confirmed operator restart, distinguishing full restart from re-pairing or reload.
+Amended by ADR-164 on 2026-09-05 for Core-generation identity and on 2026-09-06
+for non-secret supervisor-lifetime identity. Their currentness and lifetime rules
+are recorded under Bearer-Free Renewal And Page Presenters below.
 
-Amended by ADR-164 on 2026-09-25: fixed-origin development reuses the private Core
-child replacement boundary, preserving pinned Origin and browser custody while
-Vite stays externally owned.
+Amended by ADR-164 on 2026-09-25: private Core replacement in fixed-origin development
+preserves Origin and browser custody; Vite stays externally owned.
 
-Amended by ADR-164 on 2026-10-04: an explicitly confirmed operator restart
-begins a new supervisor-owned runtime lifetime after old-child settlement.
-It retains listeners and exact binding/hold custody, superseding the former
-outer-process-only meaning of `supervisor_lifetime_id`.
+Amended by ADR-164 on 2026-10-04: confirmed operator restart starts a new supervisor
+lifetime after child settlement, retaining listeners and binding/hold custody.
 
 Amended by ADR-172 on 2026-10-04 for plugin-owned calendar calculation,
 canonical scheduled occurrence admission and its explicit, finite deferred
@@ -97,6 +94,13 @@ non-secret origin; pairing remains explicit. Changed identity/release requires
 re-registration. Removal retains the Core home and bindings. Managed boot-before-login
 service authority remains with ADR-174; no kernel service or companion is added.
 
+The prepared runtime carries distribution-pinned public CA roots, following upstream Python macOS setup.
+Application entry and clean-exec children explicitly select them, without ambient or host-Python trust.
+Missing prepared trust fails closed; explicit connection-specific CA configuration retains precedence.
+This authenticates TLS servers without granting network effects, plugin admission or browser authority.
+Roots follow distribution updates rather than host-dependent macOS Keychain changes.
+Managed deployment trust configuration remains governed by ADR-173/174/175.
+
 ### One Durable Credential Per Browser Profile
 
 Each paired browser profile owns an independent canonical opaque `binding_id` and a non-extractable
@@ -110,17 +114,13 @@ A transactionally enforced active-binding quota is tunable; sixteen is the initi
 This binding is installation-scoped browser authority, not a Connection, secret-vault entry, account, human identity, plugin principal, permission grant, or durable bearer.
 Every paired browser accesses the same Core-owned home; tab state, layout, drafts, scroll, iframes, and ADR-134/ADR-153 composition remain disposable.
 
-### Qualified Cryptographic Contract
+### Cryptographic Contract
 
-The feasibility gate passed on macOS 26.6.2 arm64 with CPython 3.14.5 and `cryptography` 46.0.7 in actual Safari 26.6.2, Chrome 152, Firefox 155, and Edge
-152, plus supplemental Playwright WebKit 26.5. Every browser preserved a non-extractable P-256 key through a complete browser-process restart, rejected
-PKCS8 and private-JWK export, reproduced the same 91-byte SPKI, emitted an exact 64-byte IEEE-P1363 `r || s` ECDSA/SHA-256 signature, and interoperated
-with strict Python verification. Exact proof replay was rejected.
-
-The v2 credential and proof are consequently fixed to ECDSA P-256, ECDSA/SHA-256, exact 64-byte IEEE-P1363 signatures, and unpadded base64url. Core
-strictly decodes, validates both P-256 scalars, converts P1363 to DER, imports only canonical P-256 SPKI, and verifies with `cryptography`. There is no
-HMAC fallback for the durable credential, algorithm negotiation, silent downgrade, or routine binding-key rotation. Playwright WebKit is not branded Safari
-evidence.
+The v2 proof uses ECDSA P-256, ECDSA/SHA-256, exact 64-byte IEEE-P1363 signatures and unpadded base64url.
+Core validates both P-256 scalars, converts P1363 to DER, imports only canonical 91-byte P-256 SPKI,
+and verifies with `cryptography`. There is no durable-credential HMAC fallback, algorithm negotiation,
+silent downgrade or routine binding-key rotation. Feasibility observations are supporting evidence,
+not authority to change this contract or qualify later releases.
 
 ### Core-Generated One-Use Signing Inputs
 

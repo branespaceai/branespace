@@ -604,7 +604,9 @@ moving an installed catalog is not established as an automatic update workflow.
 Three selected macOS computer-provider native tests passed with no skips.
 Permission grants and a first conversation were not exercised in this slice.
 
-Two portability gaps are explicit release blockers:
+At that checkpoint, two portability gaps remained release blockers. The
+following portability slice addresses them without treating this earlier
+rehearsal as clean-machine qualification:
 
 - Python's OpenSSL default certificate paths still refer to the system Python
   framework. A developer Mac with an existing certificate installation can hide
@@ -618,7 +620,7 @@ Two portability gaps are explicit release blockers:
   before qualification. Static load-command inspection does not establish
   arbitrary dynamic-loading confinement.
 
-Focused regression and architecture checks:
+Focused regression and architecture checks for that checkpoint:
 
 ```sh
 .venv/bin/python -B -m unittest \
@@ -642,10 +644,60 @@ environment. Canonical dependency locks, dependent-repository pins and release
 artifacts were not regenerated. Clean-machine, Intel, explicit permissions,
 first conversation, signing, reboot and full release qualification remain unrun.
 
+### Prepared TLS and native wheel portability — 2026-10-14
+
+This R&D slice supplies the certificate step normally performed by Python's
+[macOS certificate installer](https://docs.python.org/3.14/using/mac.html), using
+an explicitly pinned offline input. The dependency closure includes certifi
+2026.7.22, wheel SHA-256
+`62f22742b58a1a33014a2b6b706588a8d7e2a88ae7bd1a6ebe8c992928483775`.
+Its unmodified public roots and license remain installed; preparation copies
+the same root bytes to `runtime/branespace-ca.pem` and creates an empty
+`runtime/branespace-ca.d`. Both paths are selected explicitly at application
+entry and in clean-exec Core, Agent, computer-provider and managed HTTPS child
+composition. Ambient trust paths and TLS key logging are not inherited by
+prepared children. Ordinary development interpreters retain their own defaults.
+
+Missing prepared trust refuses process launch. Diagnostic and removal commands
+can still start, with missing paths selected so they cannot silently use another
+Python installation's roots. A pre-spawn Agent refusal retains definite cleanup
+evidence; it is not misclassified as an attempted child launch. Connection-specific
+CA configuration remains authoritative for that connection. The public roots
+follow distribution updates; they are not a live macOS Keychain view, and no
+certificate download or verification bypass occurs at runtime.
+
+Native wheel preparation admits one examined transformation: Pillow 12.3.0's
+arm64 wheel, source SHA-256
+`e158cb00350dc278f3b91551101aa7d12415a66ebf2c91d8d5ac14e56ddd3ad0`.
+It removes the exact unused `LC_RPATH` from `PIL/.dylibs/libjpeg.62.4.0.dylib`
+and ad-hoc signs that derived library. A used, changed or unfamiliar search path
+is refused. Original archives and their lock remain unchanged. A separate derived
+wheel has a recomputed RECORD and SHA-256; pip installs that exact hash, and the
+existing full installed-wheel validator remains unchanged. The runtime inventory
+records original and derived archive/file hashes and the transformation. No
+upstream URL is attributed to the derived bytes. All installed native images must
+then have no RPATH and only contained or macOS-supplied static dependencies.
+This does not establish confinement of arbitrary dynamic loading or trusted code.
+
+Two actual Pillow transformations in distinct directories produced the same
+derived wheel SHA-256:
+`5ad9a116d631c0e26c10efced5d3727f9251f69795b4d2e0fa6aeac664d12205`.
+Focused real TLS tests accepted the selected fixture root and rejected wrong
+hostnames and unknown roots; explicit CA overrides retained precedence. Actual
+HTTPS and Agent child processes received the selected trust without ambient
+credentials, proxy settings or key logging. Full disposable runtime/app rehearsal
+is the next validation step, not implied by those focused tests.
+
+ADR-162 retains the durable packaging rule. Its former feasibility paragraph is
+supporting history: the original browser experiment used macOS 26.6.2 arm64,
+CPython 3.14.5, cryptography 46.0.7, Safari 26.6.2, Chrome 152, Firefox 155 and
+Edge 152, with supplemental Playwright WebKit 26.5. It observed persistent
+non-extractable P-256 keys, canonical SPKI/signatures, Python verification and
+replay rejection. Those observations do not qualify the current runtime.
+
 ### Remaining work
 
-1. Resolve the prepared runtime's TLS trust composition and recorded native wheel
-   search path, then exercise explicit permissions and the first conversation on
+1. Rehearse the prepared TLS/native-wheel composition, then exercise explicit permissions and the first conversation on
    a clean machine. Resolve the public pipeline's host/dependency policy gaps
    before qualification.
 2. Compose explicit update/storage maintenance and test sleep/reopen/reboot/repair

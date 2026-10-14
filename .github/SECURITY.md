@@ -301,6 +301,11 @@ Branespace is currently a local-first, same-user, trusted-host system:
   Known failures and exhausted recovery stop for explicit attention. Registration,
   retry accounting and bounded status are private local operational files, never
   credentials or canonical domain truth. Removing the service retains user data.
+- Prepared personal runtimes supply pinned public CA roots explicitly to the
+  application and its clean-exec Python children. TLS verification and hostname
+  checks remain enabled; explicit connection CA configuration takes precedence.
+  This is not macOS Keychain integration or permission to contact an endpoint.
+  The CA bundle follows distribution updates, not an automatic runtime download.
 - An installed home uses one stable `127.0.0.1` Shell Origin and may pair
   several browser profiles independently. Each profile keeps one
   non-extractable ECDSA P-256 private key in origin-scoped IndexedDB; Core stores

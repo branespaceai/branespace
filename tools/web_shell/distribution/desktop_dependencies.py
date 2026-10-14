@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import csv
+import hashlib
 import io
 import json
 import zipfile
@@ -11,6 +12,7 @@ from email import policy
 from email.parser import BytesParser
 from pathlib import Path
 
+from branespace.app.runtime.desktop.tls import CA_BUNDLE, CA_DIRECTORY
 from tools.release_dependency_install.workspace import staged_wheelhouse
 from tools.release_foundation.errors import ReleaseValidationError
 from tools.release_foundation.python_environment import (
@@ -19,6 +21,26 @@ from tools.release_foundation.python_environment import (
 )
 from tools.release_foundation.python_wheel import LockedWheel, locked_wheel_scripts
 from tools.web_shell.distribution.macos_python import private_tree, run_step
+
+CERTIFI_VERSION = "2026.7.22"
+CERTIFI_SHA256 = "62f22742b58a1a33014a2b6b706588a8d7e2a88ae7bd1a6ebe8c992928483775"
+
+TLS_PROBE = """
+import hashlib,json,ssl,sys
+from pathlib import Path
+from branespace.app.runtime.desktop.tls import configure_bundled_tls,bundled_tls_environment
+configure_bundled_tls()
+environment=bundled_tls_environment()
+assert environment, 'prepared trust is absent'
+paths=ssl.get_default_verify_paths()
+assert paths.cafile==environment['SSL_CERT_FILE']
+assert paths.capath==environment['SSL_CERT_DIR']
+context=ssl.create_default_context()
+assert context.check_hostname and context.verify_mode==ssl.CERT_REQUIRED
+assert context.cert_store_stats()['x509_ca']>0
+print(json.dumps({'sha256':hashlib.sha256(Path(paths.cafile).read_bytes()).hexdigest(),
+                 'certificates':context.cert_store_stats()['x509_ca']}))
+"""
 
 # Run with the target interpreter and the already authenticated pip wheel. Its
 # vendored requirement parser evaluates markers/tags for this runtime, not the
@@ -111,12 +133,42 @@ def dependency_plan(
     requirements = {
         f"branespace[server]=={wheels['branespace'].version}",
         f"pip=={wheels['pip'].version}",
+        f"certifi=={CERTIFI_VERSION}",
     }
     for plugin in starter_inventory["plugins"].values():
         project = plugin["python_project"]
         if project is not None:
             requirements.update(project["requirements"])
     return {"wheels": records, "requirements": sorted(requirements)}
+
+
+def prepare_tls_bundle(runtime: Path, *, wheels: Mapping[str, LockedWheel]) -> dict[str, str]:
+    """Use exact upstream public roots; never import certificate-provider code."""
+    wheel = wheels.get("certifi")
+    if (
+        wheel is None
+        or wheel.version != CERTIFI_VERSION
+        or wheel.sha256 != CERTIFI_SHA256
+        or hashlib.sha256(wheel.contents).hexdigest() != CERTIFI_SHA256
+    ):
+        raise ReleaseValidationError("desktop runtime requires the pinned public CA wheel")
+    with zipfile.ZipFile(io.BytesIO(wheel.contents)) as archive:
+        contents = archive.read("certifi/cacert.pem")
+    installed = runtime / "lib/python3.14/site-packages/certifi/cacert.pem"
+    if installed.read_bytes() != contents:
+        raise ReleaseValidationError("installed CA bundle differs from its pinned wheel")
+    # The unmodified certifi distribution and its license remain in site-packages.
+    # This fixed runtime-relative copy is data, accessible before site imports.
+    (runtime / CA_BUNDLE).write_bytes(contents)
+    (runtime / CA_BUNDLE).chmod(0o600)
+    (runtime / CA_DIRECTORY).mkdir(mode=0o700)
+    return {
+        "source": "certifi",
+        "version": wheel.version,
+        "sha256": hashlib.sha256(contents).hexdigest(),
+        "file": CA_BUNDLE,
+        "directory": CA_DIRECTORY,
+    }
 
 
 def remove_console_wrappers(runtime: Path) -> None:

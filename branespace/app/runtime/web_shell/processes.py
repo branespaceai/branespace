@@ -179,6 +179,8 @@ def _monitor(children: list[_Child]) -> int:
 
 
 def _core_environment() -> dict[str, str]:
+    from branespace.app.runtime.desktop.tls import bundled_tls_environment
+
     environment = dict(os.environ)
     for name in (
         "PYTHONHOME",
@@ -189,6 +191,10 @@ def _core_environment() -> dict[str, str]:
     ):
         environment.pop(name, None)
     environment["PYTHONDONTWRITEBYTECODE"] = "1"
+    trust = bundled_tls_environment()
+    if trust:
+        environment.update(trust)
+        environment.pop("SSLKEYLOGFILE", None)
     return environment
 
 

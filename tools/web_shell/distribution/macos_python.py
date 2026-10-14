@@ -155,6 +155,17 @@ def require_closed_search_paths(output: bytes) -> None:
         raise ReleaseValidationError("runtime has an unsupported native search path")
 
 
+def native_search_paths(output: bytes) -> list[str]:
+    paths = []
+    for block in output.decode().split("Load command"):
+        if "cmd LC_RPATH\n" in block:
+            match = re.search(r"\bpath (.*?) \(offset \d+\)", block)
+            if match is None:
+                raise ReleaseValidationError("wheel native search path is malformed")
+            paths.append(match[1])
+    return sorted(set(paths))
+
+
 def relocated_reference(reference: str, *, binary: Path, runtime: Path) -> str:
     if reference.startswith(FRAMEWORK_PREFIX + "/"):
         target = runtime / reference.removeprefix(FRAMEWORK_PREFIX + "/")
@@ -250,17 +261,8 @@ def inspect_wheel_native_images(runtime: Path, *, workspace: Path) -> dict[str, 
             workspace=workspace,
             label=f"wheel-{index}-commands",
         )
-        # Some published wheels retain unused build-system RPATH entries. No
-        # @rpath dependency is admitted above. Record these paths explicitly;
-        # they still need review before claiming clean-machine qualification.
-        paths = []
-        for block in commands.decode().split("Load command"):
-            if "cmd LC_RPATH\n" in block:
-                match = re.search(r"\bpath (.*?) \(offset \d+\)", block)
-                if match is None:
-                    raise ReleaseValidationError("wheel native search path is malformed")
-                paths.append(match[1])
-        records[binary.relative_to(runtime).as_posix()] = sorted(set(paths))
+        require_closed_search_paths(commands)
+        records[binary.relative_to(runtime).as_posix()] = []
     return records
 
 

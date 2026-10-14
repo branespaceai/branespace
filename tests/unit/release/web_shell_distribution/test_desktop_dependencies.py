@@ -149,6 +149,12 @@ class DesktopDependencyPreparationTests(unittest.TestCase):
         plan = dependencies.dependency_plan(wheels, inventory)
         self.assertIn("numpy==2.5.2", plan["requirements"])
         self.assertIn("branespace[server]==0.1.0rc1", plan["requirements"])
+        self.assertIn("certifi==2026.7.22", plan["requirements"])
+
+    def test_unpinned_ca_source_is_rejected_before_publishing_trust(self):
+        with self.assertRaisesRegex(ReleaseValidationError, "pinned public CA"):
+            dependencies.prepare_tls_bundle(self.root, wheels={})
+        self.assertFalse((self.root / dependencies.CA_BUNDLE).exists())
 
     def test_standalone_wheel_script_is_not_silently_discarded(self):
         wheels = {

@@ -24,7 +24,11 @@ from branespace.app.runtime.desktop.files import directory  # noqa: E402
 from tools.release_foundation.bundle_io import read_regular_input  # noqa: E402
 from tools.release_foundation.errors import ReleaseValidationError  # noqa: E402
 from tools.release_foundation.python_wheel import inspect_locked_wheelhouse  # noqa: E402
-from tools.web_shell.distribution.desktop_dependencies import install_dependencies  # noqa: E402
+from tools.web_shell.distribution.desktop_dependencies import (  # noqa: E402
+    TLS_PROBE,
+    install_dependencies,
+    prepare_tls_bundle,
+)
 from tools.web_shell.distribution.macos_python import (  # noqa: E402
     PYTHON_SHA256,
     PYTHON_URL,
@@ -33,7 +37,9 @@ from tools.web_shell.distribution.macos_python import (  # noqa: E402
     private_tree,
     probe_python,
     relocate_python,
+    run_step,
 )
+from tools.web_shell.distribution.macos_wheels import prepare_native_wheels  # noqa: E402
 from tools.web_shell.distribution.starter_plugins import (  # noqa: E402
     PluginSource,
     capture_starter_plugins,
@@ -98,12 +104,14 @@ def prepare_runtime(
         identity = probe_python(runtime, workspace=workspace, label="python-before-install")
         if identity["machine"] != platform.machine():
             raise ReleaseValidationError("prepared Python is not native to this build host")
+        install_wheels, transformations = prepare_native_wheels(wheels, workspace=workspace)
         install_dependencies(
             runtime,
             workspace=workspace,
-            wheels=wheels,
+            wheels=install_wheels,
             starter_inventory=json.loads(starter_bytes),
         )
+        tls = prepare_tls_bundle(runtime, wheels=install_wheels)
         wheel_images = inspect_wheel_native_images(runtime, workspace=workspace)
         original_inventory = runtime_inventory(runtime)
         relocated = workspace / "relocated payload"
@@ -125,17 +133,26 @@ def prepare_runtime(
             },
             "python_native_images": binaries,
             "wheel_native_images": wheel_images,
+            "wheel_transformations": transformations,
+            "tls_trust": tls,
             "limitations": [
-                "TLS default certificate paths still require installed-app composition; "
-                "do not rely on an existing system Python certificate store.",
                 "Ad-hoc native signatures are not Developer ID signing or notarization.",
-                "Recorded unused native wheel search paths require review before qualification.",
+                "Clean-machine and other-architecture qualification remain pending.",
             ],
             "files": original_inventory,
         }
         report = runtime / INVENTORY_NAME
         report.write_text(json.dumps(record, indent=2, sort_keys=True) + "\n")
         report.chmod(0o600)
+        trust = json.loads(
+            run_step(
+                [str(runtime / "bin/python3.14"), "-I", "-B", "-c", TLS_PROBE],
+                workspace=workspace,
+                label="bundled-tls-after-relocation",
+            )
+        )
+        if trust["sha256"] != tls["sha256"]:
+            raise ReleaseValidationError("runtime TLS probe did not use the pinned bundle")
         output.mkdir(mode=0o700)
         try:
             # A single rename publishes all the verified files under an
@@ -185,7 +202,7 @@ def main() -> int:
         print(f"Runtime preparation failed: {error}", file=sys.stderr)
         return 1
     print(f"R&D runtime prepared: {runtime}")
-    print("TLS trust composition, Developer ID signing and release qualification remain pending.")
+    print("Developer ID signing, clean-machine and release qualification remain pending.")
     return 0
 
 
