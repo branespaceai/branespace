@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from tools.web_shell.legal.web_shell_legal_canvas import validate_canvas_provenance
 from tools.web_shell.legal.web_shell_legal_inventory import (
     _DOMPURIFY_DECLARED,
     ALLOWED_LICENSES,
@@ -105,4 +106,5 @@ def validate_package_records(value: object) -> tuple[dict[str, object], ...]:
         raise LegalInputError("legal package records are not canonically ordered")
     if any(dependency not in paths for record in records for dependency in record["dependencies"]):
         raise LegalInputError("legal package dependency points outside the closure")
+    validate_canvas_provenance(records)
     return tuple(records)

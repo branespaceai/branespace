@@ -2159,12 +2159,11 @@ relabelling. The existing license policy and installed-package byte checks remai
 The existing clean Mac build has 291 installed coordinates and 39 legitimate
 platform exclusions, including 10 optional production coordinates. Its excluded
 package identities are absent from the captured dist. This bounded identity
-scan is not proof of semantic absence. The full legal capture then correctly
+scan is not proof of semantic absence. The initial full legal capture correctly
 stopped at `@napi-rs/canvas-darwin-arm64@1.0.8`: the installed tarball declares
-MIT but contains no license text. Its parent package carries a license, but no
-cross-package provenance rule has been implemented or assumed. Resolving that
-provenance is the next dependency-evidence task; no license requirement was
-waived and no successful complete legal bundle is claimed.
+MIT but contains no license text. Its parent package carries a license. The
+following checkpoint resolves the exact provenance of that text; the initial
+failure remains preserved and no license requirement was waived.
 
 ```sh
 .venv/bin/python -m unittest discover -s tests/unit/release/legal \
@@ -2186,6 +2185,52 @@ temporary directory; unrelated source was not rearranged to hide those failures.
 No Linux/Windows native npm build, complete installed v2 rehearsal, release
 qualification or publication was performed in this slice. Apple's existing
 notarization request remained `In Progress`.
+
+### Native canvas license provenance — R&D checkpoint, 2026-10-15
+
+The publisher's MIT text in the exact `@napi-rs/canvas@1.0.8` tarball matches
+[its upstream source at commit 95db9ae7](https://github.com/Brooooooklyn/canvas/blob/95db9ae7783b6acb9320e6c36a22abd943d3351c/LICENSE)
+byte for byte. The native package's README identifies it as the platform binary
+for that parent; both package manifests declare MIT and the same repository, and
+the parent declares the native package at the exact matching version.
+
+The generator retains that original license and a provenance notice for pinned
+1.0.8 native tarballs. It requires both exact tarball integrities, an authenticated
+installed parent, matching repository/version/declared license and the pinned
+license-text digest. The notice binds both tarball digests and the upstream source
+URL. Bundle validation checks the corresponding parent/native records and exact
+notice/text references. Unknown versions, substituted parents or licenses,
+missing parents, corrupt cache material and altered provenance fail closed.
+This preserves the publisher's declared license; it selects no new license for
+Branespace or a dependency and grants no general cross-package inheritance.
+
+The same clean Mac inputs now pass complete legal-bundle construction and exact
+source replay: 330 lock coordinates, 291 authenticated installed packages, 39
+platform exclusions, and retained SPDX/notices/license files. The disposable
+bundle is `/private/tmp/branespace-portability-20261014/legal-macos-v2-provenance-rd`;
+its manifest digest is
+`sha256:f1bf29d7893c56dbd27e8f947f5e6a0000507f7b864c0db235376593c1902169`.
+It reuses source `b27e22e26d5d5fc36a5438572611a7990ee3441a` and the earlier actual
+Shell build. It is not a newly frozen or qualified application release.
+
+```sh
+.venv/bin/python -m unittest discover -s tests/unit/release/legal \
+  -p 'test_web_shell_legal*.py' -q
+# 28 tests passed in 25.061 seconds.
+.venv/bin/python -m unittest \
+  tests.unit.release.legal.test_web_shell_legal_canvas -q
+# Focused provenance tests rerun after tightening the parent-license check.
+```
+
+The native package files and npm cache were not modified. R&D logs are
+`/private/tmp/branespace-npm-v2-canvas-build-20261015.log`,
+`/private/tmp/branespace-npm-provenance-regression-20261015.log`, and
+`/private/tmp/branespace-npm-canvas-final-focused-20261015.log`.
+The upstream byte comparison is recorded in
+`/private/tmp/branespace-canvas-provenance-20261015/source-provenance.json`.
+Test discovery validates 18,778 identities in 1,622 modules. This resolves the
+two observed npm evidence blockers; v2 candidate preparation, installed platform
+rehearsals, the frozen metadata gaps and release qualification remain open.
 
 ## Remaining work
 

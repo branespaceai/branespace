@@ -15,6 +15,7 @@ from tools.web_shell.legal.web_shell_legal_cache import (
     capture_authenticated_tarball,
     integrity_bytes,
 )
+from tools.web_shell.legal.web_shell_legal_canvas import canvas_license_supplement
 from tools.web_shell.legal.web_shell_legal_redistribution import (
     identity_evidence,
     missing_text_evidence,
@@ -273,6 +274,14 @@ def capture_packages(
             tarball,
             dist=dist,
             ofl_bytes=ofl_bytes,
+            license_source_loader=lambda name, version, tarball=tarball: canvas_license_supplement(
+                name,
+                version,
+                tarball,
+                npm_cache=npm_cache,
+                entries=lock.entries,
+                authenticated_paths=authenticated_set,
+            ),
             probe_loader=lambda entry=entry, lock_path=lock_path: capture_authenticated_tarball(
                 npm_cache,
                 integrity=_integrity(entry.get("integrity"), role=f"{lock_path} probe integrity"),
@@ -364,6 +373,7 @@ def _package_evidence(
     dist: TreeCapture,
     ofl_bytes: bytes,
     probe_loader: Callable[[], AuthenticatedTarball],
+    license_source_loader: Callable[[str, str], tuple[bytes, bytes] | None],
 ) -> _PackageEvidence:
     package_json = strict_json(tarball.retained["package.json"], role=f"{lock_path} package.json")
     name = safe_string(package_json.get("name"), role=f"{lock_path} name")
@@ -375,9 +385,14 @@ def _package_evidence(
         raise LegalInputError(f"npm lock and authenticated tarball licenses differ: {lock_path}")
     concluded = _concluded_license(name, version, declared)
     selected_license = _select_license_text(name, version, concluded, tarball)
+    license_provenance = None
+    if selected_license is None:
+        supplement = license_source_loader(name, version)
+        if supplement is not None:
+            selected_license, license_provenance = supplement
     license_texts = [] if selected_license is None else [selected_license]
     notice_texts = list(_notice_texts(name, version, tarball))
-    attribution_texts: list[bytes] = []
+    attribution_texts: list[bytes] = [] if license_provenance is None else [license_provenance]
     redistribution_evidence = (
         ["lock:production_closure"]
         if scope != "build_only"
