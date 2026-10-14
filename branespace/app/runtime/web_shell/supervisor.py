@@ -600,14 +600,18 @@ def start_web_shell(
                 replacement=rebound_runtime,
             )
         elif installed_runtime is None:
-            shell_listener = _reserve_loopback_listener()
+            shell_listener = _reserve_loopback_listener(reuse_address=True)
             shell_port = shell_listener.getsockname()[1]
             installed_runtime = persist_installed_runtime_metadata(
                 spec.app_home,
                 InstalledRuntimeMetadata.create(shell_port=shell_port),
             )
         else:
-            shell_listener = _reserve_loopback_listener(installed_runtime.shell_port)
+            # Closed browser connections may retain this stable port in TIME_WAIT.
+            # Address reuse does not share a live listener or select another origin.
+            shell_listener = _reserve_loopback_listener(
+                installed_runtime.shell_port, reuse_address=True
+            )
         core_listener = _reserve_loopback_listener()
         core_port = core_listener.getsockname()[1]
         shell_port = shell_listener.getsockname()[1]

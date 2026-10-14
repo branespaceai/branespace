@@ -35,6 +35,10 @@ from branespace.app.runtime.web_shell.core_child import (
     _require_supervision_pipe,
     _start_core_control_server,
 )
+from branespace.app.runtime.web_shell.installed_endpoints import (
+    _reserve_different_loopback_listener,
+    _reserve_loopback_listener,
+)
 from branespace.app.runtime.web_shell.processes import (
     _BoundedTail,
     _child,
@@ -74,6 +78,29 @@ TRUSTED_URL = (
 
 
 class WebShellSupervisorTests(unittest.TestCase):
+    def test_stable_listener_reclaims_closed_connections_but_refuses_live_owner(self) -> None:
+        listener = self.enterContext(_reserve_different_loopback_listener(1))
+        self.assertNotEqual(listener.getsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR), 0)
+        if hasattr(socket, "SO_REUSEPORT"):
+            self.assertEqual(listener.getsockopt(socket.SOL_SOCKET, socket.SO_REUSEPORT), 0)
+        listener.listen(1)
+        port = listener.getsockname()[1]
+        with self.assertRaises(OSError):
+            _reserve_loopback_listener(port, reuse_address=True)
+        client = self.enterContext(socket.create_connection(("127.0.0.1", port), timeout=2))
+        accepted, _ = listener.accept()
+        # The server actively closes: its accepted connection enters TIME_WAIT.
+        accepted.shutdown(socket.SHUT_WR)
+        accepted.close()
+        self.assertEqual(client.recv(1), b"")
+        client.close()
+        listener.close()
+        with _reserve_loopback_listener(port, reuse_address=True) as replacement:
+            self.assertEqual(replacement.getsockname(), ("127.0.0.1", port))
+            replacement.listen(1)
+            with self.assertRaises(OSError):
+                _reserve_loopback_listener(port, reuse_address=True)
+
     def test_supervised_core_returns_private_rollover_exit_code_after_request(self) -> None:
         temporary = self.enterContext(tempfile.TemporaryDirectory())
         args = SimpleNamespace(
@@ -376,7 +403,7 @@ class WebShellSupervisorTests(unittest.TestCase):
                 patch(
                     "branespace.app.runtime.web_shell.supervisor._reserve_loopback_listener",
                     side_effect=listeners,
-                ),
+                ) as reserve,
                 patch(
                     "branespace.app.runtime.web_shell.supervisor._spawn_core",
                     return_value=(core, 1001),
@@ -403,6 +430,7 @@ class WebShellSupervisorTests(unittest.TestCase):
                 ),
             ):
                 session = start_web_shell(_spec(root), trusted_launch_sink=captured.append)
+                self.assertEqual(reserve.call_args_list[0].kwargs, {"reuse_address": True})
                 self.assertEqual([item.url for item in captured], [TRUSTED_URL])
                 self.assertNotIn(TRUSTED_URL, repr(session))
                 supervisor_lifetime_id = spawn_core.call_args.kwargs["supervisor_lifetime_id"]
@@ -451,7 +479,7 @@ class WebShellSupervisorTests(unittest.TestCase):
                 patch(
                     "branespace.app.runtime.web_shell.supervisor._reserve_loopback_listener",
                     side_effect=[_FakeListener(49152), _FakeListener(49153)],
-                ),
+                ) as reserve,
                 patch(
                     "branespace.app.runtime.web_shell.supervisor._spawn_core",
                     return_value=(core, 1001),
@@ -478,6 +506,8 @@ class WebShellSupervisorTests(unittest.TestCase):
                 ),
             ):
                 session = start_web_shell(_spec(root), trusted_launch_sink=sink)
+                self.assertEqual(reserve.call_args_list[0].args, (49152,))
+                self.assertEqual(reserve.call_args_list[0].kwargs, {"reuse_address": True})
                 session.stop()
 
             sink.assert_not_called()

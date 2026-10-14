@@ -45,7 +45,7 @@ def _reserve_different_loopback_listener(prior_port: int) -> socket.socket:
     if type(prior_port) is not int or not 1 <= prior_port <= 65535:
         raise WebShellLaunchError("prior Shell port is invalid.")
     for _attempt in range(8):
-        listener = _reserve_loopback_listener()
+        listener = _reserve_loopback_listener(reuse_address=True)
         if listener.getsockname()[1] != prior_port:
             return listener
         listener.close()
