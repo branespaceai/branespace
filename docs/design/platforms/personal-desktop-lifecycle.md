@@ -752,7 +752,8 @@ Private inputs, failed probes and results remain under
 processes have stopped. No app or service was installed into the normal user
 environment. This developer-Mac rehearsal is not clean-machine, Intel, reboot,
 Developer ID/notarization or release qualification. Explicit user permission
-grants and a first conversation remain the next experience checks.
+grants and a first conversation were not exercised by that portability run;
+the subsequent browser rehearsal below covers them on this developer Mac.
 
 ADR-162 retains the durable packaging rule. Its former feasibility paragraph is
 supporting history: the original browser experiment used macOS 26.6.2 arm64,
@@ -761,10 +762,84 @@ Edge 152, with supplemental Playwright WebKit 26.5. It observed persistent
 non-extractable P-256 keys, canonical SPKI/signatures, Python verification and
 replay rejection. Those observations do not qualify the current runtime.
 
+### Packaged runtime permissions and conversation rehearsal (2026-10-14)
+
+R&D exercised the same relocated `Portability rehearsal.app`, whose Core and
+Shell source coordinate is `b27e22e26d5d5fc36a5438572611a7990ee3441a`, against the
+existing disposable instance above. The actual bundled interpreter ran
+`-I -B -m branespace shell desktop open --resources <app-resources> --home <instance>`.
+This is the native wrapper's Python entrypoint and installed supervisor, serving
+the packaged Shell. The app was not copied into Applications and its Swift
+installation window and login service were not exercised in this slice.
+
+The ordinary desktop launch opened Safari at the instance's stable loopback
+origin. Real browser pairing, presenter proofs and later renewal were used;
+HTTP authority was not patched. The existing local Ollama protocol fixture was
+restarted at this instance's saved endpoint. Its deterministic answers and
+Memory decisions test integration, not model quality or a downloaded model.
+
+Observed workflow:
+
+1. The empty conversation required explicit authorization. Authorizing the
+   displayed model, conversation context, retention and embedding requirements
+   did not start a turn, infer text or embed content.
+2. An explicit Send completed the first turn through the packaged engine worker.
+   Safari displayed the submitted message, response and token usage. The fixture
+   observed the expected inference, retention and embedding requests.
+3. A full desktop stop preserved the visible conversation and showed commands
+   paused while reconnecting. Desktop open restored command authority at the
+   same origin without another pairing or grant. Reload also restored the same
+   conversation. Read-only selected-storage snapshots confirmed identical turn,
+   Run, content-object references and exact grant event revisions; no inference,
+   retention or embedding request was replayed. Model-capability inspection is
+   counted separately and may run when the profile is inspected.
+4. Revoking only Conversation context changed exactly that grant and left the
+   others intact. Send stayed disabled with a nonempty draft. Explicit
+   reauthorization preserved the draft and did not submit it.
+5. A separate Send completed a continuation under a different Core generation.
+   The first turn remained unchanged, and the fixture confirmed that recalled
+   Memory reached the agent's model request.
+
+One diagnostic initially assumed the total scoped-grant count would remain six
+after a second Send. Inspection of canonical grant revisions and the existing
+sequential Memory authority adapter showed the expected additional recall/observe
+pair for that exact admitted binding. The four user-approved model/context grants
+were unchanged by the second Send; the two new Memory scopes differed from their
+prior counterparts only in the exact binding digest. The failed count assertion
+is retained alongside the corrected scope-aware checks. No product change was
+needed, and no grant rule was relaxed to make the rehearsal pass.
+
+Focused regression checks passed: eight backend tests (5.192 seconds) and eight
+Shell interaction tests (2.08 seconds). Exact commands, from the repository root:
+
+```sh
+.venv/bin/python -B -m unittest \
+  tests.integration.agents.sessions.test_agent_sessions.DurableAgentSessionServiceTests.test_turn_token_usage_survives_restart_and_http_projection_without_reexecution \
+  tests.integration.agents.sessions.test_agent_sessions.DurableAgentSessionServiceTests.test_acceptance_is_idempotent_busy_safe_and_restart_readable \
+  tests.integration.agents.sessions.test_agent_sessions.DurableAgentSessionServiceTests.test_restart_marks_dispatched_unknown_but_preserves_queued_work \
+  tests.integration.governance.permissions.test_scoped_permission_grants_sqlite -q
+npm --prefix shell/web run test:interaction -- \
+  src/modules/agentic/profiles/authorization.interaction.test.ts
+```
+
+The interaction runner emitted jsdom's existing `Window.scrollTo` limitation;
+actual Safari interaction was separately observed. No exhaustive suite,
+repinning, artifact rebuild or canonical qualification ran. Private snapshots,
+comparison checks, fixture counts, logs and the completed Safari screenshot are
+under `/private/tmp/branespace-first-conversation-20261014`. The test tab, Core,
+supervisor and fixture were closed; the disposable instance is retained.
+
+This establishes the packaged permission/conversation/reopen path on this
+developer Mac. Clean-machine installation, native installation-window coverage
+for this runtime, login/reboot, sleep/wake, signing/notarization, real-model
+quality and non-SQLite provider qualification remain separate checks. Related
+source permissions remained independently ungranted; conversation authorization
+did not implicitly enable that feature.
+
 ### Remaining work
 
-1. Exercise explicit permissions and the first conversation on
-   a clean machine. Resolve the public pipeline's host/dependency policy gaps
+1. Repeat the installed permission/conversation workflow on a clean machine.
+   Resolve the public pipeline's host/dependency policy gaps
    before qualification.
 2. Compose explicit update/storage maintenance and test sleep/reopen/reboot/repair
    against the installed product, then authenticated download scripts and Mac signing.
