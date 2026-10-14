@@ -314,6 +314,16 @@ Branespace is currently a local-first, same-user, trusted-host system:
   interrupted exchange is inspected before continuing, never blindly repeated.
   Download trust, package-manager ownership, multi-instance updates and database
   rollback are outside that local replacement profile.
+- The approved macOS application acquisition profile authenticates the selected
+  release before running candidate code: exact bytes/coordinates, the pinned
+  Apple Developer ID team and application, code/resource integrity and Gatekeeper
+  acceptance. HTTPS and the bootstrap script are initial trust inputs; same-source
+  checksums do not protect against replacement of the script. No verification
+  failure may disable platform checks or fall back to an unsigned candidate.
+  Application signing/storage remain separate from plugin Registry authority.
+  Acquisition grants no installation ownership, pairing, service or migration
+  authority and promises no automatic channel freshness or rollback prevention.
+  Developer ID signing, notarization and public delivery remain unqualified.
 - Prepared personal runtimes supply pinned public CA roots explicitly to the
   application and its clean-exec Python children. TLS verification and hostname
   checks remain enabled; explicit connection CA configuration takes precedence.

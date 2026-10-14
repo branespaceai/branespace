@@ -1,0 +1,250 @@
+import hashlib
+import json
+import os
+import shlex
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+from tools.web_shell.delivery.macos_installer import render_installer
+from tools.web_shell.delivery.macos_release import DeliveryError, release_coordinates
+
+from .fixtures import COMMAND_FIXTURE, coordinates
+
+
+class MacOSReleaseCoordinatesTests(unittest.TestCase):
+    def test_labels_retain_prerelease_and_exact_compatibility_identity(self):
+        record, lock, digest = coordinates()
+        value = release_coordinates(record, lock, expected_digest=digest, bundle_build=17)
+        self.assertEqual(
+            value.plist_values(),
+            {
+                "CFBundleShortVersionString": "0.1.0",
+                "CFBundleVersion": "17",
+                "BranespaceReleaseVersion": "0.1.0rc1",
+                "BranespaceArchitecture": "arm64",
+                "BranespaceTargetOSVersion": "27.0.1",
+                "LSMinimumSystemVersion": "27.0.1",
+                "BranespaceCompatibilitySHA256": digest,
+            },
+        )
+
+    def test_changed_record_or_lock_cannot_supply_labels(self):
+        record, lock, digest = coordinates()
+        for first, second in ((record + b" ", lock), (record, lock + b" ")):
+            with self.subTest(record=first), self.assertRaises(DeliveryError):
+                release_coordinates(first, second, expected_digest=digest, bundle_build=1)
+
+    def test_host_mismatch_and_duplicate_fields_are_rejected(self):
+        record, lock, _ = coordinates()
+        for bad in (
+            record.replace(b'"arm64"', b'"x86_64"'),
+            record.replace(b'"schema_version": 1', b'"schema_version": 1, "schema_version": 1'),
+        ):
+            with self.subTest(record=bad), self.assertRaises(DeliveryError):
+                release_coordinates(
+                    bad,
+                    lock,
+                    expected_digest="sha256:" + hashlib.sha256(bad).hexdigest(),
+                    bundle_build=1,
+                )
+
+    def test_build_number_is_explicit_and_versions_are_bounded(self):
+        record, lock, digest = coordinates()
+        for build in (0, -1, True, 10000, "1"):
+            with self.subTest(build=build), self.assertRaises(DeliveryError):
+                release_coordinates(record, lock, expected_digest=digest, bundle_build=build)
+        record, lock, digest = coordinates(version="0.1.0;echo unsafe")
+        with self.assertRaises(DeliveryError):
+            release_coordinates(record, lock, expected_digest=digest, bundle_build=1)
+
+
+class MacOSInstallerTests(unittest.TestCase):
+    def setUp(self):
+        self.root = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
+        record, lock, digest = coordinates()
+        self.release = release_coordinates(record, lock, expected_digest=digest, bundle_build=17)
+        self.image = self.root / "release.dmg"
+        self.image.write_bytes(b"inert image fixture\n")
+        self.state = {
+            "root": str(self.root),
+            "image": str(self.image),
+            "record": record.decode(),
+            "plist": {"CFBundleIdentifier": "ai.branespace.desktop", **self.release.plist_values()},
+            "journal": str(self.root / "journal.jsonl"),
+            "opened": str(self.root / "opened"),
+        }
+        self.state_path = self.root / "state.json"
+        self.script = self.root / "install.sh"
+        body = self.render()
+        fixture_bin = self.root / "os commands"
+        fixture_bin.mkdir()
+        # Only this test copy substitutes OS commands. The shipped script has
+        # absolute OS tool paths and no environment/flag to bypass verification.
+        commands = {
+            "/usr/bin/": (
+                "uname",
+                "id",
+                "sw_vers",
+                "stat",
+                "mktemp",
+                "curl",
+                "codesign",
+                "hdiutil",
+                "plutil",
+                "open",
+            ),
+            "/usr/sbin/": ("sysctl", "spctl"),
+        }
+        for prefix, names in commands.items():
+            for name in names:
+                command = fixture_bin / name
+                command.write_text("#!" + sys.executable + "\n" + COMMAND_FIXTURE)
+                command.chmod(0o700)
+                body = body.replace(prefix + name, shlex.quote(str(command)))
+        self.script.write_text(body)
+
+    def render(self, **overrides):
+        args = {
+            "release": self.release,
+            "image": self.image,
+            "image_url": "https://example.invalid/releases/0.1.0rc1/macos-arm64.dmg",
+            "team_id": "A1B2C3D4E5",
+        }
+        return render_installer(**(args | overrides))
+
+    def run_script(self, *arguments):
+        self.state_path.write_text(json.dumps(self.state))
+        return subprocess.run(
+            ["/bin/bash", str(self.script), *arguments],
+            capture_output=True,
+            env={"PATH": "/invalid", "DELIVERY_FIXTURE": str(self.state_path)},
+            timeout=15,
+        )
+
+    def journal(self):
+        path = Path(self.state["journal"])
+        return [json.loads(line) for line in path.read_text().splitlines()] if path.exists() else []
+
+    def assert_no_candidate(self, result):
+        self.assertNotEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertFalse(Path(self.state["opened"]).exists())
+
+    def test_complete_flow_authenticates_container_and_app_before_waiting_for_native_ui(self):
+        result = self.run_script()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        events = self.journal()
+        open_index = next(i for i, event in enumerate(events) if event[0] == "open")
+        self.assertEqual(len([event for event in events[:open_index] if event[0] == "codesign"]), 2)
+        self.assertEqual(
+            len([event for event in events[:open_index] if event[:2] == ["spctl", "--assess"]]), 2
+        )
+        self.assertEqual(events[open_index][1:3], ["-n", "-W"])
+        self.assertEqual(events[-1][:2], ["hdiutil", "detach"])
+        self.assertFalse(list(self.root.glob("installer-*")))
+        request = next(event for event in events if event[0] == "curl")
+        self.assertEqual(request[1], "--disable")  # Ignore ambient curl configuration.
+        self.assertIn("=https", request)
+        self.assertNotIn("--location", request)
+        self.assertNotIn("--insecure", request)
+
+    def test_verify_only_does_not_open_or_install(self):
+        result = self.run_script("--verify-only", "--image", str(self.image))
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertFalse(Path(self.state["opened"]).exists())
+        self.assertNotIn("curl", [event[0] for event in self.journal()])
+
+    def test_wrong_image_bytes_fail_before_native_parsing(self):
+        self.image.write_bytes(b"changed image bytes\n")
+        result = self.run_script("--image", str(self.image))
+        self.assert_no_candidate(result)
+        self.assertNotIn("codesign", [event[0] for event in self.journal()])
+        self.assertNotIn("hdiutil", [event[0] for event in self.journal()])
+
+    def test_each_native_verification_failure_prevents_launch(self):
+        for change in (
+            {"image_signature": "reject"},
+            {"app_signature": "reject"},
+            {"assessment_error": True},
+            {"authority": "Developer ID"},
+            {"verdict": False},
+            {"changed_record": True},
+            {"missing_app": True},
+            {"attach_error": True},
+        ):
+            with self.subTest(change=change):
+                self.state.update(change)
+                self.assert_no_candidate(self.run_script())
+                for key in change:
+                    self.state.pop(key)
+
+    def test_every_signed_release_coordinate_must_match_the_requested_one(self):
+        for key in tuple(self.state["plist"]):
+            if key in {"CFBundleShortVersionString", "LSMinimumSystemVersion"}:
+                continue  # Presentation labels are not independent release authority.
+            with self.subTest(key=key):
+                original = self.state["plist"][key]
+                self.state["plist"][key] = "different"
+                self.assert_no_candidate(self.run_script())
+                self.state["plist"][key] = original
+
+    def test_wrong_host_disabled_gatekeeper_or_root_fail_before_download(self):
+        for change in (
+            {"machine": "x86_64", "arm64": 0},
+            {"os_version": "27.0"},
+            {"policy": "assessments disabled"},
+            {"uid": 0},
+        ):
+            with self.subTest(change=change):
+                self.state.update(change)
+                Path(self.state["journal"]).unlink(missing_ok=True)
+                self.assert_no_candidate(self.run_script())
+                self.assertNotIn("curl", [event[0] for event in self.journal()])
+                for key in change:
+                    self.state.pop(key)
+
+    def test_partial_download_or_redirect_fails_before_signature_inspection(self):
+        for change in ({"download_error": True}, {"http_status": "302"}):
+            with self.subTest(change=change):
+                self.state.update(change)
+                Path(self.state["journal"]).unlink(missing_ok=True)
+                self.assert_no_candidate(self.run_script())
+                self.assertNotIn("codesign", [event[0] for event in self.journal()])
+                for key in change:
+                    self.state.pop(key)
+
+    def test_uncertain_detachment_retains_work_and_fails(self):
+        self.state["detach_error"] = True
+        result = self.run_script("--verify-only")
+        self.assert_no_candidate(result)
+        self.assertIn(b"Retained files", result.stderr)
+        self.assertEqual(len(list(self.root.glob("installer-*"))), 1)
+
+    def test_renderer_rejects_unsafe_urls_missing_identity_and_nonregular_inputs(self):
+        for url in (
+            "http://example.invalid/a.dmg",
+            "https://user:pass@example.invalid/a.dmg",
+            "https://example.invalid/../a.dmg",
+            "https://example.invalid/a.dmg?q=secret",
+            "https://example.invalid/a.dmg#fragment",
+        ):
+            with self.subTest(url=url), self.assertRaises(DeliveryError):
+                self.render(image_url=url)
+        with self.assertRaises(DeliveryError):
+            self.render(team_id="")
+        fifo = self.root / "pipe.dmg"
+        os.mkfifo(fifo)
+        with self.assertRaises(DeliveryError):
+            self.render(image=fifo)
+        link = self.root / "link.dmg"
+        link.symlink_to(self.image)
+        with self.assertRaises(OSError):
+            self.render(image=link)
+
+    def test_rendered_shell_has_no_syntax_errors(self):
+        result = subprocess.run(
+            ["/bin/bash", "-n"], input=self.render().encode(), capture_output=True
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)

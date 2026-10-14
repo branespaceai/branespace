@@ -1134,6 +1134,15 @@ retained. Exact file positions reconcile interruption without blind exchange rep
 or reversal. The private receipt grants no release selection, storage maintenance,
 download trust or package-manager ownership; those existing owners remain unchanged.
 
+The owner-approved 2026-10-14 application acquisition amendment adds a separate
+macOS download boundary before that local replacement. Exact bytes/coordinates,
+the pinned Developer ID team/application, resource integrity and Gatekeeper
+acceptance precede candidate execution. HTTPS/script trust bootstraps acquisition;
+native signatures do not claim channel freshness or rollback protection.
+Application signing and release storage remain separate from ADR-176's plugin
+Registry. Acquisition grants no setup, pairing, maintenance or update ownership.
+No current ADR identity retires and the existing browser companion is unchanged.
+
 ADR-162's 2026-10-14 packaging clarification makes the prepared personal runtime's
 pinned public TLS roots explicit at application entry and clean-exec child launch.
 Missing prepared trust fails closed, and connection-specific CA configuration

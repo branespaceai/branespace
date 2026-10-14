@@ -80,6 +80,7 @@ class DesktopAppPackagingTests(unittest.TestCase):
                 runtime=root / "runtime",
                 release=root / "release",
                 expected_digest="",
+                bundle_build=1,
                 output=app,
                 plugin_sources=(),
             )

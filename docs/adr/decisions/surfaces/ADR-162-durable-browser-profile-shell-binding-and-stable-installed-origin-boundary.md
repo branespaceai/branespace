@@ -6,11 +6,9 @@ Date: 2026-09-05
 
 Accepted
 
-Amended by ADR-175 on 2026-10-05 for separate temporary native pre-Core setup authority.
-Ordinary `shell.open`, pairing and renewal cannot grant it. Installation/origin and
-listener custody may span both modes, but setup authority retires before fresh normal
-authority. No external durable binding registry or restored-history shortcut is added;
-the normal v2 proof contract is unchanged.
+Amended by ADR-175 on 2026-10-05 for temporary native pre-Core setup authority, unavailable through ordinary open, pairing or renewal.
+Installation/origin and listener custody may span both modes; setup authority retires before fresh normal authority.
+The v2 proof remains unchanged, without an external binding registry or restored-history shortcut.
 
 Accepted on 2026-09-05 after the owner approved the stable installed-origin, durable browser-profile
 credential, explicit pairing, bearer-free renewal, binding-specific revocation, and transient-composition-lock boundaries.
@@ -25,25 +23,18 @@ the installed supervisor, superseding the packaging deferral without changing br
 
 Packaging clarification, 2026-10-14: prepared public TLS roots are explicit at entry and clean-exec launch.
 Update amendment, 2026-10-14: explicit local bundle replacement precedes re-registration; startup stays held until storage-checked resume under ADR-175.
+Owner-approved download amendment, 2026-10-14: separate macOS application acquisition authenticates an exact release before executing it; local replacement grants no acquisition authority.
 
 Amends: ADR-040, ADR-042, ADR-126
 
 Builds on ADR-074, ADR-122, ADR-123, ADR-134, ADR-147, and ADR-153.
 
-Amended by ADR-164 on 2026-09-05 for Core-generation identity and on 2026-09-06
-for non-secret supervisor-lifetime identity. Their currentness and lifetime rules
-are recorded under Bearer-Free Renewal And Page Presenters below.
+Amended by ADR-164 on 2026-09-05 for Core-generation identity and on 2026-09-06 for non-secret supervisor-lifetime identity; currentness rules appear below.
+Amended by ADR-164 on 2026-09-25: fixed-origin development Core replacement preserves Origin and browser custody; Vite stays externally owned.
+Amended by ADR-164 on 2026-10-04: confirmed operator restart after child settlement starts a new supervisor lifetime, retaining listeners and binding/hold custody.
 
-Amended by ADR-164 on 2026-09-25: private Core replacement in fixed-origin development
-preserves Origin and browser custody; Vite stays externally owned.
-
-Amended by ADR-164 on 2026-10-04: confirmed operator restart starts a new supervisor
-lifetime after child settlement, retaining listeners and binding/hold custody.
-
-Amended by ADR-172 on 2026-10-04 for plugin-owned calendar calculation,
-canonical scheduled occurrence admission and its explicit, finite deferred
-local presentation authority. Only ADR-172's named scheduling boundary changes;
-ordinary execution, browser authority and per-effect permissions remain exact.
+Amended by ADR-172 on 2026-10-04 for plugin-owned calendar calculation, canonical scheduled occurrence admission and explicit finite deferred local presentation authority.
+Only that scheduling boundary changes; ordinary execution, browser authority and per-effect permissions remain exact.
 
 ## Context
 
@@ -51,7 +42,6 @@ ADR-040's bearer and ADR-042's launch authority expire with their Core process. 
 Browser profiles need independent authority to the same local home. Ordinary loopback reachability must not mint trusted access.
 
 A stable origin and durable asymmetric browser binding meet that need. Changing installation identity, credential custody, HTTP authority and process topology satisfies the admission gate.
-Native wrappers, repeated trusted launches and persisted bearer material have different tradeoffs.
 
 ## Decision
 
@@ -100,6 +90,29 @@ This private operational receipt grants no release selection, database maintenan
 The prepared runtime carries distribution-pinned public CA roots, explicitly selected at application entry and clean-exec launch rather than ambient/host-Python trust. Missing prepared trust fails closed; explicit connection-specific CA configuration retains precedence.
 Roots follow distribution updates, not host-dependent Keychain changes. TLS server authentication grants no network effects, plugin admission or browser authority; managed trust remains governed by ADR-173/174/175.
 
+### Application acquisition (2026-10-14 amendment)
+
+Personal macOS delivery admits explicit acquisition of an immutable release before local replacement.
+The official HTTPS website and bootstrap script are initial trust inputs;
+a checksum from that source is not independent bootstrap authentication.
+Before any candidate code executes, acquisition verifies exact bytes and release coordinates,
+Apple's Developer ID chain, the owner-pinned team and application identity,
+complete code/resource integrity and notarization through Gatekeeper acceptance.
+Ad-hoc signatures, another developer or missing verification fail closed without disabling platform checks.
+
+Application signing remains owner-controlled and distinct from the website and ADR-176's plugin publisher,
+Registry and release signer. Separate application-release storage serves immutable coordinates;
+publication cannot replace them with different bytes. The existing compatibility record and lock
+remain release authority. Explicit version selection adds no channel freshness,
+automatic updates or rollback protection from native signatures alone.
+
+Acquisition does not grant installation ownership, startup, pairing, storage maintenance,
+plugin admission or effect replay; existing native installation and review own those operations.
+An independent installer cannot overwrite package-managed files. Same-user native compromise remains excluded.
+Signing preserves plugin extensibility through narrowly justified interpreter entitlements,
+without blanket launcher exceptions or plugin sandboxing claims. The browser companion is unchanged;
+no acquisition companion or kernel abstraction is added.
+
 ### One Durable Credential Per Browser Profile
 
 Each paired browser profile owns an independent canonical opaque `binding_id` and a non-extractable
@@ -123,33 +136,24 @@ not authority to change this contract or qualify later releases.
 
 ### Core-Generated One-Use Signing Inputs
 
-Core retains exact signing bytes for short-lived process-local challenges and
-exposes them as `signing_input_base64url`. The browser decodes and signs those
-bytes; it neither reconstructs JSON nor authors the bound facts: protocol,
-operation, challenge and binding identities, installation, exact Shell origin,
-Core-derived scope, expiry, a 32-byte nonce and operation-specific request facts.
-Challenges live approximately thirty seconds. Atomic consumption precedes proof
-verification, so malformed or invalid proofs burn their challenge. Replay returns
-the stable versioned `challenge_consumed` result; process restart makes outstanding
-challenges `challenge_unknown`.
+Core retains exact bytes for short-lived process-local challenges as `signing_input_base64url`.
+The browser signs them without reconstructing JSON or authoring bound facts: protocol, operation,
+challenge/binding identities, installation, exact origin, Core-derived scope, expiry, 32-byte nonce and request facts.
+Challenges live approximately thirty seconds. Atomic consumption precedes verification, including malformed/invalid proofs.
+Replay returns versioned `challenge_consumed`; restart makes outstanding challenges `challenge_unknown`.
 
 ### Initial Registration Uses Dual Proof
 
-Only an explicit trusted launch may register a binding. The browser generates a
-pending non-extractable P-256 key and submits its public SPKI for a registration
-challenge while holding the current ADR-040 bearer and one launch-presenter
-session. Registration proves the exact same Core-generated signing bytes twice:
+Only an explicit trusted launch may register a binding. The browser submits a pending
+non-extractable P-256 key's public SPKI while holding the current ADR-040 bearer and launch presenter.
+Registration proves identical Core-generated bytes with both ECDSA under the proposed key
+and HMAC-SHA-256 under the one-time launch-presenter key.
 
-1. ECDSA under the proposed browser key; and
-2. HMAC-SHA-256 under the one-time launch-presenter key.
-
-One launch may commit at most one binding. Registration request and launch grant
-are durable idempotency identities: exact duplicates return that binding; conflicting
-reuse fails. Pre-commit uncertainty retains the pending key, binding and registration
-identities. After any prior challenge is consumed or expired, explicit pairing may
-bind a fresh launch grant to that unchanged intent, never a replacement key.
-After commit, renewal recognizes the binding even when the registration response
-was lost.
+One launch commits at most one binding. Registration request and launch grant are durable
+idempotency identities: exact duplicates return that binding; conflicting reuse fails.
+Pre-commit uncertainty retains pending key, binding and registration identities. After challenge
+consumption or expiry, explicit pairing may bind a fresh launch to that unchanged intent, never a replacement key.
+After commit, renewal recognizes the binding even if the registration response was lost.
 
 ### Bearer-Free Renewal And Page Presenters
 
@@ -197,11 +201,9 @@ operation must require a healthy coordinator, an active binding, a live
 presenter, and matching immutable binding provenance. Cleanup failure after the
 durable revocation disables the coordinator fail closed until restart.
 
-The ADR-040 bearer remains shared and non-identifying. Revocation cannot
-retroactively terminate an ordinary request already admitted solely by that
-bearer. Immediate per-binding termination of all ordinary bearer commands is a
-later contract; binding-derived presenters and trust management nevertheless
-fail immediately.
+Revocation cannot retroactively terminate requests admitted solely by the shared, non-identifying ADR-040 bearer.
+Immediate per-binding termination of ordinary bearer commands remains a later contract;
+binding-derived presenters and trust management fail immediately.
 
 ### Authority State Is Separate From Composition State
 
@@ -240,11 +242,9 @@ non-authorizing `last_used_at` may rebuild as null. Challenges, signatures,
 private keys, bearers, presenter keys, HMAC material and path-derived scope
 are never persisted.
 
-Projection rebuild runs under exclusive maintenance and coordinator fencing:
-it validates the event stream, clears the derived rows inside one transaction,
-replays registered and revoked facts, verifies the rebuilt projection, and
-publishes only on commit. The schema therefore has no unconditional trigger
-that makes its required controlled delete impossible.
+Under exclusive maintenance and coordinator fencing, rebuild validates the event stream,
+clears derived rows, replays registration/revocation and verifies the projection in one transaction.
+Publication follows commit; no unconditional trigger may prevent that controlled delete.
 
 The installation bootstrap file holds only installation id, loopback host/port,
 schema version and an optional non-authorizing initial-pairing marker; binding
@@ -291,6 +291,7 @@ compromise remain outside the local-personal threat boundary.
 - One binding per origin/installation loses independent browser-profile keys, provenance, quotas and revocation.
 - Minting authority on ordinary open conflates duplicate invocation with an explicit trust decision.
 - Rebuilding composition on authority changes mistakes ephemeral credential identity for durable view ownership.
+- Local-transfer-only bundles do not meet public acquisition needs; a separate application TUF root adds freshness and rotation beyond the initial explicit-version profile.
 
 ## Consequences
 

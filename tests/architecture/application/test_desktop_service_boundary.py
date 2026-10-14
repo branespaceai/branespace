@@ -90,3 +90,34 @@ class DesktopServiceBoundaryTests(unittest.TestCase):
         self.assertNotIn("select_core_storage", source)
         self.assertNotIn("launch_web_shell", source)
         self.assertNotIn("write_bytes(paths.selection", source)
+
+    def test_application_acquisition_cannot_borrow_plugin_or_installation_authority(self):
+        adr = " ".join(
+            (
+                ROOT
+                / "docs/adr/decisions/surfaces"
+                / "ADR-162-durable-browser-profile-shell-binding-and-stable-installed-origin-boundary.md"
+            )
+            .read_text()
+            .split()
+        )
+        for clause in (
+            "Owner-approved download amendment",
+            "Before any candidate code executes",
+            "owner-pinned team and application identity",
+            "initial trust inputs",
+            "distinct from the website and ADR-176's plugin publisher",
+            "Acquisition does not grant installation ownership",
+            "The browser companion is unchanged",
+        ):
+            self.assertIn(clause, adr)
+        plugin_adr = (
+            ROOT
+            / "docs/adr/decisions/extensions"
+            / "ADR-176-authenticated-registry-publication-and-local-package-acquisition.md"
+        ).read_text()
+        self.assertIn("Registry roots and signers cannot authorize app updates", plugin_adr)
+        self.assertIn(
+            "application acquisition amendment", (ROOT / "docs/adr/README.md").read_text()
+        )
+        self.assertIn("No verification", (ROOT / ".github/SECURITY.md").read_text())

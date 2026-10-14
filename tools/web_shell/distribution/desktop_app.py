@@ -33,6 +33,7 @@ from branespace.app.runtime.desktop.files import (  # noqa: E402
 )
 from branespace.app.runtime.web_shell.installed_core import capture_release_file  # noqa: E402
 from tools.release_foundation.errors import ReleaseValidationError  # noqa: E402
+from tools.web_shell.delivery.macos_release import release_coordinates  # noqa: E402
 from tools.web_shell.distribution.desktop_dependencies import TLS_PROBE  # noqa: E402
 from tools.web_shell.distribution.starter_plugins import (  # noqa: E402
     PluginSource,
@@ -143,6 +144,7 @@ def build_app(
     runtime: Path,
     release: Path,
     expected_digest: str,
+    bundle_build: int,
     output: Path,
     plugin_sources: tuple[PluginSource, ...],
 ) -> None:
@@ -165,6 +167,14 @@ def build_app(
     }
     if inputs["shell-compatibility.json"].sha256 != expected_digest:
         raise AppBuildError("Compatibility record differs from the authenticated digest.")
+    coordinates = release_coordinates(
+        inputs["shell-compatibility.json"].contents,
+        inputs["compatibility-lock.json"].contents,
+        expected_digest=expected_digest,
+        bundle_build=bundle_build,
+    )
+    if coordinates.architecture != platform.machine():
+        raise AppBuildError("Release coordinates and native build architecture differ.")
     with tempfile.TemporaryDirectory(prefix=".desktop-build-", dir=output.parent) as temporary:
         workspace = Path(temporary).resolve()
         app = workspace / output.name
@@ -222,10 +232,8 @@ def build_app(
                     "CFBundleDisplayName": "Branespace",
                     "CFBundleExecutable": "Branespace",
                     "CFBundlePackageType": "APPL",
-                    "CFBundleVersion": "1",
-                    "CFBundleShortVersionString": "0.1.0",
+                    **coordinates.plist_values(),
                     "NSHighResolutionCapable": True,
-                    "LSMinimumSystemVersion": "13.0",
                     "NSPrincipalClass": "NSApplication",
                 }
             )
@@ -250,6 +258,7 @@ def main() -> int:
     parser.add_argument("--runtime", type=Path, required=True)
     parser.add_argument("--release", type=Path, required=True)
     parser.add_argument("--expected-compatibility-sha256", required=True)
+    parser.add_argument("--bundle-build", type=int, required=True)
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument(
         "--plugin-source",
@@ -265,6 +274,7 @@ def main() -> int:
             runtime=args.runtime,
             release=args.release,
             expected_digest=args.expected_compatibility_sha256,
+            bundle_build=args.bundle_build,
             output=args.output,
             plugin_sources=tuple(
                 PluginSource(Path(root), commit, catalog)

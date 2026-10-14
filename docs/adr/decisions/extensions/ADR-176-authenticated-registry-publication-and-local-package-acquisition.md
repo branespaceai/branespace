@@ -50,6 +50,10 @@ cannot impersonate installable releases.
 
 ### Registry release authority
 
+Application binaries and their interpreter/launcher remain outside this plugin
+authority. ADR-162's owner-approved 2026-10-14 acquisition amendment owns that
+separate macOS boundary; Registry roots and signers cannot authorize app updates.
+
 Use TUF's standard signed-metadata workflow, consistent snapshots, Ed25519
 signatures, freshness checks and authorized root succession. Branespace owns the
 bounded transport and package profile, not a replacement cryptographic protocol.

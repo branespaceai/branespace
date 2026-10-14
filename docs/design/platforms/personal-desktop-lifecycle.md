@@ -202,6 +202,7 @@ installation/setup paths before claiming a complete distribution.
   --runtime /absolute/prepared-portable-python \
   --release /absolute/exact-release-inputs \
   --expected-compatibility-sha256 'sha256:<authenticated-record-digest>' \
+  --bundle-build 1 \
   --output /absolute/new/Branespace.app
 ```
 
@@ -381,6 +382,7 @@ and repository-relative catalog roots. For example, use clean disposable clones:
   --runtime /private/build/portable-runtime \
   --release /private/build/release-inputs \
   --expected-compatibility-sha256 'sha256:<authenticated-digest>' \
+  --bundle-build 1 \
   --plugin-source /private/build/core '<core-commit>' plugins \
   --plugin-source /private/build/official-plugins '<plugins-commit>' . \
   --plugin-source /private/build/official-plugins '<plugins-commit>' agentic_computer_resource_local/plugins \
@@ -1187,11 +1189,13 @@ its owned processes and listener were gone, and retained the app, prior native
 executable and instance data. The two test tabs were closed; all 16 pre-existing
 Safari tabs remained open.
 
-### First authenticated macOS download — proposal (2026-10-14)
+### First authenticated macOS download — approved direction (2026-10-14)
 
-This is a review proposal, not Accepted architecture or permission to publish a
-release. ADR-162 currently admits replacement of a trusted local bundle and
-explicitly excludes download authentication. ADR-176 authenticates plugin
+The owner approved this approach on 2026-10-14 for implementation and staging
+preparation, separately from public release and qualification. ADR-162's matching
+in-place amendment is the architecture authority; this remains an implementation
+plan. The owner does not yet have an Apple Developer Program membership, so real
+Developer ID signing and notarization cannot run yet. ADR-176 authenticates plugin
 packages; its Registry publisher and signing service must not acquire authority
 to replace the application, Python interpreter or native launcher.
 
@@ -1202,7 +1206,15 @@ to the existing native installation, setup and update review. The existing
 compatibility record and lock remain the release identity and compatibility
 authority; a delivery listing only maps those coordinates to packaged bytes.
 
-#### Proposed trust and ownership
+Developer ID is a requirement of this prebuilt macOS app profile, not of every
+Homebrew installation. A source-built formula has a different build and trust
+model. An official macOS cask distributing the prebuilt app must pass Gatekeeper
+without bypassing system protections. Membership is therefore not a prerequisite
+for developing a future formula. See [Homebrew's package distinction and
+Gatekeeper requirements](https://docs.brew.sh/Acceptable-Casks) and
+[its formula/cask trust models](https://docs.brew.sh/Homebrew-Security-and-Supply-Chain#casks-have-a-different-trust-model).
+
+#### Approved trust and ownership
 
 1. The owner chooses the Developer ID team and controls signing credentials.
    A release workflow signs only reviewed, frozen inputs; a public website,
@@ -1235,10 +1247,10 @@ authority; a delivery listing only maps those coordinates to packaged bytes.
    ownership. Package-manager support must establish its update owner before
    that channel ships; the script must not overwrite another manager's files.
 
-The durable change would be a bounded ADR-162 amendment admitting a separate
+The durable change is a bounded ADR-162 amendment admitting a separate
 application acquisition authority before its existing trusted-local replacement
 boundary. ADR-176 retains plugin-only scope. Apply the register, security guidance
-and executable boundary checks together after owner approval. A new numbered
+and executable boundary checks together with the amendment. A new numbered
 ADR is unnecessary: the concrete consumer and durable trust choice are clear,
 but this is a bounded extension of the existing installed-runtime owner, not a
 new kernel or general package-management authority.
@@ -1250,8 +1262,8 @@ one native launcher, 90 Python/runtime files and 51 dependency images. It also
 contains Python.app and Tcl/Tk frameworks. There is no Node executable in this
 observed bundle. Its existing signatures are not a public distribution signature.
 Both ordinary and unsandboxed `security find-identity -v -p codesigning` found
-zero usable identities on this Mac; that does not establish whether the owner
-has an Apple Developer Program membership.
+zero usable identities on this Mac. The owner separately confirmed that Apple
+Developer Program enrollment has not happened yet.
 
 Use an explicit inventory and sign nested items inside out, then seal the app.
 Apple warns against `codesign --deep` for signing because components can require
@@ -1276,7 +1288,7 @@ derived, signed dependency records before final runtime inventories and exact
 artifact digests; never attribute transformed bytes to upstream wheel hashes.
 The current wheel-normalization path already records such transformations.
 Keep the pure-Python Core wheel and its exact installed-file checks intact.
-Replace the prototype's fixed bundle version fields with the selected release's
+The builder now derives bundle version fields from the selected release's
 coordinates before signing. App resource sealing follows all content changes;
 notarization/stapling and the final container follow Apple's packaging sequence.
 The final downloadable bytes receive their own digest after those operations.
@@ -1307,7 +1319,7 @@ That publish policy is not a claim that R2 objects are inherently immutable.
 Production DNS, public artifacts and package-manager publication remain separate
 owner-authorized rollout steps. Existing website design changes stay untouched.
 
-After approval, the focused implementation order is:
+The focused implementation order is:
 
 1. Finish the bundled CLI entry point and release-version metadata. Exercise
    direct invocation, symlinks, spaces, relocation and a fresh shell without a
@@ -1399,14 +1411,93 @@ documentation directory and repository tooling. The existing approved test-tier
 manifest size exception remains unchanged. This is focused R&D evidence, not a clean-machine,
 signed-download, public installation or release-qualification result.
 
+### Exact macOS acquisition bootstrap (R&D, 2026-10-14)
+
+`tools/web_shell/delivery/macos_installer.py` now renders a Bash bootstrap for
+one explicit release, image URL, image digest and owner-supplied Apple Team ID.
+It publishes nothing and refuses to replace an existing script. It requires a
+regular, single-link image, bounds its size and detects changes during hashing.
+The new `macos_release.py` projects packaging labels from the existing authenticated
+compatibility record and the lock it binds. It does not replace the complete
+installed-release verifier. App assembly now requires `--bundle-build`; Info.plist
+retains the full prerelease version, target architecture/OS and compatibility
+digest alongside Apple's numeric version fields.
+
+The bootstrap uses OS tools only. Before any candidate code runs, it checks the
+exact host, downloaded bytes, Developer ID certificate chain and pinned team,
+container/app identifiers, sealed resources, Gatekeeper's notarized acceptance
+and signed release coordinates. It mounts the authenticated image read-only and
+waits for the native installer to close before detaching. An uncertain detach
+retains temporary files and reports their location. `--verify-only` performs the
+checks without opening the app; `--image /absolute/file.dmg` verifies a local copy.
+Neither option bypasses authentication. Downloading ignores ambient curl config,
+requires HTTPS/HTTP 200, follows no redirects and bounds transfer time and size.
+
+The bootstrap currently enforces the exact OS version and architecture already
+declared by the release's compatibility envelope. It does not silently turn a
+single-host rehearsal into all-macOS compatibility. Widening that release policy
+remains necessary before broad public distribution; database choice is unaffected.
+No real user's PATH, service, app installation, pairing or storage changed.
+
+Fourteen new test methods exercise labels and the shell workflow. Test copies
+replace native verification/mount/launch commands with inert fixtures; those
+tests prove ordering and rejection behavior, not Apple's signature enforcement.
+Cases include changed bytes, wrong identity/coordinates, disabled Gatekeeper,
+wrong host, partial downloads, redirects, missing apps and uncertain cleanup.
+Together with existing packaging, desktop boundaries and ADR governance:
+
+```sh
+.venv/bin/python -m unittest \
+  tests.unit.release.web_shell_delivery.test_macos_delivery \
+  tests.unit.release.web_shell_distribution.test_desktop_app \
+  tests.architecture.application.test_desktop_service_boundary \
+  tests.architecture.repository.test_project_metadata.AcceptedBrowserShellBindingAdrTests \
+  tests.architecture.repository.test_project_metadata.ProjectMetadataTests.test_current_decision_spine_contains_only_accepted_adrs \
+  tests.architecture.repository.test_project_metadata.ProjectMetadataTests.test_current_decision_spine_is_the_complete_accepted_corpus \
+  tests.architecture.repository.test_project_metadata.ProjectMetadataTests.test_normative_companions_are_exact_single_layer_and_status_bound \
+  tests.architecture.repository.test_project_metadata.ProjectMetadataTests.test_superseded_adrs_have_reciprocal_metadata -v
+# 45 passed in 15.617 seconds; ADR-162's existing 300-line bound remains enforced.
+
+.venv/bin/ruff check tools/web_shell/delivery tools/web_shell/distribution/desktop_app.py \
+  tests/unit/release/web_shell_delivery tests/unit/release/web_shell_distribution/test_desktop_app.py \
+  tests/architecture/application/test_desktop_service_boundary.py
+.venv/bin/ruff format --check tools/web_shell/delivery tools/web_shell/distribution/desktop_app.py \
+  tests/unit/release/web_shell_delivery tests/unit/release/web_shell_distribution/test_desktop_app.py \
+  tests/architecture/application/test_desktop_service_boundary.py
+.venv/bin/python tools/repository/test_tiers.py validate
+# Passed; 18,716 discovered tests. Inventory validation, not exhaustive execution.
+```
+
+The native negative probe is retained at
+`/private/tmp/branespace-acquisition-20261014/{probe.py,result.json,*.log}`.
+A tiny inert disk image received an ad-hoc seal. Native `codesign --verify --strict`
+accepted its integrity, then the real generated bootstrap rejected it for lacking
+the pinned Developer ID before mounting or executing anything. No new identity
+or private key was created. Native `plutil` also confirmed the Gatekeeper plist
+field paths against a separate format fixture. The earlier resource-sealing
+probe separately demonstrated rejection after changing a sealed app resource.
+
+The challenge pass checked authentication before parsing/mounting, exact release
+binding, download configuration, and cleanup after uncertain attachment. It led
+to explicit curl-configuration suppression and retention on failed detachment.
+Scoped structure checks passed for delivery/distribution tools and tests,
+desktop architecture tests, affected ADR/platform folders and repository tooling;
+the existing test-tier manifest exception was unchanged. `git diff --check` passed.
+Actual Developer ID/notarized acceptance, offline first launch, signing inventory
+and interpreter entitlements remain untested. No staging release route/R2 object,
+public download, release repin or canonical qualification artifact was produced.
+The next independent slice is the isolated staging delivery route; signing awaits
+the owner's Apple enrollment. Full download/install/setup/update rehearsal and
+qualification remain later gates.
+
 ### Remaining work
 
 1. Repeat the installed permission/conversation workflow on a clean machine.
    Resolve the public pipeline's host/dependency policy gaps
    before qualification.
 2. Test actual sleep/wake and logout/reboot, and extend repair coverage beyond
-   idle-instance crash recovery. Review the authenticated-download proposal above,
-   then add download scripts and Mac signing.
+   idle-instance crash recovery. Complete the approved download path with isolated
+   staging hosting, real Mac signing/notarization and an integrated rehearsal.
 3. Linux startup and Windows installed-runtime portability, then their installers.
 4. Homebrew, Chocolatey and signed APT/DNF distributions sharing installation behavior.
 5. Provider-aware backup/recovery and updates respecting package-manager ownership.
