@@ -324,10 +324,9 @@ applied zero migrations and preserved the selected database and browser binding.
 The future updater must compose that existing maintenance lifecycle and explain
 the refusal in the UI; copying a new app over the old one is not an update flow.
 
-The installed app still has no required starter-plugin payload, so onboarding
-stops before model configuration. That screen also contains obsolete guidance
-that registry downloads are unavailable. Bundle/acquire the starter plugins and
-correct that guidance before claiming a complete first-run distribution.
+That rehearsal exposed a missing starter-plugin payload and obsolete onboarding
+guidance. The following starter-catalog slice resolves model configuration from
+the installed app; it does not qualify a complete public distribution.
 Full browser-process exit, sleep/wake, OS logout/reboot, clean-machine installation,
 Intel Mac execution, signing/notarization and public qualification were not run.
 
@@ -370,7 +369,7 @@ across these fixes (18,598 total); the full suite was not executed. The structur
 guard still reports the same eight unrelated baseline violations listed above.
 The touched files and directories remain within hard limits.
 
-## Following slices
+## Starter plugins
 
 ### Starter-catalog assembly (R&D)
 
@@ -424,11 +423,88 @@ checks that bound before startup and explains that a shorter instance folder is
 needed. Invalid paths no longer create an empty instance as a side effect of
 attempting to bind the control socket.
 
+### Installed starter-catalog observations — 2026-10-14
+
+A second disposable rehearsal used Core and Shell source `0de32756`, the official
+plugin monorepo's pinned `a6c374e` source and the new assembler. The app contained
+19 source plugins with 102 captured files (about 1.8 MB), including licenses and
+provenance. Core's installed interpreter and the actual TypeScript/Vite Shell build
+passed the existing exact-input verifier before and after app relocation. A first
+attempt to reuse a Shell artifact from another commit was correctly rejected;
+matching disposable inputs were then built. No canonical release lock or evidence
+was changed.
+
+The real interface exposed two prepared-runtime requirements that source-only
+testing had hidden: the computer provider rejected a different CPython build, and
+the relevance provider could not import its absent native dependencies. The
+successful private runtime used a relocated copy of the existing supported
+official Python framework, with its native library paths made relative, and the
+plugin's pinned dependencies. Three focused native computer-provider checks passed
+under that interpreter. Neither the provider's interpreter guard nor the runtime
+artifact verifier was weakened. This experiment is not a reproducible public
+runtime-preparation pipeline or signing/notarization evidence.
+
+Observed through the installed app and Safari:
+
+1. A long instance path displayed an actionable message before startup. Choosing
+   a short, fresh temporary instance proceeded normally.
+2. Database creation and browser pairing completed. Onboarding discovered the
+   bundled sources without a registry download. A local deterministic Ollama
+   fixture supplied inference and embedding models; no cloud credentials or real
+   model service were used.
+3. **Save and review permissions** saved both defaults, activated the required
+   runtime plugins and reached the explicit permissions screen without a manual
+   Core restart. Permission grants and a conversation run were not exercised.
+4. Native **Enable background startup** handed the paired instance to launchd.
+   Closing the launcher left the service available. A full service stop/start
+   retained both exact model preset identities, the same browser origin and the
+   app's bundled source root. Safari reloaded into the authenticated workspace
+   without another pairing ceremony and displayed the saved default profile with
+   authorization still required. Reopening the native launcher attached to the
+   running service.
+
+The disposable service was stopped and unregistered, its launcher closed and its
+installed app moved back to the private rehearsal workspace. The local model
+fixture was stopped and all rehearsal Safari tabs closed. Instance data and
+diagnostics were retained; the user's normal instance and unrelated tabs were not
+modified.
+
+The private evidence is under
+`/private/tmp/branespace-desktop-rnd-20261014/starter-final`; the instance is
+`/private/tmp/bs-starter-final-20261014`. These paths contain disposable R&D data,
+not release qualification. The earlier limitations on clean-machine, Intel,
+sleep/wake, logout/reboot, signing and public qualification still apply.
+
+Focused checks for this slice:
+
+```sh
+.venv/bin/python -B -m unittest \
+  tests.unit.app.runtime.test_web_shell_control \
+  tests.unit.app.desktop.test_application \
+  tests.architecture.application.test_desktop_service_boundary \
+  tests.unit.release.web_shell_distribution.test_desktop_app \
+  tests.unit.release.web_shell_distribution.test_starter_plugins -q
+# 35 passed. Real socket and Git-process tests require the unsandboxed runner.
+
+cd shell/web
+npm run test:interaction -- \
+  src/host/onboarding/OnboardingWizard.interaction.test.tsx \
+  src/host/onboarding/OnboardingRegistry.interaction.test.tsx
+# 45 passed; jsdom reports its existing unimplemented scrollTo warning.
+```
+
+The actual captured catalog also passed the SQLite onboarding/reopen integration
+scenario. Ruff, formatting and diff checks passed. Test inventory validation
+registered 11 new IDs (18,609 total); the full suite was not run. The architecture
+guard retains the same eight unrelated baseline errors; affected structure stays
+within its limits.
+
 ### Remaining work
 
-1. Include the required starter plugins, repair the onboarding guidance and complete
-   model setup from the installed app. Resolve the public pipeline's host/dependency
-   policy gaps before requesting qualification.
+1. Turn the prepared-runtime experiment into reproducible assembly with the exact
+   supported interpreter, declared plugin dependencies and retained legal material.
+   Exercise explicit permissions and the first conversation on a clean machine.
+   Resolve the public pipeline's host/dependency policy gaps before qualification.
 2. Compose explicit update/storage maintenance and test sleep/reopen/reboot/repair
    against the installed product, then authenticated download scripts and Mac signing.
 3. Linux startup and Windows installed-runtime portability, then their installers.
