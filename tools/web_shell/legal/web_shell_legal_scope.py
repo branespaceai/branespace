@@ -16,14 +16,18 @@ from tools.web_shell.legal.web_shell_legal_inventory import (
     _registry_url,
     _spdx_id,
 )
+from tools.web_shell.legal.web_shell_legal_redistribution import identity_evidence
 from tools.web_shell.legal.web_shell_legal_support import (
     LegalInputError,
+    TreeCapture,
     canonical_existing_path,
     safe_string,
 )
 
 BUILD_TARGET_SCHEMA_ID = "branespace.web_shell_legal_build_target.v1"
 LOCK_COORDINATE_SCHEMA_ID = "branespace.npm_lock_materialization.v1"
+BUILD_TARGET_V2_SCHEMA_ID = "branespace.web_shell_legal_build_target.v2"
+LOCK_COORDINATE_V2_SCHEMA_ID = "branespace.npm_lock_materialization.v2"
 NODE_VERSION = "24.16.0"
 NPM_VERSION = "11.13.0"
 TARGET_ARCHITECTURE = "arm64"
@@ -43,6 +47,7 @@ class MaterializationScope:
     coordinates: tuple[dict[str, object], ...]
     direct_exclusion_roots: tuple[str, ...]
     excluded_paths: tuple[str, ...]
+    build_target: dict[str, object]
 
 
 def build_target_record() -> dict[str, object]:
@@ -57,9 +62,29 @@ def build_target_record() -> dict[str, object]:
     }
 
 
-def classify_materialization(lock: LockModel, node_modules: Path) -> MaterializationScope:
+def portable_build_target(
+    *, platform: str, architecture: str, libc: str | None
+) -> dict[str, object]:
+    """Explicit npm build coordinates; unrelated to the installed Core OS bounds."""
+    return validate_build_target(
+        {
+            "schema_id": BUILD_TARGET_V2_SCHEMA_ID,
+            "node_version": NODE_VERSION,
+            "npm_version": NPM_VERSION,
+            "platform": platform,
+            "architecture": architecture,
+            "libc": libc,
+        }
+    )
+
+
+def classify_materialization(
+    lock: LockModel, node_modules: Path, *, build_target: dict | None = None
+) -> MaterializationScope:
     """Derive the only optional lock coordinates that the exact target may omit."""
 
+    target = validate_build_target(build_target_record() if build_target is None else build_target)
+    portable = target["schema_id"] == BUILD_TARGET_V2_SCHEMA_ID
     node_modules = canonical_existing_path(node_modules, role="Web Shell node_modules")
     installed = _enumerate_installed_packages(node_modules)
     unknown = installed - set(lock.all_paths)
@@ -68,34 +93,41 @@ def classify_materialization(lock: LockModel, node_modules: Path) -> Materializa
             f"node_modules contains a package outside the exact lock: {min(unknown)}"
         )
 
-    incompatible = {path for path in lock.all_paths if not _supports_target(lock.entries[path])}
+    incompatible = {
+        path for path in lock.all_paths if not _supports_target(lock.entries[path], target)
+    }
     installed_incompatible = installed & incompatible
     if installed_incompatible:
         raise LegalInputError(
-            "node_modules contains a package incompatible with exact darwin/arm64: "
+            "node_modules contains a package incompatible with the exact build target: "
             f"{min(installed_incompatible)}"
         )
     direct_roots = {
         path
         for path in incompatible
-        if lock.entries[path].get("optional") is True and lock.scope(path) == "build_only"
+        if lock.entries[path].get("optional") is True
+        and (portable or lock.scope(path) == "build_only")
     }
     invalid_incompatible = incompatible - direct_roots
     if invalid_incompatible:
+        requirement = "optional" if portable else "optional build-only"
         raise LegalInputError(
-            "target-incompatible lock coordinate is not optional build-only: "
-            f"{min(invalid_incompatible)}"
+            f"target-incompatible lock coordinate is not {requirement}: {min(invalid_incompatible)}"
         )
 
     roots = set(lock.root_production_dependencies) | set(lock.root_build_dependencies)
     authenticated = _reachable_without(roots, lock.dependencies, direct_roots)
     excluded = set(lock.all_paths) - authenticated
     if any(
-        lock.entries[path].get("optional") is not True or lock.scope(path) != "build_only"
+        lock.entries[path].get("optional") is not True
+        or (not portable and lock.scope(path) != "build_only")
         for path in excluded
     ):
-        raise LegalInputError(
-            "platform-excluded dependency graph contains a nonoptional or non-build package"
+        reason = "a nonoptional package" if portable else "a nonoptional or non-build package"
+        raise LegalInputError(f"platform-excluded dependency graph contains {reason}")
+    if portable:
+        _require_mandatory_edges(
+            authenticated, excluded, lock.required_dependencies, lock.root_required_dependencies
         )
     if installed != authenticated:
         missing = authenticated - installed
@@ -126,6 +158,7 @@ def classify_materialization(lock: LockModel, node_modules: Path) -> Materializa
             path,
             materialization=_AUTHENTICATED if path in authenticated else _EXCLUDED,
             exclusion_roots=exclusion_roots.get(path, ()),
+            target=target,
         )
         for path in lock.all_paths
     )
@@ -134,16 +167,34 @@ def classify_materialization(lock: LockModel, node_modules: Path) -> Materializa
         coordinates=coordinates,
         direct_exclusion_roots=tuple(sorted(direct_roots)),
         excluded_paths=tuple(sorted(excluded)),
+        build_target=dict(target),
     )
 
 
 def validate_build_target(value: object) -> dict[str, object]:
+    if type(value) is dict and value.get("schema_id") == BUILD_TARGET_V2_SCHEMA_ID:
+        if (
+            set(value)
+            != {"schema_id", "platform", "architecture", "libc", "node_version", "npm_version"}
+            or value["platform"] not in ("darwin", "linux", "win32")
+            or value["architecture"] not in ("arm64", "x64")
+            or (value["platform"] == "linux" and value["libc"] not in ("glibc", "musl"))
+            or (value["platform"] != "linux" and value["libc"] is not None)
+            or value["node_version"] != NODE_VERSION
+            or value["npm_version"] != NPM_VERSION
+        ):
+            raise LegalInputError("Web Shell v2 legal build target is invalid")
+        return dict(value)
     if type(value) is not dict or value != build_target_record():
         raise LegalInputError("Web Shell legal build target differs from exact policy")
     return value
 
 
-def validate_coordinate_records(value: object) -> tuple[dict[str, object], ...]:
+def validate_coordinate_records(
+    value: object, *, build_target: dict | None = None
+) -> tuple[dict[str, object], ...]:
+    target = validate_build_target(build_target_record() if build_target is None else build_target)
+    portable = target["schema_id"] == BUILD_TARGET_V2_SCHEMA_ID
     if type(value) is not list or not value:
         raise LegalInputError("lock materialization coordinates are invalid")
     keys = {
@@ -165,6 +216,8 @@ def validate_coordinate_records(value: object) -> tuple[dict[str, object], ...]:
         "target_compatible",
         "version",
     }
+    if portable:
+        keys |= {"libc", "target_libc", "required_dependencies"}
     records: list[dict[str, object]] = []
     for raw in value:
         if type(raw) is not dict or set(raw) != keys:
@@ -181,17 +234,25 @@ def validate_coordinate_records(value: object) -> tuple[dict[str, object], ...]:
             raise LegalInputError("lock materialization coordinate scope differs")
         if type(record["optional"]) is not bool or type(record["target_compatible"]) is not bool:
             raise LegalInputError("lock materialization coordinate flags are invalid")
-        if record["platform"] != TARGET_PLATFORM or record["architecture"] != TARGET_ARCHITECTURE:
+        if (
+            record["platform"] != target["platform"]
+            or record["architecture"] != target["architecture"]
+        ):
             raise LegalInputError("lock materialization target coordinates differ")
         _canonical_strings(record["dependencies"], role="lock coordinate dependencies")
-        os_restrictions = _canonical_strings(record["os"], role="lock coordinate os restrictions")
-        cpu_restrictions = _canonical_strings(
-            record["cpu"], role="lock coordinate cpu restrictions"
-        )
-        if record["target_compatible"] is not (
-            _allows(os_restrictions, TARGET_PLATFORM)
-            and _allows(cpu_restrictions, TARGET_ARCHITECTURE)
-        ):
+        _canonical_strings(record["os"], role="lock coordinate os restrictions")
+        _canonical_strings(record["cpu"], role="lock coordinate cpu restrictions")
+        if portable:
+            _canonical_strings(record["libc"], role="lock coordinate libc restrictions")
+            required = _canonical_strings(
+                record["required_dependencies"], role="required dependencies"
+            )
+            if (
+                not set(required) <= set(record["dependencies"])
+                or record["target_libc"] != target["libc"]
+            ):
+                raise LegalInputError("lock coordinate required edges or libc target differ")
+        if record["target_compatible"] is not _supports_target(record, target):
             raise LegalInputError("lock materialization target compatibility differs")
         exclusion_roots = _canonical_strings(
             record["exclusion_roots"], role="lock coordinate exclusion roots"
@@ -209,7 +270,7 @@ def validate_coordinate_records(value: object) -> tuple[dict[str, object], ...]:
             if (
                 not exclusion_roots
                 or record["optional"] is not True
-                or record["scope"] != "build_only"
+                or (not portable and record["scope"] != "build_only")
             ):
                 raise LegalInputError("excluded lock coordinate policy differs")
         else:
@@ -232,6 +293,7 @@ def validate_materialization_graph(
     *,
     root_production_dependencies: Sequence[str],
     root_build_dependencies: Sequence[str],
+    root_required_dependencies: Sequence[str] | None = None,
 ) -> None:
     by_path = {record["lock_path"]: record for record in coordinates}
     dependencies = {path: tuple(record["dependencies"]) for path, record in by_path.items()}
@@ -250,6 +312,13 @@ def validate_materialization_graph(
     }
     if observed_excluded != expected_excluded:
         raise LegalInputError("lock materialization classifications differ from its graph")
+    if root_required_dependencies is not None:
+        _require_mandatory_edges(
+            authenticated,
+            expected_excluded,
+            {path: record["required_dependencies"] for path, record in by_path.items()},
+            root_required_dependencies,
+        )
     for path in expected_excluded:
         expected_roots = sorted(
             root for root in direct_roots if path in _reachable_without({root}, dependencies, set())
@@ -264,12 +333,24 @@ def _coordinate_record(
     *,
     materialization: str,
     exclusion_roots: Sequence[str],
+    target: dict,
 ) -> dict[str, object]:
     entry = lock.entries[path]
     os_restrictions = _restriction_values(entry, "os")
     cpu_restrictions = _restriction_values(entry, "cpu")
+    portable = target["schema_id"] == BUILD_TARGET_V2_SCHEMA_ID
+    extra = (
+        {
+            "libc": list(_restriction_values(entry, "libc")),
+            "target_libc": target["libc"],
+            "required_dependencies": list(lock.required_dependencies[path]),
+        }
+        if portable
+        else {}
+    )
     return {
-        "architecture": TARGET_ARCHITECTURE,
+        **extra,
+        "architecture": target["architecture"],
         "classification": materialization,
         "cpu": list(cpu_restrictions),
         "declared_license": entry.get("license"),
@@ -280,19 +361,45 @@ def _coordinate_record(
         "name": _installed_name(path),
         "optional": entry.get("optional") is True,
         "os": list(os_restrictions),
-        "platform": TARGET_PLATFORM,
+        "platform": target["platform"],
         "resolved": entry["resolved"],
         "scope": lock.scope(path),
         "spdx_id": _spdx_id(path),
-        "target_compatible": _supports_target(entry),
+        "target_compatible": _supports_target(entry, target),
         "version": entry["version"],
     }
 
 
-def _supports_target(entry: Mapping[str, object]) -> bool:
-    return _allows(_restriction_values(entry, "os"), TARGET_PLATFORM) and _allows(
-        _restriction_values(entry, "cpu"), TARGET_ARCHITECTURE
+def _supports_target(entry: Mapping[str, object], target: dict) -> bool:
+    return (
+        _allows(_restriction_values(entry, "os"), target["platform"])
+        and _allows(_restriction_values(entry, "cpu"), target["architecture"])
+        and (
+            target["schema_id"] != BUILD_TARGET_V2_SCHEMA_ID
+            or target["platform"] != "linux"
+            or _allows(_restriction_values(entry, "libc"), target["libc"])
+        )
     )
+
+
+def _require_mandatory_edges(
+    authenticated: set[str],
+    excluded: set[str],
+    required_dependencies: Mapping[str, Sequence[str]],
+    root_required: Sequence[str],
+) -> None:
+    if set(root_required) & excluded or any(
+        set(required_dependencies[path]) & excluded for path in authenticated
+    ):
+        raise LegalInputError("platform exclusion would omit a required dependency")
+
+
+def validate_excluded_dist(materialization: MaterializationScope, dist: TreeCapture) -> None:
+    """Reject visible excluded identities; this is a bounded scan, not semantic proof."""
+    if materialization.build_target["schema_id"] == BUILD_TARGET_V2_SCHEMA_ID:
+        for record in materialization.coordinates:
+            if record["classification"] == _EXCLUDED and identity_evidence(record["name"], dist):
+                raise LegalInputError("platform-excluded package identity appears in browser dist")
 
 
 def _restriction_values(entry: Mapping[str, object], field: str) -> tuple[str, ...]:

@@ -7,7 +7,11 @@ import os
 from collections.abc import Sequence
 from pathlib import Path
 
-from tools.web_shell.legal.web_shell_legal_support import LegalInputError, canonical_json_bytes
+from tools.web_shell.legal.web_shell_legal_support import (
+    LegalInputError,
+    canonical_json_bytes,
+    strict_json,
+)
 
 
 def run(argv: Sequence[str] | None = None) -> int:
@@ -21,6 +25,10 @@ def run(argv: Sequence[str] | None = None) -> int:
     parser.add_argument("--dist", required=True, type=Path)
     parser.add_argument("--source-date-epoch", required=True, type=int)
     parser.add_argument("--document-namespace", required=True)
+    parser.add_argument(
+        "--build-target-json",
+        help="Explicit v2 npm platform/CPU/libc profile; omission preserves legacy policy.",
+    )
     arguments = parser.parse_args(argv)
     try:
         identity = build_legal_bundle(
@@ -32,6 +40,11 @@ def run(argv: Sequence[str] | None = None) -> int:
                 dist_root=arguments.dist,
                 source_date_epoch=arguments.source_date_epoch,
                 document_namespace=arguments.document_namespace,
+                build_target=(
+                    strict_json(arguments.build_target_json.encode("utf-8"), role="build target")
+                    if arguments.build_target_json is not None
+                    else None
+                ),
             )
         )
     except LegalInputError as exc:

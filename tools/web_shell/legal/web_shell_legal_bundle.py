@@ -21,7 +21,11 @@ from tools.web_shell.legal.web_shell_legal_inventory import (
     text_path,
 )
 from tools.web_shell.legal.web_shell_legal_redistribution import DIST_CONTENT_MODEL_ID, scan_record
-from tools.web_shell.legal.web_shell_legal_scope import MaterializationScope, build_target_record
+from tools.web_shell.legal.web_shell_legal_scope import (
+    BUILD_TARGET_V2_SCHEMA_ID,
+    LOCK_COORDINATE_V2_SCHEMA_ID,
+    MaterializationScope,
+)
 from tools.web_shell.legal.web_shell_legal_support import (
     FileRecord,
     TreeCapture,
@@ -82,7 +86,9 @@ def construct_bundle(
     )
     manifest = {
         "document_namespace": document_namespace,
-        "inputs": _input_records(dist, packages, cache_records, install_records),
+        "inputs": _input_records(
+            dist, packages, cache_records, install_records, materialization.build_target
+        ),
         "lock_inventory": _lock_inventory(lock, packages, coordinates, materialization),
         "outputs": _output_records(source, license_records, sbom, notices),
         "policy": {
@@ -135,9 +141,10 @@ def _input_records(
     packages,
     cache_records,
     install_records,
+    build_target,
 ) -> dict[str, object]:
     return {
-        "build_target": build_target_record(),
+        "build_target": dict(build_target),
         "dist": {
             "file_count": len(dist.files),
             "total_bytes": dist.total_bytes,
@@ -165,6 +172,8 @@ def _input_records(
 
 
 def _lock_inventory(lock, packages, coordinates, materialization) -> dict[str, object]:
+    portable = materialization.build_target["schema_id"] == BUILD_TARGET_V2_SCHEMA_ID
+    schema = LOCK_COORDINATE_V2_SCHEMA_ID if portable else legal_manifest.LOCK_INVENTORY_SCHEMA_ID
     return {
         "counts": {
             "authenticated_installed": len(packages),
@@ -181,21 +190,22 @@ def _lock_inventory(lock, packages, coordinates, materialization) -> dict[str, o
             ),
         },
         "coordinates": list(coordinates),
-        "coordinates_tree_sha256": legal_manifest.record_set_digest(
-            legal_manifest.LOCK_INVENTORY_SCHEMA_ID, coordinates
-        ),
+        "coordinates_tree_sha256": legal_manifest.record_set_digest(schema, coordinates),
         "packages": list(packages),
         "packages_tree_sha256": legal_manifest.record_set_digest(
             legal_manifest.AUTHENTICATED_LEGAL_SCHEMA_ID, packages
         ),
         "root": {
+            **(
+                {"required_dependencies": list(lock.root_required_dependencies)} if portable else {}
+            ),
             "build_dependencies": list(lock.root_build_dependencies),
             "license": lock.root_license,
             "name": lock.root_name,
             "production_dependencies": list(lock.root_production_dependencies),
             "version": lock.root_version,
         },
-        "schema_id": legal_manifest.LOCK_INVENTORY_SCHEMA_ID,
+        "schema_id": schema,
     }
 
 

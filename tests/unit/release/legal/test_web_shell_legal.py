@@ -563,6 +563,7 @@ def _add_package(
     license_id: str | None,
     files: dict[str, bytes],
     dependencies: dict[str, str] | None = None,
+    optional_dependencies: dict[str, str] | None = None,
     dev: bool = False,
     optional: bool = False,
     os_restrictions: list[str] | None = None,
@@ -578,6 +579,8 @@ def _add_package(
         package_json["license"] = license_id
     if dependencies:
         package_json["dependencies"] = dependencies
+    if optional_dependencies:
+        package_json["optionalDependencies"] = optional_dependencies
     package_files = {"package.json": canonical_json_bytes(package_json), **files}
     if install:
         install_root = node_modules / PurePosixPath(name)
@@ -607,6 +610,8 @@ def _add_package(
         entry["license"] = license_id
     if dependencies:
         entry["dependencies"] = dependencies
+    if optional_dependencies:
+        entry["optionalDependencies"] = optional_dependencies
     if dev:
         entry["dev"] = True
     if optional:

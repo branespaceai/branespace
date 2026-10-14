@@ -39,8 +39,11 @@ from tools.web_shell.legal.web_shell_legal_redistribution import (
     validate_scan_record,
 )
 from tools.web_shell.legal.web_shell_legal_scope import (
+    BUILD_TARGET_V2_SCHEMA_ID,
+    LOCK_COORDINATE_V2_SCHEMA_ID,
     classify_materialization,
     validate_coordinate_records,
+    validate_excluded_dist,
     validate_materialization_graph,
 )
 from tools.web_shell.legal.web_shell_legal_support import (
@@ -115,6 +118,7 @@ class LegalBundleSpec:
     dist_root: Path
     source_date_epoch: int
     document_namespace: str
+    build_target: dict[str, object] | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -179,7 +183,10 @@ def build_legal_bundle(
     dist = capture_dist(spec.dist_root)
     if not dist.files or "index.html" not in {record.path for record in dist.files}:
         raise LegalInputError("Web Shell dist must contain a regular index.html")
-    materialization = classify_materialization(lock, spec.node_modules)
+    materialization = classify_materialization(
+        lock, spec.node_modules, build_target=spec.build_target
+    )
+    validate_excluded_dist(materialization, dist)
     captured = capture_packages(
         spec.npm_cache,
         spec.node_modules,
@@ -188,7 +195,10 @@ def build_legal_bundle(
         dist=dist,
         ofl_bytes=ofl_bytes,
     )
-    if classify_materialization(lock, spec.node_modules) != materialization:
+    if (
+        classify_materialization(lock, spec.node_modules, build_target=spec.build_target)
+        != materialization
+    ):
         raise LegalInputError("Web Shell node_modules materialization changed during capture")
     validate_katex_dist(dist, captured.font_records, captured.packages)
     payloads, manifest_bytes = construct_bundle(
@@ -453,7 +463,9 @@ def _validate_exact_sources(
     if digest(ofl_bytes) != OFL_LICENSE_SHA256:
         raise LegalInputError("release-owned OFL-1.1 license digest differs from policy")
     dist = capture_dist(dist_root)
-    materialization = classify_materialization(lock, node_modules)
+    target = manifest["inputs"]["build_target"]
+    materialization = classify_materialization(lock, node_modules, build_target=target)
+    validate_excluded_dist(materialization, dist)
     captured = capture_packages(
         npm_cache,
         node_modules,
@@ -462,7 +474,7 @@ def _validate_exact_sources(
         dist=dist,
         ofl_bytes=ofl_bytes,
     )
-    if classify_materialization(lock, node_modules) != materialization:
+    if classify_materialization(lock, node_modules, build_target=target) != materialization:
         raise LegalInputError("expected Web Shell node_modules changed during capture")
     validate_katex_dist(dist, captured.font_records, captured.packages)
     source = GitLegalSource(
@@ -545,6 +557,10 @@ def _validate_manifest(
         project_notice_sha256=project_policy.notice_sha256,
     )
     inputs = legal_manifest.validate_inputs(manifest["inputs"])
+    portable = inputs["build_target"]["schema_id"] == BUILD_TARGET_V2_SCHEMA_ID
+    coordinate_schema = (
+        LOCK_COORDINATE_V2_SCHEMA_ID if portable else legal_manifest.LOCK_INVENTORY_SCHEMA_ID
+    )
     lock_inventory = mapping(manifest["lock_inventory"], role="lock inventory")
     exact_keys(
         lock_inventory,
@@ -559,11 +575,13 @@ def _validate_manifest(
         },
         role="lock inventory",
     )
-    if lock_inventory["schema_id"] != legal_manifest.LOCK_INVENTORY_SCHEMA_ID:
+    if lock_inventory["schema_id"] != coordinate_schema:
         raise LegalInputError("lock inventory schema identity differs")
-    coordinates = validate_coordinate_records(lock_inventory["coordinates"])
+    coordinates = validate_coordinate_records(
+        lock_inventory["coordinates"], build_target=inputs["build_target"]
+    )
     if lock_inventory["coordinates_tree_sha256"] != legal_manifest.record_set_digest(
-        legal_manifest.LOCK_INVENTORY_SCHEMA_ID, coordinates
+        coordinate_schema, coordinates
     ):
         raise LegalInputError("lock coordinate inventory digest differs")
     packages = validate_package_records(lock_inventory["packages"])
@@ -572,12 +590,13 @@ def _validate_manifest(
     ):
         raise LegalInputError("authenticated legal inventory digest differs")
     legal_manifest.validate_lock_counts(lock_inventory["counts"], coordinates, packages)
-    legal_manifest.validate_lock_root(lock_inventory["root"], coordinates)
+    legal_manifest.validate_lock_root(lock_inventory["root"], coordinates, required_edges=portable)
     lock_root = mapping(lock_inventory["root"], role="lock root")
     validate_materialization_graph(
         coordinates,
         root_production_dependencies=lock_root["production_dependencies"],
         root_build_dependencies=lock_root["build_dependencies"],
+        root_required_dependencies=lock_root["required_dependencies"] if portable else None,
     )
     legal_manifest.correlate_lock_packages(coordinates, packages)
     legal_manifest.correlate_cache_packages(inputs["npm_cache"], packages)

@@ -114,6 +114,8 @@ class LockModel:
     root_license: str
     root_production_dependencies: tuple[str, ...]
     root_build_dependencies: tuple[str, ...]
+    required_dependencies: dict[str, tuple[str, ...]]
+    root_required_dependencies: tuple[str, ...]
 
     def scope(self, lock_path: str) -> str:
         production = lock_path in self.production_paths
@@ -213,6 +215,16 @@ def load_lock(contents: bytes, package_json_contents: bytes) -> LockModel:
         root_license=root_license,
         root_production_dependencies=tuple(sorted(root_production)),
         root_build_dependencies=tuple(sorted(root_build)),
+        required_dependencies={
+            path: tuple(sorted(_required_paths(path, entry, entries)))
+            for path, entry in entries.items()
+        },
+        root_required_dependencies=tuple(
+            sorted(
+                _required_paths("", root, entries)
+                | _root_paths(root, entries, ("devDependencies",))
+            )
+        ),
     )
 
 
@@ -645,6 +657,27 @@ def _all_dependencies(entries: Mapping[str, dict[str, object]]) -> dict[str, set
                         continue
                     raise LegalInputError(f"lock dependency cannot resolve: {path} -> {name}")
                 result[path].add(resolved)
+    return result
+
+
+def _required_paths(
+    path: str, entry: Mapping[str, object], entries: Mapping[str, dict[str, object]]
+) -> set[str]:
+    """Preserve mandatory edges instead of trusting a package's optional flag."""
+    optional = _dependency_mapping(entry, "optionalDependencies", role=path or "root")
+    peer_meta = mapping(entry.get("peerDependenciesMeta", {}), role="peer metadata")
+    required = set(_dependency_mapping(entry, "dependencies", role=path or "root")) - set(optional)
+    required.update(
+        name
+        for name in _dependency_mapping(entry, "peerDependencies", role=path or "root")
+        if name not in optional and not _peer_is_optional(peer_meta, name)
+    )
+    result = set()
+    for name in required:
+        resolved = _resolve_dependency(path, name, entries)
+        if resolved is None:
+            raise LegalInputError("required dependency is absent from the package lock")
+        result.add(resolved)
     return result
 
 

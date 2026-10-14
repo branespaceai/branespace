@@ -188,11 +188,14 @@ def validate_lock_counts(
 def validate_lock_root(
     value: object,
     coordinates: Sequence[Mapping[str, object]],
+    *,
+    required_edges: bool = False,
 ) -> None:
     root = mapping(value, role="lock root")
     exact_keys(
         root,
-        {"build_dependencies", "license", "name", "production_dependencies", "version"},
+        {"build_dependencies", "license", "name", "production_dependencies", "version"}
+        | ({"required_dependencies"} if required_edges else set()),
         role="lock root",
     )
     safe_string(root["name"], role="lock root name")
@@ -202,6 +205,12 @@ def validate_lock_root(
     by_path = {coordinate["lock_path"]: coordinate for coordinate in coordinates}
     production = _canonical_string_list(root["production_dependencies"], role="root production")
     build = _canonical_string_list(root["build_dependencies"], role="root build")
+    if required_edges:
+        required = _canonical_string_list(
+            root["required_dependencies"], role="root required dependencies"
+        )
+        if not set(required) <= set(production) | set(build):
+            raise LegalInputError("required root dependencies are outside the root graph")
     if (
         any(path not in by_path or by_path[path]["scope"] == "build_only" for path in production)
         or any(path not in by_path for path in build)

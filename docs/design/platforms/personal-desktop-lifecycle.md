@@ -2137,6 +2137,56 @@ No canonical lock, release artifact or dependency pin was regenerated; no releas
 qualification or publication was performed. Apple's existing notarization request
 remained `In Progress`.
 
+### Explicit npm build targets — R&D checkpoint, 2026-10-15
+
+The legal-evidence generator now accepts an explicit
+`branespace.web_shell_legal_build_target.v2` through `LegalBundleSpec.build_target`
+or `--build-target-json`. Its closed fields bind exact Node/npm versions, npm OS
+and CPU names, and a Linux libc family. These are build coordinates, separate
+from the installed Core runtime-support bounds above. Omitting the argument
+preserves the legacy Mac target and its serialized materialization policy.
+
+The new nested `branespace.npm_lock_materialization.v2` records can exclude
+incompatible optional production packages as well as build dependencies. Every
+coordinate remains in the inventory. A missing package must be dominated by an
+incompatible optional root, with no mandatory edge from a retained package or
+the project root. Shared descendants remain installed; an applicable optional
+package cannot simply disappear. Linux libc selectors participate in this
+decision. Exact replay reconstructs the records from the source lock, installed
+bytes, authenticated tarballs and dist; it rejects changed targets or v1
+relabelling. The existing license policy and installed-package byte checks remain.
+
+The existing clean Mac build has 291 installed coordinates and 39 legitimate
+platform exclusions, including 10 optional production coordinates. Its excluded
+package identities are absent from the captured dist. This bounded identity
+scan is not proof of semantic absence. The full legal capture then correctly
+stopped at `@napi-rs/canvas-darwin-arm64@1.0.8`: the installed tarball declares
+MIT but contains no license text. Its parent package carries a license, but no
+cross-package provenance rule has been implemented or assumed. Resolving that
+provenance is the next dependency-evidence task; no license requirement was
+waived and no successful complete legal bundle is claimed.
+
+```sh
+.venv/bin/python -m unittest discover -s tests/unit/release/legal \
+  -p 'test_web_shell_legal*.py' -q
+# 21 tests passed in 19.989 seconds, including 9 v2 cases and legacy behavior.
+```
+
+Logs and observations are retained under `/private/tmp/` as
+`branespace-npm-all-legal-20261015.log`,
+`branespace-npm-v2-real-build-20261015.log`, and
+`branespace-npm-v2-real-classification-20261015.json`. The real capture reuses
+the earlier disposable clean Mac source/build; it does not rebuild or repin a
+canonical release. Test discovery validates 18,771 identities in 1,621 modules.
+Ruff, formatting, diff checks and the touched directory/source budgets pass.
+The repository-wide architecture guard still fails on eight untouched baseline
+violations: five overfull directories and three overlong source/test files.
+Its complete log is `branespace-npm-v2-structure-20261015.log` in the same
+temporary directory; unrelated source was not rearranged to hide those failures.
+No Linux/Windows native npm build, complete installed v2 rehearsal, release
+qualification or publication was performed in this slice. Apple's existing
+notarization request remained `In Progress`.
+
 ## Remaining work
 
 1. Repeat the installed permission/conversation workflow on a clean machine.
@@ -2148,8 +2198,8 @@ remained `In Progress`.
    staging delivery has passed its inert-file checks.
 3. Complete the Linux desktop browser/setup workflow and Windows installed-runtime
    portability, then their installers. The exact-host Linux Core/Shell service and
-   HTTP binding/recovery rehearsal has passed; public runtime compatibility needs
-   implementation of the approved policy above.
+   HTTP binding/recovery rehearsal has passed; the approved v2 compatibility
+   implementation still needs integrated platform evidence and qualification.
 4. Homebrew, Chocolatey and signed APT/DNF distributions sharing installation behavior.
 5. Provider-aware backup/recovery and updates respecting package-manager ownership.
 
