@@ -16,6 +16,11 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
 
+from branespace.app.runtime.web_shell.runtime_support import (
+    SupportProfileError,
+    validate_observations,
+    validate_profile,
+)
 from tools.compatibility.compatibility_lock import validate_compatibility_lock_bytes
 from tools.compatibility.compatibility_primitives import (
     MAX_RELEASE_FILE_BYTES,
@@ -100,6 +105,7 @@ def create_web_shell_compatibility_record_bytes(
     dependency_npm_cache: Path,
     dependency_node_modules: Path,
     _project_legal_policy: _ProjectLegalPolicy | None = None,
+    support_profile: dict[str, object] | None = None,
 ) -> bytes:
     """Derive canonical record bytes from validated release inputs without hand editing."""
 
@@ -122,6 +128,7 @@ def create_web_shell_compatibility_record_bytes(
             manifest=manifest,
             integration_contract_bytes=integration_contract_bytes,
             browser_identity=browser_identity,
+            support_profile=support_profile,
         )
         raw = canonical_json_bytes(record)
         _validate_record_bytes(
@@ -152,6 +159,7 @@ def publish_web_shell_compatibility_record(
     dependency_npm_cache: Path,
     dependency_node_modules: Path,
     _project_legal_policy: _ProjectLegalPolicy | None = None,
+    support_profile: dict[str, object] | None = None,
 ) -> ValidatedWebShellCompatibilityRecord:
     """Construct or crash-recover, publish without replacement, and revalidate."""
 
@@ -174,6 +182,7 @@ def publish_web_shell_compatibility_record(
         dependency_npm_cache=dependency_npm_cache,
         dependency_node_modules=dependency_node_modules,
         _project_legal_policy=_project_legal_policy,
+        support_profile=support_profile,
     )
     for role, path in paths.items():
         if _capture_file(path, role=role) != captured[role]:
@@ -328,8 +337,11 @@ def _validate_record_bytes(
             "Web Shell compatibility record bytes are not canonical JSON"
         )
 
+    schema_path = SCHEMA_PATH
+    if record.get("schema_id") == "branespace.web_shell_compatibility.v2":
+        schema_path = SCHEMA_PATH.with_name("web-shell-compatibility-v2.schema.json")
     schema = parse_json_object(
-        read_regular_file(SCHEMA_PATH, label="Web Shell compatibility schema"),
+        read_regular_file(schema_path, label="Web Shell compatibility schema"),
         label="Web Shell compatibility schema",
     )
     validate_schema_value(record, schema=schema, root=schema, path="$", depth=0)
@@ -396,6 +408,7 @@ def _derived_record_value(
     manifest: Mapping[str, object],
     integration_contract_bytes: bytes,
     browser_identity: Mapping[str, object],
+    support_profile: dict[str, object] | None = None,
 ) -> dict[str, object]:
     source_pins = mapping(lock.get("source_pins"), path="compatibility lock source_pins")
     core_pin = mapping(source_pins.get("core"), path="compatibility lock core source pin")
@@ -423,9 +436,21 @@ def _derived_record_value(
     source_commit = source.get("commit")
     if source_commit != core_pin.get("commit"):
         raise WebShellCompatibilityError("Core and Web Shell source coordinates differ")
+    profile_fields = {}
+    record_version = manifest.get("schema_version")
+    if record_version == 2:
+        try:
+            validate_profile(support_profile)
+        except SupportProfileError as error:
+            raise WebShellCompatibilityError(str(error)) from error
+        if support.get("profile_sha256") != _digest(canonical_json_bytes(support_profile)):
+            raise WebShellCompatibilityError("Support profile differs from the Shell artifact")
+        profile_fields["support_profile"] = support_profile
+    elif support_profile is not None:
+        raise WebShellCompatibilityError("Legacy artifacts cannot select a runtime support profile")
     return {
-        "schema_id": SCHEMA_ID,
-        "schema_version": 1,
+        "schema_id": f"branespace.web_shell_compatibility.v{record_version}",
+        "schema_version": record_version,
         "core": {
             "compatibility_lock_sha256": _digest(compatibility_lock_bytes),
             "source_repository_id": core_pin.get("repository_id"),
@@ -449,6 +474,7 @@ def _derived_record_value(
             "sha256": _digest(integration_contract_bytes),
         },
         "envelope": {
+            **profile_fields,
             "build": {
                 "package_lock_sha256": build.get("package_lock_sha256"),
                 "command_sha256": _digest(canonical_json_bytes(command)),
@@ -511,6 +537,13 @@ def _validate_manifest_correlations(
     build = mapping(manifest.get("build"), path="Shell manifest build")
     server = mapping(manifest.get("server"), path="Shell manifest server")
     support = mapping(manifest.get("support"), path="Shell manifest support")
+
+    if manifest.get("schema_version") == 2:
+        profile = mapping(envelope.get("support_profile"), path="runtime support profile")
+        if support.get("profile_sha256") != _digest(canonical_json_bytes(profile)):
+            raise WebShellCompatibilityError("Support profile differs from the Shell artifact")
+    elif "support_profile" in envelope:
+        raise WebShellCompatibilityError("Legacy artifacts cannot select a runtime support profile")
 
     if artifact.get("manifest_schema_id") != manifest.get("schema_id"):
         raise WebShellCompatibilityError("Shell manifest schema identity differs")
@@ -576,6 +609,12 @@ def _validate_host_correlations(
     lock: Mapping[str, object],
 ) -> None:
     host = mapping(lock.get("qualified_host"), path="compatibility lock qualified_host")
+    if "support_profile" in envelope:
+        try:
+            validate_observations(profile=envelope["support_profile"], envelope=envelope, host=host)
+        except SupportProfileError as error:
+            raise WebShellCompatibilityError(str(error)) from error
+        return
     build = mapping(envelope.get("build"), path="$.envelope.build")
     node = mapping(build.get("node"), path="$.envelope.build.node")
     runtime = mapping(envelope.get("runtime"), path="$.envelope.runtime")

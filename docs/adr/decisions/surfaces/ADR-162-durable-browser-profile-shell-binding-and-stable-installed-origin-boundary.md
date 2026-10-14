@@ -28,7 +28,7 @@ Owner-approved download amendment, 2026-10-14: separate macOS application acquis
 Amends: ADR-040, ADR-042, ADR-126
 
 Builds on ADR-074, ADR-122, ADR-123, ADR-134, ADR-147, and ADR-153.
-
+Coordinated clarification, 2026-10-15: acquisition, installed launch and personal startup consume ADR-126's authenticated, versioned runtime-support bounds; legacy records keep exact-host admission. Unsupported hosts fail actionably without data mutation, fallback or new browser authority.
 Amended by ADR-164 on 2026-09-05 for Core-generation identity and on 2026-09-06 for non-secret supervisor-lifetime identity; currentness rules appear below.
 Amended by ADR-164 on 2026-09-25: fixed-origin development Core replacement preserves Origin and browser custody; Vite stays externally owned.
 Amended by ADR-164 on 2026-10-04: confirmed operator restart after child settlement starts a new supervisor lifetime, retaining listeners and binding/hold custody.

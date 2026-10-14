@@ -9,6 +9,7 @@ import io
 import json
 import os
 import tempfile
+import types
 import unittest
 import zipfile
 from pathlib import Path
@@ -24,10 +25,20 @@ from branespace.app.runtime.web_shell.release_custody import (
     materialize_verified_web_shell,
     verify_web_shell_release,
 )
+from branespace.app.runtime.web_shell.runtime_support import (
+    RuntimeHost,
+    SupportProfileError,
+    current_host,
+    require_supported_host,
+    validate_profile,
+)
 from tests.unit.release.four_role.four_role_lock_fixture import (
     lock_fixture,
 )
-from tests.unit.release.web_shell_distribution.web_shell_fixtures import WebShellArtifactFixture
+from tests.unit.release.web_shell_distribution.web_shell_fixtures import (
+    WebShellArtifactFixture,
+    support_profile,
+)
 from tools.compatibility.compatibility_primitives import canonical_json_bytes
 from tools.web_shell.artifact.web_shell_artifact import build_artifact, validate_manifest_bytes
 from tools.web_shell.distribution.web_shell_compatibility import (
@@ -38,6 +49,12 @@ from tools.web_shell.distribution.web_shell_compatibility import (
 
 class WebShellReleaseCustodyTests(unittest.TestCase):
     def test_exact_public_release_verifies_and_materializes_privately(self) -> None:
+        self._verify_materialization(bounded=False)
+
+    def test_v2_release_admits_os_patch_and_commits_profile_in_artifact(self) -> None:
+        self._verify_materialization(bounded=True)
+
+    def _verify_materialization(self, *, bounded: bool) -> None:
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary).resolve()
             fixture_root = root / "artifact-fixture"
@@ -45,6 +62,12 @@ class WebShellReleaseCustodyTests(unittest.TestCase):
             fixture = WebShellArtifactFixture(fixture_root)
             try:
                 fixture.add_public_legal_files()
+                profile = support_profile() if bounded else None
+                if profile is not None:
+                    profile["browser"]["versions"] = {
+                        "minimum": "18.6",
+                        "maximum_exclusive": "19.0",
+                    }
                 spec = dataclasses.replace(
                     fixture.spec("web-shell.tar.gz", strict_public=True),
                     server_runtime={
@@ -56,6 +79,7 @@ class WebShellReleaseCustodyTests(unittest.TestCase):
                     operating_systems=(
                         {"architecture": "arm64", "name": "macos", "version": "26.5.2"},
                     ),
+                    support_profile=profile,
                 )
                 artifact = fixture.build_artifact(spec)
                 manifest = validate_manifest_bytes(artifact.manifest_bytes)
@@ -74,6 +98,7 @@ class WebShellReleaseCustodyTests(unittest.TestCase):
                     dependency_npm_cache=fixture.npm_cache,
                     dependency_node_modules=fixture.node_modules,
                     _project_legal_policy=fixture.project_legal_policy,
+                    support_profile=profile,
                 )
                 paths = _write_inputs(
                     root,
@@ -92,12 +117,33 @@ class WebShellReleaseCustodyTests(unittest.TestCase):
                     patch("sys.platform", "darwin"),
                     patch("platform.machine", return_value="arm64"),
                     patch("platform.python_version", return_value="3.14.5"),
-                    patch("platform.mac_ver", return_value=("26.5.2", ("", "", ""), "arm64")),
+                    patch(
+                        "platform.mac_ver",
+                        return_value=("26.5.3" if bounded else "26.5.2", ("", "", ""), "arm64"),
+                    ),
                 ):
                     release = verify_web_shell_release(
                         **paths,
                         expected_compatibility_record_sha256=_digest(record),
                     )
+                    if bounded:
+                        mutated = json.loads(record)
+                        mutated["envelope"]["support_profile"]["operating_system"]["versions"][
+                            "maximum_exclusive"
+                        ] = "99.0"
+                        changed = canonical_json_bytes(mutated)
+                        paths["compatibility_record_path"].write_bytes(changed)
+                        with self.assertRaisesRegex(WebShellReleaseError, "digest differs"):
+                            verify_web_shell_release(
+                                **paths, expected_compatibility_record_sha256=_digest(record)
+                            )
+                        # Even repinning only the record cannot widen the profile
+                        # committed to by the immutable Shell archive.
+                        with self.assertRaisesRegex(WebShellReleaseError, "profile differs"):
+                            verify_web_shell_release(
+                                **paths, expected_compatibility_record_sha256=_digest(changed)
+                            )
+                        paths["compatibility_record_path"].write_bytes(record)
 
                 private_parent = root / "runtime"
                 private_parent.mkdir(mode=0o700)
@@ -114,6 +160,183 @@ class WebShellReleaseCustodyTests(unittest.TestCase):
                 self.assertFalse(materialized.root.exists())
             finally:
                 fixture.close()
+
+    def test_v2_os_ranges_reject_unknown_hosts_and_keep_python_exact(self):
+        profile = support_profile()
+        host = RuntimeHost("macos", "26.5.3", "arm64", "CPython", "3.14.5")
+        require_supported_host(profile, host)
+        for changes in (
+            {"os_version": "26.5"},
+            {"os_version": "26.10.0"},
+            {"os_version": "26.5.99"},
+        ):
+            require_supported_host(profile, dataclasses.replace(host, **changes))
+        for changes in (
+            {"os_version": "26.4.99"},
+            {"os_version": "27.0"},
+            {"os_version": "27.1"},
+            {"os_version": "26.05.3"},
+            {"os_version": "26.5beta"},
+            {"os_version": ""},
+            {"architecture": "x86_64"},
+            {"architecture": "unknown"},
+            {"python_version": "3.14.6"},
+            {"python_implementation": "PyPy"},
+            {"operating_system": "linux"},
+        ):
+            with self.subTest(changes=changes), self.assertRaises(SupportProfileError):
+                require_supported_host(profile, dataclasses.replace(host, **changes))
+
+    def test_v2_linux_requires_observed_libc_kernel_and_native_manager(self):
+        profile = support_profile()
+        profile["operating_system"] = {
+            "name": "linux",
+            "versions": {"minimum": "6.1.0", "maximum_exclusive": "8.0.0"},
+            "libc": {"family": "glibc", "minimum": "2.36"},
+        }
+        profile["service"] = {"manager": "systemd", "minimum": 252, "scope": "user-login"}
+        host = RuntimeHost(
+            "linux",
+            "7.0.14-linuxkit",
+            "aarch64",
+            "CPython",
+            "3.14.5",
+            "glibc",
+            "2.41",
+            systemd_version=257,
+        )
+        require_supported_host(profile, host)
+        require_supported_host(profile, dataclasses.replace(host, os_version="7.0.15-generic"))
+        for changes in (
+            {"libc_family": "musl"},
+            {"libc_family": ""},
+            {"libc_version": "2.35"},
+            {"libc_version": ""},
+            {"systemd_version": 0},
+            {"systemd_version": 251},
+            {"systemd_version": True},
+            {"os_version": "8.0.0"},
+            {"os_version": "7.1.0-rc1"},
+        ):
+            with self.subTest(changes=changes), self.assertRaises(SupportProfileError):
+                require_supported_host(profile, dataclasses.replace(host, **changes))
+
+    def test_v2_windows_build_bounds_do_not_treat_server_as_client(self):
+        profile = support_profile()
+        profile["architecture"] = "x86_64"
+        profile["operating_system"] = {
+            "name": "windows",
+            "kind": "server",
+            "versions": {"minimum": "10.0.26100", "maximum_exclusive": "10.0.26200"},
+        }
+        profile["service"] = {"manager": "task-scheduler", "scope": "user-login"}
+        host = RuntimeHost(
+            "windows", "10.0.26100.10", "AMD64", "CPython", "3.14.5", windows_kind="server"
+        )
+        require_supported_host(profile, host)
+        for changes in (
+            {"windows_kind": "client"},
+            {"windows_kind": ""},
+            {"os_version": "10.0.26200"},
+            {"os_version": "10.0.26099"},
+        ):
+            with self.subTest(changes=changes), self.assertRaises(SupportProfileError):
+                require_supported_host(profile, dataclasses.replace(host, **changes))
+
+    def test_v2_closed_profile_has_no_unknown_or_defaulted_admission_fields(self):
+        original = support_profile()
+        variants = [None, [], {}, original | {"override": True}]
+        for name in original:
+            variants.append({key: value for key, value in original.items() if key != name})
+        for path, value in (
+            (("operating_system", "versions", "maximum_exclusive"), "26.5"),
+            (("operating_system", "versions", "minimum"), True),
+            (("python", "version"), "3.14"),
+            (("service", "scope"), "system"),
+            (("browser", "required_features"), []),
+            (("browser", "versions", "maximum_exclusive"), "26.0"),
+        ):
+            changed = copy.deepcopy(original)
+            parent = changed
+            for key in path[:-1]:
+                parent = parent[key]
+            parent[path[-1]] = value
+            variants.append(changed)
+        for candidate in variants:
+            with self.subTest(candidate=candidate), self.assertRaises(SupportProfileError):
+                validate_profile(candidate)
+
+    def test_host_probe_does_not_infer_libc_or_services_from_kernel_name(self):
+        module = "branespace.app.runtime.web_shell.runtime_support"
+        with (
+            patch("sys.platform", "linux"),
+            patch("platform.release", return_value="7.0.14-linuxkit"),
+            patch("platform.machine", return_value="aarch64"),
+            patch(f"{module}.os.confstr", side_effect=ValueError("unavailable")),
+            patch(f"{module}.subprocess.run", side_effect=FileNotFoundError),
+        ):
+            host = current_host()
+        self.assertEqual(host.libc_family, "")
+        self.assertEqual(host.libc_version, "")
+        self.assertEqual(host.systemd_version, 0)
+        self.assertEqual(host.os_version, "7.0.14-linuxkit")
+
+    def test_host_probe_records_windows_build_and_kind_independently(self):
+        with (
+            patch("sys.platform", "win32"),
+            patch("platform.win32_ver", return_value=("2025Server", "10.0.26100", "", "")),
+            patch(
+                "sys.getwindowsversion",
+                return_value=types.SimpleNamespace(product_type=3),
+                create=True,
+            ),
+        ):
+            host = current_host()
+            self.assertEqual(host.os_version, "10.0.26100")
+            self.assertEqual(host.windows_kind, "server")
+        with (
+            patch("sys.platform", "win32"),
+            patch("platform.win32_ver", return_value=("", "", "", "")),
+            patch("sys.getwindowsversion", side_effect=OSError, create=True),
+        ):
+            self.assertEqual(current_host().windows_kind, "")
+
+    def test_v2_node_build_host_does_not_become_a_runtime_requirement(self):
+        profile = support_profile()
+        envelope = {
+            "support_profile": profile,
+            "build": {"node": {"platform": "linux", "architecture": "x64"}},
+            "browser": {"name": "safari", "version": "26.5.2"},
+            "runtime": {
+                "implementation": "cpython",
+                "version": "3.14.5",
+                "platform": "darwin",
+                "architecture": "arm64",
+            },
+            "operating_system": {"name": "macos", "version": "26.5.2", "architecture": "arm64"},
+        }
+        record = {
+            "schema_id": "branespace.web_shell_compatibility.v2",
+            "schema_version": 2,
+            "envelope": envelope,
+        }
+        lock = {
+            "qualified_host": {
+                "python_implementation": "CPython",
+                "python_version": "3.14.5",
+                "architecture": "arm64",
+                "operating_system": "macos",
+                "operating_system_version": "26.5.2",
+            }
+        }
+        with patch(
+            "branespace.app.runtime.web_shell.release_custody.current_host",
+            return_value=RuntimeHost("macos", "26.5.3", "arm64", "CPython", "3.14.5"),
+        ):
+            _validate_runtime_envelope(record=record, lock=lock)
+            envelope["browser"]["version"] = "27.0"
+            with self.assertRaisesRegex(WebShellReleaseError, "observations"):
+                _validate_runtime_envelope(record=record, lock=lock)
 
     def test_legacy_runtime_admission_rejects_os_patch_changes(self) -> None:
         for name, platform_name, architecture, version, changed in (

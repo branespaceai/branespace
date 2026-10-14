@@ -72,6 +72,7 @@ def render_installer(*, release: MacOSRelease, image: Path, image_url: str, team
         "RELEASE_VERSION": release.version,
         "ARCHITECTURE": release.architecture,
         "OS_VERSION": release.os_version,
+        "OS_MAXIMUM_EXCLUSIVE": release.os_maximum_exclusive or "",
         "BUNDLE_BUILD": str(release.bundle_build),
         "COMPATIBILITY_SHA256": release.compatibility_sha256.removeprefix("sha256:"),
         "IMAGE_SHA256": digest,

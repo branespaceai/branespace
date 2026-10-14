@@ -43,6 +43,12 @@ from branespace.app.runtime.web_shell.installed_core import (
 from branespace.app.runtime.web_shell.installed_core import (
     strict_canonical_object as _strict_canonical_object,
 )
+from branespace.app.runtime.web_shell.runtime_support import (
+    SupportProfileError,
+    current_host,
+    require_supported_host,
+    validate_observations,
+)
 
 WEB_SHELL_COMPATIBILITY_SCHEMA_ID = "branespace.web_shell_compatibility.v1"
 WEB_SHELL_MANIFEST_SCHEMA_ID = "branespace.web_shell_artifact_manifest.v1"
@@ -244,8 +250,12 @@ def _validate_release_correlations(
     core_wheel: CapturedReleaseFile,
 ) -> None:
     if (
-        record.get("schema_id") != WEB_SHELL_COMPATIBILITY_SCHEMA_ID
-        or record.get("schema_version") != 1
+        type(record.get("schema_version")) is not int
+        or (record.get("schema_id"), record.get("schema_version"))
+        not in (
+            (WEB_SHELL_COMPATIBILITY_SCHEMA_ID, 1),
+            ("branespace.web_shell_compatibility.v2", 2),
+        )
         or set(record) != _RECORD_FIELDS
     ):
         raise WebShellReleaseError("Web Shell compatibility-record schema is unsupported.")
@@ -275,7 +285,9 @@ def _validate_release_correlations(
         raise WebShellReleaseError("Web Shell archive digest differs.")
     manifest_bytes = _canonical_json_bytes(manifest)
     if (
-        artifact.get("manifest_schema_id") != WEB_SHELL_MANIFEST_SCHEMA_ID
+        artifact.get("manifest_schema_id")
+        != f"branespace.web_shell_artifact_manifest.v{record['schema_version']}"
+        or manifest.get("schema_id") != artifact.get("manifest_schema_id")
         or artifact.get("manifest_sha256") != _sha256(manifest_bytes)
         or artifact.get("asset_tree_sha256")
         != _mapping(manifest.get("assets"), label="Web Shell assets").get("tree_sha256")
@@ -323,6 +335,19 @@ def _validate_release_correlations(
 
 def _validate_runtime_envelope(*, record: Mapping[str, object], lock: Mapping[str, object]) -> None:
     envelope = _mapping(record.get("envelope"), label="Web Shell runtime envelope")
+    if record.get("schema_id") == "branespace.web_shell_compatibility.v2":
+        if set(envelope) != {"browser", "build", "operating_system", "runtime", "support_profile"}:
+            raise WebShellReleaseError("Web Shell runtime envelope is invalid.")
+        try:
+            validate_observations(
+                profile=envelope["support_profile"],
+                envelope=envelope,
+                host=_mapping(lock.get("qualified_host"), label="Core qualified host"),
+            )
+            require_supported_host(envelope["support_profile"], current_host())
+        except SupportProfileError as error:
+            raise WebShellReleaseError(str(error)) from error
+        return
     if set(envelope) != {"browser", "build", "operating_system", "runtime"}:
         raise WebShellReleaseError("Web Shell runtime envelope is invalid.")
     build = _mapping(envelope.get("build"), label="Web Shell build envelope")
@@ -395,6 +420,16 @@ def _validate_manifest_envelope(
     ):
         raise WebShellReleaseError("Web Shell runtime envelope differs from its manifest.")
     support = _mapping(manifest.get("support"), label="Web Shell support envelope")
+    if record.get("schema_version") == 2:
+        profile = _mapping(envelope.get("support_profile"), label="runtime support profile")
+        if set(support) != {"browsers", "operating_systems", "profile_sha256"} or support.get(
+            "profile_sha256"
+        ) != _sha256(_canonical_json_bytes(profile)):
+            raise WebShellReleaseError(
+                "Runtime support profile differs from its manifest commitment."
+            )
+    elif set(support) != {"browsers", "operating_systems"}:
+        raise WebShellReleaseError("Legacy Web Shell support envelope is invalid.")
     browsers = support.get("browsers")
     operating_systems = support.get("operating_systems")
     if (
@@ -432,9 +467,12 @@ def _validate_shell_archive(contents: bytes) -> tuple[dict[str, bytes], dict[str
     except KeyError as exc:
         raise WebShellReleaseError("Web Shell archive manifest is missing.") from exc
     manifest = _strict_canonical_object(manifest_bytes, label="Web Shell artifact manifest")
-    if (
-        manifest.get("schema_id") != WEB_SHELL_MANIFEST_SCHEMA_ID
-        or manifest.get("schema_version") != 1
+    if type(manifest.get("schema_version")) is not int or (
+        manifest.get("schema_id"),
+        manifest.get("schema_version"),
+    ) not in (
+        (WEB_SHELL_MANIFEST_SCHEMA_ID, 1),
+        ("branespace.web_shell_artifact_manifest.v2", 2),
     ):
         raise WebShellReleaseError("Web Shell artifact manifest schema is unsupported.")
     expected_files = _expected_manifest_files(manifest)

@@ -7,6 +7,8 @@ import json
 import re
 from dataclasses import dataclass
 
+from branespace.app.runtime.web_shell.runtime_support import validate_observations, validate_profile
+
 
 class DeliveryError(ValueError):
     """An explicit packaging or delivery input is inconsistent or unsupported."""
@@ -19,9 +21,10 @@ class MacOSRelease:
     os_version: str
     compatibility_sha256: str
     bundle_build: int
+    os_maximum_exclusive: str | None = None
 
     def plist_values(self) -> dict[str, str]:
-        return {
+        values = {
             "CFBundleShortVersionString": re.split("a|b|rc", self.version, maxsplit=1)[0],
             "CFBundleVersion": str(self.bundle_build),
             "BranespaceReleaseVersion": self.version,
@@ -30,6 +33,10 @@ class MacOSRelease:
             "BranespaceCompatibilitySHA256": self.compatibility_sha256,
             "LSMinimumSystemVersion": self.os_version,
         }
+        if self.os_maximum_exclusive is not None:
+            values["BranespaceRuntimeAdmission"] = "bounded-v2"
+            values["BranespaceOSMaximumExclusive"] = self.os_maximum_exclusive
+        return values
 
 
 def _object(pairs):
@@ -56,8 +63,12 @@ def release_coordinates(
         record = json.loads(record_bytes, object_pairs_hook=_object)
         lock = json.loads(lock_bytes, object_pairs_hook=_object)
         if (
-            record["schema_id"] != "branespace.web_shell_compatibility.v1"
-            or record["schema_version"] != 1
+            type(record["schema_version"]) is not int
+            or (record["schema_id"], record["schema_version"])
+            not in (
+                ("branespace.web_shell_compatibility.v1", 1),
+                ("branespace.web_shell_compatibility.v2", 2),
+            )
             or record["core"]["compatibility_lock_sha256"]
             != "sha256:" + hashlib.sha256(lock_bytes).hexdigest()
         ):
@@ -84,12 +95,22 @@ def release_coordinates(
             )
         ):
             raise DeliveryError("Unsupported or inconsistent macOS release coordinates.")
+        minimum = host["operating_system_version"]
+        maximum = None
+        if record["schema_version"] == 2:
+            profile = validate_profile(record["envelope"]["support_profile"])
+            validate_observations(profile=profile, envelope=record["envelope"], host=host)
+            minimum = profile["operating_system"]["versions"]["minimum"]
+            maximum = profile["operating_system"]["versions"]["maximum_exclusive"]
+        elif "support_profile" in record["envelope"]:
+            raise DeliveryError("Legacy coordinates cannot widen runtime support.")
         return MacOSRelease(
             version,
             host["architecture"],
-            host["operating_system_version"],
+            minimum,
             expected_digest,
             bundle_build,
+            maximum,
         )
     except (KeyError, TypeError, ValueError) as error:
         if isinstance(error, DeliveryError):

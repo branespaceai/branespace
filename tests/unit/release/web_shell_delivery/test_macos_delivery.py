@@ -15,6 +15,15 @@ from .fixtures import COMMAND_FIXTURE, coordinates
 
 
 class MacOSReleaseCoordinatesTests(unittest.TestCase):
+    def test_v2_projects_authenticated_bounds_without_rewriting_tested_host(self):
+        record, lock, digest = coordinates(bounded=True)
+        release = release_coordinates(record, lock, expected_digest=digest, bundle_build=17)
+        self.assertEqual(release.os_version, "27.0")
+        self.assertEqual(release.os_maximum_exclusive, "28.0")
+        self.assertEqual(release.plist_values()["LSMinimumSystemVersion"], "27.0")
+        self.assertEqual(release.plist_values()["BranespaceRuntimeAdmission"], "bounded-v2")
+        self.assertEqual(json.loads(lock)["qualified_host"]["operating_system_version"], "27.0.1")
+
     def test_labels_retain_prerelease_and_exact_compatibility_identity(self):
         record, lock, digest = coordinates()
         value = release_coordinates(record, lock, expected_digest=digest, bundle_build=17)
@@ -62,9 +71,11 @@ class MacOSReleaseCoordinatesTests(unittest.TestCase):
 
 
 class MacOSInstallerTests(unittest.TestCase):
+    bounded = False
+
     def setUp(self):
         self.root = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
-        record, lock, digest = coordinates()
+        record, lock, digest = coordinates(bounded=self.bounded)
         self.release = release_coordinates(record, lock, expected_digest=digest, bundle_build=17)
         self.image = self.root / "release.dmg"
         self.image.write_bytes(b"inert image fixture\n")
@@ -114,6 +125,37 @@ class MacOSInstallerTests(unittest.TestCase):
             "team_id": "A1B2C3D4E5",
         }
         return render_installer(**(args | overrides))
+
+    def test_v2_installer_uses_numeric_patch_bounds_before_any_download(self):
+        self.bounded = True
+        self.setUp()
+        for observed in ("27.0", "27.0.1", "27.0.99", "27.10.0"):
+            self.state["os_version"] = observed
+            with self.subTest(observed=observed):
+                result = self.run_script("--verify-only")
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertFalse(Path(self.state["opened"]).exists())
+        for observed in ("26.99.0", "28.0", "28.0.1", "27.00", "27.0beta", "", "27.0.1.1.1"):
+            Path(self.state["journal"]).unlink(missing_ok=True)
+            self.state["os_version"] = observed
+            with self.subTest(observed=observed):
+                self.assert_no_candidate(self.run_script())
+                self.assertNotIn("curl", [event[0] for event in self.journal()])
+                self.assertNotIn("mktemp", [event[0] for event in self.journal()])
+
+    def test_v2_installer_requires_matching_signed_app_support_labels(self):
+        self.bounded = True
+        self.setUp()
+        for key, replacement in (
+            ("BranespaceRuntimeAdmission", "legacy"),
+            ("BranespaceOSMaximumExclusive", "99.0"),
+            ("LSMinimumSystemVersion", "26.0"),
+        ):
+            with self.subTest(key=key):
+                old = self.state["plist"][key]
+                self.state["plist"][key] = replacement
+                self.assert_no_candidate(self.run_script())
+                self.state["plist"][key] = old
 
     def run_script(self, *arguments):
         self.state_path.write_text(json.dumps(self.state))

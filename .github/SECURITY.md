@@ -324,6 +324,12 @@ Branespace is currently a local-first, same-user, trusted-host system:
   Acquisition grants no installation ownership, pairing, service or migration
   authority and promises no automatic channel freshness or rollback prevention.
   Developer ID signing, notarization and public delivery remain unqualified.
+- New versioned Shell release records bind closed OS/ABI support profiles to
+  exact artifact bytes. Qualification-host observations do not widen support;
+  legacy records retain exact-host admission. Unknown fields, unsupported CPU,
+  OS, libc or native service requirements fail closed without data mutation,
+  artifact substitution or storage fallback. Browser support is separately
+  declared; this changes neither pairing proof nor same-origin authority.
 - Prepared personal runtimes supply pinned public CA roots explicitly to the
   application and its clean-exec Python children. TLS verification and hostname
   checks remain enabled; explicit connection CA configuration takes precedence.

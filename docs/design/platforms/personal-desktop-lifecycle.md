@@ -1982,7 +1982,7 @@ operations, other databases, Linux distributions, x86_64 or Windows. The actual
 Safari coordinate in the fixture is declared but was not exercised. The
 inherited container dependencies are not a self-contained Linux distribution.
 
-## Public runtime compatibility — proposed owner review
+## Public runtime compatibility — owner approved 2026-10-15
 
 The installed rehearsal exposes a concrete delivery problem. Current runtime
 admission compares Python, architecture and the exact OS version to the single
@@ -1993,7 +1993,7 @@ Consequently, ordinary OS updates can invalidate an otherwise unchanged installe
 runtime, and public Linux/Windows packages cannot be prepared honestly under the
 old first-public contract.
 
-**Proposal, not accepted authority:** keep exact artifact identity, but distinguish
+**Approved design; ADR-126 owns the decision:** keep exact artifact identity, but distinguish
 the host observed during qualification from the hosts an authenticated release
 explicitly supports. Apply this as a bounded ADR-126 amendment, with ADR-162's
 acquisition/startup checks consuming that same policy. No new numbered ADR or
@@ -2035,7 +2035,7 @@ availability; the latter ignores native libraries and OS-service requirements.
 Explicit supported bounds preserve a reviewable compatibility decision without
 claiming that one tested machine represents every host.
 
-After owner approval, update the governing ADR/register and security wording,
+Implementation updates the governing ADR/register and security wording,
 closed schema/verifier invariants, builders and acquisition readers together.
 Exercise admitted patch changes, unsupported major versions, architecture/libc
 mismatches, malformed or unauthenticated profiles and unchanged legacy rejection
@@ -2043,7 +2043,8 @@ behavior before a disposable integrated installation. This changes runtime
 admission, so the repository's Architecture Decision Workflow applies before
 implementation. Release qualification and public publication remain separate.
 
-The proposal is not implemented. A focused regression check confirmed that the
+The owner approved the policy on 2026-10-15; implementation is in progress.
+A focused regression check confirmed that the
 existing v1 verifier rejects macOS patch and Linux kernel patch changes. Its
 archive/materialization test had incorrectly depended on the developer machine
 still running the fixture's old OS; the test now supplies that exact host
@@ -2060,6 +2061,82 @@ now contains 18,750 tests in 1,620 modules; discovery validated those identities
 without executing the full suites. No qualification or browser-acceptance suite
 was run for this checkpoint.
 
+### V2 runtime admission implementation — R&D checkpoint, 2026-10-15
+
+ADR-126 records the approved amendment; ADR-162 consumes it without changing its
+browser companion. New `web_shell_compatibility.v2` records carry a closed
+`envelope.support_profile`. New `web_shell_artifact_manifest.v2` manifests commit
+to its canonical SHA-256 while retaining exact build, runtime, OS and browser
+observations. V1 schemas and exact-host admission are unchanged. Core owns host
+admission; the standalone Shell checks the digest field without importing Core
+or executing profile data.
+
+The explicit profile binds OS/CPU, exact CPython, browser features/version and
+native service requirements. Numeric bounds are lower-inclusive, upper-exclusive.
+Linux requires kernel bounds, observed loaded libc ABI and an installed systemd
+minimum; user-manager availability and linger remain separate service checks.
+The parser represents musl separately, but no musl detector is implemented:
+unknown libc fails closed. Windows client/Server and version/build are distinct;
+the Windows tests here supply facts, rather than exercising the VM.
+
+Artifact/record builders accept an explicit v2 profile. Mac packaging projects
+its bounds into signed labels and `LSMinimumSystemVersion`. The rendered Bash
+bootstrap checks those same bounds before download and checks signed labels
+before candidate execution. Legacy acquisition still requires the exact OS.
+Node's authenticated build coordinates no longer become v2 runtime requirements.
+Profile tampering fails at the selected record digest and the independent
+commitment inside the selected Shell archive.
+
+```sh
+.venv/bin/python -m unittest \
+  tests.unit.app.runtime.test_web_shell_release_custody \
+  tests.unit.release.web_shell_distribution.test_web_shell_compatibility \
+  tests.unit.release.web_shell_distribution.test_web_shell_artifact \
+  tests.unit.release.web_shell_delivery.test_macos_delivery \
+  tests.unit.release.web_shell_delivery.test_macos_package \
+  tests.architecture.application.test_desktop_service_boundary \
+  tests.architecture.repository.test_project_metadata.AcceptedBrowserShellBindingAdrTests -q
+# 75 tests passed in 56.173 seconds. Native fixture process inspection required
+# execution outside the filesystem sandbox. No release was deployed.
+```
+
+Log: `/private/tmp/branespace-support-final-focused-20261015.log`. Tests cover
+archive/record construction and real verification with an admitted OS patch,
+unchanged legacy rejection, exact interpreter checks, malformed profiles, numeric
+bounds, CPU/libc/service mismatches, Windows client/Server separation, profile
+tampering and rendered acquisition using inert native-command fixtures. The
+installed-wheel identity helper remains mocked in the archive fixture as before;
+this is not a complete installed rehearsal.
+
+Native detector smokes observed this Mac as macOS 27.0.1/arm64/CPython 3.14.5 and
+the existing Linux image as kernel 7.0.14-linuxkit/aarch64, loaded glibc 2.41,
+systemd 257 and CPython 3.14.7. The Linux container had no network or host mounts,
+a read-only filesystem and automatic removal. Admission and four unsupported
+variants passed; its log is `/private/tmp/branespace-support-native-linux-20261015.log`.
+All numerical ranges used here are disposable test inputs, not support claims.
+
+An additional 61-test verifier/metadata run passed 56, exposing five existing
+failures: three frozen dependency expectations, ADR-133's older closed-runtime
+assertion and a required-section assertion for ADR-175. Their source/metadata
+files are unchanged. Log: `/private/tmp/branespace-runtime-support-verifiers-20261015.log`.
+The first v2 fixture correctly rejected Safari 18.6 against a 26.5 range; its
+declared browser range was corrected before the final passing run.
+
+Ruff, diff checks and changed source/test directory budgets passed. Two unchanged
+legacy schemas exceed the skill's default 1,000-line limit: acceptance-audit-v1
+(1,419) and compatibility-lock-v1 (1,092). Both new schemas are below the limit.
+Discovery validated 18,762 test identities in 1,620 modules without running the
+full product suites.
+
+The frozen public candidate/lock pipeline still selects old Mac/Safari evidence.
+It needs a separately evidenced v2 preparation path, including browser/ABI
+observations and qualified bounds, before preparing new platform releases.
+Safari remains the artifact schema's sole browser observation format. An installed
+v2 integrated rehearsal and native Windows service/installer testing remain.
+No canonical lock, release artifact or dependency pin was regenerated; no release
+qualification or publication was performed. Apple's existing notarization request
+remained `In Progress`.
+
 ## Remaining work
 
 1. Repeat the installed permission/conversation workflow on a clean machine.
@@ -2072,7 +2149,7 @@ was run for this checkpoint.
 3. Complete the Linux desktop browser/setup workflow and Windows installed-runtime
    portability, then their installers. The exact-host Linux Core/Shell service and
    HTTP binding/recovery rehearsal has passed; public runtime compatibility needs
-   the explicit policy review above.
+   implementation of the approved policy above.
 4. Homebrew, Chocolatey and signed APT/DNF distributions sharing installation behavior.
 5. Provider-aware backup/recovery and updates respecting package-manager ownership.
 

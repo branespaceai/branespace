@@ -6,6 +6,38 @@ ROOT = Path(__file__).resolve().parents[3]
 
 
 class DesktopServiceBoundaryTests(unittest.TestCase):
+    def test_versioned_runtime_support_preserves_legacy_authority_and_ownership(self):
+        adr = (
+            ROOT
+            / "docs/adr/ADR-126-separately-pinned-web-shell-artifact-and-loopback-proxy-boundary.md"
+        ).read_text()
+        for clause in (
+            "2026-10-15",
+            "existing v1 records keep exact-host semantics",
+            "No user",
+            "Qualification must substantiate",
+            "glibc does not",
+            "Build-host Node coordinates",
+            "ADR-175",
+        ):
+            self.assertIn(clause, adr)
+        source = (ROOT / "branespace/app/runtime/web_shell/runtime_support.py").read_text()
+        imports = [
+            node.module for node in ast.walk(ast.parse(source)) if isinstance(node, ast.ImportFrom)
+        ]
+        self.assertFalse(
+            any(
+                value and (value.startswith("tools") or value.startswith("shell"))
+                for value in imports
+            )
+        )
+        shell_source = (ROOT / "shell/runtime/_web_shell_artifact.py").read_text()
+        self.assertIn("profile_sha256", shell_source)
+        self.assertNotIn("import branespace", shell_source)
+        self.assertIn(
+            "authenticated OS/ABI support bounds", (ROOT / "docs/adr/README.md").read_text()
+        )
+
     def test_login_startup_has_no_browser_pairing_or_storage_setup_consumer(self):
         path = ROOT / "branespace/app/runtime/desktop/runner.py"
         source = path.read_text()

@@ -32,7 +32,22 @@ branespace_install() (
         machine=arm64
     fi
     [ "$machine" = "$ARCHITECTURE" ] || fail "This release requires $ARCHITECTURE; this Mac is $machine."
-    [ "$(/usr/bin/sw_vers -productVersion)" = "$OS_VERSION" ] || fail "This release requires macOS $OS_VERSION; choose a release prepared for your macOS version."
+    current_os=$(/usr/bin/sw_vers -productVersion)
+    if [ -z "$OS_MAXIMUM_EXCLUSIVE" ]; then
+        [ "$current_os" = "$OS_VERSION" ] || fail "This release requires macOS $OS_VERSION; choose a release prepared for your macOS version."
+    else
+        # Match Core's numeric, lower-inclusive / upper-exclusive version bounds.
+        # Only native tools run here, before download or candidate-code execution.
+        /usr/bin/awk -v actual="$current_os" -v lower="$OS_VERSION" -v upper="$OS_MAXIMUM_EXCLUSIVE" '
+            function parts(v, a, n, i) {
+                n=split(v,a,"."); if(n<2 || n>4) exit 1;
+                for(i=1;i<=n;i++) if(a[i] !~ /^(0|[1-9][0-9]*)$/ || length(a[i])>6) exit 1;
+                for(i=n+1;i<=4;i++) a[i]=0;
+            }
+            function compare(a,b,i) { for(i=1;i<=4;i++) { if(a[i]+0<b[i]+0) return -1; if(a[i]+0>b[i]+0) return 1; } return 0; }
+            BEGIN { parts(actual,a); parts(lower,l); parts(upper,u); exit !(compare(l,u)<0 && compare(a,l)>=0 && compare(a,u)<0); }
+        ' || fail "This release supports macOS $OS_VERSION up to (excluding) $OS_MAXIMUM_EXCLUSIVE; choose a compatible release."
+    fi
     [ "$(/usr/sbin/spctl --status)" = 'assessments enabled' ] || fail 'Gatekeeper must be enabled for verification. No system policy was changed.'
 
     work=$(/usr/bin/mktemp -d /private/tmp/branespace-install.XXXXXXXX)
@@ -98,6 +113,11 @@ branespace_install() (
     [ "$(field CFBundleVersion)" = "$BUNDLE_BUILD" ] || fail 'App build differs.'
     [ "$(field BranespaceArchitecture)" = "$ARCHITECTURE" ] || fail 'App architecture differs.'
     [ "$(field BranespaceTargetOSVersion)" = "$OS_VERSION" ] || fail 'App macOS target differs.'
+    if [ -n "$OS_MAXIMUM_EXCLUSIVE" ]; then
+        [ "$(field BranespaceRuntimeAdmission)" = bounded-v2 ] || fail 'App runtime support policy differs.'
+        [ "$(field BranespaceOSMaximumExclusive)" = "$OS_MAXIMUM_EXCLUSIVE" ] || fail 'App macOS upper bound differs.'
+        [ "$(field LSMinimumSystemVersion)" = "$OS_VERSION" ] || fail 'App macOS lower bound differs.'
+    fi
     [ "$(field BranespaceCompatibilitySHA256)" = "sha256:$COMPATIBILITY_SHA256" ] || fail 'App compatibility coordinate differs.'
     digest=$(/usr/bin/shasum -a 256 "$app/Contents/Resources/release/shell-compatibility.json")
     [ "${digest%% *}" = "$COMPATIBILITY_SHA256" ] || fail 'App compatibility record differs.'

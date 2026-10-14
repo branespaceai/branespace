@@ -3,8 +3,10 @@
 import hashlib
 import json
 
+from tests.unit.release.web_shell_distribution.web_shell_fixtures import support_profile
 
-def coordinates(version="0.1.0rc1", architecture="arm64", os_version="27.0.1"):
+
+def coordinates(version="0.1.0rc1", architecture="arm64", os_version="27.0.1", *, bounded=False):
     lock = {
         "release": {"version": version},
         "qualified_host": {
@@ -13,6 +15,8 @@ def coordinates(version="0.1.0rc1", architecture="arm64", os_version="27.0.1"):
             "operating_system_version": os_version,
         },
     }
+    if bounded:
+        lock["qualified_host"].update(python_implementation="CPython", python_version="3.14.5")
     lock_bytes = json.dumps(lock).encode()
     record = {
         "schema_id": "branespace.web_shell_compatibility.v1",
@@ -26,6 +30,22 @@ def coordinates(version="0.1.0rc1", architecture="arm64", os_version="27.0.1"):
             }
         },
     }
+    if bounded:
+        profile = support_profile()
+        profile["architecture"] = architecture
+        profile["operating_system"]["versions"] = {"minimum": "27.0", "maximum_exclusive": "28.0"}
+        record["schema_id"] = "branespace.web_shell_compatibility.v2"
+        record["schema_version"] = 2
+        record["envelope"].update(
+            support_profile=profile,
+            runtime={
+                "implementation": "cpython",
+                "version": "3.14.5",
+                "architecture": architecture,
+                "platform": "darwin",
+            },
+            browser={"name": "safari", "version": "26.5.2"},
+        )
     record_bytes = json.dumps(record).encode()
     return record_bytes, lock_bytes, "sha256:" + hashlib.sha256(record_bytes).hexdigest()
 

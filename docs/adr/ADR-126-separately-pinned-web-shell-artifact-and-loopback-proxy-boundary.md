@@ -6,6 +6,11 @@ Date: 2026-08-20
 
 Accepted
 
+Owner-approved in-place amendment, 2026-10-15: new versioned release records
+separate authenticated runtime-support bounds from exact qualification-host
+observations. Legacy records retain exact-host admission. ADR-162 consumes this
+policy at acquisition and installed startup; its browser authority is unchanged.
+
 Amended by ADR-175 on 2026-10-05: the same verified Shell artifact and bounded
 same-origin proxy may address an explicit temporary pre-Core setup profile before
 normal Core is available. It is not another feature backend or a generic proxy
@@ -93,6 +98,36 @@ must select an explicitly compatible pair.
 
 Node, npm, and Vite are build-time tools. An ordinary user runs the pinned
 Shell artifact without installing Node or starting a development server.
+
+### Runtime Support (2026-10-15 amendment)
+
+New versioned records bind a closed runtime-support profile to the exact Shell
+artifact and Core compatibility tuple. Explicit OS/ABI bounds replace equality
+with the qualification machine's OS version only for this new profile. Core,
+Shell, plugin, interpreter and dependency bytes remain exact; CPU-specific native
+artifacts remain distinct. Unknown or incomplete profiles fail closed. No user
+setting may widen support, and existing v1 records keep exact-host semantics.
+
+macOS and Windows profiles name supported version/build bounds; Windows client
+and Server targets are distinct. Linux profiles additionally bind libc family,
+minimum ABI and kernel bounds with native service requirements. glibc does not
+imply musl support. Exact tested host, browser, hardware and build coordinates
+remain evidence, not implicit admission rules. Build-host Node coordinates do
+not impose runtime requirements. Browser support separately declares versions
+and required features without changing pairing, renewal or same-origin authority.
+
+Qualification must substantiate every claimed range and platform combination;
+one container does not qualify desktop login. This amendment sets no numerical
+support floors and confers no qualification or publication approval. ADR-175's
+independent storage-adapter admission remains necessary. Acquisition, launch,
+service and package channels consume the same support decision; an unsupported
+host fails actionably without migrating/deleting data or substituting an artifact,
+interpreter or database.
+
+Exact-host rebuilding after every OS patch impedes background availability;
+accepting any Python 3.14 host ignores native ABI and service requirements.
+Authenticated, explicitly tested bounds keep both compatibility and artifact
+identity reviewable without treating one observed machine as universal support.
 
 ### Shell Server Boundary
 

@@ -17,6 +17,10 @@ if str(REPOSITORY_ROOT) not in sys.path:
     sys.path.insert(0, str(REPOSITORY_ROOT))
 sys.dont_write_bytecode = True
 
+from branespace.app.runtime.web_shell.runtime_support import (  # noqa: E402
+    SupportProfileError,
+    validate_profile,
+)
 from tools.web_shell.artifact._web_shell_artifact_legal import (  # noqa: E402
     ArtifactLegalError,
     artifact_dist_tree_sha256,
@@ -87,6 +91,7 @@ class ArtifactSpec:
     qualified_build_receipt: Path | None = None
     dependency_npm_cache: Path | None = None
     strict_public: bool = False
+    support_profile: dict[str, object] | None = None
 
 
 def build_artifact(
@@ -400,6 +405,16 @@ def build_artifact(
             ),
         },
     }
+    if spec.support_profile is not None:
+        try:
+            validate_profile(spec.support_profile)
+        except SupportProfileError as error:
+            raise WebShellArtifactError(str(error)) from error
+        manifest["schema_id"] = "branespace.web_shell_artifact_manifest.v2"
+        manifest["schema_version"] = 2
+        manifest["support"]["profile_sha256"] = sha256(
+            runtime.canonical_json_bytes(spec.support_profile)
+        )
     manifest_bytes = runtime.canonical_json_bytes(manifest)
     try:
         runtime.load_manifest_bytes(manifest_bytes)
@@ -535,6 +550,10 @@ def _parse_args(argv: list[str] | None) -> argparse.Namespace:
     parser.add_argument("--third-party-notices", type=Path)
     parser.add_argument("--license-texts-root", type=Path)
     parser.add_argument("--strict-public", action="store_true")
+    parser.add_argument(
+        "--support-profile-json",
+        type=lambda value: _strict_json_object(value, label="support profile"),
+    )
     return parser.parse_args(argv)
 
 
@@ -565,6 +584,7 @@ def main(argv: list[str] | None = None) -> int:
             qualified_build_receipt=args.qualified_build_receipt,
             dependency_npm_cache=args.dependency_npm_cache,
             strict_public=args.strict_public,
+            support_profile=args.support_profile_json,
         )
     )
     print(identity.artifact_sha256)

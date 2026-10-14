@@ -32,6 +32,29 @@ from tools.web_shell.legal.web_shell_legal import (
 _DIGEST = "sha256:" + "1" * 64
 
 
+def support_profile():
+    """Synthetic support bounds, never a declaration of qualified platforms."""
+    return {
+        "architecture": "arm64",
+        "python": {"implementation": "cpython", "version": "3.14.5"},
+        "operating_system": {
+            "name": "macos",
+            "versions": {"minimum": "26.5", "maximum_exclusive": "27.0"},
+        },
+        "service": {"manager": "launchd", "scope": "user-login"},
+        "browser": {
+            "name": "safari",
+            "versions": {"minimum": "26.5", "maximum_exclusive": "27.0"},
+            "required_features": [
+                "eventsource",
+                "indexeddb",
+                "same-origin-fetch",
+                "webcrypto-ecdsa-p256",
+            ],
+        },
+    }
+
+
 class WebShellArtifactFixture:
     def __init__(self, root: Path | None = None) -> None:
         self.temporary = tempfile.TemporaryDirectory() if root is None else None

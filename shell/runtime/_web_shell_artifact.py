@@ -193,7 +193,11 @@ def _validate_manifest(manifest: dict[str, object]) -> None:
         },
         label="manifest",
     )
-    if manifest["schema_id"] != SCHEMA_ID or manifest["schema_version"] != SCHEMA_VERSION:
+    version = manifest["schema_version"]
+    if type(version) is not int or (manifest["schema_id"], version) not in (
+        (SCHEMA_ID, SCHEMA_VERSION),
+        ("branespace.web_shell_artifact_manifest.v2", 2),
+    ):
         raise ArtifactError("Web Shell artifact manifest schema is unsupported")
 
     artifact = _object(manifest["artifact"], label="artifact")
@@ -303,7 +307,13 @@ def _validate_manifest(manifest: dict[str, object]) -> None:
         raise ArtifactError("Web Shell integration-contract version is invalid")
 
     support = _object(manifest["support"], label="support")
-    _exact_keys(support, {"browsers", "operating_systems"}, label="support")
+    _exact_keys(
+        support,
+        {"browsers", "operating_systems"} | ({"profile_sha256"} if version == 2 else set()),
+        label="support",
+    )
+    if version == 2:
+        _digest(support["profile_sha256"], label="runtime support profile digest")
     _support_entries(
         support["operating_systems"],
         keys={"architecture", "name", "version"},

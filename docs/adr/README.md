@@ -1318,6 +1318,14 @@ package for ordinary text-v4/contextual-v5 conversations, with distinct host rol
 and a separate signed review before source dispatch. Neither amendment changes
 ADR-125's original operation or admits ambient model-response interception.
 
+ADR-126's owner-approved 2026-10-15 in-place amendment separates exact tested-host
+evidence from authenticated OS/ABI support bounds in new versioned records.
+Legacy exact-host admission and exact package/runtime bytes remain unchanged.
+ADR-162 consumes that policy for acquisition, launch and personal startup;
+unsupported hosts fail without data mutation or fallback. Browser features,
+native services and ADR-175 storage admission remain independent requirements.
+No support floor, release qualification or public release is granted by this policy.
+
 ADR-126 makes the production Web Shell a separately pinned artifact served by
 its own loopback process. The browser uses that process as its sole Origin and
 reaches Core only through a relative same-origin `/api` proxy. Core artifacts
