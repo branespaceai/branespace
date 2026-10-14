@@ -1085,14 +1085,47 @@ bundle still binds consent and retains the storage-review hold. That behavior ha
 a focused regression test. The first app, receipt, database and failure observation
 were retained before preparing a fresh rehearsal.
 
+After the handoff fix, the same focused command set (including the additional
+native-only update case) passed together: **96 tests in 0.857 seconds**. Swift
+compilation and the updated inventory (18,695 tests, discovery only) passed.
+The corrected disposable app uses Core
+`094323a26259c8defcc05dfe44f6d298e4439323`; its separate build log and source,
+runtime and plugin coordinates are retained in
+`/private/tmp/branespace-app-replacement-fixed-20261014`.
+
+The corrected native rehearsal passed the complete local replacement path:
+external installer confirmation, atomic exchange, launch of the installed app,
+release re-registration, separate browser-confirmed storage maintenance and
+explicit background resume. Process inspection confirmed that the installed app
+had launched and the external installer had exited before the test selected that
+window. Closing the review app during a pause retained its startup hold; reopening
+it resumed the unfinished review.
+
+The original Safari tab reconnected after refresh without another pairing. The
+installation identity, local address, active browser binding, database identity,
+history, initialization and destination were unchanged. Storage selection advanced
+from revision 1 to 2 with the newly admitted adapter artifact. The service job
+definition was unchanged, and both the installed candidate and retained old app
+still matched their pre-exchange file inventories. These observations are saved
+in `rehearsal-result.json` alongside the stage snapshots and native screenshots.
+
+Cleanup removed the temporary service and its isolated app preferences, verified
+that the app and Core had stopped and the local port had closed, and retained
+both app versions, the exchange receipt and instance data. Four rehearsal tabs
+were closed; all 16 pre-existing Safari tabs remained open.
+
+This is a same-host disposable SQLite rehearsal, not qualification for public
+distribution, clean machines, real logout/reboot, other storage providers or
+authenticated downloads. No exhaustive product suite or dependent repository
+repin was performed.
+
 ### Remaining work
 
 1. Repeat the installed permission/conversation workflow on a clean machine.
    Resolve the public pipeline's host/dependency policy gaps
    before qualification.
-2. Exercise app replacement through the native installer and test
-   sleep/reopen/reboot/repair against the installed product, then authenticated
-   download scripts and Mac signing.
+2. Test sleep/reopen/reboot/repair against the installed product, then
+   authenticated download scripts and Mac signing.
 3. Linux startup and Windows installed-runtime portability, then their installers.
 4. Homebrew, Chocolatey and signed APT/DNF distributions sharing installation behavior.
 5. Provider-aware backup/recovery and updates respecting package-manager ownership.
