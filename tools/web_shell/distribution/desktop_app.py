@@ -89,29 +89,33 @@ def verify_app(app: Path, *, environment: dict[str, str], workspace: Path) -> No
     )
     if architecture.strip() != platform.machine().encode("ascii"):
         raise AppBuildError("Bundled Python and native launcher architectures differ.")
-    result = _run(
-        [
-            interpreter,
-            "-I",
-            "-B",
-            "-m",
-            "branespace",
-            "shell",
-            "desktop",
-            "verify",
-            "--resources",
-            str(resources),
-            "--home",
-            str(workspace / "unused-instance"),
-        ],
-        cwd=workspace,
-        environment=environment,
-        timeout=90,
-    )
-    if json.loads(result) != {"state": "verified"}:
-        raise AppBuildError("The bundled runtime did not verify the exact installed release.")
-    if (workspace / "unused-instance").exists():
-        raise AppBuildError("Verification unexpectedly initialized an instance.")
+    # Build workspaces can exceed the Unix socket path limit. Verification needs
+    # a valid, unused instance path independently of the output bundle location.
+    with tempfile.TemporaryDirectory(prefix="bs-verify-", dir="/tmp") as temporary:
+        unused_home = Path(temporary).resolve() / "instance"
+        result = _run(
+            [
+                interpreter,
+                "-I",
+                "-B",
+                "-m",
+                "branespace",
+                "shell",
+                "desktop",
+                "verify",
+                "--resources",
+                str(resources),
+                "--home",
+                str(unused_home),
+            ],
+            cwd=workspace,
+            environment=environment,
+            timeout=90,
+        )
+        if json.loads(result) != {"state": "verified"}:
+            raise AppBuildError("The bundled runtime did not verify the exact installed release.")
+        if unused_home.exists():
+            raise AppBuildError("Verification unexpectedly initialized an instance.")
 
 
 def build_app(

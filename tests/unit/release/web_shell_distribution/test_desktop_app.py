@@ -57,13 +57,14 @@ class DesktopAppPackagingTests(unittest.TestCase):
 
     def test_bundle_verification_uses_its_own_isolated_interpreter(self):
         root = self.root()
-        app = root / "Branespace.app"
+        workspace = root / ("deep-build-directory-" * 8)
+        app = workspace / "Branespace.app"
         with patch.object(
             desktop_app,
             "_run",
             side_effect=[platform.machine().encode(), b'{"state":"verified"}'],
         ) as run:
-            desktop_app.verify_app(app, environment={"HOME": str(root)}, workspace=root)
+            desktop_app.verify_app(app, environment={"HOME": str(root)}, workspace=workspace)
         command = run.call_args.args[0]
         self.assertEqual(
             command[:5],
@@ -76,7 +77,10 @@ class DesktopAppPackagingTests(unittest.TestCase):
             ],
         )
         self.assertNotIn("PYTHONPATH", run.call_args.kwargs["environment"])
-        self.assertFalse((root / "unused-instance").exists())
+        unused_home = Path(command[command.index("--home") + 1])
+        self.assertFalse(unused_home.is_relative_to(workspace))
+        self.assertLessEqual(len(os.fsencode(unused_home / "config/installed-runtime.sock")), 103)
+        self.assertFalse(unused_home.parent.exists())
 
     def test_incomplete_release_cannot_be_reported_as_verified(self):
         root = self.root()
