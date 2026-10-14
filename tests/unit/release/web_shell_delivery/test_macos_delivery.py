@@ -156,6 +156,23 @@ class MacOSInstallerTests(unittest.TestCase):
         self.assertFalse(Path(self.state["opened"]).exists())
         self.assertNotIn("curl", [event[0] for event in self.journal()])
 
+    @unittest.skipUnless(sys.platform == "darwin", "native Apple requirement compiler")
+    def test_inline_signing_requirements_parse_as_native_expressions(self):
+        result = self.run_script("--verify-only")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        signatures = [event for event in self.journal() if event[0] == "codesign"]
+        self.assertEqual(len(signatures), 2)
+        for event in signatures:
+            requirement = event[event.index("-R") + 1]
+            # Both csreq and codesign otherwise interpret the argument as a filename.
+            compiled = subprocess.run(
+                ["/usr/bin/csreq", "-r", requirement, "-t"],
+                capture_output=True,
+                timeout=10,
+            )
+            self.assertEqual(compiled.returncode, 0, compiled.stderr)
+            self.assertIn(b"certificate leaf[subject.OU] = A1B2C3D4E5", compiled.stdout)
+
     def test_wrong_image_bytes_fail_before_native_parsing(self):
         self.image.write_bytes(b"changed image bytes\n")
         result = self.run_script("--image", str(self.image))

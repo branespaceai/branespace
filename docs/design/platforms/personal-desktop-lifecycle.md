@@ -1194,10 +1194,11 @@ Safari tabs remained open.
 The owner approved this approach on 2026-10-14 for implementation and staging
 preparation, separately from public release and qualification. ADR-162's matching
 in-place amendment is the architecture authority; this remains an implementation
-plan. The owner purchased an individual Apple Developer Program membership on
-2026-10-14; Apple reports the enrollment as pending and says processing may take
-up to 48 hours. No usable Developer ID identity is available yet, so real signing
-and notarization remain pending. ADR-176 authenticates plugin
+plan. The owner's individual Apple Developer Program enrollment became active
+on 2026-10-14. This Mac now has a usable Developer ID Application identity for
+team `5CB3KJH4XF` and a validated `branespace-notary` Keychain profile. Credentials
+remain in Keychain; the disposable signing rehearsal is recorded below.
+ADR-176 authenticates plugin
 packages; its Registry publisher and signing service must not acquire authority
 to replace the application, Python interpreter or native launcher.
 
@@ -1264,8 +1265,9 @@ one native launcher, 90 Python/runtime files and 51 dependency images. It also
 contains Python.app and Tcl/Tk frameworks. There is no Node executable in this
 observed bundle. Its existing signatures are not a public distribution signature.
 Both ordinary and unsandboxed `security find-identity -v -p codesigning` found
-zero usable identities on this Mac. After that probe, the owner purchased Apple
-Developer Program membership; activation is still pending as recorded above.
+zero usable identities on this Mac during that initial probe. The owner then
+activated Apple Developer Program membership and created the identity recorded
+above. The later rehearsal distinguishes loadable code from a build-only object.
 
 Use an explicit inventory and sign nested items inside out, then seal the app.
 Apple warns against `codesign --deep` for signing because components can require
@@ -1310,7 +1312,7 @@ Reuse the existing website Worker for installer paths. Store large versioned
 artifacts in a separate application-release R2 bucket, with separate staging and
 production resources and no plugin publisher/signing binding. Worker Static
 Assets have a [25 MiB per-file limit](https://developers.cloudflare.com/workers/platform/limits/).
-The compressed container size has not yet been measured; R2 is the proposed
+The corrected disposable container is approximately 164 MB; R2 is the proposed
 binary delivery store, not a new runtime database or compatibility authority.
 
 Serve only explicitly mapped release keys through a download-only handler with
@@ -1361,13 +1363,18 @@ Gatekeeper acceptance, hardened-runtime plugin loading or release qualification.
 
 ### Bundled terminal launcher (R&D, 2026-10-14)
 
-App assembly now includes `Contents/MacOS/branespace`. This small native entry
+App assembly now includes `Contents/MacOS/BranespaceCLI`. This small native entry
 point locates its own executable through symlinks and executes the adjacent
 bundled Python with `-I -B -m branespace`, forwarding arguments directly. It
 preserves the caller's working directory, terminal streams, process identity and
 exit status. It never searches PATH for a replacement interpreter. Copying the
 launcher out of its bundle or removing its runtime produces an actionable error.
 The existing Python entry point still owns bundled TLS setup and CLI behavior.
+
+The first implementation used lowercase `branespace` beside the graphical
+`Branespace` executable. The signing rehearsal below exposed their collision on
+a case-insensitive volume and replaced the internal CLI filename. A user-facing
+`branespace` symlink can still target the distinct native CLI.
 
 Packaging verification now uses this command for exact installed-release
 verification before and after relocation. This adds no download trust and does
@@ -1473,11 +1480,15 @@ Together with existing packaging, desktop boundaries and ADR governance:
 The native negative probe is retained at
 `/private/tmp/branespace-acquisition-20261014/{probe.py,result.json,*.log}`.
 A tiny inert disk image received an ad-hoc seal. Native `codesign --verify --strict`
-accepted its integrity, then the real generated bootstrap rejected it for lacking
-the pinned Developer ID before mounting or executing anything. No new identity
-or private key was created. Native `plutil` also confirmed the Gatekeeper plist
-field paths against a separate format fixture. The earlier resource-sealing
-probe separately demonstrated rejection after changing a sealed app resource.
+accepted its integrity, then the generated bootstrap stopped before mounting or
+executing anything. The later positive signing rehearsal found that this stop
+was caused by malformed inline requirement syntax, so it did not establish the
+previously claimed pinned-identity rejection. That syntax is now fixed; the
+same ad-hoc image is used in the corrected native negative check below. No new
+identity or private key was created by that earlier probe. Native `plutil` also
+confirmed the Gatekeeper plist field paths against a separate format fixture.
+The earlier resource-sealing probe separately demonstrated rejection after
+changing a sealed app resource.
 
 The challenge pass checked authentication before parsing/mounting, exact release
 binding, download configuration, and cleanup after uncertain attachment. It led
@@ -1485,9 +1496,10 @@ to explicit curl-configuration suppression and retention on failed detachment.
 Scoped structure checks passed for delivery/distribution tools and tests,
 desktop architecture tests, affected ADR/platform folders and repository tooling;
 the existing test-tier manifest exception was unchanged. `git diff --check` passed.
-Actual Developer ID/notarized acceptance, offline first launch, signing inventory
-and interpreter entitlements remain untested. No staging release route/R2 object,
-public download, release repin or canonical qualification artifact was produced.
+At that point, actual Developer ID/notarized acceptance, offline first launch,
+signing inventory and interpreter entitlements were untested. No staging release
+route/R2 object, public download, release repin or canonical qualification
+artifact was produced.
 That acquisition-bootstrap slice left staging delivery for the next step below.
 Full download/install/setup/update rehearsal and qualification remain later gates.
 
@@ -1531,10 +1543,98 @@ scripts are retained at `/private/tmp/branespace-download-staging-20261014/`.
 This establishes delivery behavior only. No signed application was hosted or
 executed, no installed user's service or data changed, and no release artifact,
 dependent-repository repin or canonical qualification evidence was generated.
-Signing inventory/entitlement work can continue while Apple activation is pending;
-real Developer ID acceptance, notarization and the complete integrated workflow
-remain unrun. The web repository's `docs/CLOUDFLARE_DEPLOYMENT.md` records the
-mapping contract and focused rehearsal procedure.
+At that point Apple activation was pending and real Developer ID acceptance,
+notarization and the complete integrated workflow were unrun. The later signing
+rehearsal follows below. The web repository's `docs/CLOUDFLARE_DEPLOYMENT.md`
+records the mapping contract and focused rehearsal procedure.
+
+### Developer ID rehearsal and packaging corrections (R&D, 2026-10-14)
+
+The owner completed enrollment, created a Developer ID Application certificate
+and stored notarization credentials in the `branespace-notary` Keychain profile.
+Native identity discovery and authenticated notarization history both succeeded.
+No credentials were exported or added to repository configuration. Disposable
+scripts, inventories, reports and failed inputs are retained under
+`/private/tmp/branespace-signing-20261014/`; they are not canonical release evidence.
+
+Three defects were found through real packaging and Apple interfaces:
+
+1. `Branespace` and `branespace` were the same file on this Mac's case-insensitive
+   volume. Compiling the CLI overwrote the graphical launcher. The CLI now uses
+   `BranespaceCLI`; a regression checks that complete assembly and relocation
+   preserve both executables and the Info.plist target. It fails against the
+   previous builder. Both current launchers were compiled into the disposable
+   copy, and the signed graphical installer visibly opened and quit successfully.
+   No installation or instance action was selected.
+2. `codesign -R` needs a leading `=` for inline requirement text. Without it,
+   codesign interpreted the expression as a filename. Both bootstrap checks now
+   use the correct syntax. A regression compiles the actual generated arguments
+   with native `csreq`. Native verification accepts the owner-signed app and
+   rejects the wrong team, an ad-hoc image and a changed sealed resource. The
+   earlier ad-hoc negative claim is corrected above.
+3. Apple's first submission rejected the Python build-only object
+   `lib/python3.14/config-3.14-darwin/python.o` as unsigned and lacking a timestamp.
+   The pinned Python Makefile uses it to rebuild the interpreter; the standalone
+   runtime does not need it. Extraction now omits `.o` files alongside the
+   already omitted static archives. Its regression preserves runtime files,
+   configuration and licenses while rejecting build objects. The rejected image,
+   object and Apple report remain available. Native dependency operations and
+   exact Core verification passed after the object was removed from the copy.
+
+The rehearsal explicitly signed 142 loadable native images inside out, followed
+by Python.app, Tcl/Tk frameworks and the outer app. It used secure timestamps and
+the hardened runtime, with no recursive `--deep` signing. Native verification
+checked every image's owner team and signature, then the app's complete seal and
+its pinned bundle identifier. The disk image has its own pinned identifier.
+
+The interpreter experiment first used no exceptions: bundled native imports and
+operations passed, while a deliberately ad-hoc external library was rejected
+for a different Team ID. Adding only `disable-library-validation` to the nested
+Python.app interpreter allowed that inert library to return 42, including in a
+fresh interpreter child. The graphical launcher, CLI and `bin/python3.14` stub
+retain empty entitlements. No JIT, unsigned executable memory, DYLD or debugger
+exception was needed. This is evidence about native library loading, not plugin
+sandboxing or blanket permission to install unreviewed dependencies.
+
+Apple submission `1d753ba8-d708-41e6-a957-2a405f6b3655` is `Invalid`; its only
+reported problems concern the build object. Corrected submission
+`67e2b7ab-fd67-4071-93c7-a465f2d0fc50` is awaiting Apple's result. Neither submission
+is a public release. The corrected pre-stapling image is 163,601,591 bytes.
+
+Focused verification:
+
+```sh
+.venv/bin/python -m unittest tests.unit.release.web_shell_distribution.test_desktop_app -v
+# 14 passed in 1.727 seconds, including real compiled CLI cases.
+.venv/bin/python -m unittest tests.unit.release.web_shell_distribution.test_desktop_runtime -v
+# 11 passed in 0.168 seconds outside the sandbox.
+.venv/bin/python -m unittest tests.unit.release.web_shell_delivery.test_macos_delivery -v
+# 15 passed in 15.530 seconds, including native requirement compilation.
+.venv/bin/python -m unittest tests.architecture.application.test_desktop_service_boundary -v
+# 6 passed in 0.003 seconds.
+.venv/bin/python tools/repository/test_tiers.py validate
+# 18,719 discovered tests; inventory validation only.
+```
+
+The runtime diagnostic test initially failed under sandbox process restrictions;
+the same 11 tests passed outside it. An initial combined delivery test command
+also named a nonexistent architecture module; the corrected commands above
+passed. Ruff checks/formatting, Bash syntax and scoped structure checks passed.
+The 37-source/14-directory structure check reported no errors and two existing
+size warnings in unchanged files. The existing manifest exception is unchanged.
+
+The challenge pass exposed limitations in mock-only command checks and CLI-only
+packaging tests; actual signing, native requirement compilation and the GUI
+rehearsal now cover those gaps. This copy intentionally retains an earlier R&D
+Core/Shell release with Core pin `094323a26259c8defcc05dfe44f6d298e4439323`.
+Current native launchers were added; the pure-Python Core files and exact Core
+wheel remained unchanged. Its pre-signing runtime/dependency inventories are
+retained as inputs, not misrepresented as final signed-byte provenance. Derived
+signed dependency records and final runtime inventories still need integration
+before any publication or qualification. No compatibility lock was regenerated,
+dependent repository repinned, installed service changed or public artifact
+published. Clean-machine, Intel, offline and complete staged installation/update
+checks remain outstanding.
 
 ### Remaining work
 

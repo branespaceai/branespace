@@ -1,7 +1,7 @@
 """Extract the pinned PSF installer without running any installation scripts.
 
 This prepares a private R&D runtime, not a signed or qualified distribution.
-Only copied Mach-O load commands and their ad-hoc signatures are changed.
+Copied native load commands/signatures are changed; build-only objects are omitted.
 """
 
 from __future__ import annotations
@@ -87,13 +87,15 @@ def extract_python(package: Path, *, workspace: Path, runtime: Path) -> None:
         (runtime / relative).chmod(0o700)
     # The command-line launcher delegates to Python.app. The outer framework's
     # Info.plist and developer SDK are not needed in this standalone layout.
+    # In particular, python.o rebuilds the interpreter; this LLVM build object
+    # does not belong in the signed standalone runtime.
     for relative in ("lib/python3.14", "Frameworks", "Resources/Python.app"):
         shutil.copytree(
             source / relative,
             runtime / relative,
             symlinks=True,
             ignore=shutil.ignore_patterns(
-                "site-packages", "__pycache__", "_CodeSignature", "*.a", "*Config.sh"
+                "site-packages", "__pycache__", "_CodeSignature", "*.a", "*.o", "*Config.sh"
             ),
         )
     # The PSF archive contains these two dangling development-header aliases.

@@ -43,6 +43,54 @@ class DesktopRuntimePreparationTests(unittest.TestCase):
         self.assertIn("--check-signature", run.call_args.args[0])
         self.assertFalse(self.runtime.exists())
 
+    def test_extraction_omits_build_objects_but_preserves_runtime_and_configuration(self):
+        package = self.root / "input.pkg"
+        package.write_bytes(b"fixture archive")
+        expanded = self.root / "expanded"
+        source = expanded / "Python_Framework.pkg/Payload/Versions/3.14"
+        config = "lib/python3.14/config-3.14-darwin"
+        retained = (
+            "Python",
+            "bin/python3.14",
+            "Resources/Python.app/Contents/MacOS/Python",
+            "lib/python3.14/encodings/__init__.py",
+            f"{config}/Makefile",
+        )
+        for relative in (*retained, f"{config}/python.o", f"{config}/libpython.a"):
+            path = source / relative
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(relative.encode())
+        for framework in ("Tcl", "Tk"):
+            directory = source / "Frameworks" / f"{framework}.framework"
+            (directory / "Versions/A").mkdir(parents=True)
+            (directory / "Versions/Current").symlink_to("A")
+            (directory / "PrivateHeaders").symlink_to("Versions/Current/PrivateHeaders")
+        license_path = expanded / "Resources/License.rtf"
+        license_path.parent.mkdir()
+        license_path.write_bytes(b"complete license fixture")
+        with (
+            patch.object(
+                macos_python, "PYTHON_SHA256", hashlib.sha256(package.read_bytes()).hexdigest()
+            ),
+            patch.object(
+                macos_python,
+                "run_step",
+                side_effect=[
+                    b"Developer ID Installer: Python Software Foundation (BMM5U3QVKW)",
+                    b"",
+                ],
+            ),
+        ):
+            macos_python.extract_python(package, workspace=self.root, runtime=self.runtime)
+        for relative in retained:
+            self.assertEqual((self.runtime / relative).read_bytes(), relative.encode())
+        self.assertFalse((self.runtime / config / "python.o").exists())
+        self.assertFalse((self.runtime / config / "libpython.a").exists())
+        self.assertEqual(
+            (self.runtime / "PYTHON-INSTALLER-LICENSE.rtf").read_bytes(),
+            license_path.read_bytes(),
+        )
+
     def test_native_references_are_contained_and_framework_paths_are_relative(self):
         binary = self.runtime / "lib/extension.so"
         binary.parent.mkdir(parents=True)

@@ -2,6 +2,7 @@ import hashlib
 import json
 import os
 import platform
+import plistlib
 import select
 import shutil
 import subprocess
@@ -9,6 +10,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import patch
 
 from tools.web_shell.distribution import desktop_app
@@ -100,7 +102,7 @@ class DesktopAppPackagingTests(unittest.TestCase):
         self.assertEqual(
             command[:4],
             [
-                str(app / "Contents/MacOS/branespace"),
+                str(app / "Contents/MacOS/BranespaceCLI"),
                 "shell",
                 "desktop",
                 "verify",
@@ -135,6 +137,60 @@ class DesktopAppPackagingTests(unittest.TestCase):
             desktop_app.verify_app(root / "App.app", environment={}, workspace=root)
         run.assert_called_once()
 
+    @unittest.skipUnless(sys.platform == "darwin", "macOS app packaging")
+    def test_complete_assembly_preserves_both_launchers_on_case_insensitive_volumes(self):
+        root = self.root()
+        runtime = root / "runtime"
+        runtime.mkdir(mode=0o700)
+        release = root / "release"
+        release.mkdir(mode=0o700)
+        for name in desktop_app.RELEASE_FILES.values():
+            path = release / name
+            path.write_bytes(b"inert packaging input")
+            path.chmod(0o600)
+        output = root / "Branespace.app"
+
+        def compile_launcher(command, **kwargs):
+            self.assertEqual(command[:2], ["/usr/bin/xcrun", "swiftc"])
+            Path(command[-1]).write_bytes(Path(command[-3]).name.encode())
+            return b""
+
+        def verify_launchers(app, **kwargs):
+            binaries = app / "Contents/MacOS"
+            info = plistlib.loads((app / "Contents/Info.plist").read_bytes())
+            self.assertEqual(
+                (binaries / info["CFBundleExecutable"]).read_bytes(), b"DesktopApp.swift"
+            )
+            self.assertEqual((binaries / "BranespaceCLI").read_bytes(), b"DesktopCLI.swift")
+            self.assertEqual(len({path.name.casefold() for path in binaries.iterdir()}), 2)
+            self.assertFalse(
+                os.path.samefile(binaries / info["CFBundleExecutable"], binaries / "BranespaceCLI")
+            )
+
+        with (
+            patch.object(desktop_app, "capture_starter_plugins"),
+            patch.object(
+                desktop_app,
+                "release_coordinates",
+                return_value=SimpleNamespace(
+                    architecture=platform.machine(),
+                    plist_values=lambda: {"CFBundleVersion": "1"},
+                ),
+            ),
+            patch.object(desktop_app, "_run", side_effect=compile_launcher),
+            patch.object(desktop_app, "verify_app", side_effect=verify_launchers) as verify,
+        ):
+            desktop_app.build_app(
+                runtime=runtime,
+                release=release,
+                expected_digest="sha256:" + hashlib.sha256(b"inert packaging input").hexdigest(),
+                bundle_build=1,
+                output=output,
+                plugin_sources=(),
+            )
+        self.assertEqual(verify.call_count, 2)
+        verify_launchers(output)
+
 
 @unittest.skipUnless(sys.platform == "darwin", "native macOS command launcher")
 class DesktopCommandLauncherTests(unittest.TestCase):
@@ -163,7 +219,7 @@ class DesktopCommandLauncherTests(unittest.TestCase):
     def setUp(self):
         self.root = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
         self.app = self.root / "Branespace with spaces.app"
-        self.command = self.app / "Contents/MacOS/branespace"
+        self.command = self.app / "Contents/MacOS/BranespaceCLI"
         self.command.parent.mkdir(parents=True)
         shutil.copyfile(self.binary, self.command)
         self.command.chmod(0o700)
@@ -210,7 +266,9 @@ class DesktopCommandLauncherTests(unittest.TestCase):
     def test_relocated_app_keeps_its_runtime(self):
         moved = self.root / "Relocated app.app"
         self.app.rename(moved)
-        self.assert_forwarded(self.invoke(moved / "Contents/MacOS/branespace", "status"), "status")
+        self.assert_forwarded(
+            self.invoke(moved / "Contents/MacOS/BranespaceCLI", "status"), "status"
+        )
 
     def test_python_replaces_launcher_and_receives_termination(self):
         self.runtime.write_text('#!/bin/sh\nprintf "%s\\n" "$$"\nexec /bin/sleep 30\n')

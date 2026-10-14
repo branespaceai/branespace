@@ -120,7 +120,7 @@ def verify_app(app: Path, *, environment: dict[str, str], workspace: Path) -> No
         unused_home = Path(temporary).resolve() / "instance"
         result = _run(
             [
-                str(app / "Contents/MacOS/branespace"),
+                str(app / "Contents/MacOS/BranespaceCLI"),
                 "shell",
                 "desktop",
                 "verify",
@@ -205,7 +205,8 @@ def build_app(
         }
         for source, destination, framework in (
             ("DesktopApp.swift", executable, "AppKit"),
-            ("DesktopCLI.swift", executable.with_name("branespace"), "Foundation"),
+            # Distinct beyond case: default macOS volumes equate Branespace/branespace.
+            ("DesktopCLI.swift", executable.with_name("BranespaceCLI"), "Foundation"),
         ):
             _run(
                 [

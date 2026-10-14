@@ -71,7 +71,7 @@ branespace_install() (
     digest=$(/usr/bin/shasum -a 256 "$image")
     [ "${digest%% *}" = "$IMAGE_SHA256" ] || fail 'Image digest differs from this exact release.'
     requirement="anchor apple generic and certificate 1[field.1.2.840.113635.100.6.2.6] exists and certificate leaf[field.1.2.840.113635.100.6.1.13] exists and certificate leaf[subject.OU] = \"$TEAM_ID\""
-    /usr/bin/codesign --verify --strict -R "$requirement and identifier \"ai.branespace.desktop.diskimage\"" "$image" \
+    /usr/bin/codesign --verify --strict -R "=$requirement and identifier \"ai.branespace.desktop.diskimage\"" "$image" \
         || fail 'Image signature is not the approved Branespace Developer ID.'
 
     assess() {
@@ -89,7 +89,7 @@ branespace_install() (
         || fail 'Could not mount the verified image.'
     app="$mount/Branespace.app"
     [ -d "$app" ] && [ ! -L "$app" ] || fail 'The image does not contain Branespace.app.'
-    /usr/bin/codesign --verify --deep --strict -R "$requirement and identifier \"ai.branespace.desktop\"" "$app" \
+    /usr/bin/codesign --verify --deep --strict -R "=$requirement and identifier \"ai.branespace.desktop\"" "$app" \
         || fail 'App signature or sealed resources are invalid.'
     assess --type execute "$app"
     field() { /usr/bin/plutil -extract "$1" raw -expect string -o - "$app/Contents/Info.plist"; }
