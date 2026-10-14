@@ -685,8 +685,74 @@ derived wheel SHA-256:
 Focused real TLS tests accepted the selected fixture root and rejected wrong
 hostnames and unknown roots; explicit CA overrides retained precedence. Actual
 HTTPS and Agent child processes received the selected trust without ambient
-credentials, proxy settings or key logging. Full disposable runtime/app rehearsal
-is the next validation step, not implied by those focused tests.
+credentials, proxy settings or key logging.
+
+The complete disposable rehearsal used Core and Shell source
+`b27e22e26d5d5fc36a5438572611a7990ee3441a` and the same official plugin revision
+`a6c374ecce7813a8f25a7bb2785bf16ef7623b2f`. An attempted reuse of the older Shell
+fixture was correctly refused for mismatched source coordinates. A fresh offline
+TypeScript/Vite build supplied the matching R&D fixture; no verifier was relaxed.
+The fixture still explicitly records the existing unresolved public dependency
+policy and legal-qualification limits, and is not a release artifact.
+
+The prepared runtime contains 28 packages and 9,821 inventory entries. Its 90
+interpreter and 51 wheel native images have no admitted RPATH. Inventory SHA-256:
+`0a2c5b523d98d741a353760d382b4657e54a4e5654c9942d78363bc5b52ea0b8`.
+The app verified before and after relocation, then its actual interpreter loaded
+121 public roots from its own bundle even with deliberately unusable ambient CA
+paths. Bundle SHA-256:
+`9cc2a774b5198dcff14d9be1e66091f538975d867ce029a96bce15a55dfd730f`.
+Local TLS checks rejected unknown roots and wrong hostnames and accepted the
+explicit private fixture CA. The actual installed Agent worker also loaded the
+bundled roots. A generated JPEG round-trip exercised the transformed library.
+
+The installed `UrllibRegistryReadTransport` fetched staging's
+`/.well-known/branespace-registry.json` over verified HTTPS with status 200.
+Separate generic Python requests to the Registry/ID home pages completed TLS
+but received Cloudflare HTTP 403/error 1010; these are not recorded as successful
+application reads. No Cloudflare security setting was changed.
+
+Fresh HTTP onboarding against a loopback Ollama fixture completed provider
+preparation, both model discoveries and apply with `configured` and no failure.
+Reopening the same disposable instance and app catalog preserved both preset IDs
+and returned readiness `ready`. SQLite was the fixture's selected database,
+not a platform restriction. Three exact macOS computer-provider native tests
+passed without skips, retaining the existing Python/subprocess guards. The app's
+runtime payload still matched its preparation inventory after all these probes.
+
+Focused verification (88 passed):
+
+```sh
+.venv/bin/python -B -m unittest \
+  tests.unit.app.desktop.test_tls \
+  tests.unit.app.desktop.test_runner \
+  tests.unit.app.desktop.test_cli \
+  tests.unit.release.web_shell_distribution.test_macos_wheels \
+  tests.unit.release.web_shell_distribution.test_desktop_dependencies \
+  tests.unit.release.web_shell_distribution.test_desktop_runtime \
+  tests.unit.release.web_shell_distribution.test_desktop_app \
+  tests.integration.substrate.runtime.test_runtime_environment \
+  tests.integration.extensions.runtime_agents.test_sequential_agent_worker_bootstrap \
+  tests.integration.governance.managed_access.test_issuer_deadline \
+  tests.architecture.application.test_desktop_service_boundary \
+  tests.architecture.repository.test_project_metadata.AcceptedBrowserShellBindingAdrTests -q
+```
+
+Ruff, formatting, diff and the affected ADR checks passed. Test inventory
+validation covers 18,650 IDs across 1,613 modules; it is not a full test run.
+The repository architecture guard still reports the same eight unrelated
+baseline violations. A broader attempted architecture run also exposed six
+unchanged checks: stale development/server dependency expectations, an ADR-133
+text expectation, ADR-175's missing section, and a stale registry-acquisition
+module-layout expectation. Those gates are not claimed passing or repaired here.
+
+Private inputs, failed probes and results remain under
+`/private/tmp/branespace-portability-20261014`. The disposable instance is
+`/private/tmp/bs-portability-onboarding-pulswja0/instance`; its fixture and Core
+processes have stopped. No app or service was installed into the normal user
+environment. This developer-Mac rehearsal is not clean-machine, Intel, reboot,
+Developer ID/notarization or release qualification. Explicit user permission
+grants and a first conversation remain the next experience checks.
 
 ADR-162 retains the durable packaging rule. Its former feasibility paragraph is
 supporting history: the original browser experiment used macOS 26.6.2 arm64,
@@ -697,7 +763,7 @@ replay rejection. Those observations do not qualify the current runtime.
 
 ### Remaining work
 
-1. Rehearse the prepared TLS/native-wheel composition, then exercise explicit permissions and the first conversation on
+1. Exercise explicit permissions and the first conversation on
    a clean machine. Resolve the public pipeline's host/dependency policy gaps
    before qualification.
 2. Compose explicit update/storage maintenance and test sleep/reopen/reboot/repair
