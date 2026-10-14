@@ -866,6 +866,63 @@ release registration, storage-provider replacement, rollback or backup/restore.
 An app differing from the registered release is still refused before stopping it.
 The full updater must separately coordinate those exact release transitions.
 
+The disposable native/Safari rehearsal passed on the developer Mac using Core
+`76c30d121923015d26b0f40ffac675f21eb125ba` and the unchanged official plugin
+coordinate `a6c374ecce7813a8f25a7bb2785bf16ef7623b2f`. A fresh portable runtime and
+Shell were assembled from that Core coordinate. Only the rehearsal app's bundle
+identifier was changed to isolate its saved instance preference. Its native
+**Install in Applications** action used the vacant per-user app slot; the selected
+instance was `/private/tmp/bs-storage-review-20261014/instance`.
+
+The instance's SQLite storage had been initialized by the earlier portable app.
+Ordinary startup refused its older adapter artifact. Native **Review storage…**
+opened the recovery surface, which required **Review storage maintenance…** and
+**Apply storage update** before changing storage. The operation preserved store,
+history and initialization identities and `data/branespace.sqlite3`, advancing
+the selection revision from 1 to 2. Browser **Open Branespace** then reached the
+ordinary onboarding surface and committed its first browser binding. Native
+**Enable background startup** handed that foreground to the real launchd service.
+
+A second native review stopped that service and showed healthy storage directly,
+without another migration. Browser continuation started foreground Core; native
+**Open Branespace** attached while the background job stayed stopped. **Resume
+background startup** then restarted the same service. The saved registration
+digest, installation identity, browser binding, port, storage binding and revision
+remained unchanged across this cycle. Safari reloaded the onboarding surface
+without pairing again. No model or conversation setup was needed for this slice.
+Native **Stop Branespace…** settled the service afterward. Its test registration
+was removed, the loopback port was confirmed closed, and the test tabs and launcher
+were closed. The app was moved out of Applications into the disposable evidence
+directory; the instance and database were retained.
+
+Focused verification passed:
+
+```sh
+.venv/bin/python -B -m unittest \
+  tests.unit.app.desktop.test_storage_review \
+  tests.unit.app.desktop.test_application \
+  tests.unit.app.desktop.test_cli \
+  tests.unit.app.desktop.test_management \
+  tests.unit.app.desktop.test_runner \
+  tests.architecture.application.test_desktop_service_boundary -q
+# 49 tests, passed
+.venv/bin/python -B -m unittest \
+  tests.integration.governance.authority.test_storage_setup_launch \
+  tests.integration.governance.authority.test_storage_setup_http \
+  tests.integration.governance.authority.test_storage_setup_authority -q
+# 28 tests, passed
+```
+
+Ruff checks and formatting, the test inventory, `git diff --check`, and a Swift 5
+AppKit compilation also passed. The inventory update recorded the new focused
+test module; it did not run the complete test suite. Local observations, snapshots,
+build records and screenshots are retained under
+`/private/tmp/branespace-storage-review-20261014`. This is disposable R&D evidence,
+not canonical release evidence: the public pipeline's recorded host/dependency
+limitations remain, and no compatibility lock or dependent repository was repinned.
+Clean-machine behavior, actual logout/reboot, other database providers, interrupted
+native review, app replacement and signing/notarization remain unqualified.
+
 ### Remaining work
 
 1. Repeat the installed permission/conversation workflow on a clean machine.
