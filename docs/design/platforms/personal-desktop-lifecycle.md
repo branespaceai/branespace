@@ -1119,13 +1119,81 @@ distribution, clean machines, real logout/reboot, other storage providers or
 authenticated downloads. No exhaustive product suite or dependent repository
 repin was performed.
 
+### Installed crash recovery (R&D, 2026-10-14)
+
+The retained disposable instance and a copy of the preceding app were used to
+exercise recovery through the real LaunchAgent, installed Core/Shell and Safari.
+Core remained at `094323a26259c8defcc05dfe44f6d298e4439323`; only the native
+presentation was recompiled after observing its unhelpful failure message.
+No runtime artifact, compatibility lock or dependent repository was repinned.
+
+Three fully ready Core replacements retained the supervisor, runtime lifetime,
+origin and browser binding. The initial probe incorrectly assumed four such
+recoveries would fit within the one-minute crash window: its third completion
+was at 65.231 seconds. The resulting observation timeout and timings are retained;
+they do not establish a product retry-budget failure. A focused follow-up
+interrupted replacement Core startup before readiness, without changing the
+product's limits. After four interruptions the service stopped with
+`runtime_recovery_failed` and no remaining children.
+
+Unloading and reloading that exact LaunchAgent ran its quiet entry once and
+preserved the failure state, rather than resetting recovery. This is job-reload
+evidence, not an OS login or reboot test. Reopening the native app also left the
+failure held. Its message now explains that automatic recovery stopped and points
+to **Open Branespace** for an explicit retry. That action restored the background
+instance, and the original Safari tab recovered without refresh or another
+pairing. The existing `interrupted_start` message likewise identifies the action;
+no recovery authority, retry budget or state transition changed.
+
+A subsequent single outer-supervisor crash verified parent-death cleanup of both
+old children, launchd recovery with a different supervisor/runtime lifetime, and
+the same installation, address, storage selection and browser binding. Recovery
+was observed after 15.777 seconds. The original Safari tab remained usable and
+completed its source-list refresh without a page reload or new pairing. These
+tests used an idle disposable instance; they do not qualify recovery of in-flight
+provider effects or other database adapters.
+
+Focused validation:
+
+```sh
+.venv/bin/python -B -m unittest \
+  tests.unit.app.desktop.test_management \
+  tests.unit.app.desktop.test_runner \
+  tests.unit.app.desktop.test_application \
+  tests.unit.app.desktop.test_app_update \
+  tests.architecture.application.test_desktop_service_boundary -q
+# 46 passed in 0.276 seconds.
+CLANG_MODULE_CACHE_PATH=/private/tmp/branespace-recovery-20261014/clang-cache \
+  /usr/bin/xcrun swiftc -swift-version 5 \
+  -module-cache-path /private/tmp/branespace-recovery-20261014/swift-cache \
+  -O -framework AppKit tools/web_shell/distribution/DesktopApp.swift \
+  -o /private/tmp/branespace-recovery-20261014/Branespace-fixed
+# Native compilation passed with disposable caches.
+git diff --check
+```
+
+The first compiler invocation could not write its default cache outside the
+sandbox; selecting disposable caches resolved that environmental restriction.
+The changed source and its containing directory remain within structural limits.
+The updated native failure message and retry were checked in the running app.
+Bounded observations,
+fault scripts, preserved failure timing and screenshots are under
+`/private/tmp/branespace-recovery-20261014`; `rehearsal-result.json` explicitly
+records `release_qualified: false`. Actual sleep/wake, logout/reboot and a clean
+machine remain unrun. No exhaustive product suite was run.
+
+Cleanup removed the test service and isolated app preferences, verified that
+its owned processes and listener were gone, and retained the app, prior native
+executable and instance data. The two test tabs were closed; all 16 pre-existing
+Safari tabs remained open.
+
 ### Remaining work
 
 1. Repeat the installed permission/conversation workflow on a clean machine.
    Resolve the public pipeline's host/dependency policy gaps
    before qualification.
-2. Test sleep/reopen/reboot/repair against the installed product, then
-   authenticated download scripts and Mac signing.
+2. Test actual sleep/wake and logout/reboot, and extend repair coverage beyond
+   idle-instance crash recovery. Add authenticated download scripts and Mac signing.
 3. Linux startup and Windows installed-runtime portability, then their installers.
 4. Homebrew, Chocolatey and signed APT/DNF distributions sharing installation behavior.
 5. Provider-aware backup/recovery and updates respecting package-manager ownership.

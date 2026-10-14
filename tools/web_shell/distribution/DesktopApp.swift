@@ -171,6 +171,10 @@ final class DesktopApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
     private func message(_ reason: String) -> String {
         switch reason {
+        case "recovery_limit", "runtime_recovery_failed":
+            return "Automatic recovery has stopped. Choose Open Branespace to try starting this instance again. Your instance data has been retained."
+        case "interrupted_start":
+            return "Background startup was interrupted. Choose Open Branespace to start this instance again. Your instance data has been retained."
         case "browser_pairing_required":
             return "Finish pairing in the browser first. If the link expired, choose Pair this browser and try again."
         case "registration_changed", "installation_changed":
