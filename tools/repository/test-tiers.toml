@@ -1,11 +1,11 @@
 schema_version = 2
-test_count = 18589
-test_id_sha256 = "2f984cec93774573ed370f41249a171cae71a8087f8862099e7adb8418b28bb8"
+test_count = 18597
+test_id_sha256 = "4fb4aa7e1257949e8124082340d600b13d517dd0176367d34e150570f1e74d71"
 live_test_id = "tests.integration.models.providers.test_ollama_embedding_provider_runtime.OllamaEmbeddingLiveSmokeTests.test_qwen3_embedding_0_6b"
 
 [lanes.unit]
-test_count = 2636
-test_id_sha256 = "c946142d8460ed305ceb691ed7bb2b5ba6ba99433cd05c267e1046ce564292d9"
+test_count = 2643
+test_id_sha256 = "b212211312c12d17c657c88082a90d393b59212af02274ae966af949fa62b6ee"
 
 [lanes.contract]
 test_count = 1012
@@ -16,20 +16,20 @@ test_count = 633
 test_id_sha256 = "7f320e5faacbadddf60c26ba148bd29a8e4530e47cf442affeedeb57fd9970be"
 
 [lanes.fast]
-test_count = 4281
-test_id_sha256 = "c1726e5af0e6fd24eae93d1aa7b8064bb718669f9dc6a23416ec4468c153532a"
+test_count = 4288
+test_id_sha256 = "b239a17504073150700deee6eba9ee93555dfad96df9b48ad4a98abb22de97b6"
 
 [lanes.integration]
-test_count = 13427
-test_id_sha256 = "da2745455f3446952171d0ea34247e859fec3c68e9a177df4c375429c59b4f50"
+test_count = 13428
+test_id_sha256 = "ef9f219ac850db85d10d9fc7dac2a0eeed01798ec3b7b01b6a2d872450cf03cc"
 
 [lanes.system]
 test_count = 880
 test_id_sha256 = "7dbd3190dc109115f93dccdbb1d479af7dc4b60b4eba5aa368e6a6abd0d71fc9"
 
 [lanes.extended]
-test_count = 14307
-test_id_sha256 = "38ce3624a3658d0ef384f359e029ba512923abe3f129cb7a690bfa206e051452"
+test_count = 14308
+test_id_sha256 = "b475b44c7d012c704962fd75e94e49586ea7bf93bf40671db41053b27c30a0a5"
 
 [lanes.live]
 test_count = 1
@@ -1599,6 +1599,7 @@ test_id_sha256 = "d0468b1101958087ae2f22cd50f6961c29ac6e386996b7f41e136daad8c24a
 "tests.unit.release.legal.test_release_legal_generator" = "unit"
 "tests.unit.release.legal.test_web_shell_legal" = "unit"
 "tests.unit.release.legal.test_web_shell_legal_scope" = "unit"
+"tests.unit.release.legal.test_web_shell_tree_custody" = "unit"
 "tests.unit.release.plugin_source.test_plugin_source_release" = "unit"
 "tests.unit.release.web_shell_acceptance.test_accessibility_preparation" = "unit"
 "tests.unit.release.web_shell_acceptance.test_accessibility_probe_sources" = "unit"
@@ -1618,6 +1619,7 @@ test_id_sha256 = "d0468b1101958087ae2f22cd50f6961c29ac6e386996b7f41e136daad8c24a
 "tests.unit.release.web_shell_distribution.test_web_shell_candidate_preparation" = "unit"
 "tests.unit.release.web_shell_distribution.test_web_shell_compatibility" = "unit"
 "tests.unit.release.web_shell_distribution.test_web_shell_input_tree" = "unit"
+"tests.unit.release.web_shell_distribution.test_web_shell_offline_npm" = "unit"
 "tests.unit.release.web_shell_distribution.test_web_shell_runtime" = "unit"
 "tests.unit.release.web_shell_runtime.test_web_shell_acceptance_installed_cli_processes" = "unit"
 "tests.unit.release.web_shell_runtime.test_web_shell_acceptance_runtime" = "unit"

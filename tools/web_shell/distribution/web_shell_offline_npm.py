@@ -105,6 +105,15 @@ def run_locked_build(
         )
     if _source_snapshot(root) != source:
         raise WebShellOfflineNpmError("Web Shell build changed package inputs")
+    # Vite bundles its configuration here and removes the file after loading it,
+    # but leaves the empty directory. It is not an installed dependency. Remove
+    # only that empty directory; an alias or retained file remains a hard failure.
+    vite_temporary = node_modules / ".vite-temp"
+    if vite_temporary.exists() or vite_temporary.is_symlink():
+        try:
+            vite_temporary.rmdir()
+        except OSError as exc:
+            raise WebShellOfflineNpmError("Web Shell Vite temporary output did not settle") from exc
     return _directory(root / "dist", label="Web Shell dist")
 
 

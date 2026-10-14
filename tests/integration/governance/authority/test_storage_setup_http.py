@@ -16,7 +16,10 @@ from fastapi.testclient import TestClient
 from branespace.app.runtime.storage_setup.authority import StorageSetupAuthority
 from branespace.app.runtime.storage_setup.operations import StorageSetupOwner
 from branespace.app.runtime.storage_setup.profiles import PersonalSetupProfile
-from branespace.app.server.application.storage_setup import create_storage_setup_app
+from branespace.app.server.application.storage_setup import (
+    _ShellProxyTransport,
+    create_storage_setup_app,
+)
 from branespace.app.services.governance.local_access.http_command_authority import (
     LocalHttpCommandAuthorityVerifier,
     generate_local_http_command_authority_token,
@@ -131,6 +134,46 @@ class StorageSetupHTTPTests(unittest.TestCase):
             on_continue=lambda: self.continued.append(True),
         )
         self.client = TestClient(self.app, base_url=ORIGIN)
+
+    def test_proxy_tuple_is_exact_and_rejected_before_handoff_body_consumption(self):
+        private_host = "127.0.0.1:39282"
+        app = _ShellProxyTransport(self.app, listener_host=private_host, shell_host=HOST)
+        valid = [
+            ("host", private_host),
+            ("origin", ORIGIN),
+            ("branespace-shell-host", HOST),
+            ("content-type", "application/json"),
+        ]
+        body = json.dumps({"handoff_code": self.grant()}).encode()
+        invalid = (
+            [item for item in valid if item[0] != "branespace-shell-host"],
+            valid + [("branespace-shell-host", HOST)],
+            valid + [("host", private_host)],
+            valid + [("origin", ORIGIN)],
+            [(name, "127.0.0.1:1" if name == "host" else value) for name, value in valid],
+            [
+                (name, "127.0.0.1:1" if name == "branespace-shell-host" else value)
+                for name, value in valid
+            ],
+            [
+                (name, "https://untrusted.invalid" if name == "origin" else value)
+                for name, value in valid
+            ],
+        )
+        for headers in invalid:
+            with self.subTest(headers=headers):
+                messages, receives = asyncio.run(
+                    _request(app, PREFIX + "/authority-handoff", headers, body)
+                )
+                self.assertEqual(messages[0]["status"], 401)
+                self.assertEqual(receives, 0)
+                self.assertEqual(self.owner.inspections, 0)
+                self.assertIn((b"cache-control", b"no-store"), messages[0]["headers"])
+        messages, receives = asyncio.run(_request(app, PREFIX + "/authority-handoff", valid, body))
+        self.assertEqual(messages[0]["status"], 200)
+        self.assertEqual(receives, 1)
+        messages, _ = asyncio.run(_request(app, PREFIX + "/authority-handoff", valid, body))
+        self.assertEqual(messages[0]["status"], 401)
 
     def grant(self):
         return self.authority.launch_url().split("=", 1)[1]

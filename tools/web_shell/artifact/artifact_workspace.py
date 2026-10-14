@@ -492,7 +492,9 @@ def _host_toolchain_coordinates(
     node_version = node_output.decode("utf-8").strip().removeprefix("v")
     npm_version = npm_output.decode("utf-8").strip()
     try:
-        node_tree = capture_tree(node.parent.parent, role="Node distribution")
+        node_tree = capture_tree(
+            node.parent.parent, role="Node distribution", maximum_file_bytes=512 * 1024 * 1024
+        )
         npm_tree = capture_tree(npm.parent.parent, role="npm package tree")
     except LegalInputError as exc:
         raise WebShellAcceptanceError("Web Shell host toolchain tree is invalid") from exc

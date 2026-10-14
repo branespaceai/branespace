@@ -154,7 +154,10 @@ def capture_tree(
     skip_root_node_modules: bool = False,
     budget: CaptureBudget | None = None,
     seen_inodes: set[tuple[int, int]] | None = None,
+    maximum_file_bytes: int = MAX_INPUT_FILE_BYTES,
 ) -> TreeCapture:
+    if type(maximum_file_bytes) is not int or not 0 < maximum_file_bytes <= MAX_TREE_BYTES:
+        raise LegalInputError(f"{role} file-size budget is invalid")
     root = canonical_existing_path(root, role=role)
     budget = budget or CaptureBudget()
     seen_inodes = seen_inodes if seen_inodes is not None else set()
@@ -186,6 +189,7 @@ def capture_tree(
             budget=budget,
             seen_inodes=seen_inodes,
             depth=0,
+            maximum_file_bytes=maximum_file_bytes,
         )
         if _stable_state(os.fstat(descriptor)) != _stable_state(opened):
             raise LegalInputError(f"{role} root changed during capture")
@@ -235,6 +239,7 @@ def _scan_directory(
     budget: CaptureBudget,
     seen_inodes: set[tuple[int, int]],
     depth: int,
+    maximum_file_bytes: int,
 ) -> None:
     if depth > MAX_TREE_DEPTH:
         raise LegalInputError(f"{role} exceeds its maximum directory depth")
@@ -269,6 +274,7 @@ def _scan_directory(
                         budget=budget,
                         seen_inodes=seen_inodes,
                         depth=depth + 1,
+                        maximum_file_bytes=maximum_file_bytes,
                     )
                 if _stable_state(os.fstat(child)) != _stable_state(opened):
                     raise LegalInputError(f"{role} directory changed during capture")
@@ -276,12 +282,14 @@ def _scan_directory(
                 os.close(child)
             _require_named_state(descriptor, name, opened, role=role)
             continue
-        _validate_regular(named, role=role, maximum=MAX_INPUT_FILE_BYTES)
+        _validate_regular(named, role=role, maximum=maximum_file_bytes)
         inode = (named.st_dev, named.st_ino)
         if inode in seen_inodes:
             raise LegalInputError(f"{role} contains aliased files")
         seen_inodes.add(inode)
-        contents = _read_named_regular(descriptor, name, named, role=role)
+        contents = _read_named_regular(
+            descriptor, name, named, role=role, maximum=maximum_file_bytes
+        )
         budget.charge(len(contents), role=role)
         record = FileRecord(relative_text, len(contents), digest(contents))
         records.append(record)
@@ -307,7 +315,9 @@ def _open_child_directory(parent: int, name: str, *, role: str) -> int:
         raise LegalInputError(f"{role} contains an unsafe directory") from exc
 
 
-def _read_named_regular(parent: int, name: str, named: os.stat_result, *, role: str) -> bytes:
+def _read_named_regular(
+    parent: int, name: str, named: os.stat_result, *, role: str, maximum: int
+) -> bytes:
     descriptor = -1
     try:
         descriptor = os.open(
@@ -316,7 +326,7 @@ def _read_named_regular(parent: int, name: str, named: os.stat_result, *, role: 
             dir_fd=parent,
         )
         opened = os.fstat(descriptor)
-        _validate_regular(opened, role=role, maximum=MAX_INPUT_FILE_BYTES)
+        _validate_regular(opened, role=role, maximum=maximum)
         if _stable_state(opened) != _stable_state(named):
             raise LegalInputError(f"{role} file identity changed during capture")
         contents = _read_descriptor(descriptor, opened, role=role)

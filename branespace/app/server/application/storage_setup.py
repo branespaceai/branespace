@@ -11,6 +11,7 @@ from types import FrameType
 from urllib.parse import urlsplit
 
 from fastapi import FastAPI
+from starlette.responses import JSONResponse
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from branespace.app.runtime.storage_setup.authority import StorageSetupAuthority
@@ -40,6 +41,42 @@ class _NoStore:
             await send(message)
 
         await self.app(scope, receive, send_uncached)
+
+
+class _ShellProxyTransport:
+    """Admit the fixed loopback proxy tuple before setup reads a request body.
+
+    The Shell replaces Host with the private listener's authority and supplies
+    its own validated public Host in Branespace-Shell-Host. Normalize that exact
+    tuple for the existing Origin/Host-bound setup authority; never trust an
+    arbitrary forwarded Host or relax the one-use grant exchange.
+    """
+
+    def __init__(self, app: ASGIApp, *, listener_host: str, shell_host: str) -> None:
+        self.app = app
+        self.listener_host = listener_host.encode("ascii")
+        self.shell_host = shell_host.encode("ascii")
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] == "http":
+            headers = scope.get("headers", [])
+            hosts = [value for name, value in headers if name.lower() == b"host"]
+            shell_hosts = [
+                value for name, value in headers if name.lower() == b"branespace-shell-host"
+            ]
+            if hosts != [self.listener_host] or shell_hosts != [self.shell_host]:
+                await JSONResponse(
+                    {"error_code": "setup_authority_required"},
+                    status_code=401,
+                    headers={"Cache-Control": "no-store"},
+                )(scope, receive, send)
+                return
+            scope = dict(scope)
+            scope["headers"] = [
+                (name, self.shell_host if name.lower() == b"host" else value)
+                for name, value in headers
+            ]
+        await self.app(scope, receive, send)
 
 
 def create_storage_setup_app(
@@ -117,6 +154,12 @@ def run_storage_setup_server(
 
         app = create_storage_setup_app(
             owner=owner, authority=authority, on_continue=request_continue
+        )
+        address, port = listener.getsockname()[:2]
+        app.add_middleware(
+            _ShellProxyTransport,
+            listener_host=f"{address}:{port}",
+            shell_host=urlsplit(shell_origin).netloc,
         )
         server = SetupServer(
             uvicorn.Config(

@@ -478,6 +478,7 @@ def _capture_host_toolchain(
             "distribution_tree_sha256": capture_tree(
                 node.parent.parent,
                 role="Node distribution",
+                maximum_file_bytes=512 * 1024 * 1024,
             ).tree_sha256,
             "executable_sha256": digest(node_bytes),
             "implementation": "node",

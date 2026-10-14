@@ -66,7 +66,8 @@ class StorageSetupLaunchTests(unittest.TestCase):
     def post(self, operation, body, token=None):
         connection = http.client.HTTPConnection("127.0.0.1", self.port, timeout=5)
         headers = {
-            "Host": urlsplit(ORIGIN).netloc,
+            "Host": f"127.0.0.1:{self.port}",
+            "Branespace-Shell-Host": urlsplit(ORIGIN).netloc,
             "Origin": ORIGIN,
             "Content-Type": "application/json",
         }
@@ -183,6 +184,9 @@ class StorageSetupRunnerFailureTests(unittest.TestCase):
         def dup(self):
             self.copy = StorageSetupRunnerFailureTests.Listener()
             return self.copy
+
+        def getsockname(self):
+            return ("127.0.0.1", 39282)
 
         def close(self):
             self.closed = True

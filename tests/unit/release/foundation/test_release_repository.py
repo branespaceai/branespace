@@ -321,6 +321,35 @@ class ExactReleaseRepositoryTests(unittest.TestCase):
                 os.umask(previous_umask)
             self.assertEqual(stat.S_IMODE((materialized / "tracked.txt").stat().st_mode), 0o644)
 
+    def test_aggregate_limit_is_enforced_before_reading_blob_payloads(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            root = _repository(Path(temporary).resolve() / "source")
+            commit = _commit(root)
+            with (
+                patch.object(repository_support, "_MAX_AGGREGATE_BYTES", 6),
+                self.assertRaisesRegex(ReleaseValidationError, "aggregate size limit"),
+            ):
+                verify_exact_pinned_worktree(root, commit, "bounded source")
+            with patch.object(repository_support, "_MAX_AGGREGATE_BYTES", 7):
+                self.assertEqual(verify_exact_pinned_worktree(root, commit, "exact bound"), root)
+
+    def test_source_larger_than_one_capture_is_read_in_bounded_batches(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            root = _repository(Path(temporary).resolve() / "source")
+            (root / "second.txt").write_bytes(b"second")
+            (root / "third.txt").write_bytes(b"third!")
+            commit = _commit(root)
+            with (
+                patch.object(repository_support, "_MAX_FILE_BYTES", 8),
+                patch.object(
+                    repository_support, "_git_bytes", wraps=repository_support._git_bytes
+                ) as reads,
+            ):
+                self.assertEqual(verify_exact_pinned_worktree(root, commit, "batched"), root)
+            blobs = [call for call in reads.call_args_list if "--batch" in call.args]
+            self.assertEqual(len(blobs), 3)
+            self.assertTrue(all(call.kwargs["max_stdout"] <= 8 + 96 for call in blobs))
+
     def test_rejects_assume_unchanged_byte_drift(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:
             root = _repository(Path(temporary).resolve() / "source")

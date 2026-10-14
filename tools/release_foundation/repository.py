@@ -20,7 +20,9 @@ from tools.release_foundation.trusted_tools import (
 _COMMIT_PATTERN = re.compile(r"[0-9a-f]{40}")
 _MAX_FILES = 16_384
 _MAX_FILE_BYTES = 32 * 1024 * 1024
-_MAX_AGGREGATE_BYTES = 60 * 1024 * 1024
+# The current source tree is about 86 MiB. Keep a finite aggregate bound while
+# accommodating its tests and documentation, without relaxing per-file custody.
+_MAX_AGGREGATE_BYTES = 128 * 1024 * 1024
 _MAX_GIT_METADATA_BYTES = 64 * 1024 * 1024
 _MAX_DEPTH = 64
 
@@ -220,12 +222,32 @@ def _load_blob_coordinates(
         if aggregate > _MAX_AGGREGATE_BYTES:
             raise ReleaseValidationError("pinned Git blobs exceed the aggregate size limit")
         sizes[expected_id] = size
+    # Keep each captured child output below the process layer's 64 MiB ceiling,
+    # even when the repository's aggregate source inventory is larger.
+    result: dict[str, tuple[int, bytes]] = {}
+    batch: list[str] = []
+    batch_bytes = 0
+    for object_id in ordered:
+        if batch and batch_bytes + sizes[object_id] > _MAX_FILE_BYTES:
+            result.update(_read_blob_batch(root, tuple(batch), sizes))
+            batch = []
+            batch_bytes = 0
+        batch.append(object_id)
+        batch_bytes += sizes[object_id]
+    if batch:
+        result.update(_read_blob_batch(root, tuple(batch), sizes))
+    return result
+
+
+def _read_blob_batch(
+    root: Path, ordered: tuple[str, ...], sizes: dict[str, int]
+) -> dict[str, tuple[int, bytes]]:
     payload = _git_bytes(
         root,
         "cat-file",
         "--batch",
-        input_bytes=request,
-        max_stdout=aggregate + len(ordered) * 96,
+        input_bytes=b"".join(object_id.encode("ascii") + b"\n" for object_id in ordered),
+        max_stdout=sum(sizes[object_id] for object_id in ordered) + len(ordered) * 96,
     )
     result: dict[str, tuple[int, bytes]] = {}
     cursor = 0
