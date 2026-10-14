@@ -953,13 +953,70 @@ handle package-manager ownership, change other instances' registrations, undo a
 database migration, or provide automatic rollback. A full installer/updater still
 needs to coordinate stopped app replacement before invoking this path.
 
+Focused checks passed on Core `b8cf5ddb3c2f2c1cb042e68269182e052df73e6a`:
+
+```sh
+.venv/bin/python -B -m unittest \
+  tests.unit.app.desktop.test_app_update \
+  tests.unit.app.desktop.test_application \
+  tests.unit.app.desktop.test_cli \
+  tests.unit.app.desktop.test_management \
+  tests.unit.app.desktop.test_runner \
+  tests.unit.app.desktop.test_storage_review \
+  tests.architecture.application.test_desktop_service_boundary -q
+# 62 passed
+.venv/bin/python -B -m unittest \
+  tests.architecture.repository.test_project_metadata.AcceptedBrowserShellBindingAdrTests \
+  tests.architecture.repository.test_project_metadata.AcceptedControlledRuntimeRolloverAdrTests \
+  tests.architecture.repository.test_project_metadata.ProjectMetadataTests.test_cross_adr_amendments_have_reciprocal_metadata \
+  tests.architecture.repository.test_project_metadata.ProjectMetadataTests.test_current_decision_spine_is_the_complete_accepted_corpus \
+  tests.architecture.repository.test_project_metadata.ProjectMetadataTests.test_normative_companions_are_exact_single_layer_and_status_bound -q
+# 14 passed
+```
+
+Ruff, Swift compilation, inventory validation and diff checks also passed. An
+additional all-ADR metadata check still fails because unchanged ADR-175 lacks a
+`Context` heading; this was verified against the preceding commit and retained
+as baseline evidence. No unrelated ADR was rewritten. The complete product suite
+and canonical qualification were not run.
+
+The disposable installed-app rehearsal upgraded the same-path selection from
+Core `76c30d12` to `b8cf5ddb`. The harness stopped the old app and service,
+retained the old bundle, and copied the candidate into the vacant app slot;
+that preparation did not exercise a product download or replacement feature.
+The installed candidate then performed the actual native update-review workflow:
+
+- The changed release offered **Review app update…**. Closing the first storage
+  review left the durable hold in place. The actual quiet login entrypoint did
+  not start Core, and ordinary Start refused to bypass review; storage was still
+  unchanged and the normal browser port was closed.
+- Reopening the app showed **Finish reviewing this update**. Explicit browser
+  maintenance advanced the storage selection from revision 1 to 2, then native
+  **Resume background startup** started the real launchd service.
+- The database identity, destination, history and initialization identity,
+  installation ID, browser binding, loopback origin and launchd definition stayed
+  unchanged. The original paired Safari tab returned to onboarding after reload,
+  without another pairing request or the stale command-authority warning.
+
+The first disposable build attempt was denied process inspection by the sandbox;
+the same source and wheel were resumed with that access and built successfully.
+The failure and successful continuation are both retained, without dependent
+repository repins. Rehearsal snapshots, screenshots and the machine-readable result
+are under `/private/tmp/branespace-app-update-20261014`. The temporary service was
+removed, its app and Core stopped, and its three browser tabs closed. Both app
+versions and the instance data were retained; the user-owned tabs were preserved.
+This is same-host SQLite R&D evidence, not release qualification or evidence of
+clean-machine, actual logout/reboot, other-provider, signed-download or complete
+updater behavior.
+
 ### Remaining work
 
 1. Repeat the installed permission/conversation workflow on a clean machine.
    Resolve the public pipeline's host/dependency policy gaps
    before qualification.
-2. Complete the explicit app-update workflow and test sleep/reopen/reboot/repair
-   against the installed product, then authenticated download scripts and Mac signing.
+2. Add coordinated stopped app replacement to the reviewed update handoff and test
+   sleep/reopen/reboot/repair against the installed product, then authenticated
+   download scripts and Mac signing.
 3. Linux startup and Windows installed-runtime portability, then their installers.
 4. Homebrew, Chocolatey and signed APT/DNF distributions sharing installation behavior.
 5. Provider-aware backup/recovery and updates respecting package-manager ownership.
