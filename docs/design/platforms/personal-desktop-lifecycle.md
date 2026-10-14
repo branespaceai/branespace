@@ -2232,6 +2232,36 @@ Test discovery validates 18,778 identities in 1,622 modules. This resolves the
 two observed npm evidence blockers; v2 candidate preparation, installed platform
 rehearsals, the frozen metadata gaps and release qualification remain open.
 
+### Apple acceptance and real bootstrap verification — R&D, 2026-10-15
+
+Apple accepted submission `67e2b7ab-fd67-4071-93c7-a465f2d0fc50` with no reported
+issues. The downloaded report's job ID and SHA-256 matched the preserved
+submission intent and original 163,601,591-byte image. A copy of those unstapled
+bytes was retained before attaching the ticket.
+
+`xcrun stapler staple` and `xcrun stapler validate` both passed. The freshly
+rendered installer then ran against the exact local image with `--verify-only`.
+Its real Developer ID, sealed-resource, team/identifier and compatibility-label
+checks passed. Gatekeeper returned `Notarized Developer ID` for both the disk
+image and its contained app with assessment-cache reuse disabled. The image was
+mounted read-only, detached, and no installer mount remained. The bootstrap did
+not execute or install the candidate.
+
+The stapled image is 163,608,132 bytes with SHA-256
+`40825265dbbf7aa4e3d68770f49d6e3c3ee994539cdecd2f8528b3f27200c7ee`.
+The downloaded Apple report, preserved unstapled image, individual command logs
+and `notarization-rehearsal-result.json` remain under
+`/private/tmp/branespace-signing-20261014/`. Verification used the existing
+`verify_notarized.py` there; no duplicate submission or release rebuild occurred.
+
+This is the earlier disposable signed candidate. It predates the newly completed
+dependency-evidence work and does not incorporate the new v2 runtime profile.
+Network access was available to Gatekeeper; cold offline acceptance, clean-machine
+installation, Intel coverage and complete staging install/update remain unrun.
+The result explicitly retains `release_qualified: false` and
+`publication_eligible: false`. Apple is no longer the blocker for the signing
+rehearsal; qualification and public release remain separate.
+
 ## Remaining work
 
 1. Repeat the installed permission/conversation workflow on a clean machine.
@@ -2239,8 +2269,9 @@ rehearsals, the frozen metadata gaps and release qualification remain open.
    before qualification.
 2. Test actual sleep/wake and logout/reboot, and extend repair coverage beyond
    idle-instance crash recovery. Complete the approved download path with real Mac
-   signing/notarization, release publication and an integrated rehearsal; isolated
-   staging delivery has passed its inert-file checks.
+   signed release assembly, release publication and an integrated rehearsal.
+   Actual R&D notarization/stapling and Gatekeeper bootstrap verification now pass;
+   isolated staging delivery has passed its inert-file checks.
 3. Complete the Linux desktop browser/setup workflow and Windows installed-runtime
    portability, then their installers. The exact-host Linux Core/Shell service and
    HTTP binding/recovery rehearsal has passed; the approved v2 compatibility
