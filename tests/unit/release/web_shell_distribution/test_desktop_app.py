@@ -1,3 +1,4 @@
+import hashlib
 import json
 import os
 import platform
@@ -26,6 +27,31 @@ class DesktopAppPackagingTests(unittest.TestCase):
             link.symlink_to(target)
             with self.assertRaises((desktop_app.AppBuildError, FileNotFoundError)):
                 desktop_app.check_runtime_tree(runtime)
+
+    def test_prepared_runtime_cannot_be_combined_with_different_starter_requirements(self):
+        root = self.root()
+        runtime = root / "runtime"
+        runtime.mkdir(mode=0o700)
+        resources = root / "resources"
+        resources.mkdir(mode=0o700)
+        starter = resources / "starter-plugins.json"
+        starter.write_bytes(b"starter inventory")
+        marker = runtime / "desktop-runtime.json"
+        marker.write_text(
+            json.dumps(
+                {
+                    "schema": "branespace.desktop_runtime_preparation.v1",
+                    "release_qualified": False,
+                    "starter_inventory_sha256": hashlib.sha256(starter.read_bytes()).hexdigest(),
+                }
+            )
+        )
+        marker.chmod(0o600)
+        starter.chmod(0o600)
+        desktop_app.check_prepared_starter_inventory(runtime, resources)
+        starter.write_bytes(b"different requirements")
+        with self.assertRaisesRegex(desktop_app.AppBuildError, "inputs differ"):
+            desktop_app.check_prepared_starter_inventory(runtime, resources)
 
     def test_fifo_and_hardlink_are_rejected(self):
         runtime = self.root()

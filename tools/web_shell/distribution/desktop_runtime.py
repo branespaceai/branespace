@@ -1,0 +1,193 @@
+#!/usr/bin/env python3
+"""Prepare a disposable macOS runtime from explicit immutable inputs.
+
+No installer scripts, project build backends, network downloads, system Python
+installation, service registration or release qualification are performed here.
+"""
+
+from __future__ import annotations
+
+import argparse
+import hashlib
+import json
+import os
+import platform
+import sys
+import tempfile
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[3]
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+
+from branespace.app.runtime.desktop.files import directory  # noqa: E402
+from tools.release_foundation.bundle_io import read_regular_input  # noqa: E402
+from tools.release_foundation.errors import ReleaseValidationError  # noqa: E402
+from tools.release_foundation.python_wheel import inspect_locked_wheelhouse  # noqa: E402
+from tools.web_shell.distribution.desktop_dependencies import install_dependencies  # noqa: E402
+from tools.web_shell.distribution.macos_python import (  # noqa: E402
+    PYTHON_SHA256,
+    PYTHON_URL,
+    extract_python,
+    inspect_wheel_native_images,
+    private_tree,
+    probe_python,
+    relocate_python,
+)
+from tools.web_shell.distribution.starter_plugins import (  # noqa: E402
+    PluginSource,
+    capture_starter_plugins,
+)
+
+INVENTORY_NAME = "desktop-runtime.json"
+
+
+def runtime_inventory(runtime: Path) -> dict[str, object]:
+    """Compare relative payload bytes/modes, never timestamps or build paths."""
+    private_tree(runtime)
+    records = {}
+    for path in sorted(runtime.rglob("*")):
+        relative = path.relative_to(runtime).as_posix()
+        if relative == INVENTORY_NAME:
+            continue
+        if path.is_symlink():
+            records[relative] = {"link": os.readlink(path)}
+        elif path.is_file():
+            records[relative] = {
+                "sha256": hashlib.sha256(path.read_bytes()).hexdigest(),
+                "size": path.stat().st_size,
+                "mode": path.stat().st_mode & 0o777,
+            }
+        else:
+            records[relative] = {"directory": True}
+    return records
+
+
+def prepare_runtime(
+    *,
+    package: Path,
+    wheelhouse: Path,
+    dependency_lock: Path,
+    plugin_sources: tuple[PluginSource, ...],
+    output: Path,
+) -> Path:
+    if sys.platform != "darwin" or platform.machine() not in {"arm64", "x86_64"}:
+        raise ReleaseValidationError("prepare each macOS runtime on its matching native host")
+    if not output.is_absolute() or output.exists() or output.is_symlink():
+        raise ReleaseValidationError("runtime output must be a new absolute directory")
+    directory(output.parent)
+    if output.parent.resolve() != output.parent:
+        raise ReleaseValidationError("runtime output parent must be canonical")
+    if any(output.is_relative_to(path) for path in (wheelhouse, *(s.root for s in plugin_sources))):
+        raise ReleaseValidationError("runtime output must be separate from its inputs")
+    lock_bytes = read_regular_input(dependency_lock, label="desktop dependency lock")
+    wheels = inspect_locked_wheelhouse(wheelhouse, lock_bytes)
+    # Keep failure diagnostics. Only the fully verified payload is published;
+    # this private sibling is disposable R&D evidence, not a release receipt.
+    workspace = Path(tempfile.mkdtemp(prefix=".runtime-preparation-", dir=output.parent))
+    try:
+        payload = workspace / "payload"
+        payload.mkdir(mode=0o700)
+        starter = payload / "starter"
+        starter.mkdir(mode=0o700)
+        capture_starter_plugins(plugin_sources, starter)
+        starter_bytes = (starter / "starter-plugins.json").read_bytes()
+        runtime = payload / "runtime"
+        extract_python(package, workspace=workspace, runtime=runtime)
+        binaries = relocate_python(runtime, workspace=workspace)
+        identity = probe_python(runtime, workspace=workspace, label="python-before-install")
+        if identity["machine"] != platform.machine():
+            raise ReleaseValidationError("prepared Python is not native to this build host")
+        install_dependencies(
+            runtime,
+            workspace=workspace,
+            wheels=wheels,
+            starter_inventory=json.loads(starter_bytes),
+        )
+        wheel_images = inspect_wheel_native_images(runtime, workspace=workspace)
+        original_inventory = runtime_inventory(runtime)
+        relocated = workspace / "relocated payload"
+        payload.rename(relocated)
+        runtime = relocated / "runtime"
+        probe_python(runtime, workspace=workspace, label="python-after-relocation")
+        if runtime_inventory(runtime) != original_inventory:
+            raise ReleaseValidationError("runtime payload changed during relocation")
+        record = {
+            "schema": "branespace.desktop_runtime_preparation.v1",
+            "release_qualified": False,
+            "architecture": identity["machine"],
+            "python": {"url": PYTHON_URL, "sha256": PYTHON_SHA256, "build": identity["build"]},
+            "dependency_lock_sha256": hashlib.sha256(lock_bytes).hexdigest(),
+            "starter_inventory_sha256": hashlib.sha256(starter_bytes).hexdigest(),
+            "packages": {
+                name: {"version": wheel.version, "sha256": wheel.sha256}
+                for name, wheel in sorted(wheels.items())
+            },
+            "python_native_images": binaries,
+            "wheel_native_images": wheel_images,
+            "limitations": [
+                "TLS default certificate paths still require installed-app composition; "
+                "do not rely on an existing system Python certificate store.",
+                "Ad-hoc native signatures are not Developer ID signing or notarization.",
+                "Recorded unused native wheel search paths require review before qualification.",
+            ],
+            "files": original_inventory,
+        }
+        report = runtime / INVENTORY_NAME
+        report.write_text(json.dumps(record, indent=2, sort_keys=True) + "\n")
+        report.chmod(0o600)
+        output.mkdir(mode=0o700)
+        try:
+            # A single rename publishes all the verified files under an
+            # exclusively reserved output directory; existing output is refused.
+            relocated.rename(output / "prepared")
+        except BaseException:
+            output.rmdir()
+            raise
+        (workspace / "progress.json").write_text('{"phase":"complete","state":"passed"}\n')
+    except BaseException as error:
+        (workspace / "failure.json").write_text(
+            json.dumps({"error_type": type(error).__name__}) + "\n"
+        )
+        (workspace / "failure.json").chmod(0o600)
+        raise ReleaseValidationError(
+            f"runtime preparation failed; private diagnostics: {workspace}"
+        ) from error
+    return output / "prepared/runtime"
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--python-installer", type=Path, required=True)
+    parser.add_argument("--wheelhouse", type=Path, required=True)
+    parser.add_argument("--dependency-lock", type=Path, required=True)
+    parser.add_argument("--output", type=Path, required=True)
+    parser.add_argument(
+        "--plugin-source",
+        nargs=3,
+        action="append",
+        required=True,
+        metavar=("REPOSITORY", "COMMIT", "CATALOG"),
+    )
+    args = parser.parse_args()
+    try:
+        runtime = prepare_runtime(
+            package=args.python_installer,
+            wheelhouse=args.wheelhouse,
+            dependency_lock=args.dependency_lock,
+            output=args.output,
+            plugin_sources=tuple(
+                PluginSource(Path(root), commit, catalog)
+                for root, commit, catalog in args.plugin_source
+            ),
+        )
+    except (OSError, ValueError, ReleaseValidationError) as error:
+        print(f"Runtime preparation failed: {error}", file=sys.stderr)
+        return 1
+    print(f"R&D runtime prepared: {runtime}")
+    print("TLS trust composition, Developer ID signing and release qualification remain pending.")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

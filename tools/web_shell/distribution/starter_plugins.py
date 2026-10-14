@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import tomllib
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 
@@ -66,6 +67,43 @@ def _legal_files(manifest: PurePosixPath, files: set[PurePosixPath]) -> list[Pur
     if not any(path.stem.upper() in {"LICENSE", "LICENCE", "COPYING"} for path in legal):
         raise ReleaseValidationError("starter plugin has no pinned license text")
     return legal
+
+
+def _python_project(
+    source: PluginSource, manifest: PurePosixPath, files: set[PurePosixPath]
+) -> dict[str, object] | None:
+    """Read static runtime requirements without importing a build backend."""
+    for parent in manifest.parents:
+        path = parent / "pyproject.toml"
+        if path not in files:
+            continue
+        contents = read_pinned_file(source, path)
+        try:
+            project = tomllib.loads(contents.decode("utf-8")).get("project", {})
+            dependencies = project.get("dependencies", [])
+            dynamic = project.get("dynamic", [])
+            if (
+                type(dynamic) is not list
+                or "dependencies" in dynamic
+                or type(dependencies) is not list
+                or len(dependencies) > 128
+                or any(
+                    type(item) is not str
+                    or not item
+                    or len(item) > 1024
+                    or any(ord(char) < 32 for char in item)
+                    for item in dependencies
+                )
+            ):
+                raise ValueError("runtime requirements must be static and bounded")
+        except (AttributeError, UnicodeError, ValueError) as error:
+            raise ReleaseValidationError("starter Python requirements are invalid") from error
+        return {
+            "path": path.as_posix(),
+            "sha256": "sha256:" + hashlib.sha256(contents).hexdigest(),
+            "requirements": dependencies,
+        }
+    return None
 
 
 def capture_starter_plugins(sources: tuple[PluginSource, ...], resources: Path) -> None:
@@ -148,6 +186,7 @@ def capture_starter_plugins(sources: tuple[PluginSource, ...], resources: Path) 
                     "manifest": manifest_path.as_posix(),
                     "catalog_path": destination.relative_to(root).as_posix(),
                     "licenses": licenses,
+                    "python_project": _python_project(source, manifest_path, files),
                 }
     finally:
         probe.unlink(missing_ok=True)

@@ -81,6 +81,28 @@ class StarterPluginPackagingTests(unittest.TestCase):
             self.capture()
         self.assertFalse((self.output / "starter-plugins.json").exists())
 
+    def test_static_requirements_come_from_nearest_pinned_project_without_building(self):
+        (self.repo / "pyproject.toml").write_text('[project]\ndependencies=["wrong==1"]\n')
+        (self.plugin / "pyproject.toml").write_text(
+            '[project]\ndependencies=["numpy==2.5.2"]\n'
+            '[build-system]\nbuild-backend="must_not_import"\n'
+        )
+        self.commit()
+        self.capture()
+        inventory = json.loads((self.output / "starter-plugins.json").read_text())
+        project = inventory["plugins"][PLUGIN]["python_project"]
+        self.assertEqual(project["requirements"], ["numpy==2.5.2"])
+        self.assertEqual(project["path"], "catalog/conversations/pyproject.toml")
+        self.assertTrue(project["sha256"].startswith("sha256:"))
+        self.assertFalse(list(self.output.rglob("pyproject.toml")))
+
+    def test_dynamic_runtime_dependencies_fail_before_catalog_is_reported_complete(self):
+        (self.plugin / "pyproject.toml").write_text('[project]\ndynamic=["dependencies"]\n')
+        self.commit()
+        with self.assertRaisesRegex(ReleaseValidationError, "requirements are invalid"):
+            self.capture()
+        self.assertFalse((self.output / "starter-plugins.json").exists())
+
     def test_duplicate_source_identity_is_not_silently_selected(self):
         with self.assertRaisesRegex(ReleaseValidationError, "multiple sources"):
             self.capture((self.source, self.source))

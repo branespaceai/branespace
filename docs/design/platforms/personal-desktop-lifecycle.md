@@ -499,12 +499,155 @@ registered 11 new IDs (18,609 total); the full suite was not run. The architectu
 guard retains the same eight unrelated baseline errors; affected structure stays
 within its limits.
 
+### Reproducible runtime preparation — 2026-10-14
+
+This is R&D tooling and focused conformance evidence, not release qualification.
+`tools/web_shell/distribution/desktop_runtime.py` now prepares a fresh runtime
+from an explicit PSF installer, an exact local wheelhouse and dependency lock,
+and the same clean, commit-pinned starter source coordinates used by the app
+assembler. It no longer copies the build machine's installed Python framework
+or its site-packages. Running the preparation tool itself still requires the
+repository's Python development environment and Apple's command-line tools.
+
+The supported interpreter remains the existing computer provider's exact
+CPython 3.14.5 build. The input is the
+[official PSF macOS installer](https://www.python.org/downloads/release/python-3145/),
+`python-3.14.5-macos11.pkg`, with SHA-256
+`b28a8dc33c456dd06c97024697d63ca916cfb494594c06fa3e4ef4d41fa82335`.
+Preparation checks both that digest and the PSF installer signing identity
+before expanding the archive. It does not execute installer scripts or modify
+system Python. The archive contains both native architectures; the preparation
+and wheel checks use the actual build host, and only arm64 has been exercised.
+
+Preparation retains the embedded `Python.app` used by the official command-line
+launcher, the standard library, required native libraries, Tcl/Tk runtime data
+and licenses. It excludes the outer developer framework metadata, static
+archives, build configuration scripts and two dangling development-header aliases.
+Copied native load references become runtime-relative, followed by ad-hoc
+signing. Runtime identity, import paths and Tcl's script path are checked before
+installation and again after relocation. The provider's Python or subprocess
+guards are unchanged.
+
+The starter audit now records the nearest pinned `pyproject.toml` and its static
+runtime requirements for each plugin. Dynamic dependency discovery is refused;
+project build backends and plugin code are not imported to obtain requirements.
+Tool-only projects can declare no Python requirements. This does not prove that
+every possible runtime import has been declared, which is why actual onboarding
+remains part of the rehearsal.
+
+Dependency preparation uses the existing exact-wheel capture and RECORD
+validators. An isolated child uses the hash-pinned pip parser to check Python
+requirements, native wheel tags, `branespace[server]`, starter requirements,
+extras, markers and their complete transitive closure. Missing, incompatible or
+unrequested packages and direct-URL requirements fail before installation.
+Installation uses only the staged wheelhouse, with hashes, no source builds,
+no dependency resolution, no bytecode generation and no pip configuration files.
+The latter includes global/site configuration: pip's `--isolated` alone does not
+disable those files. Pip-generated console wrappers and their external RECORD
+entries are removed because the app invokes Python modules directly; standalone
+wheel script payloads are refused. Installed payloads must still match every
+authenticated wheel, including retained license material.
+
+Example invocation, with caller-supplied private inputs and exact source pins:
+
+```sh
+.venv/bin/python -I -B tools/web_shell/distribution/desktop_runtime.py \
+  --python-installer /ABS/private-inputs/python-3.14.5-macos11.pkg \
+  --wheelhouse /ABS/private-inputs/wheelhouse \
+  --dependency-lock /ABS/private-inputs/desktop-rnd.toml \
+  --plugin-source /ABS/clean-core CORE_COMMIT plugins \
+  --plugin-source /ABS/clean-official-plugins PLUGINS_COMMIT . \
+  --plugin-source /ABS/clean-official-plugins PLUGINS_COMMIT \
+    agentic_computer_resource_local/plugins \
+  --output /ABS/private-build/new-runtime
+```
+
+The lock uses the existing `lock-version = "1.0"` format: one exact wheel name,
+source URL and SHA-256 per package, including Core. The wheelhouse must contain
+exactly those wheels plus the existing pinned `pip-26.1.1-py3-none-any.whl`.
+Inputs are acquired separately; this command performs no dependency downloads.
+The output parent must already be a canonical private directory. Existing
+outputs are refused. Failed steps retain private diagnostics under a sibling
+`.runtime-preparation-*` directory. Only a fully checked payload is published.
+
+The resulting interpreter is
+`new-runtime/prepared/runtime/bin/python3.14`; its starter audit and inert
+catalog are in `new-runtime/prepared/starter`. Pass the runtime directory to
+`desktop_app.py --runtime`, alongside the same source pins and exact Core/Shell
+release inputs. The app assembler compares the prepared runtime's starter audit
+digest with its newly captured catalog, refusing mismatched requirements.
+`desktop-runtime.json` contains relative payload hashes, modes, link targets,
+source digests, package versions, native image observations and explicit
+limitations. It is an R&D inventory, not a signed receipt or update trust root.
+
+The disposable rehearsal used the existing Core/Shell inputs at
+`0de32756e856b827936ebd25930d1addbb5dd962` and official plugins at
+`a6c374ecce7813a8f25a7bb2785bf16ef7623b2f`. It captured 27 exact wheels, including
+NumPy 2.5.2, USearch 2.26.2 and their declared dependencies. Two preparations in
+different directories produced identical inventories across 9,800 files,
+directories and links. A third preparation after disabling pip configuration
+produced the same inventory (SHA-256
+`56354bfacc2862976026ef90aa6f7fd76dfbab8b35135ff2e4a1aaf9e0631c8a`).
+The audit inspected 90 interpreter native images and 51
+wheel native images. This establishes repeatability for these inputs and this
+host/toolchain, not reproducibility across operating-system or signing-tool
+versions.
+
+The prepared interpreter completed real HTTP provider preparation, inference
+and embedding model discovery, and onboarding apply against a fresh disposable
+SQLite home and a loopback Ollama protocol fixture. Apply returned `configured`
+with no restart required. The app assembler then verified and relocated an app
+using this runtime. Its interpreter reopened the same home with the original
+catalog, preserving both model preset IDs and reporting readiness `ready`.
+A reopen using a different catalog path reported non-current activation;
+moving an installed catalog is not established as an automatic update workflow.
+Three selected macOS computer-provider native tests passed with no skips.
+Permission grants and a first conversation were not exercised in this slice.
+
+Two portability gaps are explicit release blockers:
+
+- Python's OpenSSL default certificate paths still refer to the system Python
+  framework. A developer Mac with an existing certificate installation can hide
+  this dependency. The installed application needs deliberate certificate-store
+  composition, including clean worker processes, before online clean-machine
+  testing. TLS verification has not been relaxed.
+- Pillow's bundled JPEG library retains an unused build-machine `LC_RPATH`.
+  Its actual static load dependencies resolve inside the runtime or to macOS;
+  no external or `@rpath` load dependency is admitted. The unused search path is
+  recorded without modifying authenticated wheel bytes and requires disposition
+  before qualification. Static load-command inspection does not establish
+  arbitrary dynamic-loading confinement.
+
+Focused regression and architecture checks:
+
+```sh
+.venv/bin/python -B -m unittest \
+  tests.unit.release.web_shell_distribution.test_desktop_runtime \
+  tests.unit.release.web_shell_distribution.test_desktop_dependencies \
+  tests.unit.release.web_shell_distribution.test_starter_plugins \
+  tests.unit.release.web_shell_distribution.test_desktop_app \
+  tests.architecture.application.test_desktop_service_boundary -q
+# 41 passed. Process-custody and temporary Git tests require the unsandboxed runner.
+```
+
+Ruff, formatting and diff checks passed. Test inventory validation registered 23
+new IDs (18,632 total across 1,611 modules); it did not run the full suite. The
+architecture guard reported the same eight unrelated baseline errors; the
+affected source and test directories remain within their structural limits.
+
+The private inputs, inventories, failed probes and HTTP observations are retained
+under `/private/tmp/branespace-runtime-20261014`. The model fixture and test Core
+processes were stopped; no app or service was installed into the user's normal
+environment. Canonical dependency locks, dependent-repository pins and release
+artifacts were not regenerated. Clean-machine, Intel, explicit permissions,
+first conversation, signing, reboot and full release qualification remain unrun.
+
 ### Remaining work
 
-1. Turn the prepared-runtime experiment into reproducible assembly with the exact
-   supported interpreter, declared plugin dependencies and retained legal material.
-   Exercise explicit permissions and the first conversation on a clean machine.
-   Resolve the public pipeline's host/dependency policy gaps before qualification.
+1. Resolve the prepared runtime's TLS trust composition and recorded native wheel
+   search path, then exercise explicit permissions and the first conversation on
+   a clean machine. Resolve the public pipeline's host/dependency policy gaps
+   before qualification.
 2. Compose explicit update/storage maintenance and test sleep/reopen/reboot/repair
    against the installed product, then authenticated download scripts and Mac signing.
 3. Linux startup and Windows installed-runtime portability, then their installers.

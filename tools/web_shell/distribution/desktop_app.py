@@ -9,6 +9,7 @@ normal installed-release verifier must pass before an app is published.
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import os
 import platform
@@ -40,6 +41,22 @@ from tools.web_shell.distribution.starter_plugins import (  # noqa: E402
 
 class AppBuildError(ValueError):
     """An app input or build step did not satisfy the packaging contract."""
+
+
+def check_prepared_starter_inventory(runtime: Path, resources: Path) -> None:
+    """Keep an R&D prepared runtime paired with its exact starter requirements."""
+    marker = runtime / "desktop-runtime.json"
+    if not marker.exists() and not marker.is_symlink():
+        return  # Explicit caller-prepared runtimes remain supported.
+    record = json.loads(capture_release_file(marker, role="prepared runtime inventory").contents)
+    inventory = capture_release_file(resources / "starter-plugins.json", role="starter inventory")
+    if (
+        type(record) is not dict
+        or record.get("schema") != "branespace.desktop_runtime_preparation.v1"
+        or record.get("release_qualified") is not False
+        or record.get("starter_inventory_sha256") != hashlib.sha256(inventory.contents).hexdigest()
+    ):
+        raise AppBuildError("Prepared runtime and starter-plugin inputs differ.")
 
 
 def check_runtime_tree(root: Path) -> None:
@@ -154,6 +171,7 @@ def build_app(
         resources.mkdir(mode=0o700)
         (resources / "release").mkdir(mode=0o700)
         capture_starter_plugins(plugin_sources, resources)
+        check_prepared_starter_inventory(runtime, resources)
         shutil.copytree(runtime, resources / "runtime", symlinks=True)
         for name, captured in inputs.items():
             path = resources / "release" / name
