@@ -2262,11 +2262,54 @@ The result explicitly retains `release_qualified: false` and
 `publication_eligible: false`. Apple is no longer the blocker for the signing
 rehearsal; qualification and public release remain separate.
 
+## Native v2 candidate preparation — R&D checkpoint (2026-10-15)
+
+Both candidate-preparation entry points now accept an explicit
+`--support-profile-json`. The v2 path captures the actual native runtime, Node/npm
+platform and CPU, and installed Safari identity. It requires those observations
+to fit the declared profile and rejects changes during preparation. The existing
+v1 path retains its exact historical host and browser checks. The initial v2
+observer handles macOS/Safari; Linux and Windows observers remain work to do.
+
+The native disposable rehearsal used source
+`4f8c50252afb067825c191e75ca7767522237b78`, an object-derived clean checkout,
+Node 24.16.0/npm 11.13.0, and a private cache containing 291 SRI-authenticated
+public package objects. Offline installation, TypeScript checking, Vite build,
+dependency/legal replay, strict artifact validation, and atomic receipt/archive
+publication passed in 52.903 seconds. The 39 absent lock objects were the
+inapplicable platform dependencies already covered by the v2 materialization
+policy. No existing instance or dev home was used.
+
+Observed coordinates were macOS 27.0.1 arm64, CPython 3.14.5 and Safari 27.0.1
+build 22625.1.29.11.28. The disposable profile's OS and Safari bounds were
+`27.0.1 <= version < 27.1`; this is a preparation exercise, not qualification of
+every patch in that range or a published support floor. The profile digest is
+`sha256:4582d457c0a2292bfbc47b6643a96ec248a0311617c89948d3ebce1087520d3c`.
+
+The resulting archive digest is
+`sha256:b551cb749ba73647b66c7698b94e089c1a8b16ee2a046ea8eedf7f19815eb8ba`;
+the build-receipt digest is
+`sha256:b0dd423a632830f6bd06634bbd775348a20d0b3f05ca4093832c80493c0ebde0`.
+Inputs, logs, the private pair and `preparation-result.json` remain under
+`/private/tmp/branespace-v2-candidate-20261015/`. The result explicitly retains
+`release_qualified: false` and `publication_eligible: false`.
+
+Focused verification passed: 15 preparation tests (including both CLIs,
+profile snapshots, observation drift and Intel/native Node spelling), two
+artifact-workspace regressions, and the versioned runtime-support architecture
+check. Ruff, changed-source/directory budgets, diff checking and the test-tier
+inventory validation passed. Native process-custody tests required execution
+outside the sandbox because its `/bin/ps` restriction prevents their existing
+subprocess checks. The full architecture guard's previously recorded unrelated
+failures were not rerun or changed. No exhaustive qualification suite, new
+compatibility lock, signed app rebuild, or public publication was performed.
+
 ## Remaining work
 
 1. Repeat the installed permission/conversation workflow on a clean machine.
    Resolve the public pipeline's host/dependency policy gaps
-   before qualification.
+   before qualification. Native v2 macOS/Safari Shell preparation now passes;
+   complete Core release assembly and installed integration remain separate.
 2. Test actual sleep/wake and logout/reboot, and extend repair coverage beyond
    idle-instance crash recovery. Complete the approved download path with real Mac
    signed release assembly, release publication and an integrated rehearsal.
