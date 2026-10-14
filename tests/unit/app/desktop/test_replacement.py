@@ -116,6 +116,22 @@ class AppReplacementTests(unittest.TestCase):
         self.copy.assert_not_called()
         self.stop.assert_not_called()
 
+    def test_native_only_update_with_unchanged_core_release_still_requires_review(self):
+        self.spec = replace(self.spec, expected_compatibility_record_sha256="sha256:" + "a" * 64)
+        write_bytes(
+            self.source / "Contents/Resources/desktop.json",
+            json_bytes(
+                {
+                    "schema": application.APP_SCHEMA,
+                    "compatibility_sha256": "sha256:" + "a" * 64,
+                }
+            ),
+            replace=True,
+        )
+        self.assertEqual(self.apply(), {"state": "replaced"})
+        self.assertEqual(load(self.paths), self.selected)
+        self.assertEqual(runner.read_state(self.paths)["reason"], runner.UPDATE_REVIEW_PENDING)
+
     def test_unregistered_or_unfinished_update_requires_its_existing_workflow(self):
         runner.record(
             self.paths, "needs_attention", attempts=[], reason=runner.UPDATE_REVIEW_PENDING

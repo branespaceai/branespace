@@ -416,7 +416,11 @@ final class DesktopApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
     }
 
     private func openInstalled() {
-        NSWorkspace.shared.openApplication(at: destination, configuration: .init()) { _, error in
+        // The installer has the same bundle identifier. Reusing its running
+        // process would reopen this window instead of executing the installed app.
+        let configuration = NSWorkspace.OpenConfiguration()
+        configuration.createsNewApplicationInstance = true
+        NSWorkspace.shared.openApplication(at: destination, configuration: configuration) { _, error in
             DispatchQueue.main.async {
                 if error != nil { self.showError("Installed, but could not open", "Open Branespace from your Applications folder.") }
                 else { NSApp.terminate(nil) }

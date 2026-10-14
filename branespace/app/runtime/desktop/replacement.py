@@ -146,8 +146,6 @@ def inspect(paths: ServicePaths, spec: WebShellLaunchSpec) -> dict[str, object]:
     if previous == candidate:
         return {"state": "already_installed"}
     selected = _require_registration(paths, digest=current)
-    if current == spec.expected_compatibility_record_sha256:
-        raise DesktopServiceError("replacement_changed")
     if runner.read_state(paths)["reason"] == runner.UPDATE_REVIEW_PENDING:
         raise DesktopServiceError("update_review_required")
     bundles.verify(source, user_home=paths.user_home)

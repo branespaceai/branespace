@@ -1044,6 +1044,47 @@ same-user processes or coordinate concurrent out-of-band administration. Downloa
 signing, package-manager ownership, automatic updates, multi-instance replacement,
 other platforms and clean-machine qualification remain separate work.
 
+Focused validation for Core `afaf73a37422c7f40202c2902b5674a4bb27c47b`:
+
+```sh
+.venv/bin/python -B -m unittest \
+  tests.unit.app.desktop.test_replacement \
+  tests.unit.app.desktop.test_bundles -q
+# 18 passed, including native ditto/quarantine and Darwin exchange checks.
+.venv/bin/python -B -m unittest \
+  tests.unit.app.desktop.test_app_update \
+  tests.unit.app.desktop.test_application \
+  tests.unit.app.desktop.test_cli \
+  tests.unit.app.desktop.test_management \
+  tests.unit.app.desktop.test_runner \
+  tests.unit.app.desktop.test_storage_review \
+  tests.architecture.application.test_desktop_service_boundary \
+  tests.architecture.repository.test_project_metadata.AcceptedBrowserShellBindingAdrTests \
+  tests.architecture.repository.test_project_metadata.AcceptedControlledRuntimeRolloverAdrTests -q
+# 74 passed.
+.venv/bin/python -B -m unittest \
+  tests.architecture.repository.test_project_metadata.ProjectMetadataTests.test_cross_adr_amendments_have_reciprocal_metadata \
+  tests.architecture.repository.test_project_metadata.ProjectMetadataTests.test_current_decision_spine_is_the_complete_accepted_corpus \
+  tests.architecture.repository.test_project_metadata.ProjectMetadataTests.test_normative_companions_are_exact_single_layer_and_status_bound -q
+# 3 passed.
+```
+
+Ruff, native Swift compilation, touched-path structure checks and diff checks
+passed. Inventory discovery validated 18,694 tests without running that suite.
+The quarantine experiment observed macOS normalizing the synthetic sending-agent
+field; the flags and timestamp survived, as did the separate test extended
+attribute. Its first failure and corrected observation are retained with the
+focused logs in `/private/tmp/branespace-app-replacement-20261014`.
+
+The first full native rehearsal proved file exchange, retained old bytes and
+unchanged storage, but exposed a handoff defect: macOS reused the external installer
+because it had the same bundle identifier. The launcher now explicitly requests
+a new application instance at the installed path. Replacement also admits a
+changed native bundle with an unchanged Core compatibility record; the exact
+bundle still binds consent and retains the storage-review hold. That behavior has
+a focused regression test. The first app, receipt, database and failure observation
+were retained before preparing a fresh rehearsal.
+
 ### Remaining work
 
 1. Repeat the installed permission/conversation workflow on a clean machine.
