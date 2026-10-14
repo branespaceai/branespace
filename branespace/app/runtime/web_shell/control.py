@@ -381,15 +381,21 @@ class InstalledRuntimeControlListener:
             pass
 
 
+def installed_runtime_control_path(home: Path) -> Path:
+    """Validate the native socket address without creating an instance."""
+    path = resolve_home(home) / "config" / WEB_SHELL_CONTROL_SOCKET_FILENAME
+    if len(os.fsencode(path)) > 103:
+        raise WebShellControlError("installed runtime control path is too long.")
+    return path
+
+
 def bind_installed_runtime_control(home: Path) -> InstalledRuntimeControlListener:
     """Bind one private per-home UDS while the caller holds the runtime lock."""
 
     if os.name != "posix" or not hasattr(socket, "AF_UNIX"):
         raise WebShellControlError("installed runtime control is unsupported.")
-    app_home = ensure_home(home)
-    path = app_home / "config" / WEB_SHELL_CONTROL_SOCKET_FILENAME
-    if len(os.fsencode(path)) > 103:
-        raise WebShellControlError("installed runtime control path is too long.")
+    path = installed_runtime_control_path(home)
+    ensure_home(home)
     try:
         prior = path.lstat()
     except FileNotFoundError:

@@ -151,6 +151,8 @@ final class DesktopApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
             return "This app is incomplete or its Python runtime is unavailable. Install a complete Branespace app."
         case "app_plugin_catalog_unavailable":
             return "This app is missing required starter plugins. Repair or reinstall the complete Branespace app. Your instance data stays outside the app."
+        case "instance_path_too_long":
+            return "This instance folder path is too long for the local service connection. Choose an instance folder closer to your home folder. Your data has been retained."
         default:
             return "Branespace could not complete the operation. Check that its release files and selected database are available, then open it to retry. Your data has been retained."
         }

@@ -407,6 +407,23 @@ distribution or qualification receipt. Normal runtime artifact verification rema
 responsible for plugin admission. Public source/legal/dependency qualification and
 app signing remain separate gates.
 
+The prepared Python runtime must satisfy the plugins' actual native envelope and
+dependencies. The local Mac computer provider currently accepts the official
+CPython 3.14.5 build `v3.14.5:5607950ef23` (`May 10 2026 07:38:09`) and checks its
+private subprocess implementation. A different build with the same Python version
+does not satisfy that guard. Local vector relevance declares `numpy==2.5.2` and
+`usearch==2.26.2` in its own `pyproject.toml`; their transitive dependencies must
+also be present. Core's `server` extra alone does not supply these plugin
+dependencies. Manifest discovery and byte verification do not prove provider
+readiness; exercise onboarding under the exact packaged interpreter before
+qualification. No plugin-native guard is relaxed by the app assembler.
+
+The installed control socket currently requires an encoded path of at most 103
+bytes, including its `config/installed-runtime.sock` suffix. The native app now
+checks that bound before startup and explains that a shorter instance folder is
+needed. Invalid paths no longer create an empty instance as a side effect of
+attempting to bind the control socket.
+
 ### Remaining work
 
 1. Include the required starter plugins, repair the onboarding guidance and complete

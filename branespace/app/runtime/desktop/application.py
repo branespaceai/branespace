@@ -9,8 +9,10 @@ from pathlib import Path
 
 from branespace.app.runtime.storage.selection import select_core_storage
 from branespace.app.runtime.web_shell.control import (
+    WebShellControlError,
     WebShellControlRequest,
     WebShellControlUnavailableError,
+    installed_runtime_control_path,
     request_installed_runtime_control,
 )
 from branespace.app.runtime.web_shell.processes import WebShellLaunchSpec
@@ -52,6 +54,10 @@ def app_spec(resources: Path, home: Path) -> WebShellLaunchSpec:
         or Path(sys.prefix).resolve() != runtime.resolve()
     ):
         raise DesktopServiceError("app_runtime_unavailable")
+    try:
+        installed_runtime_control_path(home)
+    except WebShellControlError as error:
+        raise DesktopServiceError("instance_path_too_long") from error
     return WebShellLaunchSpec(
         **{field: resources / "release" / name for field, name in RELEASE_FILES.items()},
         expected_compatibility_record_sha256=value["compatibility_sha256"],

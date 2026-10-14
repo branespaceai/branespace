@@ -152,7 +152,7 @@ class DesktopApplicationTests(unittest.TestCase):
                 self.assertFalse((fresh / "config").exists())
 
     def test_app_bundle_rejects_external_virtualenv_and_unknown_manifest_fields(self):
-        root = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
+        root = Path(self.enterContext(tempfile.TemporaryDirectory(dir="/tmp"))).resolve()
         runtime = root / "runtime"
         runtime.mkdir()
         payload = {"schema": application.APP_SCHEMA, "compatibility_sha256": "sha256:" + "a" * 64}
@@ -169,6 +169,10 @@ class DesktopApplicationTests(unittest.TestCase):
             self.assertEqual(spec.app_home, root / "home")
             self.assertEqual(spec.plugin_source_roots, (root / "plugins",))
             self.assertFalse((root / "home").exists())
+            long_home = root / ("instance-" + "x" * 90)
+            with self.assertRaisesRegex(DesktopServiceError, "instance_path_too_long"):
+                application.app_spec(root, long_home)
+            self.assertFalse(long_home.exists())
             write_bytes(
                 root / "desktop.json", json_bytes({**payload, "execute": "no"}), replace=True
             )

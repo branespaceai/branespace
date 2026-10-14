@@ -18,6 +18,7 @@ _REASONS = frozenset(
         "invalid_app_bundle",
         "app_runtime_unavailable",
         "app_plugin_catalog_unavailable",
+        "instance_path_too_long",
         "registration_changed",
         "installation_changed",
         "browser_pairing_required",

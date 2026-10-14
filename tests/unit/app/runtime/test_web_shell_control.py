@@ -29,6 +29,14 @@ TRUSTED_URL = (
 
 @unittest.skipUnless(os.name == "posix", "Unix-domain control requires POSIX")
 class WebShellControlTests(unittest.TestCase):
+    def test_long_control_address_is_rejected_before_creating_the_home(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            # Count bytes, including multibyte folder names, not just characters.
+            home = Path(temporary) / ("instance-" + "é" * 50)
+            with self.assertRaisesRegex(WebShellControlError, "path is too long"):
+                bind_installed_runtime_control(home)
+            self.assertFalse(home.exists())
+
     def test_private_socket_round_trip_is_exact_and_secret_redacted(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:
             home = Path(temporary) / "home"
