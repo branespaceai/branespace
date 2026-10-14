@@ -15,7 +15,7 @@ implementation or a successful artifact build.
 | Part | Current evidence | Work still required |
 | --- | --- | --- |
 | Onboarding and browser continuity | macOS installed setup, storage review, pairing and renewal have focused R&D evidence below | Clean-host installation, actual sleep/wake and logout/reboot; repeat on the other platforms |
-| Background availability and native lifecycle | macOS LaunchAgent and Linux systemd user-service adapter have native manager rehearsals | Complete installed Linux Core/Shell rehearsal, Windows portability and startup, remaining repair scenarios |
+| Background availability and native lifecycle | macOS LaunchAgent and Linux systemd user service have native rehearsals; wheel-installed Linux Core/Shell passed HTTP pairing and restart recovery | Linux desktop browser/setup workflow, Windows portability and startup, remaining repair scenarios |
 | Scripts and authenticated application delivery | Signed macOS runtime/app/DMG preparation and exact-version bootstrap; isolated Site/R2 delivery checks | Apple's pending notarization result, accepted-ticket installation/update rehearsal, Linux and Windows delivery |
 | Package managers | Installation ownership boundaries are explicit | Homebrew, Chocolatey and signed APT/DNF packages and their install/update/remove workflows |
 | Instance updates, backup and recovery | Explicit local macOS app replacement/storage review and existing stopped-node snapshot primitives | Provider-aware personal backup/recovery, package-manager ownership and complete update/uninstall workflows |
@@ -1882,7 +1882,8 @@ runtime**. Observations included:
 The synthetic hook was then disabled. The real CLI rejected deliberately
 unavailable release inputs, quietly recorded `startup_failed`, and created no
 database. Positive installed-release verification was not replaced by this
-negative scenario; a complete installed Linux Core/Shell rehearsal is outstanding.
+negative scenario. The subsequent installed Core/Shell rehearsal below extends
+this evidence; it does not turn the synthetic scenario into an installed one.
 
 The first harness failed because its Python `.pth` import ran before shared
 dependencies were available. Moving the test-only hook to `sitecustomize`
@@ -1920,6 +1921,145 @@ execute those suites. Ruff, diff checks and scoped directory/source-size checks
 also passed. No release input was repinned, artifact rebuilt, compatibility lock
 regenerated or qualification claim advanced for this service change.
 
+### Installed Linux Core/Shell and binding recovery — R&D, 2026-10-15
+
+A second disposable container used an actual wheel-installed Core from frozen
+commit `f6ea7d290db1753915dc75968336a1d2489553ab` and the actual Web Shell built
+on Linux. The container ran Debian 13, LinuxKit `7.0.14-linuxkit`, aarch64,
+glibc 2.41, CPython 3.14.7 and systemd 257. Node 24.16.0/npm 11.13.0 were build
+tools only. The installed runtime needed neither Node nor a source checkout.
+Networking was disconnected before the lifecycle checks. There were no host
+mounts or host credentials. The test account was non-root, with lingering off.
+
+The immutable-input and current-host runtime verifier ran unchanged. The private
+fixture explicitly records that public host, dependency/legal and release
+qualification gates have **not** passed. No canonical compatibility lock was
+repinned and no release artifact was published. The historic public contract
+still selects macOS/Safari; a private runtime fixture is not evidence that this
+contract admits a public Linux release.
+
+Observed through the installed runtime, real loopback HTTP and systemd:
+
+1. Exact Core-wheel, Shell archive, manifest, compatibility and host verification
+   passed before startup. The actual built Shell HTML was served successfully.
+2. Explicit SQLite initialization and pairing established one durable binding.
+   A cryptographic HTTP client completed ECDSA plus launch-presenter HMAC
+   registration, then renewed access without a bearer. Its private key and
+   process credentials stayed in memory and were not written to diagnostics.
+3. Attempting service installation while the foreground instance owned the
+   runtime was refused. After settled foreground shutdown, native service
+   installation started the same home and origin; duplicate Start kept its PID.
+4. The same binding renewed access after foreground-to-service handover,
+   an actual Core-child crash, a full service Stop/Start and a restart of the
+   systemd user manager. Core-child recovery retained the outer service PID;
+   native login registration restarted the complete installed runtime.
+5. A wrong-Origin renewal was refused. Service removal left no owned unit,
+   saved selection or Core/Shell process. The retained database had one active
+   binding and one registration event, passed `PRAGMA integrity_check`, and
+   retained the installation identity and origin.
+
+The first attempts exposed fixture issues, retained separately: the build copy
+omitted the release-version source file; the older container lacked the TUF,
+securesystemslib and urllib3 dependencies; and the HTTP test client shadowed its
+imported module. The fixture was corrected, dependencies were supplied offline
+from the existing cache, and the exact workflow was rerun. Product source and
+its verifier were not changed to make the scenario pass.
+
+Private inputs, failed-attempt logs, the successful nine-check log and
+content-free durable-state observations are retained under
+`/private/tmp/branespace-linux-installed-20261015`. The successful commands were:
+
+```sh
+.venv/bin/python -B /private/tmp/branespace-linux-installed-20261015/run_installed_probe.py
+.venv/bin/python -B /private/tmp/branespace-linux-installed-20261015/closeout.py
+```
+
+The first returned zero after the real runtime/HTTP/native-manager workflow;
+the second confirmed cleanup and removed only its disposable container.
+This is focused installed-runtime R&D. It does not exercise a Linux browser's
+IndexedDB/UI, graphical login, physical reboot, sleep/wake, Agent/model
+operations, other databases, Linux distributions, x86_64 or Windows. The actual
+Safari coordinate in the fixture is declared but was not exercised. The
+inherited container dependencies are not a self-contained Linux distribution.
+
+## Public runtime compatibility — proposed owner review
+
+The installed rehearsal exposes a concrete delivery problem. Current runtime
+admission compares Python, architecture and the exact OS version to the single
+`qualified_host`. On Linux that OS version is the complete kernel release string.
+It also requires the Node build platform/architecture to match the runtime.
+The public builder separately admits only macOS and an exact Safari coordinate.
+Consequently, ordinary OS updates can invalidate an otherwise unchanged installed
+runtime, and public Linux/Windows packages cannot be prepared honestly under the
+old first-public contract.
+
+**Proposal, not accepted authority:** keep exact artifact identity, but distinguish
+the host observed during qualification from the hosts an authenticated release
+explicitly supports. Apply this as a bounded ADR-126 amendment, with ADR-162's
+acquisition/startup checks consuming that same policy. No new numbered ADR or
+kernel abstraction is needed: both current owners already bind release identity,
+supported envelopes and installed-runtime admission.
+
+- Each release selects a closed, versioned runtime-support profile authenticated
+  by its artifact/compatibility tuple. It binds the OS family, CPU architecture,
+  bundled interpreter/dependencies and explicit supported OS bounds. Unknown,
+  missing or malformed profile fields fail closed. No user setting may widen it.
+- macOS and Windows bounds admit explicitly supported version/build ranges;
+  ordinary security patches inside those bounds do not require repackaging.
+  Windows client and Server targets remain explicit. Linux profiles additionally
+  name the libc family and minimum ABI level, supported kernel bounds and the
+  native service requirements. glibc does not imply musl support, and a container
+  result does not qualify a desktop/login environment.
+- Keep exact tested OS, browser, toolchain and hardware coordinates in evidence.
+  Such observations do not themselves define or widen the admitted profile.
+  Release qualification must substantiate the selected bounds. Numerical floors
+  and claimed platform combinations remain unset until their inputs and native
+  rehearsals justify them; this proposal grants no blanket platform support.
+- Keep Core, Shell, plugin, runtime and dependency bytes exact. CPU-specific
+  downloads remain distinct where native components require that. A database
+  choice remains independent; each selected adapter retains its own admission
+  and platform/deployment requirements under ADR-175.
+- Record actual build-host coordinates without treating Node's build host as a
+  runtime dependency. Browser support is separately declared and tested against
+  the required WebCrypto, IndexedDB and transport features; the existing
+  authenticated pairing and renewal protocol does not change.
+- Introduce an explicit new record/manifest profile rather than reinterpreting
+  existing v1 bytes. Existing records keep their exact-host checks. Installer,
+  launcher, service and package-manager entrypoints must agree on admission and
+  expose an actionable unsupported-host result without deleting or migrating
+  an instance. Never fall back to another artifact, interpreter or database.
+
+Alternatives are retaining exact-host rebuilds for every OS patch, or accepting
+any host that reports Python 3.14. The former conflicts with dependable background
+availability; the latter ignores native libraries and OS-service requirements.
+Explicit supported bounds preserve a reviewable compatibility decision without
+claiming that one tested machine represents every host.
+
+After owner approval, update the governing ADR/register and security wording,
+closed schema/verifier invariants, builders and acquisition readers together.
+Exercise admitted patch changes, unsupported major versions, architecture/libc
+mismatches, malformed or unauthenticated profiles and unchanged legacy rejection
+behavior before a disposable integrated installation. This changes runtime
+admission, so the repository's Architecture Decision Workflow applies before
+implementation. Release qualification and public publication remain separate.
+
+The proposal is not implemented. A focused regression check confirmed that the
+existing v1 verifier rejects macOS patch and Linux kernel patch changes. Its
+archive/materialization test had incorrectly depended on the developer machine
+still running the fixture's old OS; the test now supplies that exact host
+explicitly, without replacing the admission check:
+
+```sh
+.venv/bin/python -m unittest tests.unit.app.runtime.test_web_shell_release_custody -q
+# 5 tests passed in 2.469 seconds. Native process inspection required execution
+# outside the filesystem sandbox; the original failing output was retained.
+```
+
+Ruff lint/format, diff and scoped structure checks passed. The explicit inventory
+now contains 18,750 tests in 1,620 modules; discovery validated those identities
+without executing the full suites. No qualification or browser-acceptance suite
+was run for this checkpoint.
+
 ## Remaining work
 
 1. Repeat the installed permission/conversation workflow on a clean machine.
@@ -1929,8 +2069,10 @@ regenerated or qualification claim advanced for this service change.
    idle-instance crash recovery. Complete the approved download path with real Mac
    signing/notarization, release publication and an integrated rehearsal; isolated
    staging delivery has passed its inert-file checks.
-3. Complete the installed Linux Core/Shell startup rehearsal and Windows
-   installed-runtime portability, then their installers.
+3. Complete the Linux desktop browser/setup workflow and Windows installed-runtime
+   portability, then their installers. The exact-host Linux Core/Shell service and
+   HTTP binding/recovery rehearsal has passed; public runtime compatibility needs
+   the explicit policy review above.
 4. Homebrew, Chocolatey and signed APT/DNF distributions sharing installation behavior.
 5. Provider-aware backup/recovery and updates respecting package-manager ownership.
 

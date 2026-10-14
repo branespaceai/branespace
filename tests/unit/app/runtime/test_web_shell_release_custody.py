@@ -18,6 +18,7 @@ from branespace.app.runtime.web_shell.release_custody import (
     WEB_SHELL_ARCHIVE_ROOT,
     WebShellReleaseError,
     _require_installed_core_matches_wheel,
+    _validate_runtime_envelope,
     _validate_shell_archive,
     capture_release_file,
     materialize_verified_web_shell,
@@ -82,10 +83,16 @@ class WebShellReleaseCustodyTests(unittest.TestCase):
                     wheel=wheel,
                     contract=contract,
                 )
-                with patch(
-                    "branespace.app.runtime.web_shell.release_custody."
-                    "_require_installed_core_matches_wheel",
-                    return_value="0.1.0rc1",
+                with (
+                    patch(
+                        "branespace.app.runtime.web_shell.release_custody."
+                        "_require_installed_core_matches_wheel",
+                        return_value="0.1.0rc1",
+                    ),
+                    patch("sys.platform", "darwin"),
+                    patch("platform.machine", return_value="arm64"),
+                    patch("platform.python_version", return_value="3.14.5"),
+                    patch("platform.mac_ver", return_value=("26.5.2", ("", "", ""), "arm64")),
                 ):
                     release = verify_web_shell_release(
                         **paths,
@@ -107,6 +114,52 @@ class WebShellReleaseCustodyTests(unittest.TestCase):
                 self.assertFalse(materialized.root.exists())
             finally:
                 fixture.close()
+
+    def test_legacy_runtime_admission_rejects_os_patch_changes(self) -> None:
+        for name, platform_name, architecture, version, changed in (
+            ("macos", "darwin", "arm64", "26.5.2", "26.5.3"),
+            ("linux", "linux", "aarch64", "7.0.14-linuxkit", "7.0.15-linuxkit"),
+        ):
+            runtime = {
+                "implementation": "cpython",
+                "version": "3.14.5",
+                "platform": platform_name,
+                "architecture": architecture,
+            }
+            operating_system = {"name": name, "version": version, "architecture": architecture}
+            record = {
+                "envelope": {
+                    "browser": {},
+                    "build": {"node": {"platform": platform_name, "architecture": architecture}},
+                    "runtime": runtime,
+                    "operating_system": operating_system,
+                }
+            }
+            lock = {
+                "qualified_host": {
+                    "python_implementation": "CPython",
+                    "python_version": "3.14.5",
+                    "architecture": architecture,
+                    "operating_system": name,
+                    "operating_system_version": version,
+                }
+            }
+            with (
+                self.subTest(platform=platform_name),
+                patch("sys.platform", platform_name),
+                patch("platform.system", return_value=name),
+                patch("platform.machine", return_value=architecture),
+                patch("platform.python_version", return_value="3.14.5"),
+                patch("platform.release", return_value=version),
+                patch("platform.mac_ver", return_value=(version, ("", "", ""), architecture)),
+            ):
+                _validate_runtime_envelope(record=record, lock=lock)
+                with (
+                    patch("platform.release", return_value=changed),
+                    patch("platform.mac_ver", return_value=(changed, ("", "", ""), architecture)),
+                    self.assertRaisesRegex(WebShellReleaseError, "host differs"),
+                ):
+                    _validate_runtime_envelope(record=record, lock=lock)
 
     def test_capture_rejects_relative_symlink_hardlink_and_overlap(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:
