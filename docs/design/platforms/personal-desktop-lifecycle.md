@@ -232,9 +232,9 @@ database unavailability, uncertain stop, changed release, portable runtime custo
 status without storage admission and no-overwrite packaging. The actual assembler
 also refused deliberately invalid release inputs without publishing an app.
 
-Native visual inspection was attempted but the desktop-control connection timed
-out. The full valid-bundle assembly, first-run browser-to-service transition,
-reboot/login, Intel Mac behavior, Developer ID signing and notarization remain
+During that initial probe, the desktop-control connection timed out. Native visual
+inspection and the real installed lifecycle were subsequently exercised below.
+Reboot/login, Intel Mac behavior, Developer ID signing and notarization remain
 unverified. No public download or curl installer is published by this slice.
 
 Validation commands for this slice:
@@ -263,12 +263,120 @@ guard still reports the same eight unrelated baseline violations listed above;
 the touched paths conform. `git diff --check` passed. Temporary native compilation,
 portable-runtime and invalid-bundle observations are focused R&D evidence only.
 
+### Installed Core/Shell rehearsal — 2026-10-14
+
+A disposable app used portable CPython 3.14.5, an exact wheel-installed Core,
+the actual built Shell and retained runtime/dependency licenses. The app assembler
+verified its inputs before and after relocation. Its native installer copied it
+to `~/Applications/Branespace.app`; the rehearsal used a separate bundle identity
+and temporary instance. The user's normal instance was not selected or modified.
+
+This was **R&D, not release qualification**. The actual host was macOS 27.0.1
+arm64 with Safari 27.0.1. The historical public pipeline targets a different
+macOS/Safari coordinate and older source/dependency pins. Its strict dependency
+audit also rejects PDF.js's target-incompatible optional production canvas package.
+That public gate was not weakened or reported as passing. The private integration
+fixture explicitly records `release_qualified: false`, the failed policy check,
+actual build inputs and its source coordinates. Its five correlated inputs pass
+the runtime's existing byte/custody verifier; that is not a public qualification
+receipt or an eligible distributable release. No canonical lock was repinned.
+
+The real interface exposed and resolved these defects:
+
+- The temporary storage-setup surface rejected the real Shell proxy's Host tuple.
+  It now validates the exact private listener Host and protected Shell Host before
+  admitting the existing Origin-bound, expiring, one-use setup grant. Regression
+  coverage rejects wrong or duplicate transport headers before reading the body.
+- A browser connection closed by the server could leave the stable port in
+  `TIME_WAIT`, causing immediate background handover/restart to fail. Installed
+  Shell listeners now enable address reuse on first allocation, subsequent starts
+  and explicit origin replacement. They do not enable port sharing. A real socket
+  regression checks closed-connection reuse and refusal of an active listener.
+- Build preparation could not capture the real Node executable or current source
+  tree, and Vite left an empty temporary directory. Native-tool capture now has an
+  explicit finite larger file bound; ordinary legal files retain their previous
+  bound. Git source capture has a finite aggregate bound and bounded blob batches.
+  Only the known empty Vite directory is removed; nonempty or aliased entries fail.
+
+Observed end-to-end behavior:
+
+1. Safari completed database selection and creation, then paired with normal Core
+   after temporary setup retired. SQLite was the exercised database; this is not
+   a restriction on the database abstraction or evidence for other adapters.
+2. The native **Enable background startup** action settled foreground Core/Shell
+   and started the same instance under launchd. The launcher showed running state.
+3. Quitting the launcher left the service running. Closing and reopening the
+   Safari workspace tab at the saved URL restored authenticated onboarding without
+   a new pairing ceremony. The database retained one active browser binding.
+4. Duplicate service start retained the same supervisor PID. A real HTTP request
+   that actively closed its connection, followed immediately by stop/start, now
+   succeeded at the same origin. Safari recovered after that full restart.
+   Reopening the native app attached to the running service without replacing it.
+
+The disposable LaunchAgent was stopped and unregistered after the checks. The
+app was moved back into its temporary rehearsal workspace. Its database, single
+active browser binding and bounded diagnostic observations were retained there.
+Both rehearsal Safari tabs were closed; unrelated applications and tabs were kept.
+
+Replacing the test Core build correctly refused the previous storage artifact
+admission. Explicit stopped-instance `storage-maintain` admitted the new artifact,
+applied zero migrations and preserved the selected database and browser binding.
+The future updater must compose that existing maintenance lifecycle and explain
+the refusal in the UI; copying a new app over the old one is not an update flow.
+
+The installed app still has no required starter-plugin payload, so onboarding
+stops before model configuration. That screen also contains obsolete guidance
+that registry downloads are unavailable. Bundle/acquire the starter plugins and
+correct that guidance before claiming a complete first-run distribution.
+Full browser-process exit, sleep/wake, OS logout/reboot, clean-machine installation,
+Intel Mac execution, signing/notarization and public qualification were not run.
+
+Focused checks for the setup and build fixes:
+
+```sh
+.venv/bin/python -B -m unittest \
+  tests.integration.governance.authority.test_storage_setup_launch \
+  tests.integration.governance.authority.test_storage_setup_http \
+  tests.integration.governance.authority.test_storage_setup_authority -v
+# 28 passed.
+
+.venv/bin/python -B -m unittest \
+  tests.architecture.governance.test_accepted_identity_storage_adrs \
+  tests.architecture.application.test_desktop_service_boundary \
+  tests.unit.release.web_shell_distribution.test_web_shell_candidate_preparation \
+  tests.unit.release.web_shell_distribution.test_web_shell_acceptance_artifact_workspace -v
+# 43 passed.
+
+.venv/bin/python -B -m unittest \
+  tests.unit.release.legal.test_web_shell_tree_custody \
+  tests.unit.release.web_shell_distribution.test_web_shell_offline_npm \
+  tests.unit.release.foundation.test_release_repository.ExactReleaseRepositoryTests.test_aggregate_limit_is_enforced_before_reading_blob_payloads \
+  tests.unit.release.foundation.test_release_repository.ExactReleaseRepositoryTests.test_source_larger_than_one_capture_is_read_in_bounded_batches \
+  tests.unit.release.foundation.test_release_repository.ExactReleaseRepositoryTests.test_accepts_an_exact_closed_worktree \
+  tests.unit.release.foundation.test_release_repository.ExactReleaseRepositoryTests.test_rejects_assume_unchanged_byte_drift \
+  tests.unit.release.foundation.test_release_repository.ExactReleaseRepositoryTests.test_rejects_ignored_or_untracked_material \
+  tests.unit.release.foundation.test_release_repository.ExactReleaseRepositoryTests.test_rejects_hardlinks_and_non_git_modes -v
+# 11 passed.
+
+.venv/bin/python -B -m unittest \
+  tests.unit.app.runtime.test_web_shell_supervisor \
+  tests.unit.app.runtime.test_web_shell_supervisor_restart_safety \
+  tests.unit.app.development.test_development_supervisor_process.DevelopmentSupervisorProcessTests.test_reusable_development_address_still_refuses_a_live_listener -v
+# 34 passed, including real disposable sockets.
+```
+
+Ruff and diff checks passed. Inventory validation registered nine new test IDs
+across these fixes (18,598 total); the full suite was not executed. The structure
+guard still reports the same eight unrelated baseline violations listed above.
+The touched files and directories remain within hard limits.
+
 ## Following slices
 
-1. Complete the portable runtime/release payload and rehearse the native installation,
-   database selection, browser pairing and background handover with real Core/Shell.
-2. Native visual inspection and sleep/reopen/reboot/update/repair checks against
-   that installed product, then authenticated download scripts and Mac signing.
+1. Include the required starter plugins, repair the onboarding guidance and complete
+   model setup from the installed app. Resolve the public pipeline's host/dependency
+   policy gaps before requesting qualification.
+2. Compose explicit update/storage maintenance and test sleep/reopen/reboot/repair
+   against the installed product, then authenticated download scripts and Mac signing.
 3. Linux startup and Windows installed-runtime portability, then their installers.
 4. Homebrew, Chocolatey and signed APT/DNF distributions sharing installation behavior.
 5. Provider-aware backup/recovery and updates respecting package-manager ownership.
