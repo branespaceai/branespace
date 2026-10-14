@@ -1,0 +1,233 @@
+#!/usr/bin/env python3
+"""Assemble a disposable unsigned Mac app from a prepared exact release.
+
+This is packaging, not a release qualifier, downloader or updater. The caller
+supplies an installed portable runtime and authenticated release inputs. The
+normal installed-release verifier must pass before an app is published.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import platform
+import plistlib
+import shutil
+import stat
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[3]
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+
+from branespace.app.runtime.desktop.application import APP_SCHEMA, RELEASE_FILES  # noqa: E402
+from branespace.app.runtime.desktop.files import (  # noqa: E402
+    DesktopServiceError,
+    directory,
+    json_bytes,
+)
+from branespace.app.runtime.web_shell.installed_core import capture_release_file  # noqa: E402
+
+
+class AppBuildError(ValueError):
+    """An app input or build step did not satisfy the packaging contract."""
+
+
+def check_runtime_tree(root: Path) -> None:
+    directory(root)
+    for path in root.rglob("*"):
+        info = path.lstat()
+        if stat.S_ISLNK(info.st_mode):
+            target = Path(os.readlink(path))
+            if target.is_absolute() or not path.resolve(strict=True).is_relative_to(root):
+                raise AppBuildError("Runtime symlinks must stay inside the portable runtime.")
+        elif not stat.S_ISDIR(info.st_mode) and not stat.S_ISREG(info.st_mode):
+            raise AppBuildError("Runtime contains a nonregular entry.")
+        if info.st_uid != os.getuid() or (not path.is_symlink() and info.st_mode & 0o022):
+            raise AppBuildError("Runtime entries must be owned and not writable by other users.")
+        if stat.S_ISREG(info.st_mode) and info.st_nlink != 1:
+            raise AppBuildError("Runtime contains a hard-linked file.")
+
+
+def _run(command: list[str], *, cwd: Path, environment: dict[str, str], timeout: int) -> bytes:
+    result = subprocess.run(
+        command,
+        cwd=cwd,
+        env=environment,
+        stdin=subprocess.DEVNULL,
+        capture_output=True,
+        timeout=timeout,
+        check=False,
+    )
+    if result.returncode or len(result.stdout) > 8192:
+        phase = (
+            "Native launcher compilation"
+            if command[0] == "/usr/bin/xcrun"
+            else "Exact installed release verification"
+        )
+        raise AppBuildError(f"{phase} failed (exit {result.returncode}).")
+    return result.stdout
+
+
+def verify_app(app: Path, *, environment: dict[str, str], workspace: Path) -> None:
+    resources = app / "Contents/Resources"
+    interpreter = str(resources / "runtime/bin/python3.14")
+    architecture = _run(
+        [interpreter, "-I", "-B", "-c", "import platform; print(platform.machine())"],
+        cwd=workspace,
+        environment=environment,
+        timeout=15,
+    )
+    if architecture.strip() != platform.machine().encode("ascii"):
+        raise AppBuildError("Bundled Python and native launcher architectures differ.")
+    result = _run(
+        [
+            interpreter,
+            "-I",
+            "-B",
+            "-m",
+            "branespace",
+            "shell",
+            "desktop",
+            "verify",
+            "--resources",
+            str(resources),
+            "--home",
+            str(workspace / "unused-instance"),
+        ],
+        cwd=workspace,
+        environment=environment,
+        timeout=90,
+    )
+    if json.loads(result) != {"state": "verified"}:
+        raise AppBuildError("The bundled runtime did not verify the exact installed release.")
+    if (workspace / "unused-instance").exists():
+        raise AppBuildError("Verification unexpectedly initialized an instance.")
+
+
+def build_app(*, runtime: Path, release: Path, expected_digest: str, output: Path) -> None:
+    if sys.platform != "darwin" or platform.machine() not in {"arm64", "x86_64"}:
+        raise AppBuildError("Build each macOS architecture on its matching native host.")
+    if (
+        not output.is_absolute()
+        or output.suffix != ".app"
+        or output.exists()
+        or output.is_symlink()
+    ):
+        raise AppBuildError("Output must be a new absolute .app path.")
+    directory(output.parent)
+    check_runtime_tree(runtime)
+    if output.is_relative_to(runtime) or output.is_relative_to(release):
+        raise AppBuildError("Output must be outside its inputs.")
+    inputs = {
+        name: capture_release_file(release / name, role="desktop release input")
+        for name in RELEASE_FILES.values()
+    }
+    if inputs["shell-compatibility.json"].sha256 != expected_digest:
+        raise AppBuildError("Compatibility record differs from the authenticated digest.")
+    with tempfile.TemporaryDirectory(prefix=".desktop-build-", dir=output.parent) as temporary:
+        workspace = Path(temporary).resolve()
+        app = workspace / output.name
+        resources = app / "Contents/Resources"
+        executable = app / "Contents/MacOS/Branespace"
+        executable.parent.mkdir(parents=True, mode=0o700)
+        resources.mkdir(mode=0o700)
+        (resources / "release").mkdir(mode=0o700)
+        shutil.copytree(runtime, resources / "runtime", symlinks=True)
+        for name, captured in inputs.items():
+            path = resources / "release" / name
+            path.write_bytes(captured.contents)
+            path.chmod(0o600)
+        manifest = resources / "desktop.json"
+        manifest.write_bytes(
+            json_bytes({"schema": APP_SCHEMA, "compatibility_sha256": expected_digest})
+        )
+        manifest.chmod(0o600)
+        # Licenses and notices supplied inside the runtime/release stay intact.
+        environment = {
+            "HOME": str(workspace),
+            "PATH": "/usr/bin:/bin:/usr/sbin:/sbin",
+            "TMPDIR": str(workspace),
+            "CLANG_MODULE_CACHE_PATH": str(workspace / "clang-cache"),
+            "SWIFT_MODULECACHE_PATH": str(workspace / "swift-cache"),
+        }
+        _run(
+            [
+                "/usr/bin/xcrun",
+                "swiftc",
+                "-swift-version",
+                "5",
+                "-O",
+                "-framework",
+                "AppKit",
+                str(Path(__file__).with_name("DesktopApp.swift")),
+                "-o",
+                str(executable),
+            ],
+            cwd=workspace,
+            environment=environment,
+            timeout=120,
+        )
+        (app / "Contents/Info.plist").write_bytes(
+            plistlib.dumps(
+                {
+                    "CFBundleIdentifier": "ai.branespace.desktop",
+                    "CFBundleName": "Branespace",
+                    "CFBundleDisplayName": "Branespace",
+                    "CFBundleExecutable": "Branespace",
+                    "CFBundlePackageType": "APPL",
+                    "CFBundleVersion": "1",
+                    "CFBundleShortVersionString": "0.1.0",
+                    "NSHighResolutionCapable": True,
+                    "LSMinimumSystemVersion": "13.0",
+                    "NSPrincipalClass": "NSApplication",
+                }
+            )
+        )
+        verify_app(app, environment=environment, workspace=workspace)
+        # Relocation must not retain a virtualenv or build-directory dependency.
+        relocated = workspace / "relocated"
+        relocated.mkdir(mode=0o700)
+        moved = relocated / app.name
+        app.rename(moved)
+        verify_app(moved, environment=environment, workspace=workspace)
+        output.mkdir(mode=0o700)  # Exclusive reservation; never replace an app.
+        try:
+            (moved / "Contents").rename(output / "Contents")
+        except BaseException:
+            output.rmdir()
+            raise
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--runtime", type=Path, required=True)
+    parser.add_argument("--release", type=Path, required=True)
+    parser.add_argument("--expected-compatibility-sha256", required=True)
+    parser.add_argument("--output", type=Path, required=True)
+    args = parser.parse_args()
+    try:
+        build_app(
+            runtime=args.runtime,
+            release=args.release,
+            expected_digest=args.expected_compatibility_sha256,
+            output=args.output,
+        )
+    except AppBuildError as error:
+        print(f"App assembly failed: {error} No app was published.", file=sys.stderr)
+        return 1
+    except DesktopServiceError, OSError, ValueError, subprocess.SubprocessError:
+        print("App assembly failed; no verified app was published.", file=sys.stderr)
+        return 1
+    print(
+        "App assembled and relocated successfully. Signing and release qualification remain separate."
+    )
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

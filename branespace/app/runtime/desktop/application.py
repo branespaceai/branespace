@@ -1,0 +1,153 @@
+"""Interactive native application composition; the login runner stays quiet."""
+
+from __future__ import annotations
+
+import re
+import sys
+from collections.abc import Callable
+from pathlib import Path
+
+from branespace.app.runtime.storage.selection import select_core_storage
+from branespace.app.runtime.web_shell.control import (
+    WebShellControlRequest,
+    WebShellControlUnavailableError,
+    request_installed_runtime_control,
+)
+from branespace.app.runtime.web_shell.processes import WebShellLaunchSpec
+from branespace.app.runtime.web_shell.supervisor import wait_for_web_shell_runtime_exit
+from branespace.bootstrap.home.installed_runtime import load_installed_runtime_metadata
+
+from . import management
+from .files import DesktopServiceError, directory, read_json
+from .selection import ServicePaths, load, select
+
+APP_SCHEMA = "branespace.desktop_app.v1"
+RELEASE_FILES = {
+    "compatibility_record_path": "shell-compatibility.json",
+    "compatibility_lock_path": "compatibility-lock.json",
+    "shell_archive_path": "shell.tar.gz",
+    "core_wheel_path": "core.whl",
+    "integration_contract_path": "integration-contract.md",
+}
+
+
+def app_spec(resources: Path, home: Path) -> WebShellLaunchSpec:
+    """Read inert bundle coordinates. This is not download authentication."""
+    directory(resources)
+    value = read_json(resources / "desktop.json")
+    if (
+        set(value) != {"schema", "compatibility_sha256"}
+        or value["schema"] != APP_SCHEMA
+        or type(value["compatibility_sha256"]) is not str
+        or not re.fullmatch(r"sha256:[0-9a-f]{64}", value["compatibility_sha256"])
+    ):
+        raise DesktopServiceError("invalid_app_bundle")
+    # A copied virtualenv would retain an external base Python. Both the actual
+    # interpreter and prefix must belong to this app's portable runtime.
+    runtime = resources / "runtime"
+    if (
+        Path(sys.executable).absolute() != runtime / "bin/python3.14"
+        or Path(sys.base_prefix).resolve() != runtime.resolve()
+        or Path(sys.prefix).resolve() != runtime.resolve()
+    ):
+        raise DesktopServiceError("app_runtime_unavailable")
+    return WebShellLaunchSpec(
+        **{field: resources / "release" / name for field, name in RELEASE_FILES.items()},
+        expected_compatibility_record_sha256=value["compatibility_sha256"],
+        app_home=home,
+    )
+
+
+def require_same_selection(paths: ServicePaths, spec: WebShellLaunchSpec) -> bool:
+    try:
+        selected = load(paths)
+    except FileNotFoundError:
+        return False
+    selected.require_runtime()
+    if selected.spec != spec:
+        raise DesktopServiceError("registration_changed")
+    return True
+
+
+def observation(paths: ServicePaths, spec: WebShellLaunchSpec) -> dict[str, object]:
+    """Status never initializes storage or opens the selected database."""
+    if require_same_selection(paths, spec):
+        result = management.status(paths)
+        return {key: result[key] for key in ("state", "reason", "start_at_login")}
+    origin = running_origin(paths)
+    config = paths.home / "config"
+    metadata = (
+        load_installed_runtime_metadata(paths.home)
+        if config.exists() or config.is_symlink()
+        else None
+    )
+    if origin:
+        state = "foreground"
+    elif metadata is not None and metadata.initial_pairing_issued:
+        state = "prepared"
+    else:
+        state = "setup_required"
+    return {"state": state, "reason": "", "start_at_login": False}
+
+
+def running_origin(paths: ServicePaths) -> str | None:
+    try:
+        result = request_installed_runtime_control(
+            paths.home, WebShellControlRequest.create("status")
+        )
+    except WebShellControlUnavailableError:
+        return None
+    return result.shell_origin if result.state == "ok" else None
+
+
+def open_running(
+    paths: ServicePaths, spec: WebShellLaunchSpec, *, open_url: Callable[[str], None]
+) -> bool:
+    origin = (
+        management.start(paths)["origin"]
+        if require_same_selection(paths, spec)
+        else running_origin(paths)
+    )
+    if origin is None:
+        return False
+    open_url(origin)
+    return True
+
+
+def enable_background(paths: ServicePaths, spec: WebShellLaunchSpec) -> dict[str, object]:
+    """An explicit native Finish action settles first launch, then registers it.
+
+    An issued URL is insufficient: require a committed active browser binding
+    before invalidating the initial launch's ephemeral pairing authority.
+    """
+    if require_same_selection(paths, spec):
+        return management.start(paths)
+    selected = select(spec)  # Exact release and prepared identity before any stop.
+    metadata = load_installed_runtime_metadata(paths.home)
+    assert metadata is not None
+    store = select_core_storage(paths.home).browser_binding_storage()
+    bindings = store.list_for_installation(selected.installation_id)
+    if not any(
+        binding.installation_id == selected.installation_id
+        and binding.shell_origin == metadata.shell_origin
+        and binding.lifecycle_state == "active"
+        for binding in bindings
+    ):
+        raise DesktopServiceError("browser_pairing_required")
+    stop_foreground(paths)
+    # A competing operator must not turn this Finish into a different install.
+    selected.require_home()
+    return management.install(paths, spec)
+
+
+def stop_foreground(paths: ServicePaths) -> None:
+    if running_origin(paths) is None:
+        # A ready endpoint can disappear before the runtime lock is released.
+        wait_for_web_shell_runtime_exit(paths.home)
+        return
+    result = request_installed_runtime_control(
+        paths.home, WebShellControlRequest.create("shutdown")
+    )
+    if result.state != "ok":
+        raise DesktopServiceError("service_stop_unverified")
+    wait_for_web_shell_runtime_exit(paths.home)

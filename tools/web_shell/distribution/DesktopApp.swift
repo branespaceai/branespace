@@ -1,0 +1,355 @@
+import AppKit
+
+// Presentation only. Python owns release verification and the existing native
+// lifecycle; this process never sees a pairing URL or database credentials.
+final class DesktopApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
+    private var window: NSWindow!
+    private let heading = NSTextField(labelWithString: "Welcome to Branespace")
+    private let detail = NSTextField(wrappingLabelWithString: "")
+    private let location = NSTextField(wrappingLabelWithString: "")
+    private var openButton: NSButton!
+    private var enableButton: NSButton!
+    private var pairButton: NSButton!
+    private var stopButton: NSButton!
+    private var chooseButton: NSButton!
+    private var installButton: NSButton!
+    private var timer: Timer?
+    private var polling = false
+    private var busy = false
+    private var foreground: Process?
+    private var stoppingForeground = false
+    private var quitting = false
+    private var state = "loading"
+    private var startAtLogin = false
+    private var firstObservation = true
+    private var home: URL {
+        let saved = UserDefaults.standard.string(forKey: "instanceHome")
+        return saved.map { URL(fileURLWithPath: $0) }
+            ?? FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".branespace")
+    }
+    private var resources: URL { Bundle.main.resourceURL! }
+    private var destination: URL {
+        FileManager.default.homeDirectoryForCurrentUser
+            .appendingPathComponent("Applications/Branespace.app")
+    }
+    private var installed: Bool {
+        Bundle.main.bundleURL.standardizedFileURL == destination.standardizedFileURL
+    }
+
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        NSApp.setActivationPolicy(.regular)
+        let menu = NSMenu()
+        let item = NSMenuItem()
+        let appMenu = NSMenu()
+        appMenu.addItem(withTitle: "Quit Branespace", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
+        item.submenu = appMenu
+        menu.addItem(item)
+        NSApp.mainMenu = menu
+
+        window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 580, height: 390),
+                          styleMask: [.titled, .closable, .miniaturizable], backing: .buffered, defer: false)
+        window.title = "Branespace"
+        window.delegate = self
+        window.isReleasedWhenClosed = false
+        let view = window.contentView!
+        heading.font = .systemFont(ofSize: 26, weight: .semibold)
+        detail.font = .systemFont(ofSize: 14)
+        location.font = .systemFont(ofSize: 11)
+        location.textColor = .secondaryLabelColor
+        location.maximumNumberOfLines = 2
+        openButton = button("Open Branespace", #selector(openBranespace))
+        openButton.keyEquivalent = "\r"
+        enableButton = button("Enable background startup", #selector(enableBackground))
+        pairButton = button("Pair this browser…", #selector(pairBrowser))
+        stopButton = button("Stop Branespace…", #selector(stopBranespace))
+        chooseButton = button("Choose instance…", #selector(chooseInstance))
+        installButton = button("Install in Applications", #selector(installApp))
+        let actions = NSStackView(views: [openButton, enableButton])
+        actions.orientation = .horizontal
+        actions.spacing = 10
+        let controls = NSStackView(views: [pairButton, stopButton, chooseButton])
+        controls.orientation = .horizontal
+        controls.spacing = 8
+        let stack = NSStackView(views: [heading, detail, actions, installButton, controls, location])
+        stack.orientation = .vertical
+        stack.alignment = .leading
+        stack.spacing = 22
+        stack.translatesAutoresizingMaskIntoConstraints = false
+        view.addSubview(stack)
+        NSLayoutConstraint.activate([
+            stack.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 28),
+            stack.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -28),
+            stack.topAnchor.constraint(equalTo: view.topAnchor, constant: 28),
+            detail.widthAnchor.constraint(equalTo: stack.widthAnchor),
+            location.widthAnchor.constraint(equalTo: stack.widthAnchor)
+        ])
+        window.center()
+        window.makeKeyAndOrderFront(nil)
+        NSApp.activate(ignoringOtherApps: true)
+        render()
+        if installed { refresh() }
+        timer = Timer.scheduledTimer(withTimeInterval: 2, repeats: true) { [weak self] _ in self?.refresh() }
+    }
+
+    private func button(_ title: String, _ action: Selector) -> NSButton {
+        NSButton(title: title, target: self, action: action)
+    }
+
+    private func render(_ reason: String = "") {
+        location.stringValue = "Instance: " + home.path
+        installButton.isHidden = installed
+        openButton.isHidden = !installed
+        enableButton.isHidden = !installed || startAtLogin || !["foreground", "prepared"].contains(state)
+        openButton.isEnabled = !busy && !["loading", "starting", "setting_up"].contains(state)
+        enableButton.isEnabled = !busy
+        pairButton.isEnabled = installed && !busy && ["running", "foreground"].contains(state)
+        stopButton.isEnabled = installed && !busy && (["running", "foreground", "starting"].contains(state) || foreground?.isRunning == true)
+        chooseButton.isEnabled = !busy && foreground?.isRunning != true
+        openButton.title = state == "setup_required" ? "Set up Branespace" : "Open Branespace"
+        if !installed {
+            heading.stringValue = "Install Branespace"
+            detail.stringValue = "Install this app in your Applications folder before setting up your instance. Python is included. Your instance data stays outside the app."
+        } else if busy {
+            heading.stringValue = "Getting Branespace ready"
+            detail.stringValue = "Please wait. Complete database setup in your browser if it opens."
+        } else {
+            switch state {
+            case "setup_required":
+                heading.stringValue = "Welcome to Branespace"
+                detail.stringValue = "Set up your instance in your browser and choose its database. Then return here to enable background startup."
+            case "foreground", "prepared":
+                heading.stringValue = "Finish setting up"
+                detail.stringValue = "Complete browser pairing, then enable background startup. Branespace will restart once and reconnect your workspace."
+            case "running":
+                heading.stringValue = "Branespace is running"
+                detail.stringValue = "Your workspace is ready in your browser. You can close this app; Branespace will keep running and start when you sign in to your Mac."
+            case "setting_up":
+                heading.stringValue = "Complete setup in your browser"
+                detail.stringValue = "Choose your database and finish pairing. Keep this app open until you enable background startup."
+            case "stopped":
+                heading.stringValue = "Branespace is stopped"
+                detail.stringValue = "Open your workspace to start it again. Background startup remains enabled for your next Mac login."
+            case "starting", "loading":
+                heading.stringValue = "Checking Branespace"
+                detail.stringValue = "Checking the selected instance and its background service."
+            default:
+                heading.stringValue = "Branespace needs attention"
+                detail.stringValue = message(reason)
+            }
+        }
+    }
+
+    private func message(_ reason: String) -> String {
+        switch reason {
+        case "browser_pairing_required":
+            return "Finish pairing in the browser first. If the link expired, choose Pair this browser and try again."
+        case "registration_changed", "installation_changed":
+            return "This app does not match the registered instance. Open the matching installed app before changing its service. Your data has been retained."
+        case "service_start_unverified", "service_stop_unverified", "service_operation_unverified":
+            return "The operation has not been confirmed. Check the instance status before retrying. Your data has been retained."
+        case "invalid_app_bundle", "app_runtime_unavailable":
+            return "This app is incomplete or its Python runtime is unavailable. Install a complete Branespace app."
+        default:
+            return "Branespace could not complete the operation. Check that its release files and selected database are available, then open it to retry. Your data has been retained."
+        }
+    }
+
+    private func process(_ action: String) -> Process {
+        let task = Process()
+        task.executableURL = resources.appendingPathComponent("runtime/bin/python3.14")
+        task.arguments = ["-I", "-B", "-m", "branespace", "shell", "desktop", action,
+                          "--resources", resources.path, "--home", home.path]
+        task.currentDirectoryURL = URL(fileURLWithPath: "/")
+        task.environment = ["HOME": FileManager.default.homeDirectoryForCurrentUser.path,
+                            "PATH": "/usr/bin:/bin:/usr/sbin:/sbin"]
+        task.standardInput = FileHandle.nullDevice
+        task.standardError = FileHandle.nullDevice
+        return task
+    }
+
+    private func request(_ action: String, completion: @escaping ([String: Any]) -> Void) {
+        let task = process(action)
+        let pipe = Pipe()
+        task.standardOutput = pipe
+        DispatchQueue.global().async {
+            var reply: [String: Any] = ["state": "needs_attention", "reason": "operation_failed"]
+            do {
+                try task.run()
+                // Only the closed JSON observation is displayed, never raw output.
+                var data = Data()
+                while let chunk = try pipe.fileHandleForReading.read(upToCount: 4096), !chunk.isEmpty {
+                    data.append(chunk)
+                    if data.count > 8192 { throw CocoaError(.fileReadTooLarge) }
+                }
+                task.waitUntilExit()
+                if let value = try JSONSerialization.jsonObject(with: data) as? [String: Any] { reply = value }
+            } catch { /* A closed error, not exception text, reaches the window. */ }
+            try? pipe.fileHandleForReading.close()
+            let result = reply
+            DispatchQueue.main.async { completion(result) }
+        }
+    }
+
+    private func refresh() {
+        guard installed, !polling, !busy, !quitting else { return }
+        polling = true
+        let requestedHome = home
+        request("status") { reply in
+            self.polling = false
+            guard self.home == requestedHome else { self.refresh(); return }
+            guard !self.busy else { return }
+            self.state = reply["state"] as? String ?? "needs_attention"
+            if ["setup_required", "prepared"].contains(self.state) && self.foreground?.isRunning == true {
+                self.state = "setting_up"
+            }
+            self.startAtLogin = reply["start_at_login"] as? Bool ?? false
+            self.render(reply["reason"] as? String ?? "")
+            let reopen = self.firstObservation && self.startAtLogin && ["running", "stopped"].contains(self.state)
+            self.firstObservation = false
+            if reopen { self.openBranespace() }
+        }
+    }
+
+    @objc private func openBranespace() {
+        guard !busy, !["loading", "starting", "setting_up"].contains(state) else { return }
+        if startAtLogin || foreground?.isRunning == true {
+            perform("open")
+            return
+        }
+        let task = process("open")
+        task.standardOutput = FileHandle.nullDevice
+        task.terminationHandler = { finished in
+            DispatchQueue.main.async {
+                self.foreground = nil
+                if self.stoppingForeground {
+                    self.stoppingForeground = false
+                    self.busy = false
+                }
+                if finished.terminationStatus != 0 && !self.quitting {
+                    self.showError("Branespace could not open", "Check the release files and selected database, then try again. No database fallback was selected.")
+                }
+                self.refresh()
+            }
+        }
+        do {
+            try task.run()
+            foreground = task
+            state = "starting"
+            render()
+            openButton.isEnabled = false
+        } catch { showError("Branespace could not open", message("app_runtime_unavailable")) }
+    }
+
+    private func perform(_ action: String) {
+        guard !busy else { return }
+        busy = true
+        render()
+        request(action) { reply in
+            self.busy = false
+            if reply["state"] as? String == "needs_attention" {
+                self.showError("Branespace needs attention", self.message(reply["reason"] as? String ?? ""))
+            }
+            self.refresh()
+        }
+    }
+
+    @objc private func enableBackground() { perform("enable") }
+
+    @objc private func pairBrowser() {
+        if confirm("Pair this browser?", "This grants this browser profile access to the selected local instance.", "Pair browser") { perform("pair") }
+    }
+
+    @objc private func stopBranespace() {
+        guard !busy else { return }
+        guard confirm("Stop Branespace?", "The workspace will be unavailable until you open it again. Current work will be settled before shutdown.", "Stop Branespace") else { return }
+        if foreground?.isRunning == true && ["starting", "setting_up"].contains(state) {
+            stoppingForeground = true
+            busy = true
+            render()
+            foreground?.terminate()  // SIGTERM unwinds the owned first-run launcher.
+        } else { perform("stop") }
+    }
+
+    @objc private func chooseInstance() {
+        let panel = NSOpenPanel()
+        panel.title = "Choose a Branespace instance folder"
+        panel.message = "Choose an existing instance, or create a new empty folder for database setup."
+        panel.canChooseDirectories = true
+        panel.canChooseFiles = false
+        panel.canCreateDirectories = true
+        panel.allowsMultipleSelection = false
+        if panel.runModal() == .OK, let url = panel.url {
+            UserDefaults.standard.set(url.standardizedFileURL.path, forKey: "instanceHome")
+            state = "loading"
+            render()
+            refresh()
+        }
+    }
+
+    @objc private func installApp() {
+        let files = FileManager.default
+        guard !files.fileExists(atPath: destination.path) else {
+            showError("Branespace is already installed", "Open the existing app in your Applications folder. This installer will not overwrite a running or differently registered release.")
+            return
+        }
+        let staging = destination.deletingLastPathComponent().appendingPathComponent(".Branespace-" + UUID().uuidString + ".app")
+        do {
+            try files.createDirectory(at: destination.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try files.copyItem(at: Bundle.main.bundleURL, to: staging)
+            try files.moveItem(at: staging, to: destination) // No replace; preserves quarantine.
+            NSWorkspace.shared.openApplication(at: destination, configuration: .init()) { _, error in
+                DispatchQueue.main.async {
+                    if error != nil { self.showError("Installed, but could not open", "Open Branespace from your Applications folder.") }
+                    else { NSApp.terminate(nil) }
+                }
+            }
+        } catch {
+            try? files.removeItem(at: staging)
+            showError("Installation could not finish", "Check that your Applications folder is writable. Existing apps and instance data were retained.")
+        }
+    }
+
+    private func confirm(_ title: String, _ text: String, _ action: String) -> Bool {
+        let alert = NSAlert()
+        alert.messageText = title
+        alert.informativeText = text
+        alert.addButton(withTitle: action)
+        alert.addButton(withTitle: "Cancel")
+        return alert.runModal() == .alertFirstButtonReturn
+    }
+
+    private func showError(_ title: String, _ text: String) {
+        let alert = NSAlert()
+        alert.messageText = title
+        alert.informativeText = text
+        alert.runModal()
+    }
+
+    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        if busy { return .terminateCancel }
+        guard let task = foreground, task.isRunning else { return .terminateNow }
+        guard confirm("Stop first-time setup?", "Background startup is not enabled yet. Closing this app will stop this first-run workspace; its data will be kept.", "Stop and close") else { return .terminateCancel }
+        quitting = true
+        task.terminate()
+        DispatchQueue.global().async {
+            task.waitUntilExit()
+            DispatchQueue.main.async { NSApp.reply(toApplicationShouldTerminate: true) }
+        }
+        return .terminateLater
+    }
+
+    func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }
+    func windowShouldClose(_ sender: NSWindow) -> Bool {
+        NSApp.terminate(nil)
+        return false
+    }
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows: Bool) -> Bool {
+        window.makeKeyAndOrderFront(nil)
+        if installed { openBranespace() }
+        return true
+    }
+}
+
+let delegate = DesktopApp()
+NSApplication.shared.delegate = delegate
+NSApplication.shared.run()

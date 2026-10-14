@@ -383,7 +383,8 @@ def _run_serve(args, *, server_runner, app_home, plugin_source_roots, setup):
 def owns_native_runtime_admission(args: argparse.Namespace) -> bool:
     """Native owners compose admission; lifecycle controls do not open storage."""
     return (args.command == "serve" and getattr(args, "shell_url", None) is not None) or (
-        args.command == "shell" and getattr(args, "shell_command", None) in {"launch", "service"}
+        args.command == "shell"
+        and getattr(args, "shell_command", None) in {"launch", "service", "desktop"}
     )
 
 

@@ -1,0 +1,102 @@
+"""Small closed interface used by the bundled macOS application."""
+
+from __future__ import annotations
+
+import json
+import signal
+from pathlib import Path
+
+from branespace.app.runtime.desktop import application, management, runner
+from branespace.app.runtime.desktop.files import DesktopServiceError
+from branespace.app.runtime.desktop.selection import paths_for
+from branespace.app.runtime.web_shell.release_custody import verify_web_shell_release
+from branespace.app.runtime.web_shell.supervisor import launch_web_shell
+from branespace.bootstrap.home.paths import resolve_home
+
+_REASONS = frozenset(
+    {
+        "invalid_app_bundle",
+        "app_runtime_unavailable",
+        "registration_changed",
+        "installation_changed",
+        "browser_pairing_required",
+        "service_needs_attention",
+        "service_busy",
+        "service_start_unverified",
+        "service_stop_unverified",
+        "service_operation_unverified",
+        "foreground_runtime_active",
+    }
+)
+
+
+def register_app_parser(commands, *, add_home_argument) -> None:
+    parser = commands.add_parser("desktop", help="Private interface for the macOS application.")
+    parser.add_argument("action", choices=("verify", "status", "open", "enable", "stop", "pair"))
+    parser.add_argument("--resources", type=Path, required=True)
+    add_home_argument(parser)
+    parser.set_defaults(func=run_app_command)
+
+
+def run_app_command(args) -> int:
+    from branespace.app.cli.commands.common.web_shell import (
+        _open_browser_url,
+        _open_trusted_launch,
+        run_web_shell_pair,
+    )
+
+    previous = signal.signal(signal.SIGTERM, runner._terminate)
+    try:
+        paths = paths_for(resolve_home(args.home))
+        spec = application.app_spec(args.resources, paths.home)
+        if args.action == "verify":
+            verify_web_shell_release(
+                **{key: getattr(spec, key) for key in application.RELEASE_FILES},
+                expected_compatibility_record_sha256=spec.expected_compatibility_record_sha256,
+            )
+            result = {"state": "verified"}
+        elif args.action == "status":
+            result = application.observation(paths, spec)
+        elif args.action == "open":
+            if not application.open_running(
+                paths, spec, open_url=lambda url: _open_browser_url(url, browser="default")
+            ):
+                code = launch_web_shell(
+                    spec,
+                    trusted_launch_sink=lambda launch: _open_trusted_launch(
+                        launch, browser="default"
+                    ),
+                    setup_launch_sink=lambda url: _open_browser_url(url, browser="default"),
+                )
+                if code:
+                    raise DesktopServiceError("startup_failed")
+            result = {"state": "opened"}
+        elif args.action == "enable":
+            application.enable_background(paths, spec)
+            result = application.observation(paths, spec)
+        elif args.action == "pair":
+            args.browser = "default"
+            if run_web_shell_pair(args):
+                raise DesktopServiceError("pairing_unavailable")
+            result = {"state": "pairing_opened"}
+        else:
+            if application.require_same_selection(paths, spec):
+                management.stop(paths)
+            else:
+                application.stop_foreground(paths)
+            result = {"state": "stopped"}
+        print(json.dumps(result, separators=(",", ":")))
+        return 0
+    except KeyboardInterrupt:
+        print('{"state":"stopped"}')
+        return 0
+    except Exception as error:
+        # No exception payloads, URLs, database details or credentials cross the
+        # native UI protocol. Logs from child processes are not a UI contract.
+        reason = str(error) if isinstance(error, DesktopServiceError) else "operation_failed"
+        if reason not in _REASONS:
+            reason = "operation_failed"
+        print(json.dumps({"state": "needs_attention", "reason": reason}))
+        return 1
+    finally:
+        signal.signal(signal.SIGTERM, previous)

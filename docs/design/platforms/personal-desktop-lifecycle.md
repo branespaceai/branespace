@@ -24,8 +24,8 @@ Native commands cover install, start, status, open, stop and remove. Open waits
 for verified local control readiness and opens only the stable origin. Stop
 unloads this login session's job; the registration still starts at the next login.
 Remove unregisters only owned files and never deletes the Core home or bindings.
-First-run setup, a clickable application launcher, download scripts and package
-manager integration follow this slice.
+The native app slice below composes first-run setup and these controls. Download
+scripts and package-manager integration remain subsequent work.
 
 ## Native commands
 
@@ -72,8 +72,8 @@ Its private selection and bounded operational state live under
 `~/Library/Application Support/branespace/desktop/<label>/`. They contain no browser
 credentials. No system daemon, elevated identity or startup-before-login is installed.
 If macOS disables the background item, re-enable it through macOS settings;
-the command does not override that OS choice. This first slice has no graphical
-service-status or repair launcher.
+the command does not override that OS choice. The native application below adds
+graphical status and explicit retry; it does not add automatic repair or updates.
 
 ## Observable checks
 
@@ -150,10 +150,125 @@ Ruff lint and formatting checks passed on all touched Python files. Test invento
 discovery/validation registered the 33 new test IDs without executing the full suite.
 `git diff --check` passed. This is focused R&D evidence, not release qualification.
 
+## Second slice: native macOS application — R&D
+
+The native AppKit window is presentation over the existing installed supervisor
+and login service. It adds no kernel service or new authority. Its private
+`shell desktop` interface passes only closed status/reason values to the window;
+the window never receives pairing links, browser keys or database credentials.
+
+The intended first-run path is:
+
+1. Open the downloaded app and install it in `~/Applications/Branespace.app`.
+   Installation copies without replacing an existing app and preserves macOS
+   quarantine. Instance data is kept outside the app.
+2. Use the default `~/.branespace` instance or choose an instance folder. Start
+   setup to select the database through the existing browser setup surface.
+3. Complete browser pairing, then choose **Enable background startup**. This
+   explicit action settles the first foreground supervisor and registers/starts
+   the same release and instance under launchd. It refuses the transition until
+   the selected database reports a committed, active binding for this exact
+   installation and origin. Merely issuing the initial pairing URL is insufficient.
+4. Subsequent app opens start/attach to the registered service and open the stable
+   non-secret browser address. Closing the app leaves that service running.
+   Before background startup is enabled, closing explicitly stops first-run setup.
+
+The app also exposes explicit browser pairing, stop and instance selection.
+Database failure cannot select SQLite or another database. Changed release or
+installation identity cannot silently replace a saved registration. An uncertain
+shutdown cannot trigger background registration or an automatic retry.
+
+### Packaging interface
+
+`tools/web_shell/distribution/desktop_app.py` assembles an unsigned `.app` from an
+already prepared portable CPython runtime containing the exact installed Core and
+its dependencies, plus the five exact release inputs. It runs the existing release
+verifier using the bundled interpreter, relocates the app, and verifies again
+before publishing the output. A copied virtualenv with an external base Python,
+escaping runtime symlinks, hard links and existing output are rejected. Runtime
+and release licenses/notices are retained. This tool does not download dependencies,
+qualify a release, create receipts, authenticate a new release channel or update
+an existing app.
+
+The release-input directory must contain `shell-compatibility.json`,
+`compatibility-lock.json`, `shell.tar.gz`, `core.whl` and `integration-contract.md`.
+The compatibility digest is supplied separately from the authenticated release.
+The app currently adds no plugin source roots; packages/providers required for
+the intended database choices must be available through the existing admitted
+installation/setup paths before claiming a complete distribution.
+
+```sh
+.venv/bin/python tools/web_shell/distribution/desktop_app.py \
+  --runtime /absolute/prepared-portable-python \
+  --release /absolute/exact-release-inputs \
+  --expected-compatibility-sha256 'sha256:<authenticated-record-digest>' \
+  --output /absolute/new/Branespace.app
+```
+
+Build separately on the matching Mac architecture. Native AppKit supplies a
+clickable UI without adding a cross-platform GUI dependency to Core. The product
+runtime has no Xcode, Node, checkout or separately installed Python requirement;
+the packaging host needs Xcode command-line tools. The existing exact release
+envelope remains enforced; this slice does not broaden supported OS/Python versions.
+
+### Focused observations — 2026-10-14
+
+The Swift window compiled with the native macOS toolchain. Portable CPython 3.14.5
+for arm64 was acquired from the [official upstream release](https://github.com/astral-sh/python-build-standalone/releases/tag/20260602)
+using its published SHA-256
+`3a0373cc39fefd494754ef555267f245c720cddbaaabf63a7c9a4269f1e56532`.
+Its isolated interpreter imported SSL and SQLite before and after relocation to
+a path containing spaces; its prefix remained inside that runtime.
+
+A disposable, deliberately unqualified app fixture used the portable interpreter
+and copies of current development Core/dependencies. Its real CLI initially
+exposed a fresh-home status bug: checking status attempted to read a nonexistent
+configuration directory. The fixed path reports `setup_required` without creating
+the home. The same fixture refused release verification with a closed error and
+empty stderr. This was not a qualified or published Core/Shell app.
+
+Focused regression checks cover committed pairing before handover, selected
+database unavailability, uncertain stop, changed release, portable runtime custody,
+status without storage admission and no-overwrite packaging. The actual assembler
+also refused deliberately invalid release inputs without publishing an app.
+
+Native visual inspection was attempted but the desktop-control connection timed
+out. The full valid-bundle assembly, first-run browser-to-service transition,
+reboot/login, Intel Mac behavior, Developer ID signing and notarization remain
+unverified. No public download or curl installer is published by this slice.
+
+Validation commands for this slice:
+
+```sh
+.venv/bin/python -m unittest \
+  tests.unit.app.desktop.test_application \
+  tests.unit.release.web_shell_distribution.test_desktop_app \
+  tests.unit.app.desktop.test_cli \
+  tests.unit.app.desktop.test_management \
+  tests.unit.app.development.test_storage_runtime_admission \
+  tests.architecture.application.test_desktop_service_boundary \
+  tests.unit.app.cli.test_web_shell_cli -q
+# 57 passed.
+
+xcrun swiftc -swift-version 5 -O -framework AppKit \
+  tools/web_shell/distribution/DesktopApp.swift \
+  -module-cache-path /private/tmp/branespace-desktop-rnd-20261014/swift-cache \
+  -o /private/tmp/branespace-desktop-rnd-20261014/Branespace-final
+# Compiled successfully; this does not prove interactive UI behavior.
+```
+
+Ruff lint/formatting passed on the seven touched Python files. Inventory discovery
+registered 17 new tests (18,589 total) without running the full suite. The structure
+guard still reports the same eight unrelated baseline violations listed above;
+the touched paths conform. `git diff --check` passed. Temporary native compilation,
+portable-runtime and invalid-bundle observations are focused R&D evidence only.
+
 ## Following slices
 
-1. Clean macOS installation with runtime acquisition, onboarding and native launcher.
-2. Sleep/reopen/reboot/update/repair checks against the installed product.
+1. Complete the portable runtime/release payload and rehearse the native installation,
+   database selection, browser pairing and background handover with real Core/Shell.
+2. Native visual inspection and sleep/reopen/reboot/update/repair checks against
+   that installed product, then authenticated download scripts and Mac signing.
 3. Linux startup and Windows installed-runtime portability, then their installers.
 4. Homebrew, Chocolatey and signed APT/DNF distributions sharing installation behavior.
 5. Provider-aware backup/recovery and updates respecting package-manager ownership.

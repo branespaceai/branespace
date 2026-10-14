@@ -116,6 +116,9 @@ def register_web_shell_parsers(
         add_home_argument=add_home_argument,
         add_plugin_source_roots_argument=add_plugin_source_roots_argument,
     )
+    from branespace.app.cli.commands.desktop.application import register_app_parser
+
+    register_app_parser(shell_commands, add_home_argument=add_home_argument)
 
 
 def add_release_arguments(parser, *, add_home_argument, add_plugin_source_roots_argument) -> None:
