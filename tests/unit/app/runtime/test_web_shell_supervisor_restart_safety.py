@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import os
 import tempfile
 import threading
 import unittest
@@ -50,9 +49,8 @@ class WebShellSupervisorRestartSafetyTests(unittest.TestCase):
             restarted_shell = _sleeping_child("Shell")
             shell_listener = _FakeListener(49152)
             core_listener = _FakeListener(49153)
-            lock_read, lock_write = os.pipe()
-            os.close(lock_read)
             spec = _spec(root)
+            runtime_lock = self.enterContext(_acquire_installed_runtime_lock(spec.app_home))
             storage_runtime_gate = personal_storage_runtime(spec.app_home)
             storage_runtime_gate.__enter__()
             session = WebShellSession(
@@ -61,7 +59,7 @@ class WebShellSupervisorRestartSafetyTests(unittest.TestCase):
                 runtime_parent=runtime_parent,
                 core_listener=core_listener,
                 shell_listener=shell_listener,
-                runtime_lock_descriptor=lock_write,
+                runtime_lock=runtime_lock,
                 control_listener=_FakeControlListener(),
                 shell_origin=shell_origin,
                 spec=spec,
@@ -228,7 +226,8 @@ class WebShellSupervisorRestartSafetyTests(unittest.TestCase):
         session._core_listener.close.assert_called_once_with()
         session._shell_listener.close.assert_called_once_with()
         session._materialized.close.assert_called_once_with()
-        close.assert_called_once_with(session._runtime_lock_descriptor)
+        session._runtime_lock.close.assert_called_once_with()
+        close.assert_not_called()
         chmod.assert_called_once_with(session._runtime_parent, 0o700)
         rmdir.assert_called_once_with(session._runtime_parent)
 
@@ -313,7 +312,8 @@ class WebShellSupervisorRestartSafetyTests(unittest.TestCase):
         session._core_listener.close.assert_called_once_with()
         session._shell_listener.close.assert_called_once_with()
         session._materialized.close.assert_called_once_with()
-        close.assert_called_once_with(session._runtime_lock_descriptor)
+        session._runtime_lock.close.assert_called_once_with()
+        close.assert_not_called()
         chmod.assert_called_once_with(session._runtime_parent, 0o700)
         rmdir.assert_called_once_with(session._runtime_parent)
 
@@ -546,7 +546,7 @@ def _restart_session(children: list[object]) -> WebShellSession:
     session._release = Mock()
     session._materialized = Mock()
     session._runtime_parent = Mock()
-    session._runtime_lock_descriptor = 101
+    session._runtime_lock = Mock()
     session._control_listener = Mock()
     session._control_thread = Mock()
     session._storage_runtime_gate = MagicMock()

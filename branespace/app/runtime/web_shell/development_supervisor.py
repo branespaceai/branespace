@@ -231,6 +231,6 @@ def _run_development_server(
         finally:
             if listener is not None:
                 listener.close()
-            _close_quietly(runtime_lock)
+            runtime_lock.close()
             for number, handler in prior_handlers.items():
                 signal.signal(number, handler)

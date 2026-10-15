@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import hashlib
-import os
 import re
 import tempfile
 from pathlib import Path
@@ -217,7 +216,7 @@ def _finish(paths: ServicePaths, pending: dict[str, object]) -> dict[str, object
         application.stop_foreground(paths)
         # Own the actual per-home runtime exclusion through the filesystem swap,
         # not merely a point-in-time observation that the old listener vanished.
-        descriptor = _acquire_installed_runtime_lock(paths.home)
+        runtime_lock = _acquire_installed_runtime_lock(paths.home)
         try:
             bundles.require_unused(destination(paths))
             if load(paths) != selected or _positions(paths, pending) != "ready":
@@ -228,7 +227,7 @@ def _finish(paths: ServicePaths, pending: dict[str, object]) -> dict[str, object
             )
             bundles.swap(destination(paths), workspace(paths) / pending["staging"] / "Retained.app")
         finally:
-            os.close(descriptor)
+            runtime_lock.close()
         if _positions(paths, pending) != "replaced":
             raise DesktopServiceError("replacement_unverified")
     # Reconcile an already completed swap without swapping again, stopping a

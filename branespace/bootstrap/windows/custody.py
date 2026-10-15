@@ -20,6 +20,10 @@ _ERROR = "Private Windows bootstrap custody is unavailable."
 _RESERVED = re.compile(r"(?:CON|PRN|AUX|NUL|CONIN\$|CONOUT\$|COM[1-9¹²³]|LPT[1-9¹²³])\Z", re.I)
 
 
+class WindowsBootstrapBusyError(CoreStorageUnavailable):
+    """A verified bootstrap lock is held by another operation."""
+
+
 def _component(name: str) -> None:
     if (
         not name
@@ -248,7 +252,9 @@ def locked_directory(
                 deadline = time.monotonic() + 5
                 while not api.lock(lock, exclusive=exclusive):
                     if not wait or time.monotonic() >= deadline:
-                        raise CoreStorageUnavailable("Core runtime or bootstrap custody is busy.")
+                        raise WindowsBootstrapBusyError(
+                            "Core runtime or bootstrap custody is busy."
+                        )
                     time.sleep(0.01)
                 locked = True
                 with api.opened(root, filename, directory=False, metadata_only=True) as named:

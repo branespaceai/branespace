@@ -173,7 +173,7 @@ class DevelopmentSupervisorTests(unittest.TestCase):
 
         with (
             tempfile.TemporaryDirectory() as directory,
-            patch.object(subject, "_acquire_installed_runtime_lock", return_value=1000),
+            patch.object(subject, "_acquire_installed_runtime_lock") as runtime_lock,
             patch.object(subject, "_close_quietly") as close,
             patch.object(subject, "_reserve_loopback_listener", return_value=listener) as reserve,
             patch.object(subject, "run_storage_setup_server", return_value=True),
@@ -228,7 +228,8 @@ class DevelopmentSupervisorTests(unittest.TestCase):
                     browser.assert_not_called()
                 reserve.assert_called_once_with(49153, reuse_address=True)
                 listener.close.assert_called_once_with()
-                close.assert_called_once_with(1000)
+                runtime_lock.return_value.close.assert_called_once_with()
+                close.assert_not_called()
                 with personal_storage_maintenance(home):
                     pass
         return spawn.call_args_list, self.cleanup, output.getvalue()

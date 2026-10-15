@@ -7,9 +7,11 @@ import os
 import socket
 import stat
 import time
+from contextlib import ExitStack
 from pathlib import Path
 
 from branespace.bootstrap.home.paths import ensure_home
+from branespace.kernel.domain.substrate.storage import CoreStorageUnavailable
 
 from .processes import (
     WEB_SHELL_PROCESS_POLL_SECONDS,
@@ -29,7 +31,12 @@ def _reserve_loopback_listener(port: int = 0, *, reuse_address: bool = False) ->
         raise WebShellLaunchError("reserved loopback port is invalid.")
     listener = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
     try:
-        listener.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, int(reuse_address))
+        if os.name == "nt":
+            # Windows SO_REUSEADDR can admit another live owner. Exclusive
+            # address use preserves custody; a still-busy origin stays busy.
+            listener.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
+        else:
+            listener.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, int(reuse_address))
         listener.bind(("127.0.0.1", port))
         listener.set_inheritable(False)
         address = listener.getsockname()
@@ -80,7 +87,34 @@ def _probe_shell(port: int) -> None:
             time.sleep(WEB_SHELL_PROCESS_POLL_SECONDS)
 
 
-def _acquire_installed_runtime_lock(home: Path) -> int:
+def _acquire_installed_runtime_lock(home: Path) -> ExitStack:
+    """Retain native lock custody until the returned stack is explicitly closed."""
+    if os.name == "nt":
+        from branespace.bootstrap.windows.custody import (
+            WindowsBootstrapBusyError,
+            locked_directory,
+        )
+
+        with ExitStack() as custody:
+            try:
+                app_home = ensure_home(home)
+                custody.enter_context(
+                    locked_directory(
+                        app_home / "config",
+                        filename=WEB_SHELL_RUNTIME_LOCK_FILENAME,
+                        exclusive=True,
+                        create=True,
+                    )
+                )
+            except WindowsBootstrapBusyError:
+                raise WebShellRuntimeAlreadyActiveError(
+                    "installed Web Shell runtime is already active."
+                ) from None
+            except (OSError, CoreStorageUnavailable) as exc:
+                raise WebShellLaunchError(
+                    "installed Web Shell runtime lock is unavailable."
+                ) from exc
+            return custody.pop_all()
     if os.name != "posix":
         raise WebShellLaunchError("installed Web Shell runtime locking is unsupported.")
     try:
@@ -90,12 +124,13 @@ def _acquire_installed_runtime_lock(home: Path) -> int:
     app_home = ensure_home(home)
     config = app_home / "config"
     flags = os.O_RDWR | os.O_CREAT | os.O_CLOEXEC | os.O_NOFOLLOW
-    try:
+    with ExitStack() as custody:
         descriptor = os.open(
             config / WEB_SHELL_RUNTIME_LOCK_FILENAME,
             flags,
             0o600,
         )
+        custody.callback(_close_quietly, descriptor)
         os.fchmod(descriptor, 0o600)
         status = os.fstat(descriptor)
         if (
@@ -112,8 +147,4 @@ def _acquire_installed_runtime_lock(home: Path) -> int:
             raise WebShellRuntimeAlreadyActiveError(
                 "installed Web Shell runtime is already active."
             ) from None
-        return descriptor
-    except BaseException:
-        if "descriptor" in locals():
-            _close_quietly(descriptor)
-        raise
+        return custody.pop_all()

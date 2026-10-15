@@ -13,7 +13,7 @@ import unittest
 from contextlib import contextmanager
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 from uuid import uuid4
 
 from branespace.app.runtime.web_shell.control import (
@@ -24,6 +24,15 @@ from branespace.app.runtime.web_shell.control import (
     receive_control_payload,
     request_installed_runtime_control,
     send_control_payload,
+)
+from branespace.app.runtime.web_shell.installed_endpoints import (
+    WEB_SHELL_RUNTIME_LOCK_FILENAME,
+    _acquire_installed_runtime_lock,
+    _reserve_loopback_listener,
+)
+from branespace.app.runtime.web_shell.processes import (
+    WebShellLaunchError,
+    WebShellRuntimeAlreadyActiveError,
 )
 from branespace.app.runtime.web_shell.protocol import TrustedWebShellLaunch
 from branespace.app.runtime.web_shell.windows_control import (
@@ -41,6 +50,8 @@ from branespace.app.runtime.web_shell.windows_control_security import (
     Attributes,
     WindowsControlSecurity,
 )
+from branespace.bootstrap.windows.custody import WindowsBootstrapBusyError
+from branespace.kernel.domain.substrate.storage import CoreStorageUnavailable
 
 SHELL_ORIGIN = "http://127.0.0.1:49152"
 REQUEST_ID = "10000000-0000-4000-8000-000000000001"
@@ -656,6 +667,159 @@ class WindowsNativeControlTests(unittest.TestCase):
         with self.assertRaises(TimeoutError):
             self.listener.socket.accept()
         self.exchange()
+
+
+_LOCK_CLIENT = """
+import sys
+from pathlib import Path
+sys.path.insert(0,sys.argv[1])
+from branespace.app.runtime.web_shell.installed_endpoints import _acquire_installed_runtime_lock
+from branespace.app.runtime.web_shell.processes import WebShellRuntimeAlreadyActiveError
+home,mode=Path(sys.argv[2]),sys.argv[3]
+try:
+    with _acquire_installed_runtime_lock(home):
+        assert mode!='busy'
+        print('locked',flush=True)
+        if mode=='hold': sys.stdin.buffer.readline()
+except WebShellRuntimeAlreadyActiveError:
+    assert mode=='busy'
+    print('busy',flush=True)
+"""
+
+
+class InstalledEndpointCustodyTests(unittest.TestCase):
+    def setUp(self):
+        temporary = self.enterContext(
+            tempfile.TemporaryDirectory(
+                dir=Path.home() if os.name == "nt" else None, prefix="branespace-endpoint-test-"
+            )
+        )
+        self.home = Path(temporary).resolve() / "home"
+
+    def command(self, mode):
+        return [
+            sys.executable,
+            "-I",
+            "-B",
+            "-c",
+            _LOCK_CLIENT,
+            str(Path(__file__).resolve().parents[4]),
+            str(self.home),
+            mode,
+        ]
+
+    def test_runtime_lock_excludes_same_and_separate_processes_until_close(self):
+        custody = self.enterContext(_acquire_installed_runtime_lock(self.home))
+        alias = Path(str(self.home).upper()) if os.name == "nt" else self.home
+        with self.assertRaises(WebShellRuntimeAlreadyActiveError):
+            _acquire_installed_runtime_lock(alias)
+        result = subprocess.run(self.command("busy"), capture_output=True, timeout=5)
+        self.assertEqual(result.returncode, 0, result.stderr.decode())
+        self.assertEqual(result.stdout.strip(), b"busy")
+        with _acquire_installed_runtime_lock(self.home.parent / "other"):
+            pass
+        custody.close()
+        custody.close()
+        result = subprocess.run(self.command("free"), capture_output=True, timeout=5)
+        self.assertEqual(result.returncode, 0, result.stderr.decode())
+        self.assertEqual(result.stdout.strip(), b"locked")
+
+    def test_owner_process_death_releases_the_runtime_lock(self):
+        child = subprocess.Popen(
+            self.command("hold"),
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+        )
+
+        def cleanup():
+            if child.poll() is None:
+                child.kill()
+            child.communicate(timeout=5)
+
+        self.addCleanup(cleanup)
+        lines = []
+        reader = threading.Thread(target=lambda: lines.append(child.stdout.readline()), daemon=True)
+        reader.start()
+        reader.join(timeout=5)
+        self.assertFalse(reader.is_alive(), "lock-holder readiness timed out")
+        self.assertEqual(lines, [b"locked\r\n"] if os.name == "nt" else [b"locked\n"])
+        with self.assertRaises(WebShellRuntimeAlreadyActiveError):
+            _acquire_installed_runtime_lock(self.home)
+        child.kill()  # Exact disposable Popen child; never a discovered PID.
+        child.wait(timeout=5)
+        with _acquire_installed_runtime_lock(self.home):
+            pass
+
+    def test_hard_linked_lock_is_refused_without_changing_its_contents(self):
+        with _acquire_installed_runtime_lock(self.home):
+            pass
+        lock_path = self.home / "config" / WEB_SHELL_RUNTIME_LOCK_FILENAME
+        os.link(lock_path, self.home / "config" / "aliased.lock")
+        before = lock_path.read_bytes()
+        with self.assertRaises(WebShellLaunchError) as failure:
+            _acquire_installed_runtime_lock(self.home)
+        self.assertNotIsInstance(failure.exception, WebShellRuntimeAlreadyActiveError)
+        self.assertEqual(lock_path.read_bytes(), before)
+
+    def test_windows_lock_distinguishes_contention_from_unverifiable_custody(self):
+        from branespace.app.runtime.web_shell import installed_endpoints
+
+        for error, busy in (
+            (WindowsBootstrapBusyError("busy"), True),
+            (CoreStorageUnavailable("bad"), False),
+        ):
+            with (
+                self.subTest(busy=busy),
+                patch.object(installed_endpoints, "os", SimpleNamespace(name="nt")),
+                patch.object(installed_endpoints, "ensure_home", return_value=self.home),
+                patch("branespace.bootstrap.windows.custody.locked_directory", side_effect=error),
+                self.assertRaises(WebShellLaunchError) as failure,
+            ):
+                _acquire_installed_runtime_lock(self.home)
+            self.assertEqual(isinstance(failure.exception, WebShellRuntimeAlreadyActiveError), busy)
+
+    @unittest.skipUnless(os.name == "nt", "Requires Windows retained NTFS handles")
+    def test_windows_lock_prevents_ancestor_and_lock_replacement(self):
+        with _acquire_installed_runtime_lock(self.home):
+            for path in (
+                self.home,
+                self.home / "config",
+                self.home / "config" / WEB_SHELL_RUNTIME_LOCK_FILENAME,
+            ):
+                with self.subTest(path=path.name), self.assertRaises(OSError):
+                    path.rename(path.with_name(path.name + "-moved"))
+        with _acquire_installed_runtime_lock(self.home):
+            pass
+
+    @unittest.skipUnless(os.name == "nt", "Requires Windows exclusive socket semantics")
+    def test_windows_listener_refuses_forced_reuse_and_reclaims_after_graceful_close(self):
+        for reuse in (False, True):
+            with (
+                self.subTest(reuse=reuse),
+                _reserve_loopback_listener(reuse_address=reuse) as first,
+            ):
+                first.settimeout(2)
+                self.assertFalse(first.get_inheritable())
+                self.assertEqual(first.getsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE), 1)
+                self.assertEqual(first.getsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR), 0)
+                first.listen(1)
+                address = first.getsockname()
+                with socket.socket() as contender:
+                    contender.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+                    with self.assertRaises(OSError):
+                        contender.bind(address)
+                with socket.create_connection(address, timeout=2) as client:
+                    accepted, _ = first.accept()
+                    with accepted:
+                        accepted.settimeout(2)
+                        accepted.shutdown(socket.SHUT_WR)
+                        self.assertEqual(client.recv(1), b"")
+                        client.shutdown(socket.SHUT_WR)
+                        self.assertEqual(accepted.recv(1), b"")
+                first.close()
+                with _reserve_loopback_listener(address[1], reuse_address=True) as replacement:
+                    self.assertEqual(replacement.getsockname(), address)
 
 
 if __name__ == "__main__":

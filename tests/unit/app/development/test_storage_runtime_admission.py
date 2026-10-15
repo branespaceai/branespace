@@ -160,7 +160,6 @@ class RuntimeStorageAdmissionTests(unittest.TestCase):
         run.assert_called_once()
 
     def test_native_setup_restart_accepts_its_own_launcher_bookkeeping(self):
-        import os
         from uuid import uuid4
 
         from branespace.app.runtime.storage_setup.operations import StorageSetupOwner
@@ -184,7 +183,7 @@ class RuntimeStorageAdmissionTests(unittest.TestCase):
                 finally:
                     owner.close()
             finally:
-                os.close(lock)
+                lock.close()
             return 0
 
         args = ["serve", "--home", str(self.home), "--shell-url", "http://127.0.0.1:5173/"]

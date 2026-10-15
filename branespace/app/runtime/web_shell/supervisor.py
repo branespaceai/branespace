@@ -12,7 +12,7 @@ import threading
 import time
 from collections import deque
 from collections.abc import Callable
-from contextlib import AbstractContextManager, suppress
+from contextlib import AbstractContextManager, ExitStack, suppress
 from pathlib import Path
 from uuid import uuid4
 
@@ -124,7 +124,7 @@ class WebShellSession:
         "_lifecycle_lock",
         "_lock",
         "_materialized",
-        "_runtime_lock_descriptor",
+        "_runtime_lock",
         "_runtime_parent",
         "_restart_history",
         "_release",
@@ -144,7 +144,7 @@ class WebShellSession:
         runtime_parent: Path,
         core_listener: socket.socket,
         shell_listener: socket.socket,
-        runtime_lock_descriptor: int,
+        runtime_lock: ExitStack,
         control_listener: RuntimeControlListener,
         shell_origin: str,
         spec: WebShellLaunchSpec,
@@ -158,7 +158,7 @@ class WebShellSession:
         self._runtime_parent = runtime_parent
         self._core_listener = core_listener
         self._shell_listener = shell_listener
-        self._runtime_lock_descriptor = runtime_lock_descriptor
+        self._runtime_lock = runtime_lock
         self._control_listener = control_listener
         self._shell_origin = shell_origin
         self._spec = spec
@@ -362,7 +362,7 @@ class WebShellSession:
                 runtime_parent = self._runtime_parent
                 core_listener = self._core_listener
                 shell_listener = self._shell_listener
-                runtime_lock_descriptor = self._runtime_lock_descriptor
+                runtime_lock = self._runtime_lock
                 control_listener = self._control_listener
                 control_thread = self._control_thread
             try:
@@ -372,7 +372,7 @@ class WebShellSession:
             finally:
                 core_listener.close()
                 shell_listener.close()
-                _close_quietly(runtime_lock_descriptor)
+                runtime_lock.close()
                 self._storage_runtime_gate.__exit__(None, None, None)
                 with suppress(OSError):
                     materialized.close()
@@ -521,13 +521,13 @@ def wait_for_web_shell_runtime_exit(
     deadline = time.monotonic() + float(timeout_seconds)
     while True:
         try:
-            descriptor = _acquire_installed_runtime_lock(home)
+            runtime_lock = _acquire_installed_runtime_lock(home)
         except WebShellRuntimeAlreadyActiveError:
             if time.monotonic() >= deadline:
                 raise WebShellLaunchError("installed Web Shell shutdown timed out.") from None
             time.sleep(WEB_SHELL_PROCESS_POLL_SECONDS)
             continue
-        _close_quietly(descriptor)
+        runtime_lock.close()
         return
 
 
@@ -563,7 +563,7 @@ def start_web_shell(
     runtime_parent = Path(tempfile.mkdtemp(prefix="branespace-web-shell-"))
     os.chmod(runtime_parent, 0o700)
     materialized: MaterializedWebShell | None = None
-    runtime_lock_descriptor: int | None = None
+    runtime_lock: ExitStack | None = None
     core_listener: socket.socket | None = None
     shell_listener: socket.socket | None = None
     control_listener: RuntimeControlListener | None = None
@@ -574,7 +574,7 @@ def start_web_shell(
         if not setup_requested:
             storage_runtime_gate = personal_storage_runtime(spec.app_home)
             storage_runtime_gate.__enter__()
-        runtime_lock_descriptor = _acquire_installed_runtime_lock(spec.app_home)
+        runtime_lock = _acquire_installed_runtime_lock(spec.app_home)
         control_listener = bind_installed_runtime_control(spec.app_home)
         materialized = materialize_verified_web_shell(release, parent=runtime_parent)
         installed_runtime = load_installed_runtime_metadata(spec.app_home)
@@ -704,7 +704,7 @@ def start_web_shell(
             runtime_parent=runtime_parent,
             core_listener=core_listener,
             shell_listener=shell_listener,
-            runtime_lock_descriptor=runtime_lock_descriptor,
+            runtime_lock=runtime_lock,
             control_listener=control_listener,
             shell_origin=shell_origin,
             spec=spec,
@@ -717,7 +717,7 @@ def start_web_shell(
         materialized = None
         core_listener = None
         shell_listener = None
-        runtime_lock_descriptor = None
+        runtime_lock = None
         control_listener = None
         storage_runtime_gate = None
         return session
@@ -735,8 +735,8 @@ def start_web_shell(
             core_listener.close()
         if shell_listener is not None:
             shell_listener.close()
-        if runtime_lock_descriptor is not None:
-            _close_quietly(runtime_lock_descriptor)
+        if runtime_lock is not None:
+            runtime_lock.close()
         if control_listener is not None:
             control_listener.close()
         _shutdown_children(children)

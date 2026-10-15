@@ -4290,6 +4290,59 @@ startup and complete installation/recovery remain open. Foreign named-user and
 cross-machine attempts were not performed. No dependency repin, release artifact,
 compatibility lock or release qualification was produced.
 
+### Windows runtime exclusion and endpoint reservation, 2026-10-15
+
+The next native probe reproduced two actual startup gaps: installed-runtime
+locking refused Windows, and the POSIX socket-reuse setting allowed a second
+same-user socket to bind the already listening test endpoint. Its original
+diagnostics remain in `installed-startup-before.json` under the Windows test
+account's `branespace-rnd` directory.
+
+Installed runtime exclusion now uses the existing private NTFS bootstrap lock
+with retained no-reparse ancestors. The application receives an explicitly
+closable standard-library custody stack on both Windows and POSIX, so supervisor
+shutdown, development shutdown, exit observation and application replacement
+retain the lock for their existing scope. A typed bootstrap contention failure
+maps to the existing already-active result; unverifiable files/permissions remain
+launch failures. This changes no storage selection or service authority.
+
+Windows loopback reservation now uses `SO_EXCLUSIVEADDRUSE` before bind. The
+POSIX reuse path is unchanged. Windows does not substitute another port or force
+reuse of an occupied stable origin. The choice follows Microsoft's documented
+[exclusive address semantics](https://learn.microsoft.com/en-us/windows/win32/winsock/using-so-reuseaddr-and-so-exclusiveaddruse).
+The supervisor must still retain each listener across child replacement.
+
+The exact changed Windows source/test payload was verified before execution.
+`startup-custody-run.py` invokes
+`tests.unit.app.runtime.test_web_shell_control.InstalledEndpointCustodyTests -v`
+through isolated Python with a 40-second outer bound. All **6 tests passed in
+1.797 seconds**, recorded in `startup-custody-tests.txt`: same/separate-process
+exclusion, case aliases, independent homes, explicit release, exact-child death,
+hard-link refusal, typed busy/unverifiable errors, retained ancestor/lock rename
+refusal, forced port-reuse refusal and same-port reuse after graceful connection
+closure. The terminated process was the disposable lock fixture only.
+
+On macOS, those focused tests passed **4 tests with 2 Windows-only skips**.
+The following consumer regressions passed **79 tests**:
+
+```sh
+.venv/bin/python -m unittest \
+  tests.unit.app.runtime.test_web_shell_supervisor \
+  tests.unit.app.runtime.test_web_shell_supervisor_restart_safety \
+  tests.unit.app.development.test_development_supervisor \
+  tests.unit.app.development.test_storage_runtime_admission \
+  tests.unit.app.desktop.test_replacement \
+  tests.unit.app.cli.test_web_shell_cli
+```
+
+Desktop-boundary and bootstrap import checks passed **10 tests**. Ruff and
+affected-directory structure checks passed. This remains a component R&D result;
+the Windows installed supervisor still cannot transfer its complete child
+descriptor set. Core/Shell child transfer, graceful parent-loss handling,
+installed startup, real pairing and service lifecycle remain the next work.
+No existing instance was stopped, and no release artifacts or qualification
+inputs were regenerated.
+
 ## Remaining work
 
 1. Repeat the installed permission/conversation workflow on a clean machine.
