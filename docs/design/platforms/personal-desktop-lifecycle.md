@@ -2357,13 +2357,83 @@ unrelated architecture failures were not rerun. These artifacts retain
 Core/Shell installation, dependency qualification, signing and publication remain
 separate work.
 
+## Complete desktop dependency closure — R&D checkpoint (2026-10-15)
+
+Desktop preparation now explicitly requests Core's `identity`, `mysql`, `oracle`,
+`postgres`, `registry`, `server` and `sqlserver` extras, alongside the existing
+starter-plugin requirements, pip and pinned public CA bundle. Selecting these
+package dependencies does not select or activate a storage provider. Development
+tools remain outside the runtime closure, and native driver readiness continues
+to belong to the existing storage-setup contract.
+
+The disposable workspace `/private/tmp/branespace-dependency-profile-20261015`
+contains 38 exact wheels. Its ten additional third-party inputs were checked
+against their exact public PyPI release-file SHA-256 values before RECORD/path
+validation and native inspection. The Core wheel is the preceding source/archive
+rehearsal's `89967cd14f42b42fad474ec23b515c3368ecc02f` input. Existing pins were
+preserved; this private input profile is not a canonical release lock.
+
+The old server-only root rejected that complete set as outside its requested
+closure. The implemented root validates all 38 wheels with the prepared
+CPython 3.14.5 interpreter. Native inspection then exposed one additional
+portability dependency: upstream `pyodbc` 5.3.0's arm64 wheel loads unixODBC from
+`/opt/homebrew/opt/unixodbc/lib/libodbc.2.dylib`.
+
+A private feasibility build used the official unixODBC 2.3.14 source archive,
+authenticated by SHA-256
+`4e2814de3e01fc30b0b9f75e83bb5aba91ab0384ee951286504bb70205524771`
+from [Homebrew's formula metadata](https://formulae.brew.sh/api/formula/unixodbc.json).
+Building its included loader removed the external libtool dependency. A separate
+R&D pyodbc derivative bundles that driver-manager library, uses a relative native
+load path, retains upstream license files and has a regenerated, validated RECORD.
+Its SHA-256 is
+`a6db30df63d4ef0b2506fb299002ff22cd647f9a7ea4c0def6825ec969743e0b`;
+the upstream wheel remains unchanged and the derivative claims no upstream URL.
+
+Using a disposable copy of the already prepared interpreter with an empty
+site-packages directory, the actual dependency installer installed all 38 packages
+offline with hash and inventory checks. All 69 dependency native images passed
+the existing contained-or-system-library check. Before and after relocation,
+actual imports loaded the bundled ODBC manager, PostgreSQL's binary adapter,
+Oracle thin mode, PyMySQL and identity dependencies. NumPy and Pillow operations
+also passed. Empty private ODBC configuration kept this check independent of
+installed driver registrations; no database connection, selection or activation
+was attempted. The rehearsal completed in 26.657 seconds.
+
+Focused verification:
+
+```sh
+.venv/bin/python -m unittest tests.unit.release.web_shell_distribution.test_desktop_dependencies -q
+.venv/bin/python -m unittest tests.unit.release.web_shell_distribution.test_macos_wheels tests.unit.release.web_shell_distribution.test_desktop_runtime -q
+.venv/bin/ruff check tools/web_shell/distribution/desktop_dependencies.py tests/unit/release/web_shell_distribution/test_desktop_dependencies.py
+.venv/bin/ruff format --check tools/web_shell/distribution/desktop_dependencies.py tests/unit/release/web_shell_distribution/test_desktop_dependencies.py
+```
+
+The 12 dependency and 24 native-preparation tests pass. One native test first
+failed because sandbox process inspection prevented its child-command log from
+being created; the same 24-test command passed with process inspection available.
+Test inventory discovery validates 18,792 tests; this is discovery, not suite
+execution. Both touched source files and their directories meet structural limits.
+
+`inspection-result.json`, `implemented-desktop-plan.log`, `odbc-rnd/build-result.json`
+and `install-rehearsal/result.json` retain the observations. All outputs remain
+explicitly ineligible for publication. The source-derived ODBC packaging recipe
+still needs integration into the release tools, complete legal/source-offer
+preparation and signing; the normal builder still refuses the unmodified upstream
+wheel's external library reference. Microsoft's SQL Server driver remains a
+separate prerequisite reported by onboarding. Real database connections, other
+architectures/platforms, complete application assembly and qualification were
+not tested by this slice.
+
 ## Remaining work
 
 1. Repeat the installed permission/conversation workflow on a clean machine.
    Resolve the public pipeline's host/dependency policy gaps
    before qualification. Native v2 macOS/Safari Shell preparation now passes;
-   Core source/archive construction also passes. Expanded dependency profiles,
-   complete release assembly and installed integration remain separate.
+   Core source/archive construction also passes. The complete macOS desktop
+   dependency closure and a portable ODBC feasibility build pass in disposable
+   R&D. Integrating the native input recipe and expanded legal profile, complete
+   release assembly and installed integration remain separate.
 2. Test actual sleep/wake and logout/reboot, and extend repair coverage beyond
    idle-instance crash recovery. Complete the approved download path with real Mac
    signed release assembly, release publication and an integrated rehearsal.

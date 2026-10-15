@@ -24,6 +24,9 @@ from tools.web_shell.distribution.macos_python import private_tree, run_step
 
 CERTIFI_VERSION = "2026.7.22"
 CERTIFI_SHA256 = "62f22742b58a1a33014a2b6b706588a8d7e2a88ae7bd1a6ebe8c992928483775"
+# Ship the dependencies for the existing identity and storage choices. Provider
+# selection and native driver readiness still belong to their setup contracts.
+DESKTOP_CORE_EXTRAS = ("identity", "mysql", "oracle", "postgres", "registry", "server", "sqlserver")
 
 TLS_PROBE = """
 import hashlib,json,ssl,sys
@@ -131,7 +134,7 @@ def dependency_plan(
             "extras": [str(item) for item in metadata.get_all("Provides-Extra", [])],
         }
     requirements = {
-        f"branespace[server]=={wheels['branespace'].version}",
+        f"branespace[{','.join(DESKTOP_CORE_EXTRAS)}]=={wheels['branespace'].version}",
         f"pip=={wheels['pip'].version}",
         f"certifi=={CERTIFI_VERSION}",
     }

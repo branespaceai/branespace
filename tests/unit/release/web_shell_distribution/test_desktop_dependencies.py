@@ -148,8 +148,36 @@ class DesktopDependencyPreparationTests(unittest.TestCase):
         inventory = {"plugins": {"fixture": {"python_project": {"requirements": ["numpy==2.5.2"]}}}}
         plan = dependencies.dependency_plan(wheels, inventory)
         self.assertIn("numpy==2.5.2", plan["requirements"])
-        self.assertIn("branespace[server]==0.1.0rc1", plan["requirements"])
+        self.assertIn(
+            "branespace[identity,mysql,oracle,postgres,registry,server,sqlserver]==0.1.0rc1",
+            plan["requirements"],
+        )
         self.assertIn("certifi==2026.7.22", plan["requirements"])
+
+    def test_desktop_root_requires_each_identity_and_storage_dependency_without_dev_tools(self):
+        inputs = {
+            "branespace": _locked_wheel("branespace", "0.1.0rc1", _core_wheel_bytes()),
+            "pip": _locked_wheel("demo", "1.0", _demo_wheel_bytes()),
+        }
+        roots = dependencies.dependency_plan(inputs, {"plugins": {}})["requirements"]
+        plan = self.plan()
+        plan["requirements"][0] = next(root for root in roots if root.startswith("branespace["))
+        core = plan["wheels"]["branespace"]
+        core["extras"].append("dev")
+        core["requires"].append('unbundleddevtool==1; extra == "dev"')
+        for extra in ("identity", "mysql", "oracle", "postgres", "registry", "sqlserver"):
+            core["extras"].append(extra)
+            name = extra + "dep"
+            core["requires"].append(f'{name}==3.0; extra == "{extra}"')
+            wheel = copy.deepcopy(plan["wheels"]["native"])
+            wheel["filename"] = f"{name}-3.0-py3-none-any.whl"
+            plan["wheels"][name] = wheel
+        self.assertEqual(self.validate(plan)["packages"], 11)
+        for extra in ("identity", "mysql", "oracle", "postgres", "registry", "sqlserver"):
+            missing = copy.deepcopy(plan)
+            del missing["wheels"][extra + "dep"]
+            with self.subTest(extra=extra), self.assertRaisesRegex(ValueError, extra + "dep"):
+                self.validate(missing)
 
     def test_unpinned_ca_source_is_rejected_before_publishing_trust(self):
         with self.assertRaisesRegex(ReleaseValidationError, "pinned public CA"):
