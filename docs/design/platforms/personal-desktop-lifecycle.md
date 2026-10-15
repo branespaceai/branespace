@@ -2493,6 +2493,35 @@ outputs remain R&D and ineligible for publication. Expanded legal evidence,
 actual database connections, complete Core/Shell application assembly and release
 qualification remain outstanding.
 
+## Python wheel tag comparison — R&D checkpoint (2026-10-15)
+
+Inspection of the complete desktop inputs exposed a mechanical verifier defect:
+Authlib's `py2.py3-none-any` filename correctly declares two expanded WHEEL tags,
+but the legal checker previously required the compressed filename string to be
+one of those tags. The comparison now requires exact set equality between the
+filename's Cartesian product and the expanded metadata. Missing, extra, malformed
+and compressed metadata tags fail. Cardinality and membership checks avoid
+materializing an untrusted filename's potentially enormous product.
+
+This follows the PyPA [compressed-tag specification](https://packaging.python.org/en/latest/specifications/platform-compatibility-tags/#compressed-tag-sets)
+and [WHEEL metadata format](https://packaging.python.org/en/latest/specifications/binary-distribution-format/#file-contents).
+Single-tag wheels and build tags remain supported. No license policy, frozen
+dependency lock, compatibility lock or release coordinate changed.
+
+The actual Authlib 1.8.0 wheel now passes inspection. The private workspace
+`/private/tmp/branespace-odbc-integration-20261015` retains the previous rejection
+in `legal-input-inventory-before-tags.json` and the 38-package / 40-variant replay
+in `legal-input-inventory.json`. Nine other variant inspections still fail on
+the legacy Core metadata expectations or dependency-license policy; these
+failures remain explicit. A per-wheel pass does not establish complete native
+dependency or redistribution evidence.
+
+Validation passed: 35 focused tests using
+`.venv/bin/python -m unittest tests.unit.release.legal.test_python_wheel_tags tests.unit.release.legal.test_release_legal_generator tests.unit.release.legal.test_release_legal_agpl -q`,
+plus Ruff and formatting checks. Test inventory discovery records 18,807 tests
+across 1,624 modules; it did not execute the complete suite. All inspection
+outputs remain R&D and ineligible for publication.
+
 ## Remaining work
 
 1. Repeat the installed permission/conversation workflow on a clean machine.

@@ -12,6 +12,7 @@ import zipfile
 from email import policy
 from email.message import Message
 from email.parser import BytesParser
+from math import prod
 from pathlib import PurePosixPath
 
 from tools.release_legal.licenses import (
@@ -89,8 +90,16 @@ def _inspect_wheel_component(
         expected_version=coordinate.version,
     )
     tags = tuple(sorted(set(wheel_metadata.get_all("Tag", []))))
-    if not tags or filename_tags not in tags or any(not _valid_tag(item) for item in tags):
+    # Equal cardinality plus membership proves exact coverage without expanding an
+    # untrusted filename's potentially enormous Cartesian product.
+    if len(tags) != prod(map(len, filename_tags)) or any(not _valid_tag(item) for item in tags):
         raise ReleaseLegalError("wheel filename tags do not match WHEEL metadata")
+    for tag in tags:
+        if any(
+            value not in allowed
+            for value, allowed in zip(tag.split("-"), filename_tags, strict=True)
+        ):
+            raise ReleaseLegalError("wheel filename tags do not match WHEEL metadata")
     declared = declared_license(metadata)
     selected = canonical_project_license(declared) if project_license else select_license(declared)
     legal = _wheel_legal_texts(payloads, dist_info=dist_info, metadata=metadata)
@@ -234,11 +243,11 @@ def _core_wheel_coordinate(filename: str, contents: bytes) -> LockCoordinate:
     )
 
 
-def _wheel_filename_tags(coordinate: LockCoordinate) -> str:
+def _wheel_filename_tags(coordinate: LockCoordinate) -> tuple[frozenset[str], ...]:
     parts = _split_wheel_filename(coordinate.filename)
     if canonical_distribution_name(parts[0]) != coordinate.name or parts[1] != coordinate.version:
         raise ReleaseLegalError("locked wheel filename name/version does not match the lock")
-    return "-".join(parts[-3:])
+    return tuple(frozenset(part.split(".")) for part in parts[-3:])
 
 
 def _split_wheel_filename(filename: str) -> tuple[str, ...]:
@@ -546,7 +555,11 @@ def _safe_archive_path(value: str, *, directory: bool) -> str:
 
 def _valid_tag(value: str) -> bool:
     parts = value.split("-")
-    return len(parts) == 3 and all(_TAG_PART.fullmatch(item) is not None for item in parts)
+    return (
+        len(parts) == 3
+        and "." not in value
+        and all(_TAG_PART.fullmatch(item) is not None for item in parts)
+    )
 
 
 __all__ = (
