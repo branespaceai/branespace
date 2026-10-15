@@ -14,8 +14,8 @@ implementation or a successful artifact build.
 
 | Part | Current evidence | Work still required |
 | --- | --- | --- |
-| Onboarding and browser continuity | macOS installed setup/recovery and Linux Firefox storage choice, pairing, onboarding and conversation have focused R&D evidence below; workspace interaction now pauses during authority recovery | Clean-host installation, actual sleep/wake and logout/reboot; intermittent Linux first-turn preparation failure below; Windows workflow |
-| Background availability and native lifecycle | macOS LaunchAgent and Linux systemd user service have native rehearsals; installed Linux Stop/Resume and user-manager restart preserve the draft, browser binding and subsequent conversation | Complete a fresh Linux workflow without the separate first-turn failure, Windows portability and startup, remaining repair scenarios |
+| Onboarding and browser continuity | macOS installed setup/recovery and Linux Firefox storage choice, pairing, onboarding and conversation have focused R&D evidence below; controlled Linux shell revision drift is corrected and a fresh four-conversation workflow passes | Clean-host installation, actual sleep/wake and logout/reboot; Windows workflow |
+| Background availability and native lifecycle | macOS LaunchAgent and Linux systemd user service have native rehearsals; fresh installed Linux onboarding, handoff, Stop/Resume and user-manager restart preserve the draft, browser binding and subsequent conversation | Fresh setup through the Linux native window, Windows portability and startup, remaining repair scenarios |
 | Scripts and authenticated application delivery | Signed macOS runtime/app/DMG preparation, accepted R&D notarization ticket and exact-version bootstrap; isolated Site/R2 delivery checks | Complete desktop dependency/legal assembly and accepted-ticket installation/update rehearsal, Linux and Windows delivery |
 | Package managers | Installation ownership boundaries are explicit | Homebrew, Chocolatey and signed APT/DNF packages and their install/update/remove workflows |
 | Instance updates, backup and recovery | Explicit local macOS app replacement/storage review and existing stopped-node snapshot primitives | Provider-aware personal backup/recovery, package-manager ownership and complete update/uninstall workflows |
@@ -3721,6 +3721,73 @@ pin changed, public support range asserted or qualification performed.
 Private results and screenshots are under
 `/private/tmp/branespace-linux-desktop-ui-20261015/`.
 
+### Linux shell revision stability — 2026-10-15
+
+A controlled counterexample reproduced the earlier first-turn failure path:
+creating and removing an unrelated directory at the container root changed the
+Linux provider's advertised shell revision. Its hash included parent directory
+timestamps, size and link count, although the executable, symlink route and
+principal were unchanged. Core correctly rejected the changed mounted
+declaration before model dispatch. The original intermittent incident did not
+capture the triggering filesystem mutation; this proves a concrete cause of
+the same failure, not that incident's exact historical trigger.
+
+Local Linux Computer Provider `0.1.2` retains directory device, inode, mode and
+owner in the revision, along with complete symlink/executable identity and
+executable bytes. It excludes directory fields changed by unrelated children.
+Full before/after route observations still reject changes during a single read;
+unsafe ownership or permission, executable/symlink drift and directory
+replacement still reject or rotate the resource. Core's exact declaration seal,
+permissions and registered contract are unchanged. Normal installation and
+activation are required; loaded plugin releases are not patched in place.
+
+The seven new focused tests first reproduced the directory-churn regression
+against `0.1.1`, then passed with the correction. The complete focused Linux
+provider set passed **34 tests, zero skips**, against installed Core and portable
+CPython 3.14.8 as uid/gid 1000 in the offline Debian 13 arm64 container. Coverage
+includes real execution, cancellation, output/deadline limits, exact staged Core
+supervision and parent/worker death. Ruff check, Ruff format check and scoped
+source/test structure checks passed. No exhaustive suite was run.
+
+```console
+PYTHONPATH=../branespace_plugins/agentic_computer_resource_local/plugins/provider.computer.local_linux \
+  .venv/bin/python -B -m unittest discover \
+  -s ../branespace_plugins/agentic_computer_resource_local/tests/linux \
+  -p test_shell_identity.py -v
+
+docker exec --user 1000:1000 --env HOME=/home/bs-test \
+  --env TMPDIR=/home/bs-test/temporary --workdir /home/bs-test \
+  branespace-linux-desktop-manager-rd-20261015 \
+  /home/bs-test/BranespaceRecovery/runtime/bin/python3.14 -I -B \
+  /home/bs-test/shell_identity_tests.py
+```
+
+The installed Firefox comparison used separate disposable homes and the same
+frozen Core/Shell/runtime. The corrected application copy changed only this
+plugin source; its existing preparation records remain baseline provenance,
+not qualification of the modified copy. Each run chose SQLite explicitly from
+all five available storage choices, completed pairing and onboarding, and
+granted the normal permissions. After identical controlled directory churn,
+`0.1.1` failed its first turn at the mounted-resource seal before any chat/model
+generation call. With normally activated `0.1.2`, four explicit conversations
+completed across background handoff, Stop/Resume and an actual test-user service
+manager restart. The browser binding, origin and unsent drafts survived without
+page navigation or automatic message replay. Model calls used the local fixture.
+
+The initial browser fixture hit an existing process limit before onboarding;
+its failure was retained and the driver moved to a bounded, separate systemd
+unit. That failed attempt is not counted as a product pass. A baseline cleanup
+command also reported a missing service registration; the final independent
+audit confirmed zero registrations or saved selections, both home locks free,
+SQLite integrity `ok`, and no remaining runtime/browser processes. The isolated
+container was stopped with its homes retained. Private evidence was copied to
+`/private/tmp/branespace-linux-shell-identity-20261015/` on the host.
+
+This is focused R&D and disposable integrated evidence. Native-window fresh
+setup and typography, real graphical login/Wayland, sleep/reboot, clean-host
+installation, wider platform admission and release qualification remain. No
+compatibility pin, canonical artifact or public distribution was updated.
+
 ## Remaining work
 
 1. Repeat the installed permission/conversation workflow on a clean machine.
@@ -3752,11 +3819,12 @@ Private results and screenshots are under
    pairing and refresh now pass. The tested native provider update also permits
    full onboarding, explicit permissions and conversation. Automatic reconnection
    and another conversation after both Core-child and supervisor restarts now
-   pass without page navigation. Investigate the separately observed intermittent
-   first-turn preparation failure, now narrowed to mounted resource declaration
-   drift. The desktop CLI now selects Linux's existing user service. The Run
-   controls race is fixed, and focused installed Stop/Resume and user-manager
-   restart checks preserve unsent drafts and permit the next explicit conversation
+   pass without page navigation. A controlled false shell revision change is now
+   corrected in provider `0.1.2`; fresh onboarding and four explicit conversations
+   across service transitions pass. The original incident's exact filesystem
+   trigger remains unobserved. The desktop CLI now selects Linux's existing user
+   service. The Run controls race is fixed, and focused installed Stop/Resume and
+   user-manager restart checks preserve unsent drafts and permit the next explicit conversation
    without replay or page navigation. The native window now passes installed
    background handoff and Stop/Open checks, and menu preparation passes real GIO
    parsing. Finish readable native typography, a fresh complete Linux desktop
