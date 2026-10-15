@@ -4416,6 +4416,89 @@ startup, pairing or service recovery. No live instance, provider, service accoun
 or permission grant was changed. No release artifact, compatibility lock,
 dependency repin or release qualification was produced.
 
+
+### Windows verified Shell assets, 2026-10-15 R&D
+
+The real Windows asset-open probe reproduced `AttributeError: module 'os' has no
+attribute 'O_DIRECTORY'`. The failure was preserved in the test account's
+`branespace-rnd/assets-before.json` and `assets-before-trace.txt` before changing
+its source. This slice ports the standalone Shell reader, within ADR-162's
+existing private installed-runtime boundary; it does not change service authority
+or admit a qualified Windows release.
+
+A standard-library helper now opens local NTFS directories with retained native
+handles. Ancestors remain held for the reader's lifetime; nested directories
+remain held during each read. Normalized volume-GUID paths avoid reopening through
+a drive-letter alias. Reparse points, hard links, device/stream aliases, named data
+streams and non-regular files are rejected. Manifest inventory, byte/depth/count
+limits and per-response content digests retain their existing meaning. Concurrent
+close and reads are serialized so the native chain cannot disappear during a read.
+The helper imports no Core or external dependency.
+
+The first native test exposed an important implementation error: a directory
+opened only for attributes could still be renamed despite omitting delete
+sharing. Adding directory-list access made the sharing rule effective; the same
+adversarial test then passed. This follows Microsoft's
+[CreateFile sharing semantics](https://learn.microsoft.com/en-us/windows/win32/api/fileapi/nf-fileapi-createfilew),
+[handle-information API](https://learn.microsoft.com/en-us/windows/win32/api/winbase/nf-winbase-getfileinformationbyhandleex)
+and [normalized final-path API](https://learn.microsoft.com/en-us/windows/win32/api/fileapi/nf-fileapi-getfinalpathnamebyhandlew).
+These checks do not contain a hostile same-user process or host administrator.
+
+New Shell bundles include `_web_shell_windows.py` as an exact fourth server source.
+Core custody, the manifest reader and both schema files accept only the original
+three-file inventory or this four-file inventory. All individual bytes remain
+manifest-bound; an arbitrary helper is rejected. Legacy bundle support is retained.
+The builder consumes the new inventory automatically; only disposable unit
+fixtures were built, with no release rebuild, compatibility repin or qualification.
+
+Native Windows Server 2025 checks under `CodexBuddy`, using the copied Python
+3.14.8 runtime, passed:
+
+- `tests.unit.release.web_shell_runtime.test_shell_asset_custody`: **10 passed in
+  0.837 seconds**. Real HTTP served verified bytes and refused changed bytes;
+  traversal/alias requests, hard links, junctions, alternate streams, concurrent
+  writers, unexpected inventory and resource bounds were refused. Root/dist/ancestor
+  renames were blocked while held and succeeded after close. Failed manifest open
+  released its handles. The initial failing output is retained separately.
+- `tests.unit.app.runtime.test_web_shell_protocol.InheritedChildHandoffTests.test_standalone_shell_transport_restarts_and_exits_on_parent_eof`:
+  **1 passed in 1.544 seconds**. The real Shell now loads the synthetic manifest
+  and actual files, replacing the earlier in-memory transport fixture. It starts
+  twice on the same retained listener, serves exact HTTP bytes, and exits cleanly
+  after parent EOF in each generation.
+
+The native logs are `branespace-rnd/shell-assets-tests-before-fix.txt`,
+`shell-assets-tests.txt` and `shell-real-assets-child-tests.txt`. These are disposable
+R&D observations, not canonical release evidence. The fixture's support metadata
+is synthetic and does not qualify a Windows/browser combination.
+
+Mac verification used these focused commands:
+
+```sh
+.venv/bin/python -m unittest tests.unit.release.web_shell_runtime.test_shell_asset_custody -q
+.venv/bin/python -m unittest tests.unit.release.web_shell_distribution.test_web_shell_artifact tests.unit.app.runtime.test_web_shell_release_custody -q
+.venv/bin/python -m unittest tests.unit.app.runtime.test_web_shell_protocol.InheritedChildHandoffTests.test_standalone_shell_transport_restarts_and_exits_on_parent_eof tests.unit.release.web_shell_distribution.test_web_shell_runtime -q
+.venv/bin/python -m unittest tests.unit.app.runtime.test_web_shell_release_custody.WebShellReleaseCustodyTests.test_server_inventory_accepts_legacy_and_exact_windows_helper_only tests.architecture.application.test_desktop_service_boundary tests.architecture.shell.test_runtime_restart_boundary -q
+```
+
+Results, respectively: **5 passed / 5 native Windows skips**, **26 passed**, **15
+passed**, and **12 passed**. Initial sandbox attempts denied loopback/process
+inspection; rerunning those fixtures with the required local permissions produced
+these results. No stopped Git fixture processes remained. Both manifest schemas
+parse as JSON; no new schema-validator dependency was installed. Ruff check and
+format checking passed on all eight changed Python files, and `git diff --check`
+passed. `python -m tools.repository.architecture_guard --check` still fails on
+five pre-existing directory-entry violations and three unchanged over-limit files
+outside this slice. The affected directories contain four and eight entries;
+changed source files stay below 1,000 lines. `_web_shell_artifact.py` is now 814
+lines, above the guard's 800-line advisory threshold.
+
+The challenge pass covered ancestor replacement, share-mode semantics, descriptor
+cleanup, per-read mutation, closed source inventory and legacy admission. The
+Windows Shell asset blocker is resolved. The full Windows Core/server dependency
+closure, installed supervisor integration, pairing, login/reboot and recovery are
+still outstanding. Existing Mac development and Windows IIS/MSSQL services were
+not part of this rehearsal.
+
 ## Remaining work
 
 1. Repeat the installed permission/conversation workflow on a clean machine.
@@ -4465,7 +4548,9 @@ dependency repin or release qualification was produced.
    A copied Windows CPython runtime now passes the limited relocation/native
    module/Tk probe above; it does not yet contain the full application closure.
    The approved named-pipe boundary now has the focused product-transport evidence
-   above; installed supervisor/child integration remains open.
+   above. Verified Shell assets, two child generations on one port and clean
+   parent-loss shutdown now pass natively. Full Core dependency closure and
+   installed supervisor/child integration remain open.
    The approved v2 compatibility implementation still needs integrated platform
    evidence and qualification.
 4. Homebrew, Chocolatey and signed APT/DNF distributions sharing installation behavior.

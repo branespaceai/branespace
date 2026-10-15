@@ -8,20 +8,25 @@ import os
 import re
 import stat
 import threading
+from contextlib import ExitStack
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
-from typing import Any
+from typing import TYPE_CHECKING, Any
+
+if TYPE_CHECKING:
+    from _web_shell_windows import Directory
 
 SCHEMA_ID = "branespace.web_shell_artifact_manifest.v1"
 SCHEMA_VERSION = 1
 ARCHIVE_ROOT = "branespace-web-shell"
 INTEGRATION_CONTRACT_BUNDLE_PATH = "docs/release/0.1.0rc1-web-shell-integration-v2.md"
 INTEGRATION_CONTRACT_ID = "branespace.web_shell.integration.v2"
-SERVER_SOURCE_PATHS = (
+LEGACY_SERVER_SOURCE_PATHS = (
     "_web_shell_artifact.py",
     "_web_shell_http.py",
     "server.py",
 )
+SERVER_SOURCE_PATHS = (*LEGACY_SERVER_SOURCE_PATHS[:-1], "_web_shell_windows.py", "server.py")
 
 MAX_MANIFEST_BYTES = 1024 * 1024
 MAX_ASSET_FILES = 4096
@@ -113,7 +118,16 @@ def manifest_server_records(manifest: dict[str, object]) -> tuple[FileRecord, ..
 class ArtifactAssets:
     """Descriptor-bound, digest-verified access to one artifact asset tree."""
 
-    def __init__(self, *, dist_descriptor: int, records: tuple[AssetRecord, ...]) -> None:
+    def __init__(
+        self,
+        *,
+        dist_descriptor: int,
+        records: tuple[AssetRecord, ...],
+        windows_directory: Directory | None = None,
+        windows_stack: ExitStack | None = None,
+    ) -> None:
+        self._windows_directory = windows_directory
+        self._windows_stack = windows_stack
         self._dist_descriptor = dist_descriptor
         self._records = {record.path: record for record in records}
         self._closed = False
@@ -121,6 +135,8 @@ class ArtifactAssets:
 
     @classmethod
     def open(cls, artifact_root: Path) -> ArtifactAssets:
+        if os.name == "nt":
+            return cls._open_windows(artifact_root)
         root_descriptor = _open_root_directory(artifact_root)
         dist_descriptor = -1
         try:
@@ -146,26 +162,59 @@ class ArtifactAssets:
         finally:
             os.close(root_descriptor)
 
+    @classmethod
+    def _open_windows(cls, artifact_root: Path) -> ArtifactAssets:
+        from _web_shell_windows import Directory
+
+        try:
+            with ExitStack() as stack:
+                root = Directory.open(artifact_root)
+                stack.callback(root.close)
+                manifest_bytes, _ = root.read("manifest.json", maximum=MAX_MANIFEST_BYTES)
+                manifest = load_manifest_bytes(manifest_bytes)
+                dist = stack.enter_context(root.child("dist"))
+                actual = _scan_windows_asset_tree(dist)
+                if actual != manifest_asset_records(manifest):
+                    raise ArtifactError("Web Shell asset tree does not match its manifest")
+                return cls(
+                    dist_descriptor=-1,
+                    records=actual,
+                    windows_directory=dist,
+                    windows_stack=stack.pop_all(),
+                )
+        except OSError as exc:
+            raise ArtifactError("Web Shell Windows asset tree is unavailable or unsafe") from exc
+
     def close(self) -> None:
         with self._close_lock:
             if not self._closed:
-                os.close(self._dist_descriptor)
+                if self._windows_stack is not None:
+                    self._windows_stack.close()
+                else:
+                    os.close(self._dist_descriptor)
                 self._closed = True
 
     def contains(self, relative_path: str) -> bool:
         return relative_path in self._records
 
     def read(self, relative_path: str) -> tuple[bytes, AssetRecord]:
+        with self._close_lock:
+            return self._read(relative_path)
+
+    def _read(self, relative_path: str) -> tuple[bytes, AssetRecord]:
         if self._closed:
             raise ArtifactError("Web Shell asset tree is closed")
         expected = self._records.get(relative_path)
         if expected is None:
             raise FileNotFoundError(relative_path)
-        contents = _read_relative_regular(
-            self._dist_descriptor,
-            relative_path,
-            maximum=MAX_ASSET_FILE_BYTES,
-        )
+        if self._windows_directory is not None:
+            contents = _read_windows_relative(self._windows_directory, relative_path)
+        else:
+            contents = _read_relative_regular(
+                self._dist_descriptor,
+                relative_path,
+                maximum=MAX_ASSET_FILE_BYTES,
+            )
         observed = AssetRecord(
             path=relative_path,
             size=len(contents),
@@ -282,7 +331,10 @@ def _validate_manifest(manifest: dict[str, object]) -> None:
         raise ArtifactError("Web Shell server path is invalid")
     server_records = manifest_server_records(manifest)
     _validate_records(server_records, label="server", require_index=False)
-    if tuple(record.path for record in server_records) != SERVER_SOURCE_PATHS:
+    if tuple(record.path for record in server_records) not in (
+        LEGACY_SERVER_SOURCE_PATHS,
+        SERVER_SOURCE_PATHS,
+    ):
         raise ArtifactError("Web Shell server source inventory is invalid")
     entry = next(record for record in server_records if record.path == "server.py")
     if server["source_sha256"] != entry.sha256:
@@ -468,6 +520,61 @@ def _support_entries(value: object, *, keys: set[str], label: str) -> None:
         _exact_keys(entry, keys, label=label)
         for key in keys:
             _bounded_string(entry[key], label=f"{label} {key}")
+
+
+def _read_windows_relative(root: Directory, relative: str) -> bytes:
+    parts = _safe_relative_asset_path(relative).parts
+    try:
+        with ExitStack() as stack:
+            directory = root
+            for part in parts[:-1]:
+                directory = stack.enter_context(directory.child(part))
+            contents, _ = directory.read(parts[-1], maximum=MAX_ASSET_FILE_BYTES)
+            return contents
+    except OSError as exc:
+        raise ArtifactError("Web Shell Windows asset is unavailable or unsafe") from exc
+
+
+def _scan_windows_asset_tree(root: Directory) -> tuple[AssetRecord, ...]:
+    records: list[AssetRecord] = []
+    identities: set[tuple[int, bytes]] = set()
+    total_bytes = 0
+
+    def scan(directory: Directory, prefix: PurePosixPath, depth: int) -> None:
+        nonlocal total_bytes
+        if depth > MAX_ASSET_DEPTH:
+            raise ArtifactError("Web Shell asset tree is too deep")
+        before = directory.facts()
+        entries = directory.entries(MAX_ASSET_FILES)
+        if not entries and prefix.parts:
+            raise ArtifactError("Web Shell asset tree contains an empty directory")
+        for name, is_directory in entries:
+            _safe_component(name)
+            relative = prefix / name
+            _safe_relative_asset_path(relative.as_posix())
+            if is_directory:
+                with directory.child(name) as child:
+                    scan(child, relative, depth + 1)
+            else:
+                contents, facts = directory.read(name, maximum=MAX_ASSET_FILE_BYTES)
+                if facts.identity in identities:
+                    raise ArtifactError("Web Shell asset tree contains aliased files")
+                identities.add(facts.identity)
+                records.append(
+                    AssetRecord(
+                        relative.as_posix(),
+                        len(contents),
+                        f"sha256:{hashlib.sha256(contents).hexdigest()}",
+                    )
+                )
+                total_bytes += len(contents)
+                if len(records) > MAX_ASSET_FILES or total_bytes > MAX_ASSET_TREE_BYTES:
+                    raise ArtifactError("Web Shell asset tree exceeds its resource bounds")
+        if directory.facts() != before or directory.entries(MAX_ASSET_FILES) != entries:
+            raise ArtifactError("Web Shell asset directory changed during verification")
+
+    scan(root, PurePosixPath(), 0)
+    return tuple(sorted(records, key=lambda item: item.path))
 
 
 def _scan_asset_tree(root_descriptor: int) -> tuple[AssetRecord, ...]:

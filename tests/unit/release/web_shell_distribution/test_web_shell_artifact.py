@@ -66,7 +66,7 @@ class WebShellArtifactTests(unittest.TestCase):
         self.assertEqual(manifest["build"]["dependency_sbom"]["format"], "spdx-json-2.3")
         self.assertEqual(
             [record["path"] for record in manifest["server"]["files"]],
-            ["_web_shell_artifact.py", "_web_shell_http.py", "server.py"],
+            ["_web_shell_artifact.py", "_web_shell_http.py", "_web_shell_windows.py", "server.py"],
         )
         self.assertNotIn("artifact_sha256", manifest)
 

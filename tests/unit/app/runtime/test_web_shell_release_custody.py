@@ -18,6 +18,7 @@ from unittest.mock import patch
 from branespace.app.runtime.web_shell.release_custody import (
     WEB_SHELL_ARCHIVE_ROOT,
     WebShellReleaseError,
+    _expected_manifest_files,
     _require_installed_core_matches_wheel,
     _validate_runtime_envelope,
     _validate_shell_archive,
@@ -49,6 +50,24 @@ from tools.web_shell.distribution.web_shell_compatibility import (
 
 
 class WebShellReleaseCustodyTests(unittest.TestCase):
+    def test_server_inventory_accepts_legacy_and_exact_windows_helper_only(self):
+        fixture = WebShellArtifactFixture()
+        self.addCleanup(fixture.close)
+        fixture.add_public_legal_files()
+        artifact = fixture.build_artifact(fixture.spec("inventory.tar.gz", strict_public=True))
+        manifest = validate_manifest_bytes(artifact.manifest_bytes)
+        helper = f"{WEB_SHELL_ARCHIVE_ROOT}/_web_shell_windows.py"
+        self.assertIn(helper, _expected_manifest_files(manifest))
+        manifest["server"]["files"] = [
+            entry
+            for entry in manifest["server"]["files"]
+            if entry["path"] != "_web_shell_windows.py"
+        ]
+        self.assertNotIn(helper, _expected_manifest_files(manifest))
+        manifest["server"]["files"][0]["path"] = "_unknown.py"
+        with self.assertRaisesRegex(WebShellReleaseError, "server inventory"):
+            _expected_manifest_files(manifest)
+
     def test_exact_public_release_verifies_and_materializes_privately(self) -> None:
         self._verify_materialization(bounded=False)
 

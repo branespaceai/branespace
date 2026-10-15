@@ -613,53 +613,120 @@
       "additionalProperties": false,
       "properties": {
         "files": {
-          "maxItems": 3,
-          "minItems": 3,
-          "prefixItems": [
+          "oneOf": [
             {
-              "allOf": [
+              "maxItems": 3,
+              "minItems": 3,
+              "prefixItems": [
                 {
-                  "$ref": "#/$defs/file_record"
+                  "allOf": [
+                    {
+                      "$ref": "#/$defs/file_record"
+                    },
+                    {
+                      "properties": {
+                        "path": {
+                          "const": "_web_shell_artifact.py"
+                        }
+                      }
+                    }
+                  ]
                 },
                 {
-                  "properties": {
-                    "path": {
-                      "const": "_web_shell_artifact.py"
+                  "allOf": [
+                    {
+                      "$ref": "#/$defs/file_record"
+                    },
+                    {
+                      "properties": {
+                        "path": {
+                          "const": "_web_shell_http.py"
+                        }
+                      }
                     }
-                  }
+                  ]
+                },
+                {
+                  "allOf": [
+                    {
+                      "$ref": "#/$defs/file_record"
+                    },
+                    {
+                      "properties": {
+                        "path": {
+                          "const": "server.py"
+                        }
+                      }
+                    }
+                  ]
                 }
-              ]
+              ],
+              "type": "array"
             },
             {
-              "allOf": [
+              "maxItems": 4,
+              "minItems": 4,
+              "prefixItems": [
                 {
-                  "$ref": "#/$defs/file_record"
+                  "allOf": [
+                    {
+                      "$ref": "#/$defs/file_record"
+                    },
+                    {
+                      "properties": {
+                        "path": {
+                          "const": "_web_shell_artifact.py"
+                        }
+                      }
+                    }
+                  ]
                 },
                 {
-                  "properties": {
-                    "path": {
-                      "const": "_web_shell_http.py"
+                  "allOf": [
+                    {
+                      "$ref": "#/$defs/file_record"
+                    },
+                    {
+                      "properties": {
+                        "path": {
+                          "const": "_web_shell_http.py"
+                        }
+                      }
                     }
-                  }
-                }
-              ]
-            },
-            {
-              "allOf": [
-                {
-                  "$ref": "#/$defs/file_record"
+                  ]
                 },
                 {
-                  "properties": {
-                    "path": {
-                      "const": "server.py"
+                  "allOf": [
+                    {
+                      "$ref": "#/$defs/file_record"
+                    },
+                    {
+                      "properties": {
+                        "path": {
+                          "const": "_web_shell_windows.py"
+                        }
+                      }
                     }
-                  }
+                  ]
+                },
+                {
+                  "allOf": [
+                    {
+                      "$ref": "#/$defs/file_record"
+                    },
+                    {
+                      "properties": {
+                        "path": {
+                          "const": "server.py"
+                        }
+                      }
+                    }
+                  ]
                 }
-              ]
+              ],
+              "type": "array"
             }
-          ],
-          "type": "array"
+          ]
         },
         "path": {
           "const": "server.py"

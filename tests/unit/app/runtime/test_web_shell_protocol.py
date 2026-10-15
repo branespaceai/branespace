@@ -6,6 +6,7 @@ import os
 import socket
 import struct
 import sys
+import tempfile
 import threading
 import time
 import unittest
@@ -341,39 +342,30 @@ print(json.dumps({'parent_eof':True,'unrelated_handle':False}),flush=True)
 
 _STANDALONE_SHELL_CHILD = r"""
 import sys
-from pathlib import Path
 sys.path.insert(0, sys.argv[1])
 import server
-import _web_shell_http
-
-# Deliberately isolate transport/lifecycle from the still-POSIX artifact reader.
-# Production artifact verification is never patched or bypassed outside this test.
-class TransportAssets:
-    def contains(self, relative):
-        return relative == "index.html"
-    def read(self, relative):
-        assert relative == "index.html"
-        return b"standalone transport fixture", None
-    def close(self):
-        pass
-
-_web_shell_http.ArtifactAssets.open = lambda root: TransportAssets()
 raise SystemExit(server.main(sys.argv[2:]))
 """
 
 
 class InheritedChildHandoffTests(unittest.TestCase):
     def test_standalone_shell_transport_restarts_and_exits_on_parent_eof(self):
+        from tests.unit.release.web_shell_runtime.shell_asset_fixture import write_fixture
+
         runtime = Path(__file__).resolve().parents[4] / "shell" / "runtime"
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        artifact = Path(temporary.name).resolve() / "verified-assets"
+        write_fixture(artifact)
         with socket.socket() as listener:
             if os.name == "nt":
                 listener.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
             listener.bind(("127.0.0.1", 0))
             for generation in range(2):
                 with self.subTest(generation=generation):
-                    self._exercise_shell_transport(listener, runtime, generation)
+                    self._exercise_shell_transport(listener, runtime, artifact, generation)
 
-    def _exercise_shell_transport(self, listener, runtime, generation):
+    def _exercise_shell_transport(self, listener, runtime, artifact, generation):
         ready_r, ready_w = os.pipe()
         death_r, death_w = os.pipe()
         process = None
@@ -387,7 +379,7 @@ class InheritedChildHandoffTests(unittest.TestCase):
                 _STANDALONE_SHELL_CHILD,
                 str(runtime),
                 "--artifact-root",
-                str(runtime),
+                str(artifact),
                 "--listen-fd",
                 str(listener.fileno()),
                 "--ready-fd",
@@ -421,7 +413,7 @@ class InheritedChildHandoffTests(unittest.TestCase):
                 connection.request("GET", "/")
                 response = connection.getresponse()
                 self.assertEqual(response.status, 200)
-                self.assertEqual(response.read(), b"standalone transport fixture")
+                self.assertEqual(response.read(), (artifact / "dist/index.html").read_bytes())
             finally:
                 connection.close()
             os.close(death_w)

@@ -63,7 +63,8 @@ MAX_WEB_SHELL_MEMBER_BYTES = 32 * 1024 * 1024
 MAX_WEB_SHELL_PATH_BYTES = 255
 
 _COMMIT = re.compile(r"[0-9a-f]{40}\Z")
-_SERVER_FILES = ("_web_shell_artifact.py", "_web_shell_http.py", "server.py")
+_LEGACY_SERVER_FILES = ("_web_shell_artifact.py", "_web_shell_http.py", "server.py")
+_SERVER_FILES = (*_LEGACY_SERVER_FILES[:-1], "_web_shell_windows.py", "server.py")
 _RECORD_FIELDS = {
     "core",
     "envelope",
@@ -519,7 +520,10 @@ def _expected_manifest_files(manifest: Mapping[str, object]) -> set[str]:
     )
     asset_records = _records(assets.get("files"), label="asset")
     server_records = _records(server.get("files"), label="server")
-    if tuple(record["path"] for record in server_records) != _SERVER_FILES:
+    if tuple(record["path"] for record in server_records) not in (
+        _LEGACY_SERVER_FILES,
+        _SERVER_FILES,
+    ):
         raise WebShellReleaseError("Web Shell server inventory is invalid.")
     expected.update(f"{WEB_SHELL_ARCHIVE_ROOT}/dist/{record['path']}" for record in asset_records)
     expected.update(f"{WEB_SHELL_ARCHIVE_ROOT}/{record['path']}" for record in server_records)
