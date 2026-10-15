@@ -6,6 +6,48 @@ ROOT = Path(__file__).resolve().parents[3]
 
 
 class DesktopServiceBoundaryTests(unittest.TestCase):
+    def test_shared_application_reads_preserve_private_service_and_replacement_custody(self):
+        adr = " ".join(
+            (
+                ROOT
+                / "docs/adr/decisions/surfaces"
+                / "ADR-162-durable-browser-profile-shell-binding-and-stable-installed-origin-boundary.md"
+            )
+            .read_text()
+            .split()
+        )
+        for clause in (
+            "Owner-approved ownership amendment, 2026-10-15",
+            "current-user or root ownership",
+            "private current-user custody",
+            "root ownership is not download authentication",
+            "continues to refuse shared/package application paths",
+        ):
+            self.assertIn(clause, adr)
+        self.assertIn(
+            "shared application inputs amendment", (ROOT / "docs/adr/README.md").read_text()
+        )
+        self.assertIn(
+            "Private instance/service readers keep current-user custody",
+            (ROOT / ".github/SECURITY.md").read_text(),
+        )
+        consumers = set()
+        for path in (ROOT / "branespace/app/runtime/desktop").glob("*.py"):
+            for node in ast.walk(ast.parse(path.read_text())):
+                if (
+                    isinstance(node, ast.ImportFrom)
+                    and node.level == 1
+                    and (
+                        node.module == "inputs"
+                        or (
+                            node.module is None
+                            and any(alias.name == "inputs" for alias in node.names)
+                        )
+                    )
+                ):
+                    consumers.add(path.name)
+        self.assertEqual(consumers, {"application.py", "catalog.py"})
+
     def test_versioned_runtime_support_preserves_legacy_authority_and_ownership(self):
         adr = (
             ROOT

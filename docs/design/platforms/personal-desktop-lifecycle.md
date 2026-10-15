@@ -3882,6 +3882,117 @@ queueing and cold-start performance were not measured. No live prompt was
 submitted and no service was restarted. This is focused R&D evidence, not release
 qualification.
 
+## Shared application inputs for native package installations — 2026-10-15 R&D
+
+Status: owner approved, 2026-10-15. R&D design; not architecture authority.
+The accepted in-place ADR-162 amendment governs this boundary.
+
+### Concrete requirement and observed blocker
+
+The approved installation plan includes APT and DNF. Their ordinary system-wide
+payloads belong to root and must be readable by each desktop user. The original
+personal desktop loader applied the private service-file checks to both the
+application and instance state: `application.app_spec` required the resources
+directory to belong to the current uid, read `desktop.json` as a private file,
+and applied the same owner check to the starter plugin catalogue. Thus a normal
+root-owned package could not reach the existing setup workflow.
+
+Application inputs contain distributed code and public release metadata. Instance
+selection, service registration, locks, browser binding and credentials are
+separate private state. The intended outcome is that two ordinary users can read
+one installed application while each controls only their own instance and service.
+
+### Approved bounded amendment to ADR-162
+
+Admit read-only application input paths owned by the current OS user or by root
+on macOS/Linux. Explicit application readers check regular file/directory types,
+trusted ownership, path components and absence of group/world write permission.
+The application metadata file may be readable by other users. Redirected paths,
+untrusted owners, special files, malformed metadata and writable shared inputs
+remain rejected. Preserve the existing contained-link rules for runtime contents.
+
+Keep the private service/instance readers unchanged: a root-owned or another
+user's operational record is not a substitute for the current user's record.
+The same distinction applies to the inert bundled plugin catalogue. Reading it
+never installs or activates a plugin, grants a permission or initializes storage.
+
+The exact bundled interpreter, existing release verification, compatibility
+admission and chosen storage provider remain required. Root ownership is not a
+signature, acquisition approval or evidence of release qualification. Administrators
+who can replace executable code remain inside the existing host trust boundary.
+
+A personal in-app replacement operation must continue to refuse shared/package
+paths. Native package-manager replacement, release signing, update sequencing,
+active-runtime preservation and uninstall are separate remaining implementation
+boundaries; this amendment does not authorize copying over a running application
+or changing another user's registration. It adds no kernel primitive or new
+service and grants no startup, pairing, maintenance or effect authority.
+
+ADR-162 already owns installed application identity and personal startup. This
+is a bounded in-place amendment clarifying application-input custody; a new ADR
+number or normative companion is unnecessary. The register, security policy and
+executable ownership invariants accompany the accepted amendment.
+
+### Alternatives and verification results
+
+Retaining private-only inputs would require a separate full application copy for
+every user and complicate package ownership and updates. Broadly relaxing the
+existing private file helper would expose service state to the same exception.
+Separate application readers keep the change confined to distributed inputs.
+
+The original failure was reproduced through the real installed desktop command
+in the network-isolated Linux test container. With the separate application
+readers, both private and root-owned read-only payloads reach inert setup status
+without creating a home. A second ordinary user can read the same application,
+but cannot write its metadata or read the first user's instance configuration.
+The private service reader still rejects that shared metadata. Real changes to
+catalogue ownership and write permissions are refused before setup; fixtures also
+cover links, special files, malformed metadata, changing reads and bounded trees.
+
+The complete disposable native-window/Firefox workflow passed from
+`/opt/branespace-package-rd`: explicit storage selection, pairing, all five
+onboarding steps, permissions, conversation, background service handoff, window
+close/reopen, and Stop/Open recovery. The browser recovered in place with its
+unsent draft retained and no automatic message replay. Cleanup removed the test
+registration, released runtime locks and left SQLite integrity `ok`. Both the
+bounded login session and test container were stopped afterwards.
+
+This used a disposable application fixture with exactly three source files
+overlaid and its local wheel/RECORD/compatibility hashes updated accordingly.
+The unchanged installed release verifier passed. The fixture remains explicitly
+`rehearsal_only`, with qualification not performed; no source pin, dependent
+repository or canonical release artifact was changed. The model endpoint was an
+isolated synthetic fixture, so these conversations demonstrate the installation
+and lifecycle flow, not live provider quality.
+
+The first browser attempt failed before onboarding because the test PAM session
+inherited a 76-task cgroup limit. Firefox's child/thread creation failed with
+`Resource temporarily unavailable`. A bounded test unit with its own 512-task
+limit passed a blank-browser probe and then the complete workflow; no browser
+security setting or product code was changed for that correction. Failure and
+success records are retained in
+`/private/tmp/branespace-package-ownership-20261015/`, including
+`before.json`, `ownership-result.json`, `private-boundary-result.json`,
+`window-first-failure.json` and `window-result.json`.
+
+Focused commands and results:
+
+```sh
+.venv/bin/python -m unittest tests.unit.app.desktop.test_inputs tests.unit.app.desktop.test_application tests.unit.release.web_shell_distribution.test_starter_plugins tests.architecture.application.test_desktop_service_boundary -q
+# 43 passed
+.venv/bin/python -m unittest tests.unit.app.desktop.test_selection tests.unit.app.desktop.test_bundles tests.unit.app.desktop.test_replacement tests.unit.app.desktop.test_management tests.unit.app.desktop.test_app_update tests.unit.app.desktop.test_runner tests.unit.app.desktop.test_systemd tests.unit.app.desktop.test_storage_review tests.unit.app.desktop.test_cli -q
+# 89 passed
+.venv/bin/python -m unittest tests.architecture.application.test_desktop_service_boundary tests.architecture.repository.test_project_metadata.ProjectMetadataTests.test_current_decision_spine_contains_only_accepted_adrs tests.architecture.repository.test_project_metadata.ProjectMetadataTests.test_current_decision_spine_is_the_complete_accepted_corpus tests.architecture.repository.test_project_metadata.ProjectMetadataTests.test_cross_adr_amendments_have_reciprocal_metadata tests.architecture.repository.test_project_metadata.ProjectMetadataTests.test_normative_companions_are_exact_single_layer_and_status_bound tests.architecture.repository.test_project_metadata.AcceptedBrowserShellBindingAdrTests -q
+# 20 passed, including 8 repeated desktop boundary tests
+```
+
+Ruff, changed-path structure checks and `git diff --check` pass. The test-tier
+inventory validates 19,008 discovered tests across 1,643 modules; this is discovery,
+not execution of the whole suite. The global metadata suite was not rerun; its
+previous unrelated ADR-175 heading failure remains outside this slice. Actual
+graphical login/reboot, native package installation/replacement and release
+qualification remain unrun. No public package publication follows from these checks.
+
 ## Remaining work
 
 1. Repeat the installed permission/conversation workflow on a clean machine.
@@ -3922,8 +4033,10 @@ qualification.
    without replay or page navigation. The native window now passes installed
    background handoff and Stop/Open checks, and menu preparation passes real GIO
    parsing. Readable Xft typography and fresh native-window onboarding through
-   conversation, handoff and Stop/Open now pass. Finish actual graphical login,
-   menu publication, distribution and qualification inputs.
+   conversation, handoff and Stop/Open now pass. The same complete workflow now
+   passes from a root-owned shared application; two-user read access and private
+   instance isolation pass. Finish actual graphical login, menu publication,
+   Windows installed-runtime portability, distribution and qualification inputs.
    The approved v2 compatibility implementation still needs integrated platform
    evidence and qualification.
 4. Homebrew, Chocolatey and signed APT/DNF distributions sharing installation behavior.

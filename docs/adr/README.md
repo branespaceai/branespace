@@ -1129,7 +1129,16 @@ ADR-162 already owns installed-runtime identity/listeners and ADR-164 owns child
 rollover; no independent owner or new ADR number is needed. Managed boot-before-login
 service authority remains with ADR-174.
 
-Its same-day re-registration clarification binds explicit personal app-update
+The owner-approved 2026-10-15 shared application inputs amendment separates
+distributed program files from private operational state. macOS/Linux application
+readers admit current-user or root ownership and public read access, reject
+group/world write access, foreign owners, indirect paths and special files, and
+preserve runtime containment and exact release checks. Instance/service custody
+stays private to the current user. Inert catalogue reads grant no activation;
+root ownership grants no acquisition trust, qualification or personal replacement
+authority over package files. No new ADR identity or companion is introduced.
+
+The 2026-10-14 re-registration clarification binds explicit personal app-update
 review to the inspected old/new selections at unchanged installation paths and
 identity. Verification and settled shutdown precede atomic replacement; a private
 attention hold blocks login and ordinary Open/Start until explicit, storage-checked

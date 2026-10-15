@@ -314,6 +314,13 @@ Branespace is currently a local-first, same-user, trusted-host system:
   interrupted exchange is inspected before continuing, never blindly repeated.
   Download trust, package-manager ownership, multi-instance updates and database
   rollback are outside that local replacement profile.
+- Shared application inputs on macOS/Linux may belong to the current user or
+  root and be publicly readable; they must not be group/world writable. Dedicated
+  application readers reject foreign owners, indirect paths and special files.
+  Private instance/service readers keep current-user custody. Reading the inert
+  plugin catalogue grants no installation, activation or permission. Exact
+  interpreter, release, compatibility and storage checks remain; root ownership
+  grants no download trust, release qualification or in-app package replacement.
 - The approved macOS application acquisition profile authenticates the selected
   release before running candidate code: exact bytes/coordinates, the pinned
   Apple Developer ID team and application, code/resource integrity and Gatekeeper

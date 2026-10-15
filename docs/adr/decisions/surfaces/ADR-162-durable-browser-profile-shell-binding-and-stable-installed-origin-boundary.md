@@ -7,11 +7,9 @@ Date: 2026-09-05
 Accepted
 
 Amended by ADR-175 on 2026-10-05 for temporary native pre-Core setup authority, unavailable through ordinary open, pairing or renewal.
-Installation/origin and listener custody may span both modes; setup authority retires before fresh normal authority.
-The v2 proof remains unchanged, without an external binding registry or restored-history shortcut.
+Installation/origin and listeners may span both modes; setup authority retires before fresh normal authority. The v2 proof is unchanged, without an external binding registry or restored-history shortcut.
 
-Accepted on 2026-09-05 after the owner approved the stable installed-origin, durable browser-profile
-credential, explicit pairing, bearer-free renewal, binding-specific revocation, and transient-composition-lock boundaries.
+Accepted on 2026-09-05 after the owner approved stable origins, browser-profile credentials, explicit pairing, bearer-free renewal, scoped revocation and transient composition locks.
 
 Normative companion: docs/adr/companions/2026-09-05-local-shell-browser-binding-v2-contract.md
 
@@ -24,6 +22,7 @@ the installed supervisor, superseding the packaging deferral without changing br
 Packaging clarification, 2026-10-14: prepared public TLS roots are explicit at entry and clean-exec launch.
 Update amendment, 2026-10-14: explicit local bundle replacement precedes re-registration; startup stays held until storage-checked resume under ADR-175.
 Owner-approved download amendment, 2026-10-14: separate macOS application acquisition authenticates an exact release before executing it; local replacement grants no acquisition authority.
+Owner-approved ownership amendment, 2026-10-15: distributed application inputs may be root-owned and publicly readable on macOS/Linux instead of requiring current-user ownership and private metadata; private instance/service custody is unchanged.
 
 Amends: ADR-040, ADR-042, ADR-126
 
@@ -38,10 +37,8 @@ Only that scheduling boundary changes; ordinary execution, browser authority and
 
 ## Context
 
-ADR-040's bearer and ADR-042's launch authority expire with their Core process. Disposable pages must recover after sleep or restart without destroying views.
-Browser profiles need independent authority to the same local home. Ordinary loopback reachability must not mint trusted access.
-
-A stable origin and durable asymmetric browser binding meet that need. Changing installation identity, credential custody, HTTP authority and process topology satisfies the admission gate.
+ADR-040/ADR-042 authority expires with Core. Browser profiles need independent access to the same home and recovery after sleep/restart without view loss; loopback reachability alone must not grant it.
+Stable origins and asymmetric bindings meet that need, changing installation identity, credential custody, HTTP authority and process topology.
 
 ## Decision
 
@@ -90,28 +87,32 @@ This private operational receipt grants no release selection, database maintenan
 The prepared runtime carries distribution-pinned public CA roots, explicitly selected at application entry and clean-exec launch rather than ambient/host-Python trust. Missing prepared trust fails closed; explicit connection-specific CA configuration retains precedence.
 Roots follow distribution updates, not host-dependent Keychain changes. TLS server authentication grants no network effects, plugin admission or browser authority; managed trust remains governed by ADR-173/174/175.
 
+### Shared application inputs (2026-10-15 amendment)
+
+Native packages share read-only application inputs instead of requiring private copies per user.
+Application readers admit current-user or root ownership on macOS/Linux and public read access to metadata/catalogues;
+they reject group/world writable inputs, foreign owners, indirect paths and special files. Runtime contained-link rules remain unchanged.
+Reading the catalogue grants no plugin installation, activation or permissions. Instance data, selections, locks and service records retain private current-user custody through separate readers.
+Exact interpreter, release, compatibility and selected-storage checks still apply; root ownership is not download authentication or release qualification.
+Host administrators remain within the existing trust boundary. Personal in-app replacement continues to refuse shared/package application paths.
+Package updates, active-runtime preservation and removal remain separate; this read boundary grants no startup, pairing, maintenance or effect authority and adds no kernel service or companion.
+
 ### Application acquisition (2026-10-14 amendment)
 
-Personal macOS delivery admits explicit acquisition of an immutable release before local replacement.
-The official HTTPS website and bootstrap script are initial trust inputs;
-a checksum from that source is not independent bootstrap authentication.
-Before any candidate code executes, acquisition verifies exact bytes and release coordinates,
-Apple's Developer ID chain, the owner-pinned team and application identity,
-complete code/resource integrity and notarization through Gatekeeper acceptance.
+Personal macOS delivery admits explicit immutable-release acquisition before local replacement.
+The official HTTPS website and bootstrap script are initial trust inputs; same-source checksums are not independent authentication.
+Before any candidate code executes, verify exact bytes/coordinates, Apple's Developer ID chain, the owner-pinned team and application identity,
+code/resource integrity and notarization through Gatekeeper acceptance.
 Ad-hoc signatures, another developer or missing verification fail closed without disabling platform checks.
 
-Application signing remains owner-controlled and distinct from the website and ADR-176's plugin publisher,
-Registry and release signer. Separate application-release storage serves immutable coordinates;
-publication cannot replace them with different bytes. The existing compatibility record and lock
-remain release authority. Explicit version selection adds no channel freshness,
-automatic updates or rollback protection from native signatures alone.
+Application signing remains owner-controlled and distinct from the website and ADR-176's plugin publisher, Registry and release signer.
+Separate application-release storage serves immutable coordinates that publication cannot replace with different bytes.
+The compatibility record and lock remain release authority. Explicit versions/native signatures add no channel freshness, automatic updates or rollback protection.
 
-Acquisition does not grant installation ownership, startup, pairing, storage maintenance,
-plugin admission or effect replay; existing native installation and review own those operations.
+Acquisition does not grant installation ownership, startup, pairing, storage maintenance, plugin admission or effect replay; native installation/review own those operations.
 An independent installer cannot overwrite package-managed files. Same-user native compromise remains excluded.
-Signing preserves plugin extensibility through narrowly justified interpreter entitlements,
-without blanket launcher exceptions or plugin sandboxing claims. The browser companion is unchanged;
-no acquisition companion or kernel abstraction is added.
+Signing uses narrowly justified interpreter entitlements, without blanket launcher exceptions or plugin sandboxing claims.
+The browser companion is unchanged; no acquisition companion or kernel abstraction is added.
 
 ### One Durable Credential Per Browser Profile
 
@@ -131,8 +132,7 @@ Every paired browser accesses the same Core-owned home; tab state, layout, draft
 The v2 proof uses ECDSA P-256, ECDSA/SHA-256, exact 64-byte IEEE-P1363 signatures and unpadded base64url.
 Core validates both P-256 scalars, converts P1363 to DER, imports only canonical 91-byte P-256 SPKI,
 and verifies with `cryptography`. There is no durable-credential HMAC fallback, algorithm negotiation,
-silent downgrade or routine binding-key rotation. Feasibility observations are supporting evidence,
-not authority to change this contract or qualify later releases.
+silent downgrade or routine binding-key rotation. Feasibility evidence cannot change this contract or qualify later releases.
 
 ### Core-Generated One-Use Signing Inputs
 

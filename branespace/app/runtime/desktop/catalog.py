@@ -8,7 +8,8 @@ from branespace.app.services.onboarding.provider_catalog import (
     onboarding_foundations,
 )
 
-from .files import DesktopServiceError, directory
+from . import inputs
+from .files import DesktopServiceError
 
 CATALOG_DIRECTORY = "plugins"
 
@@ -26,9 +27,9 @@ def catalog_roots(resources: Path) -> tuple[Path, ...]:
     """
     root = resources / CATALOG_DIRECTORY
     try:
-        directory(root)
+        inputs.catalog_tree(root)
         for group in ("stewards", "runtimes"):
-            directory(root / group)
+            inputs.directory(root / group)
     except (DesktopServiceError, OSError) as error:
         raise DesktopServiceError("app_plugin_catalog_unavailable") from error
     discovery = discover_source_plugins((root,))

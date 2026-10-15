@@ -22,9 +22,9 @@ from branespace.app.runtime.web_shell.release_custody import verify_web_shell_re
 from branespace.app.runtime.web_shell.supervisor import wait_for_web_shell_runtime_exit
 from branespace.bootstrap.home.installed_runtime import load_installed_runtime_metadata
 
-from . import management, runner
+from . import inputs, management, runner
 from .catalog import catalog_roots
-from .files import DesktopServiceError, directory, json_bytes, locked, read_json, write_bytes
+from .files import DesktopServiceError, json_bytes, locked, write_bytes
 from .selection import DesktopSelection, ServicePaths, load, select
 
 APP_SCHEMA = "branespace.desktop_app.v1"
@@ -39,8 +39,8 @@ RELEASE_FILES = {
 
 def app_spec(resources: Path, home: Path) -> WebShellLaunchSpec:
     """Read inert bundle coordinates. This is not download authentication."""
-    directory(resources)
-    value = read_json(resources / "desktop.json")
+    inputs.directory(resources)
+    value = inputs.read_json(resources / "desktop.json")
     if (
         set(value) != {"schema", "compatibility_sha256"}
         or value["schema"] != APP_SCHEMA
