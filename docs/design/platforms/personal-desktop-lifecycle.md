@@ -2838,6 +2838,40 @@ experiment, not a distributable runtime: wheel RECORD/notices integration, autom
 preparation, desktop integration and release qualification remain. No Core/Shell
 source, canonical compatibility lock or final release artifact changed.
 
+### Automated Linux ODBC preparation — R&D checkpoint (2026-10-15)
+
+`tools.web_shell.linux.odbc_wheel` now turns the examined aarch64/glibc pyodbc
+wheel and exact unixODBC 2.3.14 source archive into a derived wheel. The command
+takes local `--wheel` and `--unixodbc-source` inputs, a fresh private `--workspace`
+and a fresh `--output`. It builds as the caller, never installs into the host,
+and uses bounded processes with a clean environment. Its builder needs gcc,
+g++, make, GNU readelf, patchelf and ps. The initial disposable run lacked ps;
+process custody failed before source execution, and that failure is retained.
+
+The built manager must preserve the original wheel's glibc 2.17 symbol
+requirements, exact reviewed dependencies, AArch64 ELF identity and SONAME.
+Only the expected origin-relative pyodbc search path is added. Full source,
+upstream notices and the build recipe accompany the library. Common source-notice
+and wheel-RECORD routines are now shared with macOS; the derived bytes have a
+new digest and no upstream download URL. Their metadata describes the added
+license obligations without granting license-policy or publication approval.
+
+The real offline, unprivileged AlmaLinux 8 build produced R&D wheel digest
+`121a3f3400c1f004c5ab8907b351f139420e59ee52340a3df76af2f3dd411025`.
+Pip installed it with required hashes, then the runtime moved to another path
+containing spaces. All 14 wheel payloads matched installed bytes, all 17
+installed RECORD rows verified, and the only loaded ODBC manager was the bundled
+copy. The 38-package runtime's targeted native/CLI probe passed again, with no
+external database connection or SQL Server driver installation. This does not
+qualify an OS range or desktop session. The 26 focused Linux/macOS preparation
+tests pass; Ruff, inventory discovery and scoped structural checks pass.
+
+Evidence is under `/private/tmp/branespace-linux-native-packaging-20261015`,
+including the derived wheel/receipt, first failure, private build logs and
+installed/relocated probe results. CPython extraction/normalization, the retained
+upstream CRT declaration issue, complete runtime assembly and desktop integration
+remain; no canonical compatibility lock or final release artifact was rebuilt.
+
 ## Remaining work
 
 1. Repeat the installed permission/conversation workflow on a clean machine.
@@ -2859,7 +2893,8 @@ source, canonical compatibility lock or final release artifact changed.
    portability, then their installers. The exact-host Linux Core/Shell service and
    HTTP binding/recovery rehearsal has passed. A relocated Python 3.14.8 runtime
    with all 38 selected dependencies now passes targeted native/CLI checks in
-   Debian 13 and AlmaLinux 8; its native repairs still need packaging integration.
+   Debian 13 and AlmaLinux 8. ODBC preparation now has an automated, tested wheel
+   path; CPython normalization and complete runtime assembly remain.
    The approved v2 compatibility implementation still needs integrated platform
    evidence and qualification.
 4. Homebrew, Chocolatey and signed APT/DNF distributions sharing installation behavior.

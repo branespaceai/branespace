@@ -7,22 +7,14 @@ This preparation is not upstream publication or release qualification.
 
 from __future__ import annotations
 
-import base64
-import csv
 import hashlib
 import io
-import json
 import platform
 import re
 import shutil
-import stat
-import tarfile
 import zipfile
 from collections.abc import Mapping
-from dataclasses import replace
-from email import policy
-from email.parser import BytesParser
-from pathlib import Path, PurePosixPath
+from pathlib import Path
 
 from tools.release_foundation.bundle_io import read_regular_input
 from tools.release_foundation.errors import ReleaseValidationError
@@ -32,10 +24,19 @@ from tools.web_shell.distribution.macos_python import (
     dependency_names,
     native_images,
     native_search_paths,
-    private_tree,
     require_closed_search_paths,
     run_step,
 )
+from tools.web_shell.native.unixodbc import (
+    UNIXODBC_SHA256,
+    UNIXODBC_URL,
+    UNIXODBC_VERSION,
+    source_notice_payloads,
+)
+from tools.web_shell.native.unixodbc import (
+    extract_unixodbc_source as _extract_odbc_source,
+)
+from tools.web_shell.native.wheels import derive_wheel as _repack
 
 # One examined upstream artifact, not permission to rewrite arbitrary native
 # wheels. A changed input, platform or search path requires a new disposition.
@@ -47,9 +48,6 @@ SEARCH_PATH_REMOVALS = {
     },
 }
 
-UNIXODBC_VERSION = "2.3.14"
-UNIXODBC_URL = "https://www.unixodbc.org/unixODBC-2.3.14.tar.gz"
-UNIXODBC_SHA256 = "4e2814de3e01fc30b0b9f75e83bb5aba91ab0384ee951286504bb70205524771"
 # Each inspected upstream wheel has a different native load path. The build
 # targets its declared minimum OS and preserves that platform's ODBC registration
 # convention. These are preparation inputs, not qualified platform claims.
@@ -98,36 +96,6 @@ def _odbc_source(wheels: Mapping[str, LockedWheel], source: Path | None) -> byte
     if _digest(contents) != UNIXODBC_SHA256:
         raise ReleaseValidationError("unixODBC source differs from the pinned upstream archive")
     return contents
-
-
-def _extract_odbc_source(contents: bytes, destination: Path) -> Path:
-    prefix = f"unixODBC-{UNIXODBC_VERSION}"
-    with tarfile.open(fileobj=io.BytesIO(contents), mode="r:gz") as archive:
-        members = archive.getmembers()
-        names = [member.name.rstrip("/") for member in members]
-        if (
-            not members
-            or len(members) > 2_000
-            or sum(member.size for member in members) > 32 * 1024 * 1024
-            or len({name.casefold() for name in names}) != len(names)
-        ):
-            raise ReleaseValidationError("unixODBC source archive inventory is invalid")
-        for member, name in zip(members, names, strict=True):
-            path = PurePosixPath(name)
-            if (
-                not (member.isfile() or member.isdir())
-                or path.is_absolute()
-                or path.as_posix() != name
-                or ".." in path.parts
-                or "\\" in name
-                or not path.parts
-                or path.parts[0] != prefix
-            ):
-                raise ReleaseValidationError("unixODBC source contains an unsafe archive member")
-        destination.mkdir(mode=0o700)
-        archive.extractall(destination, filter="data")
-    private_tree(destination)
-    return destination / prefix
 
 
 def _bundle_odbc(
@@ -243,72 +211,19 @@ def _bundle_odbc(
         "release_qualified": False,
     }
     changes = {_ODBC_LIBRARY: library.read_bytes(), _ODBC_EXTENSION: extension.read_bytes()}
-    for name in ("COPYING", "AUTHORS", "README", "libltdl/COPYING.LIB", "libltdl/README"):
-        changes[f"{_PYODBC_INFO}/licenses/vendor/unixodbc/{name}"] = (source / name).read_bytes()
-    changes[f"{_PYODBC_INFO}/native/unixODBC-{UNIXODBC_VERSION}.tar.gz"] = contents
-    changes[f"{_PYODBC_INFO}/native/unixodbc-build.json"] = (
-        json.dumps(recipe, indent=2, sort_keys=True) + "\n"
-    ).encode()
-    metadata = BytesParser(policy=policy.default).parsebytes(
-        (wheel_tree / _PYODBC_INFO / "METADATA").read_bytes()
-    )
-    if metadata.get_all("License") != ["MIT"] or metadata.get("License-Expression") is not None:
-        raise ReleaseValidationError(
-            "pyodbc upstream license metadata differs from the reviewed input"
+    changes.update(
+        source_notice_payloads(
+            contents,
+            source=source,
+            recipe=recipe,
+            metadata_bytes=(wheel_tree / _PYODBC_INFO / "METADATA").read_bytes(),
         )
-    del metadata["License"]
-    metadata.replace_header("Metadata-Version", "2.4")
-    # The complete upstream source also contains GPL tools. Do not label the
-    # enlarged derivative MIT-only or bypass the separate public legal review.
-    metadata["License-Expression"] = "MIT AND LGPL-2.1-or-later AND GPL-2.0-or-later"
-    for name in ("COPYING", "libltdl/COPYING.LIB"):
-        metadata["License-File"] = f"vendor/unixodbc/{name}"
-    changes[f"{_PYODBC_INFO}/METADATA"] = metadata.as_bytes(
-        policy=policy.default.clone(max_line_length=0, utf8=True)
     )
     return changes, recipe
 
 
 def _digest(contents: bytes) -> str:
     return hashlib.sha256(contents).hexdigest()
-
-
-def _repack(wheel: LockedWheel, changes: dict[str, bytes]) -> LockedWheel:
-    output = io.BytesIO()
-    with zipfile.ZipFile(io.BytesIO(wheel.contents)) as source:
-        record = next(name for name in source.namelist() if name.endswith(".dist-info/RECORD"))
-        if record in changes:
-            raise ReleaseValidationError("derived RECORD must be constructed from final payloads")
-        if any(name in source.namelist() for name in (record + ".jws", record + ".p7s")):
-            raise ReleaseValidationError("cannot retain a signature over modified wheel bytes")
-        rows = list(csv.reader(io.StringIO(source.read(record).decode())))
-        for row in rows:
-            contents = changes.get(row[0])
-            if contents is not None:
-                digest = base64.urlsafe_b64encode(hashlib.sha256(contents).digest()).rstrip(b"=")
-                row[1:] = ["sha256=" + digest.decode(), str(len(contents))]
-        additions = sorted(set(changes) - set(source.namelist()))
-        for name in additions:
-            contents = changes[name]
-            digest = base64.urlsafe_b64encode(hashlib.sha256(contents).digest()).rstrip(b"=")
-            rows.append([name, "sha256=" + digest.decode(), str(len(contents))])
-        text = io.StringIO(newline="")
-        csv.writer(text, lineterminator="\n").writerows(rows)
-        replacements = {**changes, record: text.getvalue().encode()}
-        with zipfile.ZipFile(output, "w") as destination:
-            for member in source.infolist():
-                destination.writestr(member, replacements.get(member.filename, source.read(member)))
-            for name in additions:
-                member = zipfile.ZipInfo(name, date_time=(1980, 1, 1, 0, 0, 0))
-                member.create_system = 3
-                member.external_attr = (stat.S_IFREG | 0o644) << 16
-                member.compress_type = zipfile.ZIP_DEFLATED
-                destination.writestr(member, replacements[name])
-    contents = output.getvalue()
-    # Do not attribute derived bytes to an upstream download URL.
-    derived = replace(wheel, contents=contents, sha256=_digest(contents), source_url=None)
-    locked_wheel_scripts(derived)  # Validate the complete new RECORD, not just changed files.
-    return derived
 
 
 def prepare_native_wheels(
