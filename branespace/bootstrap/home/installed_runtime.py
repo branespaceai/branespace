@@ -14,6 +14,7 @@ from typing import Self
 from uuid import RFC_4122, UUID, uuid4
 
 from branespace.bootstrap.home.paths import ensure_home, resolve_home
+from branespace.kernel.domain.substrate.storage import CoreStorageUnavailable
 
 INSTALLED_RUNTIME_SCHEMA = "branespace.installed_runtime.v1"
 INSTALLED_RUNTIME_FILENAME = "installed-runtime.json"
@@ -108,22 +109,19 @@ class InstalledRuntimeMetadata:
 def load_installed_runtime_metadata(home: Path) -> InstalledRuntimeMetadata | None:
     app_home = resolve_home(home)
     config = app_home / "config"
-    if os.name != "posix":
-        path = config / INSTALLED_RUNTIME_FILENAME
-        if not path.exists():
-            return None
+    if os.name == "nt":
+        from branespace.bootstrap.windows.custody import private_directory
+
         try:
-            status = path.lstat()
-            if not stat.S_ISREG(status.st_mode):
-                raise InstalledRuntimeMetadataError(
-                    "installed-runtime metadata must be a regular file."
-                )
-            raw = path.read_bytes()
-        except OSError as exc:
+            with private_directory(config) as directory:
+                raw = directory.read(INSTALLED_RUNTIME_FILENAME, INSTALLED_RUNTIME_MAX_BYTES)
+                return None if raw is None else _metadata_from_bytes(raw)
+        except (OSError, CoreStorageUnavailable) as exc:
             raise InstalledRuntimeMetadataError(
-                "installed-runtime metadata is unavailable."
+                "installed-runtime metadata custody is unavailable."
             ) from exc
-        return _metadata_from_bytes(raw)
+    if os.name != "posix":
+        raise InstalledRuntimeMetadataError("installed-runtime metadata custody is unsupported.")
 
     directory_descriptor = _open_private_config_directory(config)
     try:
@@ -158,6 +156,8 @@ def persist_installed_runtime_metadata(
         raise InstalledRuntimeMetadataError("installed-runtime metadata is invalid.")
     exact = InstalledRuntimeMetadata.from_payload(metadata.to_payload())
     app_home = ensure_home(home)
+    if os.name == "nt":
+        return _publish_windows_metadata(app_home, exact, expected=None)
     existing = load_installed_runtime_metadata(app_home)
     if existing is not None:
         return _same_or_conflict(existing, exact)
@@ -244,6 +244,8 @@ def replace_installed_runtime_metadata(
     exact_expected = InstalledRuntimeMetadata.from_payload(expected.to_payload())
     exact_replacement = InstalledRuntimeMetadata.from_payload(replacement.to_payload())
     app_home = resolve_home(home)
+    if os.name == "nt":
+        return _publish_windows_metadata(app_home, exact_replacement, expected=exact_expected)
     if os.name != "posix":
         raise InstalledRuntimeMetadataError(
             "atomic installed-runtime metadata replacement is unsupported on this platform."
@@ -323,6 +325,51 @@ def replace_installed_runtime_metadata(
             "installed-runtime metadata replacement could not be confirmed."
         )
     return loaded
+
+
+def _publish_windows_metadata(
+    home: Path,
+    replacement: InstalledRuntimeMetadata,
+    *,
+    expected: InstalledRuntimeMetadata | None,
+) -> InstalledRuntimeMetadata:
+    """Serialize exact publication through existing private native bootstrap custody."""
+    from branespace.bootstrap.windows.custody import locked_directory
+
+    try:
+        with locked_directory(
+            home / "config",
+            filename="installed-runtime-metadata.lock",
+            exclusive=True,
+            create=True,
+            wait=True,
+        ) as directory:
+            raw = directory.read(INSTALLED_RUNTIME_FILENAME, INSTALLED_RUNTIME_MAX_BYTES)
+            current = None if raw is None else _metadata_from_bytes(raw)
+            if expected is None and current is not None:
+                return _same_or_conflict(current, replacement)
+            if expected is not None and current != expected:
+                raise InstalledRuntimeMetadataError(
+                    "installed-runtime metadata changed before replacement."
+                )
+            contents = _metadata_bytes(replacement)
+            directory.publish(
+                INSTALLED_RUNTIME_FILENAME,
+                contents,
+                INSTALLED_RUNTIME_MAX_BYTES,
+                replace=expected is not None,
+            )
+            if directory.read(INSTALLED_RUNTIME_FILENAME, INSTALLED_RUNTIME_MAX_BYTES) != contents:
+                raise InstalledRuntimeMetadataError(
+                    "installed-runtime metadata publication could not be confirmed."
+                )
+            return replacement
+    except (OSError, CoreStorageUnavailable) as exc:
+        # A failed native rename acknowledgement may already have committed.
+        # Leave the complete target/intent available; never retry or roll back.
+        raise InstalledRuntimeMetadataError(
+            "installed-runtime metadata publication could not be confirmed."
+        ) from exc
 
 
 def _metadata_from_bytes(raw: bytes) -> InstalledRuntimeMetadata:

@@ -355,13 +355,13 @@ class WindowsBootstrapApi:
         if not self._flush(handle):
             self._raise(self._last_error())
 
-    def publish(self, handle: int, parent: int, name: str) -> bool:
+    def publish(self, handle: int, parent: int, name: str, *, replace: bool = True) -> bool:
         encoded = name.encode("utf-16-le")
         buffer = c.create_string_buffer(
             max(c.sizeof(_RenameInfo), _RenameInfo.name.offset + len(encoded))
         )
         info = _RenameInfo.from_buffer(buffer)
-        info.replace, info.root, info.name_length = 1, parent, len(encoded)
+        info.replace, info.root, info.name_length = int(replace), parent, len(encoded)
         c.memmove(c.addressof(buffer) + _RenameInfo.name.offset, encoded, len(encoded))
         # The Win32 wrapper expands relative names before passing RootDirectory
         # through, producing ERROR_INVALID_PARAMETER. Keep the admitted parent

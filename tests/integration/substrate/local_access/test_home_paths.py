@@ -12,6 +12,7 @@ from pathlib import Path
 from unittest.mock import patch
 from uuid import UUID, uuid4
 
+from branespace.bootstrap.home import installed_runtime
 from branespace.bootstrap.home import paths as home_paths
 from branespace.bootstrap.home.installed_runtime import (
     INSTALLED_RUNTIME_FILENAME,
@@ -503,8 +504,8 @@ class NativeWindowsBootstrapTests(unittest.TestCase):
     def test_lost_rename_acknowledgement_preserves_complete_record_for_inspection(self):
         publish = WindowsBootstrapApi.publish
 
-        def lost_acknowledgement(api, *args):
-            self.assertTrue(publish(api, *args))
+        def lost_acknowledgement(api, *args, **kwargs):
+            self.assertTrue(publish(api, *args, **kwargs))
             raise OSError("injected publication acknowledgement loss")
 
         with _directory(self.home, create_lock=True) as directory:
@@ -543,6 +544,156 @@ class NativeWindowsBootstrapTests(unittest.TestCase):
             self.assertEqual(tuple(target.iterdir()), ())
         finally:
             junction.rmdir()
+
+
+@unittest.skipUnless(sys.platform == "win32", "requires native Windows and local NTFS")
+class NativeWindowsInstalledRuntimeTests(unittest.TestCase):
+    def setUp(self):
+        self.temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temporary.cleanup)
+        self.home = ensure_home(Path(self.temporary.name) / "home")
+        self.original = InstalledRuntimeMetadata.create(shell_port=49152)
+        self.path = self.home / "config" / INSTALLED_RUNTIME_FILENAME
+
+    def test_exact_identity_idempotence_and_compare_and_swap(self):
+        from branespace.app.runtime.web_shell.installed_endpoints import (
+            _acquire_installed_runtime_lock,
+        )
+
+        # Metadata publication is nested inside the supervisor's lifetime lock.
+        # The short metadata lock must not try to reacquire that same byte range.
+        self.enterContext(personal_storage_runtime(self.home))
+        self.enterContext(_acquire_installed_runtime_lock(self.home))
+        self.assertIsNone(load_installed_runtime_metadata(self.home))
+        for _ in range(2):
+            self.assertEqual(
+                persist_installed_runtime_metadata(self.home, self.original), self.original
+            )
+        self.assertEqual(load_installed_runtime_metadata(self.home), self.original)
+        with self.assertRaisesRegex(InstalledRuntimeMetadataError, "conflicts"):
+            persist_installed_runtime_metadata(
+                self.home, InstalledRuntimeMetadata.create(shell_port=49153)
+            )
+        replacement = self.original.mark_initial_pairing_issued()
+        self.assertEqual(
+            replace_installed_runtime_metadata(
+                self.home, expected=self.original, replacement=replacement
+            ),
+            replacement,
+        )
+        with self.assertRaisesRegex(InstalledRuntimeMetadataError, "changed"):
+            replace_installed_runtime_metadata(
+                self.home, expected=self.original, replacement=self.original
+            )
+        self.assertEqual(load_installed_runtime_metadata(self.home), replacement)
+
+    def test_concurrent_first_publications_retain_one_exact_identity(self):
+        candidates = (self.original, InstalledRuntimeMetadata.create(shell_port=49153))
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            futures = [
+                pool.submit(persist_installed_runtime_metadata, self.home, m) for m in candidates
+            ]
+            outcomes = []
+            for future in futures:
+                try:
+                    outcomes.append(future.result(timeout=6))
+                except InstalledRuntimeMetadataError:
+                    outcomes.append(None)
+        self.assertEqual(outcomes.count(None), 1)
+        self.assertEqual(load_installed_runtime_metadata(self.home), next(m for m in outcomes if m))
+
+    def test_concurrent_replacements_cannot_accept_stale_expected_record(self):
+        persist_installed_runtime_metadata(self.home, self.original)
+        candidates = (
+            self.original.mark_initial_pairing_issued(),
+            self.original.rebind_shell_port(49153),
+        )
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            futures = [
+                pool.submit(
+                    replace_installed_runtime_metadata,
+                    self.home,
+                    expected=self.original,
+                    replacement=value,
+                )
+                for value in candidates
+            ]
+            outcomes = []
+            for future in futures:
+                try:
+                    outcomes.append(future.result(timeout=6))
+                except InstalledRuntimeMetadataError:
+                    outcomes.append(None)
+        self.assertEqual(outcomes.count(None), 1)
+        self.assertEqual(load_installed_runtime_metadata(self.home), next(m for m in outcomes if m))
+
+    def test_malformed_or_oversized_record_does_not_regenerate_identity(self):
+        persist_installed_runtime_metadata(self.home, self.original)
+        for content in (
+            b"",
+            b"{}",
+            b"x" * 1025,
+            installed_runtime._metadata_bytes(self.original) + b" ",
+        ):
+            with self.subTest(size=len(content)):
+                self.path.write_bytes(content)
+                with self.assertRaises(InstalledRuntimeMetadataError):
+                    load_installed_runtime_metadata(self.home)
+                with self.assertRaises(InstalledRuntimeMetadataError):
+                    persist_installed_runtime_metadata(self.home, self.original)
+                self.assertEqual(self.path.read_bytes(), content)
+
+    def test_hardlink_stream_and_public_acl_never_use_path_only_read(self):
+        persist_installed_runtime_metadata(self.home, self.original)
+        alias = self.home / "config/alias.json"
+        os.link(self.path, alias)
+        with self.assertRaises(InstalledRuntimeMetadataError):
+            load_installed_runtime_metadata(self.home)
+        alias.unlink()
+        Path(str(self.path) + ":unexpected").write_bytes(b"hidden")
+        with self.assertRaises(InstalledRuntimeMetadataError):
+            load_installed_runtime_metadata(self.home)
+        public = Path(self.temporary.name) / "public"
+        (public / "config").mkdir(parents=True)
+        (public / "config" / INSTALLED_RUNTIME_FILENAME).write_bytes(
+            installed_runtime._metadata_bytes(self.original)
+        )
+        with self.assertRaises(InstalledRuntimeMetadataError):
+            load_installed_runtime_metadata(public)
+
+    def test_initial_publication_never_overwrites_an_uncoordinated_winner(self):
+        publish = WindowsBootstrapApi.publish
+        winner = InstalledRuntimeMetadata.create(shell_port=49153)
+        winner_bytes = installed_runtime._metadata_bytes(winner)
+
+        def concurrent_creation(api, handle, parent, name, *, replace=True):
+            self.assertFalse(replace)
+            self.path.write_bytes(winner_bytes)
+            return publish(api, handle, parent, name, replace=replace)
+
+        with (
+            patch.object(WindowsBootstrapApi, "publish", concurrent_creation),
+            self.assertRaises(InstalledRuntimeMetadataError),
+        ):
+            persist_installed_runtime_metadata(self.home, self.original)
+        self.assertEqual(self.path.read_bytes(), winner_bytes)
+
+    def test_lost_acknowledgement_is_reported_without_retry_or_rollback(self):
+        publish = WindowsBootstrapApi.publish
+        calls = []
+
+        def lost_acknowledgement(api, *args, **kwargs):
+            calls.append(True)
+            self.assertTrue(publish(api, *args, **kwargs))
+            raise OSError("injected acknowledgement loss")
+
+        with (
+            patch.object(WindowsBootstrapApi, "publish", lost_acknowledgement),
+            self.assertRaisesRegex(InstalledRuntimeMetadataError, "could not be confirmed"),
+        ):
+            persist_installed_runtime_metadata(self.home, self.original)
+        self.assertEqual(len(calls), 1)
+        self.assertEqual(load_installed_runtime_metadata(self.home), self.original)
 
 
 if __name__ == "__main__":

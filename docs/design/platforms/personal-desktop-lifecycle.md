@@ -4499,6 +4499,87 @@ closure, installed supervisor integration, pairing, login/reboot and recovery ar
 still outstanding. Existing Mac development and Windows IIS/MSSQL services were
 not part of this rehearsal.
 
+### Windows Core startup and metadata, 2026-10-15 R&D
+
+The copied Python 3.14.8 runtime now contains the selected Core server and desktop
+extras, installed from binary packages under the dedicated test account. `pip
+check` passed, as did imports of the HTTP, cryptography, authentication, TUF and
+selected database drivers. This is not the complete plugin dependency closure or
+a live database-provider qualification. A disposable SQLite home initialized all
+110 migrations; repeating maintenance after the source update needed none.
+
+The 3,456 Core Python, SQL and JSON files on Windows match the local working tree
+after the metadata fix, with aggregate SHA-256
+`2c3a28da6c6f79bdd8e2f9450ad4df5fa1a53da54b06626a60907d1de758ebd4`.
+The source match, dependency report and initialization output remain under the
+test account's `branespace-rnd` directory. A profile-local `.pth` points the copied
+runtime to these disposable sources for real isolated child startup; this is not
+an assembled application release.
+
+The first real Core child exposed the unsupported installed-runtime metadata
+writer. Windows metadata now uses the existing native private-directory custody,
+bounded canonical reads, exact publication and compare-and-swap replacement.
+Initial publication cannot overwrite a destination that appears concurrently.
+The short metadata lock is distinct from the supervisor's lifetime lock; native
+testing caught and corrected an initial collision between them. Lost rename
+acknowledgement remains an uncertain publication, without retry or rollback.
+The instance identity, Shell port and pairing-issued marker keep their existing
+meaning under ADR-162.
+
+Native Windows verification ran:
+
+```powershell
+& '<copied-runtime>\python.exe' -I -B -m unittest tests.integration.substrate.local_access.test_home_paths -v
+```
+
+Result: **17 passed, 12 POSIX skips**, in 1.234 seconds. Seven new tests cover
+identity/idempotence and stale replacement under the actual lifetime locks,
+concurrent first writers and replacements, malformed/oversized records,
+hard links/streams/public ACLs, an uncoordinated first writer and lost rename
+acknowledgement. Existing native bootstrap checks also pass.
+
+Mac verification used:
+
+```sh
+.venv/bin/python -m unittest tests.integration.substrate.local_access.test_home_paths tests.unit.app.desktop.test_selection -q
+.venv/bin/python -m unittest tests.architecture.repository.test_import_and_core_boundaries tests.unit.app.development.test_development_supervisor tests.unit.app.runtime.test_web_shell_supervisor_restart_safety -q
+.venv/bin/python -m unittest tests.unit.app.runtime.test_web_shell_supervisor_restart_safety.WebShellSupervisorRestartSafetyTests.test_windows_core_control_requires_an_established_loopback_stream -q
+```
+
+The first command passed **21 checks with 16 native Windows skips**. The second
+passed **64 checks**, with one sandbox-denied loopback bind; the third reran that
+single check with local binding permitted and passed. Ruff check and format
+checking passed on the four changed Python files. The full architecture guard and
+exhaustive suites were not rerun for this slice.
+
+The actual Core child now starts under the real storage/runtime locks, sends its
+v2 readiness frame, answers HTTP and exits cleanly on parent loss. A component
+rehearsal then paired and renewed a synthetic browser binding through the actual
+standalone Shell proxy. It used verified synthetic Shell assets and an ephemeral
+test key, not a browser UI or a full application assembly. Core and Shell both
+exited cleanly after the first generation.
+
+That rehearsal exposed the next Windows defect: a replacement Core child reports
+ready but cannot accept HTTP on the retained listener. Its log records
+`WinError 87` while associating that listener with the new process's I/O completion
+port. The Shell still serves its exact assets and no new pairing launch is
+issued, but renewal times out before reaching Core. Minimal two-generation echo
+probes reproduce the failure with raw inheritance, child-side duplication,
+child-side `share/fromshare` and sharing directly to the target child. Ordinary
+socket duplication therefore does not repair this observed restart path.
+Microsoft's [I/O completion port association rules](https://learn.microsoft.com/en-us/windows/win32/api/ioapiset/nf-ioapiset-createiocompletionport)
+explain why retaining an associated socket across process lifetimes needs a
+different accept implementation. No listener fix is included in this checkpoint.
+
+Preserved native outputs include `metadata-native-tests-20261015.txt`,
+`core-child-start-20261015.json`,
+`core-shell-pairing-first-restart-timeout-20261015.json`, the per-generation Core
+and Shell stderr logs, and the three `listener-*-probe-20261015.json` records.
+All fixture children were settled. No live Mac instance, Windows IIS/MSSQL
+service, user profile permission, release artifact, dependency pin or canonical
+release evidence was changed. Installed supervisor recovery, full onboarding,
+login/reboot and release qualification remain open.
+
 ## Remaining work
 
 1. Repeat the installed permission/conversation workflow on a clean machine.
@@ -4549,8 +4630,12 @@ not part of this rehearsal.
    module/Tk probe above; it does not yet contain the full application closure.
    The approved named-pipe boundary now has the focused product-transport evidence
    above. Verified Shell assets, two child generations on one port and clean
-   parent-loss shutdown now pass natively. Full Core dependency closure and
-   installed supervisor/child integration remain open.
+   parent-loss shutdown now pass natively. Selected Core server/desktop dependency
+   preparation, native metadata persistence, real Core startup and first pairing
+   through the Shell proxy now pass. Core restart on its retained listener still
+   fails at Windows I/O completion port association. Resolve that defect before
+   installed supervisor recovery; the full plugin closure, application assembly
+   and installed onboarding remain open.
    The approved v2 compatibility implementation still needs integrated platform
    evidence and qualification.
 4. Homebrew, Chocolatey and signed APT/DNF distributions sharing installation behavior.

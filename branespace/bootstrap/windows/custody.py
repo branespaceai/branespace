@@ -161,7 +161,9 @@ class WindowsBootstrapDirectory:
                     raise CoreStorageUnavailable(_ERROR)
             return contents
 
-    def publish(self, filename: str, contents: bytes, max_bytes: int) -> None:
+    def publish(
+        self, filename: str, contents: bytes, max_bytes: int, *, replace: bool = True
+    ) -> None:
         self.require()
         _component(filename)
         temporary = f".{filename}.{secrets.token_hex(16)}.tmp"
@@ -183,7 +185,7 @@ class WindowsBootstrapDirectory:
             # A failed/ambiguous rename may already have changed the namespace.
             # Preserve its target/temporary intent instead of deleting by guess.
             publication_attempted = True
-            if not self.api.publish(handle, self.handle, filename):
+            if not self.api.publish(handle, self.handle, filename, replace=replace):
                 raise CoreStorageUnavailable(_ERROR)
             self.api.close(handle)
             handle = None
