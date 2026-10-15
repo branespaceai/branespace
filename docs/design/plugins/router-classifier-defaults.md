@@ -107,3 +107,21 @@ source files. These were not waived or reorganized as part of router setup.
 The package-layout inventory was corrected to reflect the existing three-file
 Registry acquisition owner and the new routing setup module. This evidence is
 focused R&D, not release qualification or live model-quality validation.
+
+The owner's existing Oracle-backed development home then exercised the real
+startup path. After an idle-state check, normal storage maintenance completed
+with zero forward migrations, the updated router was activated, and the
+development supervisor restarted. Startup saved the previously absent classifier
+as the already selected Basic Inference default, OpenAI `gpt-6.1-sol`. A normal
+settings read and the Shell's routing editor agreed on the saved value. The Shell
+reconnected, and the existing routing Profile was saved against the new settings
+revision while preserving its destinations and fallback.
+
+The ordinary review exposed the router and classifier permissions separately.
+The OpenAI destination already had model/context access; the local Ollama
+destination still required conversation-context access. No grants were added,
+model calls made, or held prompts replayed during this check. The failed prompt
+and paused queue remained inspectable. This demonstrates live setup and review,
+not permission completion or a successful routed conversation. Private UI
+observations are retained under
+`/private/tmp/branespace-chat-recovery-20261015/`.

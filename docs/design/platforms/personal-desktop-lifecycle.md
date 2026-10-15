@@ -3591,6 +3591,19 @@ layout, which the default structural checker reports; this change adds no files
 there and does not claim full structural compliance. No exhaustive suite, release
 artifact, compatibility repin, installed-plugin upgrade or qualification was run.
 
+### Router setup follow-up (2026-10-15)
+
+The subsequently approved [initial-classifier policy](../plugins/router-classifier-defaults.md)
+now initializes an unconfigured required classifier once: valid plugin-authored
+defaults take precedence, otherwise setup uses the user's exact saved Basic
+Inference default. Existing settings are preserved. Focused onboarding/startup
+tests pass, and the existing Oracle-backed development home saved `gpt-6.1-sol`
+automatically after normal maintenance, activation and restart. The browser
+reconnected and the existing routing Profile was saved against that revision.
+Its ordinary access review is available; no grant, inference or held-message
+replay was performed during verification. This closes the missing initial
+configuration gap while retaining the explicit permission and recovery steps.
+
 ### Linux command launcher R&D (2026-10-15)
 
 Linux runtime preparation now includes `bin/branespace`, a POSIX command shim
