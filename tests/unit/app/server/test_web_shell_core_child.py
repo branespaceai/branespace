@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 import http.client
 import json
+import os
 import signal
 import socket
 import subprocess
@@ -13,6 +14,7 @@ import unittest
 from types import ModuleType, SimpleNamespace
 from unittest.mock import Mock, patch
 
+from branespace.app.runtime.web_shell.processes import _pipe_argument, _popen
 from branespace.app.server.application.main import (
     SERVER_GRACEFUL_REQUEST_DRAIN_TIMEOUT_SECONDS,
 )
@@ -49,12 +51,22 @@ class WebShellCoreChildServerTests(unittest.TestCase):
         self.assertTrue(latch.armed)
 
     def test_real_uvicorn_delivers_rollover_response_drains_and_returns(self) -> None:
+        self._exercise_real_shutdown(parent_loss=False)
+
+    def test_real_uvicorn_parent_eof_settles_lifespan_without_planned_rollover(self) -> None:
+        self._exercise_real_shutdown(parent_loss=True)
+
+    def _exercise_real_shutdown(self, *, parent_loss: bool) -> None:
         listener = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
         self.addCleanup(listener.close)
         listener.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 0)
         listener.bind(("127.0.0.1", 0))
         port = listener.getsockname()[1]
-        process = subprocess.Popen(
+        death_r, death_w = os.pipe()
+        self.addCleanup(os.close, death_r)
+        death_writer = os.fdopen(death_w, "wb")
+        self.addCleanup(death_writer.close)
+        process = _popen(
             [
                 sys.executable,
                 "-I",
@@ -62,11 +74,12 @@ class WebShellCoreChildServerTests(unittest.TestCase):
                 "-c",
                 _REAL_UVICORN_ROLLOVER_CHILD,
                 str(listener.fileno()),
+                str(_pipe_argument(death_r)),
+                "parent-loss" if parent_loss else "rollover",
             ],
-            pass_fds=(listener.fileno(),),
-            stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE,
-            text=True,
+            pass_fds=(death_r,),
+            pass_sockets=(listener,),
+            environment=dict(os.environ),
         )
         self.addCleanup(_stop_process, process)
         listener.close()
@@ -96,6 +109,10 @@ class WebShellCoreChildServerTests(unittest.TestCase):
 
         self.assertEqual(response_status, 200)
         self.assertEqual(response_body, b'{"ok":true}')
+        if parent_loss:
+            # The test's writer is the only live parent endpoint. Closing it
+            # exercises the product watcher and real Uvicorn lifespan together.
+            death_writer.close()
         try:
             stdout, stderr = process.communicate(timeout=5)
         except subprocess.TimeoutExpired:
@@ -112,8 +129,9 @@ class WebShellCoreChildServerTests(unittest.TestCase):
                 "drain": True,
                 "lifespan_started": True,
                 "lifespan_stopped": True,
-                "request_results": [True],
-                "rollover_completed": True,
+                "request_results": [] if parent_loss else [True],
+                "rollover_completed": not parent_loss,
+                "parent_lost": parent_loss,
             },
         )
 
@@ -211,6 +229,35 @@ class WebShellCoreChildServerTests(unittest.TestCase):
                 begin_request_drain=Mock(side_effect=RuntimeError("fence unavailable")),
             )
         self.assertIsNone(_BaseServer.last_instance.shutdown_timeout)
+
+    def test_parent_loss_drains_without_signal_or_planned_rollover(self) -> None:
+        for when in ("before_tick", "during_drain"):
+            with self.subTest(when=when):
+                lost = threading.Event()
+                if when == "before_tick":
+                    lost.set()
+                uvicorn = _fake_uvicorn_module(server_type=_InternalRolloverServer)
+                listener = Mock()
+                listener.getsockname.return_value = ("127.0.0.1", 49153)
+                drain = asyncio.Event()
+                begin = Mock(side_effect=lost.set)
+                with patch.dict(sys.modules, {"uvicorn": uvicorn}):
+                    completed = serve_web_shell_core_child(
+                        app=object(),
+                        listener=listener,
+                        request_drain_signal=drain,
+                        publish_ready=Mock(),
+                        runtime_rollover_requested=lambda: True,
+                        parent_shutdown_requested=lost.is_set,
+                        begin_request_drain=begin,
+                    )
+                server = _BaseServer.last_instance
+                self.assertFalse(completed)
+                self.assertTrue(drain.is_set())
+                self.assertTrue(server.should_exit)
+                self.assertFalse(server.force_exit)
+                self.assertIsNone(server.exit_signal)
+                self.assertEqual(begin.call_count, int(when == "during_drain"))
 
     def test_rejects_server_that_never_started_without_publishing_ready(self) -> None:
         uvicorn = _fake_uvicorn_module(server_type=_NotStartedServer)
@@ -370,8 +417,12 @@ def _stop_process(process: subprocess.Popen[str]) -> None:
 _REAL_UVICORN_ROLLOVER_CHILD = r"""
 import asyncio
 import json
+import os
 import socket
 import sys
+import threading
+
+from branespace.app.runtime.web_shell.protocol import start_parent_death_watcher
 
 from branespace.app.server.application.web_shell_core_child import (
     SupervisedRuntimeRolloverLatch,
@@ -379,6 +430,13 @@ from branespace.app.server.application.web_shell_core_child import (
 )
 
 listener = socket.socket(fileno=int(sys.argv[1]))
+death = int(sys.argv[2])
+if os.name == "nt":
+    import msvcrt
+    death = msvcrt.open_osfhandle(death, os.O_RDONLY | os.O_BINARY)
+parent_loss_mode = sys.argv[3] == "parent-loss"
+parent_lost = threading.Event()
+start_parent_death_watcher(death, request_shutdown=parent_lost.set, thread_name="fixture-parent")
 request_drain_signal = asyncio.Event()
 rollover_latch = SupervisedRuntimeRolloverLatch()
 state = {
@@ -421,7 +479,8 @@ async def app(scope, receive, send):
     )
     await send({"type": "http.response.body", "body": response_body})
     state["body_sent"] = True
-    state["request_results"].append(rollover_latch.request())
+    if not parent_loss_mode:
+        state["request_results"].append(rollover_latch.request())
 
 
 try:
@@ -431,10 +490,12 @@ try:
         request_drain_signal=request_drain_signal,
         publish_ready=lambda: None,
         runtime_rollover_requested=lambda: rollover_latch.armed,
+        parent_shutdown_requested=parent_lost.is_set,
     )
 finally:
     listener.close()
 state["drain"] = request_drain_signal.is_set()
+state["parent_lost"] = parent_lost.is_set()
 print(json.dumps(state, sort_keys=True), flush=True)
 """
 

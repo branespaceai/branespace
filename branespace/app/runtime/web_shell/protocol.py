@@ -223,11 +223,22 @@ def _send_frame_and_close(descriptor: int, payload: bytes) -> None:
         raise WebShellProtocolError("Web Shell ready frame size is invalid.")
     frame = _FRAME_HEADER.pack(len(payload)) + payload
     try:
+        deadline = time.monotonic() + 5.0
+        if os.name == "nt":
+            os.set_blocking(descriptor, False)
         view = memoryview(frame)
         while view:
+            if os.name == "nt" and time.monotonic() >= deadline:
+                raise WebShellProtocolError("Web Shell ready frame timed out.")
             try:
                 written = os.write(descriptor, view)
             except InterruptedError:
+                continue
+            except BlockingIOError:
+                _wait_windows_pipe(deadline)
+                continue
+            if written == 0 and os.name == "nt":
+                _wait_windows_pipe(deadline)
                 continue
             if written <= 0:
                 raise WebShellProtocolError("Web Shell ready frame write failed.")
@@ -245,6 +256,8 @@ def _receive_frame_and_close(descriptor: int, *, timeout_seconds: float) -> byte
         raise WebShellProtocolError("Web Shell ready timeout is invalid.")
     deadline = time.monotonic() + timeout_seconds
     try:
+        if os.name == "nt":
+            os.set_blocking(descriptor, False)
         header = _read_exact(descriptor, _FRAME_HEADER.size, deadline=deadline)
         (size,) = _FRAME_HEADER.unpack(header)
         if not 0 < size <= WEB_SHELL_READY_MAX_FRAME_BYTES:
@@ -263,10 +276,16 @@ def _read_exact(descriptor: int, size: int, *, deadline: float) -> bytes:
     chunks: list[bytes] = []
     remaining = size
     while remaining:
-        _wait_readable(descriptor, deadline=deadline)
+        if os.name == "nt" and time.monotonic() >= deadline:
+            raise WebShellProtocolError("Web Shell ready frame timed out.")
+        if os.name != "nt":
+            _wait_readable(descriptor, deadline=deadline)
         try:
             chunk = os.read(descriptor, remaining)
         except InterruptedError:
+            continue
+        except BlockingIOError:
+            _wait_windows_pipe(deadline)
             continue
         if not chunk:
             raise WebShellProtocolError("Web Shell ready frame ended early.")
@@ -276,11 +295,24 @@ def _read_exact(descriptor: int, size: int, *, deadline: float) -> bytes:
 
 
 def _read_at_most_one(descriptor: int, *, deadline: float) -> bytes:
-    _wait_readable(descriptor, deadline=deadline)
-    try:
-        return os.read(descriptor, 1)
-    except InterruptedError:
-        return _read_at_most_one(descriptor, deadline=deadline)
+    while True:
+        if os.name == "nt" and time.monotonic() >= deadline:
+            raise WebShellProtocolError("Web Shell ready frame timed out.")
+        if os.name != "nt":
+            _wait_readable(descriptor, deadline=deadline)
+        try:
+            return os.read(descriptor, 1)
+        except InterruptedError:
+            continue
+        except BlockingIOError:
+            _wait_windows_pipe(deadline)
+
+
+def _wait_windows_pipe(deadline: float) -> None:
+    remaining = deadline - time.monotonic()
+    if remaining <= 0:
+        raise WebShellProtocolError("Web Shell ready frame timed out.")
+    time.sleep(min(0.01, remaining))
 
 
 def _wait_readable(descriptor: int, *, deadline: float) -> None:

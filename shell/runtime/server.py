@@ -12,6 +12,7 @@ import socket
 import stat
 import sys
 import threading
+import time
 from collections.abc import Callable
 from pathlib import Path
 from types import FrameType
@@ -106,23 +107,26 @@ def _run_supervised(args: argparse.Namespace) -> int:
     ready_fd: int | None = args.ready_fd
     parent_death_fd: int | None = args.parent_death_fd
     server: WebShellHTTPServer | None = None
+    if os.name == "nt":
+        ready_fd, parent_death_fd = _adopt_windows_pipe_roles(listen_fd, ready_fd, parent_death_fd)
     try:
-        for descriptor in (listen_fd, ready_fd, parent_death_fd):
+        pipes = (ready_fd, parent_death_fd)
+        descriptors = pipes if os.name == "nt" else (listen_fd, *pipes)
+        for descriptor in descriptors:
             if descriptor is None:
                 raise ArtifactError("Web Shell supervised descriptor is missing")
             os.set_inheritable(descriptor, False)
-        role_states = tuple(
-            os.fstat(descriptor) for descriptor in (listen_fd, ready_fd, parent_death_fd)
-        )
+        role_states = tuple(os.fstat(descriptor) for descriptor in descriptors)
         role_identities = {
             (value.st_dev, value.st_ino, stat.S_IFMT(value.st_mode)) for value in role_states
         }
-        if len(role_identities) != 3:
+        if os.name != "nt" and len(role_identities) != 3:
             raise ArtifactError("Web Shell supervised descriptor roles overlap")
-        if not stat.S_ISFIFO(role_states[1].st_mode) or not stat.S_ISFIFO(role_states[2].st_mode):
+        if any(not stat.S_ISFIFO(os.fstat(fd).st_mode) for fd in pipes):
             raise ArtifactError("Web Shell supervision pipe is invalid")
         try:
             listener = socket.socket(fileno=listen_fd)
+            listener.set_inheritable(False)
         except OSError as exc:
             raise ArtifactError("Web Shell inherited listener is unavailable") from exc
         listen_fd = None
@@ -141,10 +145,37 @@ def _run_supervised(args: argparse.Namespace) -> int:
     finally:
         if server is not None:
             server.server_close()
-        _close_fd(listen_fd)
+        if listen_fd is not None:
+            with contextlib.suppress(OSError):
+                socket.close(listen_fd)
         _close_fd(ready_fd)
         _close_fd(parent_death_fd)
     return 0
+
+
+def _adopt_windows_pipe_roles(listener: int, ready: int, death: int) -> tuple[int, int]:
+    # This standalone runtime deliberately has no Core package dependency.
+    import ctypes
+    import msvcrt
+    from ctypes import wintypes
+
+    compare = ctypes.WinDLL("kernelbase", use_last_error=True).CompareObjectHandles
+    compare.argtypes = [wintypes.HANDLE, wintypes.HANDLE]
+    compare.restype = wintypes.BOOL
+    handles = (listener, ready, death)
+    for index, handle in enumerate(handles):
+        if type(handle) is not int or not 3 <= handle < (1 << 63):
+            raise ArtifactError("Web Shell inherited handle is invalid")
+        os.get_handle_inheritable(handle)
+        if any(compare(handle, other) for other in handles[:index]):
+            raise ArtifactError("Web Shell inherited handle roles alias")
+    ready_fd = msvcrt.open_osfhandle(ready, os.O_WRONLY | os.O_BINARY)
+    try:
+        death_fd = msvcrt.open_osfhandle(death, os.O_RDONLY | os.O_BINARY)
+    except BaseException:
+        os.close(ready_fd)
+        raise
+    return ready_fd, death_fd
 
 
 def _serve(
@@ -204,6 +235,20 @@ def _watch_parent_death(
     request_shutdown: Callable[[], None],
 ) -> None:
     try:
+        if os.name == "nt":
+            try:
+                os.set_blocking(descriptor, False)
+                while not stop.is_set():
+                    try:
+                        os.read(descriptor, 1)
+                    except BlockingIOError:
+                        stop.wait(PARENT_DEATH_POLL_SECONDS)
+                        continue
+                    request_shutdown()
+                    return
+            except OSError:
+                request_shutdown()
+            return
         while not stop.is_set():
             try:
                 readable, _, _ = select.select(
@@ -237,6 +282,22 @@ def _write_ready_frame(descriptor: int, server: WebShellHTTPServer) -> None:
     if not payload or len(payload) > MAX_READY_FRAME_BYTES:
         raise ArtifactError("Web Shell ready frame is invalid")
     frame = len(payload).to_bytes(4, byteorder="big") + payload
+    if os.name == "nt":
+        os.set_blocking(descriptor, False)
+        deadline = time.monotonic() + 5
+        view = memoryview(frame)
+        while view:
+            if time.monotonic() >= deadline:
+                raise ArtifactError("Web Shell ready frame timed out")
+            try:
+                written = os.write(descriptor, view)
+            except BlockingIOError:
+                written = 0
+            if written:
+                view = view[written:]
+            else:
+                time.sleep(0.01)
+        return
     if len(frame) > os.fpathconf(descriptor, "PC_PIPE_BUF") or os.write(descriptor, frame) != len(
         frame
     ):
@@ -244,6 +305,23 @@ def _write_ready_frame(descriptor: int, server: WebShellHTTPServer) -> None:
 
 
 def _close_declared_role_fds(values: tuple[int | None, ...]) -> None:
+    if os.name == "nt":
+        import ctypes
+        from ctypes import wintypes
+
+        close = ctypes.WinDLL("kernel32", use_last_error=True).CloseHandle
+        close.argtypes, close.restype = [wintypes.HANDLE], wintypes.BOOL
+        seen = set()
+        for index, handle in enumerate(values):
+            if handle is None or handle < 3 or handle in seen:
+                continue
+            seen.add(handle)
+            if index == 0:
+                with contextlib.suppress(OSError):
+                    socket.close(handle)
+            else:
+                close(handle)
+        return
     for descriptor in {value for value in values if value is not None and value >= 3}:
         _close_fd(descriptor)
 

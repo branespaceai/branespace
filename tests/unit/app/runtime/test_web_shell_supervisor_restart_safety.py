@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import socket
 import tempfile
 import threading
 import unittest
@@ -33,6 +34,56 @@ from tests.unit.app.runtime.web_shell_supervisor_fixtures import (
 
 
 class WebShellSupervisorRestartSafetyTests(unittest.TestCase):
+    def test_windows_core_control_requires_an_established_loopback_stream(self):
+        from types import SimpleNamespace
+
+        from branespace.app.runtime.web_shell import core_child
+
+        with socket.socket() as listener:
+            listener.bind(("127.0.0.1", 0))
+            listener.listen(1)
+            with socket.create_connection(listener.getsockname(), timeout=2) as parent:
+                peer, _ = listener.accept()
+                with patch.object(core_child, "os", SimpleNamespace(name="nt")):
+                    channel = core_child._adopt_core_control_socket(peer.detach())
+                with channel:
+                    self.assertFalse(channel.get_inheritable())
+                    channel.settimeout(2)
+                    parent.sendall(b"control")
+                    self.assertEqual(channel.recv(7), b"control")
+
+        for accepting in (False, True):
+            with self.subTest(accepting=accepting), socket.socket() as listener:
+                listener.bind(("127.0.0.1", 0))
+                if accepting:
+                    listener.listen(1)
+                with (
+                    patch.object(core_child, "os", SimpleNamespace(name="nt")),
+                    self.assertRaises(core_child.WebShellCoreChildError),
+                ):
+                    core_child._adopt_core_control_socket(listener.detach())
+
+    def test_windows_settlement_waits_for_liveness_exit_then_kills_only_retained_child(self):
+        import subprocess
+        from types import SimpleNamespace
+
+        from branespace.app.runtime.web_shell import supervisor
+
+        for timeout in (False, True):
+            with self.subTest(timeout=timeout):
+                child = Mock(role="Core")
+                child.process.poll.return_value = None
+                if timeout:
+                    child.process.wait.side_effect = [subprocess.TimeoutExpired("fixture", 0.1), 1]
+                with (
+                    patch.object(supervisor, "os", SimpleNamespace(name="nt")),
+                    patch.object(supervisor, "_signal_group") as signal_group,
+                ):
+                    supervisor._settle_child(child, grace_seconds=0.1)
+                signal_group.assert_not_called()
+                self.assertEqual(child.process.kill.call_count, int(timeout))
+                self.assertEqual(child.process.wait.call_args_list[0].kwargs, {"timeout": 0.1})
+
     def test_bounded_restart_reuses_both_retained_listeners_without_pairing(self) -> None:
         shell_origin = "http://127.0.0.1:49152"
         core_origin = "http://127.0.0.1:49153"

@@ -69,6 +69,7 @@ def serve_web_shell_core_child(
     request_drain_signal: asyncio.Event,
     publish_ready: Callable[[], None],
     runtime_rollover_requested: Callable[[], bool] | None = None,
+    parent_shutdown_requested: Callable[[], bool] | None = None,
     begin_request_drain: Callable[[], None] | None = None,
 ) -> bool:
     """Serve one already-bound loopback listener and publish readiness once started."""
@@ -95,7 +96,11 @@ def serve_web_shell_core_child(
             super().handle_exit(sig, frame)
 
         async def on_tick(self, counter: int) -> bool:
-            nonlocal runtime_rollover_started
+            nonlocal runtime_rollover_started, external_shutdown_requested
+            if parent_shutdown_requested is not None and parent_shutdown_requested():
+                external_shutdown_requested = True
+                request_drain_signal.set()
+                self.should_exit = True
             if (
                 runtime_rollover_requested is not None
                 and runtime_rollover_requested()
@@ -108,7 +113,7 @@ def serve_web_shell_core_child(
             return await super().on_tick(counter)
 
         async def shutdown(self, sockets: list[socket.socket] | None = None) -> None:
-            nonlocal graceful_shutdown_completed
+            nonlocal graceful_shutdown_completed, external_shutdown_requested
             if runtime_rollover_started and not external_shutdown_requested:
                 # Fence new host work without cancelling or tearing down the
                 # owners of requests that are still completing. Settlement stays
@@ -119,6 +124,10 @@ def serve_web_shell_core_child(
                     MANAGED_RUNTIME_REQUEST_DRAIN_TIMEOUT_SECONDS
                 )
             await super().shutdown(sockets=sockets)
+            if parent_shutdown_requested is not None and parent_shutdown_requested():
+                # Parent loss during lifespan settlement cannot become a
+                # successful planned rollover when on_tick has already stopped.
+                external_shutdown_requested = True
             lifespan = getattr(self, "lifespan", None)
             graceful_shutdown_completed = (
                 not self.force_exit

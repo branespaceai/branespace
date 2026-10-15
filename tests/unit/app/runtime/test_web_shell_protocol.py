@@ -1,11 +1,25 @@
 from __future__ import annotations
 
+import http.client
 import json
 import os
+import socket
 import struct
+import sys
 import threading
+import time
 import unittest
+from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import patch
 
+from branespace.app.runtime.web_shell.processes import (
+    WebShellLaunchError,
+    _adopt_windows_child_pipes,
+    _pipe_argument,
+    _popen,
+    _shell_environment,
+)
 from branespace.app.runtime.web_shell.protocol import (
     TrustedWebShellLaunch,
     WebShellCoreReady,
@@ -28,6 +42,58 @@ TRUSTED_URL = (
 
 
 class WebShellProtocolTests(unittest.TestCase):
+    def test_slow_partial_frame_uses_one_absolute_deadline(self):
+        read_fd, write_fd = os.pipe()
+        stopped = threading.Event()
+
+        def trickle():
+            try:
+                for value in struct.pack(">I", 100) + b"x" * 100:
+                    if stopped.wait(0.005):
+                        return
+                    os.write(write_fd, bytes([value]))
+            except OSError:
+                pass
+            finally:
+                os.close(write_fd)
+
+        thread = threading.Thread(target=trickle, daemon=True)
+        thread.start()
+        started = time.monotonic()
+        try:
+            with self.assertRaisesRegex(WebShellProtocolError, "timed out"):
+                receive_shell_ready_frame(
+                    read_fd, expected_shell_origin=SHELL_ORIGIN, timeout_seconds=0.06
+                )
+        finally:
+            stopped.set()
+            thread.join(1)
+        self.assertLess(time.monotonic() - started, 0.5)
+        self.assertFalse(thread.is_alive())
+
+    @unittest.skipUnless(os.name == "nt", "Windows nonblocking pipe writes")
+    def test_full_windows_ready_pipe_expires_and_releases_writer(self):
+        from branespace.app.runtime.web_shell import protocol
+
+        read_fd, write_fd = os.pipe()
+        self.addCleanup(os.close, read_fd)
+        os.set_blocking(write_fd, False)
+        for _ in range(1024):
+            try:
+                if os.write(write_fd, b"x" * 1024) == 0:
+                    break
+            except BlockingIOError:
+                break
+        else:
+            self.fail("could not fill disposable pipe")
+        with (
+            patch.object(protocol.time, "monotonic", side_effect=[0.0, 0.0, 6.0]),
+            self.assertRaisesRegex(WebShellProtocolError, "timed out"),
+        ):
+            send_shell_ready_frame(write_fd, shell_origin=SHELL_ORIGIN)
+        with self.assertRaises(OSError):
+            os.fstat(write_fd)
+
     def test_v2_core_ready_makes_initial_pairing_explicit_and_optional(self) -> None:
         for launch in (TrustedWebShellLaunch(TRUSTED_URL), None):
             with self.subTest(initial_launch=launch is not None):
@@ -234,6 +300,247 @@ class WebShellProtocolTests(unittest.TestCase):
         self.assertTrue(requested.wait(1.0))
         os.close(write_descriptor)
         thread.join(1.0)
+
+
+_INHERITED_CHILD = r"""
+import json,os,socket,sys,threading
+from types import SimpleNamespace
+sys.path.insert(0,sys.argv[1])
+from branespace.app.runtime.web_shell.processes import _adopt_windows_child_pipes
+from branespace.app.runtime.web_shell.protocol import send_shell_ready_frame,start_parent_death_watcher
+listen,ready,death,control,extra=map(int,sys.argv[2:])
+args=SimpleNamespace(ready_fd=ready,parent_death_fd=death)
+if os.name=='nt':
+    _adopt_windows_child_pipes(args,sockets=(listen,control))
+listener=socket.socket(fileno=listen)
+channel=socket.socket(fileno=control)
+listener.set_inheritable(False);channel.set_inheritable(False)
+for fd in (args.ready_fd,args.parent_death_fd): os.set_inheritable(fd,False)
+inherited=False
+try:
+    if os.name=='nt': os.get_handle_inheritable(extra)
+    else: os.fstat(extra)
+    inherited=True
+except OSError: pass
+assert not inherited,'unrelated handle was inherited'
+assert not listener.get_inheritable() and not channel.get_inheritable()
+listener.listen(1)
+send_shell_ready_frame(args.ready_fd,shell_origin='http://127.0.0.1:'+str(listener.getsockname()[1]))
+channel.settimeout(2);assert channel.recv(4)==b'ping';channel.sendall(b'pong')
+listener.settimeout(2);connection,_=listener.accept()
+with connection:
+    connection.settimeout(2);assert connection.recv(4)==b'test';connection.sendall(b'done')
+stopped=threading.Event()
+watcher=start_parent_death_watcher(args.parent_death_fd,request_shutdown=stopped.set,thread_name='fixture-parent')
+assert stopped.wait(3),'parent EOF not observed'
+watcher.join(1);assert not watcher.is_alive()
+listener.close();channel.close()
+print(json.dumps({'parent_eof':True,'unrelated_handle':False}),flush=True)
+"""
+
+
+_STANDALONE_SHELL_CHILD = r"""
+import sys
+from pathlib import Path
+sys.path.insert(0, sys.argv[1])
+import server
+import _web_shell_http
+
+# Deliberately isolate transport/lifecycle from the still-POSIX artifact reader.
+# Production artifact verification is never patched or bypassed outside this test.
+class TransportAssets:
+    def contains(self, relative):
+        return relative == "index.html"
+    def read(self, relative):
+        assert relative == "index.html"
+        return b"standalone transport fixture", None
+    def close(self):
+        pass
+
+_web_shell_http.ArtifactAssets.open = lambda root: TransportAssets()
+raise SystemExit(server.main(sys.argv[2:]))
+"""
+
+
+class InheritedChildHandoffTests(unittest.TestCase):
+    def test_standalone_shell_transport_restarts_and_exits_on_parent_eof(self):
+        runtime = Path(__file__).resolve().parents[4] / "shell" / "runtime"
+        with socket.socket() as listener:
+            if os.name == "nt":
+                listener.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
+            listener.bind(("127.0.0.1", 0))
+            for generation in range(2):
+                with self.subTest(generation=generation):
+                    self._exercise_shell_transport(listener, runtime, generation)
+
+    def _exercise_shell_transport(self, listener, runtime, generation):
+        ready_r, ready_w = os.pipe()
+        death_r, death_w = os.pipe()
+        process = None
+        try:
+            command = [
+                sys.executable,
+                "-I",
+                "-S",
+                "-B",
+                "-c",
+                _STANDALONE_SHELL_CHILD,
+                str(runtime),
+                "--artifact-root",
+                str(runtime),
+                "--listen-fd",
+                str(listener.fileno()),
+                "--ready-fd",
+                str(_pipe_argument(ready_w)),
+                "--parent-death-fd",
+                str(_pipe_argument(death_r)),
+                "--core-origin",
+                CORE_ORIGIN,
+            ]
+            if generation:
+                command.append("--listener-already-active")
+            process = _popen(
+                command,
+                pass_fds=(ready_w, death_r),
+                pass_sockets=(listener,),
+                environment=_shell_environment(runtime),
+            )
+            os.close(ready_w)
+            ready_w = None
+            os.close(death_r)
+            death_r = None
+            receive_fd, ready_r = ready_r, None
+            address = listener.getsockname()
+            receive_shell_ready_frame(
+                receive_fd,
+                expected_shell_origin=f"http://127.0.0.1:{address[1]}",
+                timeout_seconds=3.0,
+            )
+            connection = http.client.HTTPConnection(*address, timeout=2)
+            try:
+                connection.request("GET", "/")
+                response = connection.getresponse()
+                self.assertEqual(response.status, 200)
+                self.assertEqual(response.read(), b"standalone transport fixture")
+            finally:
+                connection.close()
+            os.close(death_w)
+            death_w = None
+            stdout, stderr = process.communicate(timeout=3)
+            self.assertEqual(process.returncode, 0, stderr.decode())
+            self.assertEqual(stdout, b"")
+        finally:
+            if process is not None:
+                if process.poll() is None:
+                    process.kill()
+                process.communicate(timeout=3)
+            for descriptor in (ready_r, ready_w, death_r, death_w):
+                if descriptor is not None:
+                    os.close(descriptor)
+
+    def test_two_child_generations_retain_listener_and_exclude_unrelated_handles(self):
+        with socket.socket() as listener:
+            if os.name == "nt":
+                listener.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
+            listener.bind(("127.0.0.1", 0))
+            address = listener.getsockname()
+            for generation in range(2):
+                with self.subTest(generation=generation):
+                    self.exchange(listener, address)
+
+    def exchange(self, listener, address):
+        ready_r, ready_w = os.pipe()
+        death_r, death_w = os.pipe()
+        extra_r, extra_w = os.pipe()
+        parent, peer = socket.socketpair()
+        process = None
+        os.set_inheritable(extra_r, True)
+        try:
+            process = _popen(
+                [
+                    sys.executable,
+                    "-I",
+                    "-B",
+                    "-c",
+                    _INHERITED_CHILD,
+                    str(Path(__file__).resolve().parents[4]),
+                    str(listener.fileno()),
+                    str(_pipe_argument(ready_w)),
+                    str(_pipe_argument(death_r)),
+                    str(peer.fileno()),
+                    str(_pipe_argument(extra_r)),
+                ],
+                pass_fds=(ready_w, death_r),
+                pass_sockets=(listener, peer),
+                environment=dict(os.environ),
+            )
+            self.assertFalse(listener.get_inheritable())
+            self.assertFalse(peer.get_inheritable())
+            self.assertFalse(os.get_inheritable(ready_w))
+            self.assertFalse(os.get_inheritable(death_r))
+            os.close(ready_w)
+            ready_w = None
+            os.close(death_r)
+            death_r = None
+            peer.close()
+            receive_fd, ready_r = ready_r, None
+            receive_shell_ready_frame(
+                receive_fd,
+                expected_shell_origin=f"http://127.0.0.1:{address[1]}",
+                timeout_seconds=3.0,
+            )
+            parent.settimeout(2)
+            parent.sendall(b"ping")
+            self.assertEqual(parent.recv(4), b"pong")
+            with socket.create_connection(address, timeout=2) as client:
+                client.sendall(b"test")
+                self.assertEqual(client.recv(4), b"done")
+            os.close(death_w)
+            death_w = None
+            stdout, stderr = process.communicate(timeout=4)
+            self.assertEqual(process.returncode, 0, stderr.decode())
+            self.assertEqual(json.loads(stdout), {"parent_eof": True, "unrelated_handle": False})
+        finally:
+            if process is not None:
+                if process.poll() is None:
+                    process.kill()
+                process.communicate(timeout=3)
+            for fd in (ready_r, ready_w, death_r, death_w, extra_r, extra_w):
+                if fd is not None:
+                    os.close(fd)
+            parent.close()
+            peer.close()
+
+    @unittest.skipUnless(os.name == "nt", "Windows handle identity and inheritance")
+    def test_windows_duplicate_native_role_is_rejected_before_adoption(self):
+        read_fd, write_fd = os.pipe()
+        duplicate = os.dup(write_fd)
+        try:
+            args = SimpleNamespace(
+                ready_fd=_pipe_argument(write_fd), parent_death_fd=_pipe_argument(duplicate)
+            )
+            with self.assertRaisesRegex(WebShellLaunchError, "roles alias"):
+                _adopt_windows_child_pipes(args, sockets=())
+            os.fstat(write_fd)
+            os.fstat(duplicate)
+        finally:
+            for fd in (read_fd, write_fd, duplicate):
+                os.close(fd)
+
+    @unittest.skipUnless(os.name == "nt", "Windows spawn failure cleanup")
+    def test_failed_windows_spawn_restores_noninheritable_handles(self):
+        read_fd, write_fd = os.pipe()
+        try:
+            with self.assertRaises(OSError):
+                _popen(
+                    [str(Path(sys.executable).with_name("missing-branespace-fixture.exe"))],
+                    pass_fds=(write_fd,),
+                    environment=dict(os.environ),
+                )
+            self.assertFalse(os.get_inheritable(write_fd))
+        finally:
+            os.close(read_fd)
+            os.close(write_fd)
 
 
 if __name__ == "__main__":

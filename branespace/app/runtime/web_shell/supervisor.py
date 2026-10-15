@@ -74,6 +74,7 @@ from .processes import (
     _child,
     _close_quietly,
     _core_environment,
+    _pipe_argument,
     _popen,
     _private_pipe,
     _shell_environment,
@@ -778,9 +779,9 @@ def _spawn_core(
         "--listen-fd",
         str(listener.fileno()),
         "--ready-fd",
-        str(ready_write),
+        str(_pipe_argument(ready_write)),
         "--parent-death-fd",
-        str(parent_death_read),
+        str(_pipe_argument(parent_death_read)),
         "--shell-port",
         str(shell_port),
         "--installation-id",
@@ -801,12 +802,8 @@ def _spawn_core(
     try:
         process = _popen(
             command,
-            pass_fds=(
-                listener.fileno(),
-                ready_write,
-                parent_death_read,
-                control_child.fileno(),
-            ),
+            pass_fds=(ready_write, parent_death_read),
+            pass_sockets=(listener, control_child),
             environment=_core_environment(),
         )
     except BaseException:
@@ -850,9 +847,9 @@ def _spawn_shell(
         "--listen-fd",
         str(listener.fileno()),
         "--ready-fd",
-        str(ready_write),
+        str(_pipe_argument(ready_write)),
         "--parent-death-fd",
-        str(parent_death_read),
+        str(_pipe_argument(parent_death_read)),
         "--core-origin",
         core_origin,
     ]
@@ -861,7 +858,8 @@ def _spawn_shell(
     try:
         process = _popen(
             command,
-            pass_fds=(listener.fileno(), ready_write, parent_death_read),
+            pass_fds=(ready_write, parent_death_read),
+            pass_sockets=(listener,),
             environment=_shell_environment(materialized.root),
         )
     except BaseException:
@@ -900,13 +898,19 @@ def _settle_child(child: _Child, *, grace_seconds: float) -> None:
     process = child.process
     if process.poll() is not None:
         return
-    _signal_group(process.pid, signal.SIGTERM)
+    if os.name != "nt":
+        _signal_group(process.pid, signal.SIGTERM)
     try:
         process.wait(timeout=grace_seconds)
         return
     except subprocess.TimeoutExpired:
         pass
-    _signal_group(process.pid, signal.SIGKILL)
+    if os.name == "nt":
+        # Parent-liveness EOF requested graceful exit. Escalate only against
+        # this retained child handle after the existing settlement deadline.
+        process.kill()
+    else:
+        _signal_group(process.pid, signal.SIGKILL)
     try:
         process.wait(timeout=FORCED_PROCESS_EXIT_SECONDS)
     except subprocess.TimeoutExpired as exc:

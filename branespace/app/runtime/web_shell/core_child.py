@@ -4,7 +4,6 @@ import argparse
 import asyncio
 import errno
 import os
-import signal
 import socket
 import stat
 import threading
@@ -37,6 +36,7 @@ from branespace.app.server.application.web_shell_core_child import (
 from branespace.bootstrap.storage.runtime import personal_storage_runtime
 
 from .processes import (
+    _adopt_windows_child_pipes,
     _close_quietly,
 )
 
@@ -62,6 +62,7 @@ def _run_admitted_core_child(args: argparse.Namespace) -> int:
     core_origin = f"http://127.0.0.1:{listener.getsockname()[1]}"
     request_drain_signal = asyncio.Event()
     runtime_rollover_latch = SupervisedRuntimeRolloverLatch()
+    parent_lost = threading.Event()
     ready_sent = False
     control_thread: threading.Thread | None = None
     try:
@@ -69,7 +70,7 @@ def _run_admitted_core_child(args: argparse.Namespace) -> int:
         _require_supervision_pipe(args.parent_death_fd, label="Core parent-death")
         start_parent_death_watcher(
             args.parent_death_fd,
-            request_shutdown=lambda: os.kill(os.getpid(), signal.SIGTERM),
+            request_shutdown=parent_lost.set,
             thread_name="web-shell-core-parent-death",
         )
         app = create_server_app(
@@ -114,6 +115,7 @@ def _run_admitted_core_child(args: argparse.Namespace) -> int:
             request_drain_signal=request_drain_signal,
             publish_ready=publish_ready,
             runtime_rollover_requested=lambda: runtime_rollover_latch.armed,
+            parent_shutdown_requested=parent_lost.is_set,
             begin_request_drain=app.state.begin_request_drain,
         )
         if not runtime_rollover_completed:
@@ -186,11 +188,22 @@ def _adopt_core_control_socket(descriptor: int) -> socket.socket:
         raise WebShellCoreChildError("Core control descriptor is invalid.")
     channel: socket.socket | None = None
     try:
-        status = os.fstat(descriptor)
-        if not stat.S_ISSOCK(status.st_mode):
+        if os.name != "nt" and not stat.S_ISSOCK(os.fstat(descriptor).st_mode):
             raise WebShellCoreChildError("Core control descriptor is not a socket.")
         channel = socket.socket(fileno=descriptor)
-        if channel.family != socket.AF_UNIX or channel.type & 0xF != socket.SOCK_STREAM:
+        if os.name == "nt":
+            local, peer = channel.getsockname(), channel.getpeername()
+            valid = (
+                channel.family == socket.AF_INET
+                and local[0] == peer[0] == "127.0.0.1"
+                and 0 < local[1] <= 65535
+                and 0 < peer[1] <= 65535
+                and local != peer
+                and not _listener_is_accepting(channel)
+            )
+        else:
+            valid = channel.family == socket.AF_UNIX
+        if not valid or channel.type & 0xF != socket.SOCK_STREAM:
             raise WebShellCoreChildError("Core control descriptor is invalid.")
         channel.set_inheritable(False)
         return channel
@@ -309,6 +322,12 @@ def _parse_core_child_args(argv: list[str] | None) -> argparse.Namespace:
         args.parent_death_fd,
         args.control_fd,
     )
+    if os.name == "nt":
+        try:
+            _adopt_windows_child_pipes(args, sockets=(args.listen_fd, args.control_fd))
+        except (OSError, RuntimeError) as exc:
+            raise WebShellCoreChildError("Core inherited handles are invalid.") from exc
+        return args
     if len(set(descriptors)) != len(descriptors):
         raise WebShellCoreChildError("Core inherited descriptor roles overlap.")
     try:

@@ -4343,6 +4343,79 @@ installed startup, real pairing and service lifecycle remain the next work.
 No existing instance was stopped, and no release artifacts or qualification
 inputs were regenerated.
 
+### Windows child handoff and shutdown, 2026-10-15 R&D
+
+The next native experiment confirmed that Python's Windows pipe descriptors and
+Winsock handles occupy different namespaces. `fstat` cannot identify a socket
+handle, and anonymous pipe identity fields are not sufficient to distinguish
+roles. The implementation now transfers an explicit native handle list, validates
+that the roles reference distinct OS objects, and adopts only the pipe handles
+into the child's C-runtime descriptor table. Listener handles stay sockets.
+Child creation serializes the temporary inheritance flags and restores them on
+success or failure. Existing POSIX descriptor transfer remains unchanged.
+
+Windows ready pipes use nonblocking reads/writes with absolute deadlines rather
+than POSIX `select` or `fpathconf`. The standalone standard-library Shell uses
+the same bounded transport behavior without importing Core. Both children observe
+their parent's liveness pipe; Core requests ordinary Uvicorn shutdown through a
+thread-safe flag, rather than self-signalling with Windows `SIGTERM`. Parent loss
+before a shutdown tick or during lifespan settlement cannot produce a planned
+rollover result. On Windows the supervisor waits for that graceful exit, then
+uses its retained child-process handle only if the existing deadline expires.
+
+The transfer follows Python's documented
+[Windows handle-list requirements](https://docs.python.org/3.14/library/subprocess.html).
+The private spawn lock serializes this supervisor's own child creation. It is
+not a guarantee against an unrelated concurrent launcher that inherits every
+handle, nor containment of a compromised same-user process.
+
+The Windows test account ran the exact source payload through
+`transport-run.py`, with a 40-second outer bound and protected local diagnostic
+output in `branespace-rnd/child-shell-transport-tests.txt`. Payload SHA-256:
+`1bdb646913a09c9fbac4ddbd6be288b0e19c52a3385dc0787d7f0e8ed8fabe07`.
+All **14 tests passed in 2.584 seconds**:
+
+- two child generations retain the same bound listener and exchange control
+  messages while excluding an unrelated inheritable handle;
+- duplicate native roles fail before adoption, failed spawn restores private
+  inheritance flags, and partial/full pipe traffic respects its deadline;
+- the actual standalone Shell transport serves HTTP, publishes readiness, exits
+  on parent EOF and starts a second generation on the retained listener.
+
+The last fixture deliberately substitutes inert in-memory assets for the
+production artifact reader. It verifies the real Shell transport and lifecycle,
+not Windows artifact custody. Production asset validation was not bypassed or
+changed. The complete Core was not started in that Windows runtime, which still
+lacks its server dependency closure.
+
+On macOS, the focused final command passed **33 tests with 3 Windows-only skips**:
+
+```sh
+.venv/bin/python -m unittest \
+  tests.unit.app.runtime.test_web_shell_protocol \
+  tests.unit.app.runtime.test_web_shell_supervisor_restart_safety \
+  tests.unit.app.server.test_web_shell_core_child
+```
+
+This includes real Uvicorn HTTP response/lifespan settlement after parent EOF,
+Core control-socket admission, and retained-process shutdown escalation. The
+initial consumer check also passed 51 tests across protocol, supervisor, Core
+child and standalone Shell runtime. The first local retry was denied loopback
+binding by the sandbox; it was rerun with the authorized loopback permission.
+A new fixture initially passed an integer where the protocol requires a float
+timeout; correcting that fixture yielded the results above.
+
+Ruff check and format checking passed for all nine changed Python source/test
+files. `git diff --check` passed before committing the slice.
+
+The challenge pass checked raw-handle/descriptor ownership, alias rejection,
+spawn cleanup, the readiness deadline, and parent loss racing a planned rollover.
+The next observed blocker is the production Shell asset reader's POSIX directory
+custody. That needs its Windows implementation before claiming full installed
+startup, pairing or service recovery. No live instance, provider, service account
+or permission grant was changed. No release artifact, compatibility lock,
+dependency repin or release qualification was produced.
+
 ## Remaining work
 
 1. Repeat the installed permission/conversation workflow on a clean machine.
