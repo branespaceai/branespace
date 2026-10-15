@@ -8,6 +8,16 @@ export type ApiClientErrorKind =
 
 const DEFAULT_MAX_RESPONSE_BYTES = 4_194_304;
 
+/** Keep a read deadline distinguishable from replacement or disposal. */
+export function startRequestDeadline(controller: AbortController, milliseconds: number): () => void {
+  const timer = setTimeout(() => controller.abort(
+    new DOMException("The local request timed out. Try again.", "TimeoutError"),
+  ), milliseconds);
+  const clear = () => clearTimeout(timer);
+  controller.signal.addEventListener("abort", clear, { once: true });
+  return () => { clear(); controller.signal.removeEventListener("abort", clear); };
+}
+
 export class ApiClientError extends Error {
   readonly kind: ApiClientErrorKind;
   readonly status: number | undefined;
@@ -475,7 +485,12 @@ async function allowedErrorDetail(response: Response, allowed?: readonly string[
 
 function requestFailure(signal: AbortSignal | undefined): ApiClientError {
   return signal?.aborted === true
-    ? new ApiClientError("The local request was cancelled.", "aborted")
+    ? new ApiClientError(
+        signal.reason instanceof DOMException && signal.reason.name === "TimeoutError"
+          ? "The local request timed out. Try again."
+          : "The local request was cancelled.",
+        "aborted",
+      )
     : new ApiClientError(
         "Unable to reach the local branespace node.",
         "network",

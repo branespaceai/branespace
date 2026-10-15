@@ -1,4 +1,5 @@
 import { createEffect, createSignal, onCleanup, untrack } from "solid-js";
+import { startRequestDeadline } from "../../../../bridge/transport/apiClient";
 import {
   RoutingProfileMutationError,
   type RoutingProfile,
@@ -45,7 +46,7 @@ export function createRoutingProfilesController(props: {
     const expected = generation;
     read?.abort();
     const active = (read = new AbortController());
-    const timeout = window.setTimeout(() => active.abort(), 8_000);
+    const clearDeadline = startRequestDeadline(active, 20_000);
     setLoading(true);
     setError(undefined);
     try {
@@ -75,7 +76,7 @@ export function createRoutingProfilesController(props: {
           "Router profiles could not be read. Refresh to inspect their saved state.",
         );
     } finally {
-      window.clearTimeout(timeout);
+      clearDeadline();
       if (read === active) {
         read = undefined;
         setLoading(false);

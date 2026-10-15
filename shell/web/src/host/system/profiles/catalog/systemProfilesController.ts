@@ -10,7 +10,7 @@ import { discoverProfileModels } from "./modelDiscovery";
 import type { NativeToolBindings } from "../configuration/NativeToolFields";
 
 import { agenticRuntimeOperations } from "../../../../bridge/agents/agenticClient";
-import { ApiClientError } from "../../../../bridge/transport/apiClient";
+import { ApiClientError, startRequestDeadline } from "../../../../bridge/transport/apiClient";
 import type {
   AgenticHostOperations,
   AgenticProviderCatalog,
@@ -29,7 +29,10 @@ import type {
 import type { ContractProfileCatalog } from "../../../../contracts/plugins/pluginSystem";
 import { profileErrorMessage } from "./SystemProfilePresentation";
 
-const QUERY_DEADLINE_MS = 8_000;
+const QUERY_DEADLINE_MS = 20_000;
+// Discovery includes provider I/O followed by exact composition validation.
+const DISCOVERY_DEADLINE_MS = 60_000;
+const MUTATION_DEADLINE_MS = 8_000;
 
 export interface SystemProfilesControllerProps {
   profiles: ContractProfileCatalog | undefined;
@@ -169,17 +172,15 @@ export function createSystemProfilesController(
     providerController?.abort();
     const controller = new AbortController();
     providerController = controller;
-    const timeout = window.setTimeout(
-      () => controller.abort(),
-      QUERY_DEADLINE_MS,
-    );
+    const clearDeadline = startRequestDeadline(controller, QUERY_DEADLINE_MS);
     setProviderError(undefined);
     setProvidersLoading(true);
     try {
       const catalog = await agenticRuntimeOperations.listProviders({
         signal: controller.signal,
       });
-      if (providerController !== controller) return;
+      if (disposed || providerController !== controller) return;
+      controller.signal.throwIfAborted();
       setAgenticProviders(catalog);
       const agentProviders = catalog.agentProviders;
       if (
@@ -220,12 +221,12 @@ export function createSystemProfilesController(
         setMemoryObserveProviderId(matchingObserve?.providerId ?? "");
       }
     } catch (error) {
-      if (providerController === controller) {
+      if (!disposed && providerController === controller) {
         setAgenticProviders(undefined);
         setProviderError(profileErrorMessage(error));
       }
     } finally {
-      window.clearTimeout(timeout);
+      clearDeadline();
       if (providerController === controller) {
         providerController = undefined;
         setProvidersLoading(false);
@@ -243,10 +244,7 @@ export function createSystemProfilesController(
     presetController?.abort();
     const controller = new AbortController();
     presetController = controller;
-    const timeout = window.setTimeout(
-      () => controller.abort(),
-      QUERY_DEADLINE_MS,
-    );
+    const clearDeadline = startRequestDeadline(controller, QUERY_DEADLINE_MS);
     setPresetsLoading(true);
     setCompositionPresetError(undefined);
     setSequentialPresetError(undefined);
@@ -263,6 +261,7 @@ export function createSystemProfilesController(
         operations.listEmbeddingTargetPresets({ signal: controller.signal }),
       ]);
       if (sequence !== presetSequence) return;
+      controller.signal.throwIfAborted();
       setCompositionPresets(inference);
       setSequentialPresets(sequential);
       setEmbeddingPresets(embedding);
@@ -314,7 +313,7 @@ export function createSystemProfilesController(
         setEmbeddingPresetError(message);
       }
     } finally {
-      window.clearTimeout(timeout);
+      clearDeadline();
       if (presetController === controller) {
         presetController = undefined;
       }
@@ -332,13 +331,18 @@ export function createSystemProfilesController(
     }
     setBusyPresetId("embedding-options");
     setEmbeddingPresetError(undefined);
+    optionController?.abort();
+    const controller = optionController = new AbortController();
+    const clearDeadline = startRequestDeadline(controller, DISCOVERY_DEADLINE_MS);
     try {
       const catalog = await host
         .bindAgenticView({
           moduleId: "ai.branespace.shell.system",
           viewId: "embedding-preset-editor",
         })
-        .listEmbeddingModelOptions(providerId);
+        .listEmbeddingModelOptions(providerId, { signal: controller.signal });
+      if (disposed || optionController !== controller || embeddingProviderId() !== providerId) return;
+      controller.signal.throwIfAborted();
       if (catalog.state !== "ready") {
         throw new Error(
           catalog.reason ?? "Embedding model discovery is unavailable.",
@@ -349,9 +353,13 @@ export function createSystemProfilesController(
         setEmbeddingModelId(catalog.options[0].modelId);
       }
     } catch (error) {
-      setEmbeddingPresetError(profileErrorMessage(error));
+      if (!disposed && optionController === controller) setEmbeddingPresetError(profileErrorMessage(error));
     } finally {
-      setBusyPresetId(undefined);
+      clearDeadline();
+      if (optionController === controller) {
+        optionController = undefined;
+        if (!disposed) setBusyPresetId(undefined);
+      }
     }
   }
 
@@ -365,10 +373,11 @@ export function createSystemProfilesController(
     optionController?.abort();
     const controller = new AbortController();
     optionController = controller;
-    const timeout = window.setTimeout(() => controller.abort(), QUERY_DEADLINE_MS);
+    const clearDeadline = startRequestDeadline(controller, DISCOVERY_DEADLINE_MS);
     try {
       const catalog = await discoverProfileModels(host, providerId, controller.signal);
-      if (disposed || controller.signal.aborted || optionController !== controller || modelProviderId() !== providerId) return;
+      if (disposed || optionController !== controller || modelProviderId() !== providerId) return;
+      controller.signal.throwIfAborted();
       setModelOptions(catalog.options);
       setModelDiscoveryWarning(catalog.warning);
       if (!modelId() && catalog.options[0] !== undefined) {
@@ -377,7 +386,7 @@ export function createSystemProfilesController(
     } catch (error) {
       if (!disposed && optionController === controller) setCompositionPresetError(profileErrorMessage(error));
     } finally {
-      window.clearTimeout(timeout);
+      clearDeadline();
       if (optionController === controller) {
         optionController = undefined;
         if (!disposed) setBusyPresetId(undefined);
@@ -424,10 +433,7 @@ export function createSystemProfilesController(
     optionController?.abort();
     const controller = new AbortController();
     optionController = controller;
-    const timeout = window.setTimeout(
-      () => controller.abort(),
-      QUERY_DEADLINE_MS,
-    );
+    const clearDeadline = startRequestDeadline(controller, DISCOVERY_DEADLINE_MS);
     try {
       const selectedProvider = modelProviderId();
       const selectedModel = modelId().trim();
@@ -435,7 +441,8 @@ export function createSystemProfilesController(
         ? { modelProviderId: selectedProvider, modelId: selectedModel } : undefined;
       if (fetchModels && props.agenticHost && modelProviderId()) {
         const catalog = await discoverProfileModels(props.agenticHost, selectedProvider, controller.signal);
-        if (disposed || controller.signal.aborted || optionController !== controller || modelProviderId() !== selectedProvider) return;
+        if (disposed || optionController !== controller || modelProviderId() !== selectedProvider) return;
+        controller.signal.throwIfAborted();
         setModelOptions(catalog.options);
         setModelDiscoveryWarning(catalog.warning);
       }
@@ -445,8 +452,9 @@ export function createSystemProfilesController(
         exactModel,
         signal: controller.signal,
       });
-      if (disposed || controller.signal.aborted || optionController !== controller || agentProviderId() !== providerId ||
+      if (disposed || optionController !== controller || agentProviderId() !== providerId ||
         modelProviderId() !== selectedProvider || modelId().trim() !== selectedModel) return;
+      controller.signal.throwIfAborted();
       if (includeMemory && options.memoryBoundOptions.length === 0) {
         throw new Error(
           "That Memory provider and collection are not compatible with this Agent profile.",
@@ -477,12 +485,12 @@ export function createSystemProfilesController(
         );
       }
     } catch (error) {
-      if (optionController === controller) {
+      if (!disposed && optionController === controller) {
         setSequentialOptions(undefined);
         setSequentialPresetError(profileErrorMessage(error));
       }
     } finally {
-      window.clearTimeout(timeout);
+      clearDeadline();
       if (optionController === controller) {
         optionController = undefined;
         if (!disposed) setBusyPresetId(undefined);
@@ -786,7 +794,7 @@ export function createSystemProfilesController(
     mutationController = controller;
     const timeout = window.setTimeout(
       () => controller.abort(),
-      QUERY_DEADLINE_MS,
+      MUTATION_DEADLINE_MS,
     );
     try {
       await operation(controller.signal, () => {

@@ -3857,6 +3857,31 @@ containers were stopped with their homes and build evidence retained. Actual
 graphical login/Wayland, physical sleep/reboot, clean-host installation, menu
 publication, wider OS admission and release qualification remain outstanding.
 
+## Profile-read deadlines — 2026-10-15 R&D
+
+The rendered Settings and Agent-editor paths reproduced the reported cancellation
+warning with delayed API fixtures. Their eight-second browser budget could expire
+before the OpenAI provider's existing ten-second catalogue budget, followed by
+composition validation. Profile reads now have twenty seconds; explicit model
+discovery and validation have sixty seconds. Both remain cancellable on replacement
+or disposal. Deadline failures have distinct timeout copy, drafts and loaded rows
+survive, and no automatic retry or mutation-authority change was added.
+
+The final focused interaction run passed 63 tests across profile reads, transport,
+routing, function-tool panels and profile presentation. The System surface/read
+run passed 28 tests; selection, mutation and configuration tests also passed.
+TypeScript typecheck and diff whitespace checks passed. Scoped structure checks
+passed for transport, catalogue, composition and routing. The adjacent unchanged
+`FunctionToolProfileEditor.interaction.test.tsx` has an existing 1,023-line
+structure violation; the edited function-tool controller is within the limit.
+
+Read-only requests to the running development server completed in 0.006–0.557
+seconds for runtime and plugin catalogue endpoints. This does not establish the
+cause of every reported slow request: live OpenAI discovery, browser connection
+queueing and cold-start performance were not measured. No live prompt was
+submitted and no service was restarted. This is focused R&D evidence, not release
+qualification.
+
 ## Remaining work
 
 1. Repeat the installed permission/conversation workflow on a clean machine.

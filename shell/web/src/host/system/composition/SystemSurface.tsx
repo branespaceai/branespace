@@ -56,6 +56,7 @@ import type { FunctionToolGrantOperations } from "../../../contracts/functionToo
 import type { FunctionToolProfileDetailsRequest } from "../../../contracts/functionTools/profileNavigation";
 import type { RunControlsOperations, RunRequestControlsSource } from "../../../contracts/agents/runRequestControls";
 import { systemErrorMessage } from "../settings/systemSettingsDraft";
+import { startRequestDeadline } from "../../../bridge/transport/apiClient";
 import type { BrowserBindingOperations } from "../../../bridge/authority/browserBindingClient";
 import type { DomainRecordAuthorityOperations } from "../../../contracts/records/domainRecordAuthorities";
 import type {
@@ -105,7 +106,8 @@ export interface SystemInventoryState {
   readonly loading: boolean;
 }
 
-const QUERY_DEADLINE_MS = 8_000;
+const MUTATION_DEADLINE_MS = 8_000;
+const CATALOG_DEADLINE_MS = 20_000;
 const MANAGED_RUNTIME_VERIFICATION_DEADLINE_MS = 5_000;
 
 interface SystemSurfaceProps {
@@ -196,10 +198,10 @@ export function SystemSurface(props: SystemSurfaceProps) {
   const updateBatch = createPluginUpdateBatch({
     readInventory: async () => {
       const controller = new AbortController();
-      const timeout = window.setTimeout(() => controller.abort(), QUERY_DEADLINE_MS);
+      const clearDeadline = startRequestDeadline(controller, CATALOG_DEADLINE_MS);
       try { return await fetchPluginInventory({ signal: controller.signal }); }
       catch { return undefined; }
-      finally { window.clearTimeout(timeout); }
+      finally { clearDeadline(); }
     },
     execute: (plugin, operation) => runPluginLifecycle(plugin, operation, true),
     onSettled: (pluginIds) => props.onPluginChangesSettled?.(pluginIds),
@@ -278,10 +280,7 @@ export function SystemSurface(props: SystemSurfaceProps) {
     queryController?.abort();
     const controller = new AbortController();
     queryController = controller;
-    const timeout = window.setTimeout(
-      () => controller.abort(),
-      QUERY_DEADLINE_MS,
-    );
+    const clearDeadline = startRequestDeadline(controller, CATALOG_DEADLINE_MS);
     setSystemLoading(true);
     setInventoryError(undefined);
     setSettingsCatalogError(undefined);
@@ -297,7 +296,7 @@ export function SystemSurface(props: SystemSurfaceProps) {
         fetchActivatedSettingsCatalog({ signal: controller.signal }),
         fetchContractProfiles({ signal: controller.signal }),
       ]);
-    window.clearTimeout(timeout);
+    clearDeadline();
     if (sequence !== systemSequence) {
       return;
     }
@@ -376,7 +375,7 @@ export function SystemSurface(props: SystemSurfaceProps) {
     lifecycleController = controller;
     const timeout = window.setTimeout(
       () => controller.abort(),
-      QUERY_DEADLINE_MS,
+      MUTATION_DEADLINE_MS,
     );
     setLifecycleBusyPluginId(plugin.pluginId);
     setActivationConfirmation(undefined);

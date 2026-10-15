@@ -46,6 +46,7 @@ export function ProfileError(props: { message: string }): JSX.Element {
 }
 
 export function profileErrorMessage(error: unknown): string {
+  if (error instanceof DOMException && error.name === "TimeoutError") return "The local request timed out. Try again.";
   if (error instanceof Error && error.message) return error.message;
   return "Core returned an unavailable or invalid profile projection.";
 }
