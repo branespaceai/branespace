@@ -13,6 +13,7 @@ import re
 import stat
 import zipfile
 from collections.abc import Mapping
+from contextlib import ExitStack, contextmanager
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 from typing import Any
@@ -66,6 +67,8 @@ def _capture_regular_file(
         raise WebShellReleaseError(f"{role} is unavailable.") from exc
     if resolved != path:
         raise WebShellReleaseError(f"{role} path must be exact and fully resolved.")
+    if os.name == "nt":
+        return _capture_windows_file(path, role=role, allow_empty=allow_empty)
     try:
         named = path.lstat()
         descriptor = os.open(path, os.O_RDONLY | os.O_NOFOLLOW)
@@ -107,6 +110,68 @@ def _capture_regular_file(
         )
     finally:
         os.close(descriptor)
+
+
+@contextmanager
+def windows_release_directory(path: Path):
+    """Pin local NTFS ancestors without assuming private application inputs."""
+    from branespace.bootstrap.windows.custody import _path_parts
+    from branespace.bootstrap.windows.files import WindowsBootstrapApi
+    from branespace.kernel.domain.substrate.storage import CoreStorageUnavailable
+
+    if not isinstance(path, Path) or not path.is_absolute() or path != Path(os.path.normpath(path)):
+        raise WebShellReleaseError("Windows release directory must be absolute and canonical.")
+    try:
+        api = WindowsBootstrapApi()
+        with ExitStack() as stack:
+            current = None
+            for index, name in enumerate(_path_parts(path)):
+                current = stack.enter_context(api.opened(current, name, directory=True))
+                if index == 0:
+                    api.local_volume(current)
+            api.no_named_streams(current, api.facts(current))
+            yield api, current
+    except (OSError, CoreStorageUnavailable) as exc:
+        raise WebShellReleaseError("Windows release-file custody is unavailable.") from exc
+
+
+def _capture_windows_file(path: Path, *, role: str, allow_empty: bool) -> CapturedReleaseFile:
+    from branespace.bootstrap.windows.custody import _component
+    from branespace.kernel.domain.substrate.storage import CoreStorageUnavailable
+
+    try:
+        _component(path.name)
+        with (
+            windows_release_directory(path.parent) as (api, parent),
+            api.opened(parent, path.name, directory=False) as handle,
+        ):
+            before = api.facts(handle)
+            api.no_named_streams(handle, before)
+            if before.size > MAX_RELEASE_INPUT_BYTES or (not before.size and not allow_empty):
+                raise WebShellReleaseError(f"{role} is not one bounded regular file.")
+            raw = api.read(handle, MAX_RELEASE_INPUT_BYTES)
+            api.no_named_streams(handle, before)
+            with api.opened(parent, path.name, directory=False) as named:
+                if api.facts(named) != before or api.facts(handle) != before:
+                    raise WebShellReleaseError(f"{role} changed during capture.")
+            if len(raw) != before.size:
+                raise WebShellReleaseError(f"{role} changed during capture.")
+            # These are process-local comparison coordinates, never portable
+            # release identity. Preserve all native attributes and 128-bit IDs.
+            return CapturedReleaseFile(
+                role=role,
+                path=path,
+                device=before.volume,
+                inode=int.from_bytes(before.identifier, "little"),
+                mode=before.attributes,
+                links=before.links,
+                size=before.size,
+                modified_ns=before.write_time * 100,
+                changed_ns=before.change_time * 100,
+                contents=raw,
+            )
+    except (OSError, CoreStorageUnavailable) as exc:
+        raise WebShellReleaseError(f"{role} is not one bounded regular file.") from exc
 
 
 def require_distinct_roles(captured: Mapping[str, CapturedReleaseFile]) -> None:

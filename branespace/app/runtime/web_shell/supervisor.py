@@ -7,7 +7,6 @@ import signal
 import socket
 import subprocess
 import sys
-import tempfile
 import threading
 import time
 from collections import deque
@@ -38,6 +37,7 @@ from branespace.app.runtime.web_shell.release_custody import (
     MaterializedWebShell,
     VerifiedWebShellRelease,
     WebShellReleaseError,
+    create_runtime_parent,
     materialize_verified_web_shell,
     verify_web_shell_release,
 )
@@ -561,7 +561,7 @@ def start_web_shell(
     if setup_requested and (not callable(setup_launch_sink) or spec.rebind_origin):
         raise WebShellLaunchError("Web Shell storage setup launch configuration is invalid.")
 
-    runtime_parent = Path(tempfile.mkdtemp(prefix="branespace-web-shell-"))
+    runtime_parent = create_runtime_parent()
     os.chmod(runtime_parent, 0o700)
     materialized: MaterializedWebShell | None = None
     runtime_lock: ExitStack | None = None

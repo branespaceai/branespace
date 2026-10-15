@@ -4656,6 +4656,75 @@ grant, release artifact or dependency pin changed. Full installed supervisor
 integration, plugin closure, browser onboarding, login/reboot and qualification
 remain open.
 
+### Windows release-file custody and supervisor composition, 2026-10-16 R&D
+
+Native preflight exposed two remaining POSIX assumptions before installed startup:
+release-file capture used unavailable `os.O_NOFOLLOW`, and ordinary Windows
+temporary directories inherited an ACL that did not meet the existing private
+runtime boundary. Capture now uses the existing native NTFS handle adapter to pin
+ancestors, reject reparse points, hard links and named streams, and retain exact
+bounded bytes and native identity coordinates. This does not require private ACLs
+on immutable application inputs or change release admission policy.
+
+The supervisor now creates its disposable runtime directory with the existing
+explicit current-user/admin descriptor. Web Shell materialization validates Windows
+path aliases before writing, creates private directories and files exclusively,
+checks exact bytes, and sets the read-only file attribute. Cleanup validates the
+private tree and restores file writability before removing its own disposable
+files. This remains trusted same-user custody, not containment against the owning
+user or an administrator. A challenge review found and fixed cleanup of an
+existing tree after a generated-name collision; the regression confirms that
+existing bytes and read-only attributes survive rejection.
+
+The native Python 3.14.8 command passed **10 tests in 0.214 seconds**:
+
+```text
+-I -B -m unittest tests.unit.release.web_shell_runtime.test_installed_release_windows_custody -v
+```
+
+Coverage includes bounded/exact capture, empty package members, distinct roles,
+writer contention, pinned ancestors, hard links, alternate streams, junctions,
+private ACLs, read-only materialization, case/device/path aliases, nonprivate
+parents, generated-name collisions and partial-write cleanup. The final four
+changed Python files were transferred byte-for-byte and compared on the VM.
+Mac checks passed **15 release-custody tests** and **78 supervisor/import-boundary
+checks**:
+
+```sh
+.venv/bin/python -m unittest tests.unit.app.runtime.test_web_shell_release_custody -q
+.venv/bin/python -m unittest tests.unit.app.runtime.test_web_shell_supervisor tests.unit.app.runtime.test_web_shell_supervisor_restart_safety tests.architecture.repository.test_import_and_core_boundaries -q
+```
+
+The first sandboxed custody attempt could not inspect its disposable Git fixture
+processes; rerunning with process inspection permitted passed. Native checks are
+skipped on macOS. Ruff, formatting, affected source-size/directory checks and
+`git diff --check` passed. Exhaustive suites and release qualification were not run.
+
+A fresh native rehearsal then exercised actual `start_web_shell`, the supervisor
+wait loop, Core and Shell processes, named-pipe status/open/shutdown and HTTP
+pairing/renewal. It deliberately substituted a synthetic verified-release object
+and synthetic page assets; this tests composition, not final artifact admission
+or browser UX. Forced Core and Shell exits each replaced both children and renewed
+the same binding at the same Origin with new generation/authority. Native shutdown
+settled both children and removed temporary materialization. A complete supervisor
+relaunch renewed the existing binding with a new supervisor lifetime and no new
+pairing launch. All fixture children settled; the two deliberately killed children
+exited nonzero as expected. The later collision-only cleanup fix passed its native
+regression separately, without repeating this unchanged successful startup path.
+
+Native records remain under the test account's `branespace-rnd`:
+`supervisor-preflight-before-20261016.json`,
+`supervisor-parent-probe-20261016.json`,
+`supervisor-custody-after-20261016.json`,
+`windows-release-custody-final-tests-20261016.txt`,
+`release-custody-source-match-20261016.json`,
+`installed-supervisor-probe-20261016.py`,
+`installed-supervisor-probe-20261016.json` and its per-child stderr files.
+No live development home, Windows IIS/MSSQL service, profile permission, release
+artifact or dependency pin changed. Complete application dependency/plugin
+assembly, actual release admission, browser onboarding, OS login/reboot and
+qualification remain open.
+
 ## Remaining work
 
 1. Repeat the installed permission/conversation workflow on a clean machine.
@@ -4710,8 +4779,11 @@ remain open.
    preparation, native metadata persistence, real Core startup and first pairing
    through the Shell proxy now pass. The retained Core listener restart defect is
    fixed; three real Core/Shell generations now preserve pairing and Origin while
-   renewing authority. Complete installed supervisor integration, the full plugin
-   closure, application assembly and browser onboarding remain open.
+   renewing authority. Native release-file capture/private materialization and
+   installed supervisor composition now pass, including child failure, native
+   shutdown and complete supervisor relaunch. That rehearsal used synthetic
+   release selection and page assets. Actual assembled release admission, the full
+   plugin closure, application assembly and browser onboarding remain open.
    The approved v2 compatibility implementation still needs integrated platform
    evidence and qualification.
 4. Homebrew, Chocolatey and signed APT/DNF distributions sharing installation behavior.

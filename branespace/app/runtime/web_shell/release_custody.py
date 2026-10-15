@@ -6,6 +6,7 @@ import io
 import os
 import platform
 import re
+import secrets
 import shutil
 import stat
 import sys
@@ -13,6 +14,7 @@ import tarfile
 import tempfile
 import zlib
 from collections.abc import Mapping
+from contextlib import ExitStack
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 
@@ -21,6 +23,10 @@ from branespace.app.runtime.web_shell.installed_core import (
     CapturedReleaseFile,
     WebShellReleaseError,
     capture_release_file,
+    windows_release_directory,
+)
+from branespace.app.runtime.web_shell.installed_core import (
+    _capture_regular_file as _capture_materialized_file,
 )
 from branespace.app.runtime.web_shell.installed_core import (
     canonical_json_bytes as _canonical_json_bytes,
@@ -110,10 +116,22 @@ class MaterializedWebShell:
             return
         for directory, names, files in os.walk(self.root):
             current = Path(directory)
-            if current.is_symlink() or any(
-                (current / name).is_symlink() for name in (*names, *files)
-            ):
+            if _indirect(current) or any(_indirect(current / name) for name in (*names, *files)):
                 raise WebShellReleaseError("Web Shell materialization cleanup is unsafe.")
+            if os.name == "nt":
+                with windows_release_directory(current) as (api, directory_handle):
+                    if api.security.inspect(directory_handle) != "mutable":
+                        raise WebShellReleaseError("Web Shell materialization is not private.")
+                    for name in files:
+                        with api.opened(directory_handle, name, directory=False) as handle:
+                            if api.security.inspect(handle) != "mutable":
+                                raise WebShellReleaseError(
+                                    "Web Shell materialization is not private."
+                                )
+                            api.no_named_streams(handle, api.facts(handle))
+                        # Match POSIX's owner-controlled cleanup of read-only
+                        # materialized files. Same-user compromise is excluded.
+                        os.chmod(current / name, 0o600)
             os.chmod(current, 0o700)
         shutil.rmtree(self.root)
         self._closed = True
@@ -203,6 +221,8 @@ def materialize_verified_web_shell(
 
     if type(release) is not VerifiedWebShellRelease:
         raise WebShellReleaseError("verified Web Shell release is unavailable.")
+    if os.name == "nt":
+        return _materialize_windows_shell(release, parent=parent)
     parent_path = _require_private_parent(parent)
     root = Path(tempfile.mkdtemp(prefix="web-shell-", dir=parent_path))
     os.chmod(root, 0o700)
@@ -238,6 +258,108 @@ def materialize_verified_web_shell(
         return MaterializedWebShell(root=root)
     except BaseException:
         shutil.rmtree(root, ignore_errors=True)
+        raise
+
+
+def create_runtime_parent() -> Path:
+    """Create private disposable custody, not an inherited Windows directory ACL."""
+    if os.name != "nt":
+        return Path(tempfile.mkdtemp(prefix="branespace-web-shell-"))
+    parent = Path(tempfile.gettempdir()).resolve(strict=True)
+    name = "branespace-web-shell-" + secrets.token_hex(16)
+    with (
+        windows_release_directory(parent) as (api, directory),
+        api.security.descriptor("mutable") as descriptor,
+        api.opened(directory, name, directory=True, create=True, descriptor=descriptor) as root,
+    ):
+        if api.security.inspect(root) != "mutable":
+            raise WebShellReleaseError("Web Shell runtime parent is not private.")
+    return parent / name
+
+
+def _indirect(path: Path) -> bool:
+    return path.is_symlink() or (os.name == "nt" and path.is_junction())
+
+
+def _materialize_windows_shell(
+    release: VerifiedWebShellRelease, *, parent: Path
+) -> MaterializedWebShell:
+    from branespace.bootstrap.windows.custody import _component
+    from branespace.kernel.domain.substrate.storage import CoreStorageUnavailable
+
+    # Check every prefix before creating anything: NTFS aliases, device names
+    # and alternate streams are not separate members of a portable archive.
+    aliases: dict[str, str] = {}
+    contents = {}
+    try:
+        for relative, raw in release.archive_payloads.items():
+            path = PurePosixPath(_require_archive_path(relative))
+            parts = path.parts[1:]
+            if not parts:
+                raise WebShellReleaseError("Web Shell materialization path is invalid.")
+            for index, name in enumerate(parts):
+                _component(name)
+                prefix = "/".join(parts[: index + 1])
+                if aliases.setdefault(prefix.casefold(), prefix) != prefix:
+                    raise WebShellReleaseError("Web Shell archive contains a Windows alias.")
+            contents[parts] = raw
+    except CoreStorageUnavailable as exc:
+        raise WebShellReleaseError("Web Shell archive path is invalid on Windows.") from exc
+    root_path = parent / ("web-shell-" + secrets.token_hex(16))
+    materialized = MaterializedWebShell(root=root_path)
+    created = False
+    try:
+        with windows_release_directory(parent) as (api, directory), ExitStack() as held:
+            if api.security.inspect(directory) != "mutable":
+                raise WebShellReleaseError("Web Shell materialization parent is not private.")
+            with api.security.descriptor("mutable") as descriptor:
+                root = held.enter_context(
+                    api.opened(
+                        directory,
+                        root_path.name,
+                        directory=True,
+                        create=True,
+                        descriptor=descriptor,
+                    )
+                )
+                created = True
+                directories = {(): root}
+                for parts, raw in sorted(contents.items()):
+                    for length in range(1, len(parts)):
+                        prefix = parts[:length]
+                        if prefix not in directories:
+                            directories[prefix] = held.enter_context(
+                                api.opened(
+                                    directories[prefix[:-1]],
+                                    prefix[-1],
+                                    directory=True,
+                                    create=True,
+                                    descriptor=descriptor,
+                                )
+                            )
+                    with api.opened(
+                        directories[parts[:-1]],
+                        parts[-1],
+                        directory=False,
+                        create=True,
+                        descriptor=descriptor,
+                    ) as handle:
+                        api.write(handle, raw)
+                        api.flush(handle)
+                        before = api.facts(handle)
+                        api.no_named_streams(handle, before)
+                        if (
+                            api.security.inspect(handle) != "mutable"
+                            or api.read(handle, len(raw)) != raw
+                            or api.facts(handle) != before
+                        ):
+                            raise WebShellReleaseError("Web Shell materialization changed.")
+                    os.chmod(root_path.joinpath(*parts), 0o400)
+            _revalidate_materialization(root_path, release.archive_payloads)
+        return materialized
+    except BaseException:
+        if created:
+            materialized.close()
         raise
 
 
@@ -756,6 +878,13 @@ def _revalidate_materialization(root: Path, payloads: Mapping[str, bytes]) -> No
         raise WebShellReleaseError("Web Shell materialization inventory differs.")
     for relative in sorted(expected):
         path = root / relative
+        if os.name == "nt":
+            captured = _capture_materialized_file(
+                path, role="Web Shell materialization", allow_empty=True
+            )
+            if captured.contents != payloads[f"{WEB_SHELL_ARCHIVE_ROOT}/{relative}"]:
+                raise WebShellReleaseError("Web Shell materialization payload differs.")
+            continue
         named = path.lstat()
         if not stat.S_ISREG(named.st_mode) or named.st_nlink != 1:
             raise WebShellReleaseError("Web Shell materialization contains an unsafe file.")
