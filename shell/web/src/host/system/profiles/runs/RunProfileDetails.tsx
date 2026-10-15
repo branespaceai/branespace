@@ -10,6 +10,7 @@ import { withDeadline } from "../../../../composition/lifecycle";
 import { shortIdentity } from "../catalog/SystemProfilePresentation";
 import { ProfileDisclosure } from "../configuration/ProfileControls";
 import { BasicProfileAccess } from "./BasicProfileAccess";
+import { AgentProfileAccess } from "./AgentProfileAccess";
 import { FunctionToolProfileTools } from "../functionTools/FunctionToolProfileTools";
 import { FunctionToolGrantPanel } from "../../../permissions/FunctionToolGrantPanel";
 import { UiAlert, UiKeyValueTable } from "../../../ui/UiPrimitives";
@@ -145,6 +146,8 @@ export function ProfileDetails(props: {
     <div class="profile-details">
       <Show when={props.profile.family === "model-only" ? props.profile.preset : undefined}>{profile => <BasicProfileAccess profile={profile()} host={props.agenticHost} onBusyChange={props.onGrantBusyChange} onAccessReview={props.onAccessReview}
         actionHost={props.grantActionHost} onReturn={props.onReturn} returnLabel={props.returnLabel} inputScope={props.basicInputScope} />}</Show>
+      <Show when={props.profile.family === "sequential" ? props.profile.preset : undefined}>{profile => <AgentProfileAccess profile={profile()} host={props.agenticHost} onBusyChange={props.onGrantBusyChange} onAccessReview={props.onAccessReview}
+        actionHost={props.grantActionHost} onReturn={props.onReturn} returnLabel={props.returnLabel} />}</Show>
       <Show when={setupError()}>{message => <UiAlert severity="warning">{message()}</UiAlert>}</Show>
       <Show when={props.profile.family === "function-tools" ? props.profile.preset : undefined}>
         {(profile) => (

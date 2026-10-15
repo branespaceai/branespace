@@ -13,17 +13,20 @@ import type { FunctionToolProfileOperations } from "../../../../contracts/functi
 import type { RunRequestControlsSource } from "../../../../contracts/agents/runRequestControls";
 import type { RoutingProfileNavigationRequest } from "../../../../contracts/routing/profileNavigation";
 import { chooseProfileOption, profileControl } from "../configuration/profileTestControls";
+import { defaultCatalog, sequentialPresetV5, toolAuthority } from "../../../../modules/agentic/interactionFixtures/profiles.test.fixture";
 
 vi.mock("../../../../bridge/agents/agenticClient", async importOriginal => ({
   ...(await importOriginal<typeof import("../../../../bridge/agents/agenticClient")>()),
   agenticRuntimeOperations: { listProviders: vi.fn().mockResolvedValue({ runtimeStarted: true, lifecycleError: null, activationError: null, agentProviders: [], modelProviders: [], embeddingProviders: [], memoryRecallProviders: [], memoryObserveProviders: [] }) },
 }));
 const BASIC: CompositionPreset = { presetId: "basic", revision: "r1", displayName: "Writing", agentProviderId: "engine", agentProviderPluginId: "engine-plugin", modelProviderId: "model", modelProviderPluginId: "model-plugin", modelId: "writer", availability: "available", availabilityReason: null };
+const NATIVE = sequentialPresetV5({ presetId: "native-agent", displayName: "Weather and images", imageGenerationProviderId: "ai.branespace.provider.openai.image", imageGenerationProviderPluginId: "ai.branespace.provider.openai", imageGenerationModelId: "gpt-image-1", webSearchProviderId: "ai.branespace.provider.openai.web_search", webSearchProviderPluginId: "ai.branespace.provider.openai", webSearchModelId: "gpt-5.6" });
 const PROFILE: RoutingProfile = {
   family: ROUTING_PROFILE_FAMILY, profileId: "router", revision: "r1", status: "active", displayName: "Choose for me",
   routerProviderId: "router-provider", routerPluginId: "router-plugin", routerManifestDigest: "manifest", routerRuntimeArtifactRevision: "runtime", routerSettingsRevision: "settings",
   candidates: [{ alias: "basic", family: "agent.run.composition_preset.model_only.v1", presetId: BASIC.presetId, presetRevision: BASIC.revision, description: "Writing" },
-    { alias: "agent", family: GRANT_PROFILE.family, presetId: GRANT_PROFILE.presetId, presetRevision: GRANT_PROFILE.revision, description: "Agent" }],
+    { alias: "agent", family: GRANT_PROFILE.family, presetId: GRANT_PROFILE.presetId, presetRevision: GRANT_PROFILE.revision, description: "Agent" },
+    { alias: "native", family: NATIVE.family, presetId: NATIVE.presetId, presetRevision: NATIVE.revision, description: "Web and images" }],
   fallbackAlias: "basic", createdAt: "2026-10-01", updatedAt: "2026-10-01", deletedAt: null,
 };
 const AUTHORITY: ModelOnlyRunAuthority = {
@@ -34,7 +37,7 @@ const AUTHORITY: ModelOnlyRunAuthority = {
 };
 const REVIEW: RoutingProfileReview = { profile: PROFILE, reviewId: "review", expiresInSeconds: 600,
   requirements: [{ role: "routing_disclosure", callerPluginId: "shell", capabilityName: "profile.route", riskClass: "high", authorityScopeSchemaId: "scope", authorityScopeDigest: "digest", grantStatus: "active", grantRevision: 1, destination: "Router", dataEgressClass: "local_process" }],
-  destinations: PROFILE.candidates.map((item, index) => ({ ...item, displayName: index ? GRANT_PROFILE.displayName : BASIC.displayName, state: "current", reason: null, permissionReviewPath: "review" })),
+  destinations: PROFILE.candidates.map(item => ({ ...item, displayName: item.alias === "native" ? NATIVE.displayName : item.alias === "agent" ? GRANT_PROFILE.displayName : BASIC.displayName, state: "current", reason: null, permissionReviewPath: "review" })),
 };
 const disposers: (() => void)[] = [];
 afterEach(() => { disposers.splice(0).forEach(dispose => dispose()); document.body.replaceChildren(); vi.restoreAllMocks(); });
@@ -64,16 +67,24 @@ function fixture(setup?: SetupProfileRequest, toolProfile = GRANT_PROFILE) {
   const controls = { revision: 1, policyRevision: 1, selectionRevision: null, controls: { computerAllowance: 16, delegationLifetimeSeconds: 1800, responseOperators: null } };
   const runControls: RunRequestControlsSource = { getSnapshot: () => controls, refresh: vi.fn(async () => controls), subscribe: () => ({ dispose() {} }) };
   const view = {
-    listModelOnlyCompositionPresets: vi.fn(async () => ({ presets: [BASIC], defaultPresetId: null })),
-    inspectModelOnlyRunAuthority: vi.fn<AgenticViewOperations["inspectModelOnlyRunAuthority"]>(async ({ selection }) => ({ ...AUTHORITY, executionProfile: selection.executionProfile, conjunctionActive: granted.has(selection.executionProfile), requiredGrants: AUTHORITY.requiredGrants.map(item => ({ ...item, state: granted.has(selection.executionProfile) ? "active" : "missing" })) })),
+    listModelOnlyCompositionPresets: vi.fn(async () => ({ presets: [BASIC, ...defaultCatalog().presets], defaultPresetId: null })),
+    listSequentialCompositionPresets: vi.fn(async () => ({ presets: [NATIVE], defaultPresetId: null })),
+    inspectModelOnlyRunAuthority: vi.fn<AgenticViewOperations["inspectModelOnlyRunAuthority"]>(async ({ selection }) => {
+      const state = granted.has(selection.executionProfile) ? "active" : "missing";
+      if ("conversationAuthorityAgentProviderId" in selection) {
+        const native = toolAuthority("inspect", selection.executionProfile, { leaf_model: state, conversation_history: state, memory_retention: state, memory_embedding: state, image_generation: state, web_search: state });
+        return { ...native, requiredGrants: native.requiredGrants.filter(item => !item.kind.startsWith("memory_")) };
+      }
+      return { ...AUTHORITY, executionProfile: selection.executionProfile, conjunctionActive: granted.has(selection.executionProfile), requiredGrants: AUTHORITY.requiredGrants.map(item => ({ ...item, state })) };
+    }),
     grantModelOnlyRunAuthority: vi.fn<AgenticViewOperations["grantModelOnlyRunAuthority"]>(async ({ selection }) => { granted.add(selection.executionProfile); return { ...AUTHORITY, operation: "grant", conjunctionActive: true, executionProfile: selection.executionProfile }; }),
   };
   const routing = { listProfiles: vi.fn(async () => ({ profiles: [PROFILE], limit: 50, returnedCount: 1, nextAfterProfileId: null })), inspectProfile: vi.fn(async () => PROFILE), review: vi.fn(async () => REVIEW), authorize: vi.fn(), listChoices: vi.fn().mockResolvedValue({ routers: [{ ...PROFILE, displayName: "Task router", classifier: null }],
-    destinations: PROFILE.candidates.map((candidate, index) => ({ ...candidate, displayName: index ? GRANT_PROFILE.displayName : BASIC.displayName, modelId: index ? GRANT_PROFILE.modelId : BASIC.modelId })) }),
+    destinations: PROFILE.candidates.map(candidate => ({ ...candidate, displayName: candidate.alias === "native" ? NATIVE.displayName : candidate.alias === "agent" ? GRANT_PROFILE.displayName : BASIC.displayName, modelId: candidate.alias === "native" ? NATIVE.modelId : candidate.alias === "agent" ? GRANT_PROFILE.modelId : BASIC.modelId })) }),
     createProfile: vi.fn(), replaceProfile: vi.fn().mockResolvedValue({ profile: { ...PROFILE, revision: "r2" }, changed: true }), deleteProfile: vi.fn() } satisfies RoutingProfileOperations;
   const host = { bindAgenticView: vi.fn(() => view as unknown as AgenticViewOperations) } as unknown as AgenticHostOperations;
   const node = document.createElement("div"); document.body.append(node);
-  disposers.push(render(() => <SystemProfilesPanel profiles={undefined} loading={false} error={undefined} agenticHost={host} operations={onboardingOperations({ listCompositionPresets: view.listModelOnlyCompositionPresets, listEmbeddingTargetPresets: vi.fn().mockResolvedValue({ presets: [], defaultPresetId: null }) })}
+  disposers.push(render(() => <SystemProfilesPanel profiles={undefined} loading={false} error={undefined} agenticHost={host} operations={onboardingOperations({ listCompositionPresets: view.listModelOnlyCompositionPresets, listSequentialCompositionPresets: view.listSequentialCompositionPresets, listEmbeddingTargetPresets: vi.fn().mockResolvedValue({ presets: [], defaultPresetId: null }) })}
     functionTools={{ profiles: toolProfiles, grants, connections: undefined, remoteTools: undefined }} runControls={runControls}
     routingProfiles={routing} routingDetailsRequest={request()} setupProfileRequest={setupRequest()} onSetupProfileClose={onSetupClose} onOpenConnectionTools={onOpenConnectionTools} />, node));
   return { view, routing, grants, granted, setRequest, setSetupRequest, onSetupClose, toolProfiles, onOpenConnectionTools };
@@ -85,6 +96,28 @@ async function openDestination() {
   return origin;
 }
 describe("router destination review round trip", () => {
+  test.each(["text", "files"])("native Agent %s permissions open in the shared footer and return the exact scope to the router", async scope => {
+    const { view, routing, grants } = fixture();
+    await vi.waitFor(() => expect(button(`Review permissions for ${NATIVE.displayName}`).disabled).toBe(false));
+    const origin = button(`Review permissions for ${NATIVE.displayName}`); origin.focus(); origin.click();
+    await vi.waitFor(() => expect(document.body.querySelector('[aria-label="Agent destination access"]')).not.toBeNull());
+    if (scope === "files") {
+      chooseProfileOption(profileControl(document.body, "Conversation input"), "files");
+      await vi.waitFor(() => expect(button("Allow model, context and native tools").disabled).toBe(false));
+    }
+    const approve = button("Allow model, context and native tools");
+    expect(approve.closest(".profile-access-footer")).not.toBeNull();
+    expect([...document.body.querySelectorAll("button")].filter(item => item.textContent === "Back to router")).toHaveLength(1);
+    expect(document.body.querySelector('[aria-label="Agent destination access"]')?.textContent).toContain("Web search");
+    expect(document.body.querySelector('[aria-label="Agent destination access"]')?.textContent).toContain("Image generation");
+    expect(view.grantModelOnlyRunAuthority).not.toHaveBeenCalled(); approve.click();
+    await vi.waitFor(() => expect(button("Back to router").dataset.variant).toBe("primary"));
+    button("Back to router").click(); await vi.waitFor(() => expect(document.activeElement).toBe(origin));
+    expect(origin.closest("li")?.textContent).toContain("Allowed at last review");
+    expect(origin.closest("li")?.textContent).toContain(`${scope === "files" ? "Text and selected files" : "Text"} · Model, context and native tools`);
+    expect(view.grantModelOnlyRunAuthority).toHaveBeenCalledOnce(); expect(grants.authorizeFunctionToolGrants).not.toHaveBeenCalled();
+    expect(routing.authorize).not.toHaveBeenCalled(); expect(routing.replaceProfile).not.toHaveBeenCalled();
+  });
   test("repairing a destination reviews saved permissions, then marks the original router candidate changed", async () => {
     const profile = fixtureProfile({ functionToolBindings: [{ ...TOOL_OPTIONS[0]!, ordinal: 1 }] });
     const saved = { ...profile, revision: `rev_${"f".repeat(32)}` };

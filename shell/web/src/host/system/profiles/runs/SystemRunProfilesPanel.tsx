@@ -704,9 +704,7 @@ export function SystemRunProfilesPanel(props: SystemRunProfilesPanelProps) {
               closeLabel="Close profile details"
               locked={grantBusy()}
               onClose={closeDetails}
-              footer={hasParentNavigation() ? <div class="profile-access-footer" ref={setGrantActionHost}>
-                <Show when={profile().family === "sequential"}><Button variant="secondary" onClick={closeDetails}>{returnLabel()}</Button></Show>
-              </div> : undefined}
+              footer={hasParentNavigation() ? <div class="profile-access-footer" ref={setGrantActionHost} /> : undefined}
             >
               <ProfileDetails
                 profile={profile()}

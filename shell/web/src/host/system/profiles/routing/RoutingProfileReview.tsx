@@ -7,7 +7,7 @@ import { ProfileDisclosure } from "../configuration/ProfileControls";
 import { UiAlert, UiAsyncButton, UiKeyValueTable, UiLoadingIndicator } from "../../../ui/UiPrimitives";
 import { providerDisplayName } from "../../../ui/providerLabels";
 import { egressLabel } from "../../../permissions/RelevancePermissionPresentation";
-import type { ProfileAccessReview } from "../../../permissions/profileAccessReview";
+import { profileAccessScopeLabel, type ProfileAccessReview } from "../../../permissions/profileAccessReview";
 
 export function RoutingProfileReview(props: {
   readonly profile: RoutingProfile;
@@ -141,8 +141,7 @@ export function RoutingProfileReview(props: {
         <p>Use <strong>Review permissions</strong> to check each profile’s model, context and tools, then return here to see the result. Results show the last review; individual actions may still need approval.</p>
         <ul class="routing-access__list"><For each={snapshot().destinations}>{item => <li class="routing-access__row">
           <div><strong>{item.displayName}</strong><p class="profile-wizard__hint">{item.state !== "current" ? "This saved profile changed or is unavailable. Update the router’s destination selection."
-            : !destinationReview(item) ? "Open to check permissions" : destinationReview(item)?.scope === "profile" ? "Profile model, context and tools"
-            : `${destinationReview(item)?.scope === "text_and_files" ? "Text and selected files" : "Text"} · Model and conversation access`}</p></div>
+            : !destinationReview(item) ? "Open to check permissions" : profileAccessScopeLabel(destinationReview(item)!.scope)}</p></div>
           <div class="routing-access__destination-actions">
             <Badge class="br-badge" data-tone={item.state !== "current" || destinationReview(item)?.state === "unavailable" || destinationReview(item)?.state === "needs_permission" ? "warning" : destinationReview(item)?.state === "allowed" ? "success" : "neutral"}>
               {item.state !== "current" ? "Unavailable" : destinationStatus(destinationReview(item))}

@@ -150,3 +150,55 @@ uncertainty fallback, and review access before explicitly retrying the prompt.
 Fallback does not override a successful classification to another destination.
 Exhaustive suites, release qualification and release artifact construction were
 not run for this R&D slice.
+
+## Native destination permission dialog repair (2026-10-15, R&D)
+
+The live router opened a nearly empty details dialog for a workspace-v5 Agent:
+the shared details component mounted permission panels only for Basic Inference
+and function-tool profiles. The native Agent had a review link but no panel.
+A focused test reproduced that missing panel before the change.
+
+The details dialog now uses the existing ordinary-conversation companion resolver,
+authority selection and authenticated authority operations. It displays every
+required model, context, Memory and native-tool recipient, with explicit Allow
+and return actions in the shared footer. Text and selected-file reviews retain
+their separate execution scopes when returning to the router. This wires existing
+authority; it does not amend the ADR, convert a profile, submit a prompt or grant
+access on opening the dialog.
+
+The panel rechecks the saved revision and full selection before permission changes,
+checks the displayed binding/scopes again, and reads back the outcome. Changed
+recipients, incomplete reviews, cancellation and uncertain mutations cannot become
+successful review results. Catalog and authority reads have separate bounded
+deadlines. The user must explicitly initiate any permission change.
+
+From `shell/web`, these checks passed **51 interaction tests** and TypeScript:
+
+```sh
+npm run test:interaction -- src/host/system/profiles/runs/AgentProfileAccess.interaction.test.tsx src/host/system/profiles/runs/BasicProfileAccess.interaction.test.tsx src/host/system/profiles/routing/RoutingDestinationReviews.interaction.test.tsx
+npm run typecheck
+```
+
+The running development Shell was reopened through the router's normal review
+button. It displayed six actual permission requirements and an enabled Allow
+action. Read-only inspection and return navigation passed; no live grant or
+provider invocation was performed. Grant/readback, selected-file scopes, focus
+return, stale revisions, ambiguous companions, incomplete tool grants, slow reads
+and uncertain outcomes were exercised with disposable interaction fixtures.
+
+From the repository root:
+
+```sh
+.venv/bin/python -m unittest tests.architecture.shell.test_invocation_boundaries tests.architecture.shell.test_contract_boundaries
+git diff --check
+```
+
+The architecture command passed 11 checks and failed two unchanged baseline
+checks: the authorization-source allowlist omits `storageSetupAuthority.ts`, and
+the permission-probe wording check flags three existing files. Substituting the
+unchanged HEAD source map reproduced both failures identically. They were not
+relaxed as part of this repair. The structure checker passed the changed `runs`,
+`routing` and `host/permissions` directories. The broader `profiles` scan found
+an unchanged 1,023-line `FunctionToolProfileEditor.interaction.test.tsx`, also
+1,023 lines at HEAD. Diff checking passed. No exhaustive suite, backend behavioral
+suite, real-provider run or release qualification was performed for this repair.
