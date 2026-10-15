@@ -125,3 +125,12 @@ and paused queue remained inspectable. This demonstrates live setup and review,
 not permission completion or a successful routed conversation. Private UI
 observations are retained under
 `/private/tmp/branespace-chat-recovery-20261015/`.
+
+The owner subsequently approved the two outstanding scopes explicitly. The
+ordinary Shell review granted the router and OpenAI `gpt-6.1-sol` classifier
+access, then granted the local Ollama `gemma4:latest` destination bounded text
+conversation access. A refreshed review showed routing access allowed and both
+destinations allowed at their last review. The queue still showed the failed
+prompt as held, with a paused queue and one existing exchange. No prompt was
+submitted or replayed and no model call was made. This completes the permissions
+setup check; it does not establish routing quality or a successful live turn.
