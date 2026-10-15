@@ -1,4 +1,6 @@
+import contextlib
 import hashlib
+import io
 import json
 import os
 import platform
@@ -18,6 +20,34 @@ class DesktopRuntimePreparationTests(unittest.TestCase):
     def setUp(self):
         self.root = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
         self.runtime = self.root / "runtime"
+
+    def test_cli_reports_missing_native_source_before_preparation(self):
+        arguments = [
+            "desktop_runtime",
+            "--python-installer",
+            "python.pkg",
+            "--wheelhouse",
+            "wheels",
+            "--dependency-lock",
+            "lock.toml",
+            "--output",
+            "output",
+            "--plugin-source",
+            "source",
+            "a" * 40,
+            "plugins",
+        ]
+        error = io.StringIO()
+        with (
+            patch.object(sys, "argv", arguments),
+            patch.object(desktop_runtime, "prepare_runtime") as prepare,
+            contextlib.redirect_stderr(error),
+            self.assertRaises(SystemExit) as raised,
+        ):
+            desktop_runtime.main()
+        self.assertEqual(raised.exception.code, 2)
+        self.assertIn("--unixodbc-source", error.getvalue())
+        prepare.assert_not_called()
 
     def test_signing_requires_unambiguous_public_identity_references(self):
         for identity, team in (

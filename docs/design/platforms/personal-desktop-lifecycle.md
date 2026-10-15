@@ -2425,15 +2425,83 @@ separate prerequisite reported by onboarding. Real database connections, other
 architectures/platforms, complete application assembly and qualification were
 not tested by this slice.
 
+## Integrated native ODBC preparation — R&D checkpoint (2026-10-15)
+
+The source-derived ODBC recipe is now part of the existing macOS wheel/runtime
+preparation tools. The CLI requires `--unixodbc-source` with the exact upstream
+2.3.14 archive. Preparation authenticates that input and the matching pyodbc wheel,
+rejects unsafe archive members, builds privately with the included loader, and
+checks the compiled architecture and minimum deployment target. It preserves
+each platform's standard ODBC registration location and replaces the external
+driver-manager load with a contained relative library. No system installation
+or driver registration occurs.
+
+The reviewed Apple Silicon input is the preceding checkpoint's pyodbc wheel.
+The Intel input was separately authenticated against PyPI and inspected with
+`otool`: `pyodbc-5.3.0-cp314-cp314-macosx_10_15_x86_64.whl`, SHA-256
+`3f1bdb3ce6480a17afaaef4b5242b356d4997a872f39e96f015cabef00613797`.
+Its original library reference is `/usr/local/opt/unixodbc/lib/libodbc.2.dylib`.
+The recipe retains the respective wheel deployment targets of 11.0 and 10.15;
+these build targets do not establish supported Branespace OS bounds. Intel native
+compilation/execution and clean-machine compatibility remain untested.
+
+The derivative retains the complete authenticated source archive, explicit build
+options, compiler/SDK observations, original license texts and final RECORD
+digests. Its metadata identifies the added LGPL library and GPL material in the
+complete source archive instead of retaining an inaccurate MIT-only declaration.
+The legacy public legal verifier still rejects mandatory GPL-family dependency
+terms. This work does not waive that policy or provide public redistribution
+clearance; the expanded dependency/legal profile needs a separate disposition.
+
+In `/private/tmp/branespace-odbc-integration-20261015`, the real
+`desktop_runtime.py` CLI prepared a fresh runtime from the captured PSF installer,
+38-wheel input set, exact starter sources and unixODBC archive. Its normal offline
+installation, native-reference checks, relocation, payload inventory and bundled
+TLS probe passed in 71.236 seconds. Captured source coordinates were reused;
+canonical release locks and dependent repositories were not repinned.
+
+Actual operations in that fresh runtime then verified identity imports,
+PostgreSQL's binary driver, Oracle thin mode, PyMySQL, pyodbc and the bundled
+driver manager, NumPy, Pillow JPEG, Pydantic, cryptography, USearch, in-memory
+SQLite and prepared TLS roots. An inert private driver registration was enumerated
+without loading its nonexistent driver or contacting a database. The existing
+onboarding check reported the missing Microsoft ODBC Driver 18 explicitly.
+The installed inventory remained byte-exact after the probes.
+
+Copies of the new pyodbc extension and bundled library were Developer ID signed
+with the owner's existing identity. Signature, team, hardened-runtime and
+timestamp verification passed, followed by actual import/loading from those signed
+copies. The prepared runtime was not mutated. This is native-binary signing
+evidence, not a newly signed/notarized application or a database connection test.
+
+Focused verification passed 42 tests:
+
+```sh
+.venv/bin/python -m unittest tests.unit.release.web_shell_distribution.test_macos_wheels tests.unit.release.web_shell_distribution.test_desktop_runtime tests.unit.release.web_shell_distribution.test_desktop_dependencies -q
+```
+
+The new cases cover input substitution, missing inputs, source traversal/symlinks,
+case aliases, wrong native architectures/deployment targets, exact retained
+source/license/recipe bytes, derived RECORD integrity and the CLI's early missing
+argument error. Ruff, formatting, scoped structural budgets and diff checks pass.
+Test inventory discovery validates 18,798 tests; the complete suite was not run.
+The review found and corrected late reporting of an omitted native source input.
+
+The workspace retains `complete-preparation-result.json`, `fresh-runtime-result.json`,
+the runtime's own `desktop-runtime.json`, and private native/signature logs. All
+outputs remain R&D and ineligible for publication. Expanded legal evidence,
+actual database connections, complete Core/Shell application assembly and release
+qualification remain outstanding.
+
 ## Remaining work
 
 1. Repeat the installed permission/conversation workflow on a clean machine.
    Resolve the public pipeline's host/dependency policy gaps
    before qualification. Native v2 macOS/Safari Shell preparation now passes;
    Core source/archive construction also passes. The complete macOS desktop
-   dependency closure and a portable ODBC feasibility build pass in disposable
-   R&D. Integrating the native input recipe and expanded legal profile, complete
-   release assembly and installed integration remain separate.
+   dependency closure and integrated portable ODBC preparation pass in disposable
+   R&D. The expanded legal profile, complete release assembly and installed
+   integration remain separate.
 2. Test actual sleep/wake and logout/reboot, and extend repair coverage beyond
    idle-instance crash recovery. Complete the approved download path with real Mac
    signed release assembly, release publication and an integrated rehearsal.

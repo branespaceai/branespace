@@ -3,6 +3,7 @@
 
 No installer scripts, project build backends, network downloads, system Python
 installation, service registration or release qualification are performed here.
+The explicit pinned unixODBC source input is compiled privately for pyodbc.
 Optional Developer ID signing uses the operator's Keychain and Apple's timestamp service.
 """
 
@@ -90,6 +91,7 @@ def prepare_runtime(
     plugin_sources: tuple[PluginSource, ...],
     output: Path,
     signing: DeveloperID | None = None,
+    unixodbc_source: Path | None = None,
 ) -> Path:
     if sys.platform != "darwin" or platform.machine() not in {"arm64", "x86_64"}:
         raise ReleaseValidationError("prepare each macOS runtime on its matching native host")
@@ -124,7 +126,7 @@ def prepare_runtime(
         if identity["machine"] != platform.machine():
             raise ReleaseValidationError("prepared Python is not native to this build host")
         install_wheels, transformations = prepare_native_wheels(
-            wheels, workspace=workspace, signing=signing
+            wheels, workspace=workspace, signing=signing, unixodbc_source=unixodbc_source
         )
         install_dependencies(
             runtime,
@@ -208,6 +210,12 @@ def main() -> int:
     parser.add_argument("--python-installer", type=Path, required=True)
     parser.add_argument("--wheelhouse", type=Path, required=True)
     parser.add_argument("--dependency-lock", type=Path, required=True)
+    parser.add_argument(
+        "--unixodbc-source",
+        type=Path,
+        required=True,
+        help="Exact unixODBC 2.3.14 source archive for the bundled SQL Server Python driver.",
+    )
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument(
         "--signing-identity", help="Exact Developer ID certificate SHA-1 in Keychain."
@@ -235,6 +243,7 @@ def main() -> int:
             dependency_lock=args.dependency_lock,
             output=args.output,
             signing=signing,
+            unixodbc_source=args.unixodbc_source,
             plugin_sources=tuple(
                 PluginSource(Path(root), commit, catalog)
                 for root, commit, catalog in args.plugin_source
