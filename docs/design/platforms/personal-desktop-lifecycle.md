@@ -2689,6 +2689,37 @@ and source-indexing permissions were left ungranted, so complete five-step
 onboarding is not established by this rehearsal. No in-flight crash, sleep/wake,
 logout/reboot, remote database, Windows, or Linux browser scenario was exercised.
 
+### Onboarding completion and restart follow-up (2026-10-15)
+
+The same disposable app and home now complete the remaining onboarding flow in
+Chrome. The owner-facing permission dialogs separately authorized the exact local
+conversation relevance route, the loopback embedding model, and source indexing.
+The wizard enabled **Finish setup**, closed normally, and removed the missing
+permission warning. No app rebuild or product source change was needed.
+
+A normal native stop/open cycle then replaced the running Core. The existing
+Chrome tab recovered command authority without a reload or a new pairing link.
+Reopening setup read back the conversation profile and both semantic permission
+categories as authorized, with **Finish setup** enabled. A second synthetic
+conversation completed after restart. The deterministic model fixture recorded
+two generation requests (conversation and structured retention), five embedding
+requests, and one agent request containing recalled test memory. These are
+protocol observations, not evidence of model or semantic-ranking quality.
+
+Content-free snapshots confirm unchanged instance identity, Shell port, storage
+selection and both active browser bindings. Cleanup returned native state to
+`prepared`, with no registered service or held runtime lock; the loopback fixture
+exited successfully and the Chrome test tab closed. The native Safari interface
+reported no accessible window, so the earlier Safari display issue remains open
+and native-opened Safari tabs could not be inspected or closed in this follow-up.
+
+Evidence is in `onboarding-completion-result.json`, the `onboarding-*.json`
+snapshots, `resume-model-calls.json` and the `onboarding-*.png` screenshots under
+`/private/tmp/branespace-v2-integrated-20261015`. Snapshot comparisons and fixture
+call assertions pass. This is a focused real-interface R&D rehearsal; no
+exhaustive suite, release qualification, clean-machine test or public publication
+was performed. Core and Shell source remain unchanged through `4d95ce35`.
+
 ## Remaining work
 
 1. Repeat the installed permission/conversation workflow on a clean machine.
@@ -2697,9 +2728,10 @@ logout/reboot, remote database, Windows, or Linux browser scenario was exercised
    Core source/archive construction also passes. The complete macOS desktop
    dependency closure and integrated portable ODBC preparation pass in disposable
    R&D. Source-matched v2 app assembly, conversation, background handoff and idle
-   recovery now pass in disposable installed integration. The expanded legal
-   profile, complete release assembly, remaining onboarding permissions and
-   Safari display investigation remain separate.
+   recovery now pass in disposable installed integration. Full onboarding
+   permission completion and persistence across a normal restart also pass in
+   Chrome. The expanded legal profile, complete release assembly and Safari
+   display investigation remain separate.
 2. Test actual sleep/wake and logout/reboot, and extend repair coverage beyond
    idle-instance crash recovery. Complete the approved download path with real Mac
    signed release assembly, release publication and an integrated rehearsal.
