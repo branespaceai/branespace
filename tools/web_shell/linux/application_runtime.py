@@ -27,7 +27,7 @@ from tools.web_shell.distribution.desktop_dependencies import (
     prepare_tls_bundle,
 )
 from tools.web_shell.distribution.starter_plugins import PluginSource, capture_starter_plugins
-from tools.web_shell.linux import native, python_input
+from tools.web_shell.linux import launcher, native, python_input
 from tools.web_shell.linux.python_archive import runtime_inventory
 from tools.web_shell.native.commands import run_step
 from tools.web_shell.native.runtime_files import private_tree
@@ -225,6 +225,7 @@ def prepare_runtime(
             runtime, workspace=workspace, wheels=wheels, starter_inventory=json.loads(starter_bytes)
         )
         tls = prepare_tls_bundle(runtime, wheels=wheels)
+        command_files = launcher.install_launcher(payload)
         native_images = inspect_native_runtime(runtime, workspace)
         private_tree(runtime)
         files = runtime_inventory(runtime)
@@ -252,10 +253,12 @@ def prepare_runtime(
                 }
             ),
             "tls_trust": tls,
+            "command_files": command_files,
             "files": files,
             "limits": [
                 "No desktop login, OS-range qualification or database connection was exercised.",
                 "System zlib and the recorded libc/C++ libraries remain installer prerequisites.",
+                "The command launcher requires /bin/sh and GNU /usr/bin/readlink.",
             ],
         }
         _write_json(runtime / "desktop-runtime.json", record)
@@ -279,11 +282,16 @@ def prepare_runtime(
             )
             if probe["packages"] != {name: w.version for name, w in wheels.items()}:
                 raise ReleaseValidationError("Runtime probe found a different package closure")
+            launcher.probe_launcher(
+                payload, workspace=workspace, label=label, version=wheels["branespace"].version
+            )
             probes.append(probe)
         current = runtime_inventory(runtime)
         current.pop("desktop-runtime.json")
         if current != files:
             raise ReleaseValidationError("Application runtime changed during relocation probes")
+        if runtime_inventory(payload / "bin") != command_files:
+            raise ReleaseValidationError("Linux command launcher changed during relocation probes")
         _write_json(payload / "application-preparation.json", {"runtime": record, "probes": probes})
         output.mkdir(mode=0o700)  # Exclusive publication; never replace an existing result.
         for path in payload.iterdir():

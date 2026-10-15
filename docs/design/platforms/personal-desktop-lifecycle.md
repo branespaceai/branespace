@@ -3591,6 +3591,46 @@ layout, which the default structural checker reports; this change adds no files
 there and does not claim full structural compliance. No exhaustive suite, release
 artifact, compatibility repin, installed-plugin upgrade or qualification was run.
 
+### Linux command launcher R&D (2026-10-15)
+
+Linux runtime preparation now includes `bin/branespace`, a POSIX command shim
+that resolves its own GNU `readlink` path and executes the adjacent bundled
+Python with `-I -B -m branespace`. It retains arguments, working directory,
+terminal streams, exit status and signals. A PATH symlink remains a link into
+the complete application; copying the command alone produces an actionable
+error. `/bin/sh` and GNU `/usr/bin/readlink` are explicit prerequisites.
+
+Preparation records the command bytes and permissions and checks the exact
+Core version before and after relocation. This is source implementation, not
+a new release artifact. The existing isolated Debian 13 aarch64 runtime
+(Python 3.14.8, Core 0.1.0rc1) passed real `--version` and `--help` calls before
+and after moving it to a path containing spaces and an apostrophe. The moved
+command also passed through a relative PATH symlink with deliberately wrong
+host Python commands, `PYTHONHOME`, `PYTHONPATH`, and a shadow module in the
+working directory. No instance home was created. The test copy was removed and
+the owned container stopped; the user's Oracle container was not changed.
+
+Focused commands and outcomes:
+
+```text
+/bin/sh -n tools/web_shell/linux/branespace.sh
+.venv/bin/python -m unittest tests.unit.release.linux_runtime.test_application_runtime \
+  tests.unit.release.linux_runtime.test_launcher
+```
+
+Shell syntax passed. On macOS, 13 tests passed and the five native Linux tests
+were deliberately skipped. The latter five passed under the bundled Python
+in the disposable Linux container, covering literal arguments, stdin, working
+directory, PATH links, relocation, missing runtime, exit status and SIGTERM to
+the original process. Ruff, `git diff --check`, and structural checks of
+`tools/web_shell/linux` and `tests/unit/release/linux_runtime` passed. Private
+R&D observations are in `/private/tmp/branespace-linux-launcher-20261015/`.
+
+No full application assembly, qualification, compatibility-lock update,
+desktop menu integration, public installer or package-manager publication was
+performed for this slice. AlmaLinux's older coreutils was inspected previously;
+the new complete launcher scenario was exercised on Debian only.
+
 ## Remaining work
 
 1. Repeat the installed permission/conversation workflow on a clean machine.
@@ -3628,7 +3668,7 @@ artifact, compatibility repin, installed-plugin upgrade or qualification was run
    controls race is fixed, and focused installed Stop/Resume and user-manager
    restart checks preserve unsent drafts and permit the next explicit conversation
    without replay or page navigation. Finish a fresh complete Linux desktop
-   workflow, launcher, publication and qualification inputs.
+   workflow, desktop menu integration, publication and qualification inputs.
    The approved v2 compatibility implementation still needs integrated platform
    evidence and qualification.
 4. Homebrew, Chocolatey and signed APT/DNF distributions sharing installation behavior.

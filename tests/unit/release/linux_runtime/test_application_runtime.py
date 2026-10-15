@@ -75,6 +75,27 @@ class LinuxApplicationPreparationTests(unittest.TestCase):
             self.copy()
         self.assertEqual(list(self.payload.iterdir()), [])
 
+    def test_launcher_is_private_captured_and_never_overwrites_existing_commands(self):
+        record = app.launcher.install_launcher(self.payload)
+        self.assertEqual(record, runtime_inventory(self.payload / "bin"))
+        self.assertEqual(record["branespace"]["mode"], 0o700)
+        with self.assertRaises(FileExistsError):
+            app.launcher.install_launcher(self.payload)
+        self.assertEqual(record, runtime_inventory(self.payload / "bin"))
+
+    def test_launcher_probe_requires_the_exact_core_version(self):
+        with patch.object(app.launcher, "run_step", return_value=b"branespace 0.1.0\n"):
+            app.launcher.probe_launcher(
+                self.payload, workspace=self.root, label="moved", version="0.1.0"
+            )
+        with (
+            patch.object(app.launcher, "run_step", return_value=b"branespace 0.0.1\n"),
+            self.assertRaises(ReleaseValidationError),
+        ):
+            app.launcher.probe_launcher(
+                self.payload, workspace=self.root, label="moved", version="0.1.0"
+            )
+
     def native(self, *, facts=None, resolution=None):
         facts = facts or {"versions": ["GLIBC_2.17"], "search_paths": [], "needed": ["libc.so.6"]}
         resolution = (
