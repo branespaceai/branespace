@@ -11,18 +11,15 @@ import argparse
 import hashlib
 import io
 import json
-import os
 import platform
-import re
 import shutil
-import stat
 import zipfile
 from pathlib import Path
 
 from tools.release_foundation.bundle_io import read_regular_input
 from tools.release_foundation.errors import ReleaseValidationError
-from tools.release_foundation.process import run_captured_process_result
 from tools.release_foundation.python_wheel import LockedWheel, locked_wheel_scripts
+from tools.web_shell.linux import native
 from tools.web_shell.native.unixodbc import (
     UNIXODBC_SHA256,
     UNIXODBC_URL,
@@ -70,83 +67,6 @@ def _digest(contents: bytes) -> str:
     return hashlib.sha256(contents).hexdigest()
 
 
-def _private_directory(path: Path) -> None:
-    info = path.lstat()
-    if (
-        not path.is_absolute()
-        or path.resolve(strict=True) != path
-        or not stat.S_ISDIR(info.st_mode)
-        or stat.S_IMODE(info.st_mode) != 0o700
-        or info.st_uid != os.geteuid()
-    ):
-        raise ReleaseValidationError("Linux wheel workspace must be canonical, owned and private")
-
-
-def _run(command: list[str], *, workspace: Path, label: str, timeout: int = 30) -> bytes:
-    state = workspace / "progress.json"
-    state.write_text(json.dumps({"phase": label, "state": "running"}) + "\n")
-    state.chmod(0o600)
-    try:
-        result = run_captured_process_result(
-            command,
-            cwd=workspace,
-            environment={
-                "HOME": str(workspace),
-                "PATH": "/usr/bin:/bin",
-                "LANG": "C",
-                "LC_ALL": "C",
-            },
-            timeout_seconds=timeout,
-            label=label,
-            child_umask=0o077,
-        )
-        log = workspace / (label + ".log")
-        log.write_bytes(result.stdout + result.stderr)
-        log.chmod(0o600)
-        if result.returncode:
-            raise ReleaseValidationError(f"{label} failed; see the private preparation log")
-    except BaseException:
-        state.write_text(json.dumps({"phase": label, "state": "failed"}) + "\n")
-        raise
-    state.write_text(json.dumps({"phase": label, "state": "passed"}) + "\n")
-    return result.stdout
-
-
-def _elf(path: Path, *, workspace: Path, label: str) -> dict[str, object]:
-    if not path.is_absolute() or path.resolve(strict=True) != path:
-        raise ReleaseValidationError("native image path must not traverse a link")
-    raw = read_regular_input(path, label="Linux native image")
-    if (
-        len(raw) < 64
-        or raw[:7] != b"\x7fELF\x02\x01\x01"
-        or int.from_bytes(raw[16:18], "little") != 3
-        or int.from_bytes(raw[18:20], "little") != 183
-    ):
-        raise ReleaseValidationError("native dependency must be an ELF64 AArch64 shared object")
-    dynamic = _run(
-        ["/usr/bin/readelf", "--dynamic", "--wide", str(path)],
-        workspace=workspace,
-        label=label + "-dynamic",
-    ).decode("utf-8")
-    versions = _run(
-        ["/usr/bin/readelf", "--version-info", "--wide", str(path)],
-        workspace=workspace,
-        label=label + "-versions",
-    ).decode("utf-8")
-    needed = re.findall(r"\(NEEDED\).*Shared library: \[([^\]]+)\]", dynamic)
-    if not needed or len(needed) != len(set(needed)) or "Version needs section" not in versions:
-        raise ReleaseValidationError("native dependency lacks unambiguous ELF requirements")
-    return {
-        "sha256": _digest(raw),
-        "needed": sorted(needed),
-        "versions": sorted(
-            set(re.findall(r"Name: ([^\s]+)", versions.split("Version needs section", 1)[1]))
-        ),
-        "search_paths": re.findall(r"\((?:RUNPATH|RPATH)\).*\[([^\]]*)\]", dynamic),
-        "sonames": re.findall(r"\(SONAME\).*Library soname: \[([^\]]+)\]", dynamic),
-    }
-
-
 def _require_extension(facts: dict[str, object], *, relocated: bool) -> None:
     if (
         set(facts["needed"]) != _EXTENSION_NEEDED
@@ -177,7 +97,7 @@ def prepare_pyodbc(
     contents = read_regular_input(unixodbc_source, label="unixODBC source")
     if _digest(contents) != UNIXODBC_SHA256:
         raise ReleaseValidationError("unixODBC source differs from its exact upstream pin")
-    _private_directory(workspace)
+    native.private_directory(workspace)
     work = workspace / "linux-odbc"
     work.mkdir(mode=0o700)
     tree = work / "wheel"
@@ -185,7 +105,7 @@ def prepare_pyodbc(
     with zipfile.ZipFile(io.BytesIO(wheel.contents)) as archive:
         archive.extractall(tree)  # Validated by the complete locked wheel/RECORD check above.
     extension = tree / EXTENSION
-    before = _elf(extension, workspace=work, label="input-extension")
+    before = native.inspect_elf(extension, workspace=work, label="input-extension")
     _require_extension(before, relocated=False)
     if (tree / "pyodbc.libs").exists():
         raise ReleaseValidationError("pyodbc already contains an unreviewed native directory")
@@ -193,25 +113,29 @@ def prepare_pyodbc(
     build = work / "build"
     build.mkdir(mode=0o700)
     compiler = (
-        _run(["/usr/bin/gcc", "--version"], workspace=build, label="compiler").decode().strip()
-    )
-    patcher = (
-        _run(["/usr/bin/patchelf", "--version"], workspace=build, label="patcher").decode().strip()
-    )
-    reader = (
-        _run(["/usr/bin/readelf", "--version"], workspace=build, label="elf-reader")
+        native.run(["/usr/bin/gcc", "--version"], workspace=build, label="compiler")
         .decode()
         .strip()
     )
-    _run(
+    patcher = (
+        native.run(["/usr/bin/patchelf", "--version"], workspace=build, label="patcher")
+        .decode()
+        .strip()
+    )
+    reader = (
+        native.run(["/usr/bin/readelf", "--version"], workspace=build, label="elf-reader")
+        .decode()
+        .strip()
+    )
+    native.run(
         [str(source / "configure"), *CONFIGURE_OPTIONS],
         workspace=build,
         label="configure",
         timeout=120,
     )
-    _run(["/usr/bin/make", "-j2"], workspace=build, label="make", timeout=240)
+    native.run(["/usr/bin/make", "-j2"], workspace=build, label="make", timeout=240)
     built = build / "DriverManager/.libs/libodbc.so.2.0.0"
-    manager = _elf(built, workspace=build, label="manager")
+    manager = native.inspect_elf(built, workspace=build, label="manager")
     if (
         set(manager["needed"]) != _MANAGER_NEEDED
         or set(manager["versions"]) != {"GLIBC_2.17"}
@@ -223,12 +147,12 @@ def prepare_pyodbc(
         )
     (tree / "pyodbc.libs").mkdir(mode=0o700)
     shutil.copyfile(built, tree / LIBRARY)
-    _run(
+    native.run(
         ["/usr/bin/patchelf", "--set-rpath", RPATH, str(extension)],
         workspace=work,
         label="relocate-extension",
     )
-    after = _elf(extension, workspace=work, label="derived-extension")
+    after = native.inspect_elf(extension, workspace=work, label="derived-extension")
     _require_extension(after, relocated=True)
     recipe = {
         "source": {"url": UNIXODBC_URL, "sha256": UNIXODBC_SHA256, "version": UNIXODBC_VERSION},

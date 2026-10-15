@@ -2872,6 +2872,43 @@ installed/relocated probe results. CPython extraction/normalization, the retaine
 upstream CRT declaration issue, complete runtime assembly and desktop integration
 remain; no canonical compatibility lock or final release artifact was rebuilt.
 
+### Automated Linux Python base preparation — R&D checkpoint (2026-10-15)
+
+`tools.web_shell.linux.python_runtime` now prepares the examined CPython 3.14.8
+aarch64/glibc base from local `--archive`, `--build-manifest`, `--zstd-source`
+and `--zlib-ng-source` inputs, with fresh `--workspace` and `--output` paths.
+The native Linux builder needs readelf, patchelf and ps. No network, host
+installation or service registration is part of this command.
+
+Extraction requires a case-sensitive filesystem so distinct terminfo names
+cannot be merged. It rejects changed input bytes, unsafe paths, escaping or
+dangling links, special entries and reused output. The output keeps the original
+PYTHON.json, exact upstream manifest and all 22 notice texts separately from
+the runtime. The malformed upstream CRT declaration stays unchanged and remains
+an explicit blocker; measured requirements never replace that declaration or
+grant publication eligibility.
+
+The command inspects all 16 ELF images, removes only the two examined Tcl build
+search paths, then checks unchanged dependency, symbol-version, SONAME and
+interpreter facts. Its probes run before and after relocation and verify the
+runtime inventory. Linux ODBC preparation now shares its bounded native command
+and ELF reader with this concrete second consumer.
+
+The actual offline, unprivileged Debian 13 container run passed: 6,654 runtime
+entries were retained, only the two Tcl libraries changed, and the interpreter
+plus all 15 shared images loaded before and after relocation. The final output
+also passed with the image's `/usr/local` Python made inaccessible to the test
+user. Compression round-trips, SQLite in memory, TLS context construction and
+Tcl evaluation passed. These are Python-base checks, not a complete application,
+desktop session or OS-range qualification. The 65 focused Linux/macOS preparation
+tests pass, together with Ruff and scoped structure checks.
+
+Evidence and the case-preserving prepared-base archive are under
+`/private/tmp/branespace-linux-python-preparation-20261015`. The disposable
+container was removed. Application dependency/CA assembly, installed desktop
+integration and qualification remain separate; no Core/Shell bytes, canonical
+compatibility lock or final release artifact changed.
+
 ## Remaining work
 
 1. Repeat the installed permission/conversation workflow on a clean machine.
@@ -2894,7 +2931,8 @@ remain; no canonical compatibility lock or final release artifact was rebuilt.
    HTTP binding/recovery rehearsal has passed. A relocated Python 3.14.8 runtime
    with all 38 selected dependencies now passes targeted native/CLI checks in
    Debian 13 and AlmaLinux 8. ODBC preparation now has an automated, tested wheel
-   path; CPython normalization and complete runtime assembly remain.
+   path; CPython extraction/normalization now passes through its automated
+   preparation command. Complete application runtime assembly remains.
    The approved v2 compatibility implementation still needs integrated platform
    evidence and qualification.
 4. Homebrew, Chocolatey and signed APT/DNF distributions sharing installation behavior.

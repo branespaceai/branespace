@@ -143,7 +143,7 @@ class LinuxODBCWheelTests(unittest.TestCase):
     def prepare(self, name="work"):
         workspace = self.root / name
         workspace.mkdir(mode=0o700)
-        with patch.object(odbc_wheel, "_run", side_effect=self.native):
+        with patch.object(odbc_wheel.native, "run", side_effect=self.native):
             return odbc_wheel.prepare_pyodbc(
                 self.wheel, unixodbc_source=self.source, workspace=workspace
             )
@@ -214,7 +214,10 @@ class LinuxODBCWheelTests(unittest.TestCase):
     def test_public_workspace_is_rejected_before_extraction_or_native_execution(self):
         workspace = self.root / "public"
         workspace.mkdir(mode=0o755)
-        with patch.object(odbc_wheel, "_run") as run, self.assertRaises(ReleaseValidationError):
+        with (
+            patch.object(odbc_wheel.native, "run") as run,
+            self.assertRaises(ReleaseValidationError),
+        ):
             odbc_wheel.prepare_pyodbc(self.wheel, unixodbc_source=self.source, workspace=workspace)
         run.assert_not_called()
         self.assertEqual(list(workspace.iterdir()), [])
@@ -275,17 +278,19 @@ class LinuxODBCWheelTests(unittest.TestCase):
     def test_preparation_workspace_is_not_reused_or_overwritten(self):
         self.prepare()
         workspace = self.root / "work"
-        with patch.object(odbc_wheel, "_run") as run, self.assertRaises(FileExistsError):
+        with patch.object(odbc_wheel.native, "run") as run, self.assertRaises(FileExistsError):
             odbc_wheel.prepare_pyodbc(self.wheel, unixodbc_source=self.source, workspace=workspace)
         run.assert_not_called()
 
     def test_native_step_uses_a_clean_environment_and_retains_failure_evidence(self):
         result = CapturedProcessResult(1, b"bounded stdout", b"bounded stderr")
         with (
-            patch.object(odbc_wheel, "run_captured_process_result", return_value=result) as run,
+            patch.object(
+                odbc_wheel.native, "run_captured_process_result", return_value=result
+            ) as run,
             self.assertRaises(ReleaseValidationError),
         ):
-            odbc_wheel._run(
+            odbc_wheel.native.run(
                 ["/usr/bin/make", "-j2"], workspace=self.root, label="make", timeout=240
             )
         self.assertEqual(
