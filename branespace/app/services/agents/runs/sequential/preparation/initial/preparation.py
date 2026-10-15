@@ -77,6 +77,9 @@ from branespace.app.services.agents.runs.sequential.preparation.initial.surface 
     _surface_result,
     _web_presenter_context,
 )
+from branespace.app.services.agents.runs.sequential.preparation.session.diagnostics import (
+    report_run_failure,
+)
 from branespace.app.services.agents.tools.preparation.storage import runtime_storage_provider
 from branespace.app.services.computer_executions.direct.queries import (
     durable_quarantined_computer_resource_lock_ids,
@@ -617,8 +620,9 @@ def _prepare_sequential_run(
                 LocalCliSequentialRunPreparationReason.MEMORY_ACTIVE_GENERATION_VECTOR_SPACE_MISMATCH
             ),
         )
-    except Exception:
-        logger.exception("Sequential Run preparation failed before challenge publication.")
+    except Exception as error:
+        with suppress(BaseException):
+            report_run_failure(stage="initial", error=error)
         return _surface_result(
             surface,
             SequentialRunInitialChallengePreparationState.UNAVAILABLE,

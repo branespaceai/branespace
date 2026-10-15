@@ -16,20 +16,20 @@ from branespace.app.services.agents.runs.sequential.preparation.session import (
 from branespace.app.services.agents.tools.authority.operation_approval import (
     FunctionToolOperationApprovalOutcomeUnknown,
 )
-from branespace.data_layer.sqlite.transactions.write_queue import SQLiteWriterAdmissionTimeout
+from branespace.kernel.ports.substrate.transactions import TransactionAdmissionBusy
 
 
 class FunctionToolStartDiagnosticsTests(unittest.TestCase):
     def test_reports_writer_admission_through_wrappers_without_exception_prose(self):
         try:
             try:
-                raise SQLiteWriterAdmissionTimeout("private database path")
-            except SQLiteWriterAdmissionTimeout:
+                raise TransactionAdmissionBusy("private database path")
+            except TransactionAdmissionBusy:
                 raise RuntimeError("private request") from None
         except RuntimeError as error:
             with self.assertLogs(subject._LOGGER, level="WARNING") as captured:
                 subject.report_run_failure(stage="context", error=error)
-        self.assertIn("database_errors=SQLiteWriterAdmissionTimeout", captured.output[0])
+        self.assertIn("database_errors=storage_admission_busy", captured.output[0])
         self.assertNotIn("private", captured.output[0])
 
     def test_foreign_exception_cannot_supply_database_diagnostic_content(self):
@@ -166,8 +166,8 @@ class FunctionToolExecutionDiagnosticsTests(unittest.TestCase):
     def uncertain_error():
         try:
             try:
-                raise SQLiteWriterAdmissionTimeout("PRIVATE_DATABASE_PATH")
-            except SQLiteWriterAdmissionTimeout:
+                raise TransactionAdmissionBusy("PRIVATE_DATABASE_PATH")
+            except TransactionAdmissionBusy:
                 raise FunctionToolOperationApprovalOutcomeUnknown("PRIVATE_REVIEW_TEXT") from None
         except FunctionToolOperationApprovalOutcomeUnknown as error:
             return error
@@ -178,7 +178,7 @@ class FunctionToolExecutionDiagnosticsTests(unittest.TestCase):
                 error = (
                     self.uncertain_error()
                     if uncertain
-                    else SQLiteWriterAdmissionTimeout("PRIVATE_DATABASE_PATH")
+                    else TransactionAdmissionBusy("PRIVATE_DATABASE_PATH")
                 )
                 owner, run_id, payload = self.callback(error)
                 expected = (
@@ -196,7 +196,7 @@ class FunctionToolExecutionDiagnosticsTests(unittest.TestCase):
                     "approval_outcome_unknown" if uncertain else "tool_callback_failed",
                 )
                 self.assertIn("stage=execution run=" + run_id, captured.output[0])
-                self.assertIn("database_errors=SQLiteWriterAdmissionTimeout", captured.output[0])
+                self.assertIn("database_errors=storage_admission_busy", captured.output[0])
                 self.assertIn("function_tools.execution.callbacks:", captured.output[0])
                 self.assertNotIn("PRIVATE", str(captured.output))
                 owner.close.assert_called_once_with()
@@ -207,9 +207,7 @@ class FunctionToolExecutionDiagnosticsTests(unittest.TestCase):
             for uncertain in (False, True):
                 with self.subTest(uncertain=uncertain, logger_failure=logger_failure.__name__):
                     error = (
-                        self.uncertain_error()
-                        if uncertain
-                        else SQLiteWriterAdmissionTimeout("PRIVATE")
+                        self.uncertain_error() if uncertain else TransactionAdmissionBusy("PRIVATE")
                     )
                     owner, _, payload = self.callback(error)
                     expected = (
@@ -260,7 +258,7 @@ class FunctionToolExecutionDiagnosticsTests(unittest.TestCase):
 
     def test_launch_fallback_reports_owned_identity_and_keeps_unknown_result(self):
         with self.assertLogs(subject._LOGGER, level="WARNING") as captured:
-            result, turn = self.launch(SQLiteWriterAdmissionTimeout("PRIVATE_DATABASE_PATH"))
+            result, turn = self.launch(TransactionAdmissionBusy("PRIVATE_DATABASE_PATH"))
         self.assertEqual(
             (result.state, result.job_id, result.run_id),
             ("outcome_unknown", turn.job_id, turn.run_id),
@@ -268,7 +266,7 @@ class FunctionToolExecutionDiagnosticsTests(unittest.TestCase):
         self.assertIsNone(result.terminalization)
         self.assertIn("turn=" + turn.turn_id, captured.output[0])
         self.assertIn("stage=execution run=" + turn.run_id, captured.output[0])
-        self.assertIn("database_errors=SQLiteWriterAdmissionTimeout", captured.output[0])
+        self.assertIn("database_errors=storage_admission_busy", captured.output[0])
         self.assertIn("function_tools.execution.coordinator:", captured.output[0])
         self.assertNotIn("PRIVATE", str(captured.output))
 
@@ -277,7 +275,7 @@ class FunctionToolExecutionDiagnosticsTests(unittest.TestCase):
             with patch.object(
                 subject._LOGGER, "warning", side_effect=logger_failure("PRIVATE_LOGGER")
             ):
-                result, turn = self.launch(SQLiteWriterAdmissionTimeout("PRIVATE_DATABASE_PATH"))
+                result, turn = self.launch(TransactionAdmissionBusy("PRIVATE_DATABASE_PATH"))
             self.assertEqual((result.state, result.run_id), ("outcome_unknown", turn.run_id))
             self.assertIsNone(result.terminalization)
 

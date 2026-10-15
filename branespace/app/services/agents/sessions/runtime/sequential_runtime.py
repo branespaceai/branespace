@@ -43,6 +43,9 @@ from branespace.app.services.agents.runs.sequential.preparation.initial.persiste
 from branespace.app.services.agents.runs.sequential.preparation.initial.results import (
     LocalHttpSequentialRunPreparationReason,
 )
+from branespace.app.services.agents.runs.sequential.preparation.session.diagnostics import (
+    report_run_failure,
+)
 from branespace.app.services.agents.sequential_presets.legacy_computer_selection import (
     LegacyV4ComputerSelectionLineageUnavailable,
     resolve_legacy_v4_computer_selection_from_managed_lineage,
@@ -338,7 +341,9 @@ class ProductionAgentSessionSequentialRunner:
             )
         try:
             run_limits = self._run_limits(claimed)
-        except Exception:
+        except Exception as error:
+            with suppress(BaseException):
+                report_run_failure(turn_id=claimed.turn_id, stage="context", error=error)
             return AgentSessionSequentialRunResult(
                 state="unavailable", reason_code="sequential_run_preparation_unavailable"
             )
@@ -355,7 +360,9 @@ class ProductionAgentSessionSequentialRunner:
             )
         try:
             preset = self._current_preset(claimed)
-        except Exception:
+        except Exception as error:
+            with suppress(BaseException):
+                report_run_failure(turn_id=claimed.turn_id, stage="roles", error=error)
             return AgentSessionSequentialRunResult(
                 state="unavailable", reason_code="sequential_run_preparation_unavailable"
             )
@@ -414,9 +421,11 @@ class ProductionAgentSessionSequentialRunner:
             LegacyV4ComputerSelectionLineageUnavailable,
             MountedComputerResourcesUnavailable,
             PluginRuntimeOperationScopeUnavailable,
-        ):
+        ) as error:
             # No challenge or Agent Run can exist before this closed envelope
             # validates, so this failure is known rather than outcome-unknown.
+            with suppress(BaseException):
+                report_run_failure(turn_id=claimed.turn_id, stage="initial", error=error)
             return AgentSessionSequentialRunResult(
                 state="unavailable",
                 reason_code="sequential_run_preparation_unavailable",
