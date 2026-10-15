@@ -47,6 +47,7 @@ def report_run_failure(
     provider_call_inclusive_seconds=None,
     provider_returned=False,
     memory_failure_reason=None,
+    worker_operation=None,
 ):
     """Keep bounded host locations without exception prose, locals or plugin paths."""
     with suppress(Exception):
@@ -86,6 +87,18 @@ def report_run_failure(
                 trace = trace.tb_next
             current = current.__cause__ or current.__context__
         timing = ""
+        if stage == "execution" and worker_operation in {
+            "seal_base",
+            "seal_transient",
+            "skill_catalog",
+            "skill_read",
+            "memory_recall",
+            "model_inference",
+            "computer_execution",
+            "image_generation",
+            "web_search",
+        }:
+            timing = f" worker_operation={worker_operation}"
         if stage == "memory_recall":
             reason = (
                 memory_failure_reason

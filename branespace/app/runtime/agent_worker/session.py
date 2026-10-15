@@ -293,7 +293,9 @@ class AgentRunSequentialWorkerBootstrapSession:
                         semantic_input=semantic_input,
                         state=operation_state,
                     )
-                    dispatched = _dispatch_host_operation(host_callbacks, message)
+                    dispatched = _dispatch_host_operation(
+                        host_callbacks, message, run_id=semantic_input.run_id
+                    )
                     if (
                         type(dispatched) is _AgentRunSequentialWorkerOperationResult
                         and dispatched.state == "succeeded"
@@ -350,6 +352,12 @@ class AgentRunSequentialWorkerBootstrapSession:
         ):
             raise
         except BaseException as exc:
+            with suppress(BaseException):
+                from branespace.app.services.agents.runs.sequential.preparation.session.diagnostics import (
+                    report_run_failure,
+                )
+
+                report_run_failure(stage="execution", run_id=semantic_input.run_id, error=exc)
             self.terminate()
             if isinstance(exc, (KeyboardInterrupt, SystemExit)):
                 raise

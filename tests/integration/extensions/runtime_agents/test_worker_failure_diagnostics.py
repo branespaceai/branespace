@@ -8,14 +8,85 @@ from unittest.mock import patch
 
 from branespace.app.runtime.agent_worker import diagnostics
 from branespace.app.runtime.agent_worker.session import (
+    AgentRunSequentialWorkerCallbackFailedError,
     AgentRunSequentialWorkerHandlerFailedError,
+    AgentRunSequentialWorkerUnavailableError,
     launch_agent_run_sequential_worker,
 )
-from tests.integration.extensions.runtime_agents.worker_protocol_fixtures import _semantic_input
+from branespace.app.services.agents.runs.sequential.preparation.session import (
+    diagnostics as host_diagnostics,
+)
+from branespace.kernel.ports.substrate.transactions import TransactionAdmissionBusy
+from tests.integration.extensions.runtime_agents.worker_protocol_fixtures import (
+    RecordingHostCallbacks,
+    _semantic_input,
+)
 from tests.support.agents.sequential.worker import stage_sequential_worker_recipe
 
 
 class WorkerFailureDiagnosticsTests(unittest.TestCase):
+    def test_host_callback_exception_keeps_closed_diagnostics_before_failure_translation(self):
+        class FailingHost(RecordingHostCallbacks):
+            def seal_base_blocks(self, **kwargs):
+                raise TransactionAdmissionBusy("PRIVATE_DATABASE_CONTENT_CANARY")
+
+        source = """def handle(request, context):
+    context.seal_base_blocks(tuple(request["goal"]))
+"""
+        with TemporaryDirectory() as temporary:
+            home, recipe = stage_sequential_worker_recipe(
+                Path(temporary), {"sequential.py": source}
+            )
+            session = launch_agent_run_sequential_worker(app_home=home, recipe=recipe)
+            self.addCleanup(session.terminate)
+            with (
+                self.assertLogs(host_diagnostics._LOGGER, level="WARNING") as logs,
+                self.assertRaises(AgentRunSequentialWorkerCallbackFailedError),
+            ):
+                session.execute(semantic_input=_semantic_input(), host_callbacks=FailingHost())
+            self.assertIsNotNone(session.termination_evidence)
+        text = "\n".join(logs.output)
+        self.assertIn("stage=execution", text)
+        self.assertIn("run=" + _semantic_input().run_id, text)
+        self.assertIn("worker_operation=seal_base", text)
+        self.assertIn("database_errors=storage_admission_busy", text)
+        self.assertNotIn("CANARY", text)
+        self.assertNotIn(temporary, text)
+
+    def test_host_transport_fault_diagnostics_cannot_skip_worker_termination(self):
+        from branespace.app.runtime.agent_worker import session as worker_session
+
+        source = """def handle(request, context):
+    context.seal_base_blocks(tuple(request["goal"]))
+"""
+        for logger_failure in (None, KeyboardInterrupt("PRIVATE_LOG_CANARY")):
+            with (
+                self.subTest(logger_failure=type(logger_failure).__name__),
+                TemporaryDirectory() as temporary,
+            ):
+                home, recipe = stage_sequential_worker_recipe(
+                    Path(temporary), {"sequential.py": source}
+                )
+                session = launch_agent_run_sequential_worker(app_home=home, recipe=recipe)
+                self.addCleanup(session.terminate)
+                with (
+                    patch.object(
+                        worker_session,
+                        "_receive_worker_message",
+                        side_effect=OSError("PRIVATE_SOCKET_CANARY"),
+                    ),
+                    patch.object(
+                        host_diagnostics._LOGGER, "warning", side_effect=logger_failure
+                    ) as logger,
+                    self.assertRaises(AgentRunSequentialWorkerUnavailableError),
+                ):
+                    session.execute(
+                        semantic_input=_semantic_input(), host_callbacks=RecordingHostCallbacks()
+                    )
+                self.assertIsNotNone(session.termination_evidence)
+                self.assertTrue(session.is_closed)
+                self.assertNotIn("CANARY", str(logger.call_args))
+
     def test_real_worker_failure_stays_failed_and_logs_only_closed_metadata(self):
         source = """def handle(request, context):
     try:

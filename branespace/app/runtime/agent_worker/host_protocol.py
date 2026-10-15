@@ -185,6 +185,8 @@ class _AgentRunSequentialWorkerOperationState:
 def _dispatch_host_operation(
     host_callbacks: _AgentRunSequentialWorkerHostCallbacks,
     request: _AgentRunSequentialWorkerOperationRequest,
+    *,
+    run_id: str | None = None,
 ) -> _AgentRunSequentialWorkerOperationResult | _AgentRunSequentialWorkerDeferredResult:
     if type(request) is not _AgentRunSequentialWorkerOperationRequest:
         raise ValueError("sequential agent worker operation is invalid.")
@@ -212,7 +214,8 @@ def _dispatch_host_operation(
                 operation_ordinal=request.operation_ordinal,
                 payload=request.payload,
             )
-        except Exception:
+        except Exception as error:
+            _report_host_callback_failure(request, run_id, error)
             return _failed_operation_result(request, reason="unavailable")
         if type(returned) is _AgentRunSequentialWorkerOperationResult:
             raise ValueError("sequential agent worker computer callback bypassed custody.")
@@ -296,7 +299,8 @@ def _dispatch_host_operation(
             payload=request.payload,
         )
         compatible = to_json_compatible(returned)
-    except Exception:
+    except Exception as error:
+        _report_host_callback_failure(request, run_id, error)
         return _failed_operation_result(request, reason="unavailable")
     if type(compatible) is not dict:
         return _failed_operation_result(request, reason="response_invalid")
@@ -314,6 +318,18 @@ def _dispatch_host_operation(
         )
     except TypeError, ValueError:
         return _failed_operation_result(request, reason="response_invalid")
+
+
+def _report_host_callback_failure(request, run_id, error):
+    # Diagnostics must not change callback classification or custody settlement.
+    with suppress(BaseException):
+        from branespace.app.services.agents.runs.sequential.preparation.session.diagnostics import (
+            report_run_failure,
+        )
+
+        report_run_failure(
+            stage="execution", run_id=run_id, error=error, worker_operation=request.operation
+        )
 
 
 def _send_callback_result_in_delivery_window(

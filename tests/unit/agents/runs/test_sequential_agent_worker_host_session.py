@@ -4,8 +4,13 @@ import copy
 import pickle
 import threading
 import unittest
+from types import SimpleNamespace
 from unittest.mock import patch
 
+from branespace.app.runtime.agent_worker.host_protocol import _dispatch_host_operation
+from branespace.app.runtime.agent_worker.semantic_protocol import (
+    _AgentRunSequentialWorkerOperationRequest,
+)
 from branespace.app.services.agents.runs.sequential.execution.foreground.activity import (
     _bind_sequential_agent_activity_sink,
 )
@@ -19,12 +24,35 @@ from branespace.app.services.agents.runs.sequential.execution.host.session_contr
 from branespace.app.services.agents.runs.sequential.execution.lifecycle.lifecycle_types import (
     SequentialMoveRole,
 )
+from branespace.app.services.agents.runs.sequential.preparation.session import diagnostics
+from branespace.kernel.ports.substrate.transactions import TransactionAdmissionBusy
 from tests.unit.agents.runs import _sequential_agent_worker_host_fixtures as fixtures
 
 
 class SequentialAgentWorkerHostSessionTests(unittest.TestCase):
     def setUp(self) -> None:
         self.collaborators = fixtures._ConcreteCollaboratorHarness(self)
+
+    def test_skill_catalog_writer_failure_is_logged_before_the_host_is_retired(self):
+        host, *_ = self.collaborators.host(memory_mode="disabled")
+
+        def catalog(payload):
+            raise TransactionAdmissionBusy("PRIVATE_CATALOG_CANARY")
+
+        host._skill_resources = SimpleNamespace(catalog=catalog)
+        request = _AgentRunSequentialWorkerOperationRequest(
+            operation="skill_catalog", operation_ordinal=1, payload={}
+        )
+        with self.assertLogs(diagnostics._LOGGER, level="WARNING") as logs:
+            result = _dispatch_host_operation(host, request, run_id=fixtures._RUN_ID)
+        self.assertEqual(result.state, "failed")
+        with self.assertRaises(SequentialAgentWorkerHostSessionUnavailable):
+            fixtures._deliver(host, operation="skill_catalog", ordinal=1)
+        self.assertEqual(host.state_snapshot().durable_callback_attempt_count, 0)
+        message = "\n".join(logs.output)
+        self.assertIn("worker_operation=skill_catalog", message)
+        self.assertIn("database_errors=storage_admission_busy", message)
+        self.assertNotIn("CANARY", message)
 
     def test_rejects_impostors_and_one_at_a_time_same_type_substitution(self) -> None:
         substitutions = (
