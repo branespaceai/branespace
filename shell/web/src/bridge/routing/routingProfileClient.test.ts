@@ -24,6 +24,17 @@ function fixture() {
 afterEach(() => { vi.useRealTimers(); vi.restoreAllMocks(); });
 
 describe("routing profile bridge", () => {
+  test("preserves workspace Agent identities in saved choices and reviews", () => {
+    const family = "agent.run.composition_preset.sequential_trusted_host.v5";
+    const saved = { ...profile(), candidates: [{ ...candidate(), family }], fallback_alias: candidate().alias };
+    expect(parseRoutingProfile(saved).candidates[0]?.family).toBe(family);
+    const inspected = review();
+    expect(parseRoutingReview({ ...inspected, profile: saved,
+      destinations: inspected.destinations.map(item => ({ ...item, family })) }).destinations[0]?.family).toBe(family);
+    for (const family of ["agent.run.composition_preset.sequential_trusted_host.v4", "profile.routing.preset.v1"]) {
+      expect(() => parseRoutingProfile({ ...saved, candidates: [{ ...candidate(), family }] })).toThrow();
+    }
+  });
   test.each([
     ["routing_profile_router_changed", "router_changed"],
     ["routing_profile_revision_changed", "profile_changed"],

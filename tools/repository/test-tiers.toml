@@ -1,6 +1,6 @@
 schema_version = 2
-test_count = 18985
-test_id_sha256 = "c4c073d84bfd6f5fb989640a09bda38dc36efa052110e6f199b190d1fa1483ec"
+test_count = 18995
+test_id_sha256 = "b0fd2594bff48be4802235dba722403dd940a05eb99912eb2ddc27854754c808"
 live_test_id = "tests.integration.models.providers.test_ollama_embedding_provider_runtime.OllamaEmbeddingLiveSmokeTests.test_qwen3_embedding_0_6b"
 
 [lanes.unit]
@@ -12,24 +12,24 @@ test_count = 1012
 test_id_sha256 = "666a623190f9f0f6b47a1c4872356a372d0ba884632cb146df95d76ec6904904"
 
 [lanes.architecture]
-test_count = 639
-test_id_sha256 = "d9e55e50fdc95f8fc14f2288b1f912930fa7696aae2c11afef893ca2eb038be4"
+test_count = 640
+test_id_sha256 = "231b45610e3066919db16d97e199ca576df74697d82bdc192ec5847c530ad3aa"
 
 [lanes.fast]
-test_count = 4652
-test_id_sha256 = "fe7303b394a60121ec505789fc18904e8e4806c67457c735f441e3ec7b04b07a"
+test_count = 4653
+test_id_sha256 = "abe929000d231f32d4a2fc059a90c540b420371911067068c7bf6f2132f3d440"
 
 [lanes.integration]
-test_count = 13452
-test_id_sha256 = "842bf2727ec6d686a3740ae1855fef5c46fae8b5fcef260c6c89d0f8a9c86df8"
+test_count = 13461
+test_id_sha256 = "9b7fc77f3b8829da20863828f50f20ed873700c5c9dfdee478e28c47f5cf4d4a"
 
 [lanes.system]
 test_count = 880
 test_id_sha256 = "7dbd3190dc109115f93dccdbb1d479af7dc4b60b4eba5aa368e6a6abd0d71fc9"
 
 [lanes.extended]
-test_count = 14332
-test_id_sha256 = "37abdc50feedfdd8016016e3f7dba1e774c4879c0c51ab295316f7a5f1de7c19"
+test_count = 14341
+test_id_sha256 = "33efd26b71aff44e610a91ff73e580c9af6a55391347602d410f7af192918826"
 
 [lanes.live]
 test_count = 1
@@ -406,6 +406,7 @@ test_id_sha256 = "d0468b1101958087ae2f22cd50f6961c29ac6e386996b7f41e136daad8c24a
 "tests.integration.agents.routing.test_inspection" = "integration"
 "tests.integration.agents.routing.test_invocation" = "integration"
 "tests.integration.agents.routing.test_mounted_handoff" = "integration"
+"tests.integration.agents.routing.test_native_destinations" = "integration"
 "tests.integration.agents.routing.test_profiles" = "integration"
 "tests.integration.agents.routing.test_selected_application" = "integration"
 "tests.integration.agents.routing.test_selected_attempts" = "integration"

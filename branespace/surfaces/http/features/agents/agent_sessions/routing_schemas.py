@@ -27,6 +27,7 @@ class RoutingSelectedTarget(StrictSchema):
     family: Literal[
         "agent.run.composition_preset.model_only.v1",
         "agent.run.composition_preset.sequential_function_tools_trusted_host.v1",
+        "agent.run.composition_preset.sequential_trusted_host.v5",
     ]
     preset_id: PresetId
     preset_revision: PresetRevision

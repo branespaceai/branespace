@@ -9,6 +9,7 @@ from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 from unittest.mock import patch
 
+from branespace.app.runtime.storage.selection import initialize_selected_core
 from branespace.app.services.agents.routing_profiles.authority import (
     require_routing_profile_authority,
     routing_profile_grant_requests,
@@ -28,7 +29,7 @@ from branespace.data_layer.sqlite.agents.conversation_turns.composition import (
 from branespace.data_layer.sqlite.agents.routing_presets.store import SQLiteRoutingProfileStore
 from branespace.data_layer.sqlite.database.manager import (
     connect_existing_database,
-    initialize_database,
+    database_path,
 )
 from branespace.data_layer.sqlite.governance.permissions.scoped_store import (
     SQLiteScopedPermissionGrantStore,
@@ -56,7 +57,8 @@ class RoutingProfilesTests(unittest.TestCase):
         self.temporary = TemporaryDirectory()
         self.addCleanup(self.temporary.cleanup)
         self.home = Path(self.temporary.name).resolve()
-        self.database = initialize_database(self.home)
+        initialize_selected_core(self.home)
+        self.database = database_path(self.home)
         self.provider = SQLiteConversationStorageProvider(self.database)
         self.current = True
         scope = ModelInferenceAuthorityScope.from_parts(

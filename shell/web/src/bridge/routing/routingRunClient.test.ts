@@ -183,10 +183,13 @@ describe("conversation routing bridge", () => {
     expect(built.limits.readRequests?.[0]?.arguments).toEqual([{ value: "old" }]);
     expect(built.limits.responseOperators).toEqual(["fixture.filter"]);
   });
-  test("model-only target returns provenance without tool adoption", async () => {
+  test.each(["agent.run.composition_preset.model_only.v1", "agent.run.composition_preset.sequential_trusted_host.v5"])("%s returns provenance without function-tool adoption", async family => {
     const f = fixture(), adopt = vi.fn();
     const route = createRoutingConversationOperations(f.client, { current: () => ({ metadata: meta, generation: GENERATION }), adopt });
-    const direct = receipt("submitted"); direct.selected_target!.family = "agent.run.composition_preset.model_only.v1";
+    const direct = receipt("submitted"); direct.selected_target!.family = family;
+    direct.submission!.turn.execution_profile = family === "agent.run.composition_preset.model_only.v1"
+      ? "agent.run.single_move.conversation_history.model_only.v1"
+      : "agent.run.sequential.conversation_tools_trusted_host.v4";
     f.client.post.mockResolvedValueOnce(direct);
     expect((await route.submit(input())).state).toBe("submitted");
     expect(adopt).not.toHaveBeenCalled();

@@ -16,6 +16,13 @@ from branespace.app.services.agents.routing.storage import routing_session
 from branespace.app.services.agents.routing.submission_context import routing_context
 from branespace.app.services.agents.sessions.personal.projections import require_session
 from branespace.bootstrap.home.paths import resolve_home
+from branespace.kernel.domain.agents.construction.sequential_response_construction import (
+    AgentRunSequentialResponseConstructionSelection,
+)
+from branespace.kernel.domain.agents.presets.sequential_composition_presets import (
+    SEQUENTIAL_AGENT_RUN_COMPOSITION_PRESET_FAMILY_V5,
+    SEQUENTIAL_AGENT_RUN_FUNCTION_TOOL_PRESET_FAMILY,
+)
 from branespace.kernel.domain.agents.routing.attempts import (
     ROUTING_ACTIVE_STATES,
     RoutingAttempt,
@@ -404,12 +411,17 @@ class AppRoutingSessionEndpoint:
                 command["read_requests"] or command["response_construction"] is not None
             ):
                 raise ValueError("Selected controls require an Agent Profile.")
+            if (
+                target.family == SEQUENTIAL_AGENT_RUN_COMPOSITION_PRESET_FAMILY_V5
+                and command["read_requests"]
+            ):
+                raise ValueError("Selected read delegation requires a function-tool Agent Profile.")
             self.require_surface(**surface)
             if cancellation.is_set() or time.monotonic_ns() >= deadline:
                 self._finish(record.attempt_id, "failed", "routing_dispatch_expired")
                 return
             record = self._advance(record.attempt_id, state="dispatching")
-            if target.family != "agent.run.composition_preset.model_only.v1":
+            if target.family == SEQUENTIAL_AGENT_RUN_FUNCTION_TOOL_PRESET_FAMILY:
                 try:
                     self._prepare_catalogs(
                         record, profile, candidate, selected, surface, cancellation, deadline
@@ -526,6 +538,34 @@ class AppRoutingSessionEndpoint:
                 attachments=tuple(
                     AgentSessionAttachmentSelection(**item) for item in command["attachments"]
                 ),
+                authority_scope=surface["authority_scope"],
+            )
+        elif target.family == SEQUENTIAL_AGENT_RUN_COMPOSITION_PRESET_FAMILY_V5:
+            companion = selected.conversation_companion
+            construction = command["response_construction"]
+            operators = (
+                None
+                if construction is None
+                else AgentRunSequentialResponseConstructionSelection(
+                    construction
+                ).operator_provider_ids
+            )
+            self._sessions.submit_turn(
+                **(common | {"preset_id": companion.preset_id}),
+                preset_revision=companion.revision,
+                sequential_preset_id=target.preset_id,
+                sequential_preset_revision=target.preset_revision,
+                model_id=selected.record.document.model_id,
+                attachments=tuple(
+                    AgentSessionAttachmentSelection(**item) for item in command["attachments"]
+                ),
+                run_defaults=dict(
+                    computer_allowance=command["computer_allowance"],
+                    delegation_lifetime_seconds=command["delegation_lifetime_seconds"],
+                    response_operators=None if operators is None else list(operators),
+                ),
+                web_presenter_session_id=surface["presenter_session_id"],
+                shell_origin=surface["shell_origin"],
                 authority_scope=surface["authority_scope"],
             )
         else:

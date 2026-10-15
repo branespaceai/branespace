@@ -25,6 +25,11 @@ Owner-approved in-place amendment on 2026-10-15 admits one-time initial
 classifier settings during trusted setup, with plugin-authored defaults before
 the saved Basic Inference default. It does not grant model or routing authority.
 
+Owner-approved in-place amendment on 2026-10-15 admits current workspace-v5
+Agent destinations through their existing ordinary sequential conversation path.
+ADR-134/135 retain presenter, Run-limit and execution custody; ADR-159's
+function-tool path and explicit upgrade boundary remain unchanged.
+
 Amends: ADR-034, ADR-064, ADR-097, ADR-127, ADR-134, ADR-135
 
 Builds on ADR-004, ADR-079, ADR-115, ADR-116, ADR-117, ADR-118, ADR-123,
@@ -114,12 +119,22 @@ Each Profile captures:
   description, and exact executable Profile family, id and revision; and
 - an optional explicit fallback alias belonging to that same candidate set.
 
-Candidates are existing model-only Profiles or current function-tool Agent
-Profiles. They are complete saved selections, not isolated engine or model ids.
-Legacy sequential families and routing Profiles are not candidates. There is
-no recursive routing, provider discovery, current-default substitution, or
+Candidates are existing model-only Profiles, current function-tool Agent
+Profiles, or current workspace-v5 Agent Profiles
+(`agent.run.composition_preset.sequential_trusted_host.v5`). They are complete
+saved selections, not isolated engine or model ids. Earlier sequential families
+and routing Profiles are not candidates. There is no recursive routing,
+provider discovery, current-default substitution, or
 automatic target revision upgrade. Missing, deleted, changed, unavailable or
 incompatible targets cannot be silently replaced.
+
+Workspace-v5 destinations use ordinary sequential conversation submission with
+their exact saved execution profile, native tools, computer and Memory choices,
+original trusted presenter and captured Run limits. Eligibility does not migrate
+Profiles, insert candidates or grant permissions. Function-tool destinations
+alone use their existing selected-tool catalog preflight. Native effects retain
+their ordinary authority and result custody. Existing review and explicit
+fallback rules apply equally to all three admitted families.
 
 The router's declared module settings may contain zero or one `model.infer`
 model selector. That selector designates the optional classifier. More than

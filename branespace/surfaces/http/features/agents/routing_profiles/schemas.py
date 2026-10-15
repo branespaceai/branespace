@@ -10,6 +10,7 @@ Revision = Annotated[str, Field(pattern=r"^rev_[0-9a-f]{32}$")]
 Family = Literal[
     "agent.run.composition_preset.model_only.v1",
     "agent.run.composition_preset.sequential_function_tools_trusted_host.v1",
+    "agent.run.composition_preset.sequential_trusted_host.v5",
 ]
 
 

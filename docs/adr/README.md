@@ -304,6 +304,11 @@ exact saved Basic Inference default. ADR-064/097/127 are amended only for this
 initialization; discovery remains inert, saved edits win, and later default
 changes, message dispatch and listings do not rewrite settings or grant authority.
 Existing engines, model packages, target grants and active Runs are unchanged.
+Its 2026-10-15 destination amendment admits current workspace-v5 Agents alongside
+model-only and function-tool Profiles. ADR-134/135 retain ordinary sequential
+submission, exact presenter, captured Run limits and receipt linkage. Earlier
+families remain excluded; no conversion, automatic candidate insertion or grant
+is implied. ADR-159's function-tool catalog preflight and upgrade rules stay exact.
 ADR-159's owner-approved 2026-10-02 unified-callable amendment adds one v4
 model-facing catalogue and correlated exchange, with provider-owned representation.
 Existing selected native/plugin owners retain exact permissions, effects, budgets

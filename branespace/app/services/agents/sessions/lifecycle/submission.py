@@ -55,6 +55,9 @@ from branespace.app.services.extensions.management.skills.invocation import (
 from branespace.kernel.domain.agents.presets.composition_presets import (
     AgentRunCompositionPresetStatus,
 )
+from branespace.kernel.domain.agents.presets.sequential_composition_presets import (
+    sequential_preset_family,
+)
 from branespace.kernel.domain.agents.routing.attempts import RoutingAttemptConflict
 from branespace.kernel.domain.agents.sessions.pending_inputs import PendingInputConflict
 from branespace.kernel.domain.agents.sessions.session_run_limits import (
@@ -706,6 +709,8 @@ def _submit_turn(
                         family=(
                             "agent.run.composition_preset.sequential_function_tools_trusted_host.v1"
                             if function_tools
+                            else sequential_preset_family(current_preset.document)
+                            if sequential_selected
                             else "agent.run.composition_preset.model_only.v1"
                         ),
                         preset_id=selection.preset_id,

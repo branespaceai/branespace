@@ -1,6 +1,7 @@
 export const ROUTING_PROFILE_FAMILY = "profile.routing.preset.v1";
 export type RoutingTargetFamily =
   | "agent.run.composition_preset.model_only.v1"
+  | "agent.run.composition_preset.sequential_trusted_host.v5"
   | "agent.run.composition_preset.sequential_function_tools_trusted_host.v1";
 
 export interface RoutingCandidate {

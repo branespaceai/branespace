@@ -61,5 +61,5 @@ export function timestamp(value: unknown): string {
   return result;
 }
 export function family(value: unknown): RoutingTargetFamily {
-  return oneOf(value, ["agent.run.composition_preset.model_only.v1", "agent.run.composition_preset.sequential_function_tools_trusted_host.v1"]);
+  return oneOf(value, ["agent.run.composition_preset.model_only.v1", "agent.run.composition_preset.sequential_function_tools_trusted_host.v1", "agent.run.composition_preset.sequential_trusted_host.v5"]);
 }

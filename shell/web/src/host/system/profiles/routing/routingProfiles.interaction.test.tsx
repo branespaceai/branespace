@@ -212,6 +212,31 @@ describe("routing profile configuration and exact access review", () => {
       { ...PROFILE.candidates[0]!, alias: "profile_1", description: "New writing purpose" },
     ], fallbackAlias: null }));
   });
+  test("offers the native Web/image Agent as a destination and explicit fallback", async () => {
+    const api = operations();
+    const native = { family: "agent.run.composition_preset.sequential_trusted_host.v5" as const,
+      presetId: "native-agent", presetRevision: "native-r1", displayName: "Weather and illustration Agent", modelId: "agent-model" };
+    api.listChoices.mockResolvedValue({ ...CHOICES, destinations: [...CHOICES.destinations, native] });
+    mount(() => <RoutingProfileEditor operations={api} profile={PROFILE} onSaved={vi.fn()} onCancel={vi.fn()} onInspectSaved={vi.fn()} onBusyChange={vi.fn()} />);
+    await readyEditor(); button("Next").click();
+    document.body.querySelector<HTMLInputElement>('input[aria-label="Weather and illustration Agent · agent-model"]')!.click();
+    const purpose = document.body.querySelector<HTMLInputElement>('input[aria-label="When to use Weather and illustration Agent"]')!;
+    purpose.value = "Use Web search and image generation"; purpose.dispatchEvent(new Event("input", { bubbles: true }));
+    const fallback = document.body.querySelector<HTMLButtonElement>('button[aria-label="If the router is unsure"]')!;
+    fallback.focus(); fallback.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true }));
+    await vi.waitFor(() => {
+      const option = Array.from(document.body.querySelectorAll<HTMLElement>('[role="option"]')).find(item => item.textContent?.trim() === native.displayName);
+      expect(option).toBeDefined();
+      option!.focus(); option!.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+    });
+    button("Next").click(); button("Finish").click();
+    await vi.waitFor(() => expect(api.replaceProfile).toHaveBeenCalledOnce());
+    expect(api.replaceProfile).toHaveBeenCalledWith(expect.objectContaining({
+      candidates: [...PROFILE.candidates, { alias: "profile_1", family: native.family, presetId: native.presetId,
+        presetRevision: native.presetRevision, description: purpose.value }], fallbackAlias: "profile_1",
+    }));
+    expect(api.authorize).not.toHaveBeenCalled();
+  });
   test("does not upgrade a changed destination revision during editing", async () => {
     const api = operations(); api.listChoices.mockResolvedValue({ ...CHOICES, destinations: [{ ...CHOICES.destinations[0]!, presetRevision: "basic-r2" }] });
     mount(() => <RoutingProfileEditor operations={api} profile={PROFILE} onSaved={vi.fn()} onCancel={vi.fn()} onInspectSaved={vi.fn()} onBusyChange={vi.fn()} />);

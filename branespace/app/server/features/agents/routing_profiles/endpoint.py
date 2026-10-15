@@ -10,6 +10,9 @@ from branespace.kernel.domain.agents.presets.composition_presets import (
     AGENT_RUN_COMPOSITION_PRESET_FAMILY,
 )
 from branespace.kernel.domain.agents.presets.routing_presets import ROUTING_PROFILE_FAMILY
+from branespace.kernel.domain.agents.presets.sequential_composition_presets import (
+    SEQUENTIAL_AGENT_RUN_COMPOSITION_PRESET_FAMILY_V5,
+)
 from branespace.kernel.domain.tools.agent.values.primitives import require_correlation_id
 from branespace.kernel.ports.substrate.transactions import TransactionOutcomeUnknownError
 from branespace.surfaces.http.features.agents.routing_profiles import contracts
@@ -165,6 +168,8 @@ class AppRoutingProfilesEndpoint:
                         permission_review_path=(
                             "/api/v1/agent-run-composition-presets/"
                             if candidate.family == AGENT_RUN_COMPOSITION_PRESET_FAMILY
+                            else "/api/v1/agent-run-sequential-composition-presets/"
+                            if candidate.family == SEQUENTIAL_AGENT_RUN_COMPOSITION_PRESET_FAMILY_V5
                             else "/api/v1/agent-run-sequential-function-tool-composition-presets/"
                         )
                         + candidate.preset_id,

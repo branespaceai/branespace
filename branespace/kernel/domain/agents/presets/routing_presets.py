@@ -15,13 +15,20 @@ from .composition_presets import (
     validate_preset_revision,
     validate_timestamp,
 )
-from .sequential_composition_presets import SEQUENTIAL_AGENT_RUN_FUNCTION_TOOL_PRESET_FAMILY
+from .sequential_composition_presets import (
+    SEQUENTIAL_AGENT_RUN_COMPOSITION_PRESET_FAMILY_V5,
+    SEQUENTIAL_AGENT_RUN_FUNCTION_TOOL_PRESET_FAMILY,
+)
 
 ROUTING_PROFILE_FAMILY = "profile.routing.preset.v1"
 ROUTING_PROFILE_EVENT_SOURCE = "kernel.profile.routing_presets"
 ROUTING_PROFILE_EVENT_PREFIX = "kernel.profile.routing_preset."
 ROUTING_PROFILE_CANDIDATE_FAMILIES = frozenset(
-    {AGENT_RUN_COMPOSITION_PRESET_FAMILY, SEQUENTIAL_AGENT_RUN_FUNCTION_TOOL_PRESET_FAMILY}
+    {
+        AGENT_RUN_COMPOSITION_PRESET_FAMILY,
+        SEQUENTIAL_AGENT_RUN_FUNCTION_TOOL_PRESET_FAMILY,
+        SEQUENTIAL_AGENT_RUN_COMPOSITION_PRESET_FAMILY_V5,
+    }
 )
 
 

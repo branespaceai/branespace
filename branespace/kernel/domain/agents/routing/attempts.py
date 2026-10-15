@@ -7,6 +7,9 @@ from branespace.kernel.domain.agents.presets.composition_presets import (
     validate_preset_id,
     validate_preset_revision,
 )
+from branespace.kernel.domain.agents.presets.routing_presets import (
+    ROUTING_PROFILE_CANDIDATE_FAMILIES,
+)
 from branespace.kernel.domain.substrate.objects import ObjectId
 from branespace.kernel.domain.tools.agent.values.primitives import (
     require_correlation_id,
@@ -40,10 +43,7 @@ class RoutingTarget:
     def __post_init__(self):
         if type(self.alias) is not str or not 1 <= len(self.alias.encode("utf-8")) <= 64:
             raise ValueError("Invalid routing alias.")
-        if self.family not in {
-            "agent.run.composition_preset.model_only.v1",
-            "agent.run.composition_preset.sequential_function_tools_trusted_host.v1",
-        }:
+        if self.family not in ROUTING_PROFILE_CANDIDATE_FAMILIES:
             raise ValueError("Invalid routing target family.")
         validate_preset_id(self.preset_id)
         validate_preset_revision(self.preset_revision)

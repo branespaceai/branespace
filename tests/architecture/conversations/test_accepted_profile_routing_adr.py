@@ -48,7 +48,7 @@ class AcceptedProfileRoutingAdrTests(unittest.TestCase):
             "`ai.branespace.core.tools`",
             "event-first `profile.routing.preset.v1` family",
             "exact executable Profile family, id and revision",
-            "Legacy sequential families and routing Profiles are not candidates",
+            "Earlier sequential families and routing Profiles are not candidates",
             "returns neither an inference answer nor an Agent result",
             "Core never identifies a router by a concrete plugin id",
             "Conversations remain available with no routing plugin installed",
@@ -60,6 +60,24 @@ class AcceptedProfileRoutingAdrTests(unittest.TestCase):
         ):
             with self.subTest(rule=rule):
                 self.assertIn(rule, self.text)
+
+    def test_workspace_agent_destinations_reuse_ordinary_execution_custody(self):
+        for rule in (
+            "current workspace-v5 Agent Profiles",
+            "`agent.run.composition_preset.sequential_trusted_host.v5`",
+            "ordinary sequential conversation submission",
+            "original trusted presenter and captured Run limits",
+            "Eligibility does not migrate Profiles, insert candidates or grant permissions",
+            "Function-tool destinations alone use their existing selected-tool catalog preflight",
+            "all three admitted families",
+        ):
+            self.assertIn(rule, self.text)
+        for number in ("134", "135"):
+            self.assertIn("2026-10-15", markdown_section(self.records[number], "Status"))
+        spine = markdown_section(
+            (ADR_DIRECTORY / "README.md").read_text(), "Current Decision Spine"
+        )
+        self.assertIn("destination amendment admits current workspace-v5 Agents", spine)
 
     def test_initial_settings_are_bounded_and_never_runtime_substitution(self):
         for rule in (

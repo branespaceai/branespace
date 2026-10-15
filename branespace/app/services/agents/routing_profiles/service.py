@@ -15,11 +15,12 @@ from branespace.kernel.domain.agents.presets.composition_presets import (
     validate_preset_revision,
 )
 from branespace.kernel.domain.agents.presets.routing_presets import (
+    ROUTING_PROFILE_CANDIDATE_FAMILIES,
     RoutingProfileCandidate,
     RoutingProfileDocument,
 )
 from branespace.kernel.domain.agents.presets.sequential_composition_presets import (
-    SEQUENTIAL_AGENT_RUN_FUNCTION_TOOL_PRESET_FAMILY,
+    sequential_preset_family,
 )
 from branespace.kernel.domain.governance.command_idempotency import (
     CommandIdempotencyReservationState,
@@ -110,21 +111,23 @@ class RoutingProfiles:
         )
         destinations = []
         with self.read() as session:
-            for family, store in (
-                (AGENT_RUN_COMPOSITION_PRESET_FAMILY, session.presets),
-                (SEQUENTIAL_AGENT_RUN_FUNCTION_TOOL_PRESET_FAMILY, session.agent_profile_presets),
+            for basic, store in (
+                (True, session.presets),
+                (False, session.agent_profile_presets),
             ):
                 after = None
                 while True:
-                    kwargs = (
-                        {}
-                        if family == AGENT_RUN_COMPOSITION_PRESET_FAMILY
-                        else {"function_tools_only": True}
-                    )
                     page = store.list_records(
-                        limit=100, after_preset_id=after, include_deleted=False, **kwargs
+                        limit=100, after_preset_id=after, include_deleted=False
                     )
-                    destinations.extend((family, item) for item in page)
+                    for item in page:
+                        family = (
+                            AGENT_RUN_COMPOSITION_PRESET_FAMILY
+                            if basic
+                            else sequential_preset_family(item.document)
+                        )
+                        if family in ROUTING_PROFILE_CANDIDATE_FAMILIES:
+                            destinations.append((family, item))
                     if len(page) < 100:
                         break
                     after = page[-1].preset_id
