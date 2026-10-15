@@ -1,15 +1,83 @@
 import contextlib
 import io
+import json
+import os
 import unittest
 from unittest.mock import patch
 
+from branespace.app.cli.commands.desktop import application as command
 from branespace.app.cli.main import main, parse_args
+from branespace.app.runtime.desktop import application
 from branespace.app.runtime.desktop.files import DesktopServiceError
 from branespace.app.runtime.desktop.runner import read_state
 from tests.unit.app.desktop.fixtures import prepared
 
 
 class DesktopCliTests(unittest.TestCase):
+    def test_linux_desktop_status_uses_real_paths_without_opening_storage(self):
+        paths, selected = prepared(self, platform="linux")
+        paths.selection.unlink()
+        output = io.StringIO()
+        with (
+            patch("sys.platform", "linux"),
+            patch("pathlib.Path.home", return_value=paths.user_home),
+            patch.dict(os.environ, {"XDG_CONFIG_HOME": ""}),
+            patch.object(application, "app_spec", return_value=selected.spec),
+            patch.object(application, "running_origin", return_value=None),
+            patch("branespace.bootstrap.storage.runtime.personal_storage_runtime") as storage,
+            contextlib.redirect_stdout(output),
+        ):
+            code = main(
+                [
+                    "shell",
+                    "desktop",
+                    "status",
+                    "--resources",
+                    str(paths.home.parent),
+                    "--home",
+                    str(paths.home),
+                ]
+            )
+        self.assertEqual(code, 0)
+        self.assertEqual(
+            json.loads(output.getvalue()),
+            {"state": "prepared", "reason": "", "start_at_login": False},
+        )
+        storage.assert_not_called()
+        self.assertFalse(paths.selection.exists())
+
+    def test_linux_desktop_cannot_inspect_or_execute_macos_bundle_replacement(self):
+        paths, _ = prepared(self, platform="linux")
+        for action in ("replacement-plan", "replace-app"):
+            output = io.StringIO()
+            with (
+                self.subTest(action=action),
+                patch("sys.platform", "linux"),
+                patch.object(application, "app_spec") as spec,
+                patch.object(command.replacement, "inspect") as inspect,
+                patch.object(command.replacement, "apply") as apply,
+                contextlib.redirect_stdout(output),
+            ):
+                code = main(
+                    [
+                        "shell",
+                        "desktop",
+                        action,
+                        "--resources",
+                        str(paths.home.parent),
+                        "--home",
+                        str(paths.home),
+                    ]
+                )
+            self.assertEqual(code, 1)
+            self.assertEqual(
+                json.loads(output.getvalue()),
+                {"state": "needs_attention", "reason": "macos_user_required"},
+            )
+            spec.assert_not_called()
+            inspect.assert_not_called()
+            apply.assert_not_called()
+
     def test_real_quiet_entry_owns_failure_without_global_storage_admission(self):
         paths, _selected = prepared(self)
         output, error = io.StringIO(), io.StringIO()

@@ -11,10 +11,61 @@ from branespace.app.runtime.desktop import application, management, runner
 from branespace.app.runtime.desktop.files import DesktopServiceError, json_bytes, write_bytes
 from branespace.app.runtime.desktop.launchd import LaunchAgent
 from branespace.app.runtime.desktop.selection import DesktopSelection, load
+from branespace.app.runtime.desktop.systemd import SystemdUserService, definition
 from tests.unit.app.desktop.fixtures import prepared
 
 
 class DesktopAppUpdateTests(unittest.TestCase):
+    def test_linux_update_checks_loaded_unit_and_retains_review_hold(self):
+        paths, old = prepared(self, platform="linux")
+        unit = definition(paths, old)
+        write_bytes(paths.unit, unit)
+        spec = replace(old.spec, expected_compatibility_record_sha256="sha256:" + "b" * 64)
+        state = {
+            "LoadState": "loaded",
+            "FragmentPath": str(paths.unit),
+            "DropInPaths": "",
+            "NeedDaemonReload": "no",
+        }
+        with patch.object(SystemdUserService, "_state", return_value=state):
+            expected = application.observation(paths, spec)["expected_update"]
+            for changes in (
+                {"DropInPaths": "/other/override.conf"},
+                {"FragmentPath": "/other/unit"},
+                {"NeedDaemonReload": "yes"},
+            ):
+                with (
+                    self.subTest(changes=changes),
+                    patch.object(SystemdUserService, "_state", return_value={**state, **changes}),
+                    patch.object(DesktopSelection, "verify_release") as verify,
+                    patch.object(management, "_stop") as stop,
+                    self.assertRaisesRegex(DesktopServiceError, "registration_changed"),
+                ):
+                    application.app_update_review_spec(paths, spec, expected_update=expected)
+                verify.assert_not_called()
+                stop.assert_not_called()
+                self.assertEqual(load(paths), old)
+                self.assertFalse(paths.state.exists())
+            with (
+                patch.object(DesktopSelection, "verify_release"),
+                patch.object(management, "_stop"),
+                patch.object(application, "stop_foreground"),
+                patch.object(application, "select_core_storage") as storage,
+            ):
+                reviewed = application.app_update_review_spec(paths, spec, expected_update=expected)
+            self.assertTrue(reviewed.storage_setup)
+            self.assertEqual(load(paths), replace(old, spec=spec))
+            self.assertEqual(paths.unit.read_bytes(), unit)
+            self.assertEqual(runner.read_state(paths)["reason"], runner.UPDATE_REVIEW_PENDING)
+            storage.assert_not_called()
+            with (
+                patch.object(DesktopSelection, "verify_release"),
+                patch.object(SystemdUserService, "start") as start,
+                self.assertRaisesRegex(DesktopServiceError, "update_review_required"),
+            ):
+                management.start(paths)
+            start.assert_not_called()
+
     def candidate(self):
         paths, old = prepared(self)
         LaunchAgent(paths).publish(old)

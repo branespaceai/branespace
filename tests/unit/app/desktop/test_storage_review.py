@@ -10,6 +10,7 @@ from branespace.app.cli.main import main
 from branespace.app.runtime.desktop import application
 from branespace.app.runtime.desktop.files import DesktopServiceError
 from branespace.app.runtime.desktop.selection import DesktopSelection
+from branespace.app.runtime.desktop.systemd import SystemdUserService
 from tests.unit.app.desktop.fixtures import prepared
 
 
@@ -154,6 +155,40 @@ class DesktopStorageReviewTests(unittest.TestCase):
             application.resume_background(paths, selected.spec)
         storage.assert_not_called()
         start.assert_not_called()
+
+    def test_linux_resume_uses_systemd_only_after_storage_and_foreground_settlement(self):
+        paths, selected = prepared(self, platform="linux")
+        for phase in ("storage", "settle", "success"):
+            with (
+                self.subTest(phase=phase),
+                patch.object(DesktopSelection, "verify_release"),
+                patch.object(
+                    application,
+                    "select_core_storage",
+                    side_effect=RuntimeError("unavailable") if phase == "storage" else None,
+                ),
+                patch.object(
+                    application,
+                    "stop_foreground",
+                    side_effect=DesktopServiceError("service_stop_unverified")
+                    if phase == "settle"
+                    else None,
+                ) as settle,
+                patch.object(application.management, "_start", return_value={}) as start,
+            ):
+                if phase == "success":
+                    self.assertEqual(application.resume_background(paths, selected.spec), {})
+                    start.assert_called_once()
+                    actual_paths, manager = start.call_args.args
+                    self.assertEqual(actual_paths, paths)
+                    self.assertIsInstance(manager, SystemdUserService)
+                    self.assertEqual(manager.paths, paths)
+                else:
+                    with self.assertRaises(RuntimeError):
+                        application.resume_background(paths, selected.spec)
+                    start.assert_not_called()
+                    if phase == "storage":
+                        settle.assert_not_called()
 
     def test_completed_review_is_foreground_without_starting_or_reading_storage(self):
         paths, selected = prepared(self)

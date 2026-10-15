@@ -25,7 +25,6 @@ from branespace.bootstrap.home.installed_runtime import load_installed_runtime_m
 from . import management, runner
 from .catalog import catalog_roots
 from .files import DesktopServiceError, directory, json_bytes, locked, read_json, write_bytes
-from .launchd import LaunchAgent
 from .selection import DesktopSelection, ServicePaths, load, select
 
 APP_SCHEMA = "branespace.desktop_app.v1"
@@ -100,7 +99,7 @@ def observation(paths: ServicePaths, spec: WebShellLaunchSpec) -> dict[str, obje
         if result["state"] not in {"running", "starting"} and running_origin(paths):
             # Explicit storage review may have continued into a foreground Core
             # while the registered login job is stopped. Opening must attach to
-            # it; only the operator's Resume action hands it back to launchd.
+            # it; only the operator's Resume action hands it back to the login service.
             result = {**result, "state": "foreground", "reason": ""}
         elif result["reason"] == runner.UPDATE_REVIEW_PENDING:
             result = {**result, "state": "update_review_required"}
@@ -178,7 +177,7 @@ def resume_background(paths: ServicePaths, spec: WebShellLaunchSpec) -> dict[str
         stop_foreground(paths)
         if runner.read_state(paths)["reason"] == runner.UPDATE_REVIEW_PENDING:
             runner.record(paths, "stopped", attempts=[])
-        return management._start(paths, LaunchAgent(paths))
+        return management._start(paths, management.manager(paths))
 
 
 def _update_selection(
@@ -197,7 +196,7 @@ def _update_selection(
         != spec
     ):
         raise DesktopServiceError("registration_changed")
-    LaunchAgent(paths).require_definition(old)
+    management.manager(paths).require_definition(old)
     return old, replace(old, spec=spec)
 
 

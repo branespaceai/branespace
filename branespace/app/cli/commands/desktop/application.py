@@ -1,4 +1,4 @@
-"""Small closed interface used by the bundled macOS application."""
+"""Small closed interface used by installed personal desktop applications."""
 
 from __future__ import annotations
 
@@ -35,12 +35,17 @@ _REASONS = frozenset(
         "replacement_shared_app",
         "replacement_unverified",
         "app_in_use",
+        "macos_user_required",
+        "desktop_user_required",
+        "service_config_home_unsupported",
+        "service_manager_unavailable",
+        "service_lingering_unsupported",
     }
 )
 
 
 def register_app_parser(commands, *, add_home_argument) -> None:
-    parser = commands.add_parser("desktop", help="Private interface for the macOS application.")
+    parser = commands.add_parser("desktop", help="Private interface for the desktop application.")
     parser.add_argument(
         "action",
         choices=(
@@ -72,7 +77,10 @@ def run_app_command(args) -> int:
 
     previous = signal.signal(signal.SIGTERM, runner._terminate)
     try:
-        paths = paths_for(resolve_home(args.home), macos_only=True)
+        paths = paths_for(
+            resolve_home(args.home),
+            macos_only=args.action in {"replacement-plan", "replace-app"},
+        )
         spec = application.app_spec(args.resources, paths.home)
         if args.action == "verify":
             verify_web_shell_release(
