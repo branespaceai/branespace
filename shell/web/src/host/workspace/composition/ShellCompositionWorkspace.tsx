@@ -636,6 +636,9 @@ export function ShellCompositionWorkspace(
         { persistent: true },
       );
     } else if (next === "active") {
+      // Reads interrupted by the lost connection need fresh observations.
+      // Keep each view's selection; command and grant retries remain explicit.
+      for (const listener of [...coreConfigurationListeners]) listener();
       showToast("Local Core connection restored. Open views are ready.");
     } else {
       installedViews.suspend();

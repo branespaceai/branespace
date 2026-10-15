@@ -14,9 +14,9 @@ import { LocalUiCommandRegistry } from "../../../composition/localUiCommandRegis
 import { FrontendModuleRuntimeManager } from "../../../composition/moduleRuntime";
 import { PresentationRegistry } from "../../../composition/presentationRegistry";
 import { FrontendViewManager } from "../../../composition/viewManager";
-import type { AgenticViewOperations, AgentSessionWorkspaceOperations } from "../../../contracts/agents/agentic";
+import type { AgenticViewOperations, AgentSessionView, AgentSessionWorkspaceOperations } from "../../../contracts/agents/agentic";
 import { testSessionOperations } from "../../../modules/agentic/interactionFixtures/workspace.test.fixture";
-import { runControlsFixture } from "../../../modules/agentic/interactionFixtures/profiles.test.fixture";
+import { authority, runControlsFixture } from "../../../modules/agentic/interactionFixtures/profiles.test.fixture";
 import { CONVERSATION_TOOL_PROFILE, functionToolOperations } from "../../../../test-support/functionToolConversation";
 import { ShellCompositionWorkspace, WorkspaceViewPane } from "./ShellCompositionWorkspace";
 import {
@@ -505,6 +505,8 @@ describe("Shell contribution workspace", () => {
 
   test("preserves open view custody while transient command authority is locked", async () => {
     const host = document.createElement("div");
+    const operations = testSessionOperations(spatialAgentSession());
+    bindAgenticView.mockReturnValue(operations);
     const stableHost = agenticHost();
     const [authorityState, setAuthorityState] = createSignal<
       "active" | "locked" | "suspended"
@@ -527,6 +529,11 @@ describe("Shell contribution workspace", () => {
     await waitFor(() => host.querySelectorAll(".agentic-workspace").length === 1);
     const retainedView = host.querySelector(".agentic-workspace");
     const retainedTab = host.querySelector("[role='tab']");
+    await waitFor(() => host.querySelector<HTMLTextAreaElement>("textarea")?.disabled === false);
+    const draft = host.querySelector<HTMLTextAreaElement>("textarea")!;
+    draft.value = "Keep this unsent draft";
+    draft.dispatchEvent(new Event("input", { bubbles: true }));
+    const selection = host.querySelector<HTMLButtonElement>(".agentic-profile-trigger")!.value;
 
     setAuthorityState("locked");
     await waitFor(
@@ -541,6 +548,7 @@ describe("Shell contribution workspace", () => {
     expect(host.querySelector("[role='tab']")).toBe(retainedTab);
     expect(host.querySelectorAll(".agentic-workspace")).toHaveLength(1);
     expect(bindAgenticView).toHaveBeenCalledTimes(1);
+    expect(operations.listSequentialCompositionPresets).toHaveBeenCalledTimes(1);
 
     setAuthorityState("active");
     await waitFor(
@@ -551,6 +559,53 @@ describe("Shell contribution workspace", () => {
     );
     expect(host.querySelector(".agentic-workspace")).toBe(retainedView);
     expect(host.querySelector("[role='tab']")).toBe(retainedTab);
+    expect(bindAgenticView).toHaveBeenCalledTimes(1);
+    await waitFor(() => vi.mocked(operations.listSequentialCompositionPresets!).mock.calls.length === 2 && !draft.disabled);
+    expect(draft.value).toBe("Keep this unsent draft");
+    expect(host.querySelector<HTMLButtonElement>(".agentic-profile-trigger")!.value).toBe(selection);
+    setAuthorityState("active");
+    await flushMicrotasks();
+    expect(operations.listSequentialCompositionPresets).toHaveBeenCalledTimes(2);
+    expect(operations.submitAgentSessionTurn).not.toHaveBeenCalled();
+    expect(operations.grantModelOnlyRunAuthority).not.toHaveBeenCalled();
+  });
+
+  test.each(["active", "revoked"] as const)("refreshes failed profiles on connection recovery with %s run authority", async (runAuthority) => {
+    const operations = testSessionOperations(spatialAgentSession());
+    for (const read of [operations.listModelOnlyCompositionPresets, operations.listSequentialCompositionPresets!]) {
+      vi.mocked(read).mockRejectedValueOnce(new DOMException("Core disconnected", "AbortError"));
+    }
+    vi.mocked(operations.inspectModelOnlyRunAuthority).mockImplementation(async ({ selection }) =>
+      authority("inspect", runAuthority, selection.modelId, selection.executionProfile));
+    bindAgenticView.mockReturnValue(operations);
+    const stableHost = agenticHost();
+    const [authorityState, setAuthorityState] = createSignal<"active" | "locked" | "suspended">("locked");
+    const host = document.createElement("div"); document.body.append(host);
+    const dispose = render(() => <ShellCompositionWorkspace agenticHost={stableHost}
+      authorityState={authorityState()} />, host);
+    activeDisposers.push(() => { dispose(); host.remove(); });
+    await waitFor(() => host.textContent?.includes("Run profiles unavailable"));
+    const retainedView = host.querySelector(".agentic-workspace");
+    const draft = host.querySelector<HTMLTextAreaElement>("textarea")!;
+    draft.value = "Do not submit this after reconnecting";
+    draft.dispatchEvent(new Event("input", { bubbles: true }));
+    expect(draft.disabled).toBe(true);
+
+    setAuthorityState("suspended");
+    await flushMicrotasks();
+    expect(operations.listSequentialCompositionPresets).toHaveBeenCalledTimes(1);
+    setAuthorityState("active");
+    await waitFor(() => vi.mocked(operations.inspectModelOnlyRunAuthority).mock.calls.length === 1 &&
+      host.querySelector<HTMLElement>(".agentic-profile-loading")?.hidden === true);
+    expect(host.textContent).not.toContain("Run profiles unavailable");
+    expect(host.querySelector(".agentic-workspace")).toBe(retainedView);
+    expect(draft.value).toBe("Do not submit this after reconnecting");
+    expect(draft.disabled).toBe(false);
+    expect(host.querySelector<HTMLButtonElement>('button[aria-label="Send message"]')!.disabled).toBe(runAuthority !== "active");
+    expect(operations.listSequentialCompositionPresets).toHaveBeenCalledTimes(2);
+    expect(operations.submitAgentSessionTurn).not.toHaveBeenCalled();
+    expect(operations.grantModelOnlyRunAuthority).not.toHaveBeenCalled();
+    expect(operations.revokeModelOnlyRunAuthority).not.toHaveBeenCalled();
     expect(bindAgenticView).toHaveBeenCalledTimes(1);
   });
 
@@ -588,6 +643,11 @@ describe("Shell contribution workspace", () => {
     const tabsMount = document.createElement("nav");
     document.body.append(tabsMount, host);
     const operations = agenticViewOperations();
+    let receiveSnapshot: ((snapshot: AgentSessionView) => void) | undefined;
+    operations.streamAgentSession = vi.fn(({ onSnapshot, signal }) => {
+      receiveSnapshot = onSnapshot;
+      return new Promise<void>(resolve => signal?.addEventListener("abort", () => resolve(), { once: true }));
+    });
     bindAgenticView.mockImplementation(() => operations);
     const disposeSolid = render(
       () => (
@@ -649,11 +709,12 @@ describe("Shell contribution workspace", () => {
     const canvas = document.createElement("canvas");
     canvas.className = "spatial-three-canvas";
     field?.prepend(canvas);
-    queryButton(host, "Refresh")?.click();
-    await waitFor(
-      () =>
-        vi.mocked(operations.getAgentSession!).mock.calls.length >= 2,
-    );
+    await waitFor(() => receiveSnapshot !== undefined);
+    const refreshed = spatialAgentSession();
+    receiveSnapshot!({ ...refreshed, summary: { ...refreshed.summary, revision: refreshed.summary.revision + 1 },
+      turns: refreshed.turns.map(turn => ({ ...turn, outputTextBlocks: ["Durable spatial lifecycle evidence. Refreshed from Core."] })),
+    });
+    await waitFor(() => field?.textContent?.includes("Refreshed from Core."));
     await waitFor(() => field?.querySelectorAll(".spatial-card").length === 2);
     expect(field?.querySelectorAll(".spatial-card--user")).toHaveLength(1);
     expect(field?.querySelectorAll(".spatial-card--assistant")).toHaveLength(1);
