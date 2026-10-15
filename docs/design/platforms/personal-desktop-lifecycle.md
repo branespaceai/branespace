@@ -3117,6 +3117,114 @@ suite or qualification gate was run, and no canonical compatibility lock or fina
 release artifact was produced. This checkpoint changes documentation only and
 was checked with `git diff --check` and retained-result assertions.
 
+### Linux computer admission and conversation — R&D checkpoint (2026-10-15)
+
+Official plugin monorepo commit `846e043` updates Local Linux Computer Provider
+to 0.1.1. It recognizes the observed Python 3.14.8/kernel 7.0.14-linuxkit pair
+alongside the previously tested 3.14.7/7.0.12 pair. Interpreter build, ABI, debug
+and GIL flags, kernel build, current principal and the private CPython launcher
+remain checked. Mixing the two pairs is rejected. These are narrow native R&D
+envelopes; this change establishes neither general Linux support nor a new
+containment claim. The provider remains `trusted_host`, `containment=none`.
+No Registry version was published.
+
+The final provider bytes passed 27 native tests in the disconnected Debian 13
+container, using the installed Python 3.14.8 and Core runtime with builder Python
+inaccessible. The checks cover admission, principal and launcher drift, literal
+arguments, binary output, environment/stdin handling, deadline/output limits,
+cancellation, launch failure, uncertain reaping, and Core worker/supervisor
+custody. All passed without skips in 2.677 seconds. After strengthening the
+positive admission fixtures to use independently written host observations,
+14 focused admission/resource tests passed on the Mac; runtime bytes were
+unchanged. Ruff, format and affected-directory structure checks also passed.
+
+The native test command used the existing isolated container:
+
+```sh
+docker exec --user 65534:65534 --workdir /tmp \
+  --env PYTHONDONTWRITEBYTECODE=1 branespace-linux-shell-rd-20261015 \
+  '/tmp/linux shell app/runtime/bin/python3.14' -I -B \
+  /tmp/linux-provider-candidate/run_native.py
+```
+
+The installed browser run `provider-third onboarding` then passed 15 checks:
+explicit SQLite selection among all five database choices, browser pairing,
+five-step onboarding, explicit model and relevance permissions, one conversation
+through a loopback-only model protocol fixture, refresh, Core-child crash and
+full supervisor restart. Recovery in that run included page navigation. Binding,
+installation identity, origin and storage selection persisted; stopped-instance
+SQLite integrity was `ok`. This validates the installed wiring with a deterministic
+model fixture, not model quality or general machine compatibility.
+
+Two later runs exposed separate failures. `provider-automatic` accepted a first
+turn but failed with `sequential_run_preparation_unavailable` before any Agent Run
+or model inference. Subsequent first turns succeeded, so this intermittent
+preparation failure remains unresolved. `provider-automatic-diagnostic` completed
+the conversation but, after the Core crash, recovered browser authority while
+leaving the profile list unavailable and the composer disabled. That run made no
+page navigation after the crash. Failed homes and bounded diagnostics are
+preserved under `/private/tmp/branespace-linux-provider-20261015`, alongside the
+native results and the passing navigation-based browser run.
+
+### Profile refresh after Core recovery — R&D checkpoint (2026-10-15)
+
+Core/Shell commit `c8fd8de6` refreshes each retained conversation view's read-only
+profile observations when the existing host authority state returns to `active`.
+The existing controller preserves the selected profile and drafts, coalesces
+invalidations for inactive views, and rechecks exact run permissions. It does not
+retry a submission or grant permission. A suspended connection does not refresh;
+revoked run permission continues to disable Send while allowing draft editing.
+
+The new regression scenarios failed before the fix. The following focused checks
+now pass:
+
+```sh
+cd shell/web
+npm run test:interaction -- \
+  src/host/workspace/composition/WorkspaceChrome.interaction.test.tsx \
+  src/modules/agentic/profiles/selection.interaction.test.ts \
+  src/modules/agentic/profiles/loading.interaction.test.ts
+npm run typecheck
+```
+
+All 40 tests passed. An existing spatial-view test also failed on an isolated
+unchanged checkout because it clicked a removed Refresh button. It now delivers
+a conversation-stream snapshot and checks updated content with the same cards
+and canvas. The affected composition directory passes the structure checker:
+nine entries, maximum 973 source lines. `git diff --check` passed.
+
+A freshly prepared disposable Shell from that commit then passed all 17 installed
+Firefox checks, including a new conversation after a Core-child crash and another
+after a full supervisor restart, **without page navigation** after either event.
+The same browser key, binding, installation identity, origin and storage selection
+persisted, no new pairing was issued, and stopped-instance SQLite integrity was
+`ok`. Core-crash recovery plus the next conversation took 26.511 seconds. This is
+one successful integrated run, not a startup-time or reliability guarantee.
+
+```sh
+docker exec --user 65534:65534 --workdir /tmp \
+  --env HOME=/tmp/linux-provider-onboarding-rd --env PYTHONDONTWRITEBYTECODE=1 \
+  branespace-linux-shell-rd-20261015 \
+  '/tmp/linux shell reconnect candidate/runtime/bin/python3.14' -I -B \
+  /tmp/linux-provider-onboarding-rd/installed_browser_probe.py \
+  reconnect-first onboarding automatic
+```
+
+This reused the unchanged Core wheel after verifying that `branespace/` and
+`pyproject.toml` were identical to its source commit `b2264f45`. The new Shell's
+actual build receipt and every non-manifest payload were preserved; Linux/Firefox
+compatibility inputs were constructed only inside the disposable fixture. The
+new candidate and the earlier failing app copies remain separate. Inputs, hashes,
+the harness, passing results and bounded child diagnostics are retained under
+`/private/tmp/branespace-shell-reconnect-20261015`. Browser, Core and Shell children
+all exited after the run. The isolated container is retained without external
+networking. The development home and PyCharm runtime were only inspected for the
+owner's separate process question; no process there was stopped or modified.
+
+The earlier intermittent `sequential_run_preparation_unavailable` failure remains
+an open investigation. No exhaustive suite, public publication, canonical repin
+or release qualification was performed.
+
 ## Remaining work
 
 1. Repeat the installed permission/conversation workflow on a clean machine.
@@ -3144,9 +3252,11 @@ was checked with `git diff --check` and retained-result assertions.
    installed HTTP recovery now pass with builder Python inaccessible. The
    v2 artifact format now records Firefox accurately, and native Firefox
    persistence/process-custody probes pass. Installed Firefox storage setup,
-   pairing, refresh and reconnection after navigation now pass. Full onboarding
-   is blocked by the Linux computer provider's older exact native admission;
-   permission completion and conversation remain unproven. The macOS-only desktop
+   pairing and refresh now pass. The tested native provider update also permits
+   full onboarding, explicit permissions and conversation. Automatic reconnection
+   and another conversation after both Core-child and supervisor restarts now
+   pass without page navigation. Investigate the separately observed intermittent
+   first-turn preparation failure. The macOS-only desktop
    CLI wrapper, Linux user-login integration and Linux publication/qualification
    inputs still need their Linux paths before installation completion.
    The approved v2 compatibility implementation still needs integrated platform
