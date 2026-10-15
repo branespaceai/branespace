@@ -33,14 +33,14 @@ DESKTOP_CORE_EXTRAS = ("identity", "mysql", "oracle", "postgres", "registry", "s
 TLS_PROBE = """
 import hashlib,json,ssl,sys
 from pathlib import Path
-from branespace.app.runtime.desktop.tls import configure_bundled_tls,bundled_tls_environment
+from branespace.app.runtime.desktop.tls import configure_bundled_tls,bundled_tls_environment,client_ca_file
 configure_bundled_tls()
 environment=bundled_tls_environment()
 assert environment, 'prepared trust is absent'
 paths=ssl.get_default_verify_paths()
 assert paths.cafile==environment['SSL_CERT_FILE']
 assert paths.capath==environment['SSL_CERT_DIR']
-context=ssl.create_default_context()
+context=ssl.create_default_context(cafile=client_ca_file())
 assert context.check_hostname and context.verify_mode==ssl.CERT_REQUIRED
 assert context.cert_store_stats()['x509_ca']>0
 print(json.dumps({'sha256':hashlib.sha256(Path(paths.cafile).read_bytes()).hexdigest(),

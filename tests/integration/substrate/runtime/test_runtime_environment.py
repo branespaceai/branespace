@@ -1,5 +1,9 @@
 """Real TLS and clean-exec propagation, with disposable private roots only."""
 
+import contextlib
+import hashlib
+import io
+import json
 import os
 import socket
 import ssl
@@ -25,6 +29,7 @@ from tests.integration.extensions.runtime_agents.test_sequential_agent_worker_bo
     stage_recipe,
 )
 from tests.integration.governance.managed_access.issuer_fixture import ProtocolIssuer
+from tools.web_shell.distribution.desktop_dependencies import TLS_PROBE
 
 
 class RuntimeEnvironmentTests(unittest.TestCase):
@@ -114,6 +119,25 @@ class BundledTlsIntegrationTests(unittest.TestCase):
                 with connection.makefile("rb") as response:
                     self.assertTrue(response.read(8192).startswith(b"HTTP/1.0 200"))
 
+    def test_application_preparation_probe_checks_only_the_selected_roots(self):
+        output = io.StringIO()
+        with (
+            patch.object(tls.sys, "base_prefix", str(self.runtime)),
+            patch.dict(os.environ, {}, clear=True),
+            patch.object(
+                ssl.SSLContext, "load_default_certs", side_effect=AssertionError("host roots used")
+            ),
+            contextlib.redirect_stdout(output),
+        ):
+            exec(compile(TLS_PROBE, "<runtime TLS preparation probe>", "exec"), {})
+        self.assertEqual(
+            json.loads(output.getvalue()),
+            {
+                "sha256": hashlib.sha256((self.runtime / tls.CA_BUNDLE).read_bytes()).hexdigest(),
+                "certificates": 1,
+            },
+        )
+
     def test_managed_worker_request_carries_the_selected_ca_file(self):
         for explicit in (None, self.issuer.ca_file):
             with (
@@ -123,8 +147,6 @@ class BundledTlsIntegrationTests(unittest.TestCase):
                     validate_endpoint=lambda value: None, ca_file=explicit, timeout_seconds=2
                 ) as transport,
             ):
-                import json
-
                 request = json.loads(
                     transport._encode_request(httpx2.Request("GET", self.issuer.url))
                 )

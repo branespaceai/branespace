@@ -4781,6 +4781,15 @@ request. Its source hashes are preserved in `tls-client-result.json`; the
 installed Core wheel is unchanged. This is component evidence, not complete
 application admission or provider qualification.
 
+The shared application-preparation TLS self-check also uses explicit CA selection.
+Its exact probe body passes on Windows with 121 selected roots and an assertion
+that default OS-root loading is never called. The focused fixture regression
+passes separately:
+
+```sh
+.venv/bin/python -m unittest tests.integration.substrate.runtime.test_runtime_environment.BundledTlsIntegrationTests.test_application_preparation_probe_checks_only_the_selected_roots -v
+```
+
 Focused verification passed: 16 Core TLS/runtime tests, 43 import-boundary tests,
 62 provider transport/manifest tests, and three added missing-CA refusal tests.
 After correcting two older fixtures to select their CA files explicitly, those
@@ -4819,7 +4828,8 @@ Disposable records remain under the test account's
 `functional-result.json`, `relocated-functional-result.json`,
 `tls-observation.json`, `normalization-result.json`,
 `normalized-functional-result.json`, `tls-client-result.json`,
-`tls-client-probe.zip`, `tls-client-probe.txt` and their probe sources/logs.
+`tls-client-probe.zip`, `tls-client-probe.txt`,
+`tls-preparation-probe-result.json` and their probe sources/logs.
 The runtime is at `relocated payload with spaces/runtime`. This is R&D, with no
 release artifact, compatibility-lock regeneration or dependent-repository repin.
 Plugin assembly, actual release admission, browser onboarding, login/reboot and
