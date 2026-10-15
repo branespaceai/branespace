@@ -2771,6 +2771,73 @@ changed. The 15 focused tests pass with
 Ruff, formatting and scoped structural checks pass. No Core/Shell artifact,
 compatibility lock, final installer or canonical qualification evidence changed.
 
+### Linux source notices and dependency portability — R&D checkpoint (2026-10-15)
+
+The two missing notice references are now recoverable from the exact upstream
+build inputs. The standalone-Python release tag resolves to commit
+`9e40cba825ca0997a01cab9f60a0b15ffb976af2`; its pinned `pythonbuild/downloads.json`
+identifies zstd 1.5.7 and zlib-ng 2.2.4 source archives and their hashes.
+`tools.web_shell.linux.python_input` accepts the three additional local inputs
+`--build-manifest`, `--zstd-source` and `--zlib-ng-source` together. It verifies
+those pins, reads only bounded regular notice files and retains their exact
+bytes and source-member provenance. No source code runs and nothing downloads
+through this command. Conflicting archive notices are rejected, not replaced.
+
+The real capture now contains 22 texts: the original 19, the two referenced
+notices and zstd's alternative `COPYING` text. The upstream manifest declares
+BSD-3-Clause for zstd; preserving its alternative text does not choose another
+license. `PYTHON.json` remains byte-for-byte unchanged. The malformed upstream
+CRT claim still returns exit 1 with `unrecognized_crt_declaration`; license-policy
+approval and publication eligibility remain false. The 28 focused tests pass:
+`.venv/bin/python -m unittest tests.unit.release.linux_runtime.test_python_input tests.unit.release.linux_runtime.test_python_notices -q`.
+Ruff, formatting, test-inventory discovery and scoped structural checks pass.
+
+GNU readelf 2.44 independently measured all 16 ELF files in the full Python
+archive. Their maximum required glibc symbol version is 2.17. Two Tcl libraries
+retained `/tools/deps/lib` search paths; removing those paths in a disposable
+copy preserved a working Tcl interpreter after relocation. This measurement
+does not turn the malformed metadata into a valid declaration or establish an
+OS support range.
+
+A separate native experiment installed all 38 exact Core, identity, registry,
+storage and starter-runtime dependencies offline after verifying their upstream
+wheel hashes. The first resolver-selected Cryptography 46.0.7 wheel required
+glibc 2.34. The same release offers a verified `cp311-abi3-manylinux_2_28_aarch64`
+wheel; replacing that candidate avoids the unnecessary higher requirement.
+The first unprivileged, relocated probe exposed a missing `libodbc.so.2` for
+pyodbc. Its failure report is retained. Exact unixODBC 2.3.14 source was then
+built offline as an unprivileged user in an immutable AlmaLinux 8 arm64 image
+(`sha256:4c9f026cc86e30fd77ba50dc34a3b87cac7a897343bb0f1b267476cf826bd209`).
+The driver manager was placed beside pyodbc and referenced with an origin-relative
+loader path in the disposable runtime.
+
+With the original image Python inaccessible and networking disconnected, all
+probed modules loaded on Debian 13. Core CLI help, SQLite, PNG round-trip, NumPy
+arithmetic, Tcl evaluation, prepared CA roots, PostgreSQL's bundled libpq and
+Oracle thin mode worked. ODBC reported an empty driver list, as expected without
+a separately installed SQL Server driver. No external database connection, account,
+provider selection or feature activation was attempted.
+
+The same runtime and functional probe also passed in AlmaLinux 8's glibc 2.28
+userspace with networking disabled. After those changes, all 94 ELF files had
+no unresolved libraries on Debian 13 and no absolute loader search paths. Their
+maximum required glibc version is 2.28; the C++ requirements reach
+`GLIBCXX_3.4.21` and `CXXABI_1.3.9`. These two userspaces share Docker's host
+kernel, so this does not qualify older kernels, every Linux distribution or a
+desktop login session. The selected wheel hashes and native mutations are
+recorded separately; the original failing inputs and reports remain available.
+
+Evidence is under `/private/tmp/branespace-linux-portable-20261015`, including
+`captured-input-with-notices`, source archives, raw readelf observations,
+`linux-wheel-inputs.json`, the original failing `dependency-probe.json`, and
+`dependency-probe-with-odbc.json`. The revised wheel inputs are in
+`linux-wheel-inputs-glibc228.json`; `dependency-probe-almalinux8.json` and
+`dependency-portability-result.json` record the second userspace and final
+assertions. Both disposable containers were removed. This is a dependency
+experiment, not a distributable runtime: wheel RECORD/notices integration, automated native
+preparation, desktop integration and release qualification remain. No Core/Shell
+source, canonical compatibility lock or final release artifact changed.
+
 ## Remaining work
 
 1. Repeat the installed permission/conversation workflow on a clean machine.
@@ -2790,8 +2857,11 @@ compatibility lock, final installer or canonical qualification evidence changed.
    isolated staging delivery has passed its inert-file checks.
 3. Complete the Linux desktop browser/setup workflow and Windows installed-runtime
    portability, then their installers. The exact-host Linux Core/Shell service and
-   HTTP binding/recovery rehearsal has passed; the approved v2 compatibility
-   implementation still needs integrated platform evidence and qualification.
+   HTTP binding/recovery rehearsal has passed. A relocated Python 3.14.8 runtime
+   with all 38 selected dependencies now passes targeted native/CLI checks in
+   Debian 13 and AlmaLinux 8; its native repairs still need packaging integration.
+   The approved v2 compatibility implementation still needs integrated platform
+   evidence and qualification.
 4. Homebrew, Chocolatey and signed APT/DNF distributions sharing installation behavior.
 5. Provider-aware backup/recovery and updates respecting package-manager ownership.
 

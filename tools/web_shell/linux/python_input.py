@@ -3,6 +3,7 @@
 No archive code is executed or extracted as a runtime. This is a packaging
 preflight, not an ABI audit, license-policy disposition or release qualification.
 The full upstream archive is required: install-only omits native license texts.
+Missing texts can be recovered from the separately pinned upstream build sources.
 """
 
 from __future__ import annotations
@@ -19,6 +20,7 @@ from pathlib import Path, PurePosixPath
 from branespace.kernel.domain.substrate.json_values import json_object_without_duplicate_keys
 from tools.release_foundation.bundle_io import read_regular_input
 from tools.release_foundation.errors import ReleaseValidationError
+from tools.web_shell.linux.python_notices import NoticeInputs, inspect_source_notices
 
 PYTHON_VERSION = "3.14.8"
 TARGET = "aarch64-unknown-linux-gnu"
@@ -40,6 +42,7 @@ class PythonInputInspection:
     metadata: bytes
     licenses: dict[str, bytes]
     report: dict[str, object]
+    notice_manifest: bytes | None = None
 
 
 def _path(name: str) -> PurePosixPath:
@@ -117,7 +120,9 @@ def _license_references(metadata: dict) -> set[str]:
     return references
 
 
-def inspect_python_input(path: Path) -> PythonInputInspection:
+def inspect_python_input(
+    path: Path, *, notice_inputs: NoticeInputs | None = None
+) -> PythonInputInspection:
     """Inspect captured authenticated bytes without importing the candidate Python."""
     contents = read_regular_input(path, label="standalone Linux CPython archive")
     digest = hashlib.sha256(contents).hexdigest()
@@ -169,6 +174,15 @@ def inspect_python_input(path: Path) -> PythonInputInspection:
         raise ReleaseValidationError("standalone Linux CPython archive is unreadable") from error
     metadata = _metadata(metadata_bytes)
     references = _license_references(metadata)
+    archive_license_paths = sorted(licenses)
+    supplement = inspect_source_notices(notice_inputs) if notice_inputs is not None else None
+    if supplement is not None:
+        for name, text in supplement.licenses.items():
+            if name in licenses and licenses[name] != text:
+                raise ReleaseValidationError(
+                    "Source notice conflicts with the Python archive notice"
+                )
+            licenses[name] = text
     missing = sorted(references - licenses.keys())
     blockers: list[dict[str, object]] = []
     if missing:
@@ -203,6 +217,7 @@ def inspect_python_input(path: Path) -> PythonInputInspection:
         "elf_architecture_ids": sorted(set(native_images.values())),
         "declared_glibc_floor": versions[0] if valid_crt else None,
         "declared_license_paths": sorted(references),
+        "archive_license_paths": archive_license_paths,
         "license_files": {
             name: {"sha256": hashlib.sha256(text).hexdigest(), "bytes": len(text)}
             for name, text in sorted(licenses.items())
@@ -215,14 +230,20 @@ def inspect_python_input(path: Path) -> PythonInputInspection:
             "No runtime, installer, compatibility lock or release artifact is produced.",
         ],
     }
-    return PythonInputInspection(metadata_bytes, licenses, report)
+    if supplement is not None:
+        report["supplemental_notice_provenance"] = supplement.report
+    return PythonInputInspection(
+        metadata_bytes, licenses, report, supplement.manifest if supplement is not None else None
+    )
 
 
-def capture_python_input(archive: Path, output: Path) -> dict[str, object]:
+def capture_python_input(
+    archive: Path, output: Path, *, notice_inputs: NoticeInputs | None = None
+) -> dict[str, object]:
     """Retain exact provenance texts; report known blockers without repairing claims."""
     if not output.is_absolute() or output.parent.resolve(strict=True) != output.parent:
         raise ReleaseValidationError("Python input capture requires a canonical absolute parent")
-    inspection = inspect_python_input(archive)
+    inspection = inspect_python_input(archive, notice_inputs=notice_inputs)
     output.mkdir(mode=0o700)  # Existing directories and links are deliberately refused.
     (output / "licenses").mkdir(mode=0o700)
     for relative, contents in inspection.licenses.items():
@@ -231,6 +252,10 @@ def capture_python_input(archive: Path, output: Path) -> dict[str, object]:
         path.chmod(0o600)
     (output / "PYTHON.json").write_bytes(inspection.metadata)
     (output / "PYTHON.json").chmod(0o600)
+    if inspection.notice_manifest is not None:
+        manifest = output / "upstream-downloads.json"
+        manifest.write_bytes(inspection.notice_manifest)
+        manifest.chmod(0o600)
     report = output / "inspection.json"
     report.write_text(json.dumps(inspection.report, indent=2, sort_keys=True) + "\n")
     report.chmod(0o600)
@@ -241,9 +266,21 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--archive", type=Path, required=True)
     parser.add_argument("--output", type=Path, required=True)
+    parser.add_argument("--build-manifest", type=Path)
+    parser.add_argument("--zstd-source", type=Path)
+    parser.add_argument("--zlib-ng-source", type=Path)
     args = parser.parse_args()
+    sources = (args.build_manifest, args.zstd_source, args.zlib_ng_source)
+    if any(sources) and not all(sources):
+        parser.error(
+            "supplemental notices require --build-manifest, --zstd-source and --zlib-ng-source"
+        )
     try:
-        report = capture_python_input(args.archive, args.output)
+        report = capture_python_input(
+            args.archive,
+            args.output,
+            notice_inputs=NoticeInputs(*sources) if all(sources) else None,
+        )
     except (ReleaseValidationError, OSError) as error:
         parser.exit(2, f"Python input preflight failed: {error}\n")
     print(json.dumps({"blockers": report["blockers"], "release_qualified": False}))
