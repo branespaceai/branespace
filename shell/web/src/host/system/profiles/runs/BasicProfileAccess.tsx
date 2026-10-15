@@ -8,6 +8,8 @@ import { UiAlert, UiKeyValueTable } from "../../../ui/UiPrimitives";
 import { ProfileSelect } from "../configuration/ProfileControls";
 import type { ProfileAccessReview } from "../../../permissions/profileAccessReview";
 
+interface Review { readonly selection: LegacyModelOnlyRunAuthorityInput; readonly authority: ModelOnlyRunAuthority; }
+
 /** Existing Basic inference authority, independently reviewed from any router. */
 export function BasicProfileAccess(props: {
   readonly profile: CompositionPreset;
@@ -23,7 +25,7 @@ export function BasicProfileAccess(props: {
   const [selectedFiles, setFiles] = createSignal(false);
   const files = () => props.inputScope ? props.inputScope === "text_and_files" : selectedFiles();
   const inputLabel = () => files() ? "Text and selected files" : "Text";
-  const [review, setReview] = createSignal<ModelOnlyRunAuthority>();
+  const [review, setReview] = createSignal<readonly Review[]>();
   const [busy, setBusy] = createSignal(false);
   const [error, setError] = createSignal<string>();
   let view: AgenticViewOperations | undefined;
@@ -41,15 +43,17 @@ export function BasicProfileAccess(props: {
     untrack(() => void refresh());
   });
   onCleanup(() => { disposed = true; generation += 1; request?.abort(); releaseView(); props.onBusyChange?.(false); });
-  const selection = (): LegacyModelOnlyRunAuthorityInput => ({
+  const selection = (withFiles: boolean): LegacyModelOnlyRunAuthorityInput => ({
     agentProviderId: props.profile.agentProviderId, expectedAgentProviderPluginId: props.profile.agentProviderPluginId,
     modelProviderId: props.profile.modelProviderId, expectedModelProviderPluginId: props.profile.modelProviderPluginId,
-    modelId: props.profile.modelId, executionProfile: files()
+    modelId: props.profile.modelId, executionProfile: withFiles
       ? "agent.run.single_move.conversation_history.contextual.v1"
       : "agent.run.single_move.conversation_history.model_only.v1",
   });
+  const selections = () => (files() && !props.inputScope ? [false, true] : [files()]).map(selection);
   const complete = (value: ModelOnlyRunAuthority) => ["leaf_model", "conversation_history"].every(kind => value.requiredGrants.some(item => item.kind === kind));
-  const allowed = () => !!review() && complete(review()!) && review()!.conjunctionActive && review()!.requiredGrants.every(item => item.state === "active");
+  const isAllowed = (value: Review) => complete(value.authority) && value.authority.conjunctionActive && value.authority.requiredGrants.every(item => item.state === "active");
+  const allowed = () => !error() && !busy() && !!review()?.length && review()!.every(isAllowed);
   createEffect(() => {
     const result: ProfileAccessReview = {
       presetId: props.profile.presetId, presetRevision: props.profile.revision,
@@ -58,24 +62,31 @@ export function BasicProfileAccess(props: {
     };
     untrack(() => props.onAccessReview?.(result));
   });
-  async function inspect(operations: AgenticViewOperations, exact: LegacyModelOnlyRunAuthorityInput, profile: CompositionPreset, signal: AbortSignal) {
-    const catalog = await operations.listModelOnlyCompositionPresets({ signal });
+  async function inspect(operations: AgenticViewOperations, exacts: readonly LegacyModelOnlyRunAuthorityInput[], profile: CompositionPreset, signal: AbortSignal): Promise<readonly Review[]> {
+    const catalog = await withDeadline(operations.listModelOnlyCompositionPresets({ signal }), 8_000, "Read Basic profile");
+    if (signal.aborted) throw new Error("cancelled review");
+    const exact = exacts[0]!;
     const current = catalog.presets.find(item => item.presetId === profile.presetId);
     if (!current || current.revision !== profile.revision || current.availability !== "available" ||
       current.agentProviderId !== exact.agentProviderId || current.agentProviderPluginId !== exact.expectedAgentProviderPluginId ||
       current.modelProviderId !== exact.modelProviderId || current.modelProviderPluginId !== exact.expectedModelProviderPluginId || current.modelId !== exact.modelId) throw new Error("stale destination");
-    const authority = await operations.inspectModelOnlyRunAuthority({ selection: exact, signal });
-    if (!complete(authority)) throw new Error("incomplete destination authority");
-    return authority;
+    const reviews: Review[] = [];
+    for (const selection of exacts) {
+      if (signal.aborted) throw new Error("cancelled review");
+      const authority = await withDeadline(operations.inspectModelOnlyRunAuthority({ selection, signal }), 8_000, "Review Basic permissions");
+      if (!complete(authority) || authority.executionProfile !== selection.executionProfile) throw new Error("incomplete destination authority");
+      reviews.push({ selection, authority });
+    }
+    return reviews;
   }
   async function refresh() {
     const operations = view;
     if (!operations || busy()) return;
     const current = ++generation; request?.abort(); const active = request = new AbortController();
-    const exact = selection(), profile = props.profile;
+    const exact = selections(), profile = props.profile;
     working(true); setReview(undefined); setError(undefined);
     try {
-      const value = await withDeadline(inspect(operations, exact, profile, active.signal), 8_000, "Basic profile access");
+      const value = await inspect(operations, exact, profile, active.signal);
       if (!disposed && current === generation && !active.signal.aborted) setReview(value);
     } catch { active.abort(); if (!disposed && current === generation) setError("This exact destination could not be reviewed. Refresh profiles if it changed, then reopen its details."); }
     finally { if (!disposed && current === generation) working(false); }
@@ -84,19 +95,28 @@ export function BasicProfileAccess(props: {
     const operations = view, displayed = review();
     if (!operations || !displayed || busy() || allowed()) return;
     const current = ++generation; request?.abort(); const active = request = new AbortController();
-    const exact = selection(), profile = props.profile;
+    const exact = selections(), profile = props.profile;
     working(true); setError(undefined);
     try {
-      const latest = await withDeadline(inspect(operations, exact, profile, active.signal), 8_000, "Confirm Basic profile access");
+      let latest = await inspect(operations, exact, profile, active.signal);
       if (disposed || current !== generation || active.signal.aborted) return;
-      if (latest.bindingDigest !== displayed.bindingDigest || JSON.stringify(latest.requiredGrants.map(item => [item.kind, item.authorityScopeSchemaId, item.authorityScopeDigest])) !== JSON.stringify(displayed.requiredGrants.map(item => [item.kind, item.authorityScopeSchemaId, item.authorityScopeDigest]))) {
+      if (reviewIdentity(latest) !== reviewIdentity(displayed)) {
         setReview(latest); setError("The destination’s exact permissions changed. Review the updated recipient before allowing access."); return;
       }
-      await withDeadline(operations.grantModelOnlyRunAuthority({ selection: exact, signal: active.signal }), 12_000, "Allow Basic profile access");
-      if (disposed || current !== generation || active.signal.aborted) return;
-      // Confirm through an ordinary read. Never repeat a grant after uncertainty.
-      const confirmed = await withDeadline(inspect(operations, exact, profile, active.signal), 8_000, "Confirm allowed access");
-      if (!disposed && current === generation && !active.signal.aborted) setReview(confirmed);
+      setReview(latest);
+      for (let index = 0; index < latest.length; index += 1) {
+        if (isAllowed(latest[index]!)) continue;
+        await withDeadline(operations.grantModelOnlyRunAuthority({ selection: latest[index]!.selection, signal: active.signal }), 12_000, "Allow Basic profile access");
+        if (disposed || current !== generation || active.signal.aborted) return;
+        // Confirm each outcome before another exact grant. Uncertainty stops the batch.
+        const confirmed = await inspect(operations, exact, profile, active.signal);
+        if (disposed || current !== generation || active.signal.aborted) return;
+        setReview(confirmed);
+        if (reviewIdentity(confirmed) !== reviewIdentity(latest) || !isAllowed(confirmed[index]!)) {
+          setError("Access could not be confirmed. Refresh this review before allowing remaining permissions."); return;
+        }
+        latest = confirmed;
+      }
     } catch { active.abort(); if (!disposed && current === generation) { setReview(undefined); setError("Access could not be confirmed. Refresh this review to inspect current permissions; the command was not repeated."); } }
     finally { if (!disposed && current === generation) working(false); }
   }
@@ -111,18 +131,23 @@ export function BasicProfileAccess(props: {
     <Show when={!props.inputScope} fallback={<p><strong>Conversation input: {inputLabel()}</strong></p>}>
       <ProfileSelect label="Conversation input" value={files() ? "files" : "text"} disabled={busy()} options={[{ value: "text", label: "Text" }, { value: "files", label: "Text and selected files" }]} onChange={value => setFiles(value === "files")} />
     </Show>
-    <p class="profile-wizard__hint">Messages with files and messages without files need separate conversation permissions. Allowing one does not allow the other.</p>
+    <Show when={files() && !props.inputScope}><p class="profile-wizard__hint">The permissions below cover messages both with and without selected files.</p></Show>
     <p class="profile-wizard__hint">The selected model receives your message and bounded conversation history{files() ? ", including the files selected for the prompt" : ""}.</p>
     <Show when={error()}>{message => <UiAlert severity="warning">{message()}</UiAlert>}</Show>
     <Show when={review()}>{value => <>
       <UiKeyValueTable label="Basic destination access" compact>
-        <tr><th scope="row">Model provider</th><td>{value().modelProviderId}</td></tr>
-        <tr><th scope="row">Model</th><td>{value().modelId}</td></tr>
-        <tr><th scope="row">Data destination</th><td>{value().dataEgressClass}</td></tr>
-        <For each={value().requiredGrants}>{grant => <tr><th scope="row">{grant.kind === "leaf_model" ? "Model access" : "Conversation context"}</th><td>{grant.state === "active" ? "Allowed" : "Needs permission"}</td></tr>}</For>
+        <tr><th scope="row">Model provider</th><td>{value()[0]!.authority.modelProviderId}</td></tr>
+        <tr><th scope="row">Model</th><td>{value()[0]!.authority.modelId}</td></tr>
+        <tr><th scope="row">Data destination</th><td>{value()[0]!.authority.dataEgressClass}</td></tr>
+        <For each={value()}>{(item, index) => <For each={item.authority.requiredGrants.filter(grant => index() === 0 || grant.kind === "conversation_history")}>{grant => <tr><th scope="row">{grant.kind === "leaf_model" ? "Model access" : value().length > 1 ? `Conversation context · ${index() ? "With selected files" : "Text"}` : "Conversation context"}</th><td>{grant.state === "active" ? "Allowed" : "Needs permission"}</td></tr>}</For>}</For>
       </UiKeyValueTable>
       <Show when={allowed()}><p role="status">Model and conversation access is allowed for {inputLabel()}.</p></Show>
     </>}</Show>
     <Show when={props.actionHost} fallback={<Actions />}>{host => <Portal mount={host()}><Actions /></Portal>}</Show>
   </section>;
+}
+
+function reviewIdentity(reviews: readonly Review[]): string {
+  return JSON.stringify(reviews.map(review => [review.selection, review.authority.bindingDigest,
+    review.authority.requiredGrants.map(({ state: _state, ...scope }) => scope)]));
 }

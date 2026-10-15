@@ -89,6 +89,12 @@ class RoutingSubmissionTests(unittest.TestCase):
             ),
         ):
             self.enterContext(patch(name, return_value=value))
+        self.target_authority = self.enterContext(
+            patch(
+                "branespace.app.services.agents.routing.target_authority.inspect_agent_run_model_authority",
+                return_value=SimpleNamespace(conjunction_active=True),
+            )
+        )
         self.enterContext(
             patch.object(AppRoutingSessionEndpoint, "_profile", return_value=self.profile)
         )
@@ -340,7 +346,7 @@ class RoutingSubmissionTests(unittest.TestCase):
         with (
             patch(
                 "branespace.app.services.agents.routing_profiles.candidates.resolve_routing_candidates",
-                return_value=(SimpleNamespace(record=None),),
+                return_value=(SimpleNamespace(family=self.candidate.family, record=None),),
             ),
             patch.object(
                 self.owner,

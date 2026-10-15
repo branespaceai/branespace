@@ -27,11 +27,11 @@ export function AgentProfileAccess(props: {
   readonly returnLabel?: string;
 }) {
   const [files, setFiles] = createSignal(false);
-  const [review, setReview] = createSignal<Review>();
+  const [review, setReview] = createSignal<readonly Review[]>();
   const [busy, setBusy] = createSignal(false);
   const [error, setError] = createSignal<string>();
   const inputLabel = () => files() ? "Text and selected files" : "Text";
-  const allowed = () => !error() && !busy() && !!review() && authorityIsActiveForExecutionProfile(review()!.authority, review()!.selection.executionProfile);
+  const allowed = () => !error() && !busy() && !!review()?.length && review()!.every(isAllowed);
   let view: AgenticViewOperations | undefined;
   let request: AbortController | undefined;
   let generation = 0;
@@ -58,7 +58,7 @@ export function AgentProfileAccess(props: {
     untrack(() => props.onAccessReview?.(result));
   });
 
-  async function inspect(operations: AgenticViewOperations, saved: SequentialCompositionPreset, withFiles: boolean, signal: AbortSignal): Promise<Review> {
+  async function inspect(operations: AgenticViewOperations, saved: SequentialCompositionPreset, withFiles: boolean, signal: AbortSignal): Promise<readonly Review[]> {
     if (!operations.listSequentialCompositionPresets || saved.family !== "agent.run.composition_preset.sequential_trusted_host.v5") throw new Error("unsupported destination");
     const [companions, catalog] = await withDeadline(Promise.all([
       operations.listModelOnlyCompositionPresets({ signal }), operations.listSequentialCompositionPresets({ signal }),
@@ -68,18 +68,25 @@ export function AgentProfileAccess(props: {
     if (!current || !profileSupportsSequentialRun(current) || current.preset.revision !== saved.revision ||
         current.preset.family !== saved.family || current.preset.computerSelectionId !== saved.computerSelectionId ||
         current.preset.executionProfile !== saved.executionProfile) throw new Error("stale destination");
-    const selection = authoritySelection(current.companion, current.preset, withFiles ? 1 : 0);
-    if (!("conversationAuthorityAgentProviderId" in selection) ||
-        JSON.stringify(selection) !== JSON.stringify(authoritySelection(current.companion, saved, withFiles ? 1 : 0))) throw new Error("changed destination");
-    const authority = await withDeadline(operations.inspectModelOnlyRunAuthority({ selection, signal }), 8_000, "Review Agent permissions");
-    const kinds = ["leaf_model", "conversation_history",
-      ...(selection.memoryMode === "bound" ? ["memory_retention", "memory_embedding"] : []),
-      ...(selection.imageGenerationProviderId ? ["image_generation"] : []),
-      ...(selection.webSearchProviderId ? ["web_search"] : [])];
-    if (authority.executionProfile !== selection.executionProfile || authority.requiredGrants.length !== kinds.length ||
-        kinds.some((kind, index) => authority.requiredGrants[index]?.kind !== kind) ||
-        authority.requiredGrants.some(grant => !("providerId" in grant))) throw new Error("incomplete Agent authority");
-    return { selection, authority };
+    const reviews: Review[] = [];
+    // Each inspection uses the selected storage provider. Avoid competing reads
+    // exhausting the same per-request deadline on a slower local database.
+    for (const attachmentCount of withFiles ? [0, 1] : [0]) {
+      if (signal.aborted) throw new Error("cancelled review");
+      const selection = authoritySelection(current.companion, current.preset, attachmentCount);
+      if (!("conversationAuthorityAgentProviderId" in selection) ||
+          JSON.stringify(selection) !== JSON.stringify(authoritySelection(current.companion, saved, attachmentCount))) throw new Error("changed destination");
+      const authority = await withDeadline(operations.inspectModelOnlyRunAuthority({ selection, signal }), 8_000, "Review Agent permissions");
+      const kinds = ["leaf_model", "conversation_history",
+        ...(selection.memoryMode === "bound" ? ["memory_retention", "memory_embedding"] : []),
+        ...(selection.imageGenerationProviderId ? ["image_generation"] : []),
+        ...(selection.webSearchProviderId ? ["web_search"] : [])];
+      if (authority.executionProfile !== selection.executionProfile || authority.requiredGrants.length !== kinds.length ||
+          kinds.some((kind, index) => authority.requiredGrants[index]?.kind !== kind) ||
+          authority.requiredGrants.some(grant => !("providerId" in grant))) throw new Error("incomplete Agent authority");
+      reviews.push({ selection, authority });
+    }
+    return reviews;
   }
   async function refresh() {
     const operations = view;
@@ -100,18 +107,27 @@ export function AgentProfileAccess(props: {
     const saved = props.profile, withFiles = files();
     working(true); setError(undefined);
     try {
-      const latest = await inspect(operations, saved, withFiles, active.signal);
+      let latest = await inspect(operations, saved, withFiles, active.signal);
       if (disposed || current !== generation || active.signal.aborted) return;
       if (reviewIdentity(latest) !== reviewIdentity(displayed)) {
         setReview(latest); setError("The Agent’s exact permissions changed. Review the updated recipients before allowing access."); return;
       }
-      await withDeadline(operations.grantModelOnlyRunAuthority({ selection: latest.selection, signal: active.signal }), 12_000, "Allow Agent permissions");
-      if (disposed || current !== generation || active.signal.aborted) return;
-      // Read back the outcome; an uncertain grant is never automatically repeated.
-      const confirmed = await inspect(operations, saved, withFiles, active.signal);
-      if (!disposed && current === generation && !active.signal.aborted) {
+      setReview(latest);
+      for (let index = 0; index < latest.length; index += 1) {
+        if (isAllowed(latest[index]!)) continue;
+        await withDeadline(operations.grantModelOnlyRunAuthority({ selection: latest[index]!.selection, signal: active.signal }), 12_000, "Allow Agent permissions");
+        if (disposed || current !== generation || active.signal.aborted) return;
+        // Read back every outcome before another exact grant; uncertainty stops the batch.
+        const confirmed = await inspect(operations, saved, withFiles, active.signal);
+        if (disposed || current !== generation || active.signal.aborted) return;
         setReview(confirmed);
-        if (reviewIdentity(confirmed) !== reviewIdentity(latest)) setError("The Agent’s permissions changed while confirming access. Refresh and review the current recipients.");
+        if (reviewIdentity(confirmed) !== reviewIdentity(latest)) {
+          setError("The Agent’s permissions changed while confirming access. Refresh and review the current recipients."); return;
+        }
+        if (!isAllowed(confirmed[index]!)) {
+          setError("Access could not be confirmed. Refresh this review before allowing remaining permissions."); return;
+        }
+        latest = confirmed;
       }
     } catch { active.abort(); if (!disposed && current === generation) { setReview(undefined); setError("Access could not be confirmed. Refresh this review to inspect current permissions; the command was not repeated."); } }
     finally { if (!disposed && current === generation) { working(false); (allowed() && returnButton ? returnButton : heading)?.focus(); } }
@@ -130,14 +146,15 @@ export function AgentProfileAccess(props: {
     <h3 ref={heading} tabIndex={-1}>Destination permissions</h3>
     <p>Review the recipients used by this Agent. Allowing access does not start a turn.</p>
     <ProfileSelect label="Conversation input" value={files() ? "files" : "text"} disabled={busy()} options={[{ value: "text", label: "Text" }, { value: "files", label: "Text and selected files" }]} onChange={value => setFiles(value === "files")} />
-    <p class="profile-wizard__hint">The model receives your message and bounded conversation history{files() ? ", including the files selected for the prompt" : ""}. Text and selected files need a separate conversation permission from text alone.</p>
+    <p class="profile-wizard__hint">The model receives your message and bounded conversation history{files() ? ", including the files selected for the prompt" : ""}.</p>
+    <Show when={files()}><p class="profile-wizard__hint">The permissions below cover messages both with and without selected files.</p></Show>
     <Show when={props.profile.memoryMode === "bound"}><p class="profile-wizard__hint">Memory processing uses the recipients below for collection {props.profile.memoryScopeId}.</p></Show>
     <p class="profile-wizard__hint">Configured native tools receive image-generation requests or Web-search queries. Computer actions and other effects retain their normal run-time approvals.</p>
     <Show when={error()}>{message => <UiAlert severity="warning">{message()}</UiAlert>}</Show>
     <Show when={review()}>{value => <>
       <UiKeyValueTable label="Agent destination access" compact>
-        <For each={value().authority.requiredGrants}>{grant => <tr>
-          <th scope="row">{grant.kind === "leaf_model" ? "Model access" : authorityGrantLabel(grant.kind)}</th>
+        <For each={displayGrants(value())}>{({ grant, label }) => <tr>
+          <th scope="row">{label}</th>
           <td><Show when={"providerId" in grant ? grant : undefined}>{recipient => <>
             <strong>{providerDisplayName(recipient().providerId, recipient().providerPluginId)} · {recipient().modelId}</strong><br />
             <span>{egressLabel(recipient().dataEgressClass)} · High risk</span><br />
@@ -146,7 +163,7 @@ export function AgentProfileAccess(props: {
       </UiKeyValueTable>
       <Show when={allowed()}><p role="status">Access is allowed for {inputLabel()}. Individual actions may still need approval.</p></Show>
       <ProfileDisclosure title="Exact permission identities"><UiKeyValueTable label="Exact Agent permission identities" compact>
-        <For each={value().authority.requiredGrants}>{grant => <tr><th scope="row">{authorityGrantLabel(grant.kind)}</th><td>
+        <For each={displayGrants(value())}>{({ grant, label }) => <tr><th scope="row">{label}</th><td>
           <Show when={"providerId" in grant ? grant : undefined}>{recipient => <>{recipient().providerId}<br />{recipient().providerPluginId}<br /></>}</Show>
           {grant.authorityScopeSchemaId}<br /><code>{grant.authorityScopeDigest}</code>
         </td></tr>}</For>
@@ -156,9 +173,24 @@ export function AgentProfileAccess(props: {
   </section>;
 }
 
-function reviewIdentity(review: Review): string {
-  return JSON.stringify([review.selection, review.authority.bindingDigest,
-    review.authority.requiredGrants.map(({ state: _state, ...scope }) => scope)]);
+function reviewIdentity(reviews: readonly Review[]): string {
+  return JSON.stringify(reviews.map(review => [review.selection, review.authority.bindingDigest,
+    review.authority.requiredGrants.map(({ state: _state, ...scope }) => scope)]));
+}
+
+function isAllowed(review: Review): boolean {
+  return authorityIsActiveForExecutionProfile(review.authority, review.selection.executionProfile);
+}
+
+function displayGrants(reviews: readonly Review[]) {
+  const seen = new Set<string>();
+  return reviews.flatMap((review, index) => review.authority.requiredGrants.flatMap(grant => {
+    const identity = JSON.stringify([grant.kind, grant.authorityScopeSchemaId, grant.authorityScopeDigest, grant.state]);
+    if (grant.kind !== "conversation_history" && seen.has(identity)) return [];
+    seen.add(identity);
+    const label = grant.kind === "leaf_model" ? "Model access" : authorityGrantLabel(grant.kind);
+    return [{ grant, label: grant.kind === "conversation_history" && reviews.length > 1 ? `${label} · ${index ? "With selected files" : "Text"}` : label }];
+  }));
 }
 
 function egressLabel(value: string): string {

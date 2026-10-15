@@ -442,12 +442,14 @@ describe("routing in the existing Composer", () => {
   });
 
   test.each([
+    ["failed", "routing_target_authorization_required", "The selected profile needs permission for this message’s model, conversation context or tools."],
+    ["failed", "routing_target_authorization_unavailable", "The selected profile’s permissions could not be checked."],
     ["failed", "routing_catalog_authorization_required", "The selected profile needs permission to refresh its tools."],
     ["failed", "routing_catalog_tools_changed", "The selected profile’s tools changed."],
     ["failed", "routing_catalog_unavailable", "The selected profile’s tools could not be prepared."],
     ["failed", "routing_catalog_preparation_expired", "The tool check did not finish within its time limit."],
     ["cancelled", "routing_catalog_cancelled", "Tool preparation stopped."],
-  ] as const)("shows known catalog preparation %s/%s with review instead of automatic retry", async (state, reasonCode, message) => {
+  ] as const)("shows known destination preparation %s/%s with review instead of automatic retry", async (state, reasonCode, message) => {
     const operations = routing(), open = vi.fn(async () => "closed" as const);
     operations.submit.mockResolvedValue({ ...receipt(state), reasonCode });
     const { host, operations: all } = await renderAgentic({ routing: operations, onOpenRoutingProfileDetails: open });

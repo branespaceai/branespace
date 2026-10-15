@@ -97,7 +97,7 @@ describe("Basic destination independent authority", () => {
     button(allow).click(); await vi.waitFor(() => expect(view.grantModelOnlyRunAuthority).toHaveBeenCalledOnce());
     expect(view.grantModelOnlyRunAuthority.mock.calls[0]![0].selection.executionProfile).toBe("agent.run.single_move.conversation_history.contextual.v1");
   });
-  test("a files approval names its exact scope and leaves text conversation access missing", async () => {
+  test("Text and selected files explicitly approves both exact conversation scopes", async () => {
     const { view, host } = fixture();
     const onAccessReview = vi.fn();
     mount(() => <BasicProfileAccess profile={profile} host={host} onAccessReview={onAccessReview} />); await ready();
@@ -107,16 +107,35 @@ describe("Basic destination independent authority", () => {
     await vi.waitFor(() => expect(document.body.textContent).toContain("Model and conversation access is allowed for Text and selected files."));
     expect(onAccessReview).toHaveBeenLastCalledWith(expect.objectContaining({ scope: "text_and_files", state: "allowed" }));
     chooseProfileOption(profileControl(document.body, "Conversation input"), "text");
-    await vi.waitFor(() => expect(button(allow).disabled).toBe(false));
-    expect(document.body.textContent).not.toContain("access is allowed");
-    expect(onAccessReview).toHaveBeenLastCalledWith(expect.objectContaining({ scope: "text", state: "needs_permission" }));
-    expect(view.grantModelOnlyRunAuthority).toHaveBeenCalledOnce();
+    await vi.waitFor(() => expect(document.body.textContent).toContain("Model and conversation access is allowed for Text."));
+    expect(onAccessReview).toHaveBeenLastCalledWith(expect.objectContaining({ scope: "text", state: "allowed" }));
+    expect(view.grantModelOnlyRunAuthority.mock.calls.map(([input]) => input.selection.executionProfile)).toEqual([
+      "agent.run.single_move.conversation_history.model_only.v1",
+      "agent.run.single_move.conversation_history.contextual.v1",
+    ]);
   });
   test("a changed saved destination refuses the grant before invoking it", async () => {
     const { view, host } = fixture(); mount(() => <BasicProfileAccess profile={profile} host={host} />); await ready();
     view.listModelOnlyCompositionPresets.mockResolvedValue({ defaultPresetId: null, presets: [{ ...profile, revision: "r2" }] });
     button(allow).click(); await vi.waitFor(() => expect(document.body.textContent).toContain("Access could not be confirmed"));
     expect(view.grantModelOnlyRunAuthority).not.toHaveBeenCalled();
+  });
+  test("an exact file-message review requested by a caller remains limited to that input", async () => {
+    const { host, view } = fixture();
+    mount(() => <BasicProfileAccess profile={profile} host={host} inputScope="text_and_files" />);
+    await ready(); button(allow).click();
+    await vi.waitFor(() => expect(document.body.textContent).toContain("access is allowed"));
+    expect(view.grantModelOnlyRunAuthority).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ selection: expect.objectContaining({ executionProfile: "agent.run.single_move.conversation_history.contextual.v1" }) }));
+  });
+  test("an uncertain first permission stops before another input scope is granted", async () => {
+    const { host, view } = fixture();
+    view.grantModelOnlyRunAuthority.mockRejectedValue(new Error("unknown"));
+    mount(() => <BasicProfileAccess profile={profile} host={host} />); await ready();
+    chooseProfileOption(profileControl(document.body, "Conversation input"), "files");
+    await vi.waitFor(() => expect(button(allow).disabled).toBe(false)); button(allow).click();
+    await vi.waitFor(() => expect(document.body.textContent).toContain("command was not repeated"));
+    expect(view.grantModelOnlyRunAuthority).toHaveBeenCalledOnce();
+    expect(document.body.textContent).not.toContain("access is allowed");
   });
   test("changed exact permission scopes require a fresh explicit decision", async () => {
     const { view, host } = fixture(); mount(() => <BasicProfileAccess profile={profile} host={host} />); await ready();

@@ -12,6 +12,9 @@ from branespace.app.services.agents.routing.invocation import RoutingInvocationR
 from branespace.app.services.agents.routing_profiles.candidates import resolve_routing_candidates
 from branespace.app.services.agents.routing_profiles.errors import RoutingProfileConflict
 from branespace.app.services.agents.routing_profiles.service import RoutingProfiles
+from branespace.app.services.agents.runs.core.model_authority import (
+    AgentRunModelAuthorityUnavailable,
+)
 from branespace.app.services.agents.sequential_presets import (
     create_sequential_agent_run_composition_preset_v5,
 )
@@ -168,6 +171,41 @@ class NativeRoutingDestinationTests(unittest.TestCase):
             session.read_snapshot(),
         ):
             self.assertTrue(session.routing_attempts.get(final["attempt_id"]).used_fallback)
+
+    def test_missing_text_context_never_accepts_turn_or_uses_another_destination(self):
+        self.f.target_authority.return_value = SimpleNamespace(conjunction_active=False)
+        self.submit()
+        final = self.f.wait()
+        self.assertEqual("failed", final["state"])
+        self.assertEqual("routing_target_authorization_required", final["reason_code"])
+        self.assertEqual(self.target.preset_id, final["selected_target"]["preset_id"])
+        self.assertIsNone(final["submission"])
+        self.assertEqual((), self.f.service.get_session(session_id=self.f.session).turns)
+        self.presenter.assert_not_called()
+        selection = self.f.target_authority.call_args.kwargs
+        self.assertEqual(
+            AGENT_SESSION_SEQUENTIAL_TOOLS_EXECUTION_PROFILE, selection["execution_profile"]
+        )
+        self.assertEqual("example-model", selection["model_id"])
+        self.assertEqual("image-model", selection["image_generation_model_id"])
+        self.assertEqual("search-model", selection["web_search_model_id"])
+        self.assertEqual(
+            "ai.example.agent.default", selection["conversation_authority_agent_provider_id"]
+        )
+        replay = self.submit()
+        self.assertEqual("failed", replay.json()["state"])
+        self.assertEqual(1, len(self.f.calls))
+        self.f.target_authority.assert_called_once()
+
+    def test_unreadable_authority_is_not_reported_as_a_missing_permission(self):
+        self.f.target_authority.side_effect = AgentRunModelAuthorityUnavailable("private detail")
+        self.submit()
+        final = self.f.wait()
+        self.assertEqual("failed", final["state"])
+        self.assertEqual("routing_target_authorization_unavailable", final["reason_code"])
+        self.assertIsNone(final["submission"])
+        self.assertEqual((), self.f.service.get_session(session_id=self.f.session).turns)
+        self.presenter.assert_not_called()
 
     def test_response_operators_are_captured_without_creating_function_tool_authority(self):
         self.f.command["response_construction"] = dict(

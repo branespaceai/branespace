@@ -652,7 +652,7 @@ function formatMessageTime(timestamp: string): string {
 function assistantFallback(turn: AgentSessionTurn): string {
   if (turn.state === "failed" && turn.reasonCode === "conversation_context_unavailable") {
     return "This attempt stopped before the agent ran because its conversation context could not be prepared. " +
-      "Review the current profile authorization, then submit your message again. " +
+      "Check the profile’s permissions and local context availability before submitting again. " +
       "This notice records the earlier attempt; granting permission does not rerun it.";
   }
   if (

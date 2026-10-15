@@ -96,6 +96,19 @@ async function openDestination() {
   return origin;
 }
 describe("router destination review round trip", () => {
+  test("ordinary Agent details keep Allow and Done outside the scrolling permission list", async () => {
+    const { setRequest, view } = fixture(); setRequest(undefined);
+    await vi.waitFor(() => expect(button(`View details for ${NATIVE.displayName}`).disabled).toBe(false));
+    button(`View details for ${NATIVE.displayName}`).click();
+    await vi.waitFor(() => expect(button("Allow model, context and native tools").disabled).toBe(false));
+    const approve = button("Allow model, context and native tools");
+    expect(approve.closest(".profile-access-footer")).not.toBeNull();
+    expect(button("Done").closest(".profile-access-footer")).not.toBeNull();
+    expect(document.body.querySelector('[aria-label="Agent permissions"]')?.contains(approve)).toBe(false);
+    expect(view.grantModelOnlyRunAuthority).not.toHaveBeenCalled();
+    button("Done").click();
+    expect(document.body.querySelector('[aria-label="Agent permissions"]')).toBeNull();
+  });
   test.each(["text", "files"])("native Agent %s permissions open in the shared footer and return the exact scope to the router", async scope => {
     const { view, routing, grants } = fixture();
     await vi.waitFor(() => expect(button(`Review permissions for ${NATIVE.displayName}`).disabled).toBe(false));
@@ -115,7 +128,7 @@ describe("router destination review round trip", () => {
     button("Back to router").click(); await vi.waitFor(() => expect(document.activeElement).toBe(origin));
     expect(origin.closest("li")?.textContent).toContain("Allowed at last review");
     expect(origin.closest("li")?.textContent).toContain(`${scope === "files" ? "Text and selected files" : "Text"} · Model, context and native tools`);
-    expect(view.grantModelOnlyRunAuthority).toHaveBeenCalledOnce(); expect(grants.authorizeFunctionToolGrants).not.toHaveBeenCalled();
+    expect(view.grantModelOnlyRunAuthority).toHaveBeenCalledTimes(scope === "files" ? 2 : 1); expect(grants.authorizeFunctionToolGrants).not.toHaveBeenCalled();
     expect(routing.authorize).not.toHaveBeenCalled(); expect(routing.replaceProfile).not.toHaveBeenCalled();
   });
   test("repairing a destination reviews saved permissions, then marks the original router candidate changed", async () => {
@@ -207,7 +220,7 @@ describe("router destination review round trip", () => {
     expect(view.grantModelOnlyRunAuthority).toHaveBeenCalledOnce();
     expect(document.body.textContent).not.toContain("private failure");
   });
-  test("reports the reviewed file scope without claiming text-only access", async () => {
+  test("reports both reviewed input modes after the combined explicit approval", async () => {
     const { view } = fixture(); const origin = await openDestination();
     chooseProfileOption(profileControl(document.body, "Conversation input"), "files");
     await vi.waitFor(() => expect(button("Allow model and conversation access").disabled).toBe(false));
@@ -216,7 +229,10 @@ describe("router destination review round trip", () => {
     button("Back to router").click();
     expect(origin.closest("li")?.textContent).toContain("Text and selected files · Model and conversation access");
     expect(origin.closest("li")?.textContent).toContain("Allowed at last review");
-    expect(view.grantModelOnlyRunAuthority.mock.calls[0]![0].selection.executionProfile).toBe("agent.run.single_move.conversation_history.contextual.v1");
+    expect(view.grantModelOnlyRunAuthority.mock.calls.map(([input]) => input.selection.executionProfile)).toEqual([
+      "agent.run.single_move.conversation_history.model_only.v1",
+      "agent.run.single_move.conversation_history.contextual.v1",
+    ]);
   });
   test("Agent permissions report their confirmed receipt and return to the same router", async () => {
     const { grants } = fixture();

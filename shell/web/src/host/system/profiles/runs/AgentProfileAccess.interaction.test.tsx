@@ -71,6 +71,63 @@ describe("native Agent destination permissions", () => {
     expect(view.inspectModelOnlyRunAuthority).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ selection: expect.objectContaining({ modelId: profile.modelId, modelProviderId: profile.modelProviderId }) }));
     expect(view.grantModelOnlyRunAuthority).not.toHaveBeenCalled();
   });
+  test("Text and selected files explicitly reviews and allows both input modes", async () => {
+    const { host, view } = fixture();
+    mount(() => <AgentProfileAccess profile={profile} host={host} />); await ready();
+    chooseProfileOption(profileControl(document.body, "Conversation input"), "files");
+    await vi.waitFor(() => expect(button(allow).disabled).toBe(false));
+    expect(document.body.textContent).toContain("both with and without selected files");
+    expect(view.grantModelOnlyRunAuthority).not.toHaveBeenCalled();
+    button(allow).click();
+    await vi.waitFor(() => expect(document.body.textContent).toContain("Access is allowed for Text and selected files."));
+    expect(view.grantModelOnlyRunAuthority.mock.calls.map(([input]) => input.selection.executionProfile)).toEqual([
+      "agent.run.sequential.conversation_tools_trusted_host.v4",
+      "agent.run.sequential.conversation_contextual_tools_trusted_host.v5",
+    ]);
+    chooseProfileOption(profileControl(document.body, "Conversation input"), "text");
+    await vi.waitFor(() => expect(document.body.textContent).toContain("Access is allowed for Text."));
+    expect(view.grantModelOnlyRunAuthority).toHaveBeenCalledTimes(2);
+  });
+  test("an existing files-only grant does not pretend text access is allowed or silently add it", async () => {
+    const { host, view, granted } = fixture();
+    granted.add("agent.run.sequential.conversation_contextual_tools_trusted_host.v5");
+    mount(() => <AgentProfileAccess profile={profile} host={host} />); await ready();
+    chooseProfileOption(profileControl(document.body, "Conversation input"), "files");
+    await vi.waitFor(() => expect(button(allow).disabled).toBe(false));
+    expect(document.body.textContent).not.toContain("Access is allowed");
+    expect(view.grantModelOnlyRunAuthority).not.toHaveBeenCalled();
+    button(allow).click();
+    await vi.waitFor(() => expect(document.body.textContent).toContain("Access is allowed for Text and selected files."));
+    expect(view.grantModelOnlyRunAuthority).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ selection: expect.objectContaining({ executionProfile: "agent.run.sequential.conversation_tools_trusted_host.v4" }) }));
+  });
+  test.each(["first", "second"])("an uncertain %s grant stops the combined review without replay", async uncertain => {
+    const { host, view } = fixture();
+    const grant = view.grantModelOnlyRunAuthority.getMockImplementation()!;
+    view.grantModelOnlyRunAuthority.mockImplementation(async input => {
+      const text = input.selection.executionProfile === "agent.run.sequential.conversation_tools_trusted_host.v4";
+      if (text === (uncertain === "first")) throw new Error("uncertain fixture outcome");
+      return grant(input);
+    });
+    mount(() => <AgentProfileAccess profile={profile} host={host} />); await ready();
+    chooseProfileOption(profileControl(document.body, "Conversation input"), "files");
+    await vi.waitFor(() => expect(button(allow).disabled).toBe(false)); button(allow).click();
+    await vi.waitFor(() => expect(document.body.textContent).toContain("command was not repeated"));
+    expect(view.grantModelOnlyRunAuthority).toHaveBeenCalledTimes(uncertain === "first" ? 1 : 2);
+    expect(document.body.textContent).not.toContain("Access is allowed");
+  });
+  test("scope drift after the first confirmation stops before granting the second scope", async () => {
+    const { host, view, granted } = fixture();
+    const inspect = view.inspectModelOnlyRunAuthority.getMockImplementation()!;
+    view.inspectModelOnlyRunAuthority.mockImplementation(async input => ({
+      ...await inspect(input), bindingDigest: granted.size ? "changed-after-first-grant" : "original-binding",
+    }));
+    mount(() => <AgentProfileAccess profile={profile} host={host} />); await ready();
+    chooseProfileOption(profileControl(document.body, "Conversation input"), "files");
+    await vi.waitFor(() => expect(button(allow).disabled).toBe(false)); button(allow).click();
+    await vi.waitFor(() => expect(document.body.textContent).toContain("permissions changed while confirming access"));
+    expect(view.grantModelOnlyRunAuthority).toHaveBeenCalledOnce();
+    expect(document.body.textContent).not.toContain("Access is allowed");
+  });
   test.each(["missing", "changed", "unavailable", "ambiguous companion", "historical"])("a %s destination cannot acquire authority", async scenario => {
     const { host, view } = fixture();
     if (scenario === "missing") view.listSequentialCompositionPresets.mockResolvedValue({ defaultPresetId: null, presets: [] });
@@ -163,5 +220,21 @@ describe("native Agent destination permissions", () => {
     expect(document.body.textContent).toContain("This Agent could not be reviewed");
     await vi.advanceTimersByTimeAsync(1_000);
     expect(view.inspectModelOnlyRunAuthority).not.toHaveBeenCalled(); expect(view.grantModelOnlyRunAuthority).not.toHaveBeenCalled();
+  });
+  test("combined review serializes slow authority reads with a separate budget for each", async () => {
+    vi.useFakeTimers(); const { host, view } = fixture();
+    view.inspectModelOnlyRunAuthority.mockImplementation(({ selection }) => new Promise(resolve => window.setTimeout(() => resolve({ ...authority, executionProfile: selection.executionProfile }), 7_500)));
+    mount(() => <AgentProfileAccess profile={profile} host={host} />);
+    await vi.advanceTimersByTimeAsync(7_500);
+    chooseProfileOption(profileControl(document.body, "Conversation input"), "files");
+    await vi.advanceTimersByTimeAsync(0);
+    expect(view.inspectModelOnlyRunAuthority).toHaveBeenCalledTimes(2);
+    await vi.advanceTimersByTimeAsync(7_500);
+    expect(view.inspectModelOnlyRunAuthority).toHaveBeenCalledTimes(3);
+    await vi.advanceTimersByTimeAsync(7_500);
+    expect(button(allow).disabled).toBe(false);
+    expect(document.body.textContent).toContain("Conversation context · Text");
+    expect(document.body.textContent).toContain("Conversation context · With selected files");
+    expect(document.body.textContent).not.toContain("could not be reviewed");
   });
 });

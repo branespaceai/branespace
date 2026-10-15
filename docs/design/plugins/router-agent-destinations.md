@@ -202,3 +202,81 @@ relaxed as part of this repair. The structure checker passed the changed `runs`,
 an unchanged 1,023-line `FunctionToolProfileEditor.interaction.test.tsx`, also
 1,023 lines at HEAD. Diff checking passed. No exhaustive suite, backend behavioral
 suite, real-provider run or release qualification was performed for this repair.
+
+## Text and selected-file permission repair (2026-10-15, R&D)
+
+A live routed weather/image request selected the correct native Agent, then
+failed before its first model call with `conversation_context_unavailable`.
+Read-only inspection through the development home's admitted Oracle storage
+provider showed that context selection and history materialization succeeded.
+The model, Memory and native-tool grants were active. The missing requirement
+was the exact **text-only** conversation-context grant: the owner had approved
+the contextual file-message scope, whose UI misleadingly said **Text and
+selected files** without also reviewing ordinary text messages.
+
+Basic Inference and native Agent details now make that combined choice review
+both exact scopes. Each conversation requirement is shown separately; shared
+recipients are not repeated. Explicit Allow checks the displayed identities,
+grants only missing scopes and confirms the complete review after each command.
+Identity drift or an uncertain outcome stops the batch without retrying. Existing
+file-only grants do not silently become text grants. A caller requesting one
+exact Basic input scope continues to review only that scope. Settings details
+now use the same fixed action footer as router-initiated reviews, so long lists
+cannot push the Allow action out of view.
+
+The router also inspects the selected destination's ordinary authority before
+accepting its turn. A missing permission returns a closed, draft-preserving
+refusal with a review action; an unreadable authority result has a distinct
+message. Neither falls back, replays classification nor creates a failed Agent
+turn. The worker still validates exact authority at execution. Function-tool
+destinations retain their existing initial-review owner. This implements
+ADR-171's existing pre-submission admission requirement; it changes no authority
+scope or grant semantics and needs no architecture amendment.
+
+Live browser inspection exposed near-deadline concurrent authority reads. The
+combined review now inspects its scopes sequentially, each with its own bounded
+budget; a live combined review returned both scopes successfully (about 5.2 and
+6.4 seconds for the authority responses). This removes competition introduced by
+the combined UI, not a claim that underlying Oracle read latency is resolved.
+
+Verification from the repository root:
+
+```sh
+.venv/bin/python -m unittest tests.integration.agents.routing.test_native_destinations tests.integration.agents.routing.test_submission -q
+.venv/bin/python -m unittest tests.architecture.conversations.test_accepted_profile_routing_adr tests.architecture.repository.test_import_and_core_boundaries tests.architecture.application.test_service_and_cli_layout_boundaries -q
+PYTHONPATH=. .venv/bin/python /private/tmp/branespace-context-rehearsal.py
+```
+
+The routing tests passed **26** checks and architecture tests passed **67**.
+The disposable rehearsal first proved that a file-only grant cannot accept a
+text turn and that repeating the same request does not invoke classification
+again. After explicitly granting text access in the fixture, a new submission
+completed ordinary history preparation with real exact-authority revalidation,
+then invoked Web search and image generation and returned a readable PNG. The
+production Agent used local synthetic providers; no real external provider was
+called. Disposable results are under
+`/private/tmp/branespace-context-rehearsal-20261015/`.
+
+From `shell/web`:
+
+```sh
+npm run test:interaction -- src/host/system/profiles/runs/AgentProfileAccess.interaction.test.tsx src/host/system/profiles/runs/BasicProfileAccess.interaction.test.tsx src/host/system/profiles/routing/RoutingDestinationReviews.interaction.test.tsx src/modules/agentic/routing/composer.interaction.test.ts src/host/system/profiles/functionTools/FunctionToolProfilesPanel.interaction.test.tsx
+npm run test:interaction -- src/host/system/profiles/runs/AgentProfileAccess.interaction.test.tsx
+npm run typecheck
+```
+
+All **116 distinct interaction checks** passed: the five-file run passed 115
+checks and found one expectation for the former explanatory wording; the
+corrected Agent file then passed all 23 checks. The footer test failed against
+the old placement and passed after the repair. TypeScript checking and Ruff
+check/format checking of the four affected Python files passed. The structure
+checker passed all seven affected source/test directories. Review covered exact
+scope selection, partial grants, drift, uncertain outcomes, stale revisions,
+slow serial reads, draft preservation, no fallback and no implicit replay.
+
+The development Shell loaded the change and showed the missing text requirement
+and visible footer action. The owner chose to apply that consent personally.
+No live permission, failed attempt or held prompt was changed by this repair.
+The backend preflight is verified in the disposable runtime and loads in the
+development Core on its next normal restart. Exhaustive suites, real-provider
+execution, release qualification and release artifacts were not run.

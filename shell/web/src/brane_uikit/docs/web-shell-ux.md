@@ -101,6 +101,12 @@ review/allow/completion step and one primary next action. Keep exact destination
 risks, Run limits and consent disclosures visible; use standard disclosures for
 existing grants, remembered approvals and profile metadata. An uncertain change
 keeps its warning and explicit review action visible and never shows completion.
+In Basic Inference and native Agent profile details, **Text and selected files**
+reviews both ordinary text messages and messages with selected files. Show each
+conversation permission separately; one explicit Allow action checks and grants
+the missing scopes, confirming each outcome before continuing. An existing
+file-message permission alone never appears to cover ordinary text. Review and
+Allow actions remain in the fixed footer when opened directly from Settings too.
 
 Tool repair continues in the same guided review after **Save and review
 permissions**. Show the changed selections against the saved profile, group them

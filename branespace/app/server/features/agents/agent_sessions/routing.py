@@ -14,6 +14,11 @@ from branespace.app.services.agents.routing.catalog_readiness import (
 from branespace.app.services.agents.routing.inspection import inspect_router_binding
 from branespace.app.services.agents.routing.storage import routing_session
 from branespace.app.services.agents.routing.submission_context import routing_context
+from branespace.app.services.agents.routing.target_authority import (
+    RoutingTargetAuthorityRequired,
+    RoutingTargetAuthorityUnavailable,
+    require_routed_destination_authority,
+)
 from branespace.app.services.agents.sessions.personal.projections import require_session
 from branespace.bootstrap.home.paths import resolve_home
 from branespace.kernel.domain.agents.construction.sequential_response_construction import (
@@ -416,6 +421,23 @@ class AppRoutingSessionEndpoint:
                 and command["read_requests"]
             ):
                 raise ValueError("Selected read delegation requires a function-tool Agent Profile.")
+            try:
+                require_routed_destination_authority(
+                    home=self._home,
+                    plugin_source_roots=self._roots,
+                    mounted_runtime=self._mounted,
+                    storage_provider=self._storage,
+                    selected=selected,
+                    has_attachments=bool(command["attachments"]),
+                )
+            except RoutingTargetAuthorityRequired:
+                self._finish(record.attempt_id, "failed", "routing_target_authorization_required")
+                return
+            except RoutingTargetAuthorityUnavailable:
+                self._finish(
+                    record.attempt_id, "failed", "routing_target_authorization_unavailable"
+                )
+                return
             self.require_surface(**surface)
             if cancellation.is_set() or time.monotonic_ns() >= deadline:
                 self._finish(record.attempt_id, "failed", "routing_dispatch_expired")

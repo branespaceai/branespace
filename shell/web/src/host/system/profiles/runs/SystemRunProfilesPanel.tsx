@@ -704,7 +704,7 @@ export function SystemRunProfilesPanel(props: SystemRunProfilesPanelProps) {
               closeLabel="Close profile details"
               locked={grantBusy()}
               onClose={closeDetails}
-              footer={hasParentNavigation() ? <div class="profile-access-footer" ref={setGrantActionHost} /> : undefined}
+              footer={<div class="profile-access-footer" ref={setGrantActionHost} />}
             >
               <ProfileDetails
                 profile={profile()}
@@ -718,25 +718,15 @@ export function SystemRunProfilesPanel(props: SystemRunProfilesPanelProps) {
                 onAccessReview={detailsNavigation() ? reportAccess : undefined}
                 basicInputScope={setupNavigation() ? "text" : undefined}
                 reviewAfterSave={reviewAfterSave()}
-                grantActionHost={hasParentNavigation() ? grantActionHost() : undefined}
-                onReturn={hasParentNavigation() ? closeDetails : undefined}
-                returnLabel={returnLabel()}
+                grantActionHost={grantActionHost()}
+                onReturn={closeDetails}
+                returnLabel={hasParentNavigation() ? returnLabel() : "Done"}
                 onReviewTools={() => {
                   const current = profile();
                   setDetailsProfile(undefined);
                   openEdit(current, undefined, "tools");
                 }}
               />
-              <Show when={!hasParentNavigation()}><div class="profile-subdialog__actions">
-                <Button variant="secondary"
-                  class="system-action"
-                  type="button"
-                  disabled={grantBusy()}
-                  onClick={closeDetails}
-                >
-                  Done
-                </Button>
-              </div></Show>
             </ProfileDialog>
           )}
         </Show>

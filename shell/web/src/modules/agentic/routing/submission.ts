@@ -215,13 +215,13 @@ export class RoutingTurnController {
     } else if (receipt.state === "failed" || receipt.state === "cancelled") {
       this.#pending = false;
       const elements = this.options.getElements();
-      const catalogFailure = catalogPreparationFailure(receipt);
+      const preparationFailure = destinationPreparationFailure(receipt);
       if (elements) { setRunActionLabel(elements.run, "Send"); renderNotice(elements.result,
-        catalogFailure ?? (receipt.state === "cancelled" ? "Routing stopped. Your draft is preserved."
+        preparationFailure ?? (receipt.state === "cancelled" ? "Routing stopped. Your draft is preserved."
           : receipt.reasonCode === "routing_classifier_max_output_tokens"
             ? "The routing model reached its output limit before choosing a destination. Your draft is preserved."
           : "Routing did not start a turn. Review the routing Profile and its destinations before sending again."), "warning");
-        if (catalogFailure) elements.result.append(this.profileReviewButton());
+        if (preparationFailure) elements.result.append(this.profileReviewButton());
       }
     } else { this.#pending = true; this.renderNotice(); }
     this.options.onChange();
@@ -236,11 +236,15 @@ export class RoutingTurnController {
 }
 
 /** These closed reasons prove ordinary destination submission was not entered. */
-function catalogPreparationFailure(receipt: RoutingSubmission): string | undefined {
+function destinationPreparationFailure(receipt: RoutingSubmission): string | undefined {
   if (receipt.state === "cancelled" && receipt.reasonCode === "routing_catalog_cancelled")
     return "Tool preparation stopped. Your message has not been sent to the selected profile. Your draft is preserved.";
   if (receipt.state !== "failed") return undefined;
   switch (receipt.reasonCode) {
+    case "routing_target_authorization_required":
+      return "The selected profile needs permission for this message’s model, conversation context or tools. Your message has not been sent to the selected profile. Your draft is preserved. Open the routing profile and review that destination’s permissions before sending again.";
+    case "routing_target_authorization_unavailable":
+      return "The selected profile’s permissions could not be checked. Your message has not been sent to the selected profile. Your draft is preserved. Refresh the destination’s permission review before sending again.";
     case "routing_catalog_authorization_required":
       return "The selected profile needs permission to refresh its tools. Your message has not been sent to the selected profile. Review the connection’s Tools setup before continuing.";
     case "routing_catalog_tools_changed":
