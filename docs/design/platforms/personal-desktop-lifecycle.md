@@ -2640,6 +2640,55 @@ passed 51 focused tests. Ruff, formatting, scoped structural budgets and
 disposable fixtures; the real 101-component corpus was checked independently
 against the exact wheel SBOM. Neither result is release qualification.
 
+## Complete-runtime v2 lifecycle — disposable R&D checkpoint (2026-10-15)
+
+The prepared 38-package macOS runtime now passes native app assembly with a
+source-matched v2 Core/Shell pair. Core and Shell both use
+`89967cd14f42b42fad474ec23b515c3368ecc02f`; their runtime source trees are unchanged
+through packaging-tool checkpoint `38b2fc17`. The Shell was prepared offline from
+the verified npm cache in 47.272 seconds. App assembly took 27.525 seconds and
+passed the normal installed verifier before and after relocation. Exact starter
+inventory and runtime file inventory still match after the running rehearsal.
+
+This uses a private compatibility fixture explicitly marked `rehearsal_only`
+and `qualification: not_performed`. The real Shell archive and its build/legal
+provenance were retained without rewriting them. The app is unsigned and was
+not published. None of these observations qualifies the complete desktop
+dependency/legal profile or replaces the existing release gates.
+
+Through the bundled native CLI and real Safari storage page, a new disposable
+home explicitly selected SQLite. PostgreSQL, Oracle and MySQL remained available;
+SQL Server correctly reported the missing Microsoft ODBC Driver 18 prerequisite.
+Bundled local plugin sources and a loopback-only model fixture then supplied
+inference and embedding defaults. The conversation profile's exact local grants
+were authorized. Chrome completed one synthetic conversation through the
+installed Core, and Safari reopened that same persisted exchange.
+
+The normal native background-enable command transferred the foreground instance
+to its own launchd job. A controlled `SIGKILL` of only its verified idle Core
+child recovered to ready state in 2.477 seconds. Both existing browser tabs
+recovered authority without another pairing link, retaining the response.
+Read-back confirmed unchanged instance identity, origin, storage selection,
+both browser bindings and service registration. The normal service-remove
+command then removed the job and registration while retaining instance data;
+native status returned `prepared`, with background startup disabled. The model
+fixture stopped, test tabs closed, and temporary runtime locks were released.
+The separate development home and its running processes were untouched.
+
+Evidence and exact commands are under
+`/private/tmp/branespace-v2-integrated-20261015`, especially
+`shell-preparation-result.json`, `assembly-result.json`, `crash-probe.json`,
+the before/after snapshots and `rehearsal-result.json`. This is disposable
+integration evidence, not canonical release evidence. No product source changed
+in this slice, and no exhaustive product suite was run.
+
+Limits: the initial Safari display appeared blank, and its accessibility tree
+later retained a setup dialog absent from screenshots. Reload restored a
+consistent conversation view; the cause remains unproven. Conversation relevance
+and source-indexing permissions were left ungranted, so complete five-step
+onboarding is not established by this rehearsal. No in-flight crash, sleep/wake,
+logout/reboot, remote database, Windows, or Linux browser scenario was exercised.
+
 ## Remaining work
 
 1. Repeat the installed permission/conversation workflow on a clean machine.
@@ -2647,8 +2696,10 @@ against the exact wheel SBOM. Neither result is release qualification.
    before qualification. Native v2 macOS/Safari Shell preparation now passes;
    Core source/archive construction also passes. The complete macOS desktop
    dependency closure and integrated portable ODBC preparation pass in disposable
-   R&D. The expanded legal profile, complete release assembly and installed
-   integration remain separate.
+   R&D. Source-matched v2 app assembly, conversation, background handoff and idle
+   recovery now pass in disposable installed integration. The expanded legal
+   profile, complete release assembly, remaining onboarding permissions and
+   Safari display investigation remain separate.
 2. Test actual sleep/wake and logout/reboot, and extend repair coverage beyond
    idle-instance crash recovery. Complete the approved download path with real Mac
    signed release assembly, release publication and an integrated rehearsal.
