@@ -36,8 +36,8 @@ from tools.core_release.release import (
     CORE_VERSION,
     DEV_REQUIREMENTS,
     SERVER_REQUIREMENTS,
-    validate_release_inputs,
 )
+from tools.release_support.inputs import validate_project_metadata
 from tools.repository.repository_paths import REPOSITORY_ROOT as PROJECT_ROOT
 
 BROWSER_BINDING_ADR_FILE = (
@@ -74,7 +74,7 @@ class ProjectMetadataTests(unittest.TestCase):
             {"attr": "branespace.release_identity.__version__"},
         )
         self.assertEqual(CORE_VERSION, "0.1.0rc1")
-        validate_release_inputs(check_host=False, check_git=False)
+        validate_project_metadata()
 
     def test_project_license_metadata_and_exact_legal_files(self) -> None:
         pyproject = self.load_pyproject()

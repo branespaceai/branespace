@@ -17,11 +17,12 @@ from tools.release_foundation.repository import verify_exact_pinned_worktree
 from tools.release_foundation.trusted_tools import sanitized_release_environment
 from tools.release_support.identity import (
     CONSOLE_ENTRY_POINTS,
+    CORE_LEGAL_SOURCE_FILES,
+    CORE_OPTIONAL_REQUIREMENTS,
     CORE_VERSION,
     DEV_LOCK,
     DEV_LOCK_SHA256,
     DEV_LOCKED_VERSIONS,
-    DEV_REQUIREMENTS,
     GIT_COMMIT_PATTERN,
     PLATFORM_WHEELS,
     QUALIFIED_MACHINE,
@@ -33,7 +34,6 @@ from tools.release_support.identity import (
     SERVER_LOCK,
     SERVER_LOCK_SHA256,
     SERVER_LOCKED_VERSIONS,
-    SERVER_REQUIREMENTS,
     SHA256_PATTERN,
     VERSION_PATTERN,
     ReleaseValidationError,
@@ -65,6 +65,28 @@ def validate_release_inputs(
         expected_versions=DEV_LOCKED_VERSIONS,
         expected_sha256=DEV_LOCK_SHA256,
     )
+    validate_qualified_dependency_coverage()
+
+
+def validate_qualified_dependency_coverage() -> None:
+    """A coherent package declaration cannot qualify missing or mismatched wheels."""
+    # packaging is already part of the frozen development toolchain through build.
+    from packaging.requirements import Requirement
+    from packaging.utils import canonicalize_name
+
+    for scope, versions in (("server", SERVER_LOCKED_VERSIONS), ("dev", DEV_LOCKED_VERSIONS)):
+        inadmissible = []
+        for value in CORE_OPTIONAL_REQUIREMENTS[scope]:
+            requirement = Requirement(value)
+            name = canonicalize_name(requirement.name)
+            found = versions.get(name)
+            if found is None or not requirement.specifier.contains(found, prereleases=False):
+                inadmissible.append(name)
+        if inadmissible:
+            raise ReleaseValidationError(
+                f"{scope} dependencies are not covered by the frozen qualified lock: "
+                + ", ".join(sorted(inadmissible))
+            )
 
 
 def validate_qualified_host() -> None:
@@ -135,15 +157,24 @@ def validate_project_metadata() -> None:
         raise ReleaseValidationError("release requires-python must remain >=3.14,<3.15")
     if project.get("dependencies") != []:
         raise ReleaseValidationError("Branespace Core must remain dependency-free")
+    if project.get("license") != "AGPL-3.0-only" or project.get("license-files") != list(
+        CORE_LEGAL_SOURCE_FILES
+    ):
+        raise ReleaseValidationError(
+            "project legal metadata differs from the owner-approved declarations"
+        )
     if project.get("scripts") != CONSOLE_ENTRY_POINTS:
         raise ReleaseValidationError(
             "project console entry points do not match the release contract"
         )
     optional = _required_mapping(project, "optional-dependencies", context="project")
-    if tuple(optional.get("server", ())) != SERVER_REQUIREMENTS:
-        raise ReleaseValidationError("server dependency bounds do not match the qualified set")
-    if tuple(optional.get("dev", ())) != DEV_REQUIREMENTS:
-        raise ReleaseValidationError("dev dependency bounds do not match the qualified set")
+    if set(optional) != set(CORE_OPTIONAL_REQUIREMENTS) or any(
+        optional.get(extra) != list(requirements)
+        for extra, requirements in CORE_OPTIONAL_REQUIREMENTS.items()
+    ):
+        raise ReleaseValidationError(
+            "project optional-dependency metadata differs from the release declarations"
+        )
     setuptools = _required_mapping(
         _required_mapping(pyproject, "tool", context="pyproject"),
         "setuptools",

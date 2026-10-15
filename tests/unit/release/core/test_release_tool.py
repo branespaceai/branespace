@@ -19,8 +19,27 @@ from tools.release_support import compatibility as qualified_compatibility
 
 
 class ReleaseToolTests(unittest.TestCase):
-    def test_current_release_inputs_validate_without_host_gate(self) -> None:
-        release.validate_release_inputs(check_host=False, check_git=False)
+    def test_source_metadata_and_frozen_lock_files_validate_independently(self) -> None:
+        inputs.validate_project_metadata()
+        for path, versions, digest in (
+            (identity.SERVER_LOCK, identity.SERVER_LOCKED_VERSIONS, identity.SERVER_LOCK_SHA256),
+            (identity.DEV_LOCK, identity.DEV_LOCKED_VERSIONS, identity.DEV_LOCK_SHA256),
+        ):
+            inputs.validate_lock(path, expected_versions=versions, expected_sha256=digest)
+
+    def test_release_inputs_cannot_skip_dependency_coverage_with_host_checks_disabled(self) -> None:
+        with (
+            patch.object(
+                inputs,
+                "validate_qualified_dependency_coverage",
+                side_effect=release.ReleaseValidationError("unqualified dependency closure"),
+            ) as coverage,
+            self.assertRaisesRegex(
+                release.ReleaseValidationError, "unqualified dependency closure"
+            ),
+        ):
+            release.validate_release_inputs(check_host=False, check_git=False)
+        coverage.assert_called_once_with()
 
     def test_compatibility_lock_rejects_a_different_core_runtime_pin(self) -> None:
         runtime_pin = "a" * 40

@@ -29,9 +29,13 @@ class ExactReleaseRepositoryTests(unittest.TestCase):
             archives.stage_release_source(destination, source_payloads={accepted: b"SELECT 1;"})
             self.assertEqual((destination / accepted).read_bytes(), b"SELECT 1;")
             for relative in (
+                "branespace/app/migrations/0001_fixture.sql",
                 "branespace/app/migrations/substrate/0001_fixture.sql",
                 "branespace/data_layer/sqlite/other/substrate/0001_fixture.sql",
                 "branespace/data_layer/sqlite/migrations/substrate/private.txt",
+                "branespace/data_layer/mysql/database/credentials.json",
+                "branespace/data_layer/mysql/database/nested/fingerprint_profile.json",
+                "branespace/kernel/fingerprint_profile.json",
             ):
                 with self.subTest(path=relative), self.assertRaises(ReleaseValidationError):
                     archives.stage_release_source(
@@ -45,58 +49,24 @@ class ExactReleaseRepositoryTests(unittest.TestCase):
 
             archives.stage_release_source(destination)
 
-            migrations = tuple(
-                sorted(
-                    path.name
-                    for path in (destination / "branespace/data_layer/sqlite/migrations").rglob(
-                        "*.sql"
-                    )
+            for backend in ("sqlite", "postgresql", "mysql", "oracle", "sqlserver"):
+                relative = Path(f"branespace/data_layer/{backend}/migrations")
+                origin = identity.REPOSITORY_ROOT / relative
+                staged = destination / relative
+                expected = {p.relative_to(origin): p.read_bytes() for p in origin.rglob("*.sql")}
+                copied = {p.relative_to(staged): p.read_bytes() for p in staged.rglob("*.sql")}
+                self.assertTrue(expected)
+                self.assertEqual(copied, expected)
+            for relative in (
+                *identity.CORE_LEGAL_SOURCE_FILES,
+                *identity.CORE_DATABASE_PROFILE_FILES,
+            ):
+                self.assertEqual(
+                    (destination / relative).read_bytes(),
+                    (identity.REPOSITORY_ROOT / relative).read_bytes(),
                 )
-            )
-            # Source staging includes the explicit current migration inventory;
-            # the old release profile's expected installed inventory stays separate.
-            expected_migrations = identity.EXPECTED_MIGRATIONS + (
-                "0024_agent_session_content_deletion_queue.sql",
-                "0025_conversation_artifact_output_profiles.sql",
-                "0026_durable_conversation_sequential_profile.sql",
-                "0027_conversation_sequential_authority_binding.sql",
-                "0028_agent_run_sequential_contextual_challenges.sql",
-                "0029_conversation_contextual_sequential_profile.sql",
-                "0030_contextual_sequential_delegations.sql",
-                "0031_conversation_web_presenter_binding.sql",
-                "0032_conversation_sequential_contract_profiles.sql",
-                "0033_agent_run_sequential_composition_presets_v2.sql",
-                "0034_conversation_native_tool_sequential_profiles.sql",
-                "0035_conversation_native_tool_sequential_profiles_v3.sql",
-                "0036_plugin_domain_record_current.sql",
-                "0037_conversation_native_tool_sequential_profiles_v4.sql",
-                "0038_conversation_contextual_artifact_custody_profile_v5.sql",
-                "0039_relevance_host_projection_coordination.sql",
-                "0040_relevance_query_operations.sql",
-                "0041_local_shell_browser_bindings.sql",
-                "0042_agent_run_sequential_composition_presets_v5.sql",
-                "0043_agent_tool_operation_approvals.sql",
-                "0044_agent_tool_invocation_lineage.sql",
-                "0045_agent_run_function_tool_composition_presets.sql",
-                "0046_function_tool_preset_execution_profile.sql",
-                "0047_function_tool_sequential_delegations.sql",
-                "0048_custom_remote_tool_sources.sql",
-                "0049_catalog_operation_lineage.sql",
-                "0050_function_tool_conversation_turn_profiles.sql",
-                "0051_function_tool_initial_challenge_profiles.sql",
-                "0052_external_authorization_registration_slots.sql",
-                "0053_derived_tool_operation_approvals.sql",
-                "0054_contextual_feedback.sql",
-                "0055_conversation_relevance_source.sql",
-                "0056_relation_adjacency_lookup.sql",
-                "0057_event_identity_lookups.sql",
-                "0058_optional_contextual_function_tool_presets.sql",
-                "0059_optional_contextual_function_tool_delegations.sql",
-                "0060_optional_contextual_function_tool_turns.sql",
-                "0061_optional_contextual_function_tool_challenges.sql",
-                "0062_operational_failures.sql",
-            )
-            self.assertEqual(migrations, expected_migrations)
+            for relative in identity.CORE_SOURCE_ONLY_DOCUMENTS:
+                self.assertFalse((destination / relative).exists())
             self.assertTrue((destination / "branespace/release_identity/__init__.py").is_file())
             self.assertFalse((destination / "tests").exists())
             self.assertFalse(any(path.name == ".DS_Store" for path in destination.rglob("*")))

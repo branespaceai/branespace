@@ -27,8 +27,12 @@ from tools.release_foundation.trusted_tools import (
 )
 from tools.release_support.identity import (
     CONSOLE_ENTRY_POINTS,
+    CORE_DATABASE_PROFILE_FILES,
+    CORE_LEGAL_SOURCE_FILES,
+    CORE_MIGRATION_ROOTS,
+    CORE_OPTIONAL_REQUIREMENTS,
+    CORE_SOURCE_ONLY_DOCUMENTS,
     CORE_VERSION,
-    EXPECTED_MIGRATIONS,
     EXPECTED_SDIST_REQUIRES,
     EXPECTED_SDIST_SETUP_CFG,
     EXPECTED_WHEEL_REQUIREMENTS,
@@ -83,10 +87,16 @@ def validate_wheel(
                 raise ReleaseValidationError(f"wheel contains an unsafe member: {member.filename}")
         _validate_zip_source_payload(
             archive,
-            expected_sources=source_files,
+            expected_sources={
+                **source_files,
+                **{
+                    f"{dist_info}/licenses/{name}": release_payloads[name]
+                    for name in CORE_LEGAL_SOURCE_FILES
+                },
+            },
             archive_name=path.name,
         )
-        _validate_package_payload(names, prefix="", archive_name=path.name)
+        _reject_excluded_package_payload(names, prefix="", archive_name=path.name)
         _validate_distribution_metadata(
             archive.read(f"{dist_info}/METADATA"),
             context="wheel",
@@ -194,7 +204,7 @@ def _validate_sdist(
             expected_sources=source_members,
             archive_name=path.name,
         )
-        _validate_package_payload(names, prefix=f"{prefix}/", archive_name=path.name)
+        _reject_excluded_package_payload(names, prefix=f"{prefix}/", archive_name=path.name)
         root_metadata = _read_tar_member(archive, f"{prefix}/PKG-INFO")
         egg_metadata = _read_tar_member(archive, f"{egg_info}/PKG-INFO")
         if root_metadata != egg_metadata:
@@ -262,6 +272,13 @@ def _validate_distribution_metadata(contents: bytes, *, context: str) -> None:
     metadata = BytesParser().parsebytes(contents)
     if metadata.defects:
         raise ReleaseValidationError(f"{context} distribution metadata is malformed")
+    if _single_metadata_header(metadata, "License-Expression", context=context) != "AGPL-3.0-only":
+        raise ReleaseValidationError(f"{context} project license expression is invalid")
+    legal_files = metadata.get_all("License-File", ())
+    if len(legal_files) != len(CORE_LEGAL_SOURCE_FILES) or set(legal_files) != set(
+        CORE_LEGAL_SOURCE_FILES
+    ):
+        raise ReleaseValidationError(f"{context} project legal file declarations are invalid")
     if _single_metadata_header(metadata, "Metadata-Version", context=context) != "2.4":
         raise ReleaseValidationError(f"{context} Metadata-Version is invalid")
     if _single_metadata_header(metadata, "Name", context=context) != "branespace":
@@ -279,7 +296,9 @@ def _validate_distribution_metadata(contents: bytes, *, context: str) -> None:
     if python_specifiers != {">=3.14", "<3.15"}:
         raise ReleaseValidationError(f"{context} Requires-Python is invalid")
     extras = tuple(metadata.get_all("Provides-Extra", ()))
-    if len(extras) != 2 or set(extras) != {"dev", "server"}:
+    if len(extras) != len(CORE_OPTIONAL_REQUIREMENTS) or set(extras) != set(
+        CORE_OPTIONAL_REQUIREMENTS
+    ):
         raise ReleaseValidationError(f"{context} extras are invalid")
     requirements = tuple(metadata.get_all("Requires-Dist", ()))
     if (
@@ -505,6 +524,7 @@ def release_source_payloads_from_git(runtime_pin: str) -> dict[str, bytes]:
         "--",
         "pyproject.toml",
         "README.md",
+        *CORE_LEGAL_SOURCE_FILES,
         "branespace",
     )
     objects_by_path: dict[str, str] = {}
@@ -519,11 +539,13 @@ def release_source_payloads_from_git(runtime_pin: str) -> dict[str, bytes]:
             raise ReleaseValidationError("Git returned a malformed release tree") from exc
         if mode != "100644" or object_type != "blob":
             raise ReleaseValidationError(f"release Git tree contains an unsafe entry: {relative}")
+        if relative in CORE_SOURCE_ONLY_DOCUMENTS:
+            continue
         _validate_release_source_name(relative)
         if relative in objects_by_path:
             raise ReleaseValidationError(f"release Git tree repeats a path: {relative}")
         objects_by_path[relative] = object_id
-    if not {"README.md", "pyproject.toml"}.issubset(objects_by_path):
+    if not {"README.md", "pyproject.toml", *CORE_LEGAL_SOURCE_FILES}.issubset(objects_by_path):
         raise ReleaseValidationError("release Git tree is missing required project metadata")
     if not any(name.startswith("branespace/") for name in objects_by_path):
         raise ReleaseValidationError("release Git tree has no Branespace package")
@@ -533,8 +555,8 @@ def release_source_payloads_from_git(runtime_pin: str) -> dict[str, bytes]:
 
 def release_source_files() -> dict[str, Path]:
     files = {
-        relative.as_posix(): REPOSITORY_ROOT / relative
-        for relative in (Path("pyproject.toml"), Path("README.md"))
+        relative: REPOSITORY_ROOT / relative
+        for relative in ("pyproject.toml", "README.md", *CORE_LEGAL_SOURCE_FILES)
     }
     package_root = REPOSITORY_ROOT / "branespace"
     if package_root.is_symlink() or not package_root.is_dir():
@@ -547,6 +569,8 @@ def release_source_files() -> dict[str, Path]:
         if "__pycache__" in source.parts or source.name == ".DS_Store" or source.suffix == ".pyc":
             continue
         relative = source.relative_to(REPOSITORY_ROOT)
+        if relative.as_posix() in CORE_SOURCE_ONLY_DOCUMENTS:
+            continue
         _validate_release_source_name(relative.as_posix())
         files[relative.as_posix()] = source
     return dict(sorted(files.items()))
@@ -562,15 +586,14 @@ def _validate_release_source_name(relative: str) -> None:
         or "\\" in relative
     ):
         raise ReleaseValidationError(f"unsafe release source path: {relative!r}")
-    if relative in {"README.md", "pyproject.toml"}:
+    if relative in {"README.md", "pyproject.toml", *CORE_LEGAL_SOURCE_FILES}:
         return
     if not relative.startswith("branespace/"):
         raise ReleaseValidationError(f"source is outside the release whitelist: {relative}")
-    is_migration = path.suffix == ".sql" and (
-        path.parent.name == "migrations"
-        or path.is_relative_to("branespace/data_layer/sqlite/migrations")
+    is_migration = path.suffix == ".sql" and any(
+        path.is_relative_to(root) for root in CORE_MIGRATION_ROOTS
     )
-    if path.suffix != ".py" and not is_migration:
+    if path.suffix != ".py" and not is_migration and relative not in CORE_DATABASE_PROFILE_FILES:
         raise ReleaseValidationError(f"unclassified package data in release source: {relative}")
 
 
@@ -627,22 +650,14 @@ def _git_blob_payloads(object_ids: Sequence[str]) -> dict[str, bytes]:
     return payloads
 
 
-def _validate_package_payload(
+def _reject_excluded_package_payload(
     names: Sequence[str],
     *,
     prefix: str,
     archive_name: str,
 ) -> None:
-    migration_prefix = f"{prefix}branespace/data_layer/sqlite/migrations/"
-    migrations = tuple(
-        sorted(
-            PurePosixPath(name).name
-            for name in names
-            if name.startswith(migration_prefix) and name.endswith(".sql")
-        )
-    )
-    if migrations != EXPECTED_MIGRATIONS:
-        raise ReleaseValidationError(f"{archive_name} migration payload is invalid: {migrations}")
+    # The exact member and source-byte checks above bind every migration to the
+    # inspected source revision; a historical migration count is not its source.
     excluded_prefixes = tuple(f"{prefix}{value}/" for value in ("tests", "plugins", "shell"))
     for name in names:
         if name.startswith(excluded_prefixes) or ".git/" in name:

@@ -527,8 +527,8 @@ class _Fixture:
         self.server_lock = root / "pylock.server.toml"
         self.dev_lock = root / "pylock.dev.toml"
         self.source_license = root / "LICENSE"
-        self.source_notice = root / "NOTICE"
-        self.source_copyright = root / "COPYRIGHT"
+        self.source_notice = root / "docs/legal/NOTICE"
+        self.source_copyright = root / "docs/legal/COPYRIGHT"
         self.source_licensing = root / "LICENSING.md"
         self.coordinates: dict[str, LockCoordinate] = {}
         self.cargo_components = (
@@ -552,6 +552,7 @@ class _Fixture:
 
     def build(self) -> None:
         self.wheelhouse.mkdir(mode=0o700)
+        self.source_notice.parent.mkdir(parents=True, mode=0o700)
         self.source_license.write_bytes(CORE_LICENSE)
         self.source_notice.write_bytes(CORE_NOTICE)
         self.source_copyright.write_bytes(CORE_COPYRIGHT)

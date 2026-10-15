@@ -5,6 +5,7 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass
 from pathlib import Path
+from types import MappingProxyType
 from typing import Final
 
 from tools.release_foundation.errors import ReleaseValidationError as ReleaseValidationError
@@ -34,6 +35,30 @@ SOURCE_DATE_EPOCH: Final = 1_785_974_400
 CONSOLE_ENTRY_POINTS: Final = {
     "branespace": "branespace.app.cli.main:main",
 }
+CORE_LEGAL_SOURCE_FILES: Final = (
+    "LICENSE",
+    "docs/legal/COPYRIGHT",
+    "LICENSING.md",
+    "docs/legal/NOTICE",
+)
+CORE_MIGRATION_ROOTS: Final = tuple(
+    f"branespace/data_layer/{provider}/migrations"
+    for provider in ("sqlite", "postgresql", "oracle", "mysql", "sqlserver")
+)
+CORE_DATABASE_PROFILE_FILES: Final = frozenset(
+    {
+        *(
+            f"branespace/data_layer/{provider}/database/fingerprint_profile.json"
+            for provider in ("postgresql", "oracle", "mysql", "sqlserver")
+        ),
+        "branespace/data_layer/postgresql/database/archive_profile.json",
+    }
+)
+CORE_SOURCE_ONLY_DOCUMENTS: Final = frozenset(
+    {
+        "branespace/data_layer/postgresql/database/README.md",
+    }
+)
 WHEEL_DIST_INFO_FILES: Final = frozenset(
     {
         "METADATA",
@@ -41,6 +66,7 @@ WHEEL_DIST_INFO_FILES: Final = frozenset(
         "entry_points.txt",
         "top_level.txt",
         "RECORD",
+        *(f"licenses/{path}" for path in CORE_LEGAL_SOURCE_FILES),
     }
 )
 SDIST_EGG_INFO_FILES: Final = frozenset(
@@ -55,27 +81,6 @@ SDIST_EGG_INFO_FILES: Final = frozenset(
 )
 SDIST_ROOT_GENERATED_FILES: Final = frozenset({"PKG-INFO", "setup.cfg"})
 EXPECTED_SDIST_SETUP_CFG: Final = b"[egg_info]\ntag_build = \ntag_date = 0\n\n"
-EXPECTED_SDIST_REQUIRES: Final = b"""\
-
-[dev]
-build<1.6.0,>=1.5.0
-cryptography<47,>=46
-fastapi<0.137.0,>=0.136.3
-httpx<0.29.0,>=0.28.1
-httpx2<2.4.0,>=2.3.0
-pydantic<2.14.0,>=2.13.4
-ruff<0.16.0,>=0.15.16
-setuptools<84.0.0,>=83.0.0
-starlette<1.3.0,>=1.2.1
-uvicorn<0.50.0,>=0.49.0
-
-[server]
-cryptography<47,>=46
-fastapi<0.137.0,>=0.136.3
-pydantic<2.14.0,>=2.13.4
-starlette<1.3.0,>=1.2.1
-uvicorn<0.50.0,>=0.49.0
-"""
 
 SERVER_START_TIMEOUT_SECONDS: Final = 15.0
 SERVER_STOP_TIMEOUT_SECONDS: Final = 15.0
@@ -129,46 +134,77 @@ PLATFORM_WHEELS: Final = {
     "pydantic-core": "macosx_11_0_arm64",
     "ruff": "macosx_11_0_arm64",
 }
+# Source/package metadata expectations. These declarations do not qualify a
+# dependency closure: the frozen locks retain their independent gate.
 SERVER_REQUIREMENTS: Final = (
     "PyYAML>=6.0.2,<7",
+    "Pillow>=12.3,<13",
     "cryptography>=46,<47",
     "fastapi>=0.136.3,<0.137.0",
     "pydantic>=2.13.4,<2.14.0",
     "starlette>=1.2.1,<1.3.0",
+    "tuf==7.0.1",
+    "securesystemslib==1.5.1",
+    "urllib3==2.8.0",
     "uvicorn>=0.49.0,<0.50.0",
 )
 DEV_REQUIREMENTS: Final = (
+    "Authlib==1.8.0",
     "PyYAML>=6.0.2,<7",
+    "Pillow>=12.3,<13",
     "build>=1.5.0,<1.6.0",
     "cryptography>=46,<47",
     "fastapi>=0.136.3,<0.137.0",
     "httpx>=0.28.1,<0.29.0",
     "httpx2>=2.3.0,<2.4.0",
+    "joserfc==1.7.5",
     "pydantic>=2.13.4,<2.14.0",
     "ruff>=0.15.16,<0.16.0",
     "setuptools>=83.0.0,<84.0.0",
     "starlette>=1.2.1,<1.3.0",
+    "tuf==7.0.1",
+    "securesystemslib==1.5.1",
+    "urllib3==2.8.0",
     "uvicorn>=0.49.0,<0.50.0",
 )
-EXPECTED_WHEEL_REQUIREMENTS: Final = frozenset(
+CORE_OPTIONAL_REQUIREMENTS: Final = MappingProxyType(
     {
-        'build<1.6.0,>=1.5.0; extra == "dev"',
-        'cryptography<47,>=46; extra == "dev"',
-        'fastapi<0.137.0,>=0.136.3; extra == "dev"',
-        'httpx<0.29.0,>=0.28.1; extra == "dev"',
-        'httpx2<2.4.0,>=2.3.0; extra == "dev"',
-        'pydantic<2.14.0,>=2.13.4; extra == "dev"',
-        'ruff<0.16.0,>=0.15.16; extra == "dev"',
-        'setuptools<84.0.0,>=83.0.0; extra == "dev"',
-        'starlette<1.3.0,>=1.2.1; extra == "dev"',
-        'uvicorn<0.50.0,>=0.49.0; extra == "dev"',
-        'cryptography<47,>=46; extra == "server"',
-        'fastapi<0.137.0,>=0.136.3; extra == "server"',
-        'pydantic<2.14.0,>=2.13.4; extra == "server"',
-        'starlette<1.3.0,>=1.2.1; extra == "server"',
-        'uvicorn<0.50.0,>=0.49.0; extra == "server"',
+        "dev": DEV_REQUIREMENTS,
+        "registry": (
+            "cryptography>=46,<47",
+            "tuf==7.0.1",
+            "securesystemslib==1.5.1",
+            "urllib3==2.8.0",
+        ),
+        "identity": ("Authlib==1.8.0", "httpx2>=2.3.0,<2.4.0", "joserfc==1.7.5"),
+        "postgres": ("psycopg[binary]==3.3.6",),
+        "oracle": ("oracledb==26.0.1",),
+        "mysql": ("PyMySQL==1.2.3",),
+        "sqlserver": ("pyodbc==5.3.0",),
+        "server": SERVER_REQUIREMENTS,
     }
 )
+
+
+def _metadata_requirement(value: str) -> str:
+    # Normalize only the literal declarations above, not arbitrary PEP 508 input.
+    match = re.fullmatch(r"([A-Za-z0-9_.-]+(?:\[[a-z0-9_-]+\])?)([<=>].+)", value)
+    if match is None:
+        raise RuntimeError("unsupported literal Core requirement declaration")
+    name, bounds = match.groups()
+    return name + ",".join(sorted(bounds.split(",")))
+
+
+EXPECTED_WHEEL_REQUIREMENTS: Final = frozenset(
+    f'{_metadata_requirement(requirement)}; extra == "{extra}"'
+    for extra, requirements in CORE_OPTIONAL_REQUIREMENTS.items()
+    for requirement in requirements
+)
+EXPECTED_SDIST_REQUIRES: Final = "".join(
+    f"\n[{extra}]\n" + "".join(_metadata_requirement(value) + "\n" for value in requirements)
+    for extra, requirements in sorted(CORE_OPTIONAL_REQUIREMENTS.items())
+).encode("utf-8")
+
 EXPECTED_MIGRATIONS: Final = tuple(
     f"{number:04}_{name}.sql"
     for number, name in (

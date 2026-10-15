@@ -2304,12 +2304,66 @@ subprocess checks. The full architecture guard's previously recorded unrelated
 failures were not rerun or changed. No exhaustive qualification suite, new
 compatibility lock, signed app rebuild, or public publication was performed.
 
+## Core source/archive coherence — R&D checkpoint (2026-10-15)
+
+A disposable setuptools metadata capture exposed two stale packaging assumptions:
+the archive checks still expected only `dev`/`server`, and the package source
+allowlist predated the current storage-provider resources and project legal files.
+Core currently declares eight optional extras with 38 requirements. Source and
+archive checks now share those exact declarations, including identity, Registry
+and the four remote-database driver extras. The base Core dependency list remains
+empty. The archive checks also require the owner-selected AGPL-3.0-only declaration
+and all four exact legal files.
+
+Git-derived staging includes the five database profile JSON files, SQL beneath
+the five declared storage-provider migration roots, and the project legal files.
+The PostgreSQL database README is explicitly source-only, matching package-data
+selection. Unknown JSON, SQL outside those roots, and other unclassified package
+data remain rejected. Wheel legal files and the complete migration inventory are
+checked byte-for-byte against the captured source, alongside exact archive-member
+and RECORD checks. The obsolete duplicate migration-count assertion was removed
+from archive validation; frozen dependency locks and smoke expectations were not
+rewritten.
+
+One disposable construction from the exact package inputs at
+`89967cd14f42b42fad474ec23b515c3368ecc02f` passed wheel, raw sdist, normalized sdist,
+metadata, member and payload verification in 9.786 seconds. It covered 3,456 source
+files. Its wheel SHA-256 is
+`074cd5bc306ebb3788d7b2ab7f12552c6a7236e44b63a2755b9c46f0be8fabbe` and normalized
+sdist SHA-256 is
+`0d5d55966a72f1eaa9e81ca3c90d055df3db94a255bfe0ff2594e211e76b2e23`.
+The artifacts and `archive-rehearsal-result.json` are retained under
+`/private/tmp/branespace-core-metadata-20261015/`, with the before/after metadata
+diagnostics. This was one R&D construction, not the reproducibility or release
+qualification workflow.
+
+The release-input gate now explicitly checks that selected server/dev requirements
+are covered by the frozen lock names and versions, even when host/Git checks are
+disabled for inspection. The current server gate correctly rejects missing
+`pillow`, `pyyaml`, `securesystemslib`, `tuf` and `urllib3`. Canonical locks, their
+digests, and the legacy Core legal-compliance profile remain unchanged. Current
+source/archive coherence does not admit that expanded dependency closure for a
+release; disposable dependency-profile construction and legal verification are
+the next packaging slice.
+
+There are 65 passing focused tests across metadata, Core release tools, source
+staging, legal-compliance fixtures and the three relevant project-metadata checks.
+The existing legal CLI fixture was corrected to place NOTICE and COPYRIGHT under
+`docs/legal`, matching the real repository. Exact command records and logs are in
+the disposable workspace. Ruff, changed-source/directory budgets, diff checking
+and test-tier inventory validation passed. The full suites and previously recorded
+unrelated architecture failures were not rerun. These artifacts retain
+`release_qualified: false` and `publication_eligible: false`; complete paired
+Core/Shell installation, dependency qualification, signing and publication remain
+separate work.
+
 ## Remaining work
 
 1. Repeat the installed permission/conversation workflow on a clean machine.
    Resolve the public pipeline's host/dependency policy gaps
    before qualification. Native v2 macOS/Safari Shell preparation now passes;
-   complete Core release assembly and installed integration remain separate.
+   Core source/archive construction also passes. Expanded dependency profiles,
+   complete release assembly and installed integration remain separate.
 2. Test actual sleep/wake and logout/reboot, and extend repair coverage beyond
    idle-instance crash recovery. Complete the approved download path with real Mac
    signed release assembly, release publication and an integrated rehearsal.
