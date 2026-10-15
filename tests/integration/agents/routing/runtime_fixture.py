@@ -69,6 +69,8 @@ class RuntimeFixture:
         second_selector=False,
         router_settings=None,
         storage_provider=None,
+        optional_classifier=False,
+        save_settings=True,
     ):
         self.temporary = tempfile.TemporaryDirectory(prefix="routing-runtime-")
         self.directory = Path(self.temporary.name)
@@ -93,11 +95,16 @@ class RuntimeFixture:
         for name in ("core.tools", "core.models", "core.conversations", "core.artifacts"):
             shutil.copytree(REPOSITORY_ROOT / "plugins" / name, self.root / name)
         shutil.copytree(ROUTER_SOURCE, self.root / "profile.router")
-        if second_selector:
+        if second_selector or optional_classifier:
             path = self.root / "profile.router" / "plugin.json"
             manifest = json.loads(path.read_text())
             properties = manifest["settings_schema"]["properties"]
-            properties["other_classifier"] = dict(properties["classifier_model"])
+            if second_selector:
+                properties["other_classifier"] = dict(properties["classifier_model"])
+            if optional_classifier:
+                # The generic contract also allows deterministic routers. This
+                # deliberate fixture variant is not the official model router.
+                manifest["settings_schema"]["required"] = []
             path.write_text(json.dumps(manifest), encoding="utf-8")
         if router_behavior is not None:
             self._adversarial_router(router_behavior)
@@ -129,14 +136,18 @@ class RuntimeFixture:
         if classifier:
             settings["classifier_model"] = {"provider_id": MODEL_PROVIDER, "model_id": MODEL_ID}
         settings.update(router_settings or {})
-        self.settings = replace_plugin_settings(
-            home=self.home,
-            plugin_source_roots=(self.root,),
-            plugin_id=ROUTER_PLUGIN,
-            settings=settings,
-            expected_revision=None,
-            command_origin="local.cli",
-            storage_provider=self.storage_provider,
+        self.settings = (
+            replace_plugin_settings(
+                home=self.home,
+                plugin_source_roots=(self.root,),
+                plugin_id=ROUTER_PLUGIN,
+                settings=settings,
+                expected_revision=None,
+                command_origin="local.cli",
+                storage_provider=self.storage_provider,
+            )
+            if save_settings
+            else None
         )
         self.runtime = load_plugin_runtime_providers(
             home=self.home, plugin_source_roots=(self.root,), storage_provider=self.storage_provider

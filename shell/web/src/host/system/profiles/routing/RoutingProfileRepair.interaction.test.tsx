@@ -22,18 +22,31 @@ function button(name: string) {
 }
 async function mount(currentChoices = choices) {
   const saved = vi.fn();
+  const openSettings = vi.fn();
   const operations = {
     listProfiles: vi.fn(), inspectProfile: vi.fn(), createProfile: vi.fn(), deleteProfile: vi.fn(),
     listChoices: vi.fn(async () => currentChoices), review: vi.fn(), authorize: vi.fn(),
     replaceProfile: vi.fn(async () => ({ profile, changed: true })),
   } satisfies RoutingProfileOperations;
   const host = document.createElement("div"); document.body.append(host);
-  disposers.push(render(() => <RoutingProfileEditor operations={operations} profile={profile} onSaved={saved} onCancel={vi.fn()} onInspectSaved={vi.fn()} onBusyChange={vi.fn()} />, host));
-  await vi.waitFor(() => expect(document.body.textContent).toContain("No classifier selected"));
-  button("Next").click();
-  return { operations, saved };
+  disposers.push(render(() => <RoutingProfileEditor operations={operations} profile={profile} onSaved={saved} onCancel={vi.fn()} onInspectSaved={vi.fn()} onBusyChange={vi.fn()} onOpenModuleSettings={openSettings} />, host));
+  await vi.waitFor(() => expect(document.body.textContent).toContain(currentChoices.routers.length ? "No classifier selected" : "The saved router is unavailable."));
+  if (currentChoices.routers.length) button("Next").click();
+  return { operations, saved, openSettings };
 }
 describe("explicit routing destination repair", () => {
+  test("keeps settings and refresh reachable when the saved router fails its configuration checks", async () => {
+    const { operations, openSettings } = await mount({ ...choices, routers: [] });
+    button("Open router settings").click();
+    expect(openSettings).toHaveBeenCalledExactlyOnceWith(profile.routerPluginId);
+    expect(operations.replaceProfile).not.toHaveBeenCalled();
+    expect(operations.authorize).not.toHaveBeenCalled();
+    button("Refresh router choices").click();
+    await vi.waitFor(() => expect(operations.listChoices).toHaveBeenCalledTimes(2));
+    button("Next").click();
+    expect(document.body.textContent).toContain("Choose a router.");
+    expect(operations.replaceProfile).not.toHaveBeenCalled();
+  });
   test("uses the same destination's current revision only after a click and preserves routing intent", async () => {
     const { operations, saved } = await mount();
     button("Next").click();

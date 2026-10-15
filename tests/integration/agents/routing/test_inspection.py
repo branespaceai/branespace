@@ -56,9 +56,18 @@ class MountedRoutingInspectionTests(unittest.TestCase):
         with self.assertRaises(TypeError):
             binding.plugin_settings["settings"]["routing_guidance"] = "mutation"
 
-    def test_no_classifier_is_explicit_and_performs_no_model_call(self):
-        fixture = self.fixture(classifier=False)
+    def test_optional_classifier_is_explicit_and_performs_no_model_call(self):
+        fixture = self.fixture(classifier=False, optional_classifier=True)
         self.assertIsNone(fixture.binding().classifier)
+        self.assertEqual(fixture.model_calls(), [])
+
+    def test_required_classifier_is_rejected_before_profile_creation_or_model_work(self):
+        fixture = self.fixture(save_settings=False)
+        with self.assertRaises(RouterBindingUnavailable):
+            fixture.binding()
+        self.assertEqual(fixture.profiles.choices()[0], ())
+        with self.assertRaises(RouterBindingUnavailable):
+            fixture.create_profile()
         self.assertEqual(fixture.model_calls(), [])
 
     def test_plain_inference_leaf_cannot_substitute_for_structured_contract(self):
@@ -68,7 +77,7 @@ class MountedRoutingInspectionTests(unittest.TestCase):
         self.assertEqual(fixture.model_calls(), [])
 
     def test_two_declared_classifier_selectors_are_rejected_even_when_unset(self):
-        fixture = self.fixture(classifier=False, second_selector=True)
+        fixture = self.fixture(classifier=False, second_selector=True, optional_classifier=True)
         with self.assertRaises(RouterBindingUnavailable):
             fixture.binding()
         self.assertEqual(fixture.model_calls(), [])

@@ -3,9 +3,10 @@ import type { PendingInput, PendingInputCommand, PendingInputOperations, Pending
 import { setUiTooltip } from "../../../host/ui/tooltipOverlay";
 import type { WorkspaceElements } from "../workspace/view";
 import { mutationOutcomeMayBeUnknown, mutationAcceptanceWasConfirmed } from "../workspace/feedback";
+import { heldFeedback } from "./heldFeedback";
 import "./queue.css";
 
-const labels = { pending: "Waiting", dispatching: "Starting…", running: "In progress", applied: "Added to model context", held: "Needs review" };
+const labels = { pending: "Waiting", dispatching: "Starting…", running: "In progress", applied: "Added to model context", held: "Held" };
 
 /** Displays Core-owned intent; this controller never executes a queued turn. */
 export class PromptQueueController {
@@ -165,8 +166,16 @@ export class PromptQueueController {
     card.dataset.inputId = item.inputId; card.dataset.state = item.state;
     const position = document.createElement("span"); position.className = "agentic-queue__position";
     position.textContent = String(index + 1);
-    const state = document.createElement("span"); state.className = "agentic-queue__state";
-    state.textContent = `${item.mode === "steer" ? "Update · " : ""}${labels[item.state]}`;
+    const state = item.state === "held"
+      ? this.button(`${heldFeedback(item).label} · Review`, () => this.inspect(item.inputId))
+      : document.createElement("span");
+    state.classList.add("agentic-queue__state");
+    if (item.state === "held") {
+      state.classList.add("agentic-queue__review");
+      state.dataset.queueAction = "info";
+      state.setAttribute("aria-label", "Review held prompt");
+      state.setAttribute("aria-haspopup", "dialog");
+    } else state.textContent = `${item.mode === "steer" ? "Update · " : ""}${labels[item.state]}`;
     const preview = document.createElement("p"); preview.className = "agentic-queue__preview"; preview.textContent = item.text;
     const actions = document.createElement("div"); actions.className = "agentic-queue__actions";
     if (item.state === "pending") {
@@ -183,9 +192,11 @@ export class PromptQueueController {
           this.button("Cancel", finish)); this.options.onChange(); input.focus();
       }));
     }
-    const info = this.iconButton("Queued prompt details", "info", () => this.inspect(item.inputId));
-    info.setAttribute("aria-haspopup", "dialog");
-    actions.append(info);
+    if (item.state !== "held") {
+      const info = this.iconButton("Queued prompt details", "info", () => this.inspect(item.inputId));
+      info.setAttribute("aria-haspopup", "dialog");
+      actions.append(info);
+    }
     card.append(position, preview, state, actions); return card;
   }
   private focusRow(inputId: string, action: string): void {
@@ -222,11 +233,11 @@ export class PromptQueueController {
     if (fingerprint === this.#detailsFingerprint) return;
     this.#detailsFingerprint = fingerprint;
     dialog.title.textContent = item.mode === "steer" ? "Current-job update" : "Queued prompt";
-    dialog.setDescription(`${index + 1}. ${labels[item.state]}${snapshot.paused ? " · Queue paused" : ""}`);
+    dialog.setDescription(`${index + 1}. ${item.state === "held" ? heldFeedback(item).label : labels[item.state]}${snapshot.paused ? " · Queue paused" : ""}`);
     const prompt = document.createElement("p"); prompt.className = "agentic-queue-details__prompt"; prompt.textContent = item.text;
     const explanation = document.createElement("p"); explanation.className = "agentic-queue-details__explanation";
     explanation.textContent = item.state === "held"
-      ? "This prompt needs review and will not run when the queue resumes. Copy it to the composer to submit it again."
+      ? `${heldFeedback(item).explanation} This saved prompt will not run again automatically. To send a new request, copy it to the composer${snapshot.paused ? ", resume the queue," : ""} and press Send.`
       : item.mode === "steer" ? "A user update for the next model call in the current job."
         : item.state === "pending" ? "This prompt will start after the current job and earlier queued prompts finish."
           : "This prompt has already been handed off. It can no longer be edited or reordered.";

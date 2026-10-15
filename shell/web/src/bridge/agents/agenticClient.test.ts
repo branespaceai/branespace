@@ -571,15 +571,20 @@ describe("Agentic Core HTTP adapter", () => {
     const host = createAgenticHostOperations(routeClient(get, vi.fn()));
     try {
       const view = host.operations.bindAgenticView({ moduleId: "audit", viewId: "deadline" });
+      const loading = view.listModelOnlyCompositionPresets();
+      await vi.advanceTimersByTimeAsync(9_000);
+      expect(pending[0]!.signal.aborted).toBe(false);
+      pending.shift()!.resolve(compositionPresets());
+      await expect(loading).resolves.toHaveProperty("presets");
       const expired = expect(view.listModelOnlyCompositionPresets()).rejects.toMatchObject({ name: "AbortError" });
-      await vi.advanceTimersByTimeAsync(8_000);
+      await vi.advanceTimersByTimeAsync(20_000);
       await expired;
       expect(pending[0]!.signal.aborted).toBe(true);
       const fresh = view.listModelOnlyCompositionPresets();
       pending[0]!.resolve(compositionPresets());
       await vi.advanceTimersByTimeAsync(0);
       const shared = view.listModelOnlyCompositionPresets();
-      expect(get).toHaveBeenCalledTimes(2);
+      expect(get).toHaveBeenCalledTimes(3);
       expect(pending[1]!.signal.aborted).toBe(false);
       pending[1]!.resolve(compositionPresets());
       await expect(fresh).resolves.toHaveProperty("presets");

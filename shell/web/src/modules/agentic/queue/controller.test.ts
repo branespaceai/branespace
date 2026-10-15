@@ -30,7 +30,7 @@ const tick = () => new Promise(resolve => setTimeout(resolve, 0));
 const button = (root: ParentNode, label: string) => [...root.querySelectorAll<HTMLButtonElement>("button")]
   .find(button => (button.getAttribute("aria-label") ?? button.textContent) === label)!;
 async function details() {
-  button(queue!.panel, "Queued prompt details").click(); await tick();
+  (button(queue!.panel, "Queued prompt details") ?? button(queue!.panel, "Review held prompt")).click(); await tick();
   return document.querySelector<HTMLElement>('[role="dialog"]')!;
 }
 
@@ -81,10 +81,38 @@ describe("Core-owned prompt queue", () => {
     const { ops } = setup({ revision: 3, paused: true, steeringTurnId: null,
       items: [{ ...item, state: "held", reason: "turn_cancelled" }] });
     await tick();
-    expect(queue!.panel.textContent).toContain("Needs review");
+    expect(queue!.panel.textContent).toContain("Run cancelled");
     expect((await details()).textContent).toContain("Copy to composer");
     expect(ops.control).not.toHaveBeenCalled(); queue!.pause.click(); await tick();
     expect(ops.control).toHaveBeenCalledWith(expect.objectContaining({ revision: 3, paused: false }));
+  });
+  it("explains a routing failure and offers a visible recovery button without implying permission review", async () => {
+    const { ops } = setup({ revision: 3, paused: true, steeringTurnId: null,
+      items: [{ ...item, state: "held", reason: "routing_failed" }] });
+    await tick();
+    const recovery = button(queue!.panel, "Review held prompt");
+    expect(recovery).toBeDefined();
+    expect(recovery.textContent).toContain("Could not route");
+    expect(recovery.textContent).toContain("Review");
+    const dialog = await details();
+    expect(dialog.textContent).toContain("Routing failed before a chat response could start");
+    expect(dialog.textContent).not.toContain("needs review");
+    expect(button(dialog, "Copy to composer")).toBeDefined();
+    expect(ops.enqueue).not.toHaveBeenCalled();
+    expect(ops.control).not.toHaveBeenCalled();
+  });
+  it("keeps uncertain handoffs distinct from a safe-to-repeat failure and hides unknown internal reasons", async () => {
+    const { set, ops } = setup({ revision: 3, paused: true, steeringTurnId: null,
+      items: [{ ...item, state: "held", reason: "routing_outcome_unknown" }] });
+    await tick();
+    const dialog = await details();
+    expect(dialog.textContent).toContain("Check the conversation before submitting again");
+    set({ revision: 4, paused: true, steeringTurnId: null,
+      items: [{ ...item, state: "held", reason: "private/internal/detail" }] });
+    await queue!.refresh();
+    expect(dialog.textContent).not.toContain("private/internal/detail");
+    expect(dialog.textContent).toContain("Check the conversation before submitting again");
+    expect(ops.enqueue).not.toHaveBeenCalled();
   });
   it("removes completed cards when Core's projection no longer includes them", async () => {
     const { set } = setup({ revision: 0, paused: false, steeringTurnId: null, items: [{ ...item, state: "running" }] });

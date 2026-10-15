@@ -96,7 +96,10 @@ function sharedCatalogRead<T>(load: (signal: AbortSignal) => Promise<T>) {
       if (pending === undefined) {
         const controller = new AbortController();
         inFlight.add(controller);
-        const timeout = setTimeout(() => controller.abort(), 8_000);
+        // Match the profile loader's bounded catalog budget, including browser
+        // connection queuing. A hidden 8s cutoff defeated its 20s deadline.
+        // Individual readers may still cancel earlier without cancelling peers.
+        const timeout = setTimeout(() => controller.abort(), 20_000);
         controller.signal.addEventListener("abort", () => {
           clearTimeout(timeout);
           inFlight.delete(controller);

@@ -3498,6 +3498,99 @@ Results and cleanup observations are under
 `/private/tmp/branespace-linux-declaration-20261015`. The container was stopped
 after retaining both homes and verifying released locks and database integrity.
 
+Two further disposable probes (`descriptor-drift-v3` and `descriptor-drift-v4`)
+also completed fresh onboarding and the first conversation. The first observer
+could not inspect the wrapped callback; the second observed the underlying
+native callback. Neither reproduced resource declaration drift or changed its
+implemented checks. `continuation-summary.json` records both stopped homes with
+SQLite integrity `ok`, one completed turn each, released runtime locks, no test
+service or saved selection, and no remaining runtime/browser process. The
+network-isolated container was stopped. These additional instrumented successes
+do not explain or close the original intermittent failure.
+
+## Reloaded profiles and held-message recovery — R&D checkpoint (2026-10-15)
+
+A report from the owner's development instance exposed two independent UX
+defects. These focused fixes do not change approval authority, routing policy,
+or the queued-input state machine.
+
+The composer's profile loader already allowed 20 seconds, but its shared HTTP
+catalog reader aborted at eight seconds. Chrome reproduced the catalog abort
+at 8,005 ms after a reload; connection queuing accounted for roughly three
+seconds. Explicit Retry succeeded, with the sequential catalog taking 5,753 ms.
+The shared reader now uses the same bounded 20-second budget. Reader cancellation,
+shared-request isolation, expiry and fresh-read behavior are preserved. A real
+reload then completed without Retry, with the sequential catalog taking 9,679 ms.
+This resolves the conflicting deadlines; it does not establish fast catalog
+loading. Availability inspection and startup contention still warrant a separate
+performance investigation.
+
+The held follow-up was a failed routing attempt, not a permission request for
+small talk. Read-only inspection found a paused queue, `routing_failed`, no
+started turn and no classifier invocation. The saved Task Router had no settings
+record. Its implementation requires a classifier, but its schema had previously
+made that field optional. Plugin checkpoint `24e10cc` makes `classifier_model`
+required. Core's existing generic configuration validation then excludes an
+unconfigured router from ready choices and rejects profile creation before model
+work. The generic routing contract still permits deterministic routers without
+a classifier; deliberate fixture variants retain that coverage.
+
+The Shell now displays a visible **Could not route · Review** button for this
+case. Its dialog explains the failure and the explicit copy/resume/send recovery
+steps. Other known hold reasons have distinct labels, while unknown outcomes
+retain the warning to inspect the conversation before resubmitting. Raw internal
+reasons are not displayed. The former information button opened successfully
+during investigation, so a separate broken-click defect was not reproduced.
+The new presentation removes the misleading “Needs review” label and makes its
+existing recovery action apparent. Saved routing profiles also retain **Open
+router settings** and **Refresh router choices** when their router is unavailable.
+
+Chrome verified the new button and dialog in the existing conversation. Inspection
+did not resume the queue, resend the prompt, choose a classifier, change grants,
+or restart the development Core. The owner still needs to choose/configure the
+router's classifier and review the affected profile before explicitly submitting
+again. Source validation does not retroactively configure an installed plugin.
+Local diagnostic material and the UI screenshot are retained under
+`/private/tmp/branespace-chat-recovery-20261015`.
+
+Focused validation from `shell/web`, using the same Node runtime as above:
+
+```sh
+node node_modules/vitest/vitest.mjs run --environment jsdom \
+  src/bridge/agents/agenticClient.test.ts \
+  src/modules/agentic/queue/controller.test.ts \
+  src/modules/agentic/profiles/loading.interaction.test.ts \
+  src/host/system/profiles/routing/RoutingProfileRepair.interaction.test.tsx \
+  src/host/system/profiles/routing/routingProfiles.interaction.test.tsx \
+  src/modules/agentic/queue/approvalDelivery.interaction.test.ts
+node node_modules/typescript/bin/tsc --noEmit
+```
+
+All 89 frontend tests and the type check passed. Existing jsdom `scrollTo`
+notices remain unrelated. Core checks used:
+
+```sh
+.venv/bin/python -B -m unittest tests.integration.agents.routing.test_inspection
+.venv/bin/python -B -m unittest \
+  tests.integration.agents.routing.test_inspection.MountedRoutingInspectionTests.test_required_classifier_is_rejected_before_profile_creation_or_model_work \
+  tests.integration.agents.routing.test_invocation
+.venv/bin/ruff check tests/integration/agents/routing/runtime_fixture.py \
+  tests/integration/agents/routing/test_inspection.py \
+  tests/integration/agents/routing/test_invocation.py
+.venv/bin/ruff format --check tests/integration/agents/routing/runtime_fixture.py \
+  tests/integration/agents/routing/test_inspection.py \
+  tests/integration/agents/routing/test_invocation.py
+```
+
+The nine inspection tests and the 18-test invocation/strengthened-inspection
+selection passed (26 distinct tests). The plugin's documented unittest command
+passed all 22 tests; its Ruff checks and both repositories' `git diff --check`
+passed. Scoped structural checks passed for the four affected Core/Shell
+directories. The plugin root still has its existing mixed metadata/source-folder
+layout, which the default structural checker reports; this change adds no files
+there and does not claim full structural compliance. No exhaustive suite, release
+artifact, compatibility repin, installed-plugin upgrade or qualification was run.
+
 ## Remaining work
 
 1. Repeat the installed permission/conversation workflow on a clean machine.

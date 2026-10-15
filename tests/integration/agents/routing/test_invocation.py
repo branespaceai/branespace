@@ -118,7 +118,7 @@ class MountedRoutingInvocationTests(unittest.TestCase):
                 self.assertEqual(fixture.model_calls(), [])
 
     def test_real_plugin_without_classifier_is_unavailable_without_egress(self):
-        fixture = self.fixture(classifier=False)
+        fixture = self.fixture(classifier=False, optional_classifier=True)
         result = fixture.invoke()
         self.assertEqual(result.state, "failed", result)
         self.assertIsNone(result.target_alias)
