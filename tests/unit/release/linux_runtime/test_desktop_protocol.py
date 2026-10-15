@@ -1,0 +1,206 @@
+"""Bound native-command output and preserve the last explicit instance choice."""
+
+import json
+import os
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+from tools.web_shell.linux import desktop_ui as ui
+
+
+class DesktopProtocolTests(unittest.TestCase):
+    def test_only_closed_fields_cross_the_presentation_boundary(self):
+        value = {
+            "state": "app_update_required",
+            "reason": "",
+            "start_at_login": True,
+            "expected_update": "a" * 64,
+            "url": "private pairing payload",
+            "exception": "private database payload",
+        }
+        self.assertEqual(
+            ui.clean_reply(json.dumps(value).encode()),
+            {key: value[key] for key in ("state", "reason", "start_at_login", "expected_update")},
+        )
+        self.assertEqual(
+            ui.clean_reply(b'{"state":"needs_attention","reason":"private payload"}'),
+            {"state": "needs_attention", "reason": "operation_failed"},
+        )
+
+    def test_invalid_ambiguous_or_oversized_output_does_not_claim_success(self):
+        for raw in (
+            b"not json",
+            b"[]",
+            b"{}",
+            b'{"state":[]}',
+            b'{"state":"future"}',
+            b'{"state":"stopped","state":"running"}',
+            b" " * 8193,
+            b"\xff",
+        ):
+            with self.subTest(raw=raw[:80]):
+                self.assertEqual(ui.clean_reply(raw)["state"], "needs_attention")
+        result = ui.clean_reply(
+            b'{"state":"running","start_at_login":1,"expected_update":"not a digest"}'
+        )
+        self.assertNotIn("start_at_login", result)
+        self.assertNotIn("expected_update", result)
+
+    def test_commands_preserve_desktop_session_but_strip_injection_and_credentials(self):
+        commands = ui.NativeCommands(Path("/private application"), Path("/actual user"))
+        with (
+            patch.dict(
+                os.environ,
+                {
+                    "DISPLAY": ":42",
+                    "DBUS_SESSION_BUS_ADDRESS": "unix:path=/session/bus",
+                    "PYTHONPATH": "/injected",
+                    "LD_PRELOAD": "/injected.so",
+                    "BROWSER": "/injected",
+                    "OPENAI_API_KEY": "test-only",
+                    "HOME": "/wrong",
+                },
+                clear=True,
+            ),
+            patch.object(ui.subprocess, "Popen") as spawn,
+        ):
+            commands.spawn("open", Path("/instance with spaces"), foreground=True)
+        args, options = spawn.call_args
+        self.assertEqual(
+            args[0],
+            [
+                "/private application/runtime/bin/python3.14",
+                "-I",
+                "-B",
+                "-m",
+                "branespace",
+                "shell",
+                "desktop",
+                "open",
+                "--resources",
+                "/private application",
+                "--home",
+                "/instance with spaces",
+            ],
+        )
+        self.assertEqual(
+            options["env"],
+            {
+                "DISPLAY": ":42",
+                "DBUS_SESSION_BUS_ADDRESS": "unix:path=/session/bus",
+                "HOME": "/actual user",
+                "PATH": "/usr/bin:/bin:/usr/sbin:/sbin",
+            },
+        )
+        self.assertEqual(options["cwd"], "/")
+        self.assertEqual(options["stdout"], subprocess.DEVNULL)
+        self.assertEqual(options["stderr"], subprocess.DEVNULL)
+
+    def test_unknown_actions_and_mismatched_update_tokens_never_spawn(self):
+        commands = ui.NativeCommands(Path("/app"), Path("/user"))
+        with patch.object(ui.subprocess, "Popen") as spawn:
+            for action, digest in (("delete", None), ("open", "a" * 64), ("update-review", "bad")):
+                with self.subTest(action=action), self.assertRaises(ValueError):
+                    commands.spawn(action, Path("/instance"), expected_update=digest)
+            spawn.assert_not_called()
+            commands.spawn("update-review", Path("/instance"), expected_update="a" * 64)
+            self.assertEqual(spawn.call_args.args[0][-2:], ["--expected-update", "a" * 64])
+
+    def run_child(self, source, *, timeout=2):
+        commands = ui.NativeCommands(Path("/unused"), Path("/unused"))
+        process = subprocess.Popen(
+            [sys.executable, "-I", "-B", "-c", source],
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL,
+        )
+        with patch.object(commands, "spawn", return_value=process) as spawn:
+            reply = commands.request("status", Path("/unused"), timeout=timeout)
+        self.assertEqual(spawn.call_count, 1)
+        self.assertIsNotNone(process.poll())
+        return reply
+
+    def test_real_child_output_is_bounded_and_nonzero_success_is_rejected(self):
+        self.assertEqual(self.run_child('print(\'{"state":"running"}\')')["state"], "running")
+        for source in (
+            'print(\'{"state":"running"}\'); raise SystemExit(1)',
+            'print("x" * 10000)',
+            "import time; time.sleep(5)",
+        ):
+            with self.subTest(source=source):
+                self.assertEqual(
+                    self.run_child(source, timeout=0.2),
+                    {
+                        "state": "needs_attention",
+                        "reason": "operation_unverified",
+                    },
+                )
+
+
+class DesktopPreferencesTests(unittest.TestCase):
+    def setUp(self):
+        self.root = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
+        self.preferences = ui.Preferences(self.root / "preferences")
+        self.default = self.root / "unused instance"
+
+    def test_missing_preferences_do_not_create_an_instance_or_directory(self):
+        self.assertEqual(self.preferences.load(self.default), self.default)
+        self.assertFalse(self.default.exists())
+        self.assertFalse(self.preferences.directory.exists())
+
+    def test_explicit_choice_is_private_and_survives_reopening(self):
+        self.preferences.save(self.default)
+        self.assertEqual(self.preferences.load(self.root / "other"), self.default)
+        self.assertEqual(self.preferences.path.stat().st_mode & 0o777, 0o600)
+        self.assertEqual(self.preferences.directory.stat().st_mode & 0o777, 0o700)
+        self.assertFalse(self.default.exists())
+
+    def test_redirected_saved_instance_never_silently_selects_another_home(self):
+        self.default.mkdir()
+        self.preferences.save(self.default)
+        other = self.root / "different instance"
+        self.default.rename(other)
+        self.default.symlink_to(other)
+        with self.assertRaises(ValueError):
+            self.preferences.load(self.root / "fallback")
+
+    def test_redirected_preference_parent_is_rejected_on_load_and_save(self):
+        self.preferences.save(self.default)
+        alias = self.root / "alias"
+        alias.symlink_to(self.root, target_is_directory=True)
+        redirected = ui.Preferences(alias / "preferences")
+        with self.assertRaises(ValueError):
+            redirected.load(self.default)
+        with self.assertRaises(ValueError):
+            redirected.save(self.default)
+
+    def test_invalid_or_public_preference_is_preserved_and_not_reset(self):
+        self.preferences.save(self.default)
+        for raw in (b"invalid", b'{"home":"/a","home":"/b"}', b'{"home":"relative"}'):
+            self.preferences.path.write_bytes(raw)
+            with self.subTest(raw=raw), self.assertRaises(ValueError):
+                self.preferences.load(self.default)
+            self.assertEqual(self.preferences.path.read_bytes(), raw)
+        self.preferences.path.chmod(0o644)
+        with self.assertRaises(ValueError):
+            self.preferences.save(self.default)
+        self.assertEqual(self.preferences.path.read_bytes(), raw)
+
+    def test_linked_preferences_and_control_character_paths_are_rejected(self):
+        self.preferences.save(self.default)
+        linked = self.root / "linked"
+        os.link(self.preferences.path, linked)
+        with self.assertRaises(ValueError):
+            self.preferences.load(self.default)
+        linked.unlink()
+        self.preferences.path.unlink()
+        self.preferences.path.symlink_to(self.root / "missing")
+        with self.assertRaises((OSError, ValueError)):
+            self.preferences.load(self.default)
+        for value in ("", "relative", "/", "/home/bad\nname"):
+            with self.subTest(value=value), self.assertRaises(ValueError):
+                ui.instance_path(value)

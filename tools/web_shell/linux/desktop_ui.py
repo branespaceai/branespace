@@ -1,0 +1,766 @@
+"""Linux desktop presentation over the existing closed ``shell desktop`` CLI.
+
+This file is copied into the application and runs with its isolated interpreter.
+It never reads a database, browser credential or pairing URL. Tk is supplied by
+the prepared Python runtime; no additional Python GUI dependency is installed.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import queue
+import re
+import selectors
+import stat
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+from contextlib import suppress
+from pathlib import Path
+
+STATES = frozenset(
+    {
+        "setup_required",
+        "foreground",
+        "prepared",
+        "running",
+        "starting",
+        "stopped",
+        "needs_attention",
+        "app_update_required",
+        "update_review_required",
+        "opened",
+        "pairing_opened",
+        "verified",
+    }
+)
+MESSAGES = {
+    "browser_pairing_required": "Finish pairing in the browser first. If the link expired, choose Pair this browser.",
+    "registration_changed": (
+        "This app does not match the registered instance. Open the matching installed "
+        "app before changing its service."
+    ),
+    "installation_changed": (
+        "The selected instance changed. Reopen its matching installed app. "
+        "Your data has been retained."
+    ),
+    "service_registration_required": (
+        "Open Branespace and enable background startup to finish setting up this instance."
+    ),
+    "service_manager_unavailable": (
+        "Your desktop login service is unavailable. Sign in through a desktop session "
+        "with a systemd user service, then try again."
+    ),
+    "service_config_home_unsupported": (
+        "This instance needs the standard per-user systemd configuration location. Your"
+        " data has been retained."
+    ),
+    "service_lingering_unsupported": (
+        "This personal profile starts after login. Disable lingering for this account "
+        "or use the managed service profile."
+    ),
+    "update_selection_changed": "The app or registration changed. Review the current app update again.",
+    "update_review_required": "Finish the storage review, then explicitly resume background startup.",
+    "invalid_app_bundle": "This app is incomplete. Restore or reinstall the complete Branespace application.",
+    "app_runtime_unavailable": (
+        "The bundled Python runtime is unavailable. Restore or reinstall the complete application."
+    ),
+    "app_plugin_catalog_unavailable": (
+        "Required starter plugins are missing. Restore or reinstall the complete application."
+    ),
+    "instance_path_too_long": (
+        "Choose an instance folder closer to your home folder so its local service connection fits."
+    ),
+    "service_start_unverified": "Startup could not be confirmed. Refresh the status before trying another action.",
+    "service_stop_unverified": "Shutdown could not be confirmed. Refresh the status before trying another action.",
+    "service_operation_unverified": (
+        "The operation could not be confirmed. Refresh the status before trying another action."
+    ),
+    "operation_unverified": (
+        "The operation could not be confirmed. It has not been repeated. Refresh the "
+        "status before trying another action."
+    ),
+    "recovery_limit": (
+        "Automatic recovery has stopped. Choose Open Branespace to try again. Your "
+        "instance data has been retained."
+    ),
+    "runtime_recovery_failed": (
+        "Automatic recovery has stopped. Choose Open Branespace to try again. Your "
+        "instance data has been retained."
+    ),
+    "interrupted_start": "Background startup was interrupted. Choose Open Branespace to start this instance again.",
+}
+GENERIC_ERROR = (
+    "Branespace could not complete the operation. Check its app files and saved "
+    "database. Use Review storage if a database update is needed. Your data has "
+    "been retained."
+)
+SESSION_ENV = frozenset(
+    {
+        "DISPLAY",
+        "WAYLAND_DISPLAY",
+        "XAUTHORITY",
+        "XDG_RUNTIME_DIR",
+        "DBUS_SESSION_BUS_ADDRESS",
+        "XDG_CURRENT_DESKTOP",
+        "XDG_SESSION_TYPE",
+        "DESKTOP_SESSION",
+        "XDG_CONFIG_HOME",
+        "XDG_DATA_HOME",
+        "LANG",
+        "LANGUAGE",
+        "LC_ALL",
+        "LC_CTYPE",
+    }
+)
+ACTIONS = frozenset(
+    {"status", "open", "enable", "resume", "stop", "pair", "storage-review", "update-review"}
+)
+
+
+def unique_object(pairs):
+    result = {}
+    for key, value in pairs:
+        if key in result:
+            raise ValueError("Ambiguous desktop document")
+        result[key] = value
+    return result
+
+
+def clean_reply(raw: bytes) -> dict:
+    """Only the closed native UI protocol crosses into presentation."""
+    failure = {"state": "needs_attention", "reason": "operation_unverified"}
+    if len(raw) > 8192:
+        return failure
+    try:
+        value = json.loads(raw, object_pairs_hook=unique_object)
+    except ValueError, UnicodeError:
+        return failure
+    if (
+        not isinstance(value, dict)
+        or type(value.get("state")) is not str
+        or value["state"] not in STATES
+    ):
+        return failure
+    result = {"state": value["state"], "reason": "operation_failed"}
+    reason = value.get("reason", "")
+    if reason == "" or (isinstance(reason, str) and reason in MESSAGES):
+        result["reason"] = reason
+    if type(value.get("start_at_login")) is bool:
+        result["start_at_login"] = value["start_at_login"]
+    digest = value.get("expected_update")
+    if isinstance(digest, str) and re.fullmatch(r"[0-9a-f]{64}", digest):
+        result["expected_update"] = digest
+    return result
+
+
+class NativeCommands:
+    """Own only direct CLI children; lifecycle authority remains in Core."""
+
+    def __init__(self, resources: Path, user_home: Path):
+        self.resources = resources
+        self.user_home = user_home
+
+    def spawn(self, action: str, home: Path, *, foreground=False, expected_update=None):
+        if action not in ACTIONS:
+            raise ValueError("Unknown desktop action")
+        command = [
+            str(self.resources / "runtime/bin/python3.14"),
+            "-I",
+            "-B",
+            "-m",
+            "branespace",
+            "shell",
+            "desktop",
+            action,
+            "--resources",
+            str(self.resources),
+            "--home",
+            str(home),
+        ]
+        if expected_update is not None:
+            if action != "update-review" or not re.fullmatch(r"[0-9a-f]{64}", expected_update):
+                raise ValueError("Invalid update selection")
+            command.extend(["--expected-update", expected_update])
+        environment = {name: os.environ[name] for name in SESSION_ENV if name in os.environ}
+        environment.update(HOME=str(self.user_home), PATH="/usr/bin:/bin:/usr/sbin:/sbin")
+        return subprocess.Popen(
+            command,
+            cwd="/",
+            env=environment,
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.DEVNULL if foreground else subprocess.PIPE,
+            stderr=subprocess.DEVNULL,
+        )
+
+    def request(self, action: str, home: Path, *, timeout=120) -> dict:
+        """Bound output and waiting; an uncertain operation is never retried."""
+        process = None
+        try:
+            process = self.spawn(action, home)
+            raw = bytearray()
+            deadline = time.monotonic() + timeout
+            with selectors.DefaultSelector() as reader:
+                reader.register(process.stdout, selectors.EVENT_READ)
+                while True:
+                    remaining = deadline - time.monotonic()
+                    if remaining <= 0 or not reader.select(remaining):
+                        raise TimeoutError
+                    block = os.read(process.stdout.fileno(), 8193 - len(raw))
+                    if not block:
+                        break
+                    raw.extend(block)
+                    if len(raw) > 8192:
+                        raise ValueError("Oversized native response")
+            process.wait(timeout=max(0.01, deadline - time.monotonic()))
+            reply = clean_reply(bytes(raw))
+            if process.returncode != 0 and reply["state"] != "needs_attention":
+                raise ValueError("Unconfirmed native result")
+            return reply
+        except OSError, ValueError, TimeoutError, subprocess.TimeoutExpired:
+            if process is not None and process.poll() is None:
+                with suppress(ProcessLookupError):
+                    process.terminate()  # Only this direct operation; never an OS service PID.
+                try:
+                    process.wait(timeout=5)
+                except subprocess.TimeoutExpired:
+                    # Keep the process observed/reaped without force-killing uncertain work.
+                    threading.Thread(target=process.wait, daemon=True).start()
+            return {"state": "needs_attention", "reason": "operation_unverified"}
+        finally:
+            if process is not None and process.stdout is not None:
+                process.stdout.close()
+
+
+def instance_path(value: str) -> Path:
+    if not value or len(value) > 4096 or any(ord(c) < 32 for c in value):
+        raise ValueError("Invalid instance folder")
+    path = Path(value)
+    if not path.is_absolute() or path == path.parent:
+        raise ValueError("Choose an absolute instance folder")
+    return path.resolve()
+
+
+class Preferences:
+    """Private window preference; not instance selection or database authority."""
+
+    def __init__(self, directory: Path):
+        self.directory = directory
+        self.path = directory / "desktop-window.json"
+
+    def _check(self, path: Path, *, directory=False):
+        info = path.lstat()
+        kind = stat.S_ISDIR if directory else stat.S_ISREG
+        if not kind(info.st_mode) or info.st_uid != os.getuid() or info.st_mode & 0o077:
+            raise ValueError("Unsafe desktop preference")
+        if not directory and (info.st_nlink != 1 or info.st_size > 8192):
+            raise ValueError("Unsafe desktop preference")
+
+    def load(self, default: Path) -> Path:
+        if self.directory.parent.resolve(strict=True) != self.directory.parent:
+            raise ValueError("Redirected desktop preference")
+        if not self.directory.exists() and not self.directory.is_symlink():
+            return default
+        self._check(self.directory, directory=True)
+        if not self.path.exists() and not self.path.is_symlink():
+            return default
+        self._check(self.path)
+        value = json.loads(self.path.read_bytes(), object_pairs_hook=unique_object)
+        if type(value) is not dict or set(value) != {"home"} or type(value["home"]) is not str:
+            raise ValueError("Invalid desktop preference")
+        home = instance_path(value["home"])
+        if str(home) != value["home"]:
+            raise ValueError("Redirected saved instance")
+        return home
+
+    def save(self, home: Path) -> None:
+        if self.directory.parent.resolve(strict=True) != self.directory.parent:
+            raise ValueError("Redirected desktop preference")
+        self.directory.mkdir(mode=0o700, exist_ok=True)
+        self._check(self.directory, directory=True)
+        if self.path.exists() or self.path.is_symlink():
+            self._check(self.path)
+        handle, temporary = tempfile.mkstemp(prefix=".desktop-window-", dir=self.directory)
+        try:
+            with os.fdopen(handle, "w") as stream:
+                json.dump({"home": str(instance_path(str(home)))}, stream)
+                stream.write("\n")
+                stream.flush()
+                os.fsync(stream.fileno())
+            os.replace(temporary, self.path)
+        finally:
+            Path(temporary).unlink(missing_ok=True)
+
+
+class DesktopWindow:
+    def __init__(self, root, commands: NativeCommands, home: Path, preferences: Preferences):
+        from tkinter import filedialog, messagebox, ttk
+
+        self.root, self.commands, self.home, self.preferences = root, commands, home, preferences
+        self.dialogs, self.files = messagebox, filedialog
+        self.results = queue.Queue()
+        self.busy = self.polling = self.closing = False
+        self.first_observation = True
+        self.foreground = None
+        self.stopping_foreground = False
+        self.after_stop = None
+        self.reviewing = False
+        self.start_at_login = False
+        self.expected_update = None
+        self.epoch = 0
+        self.state, self.reason = "loading", ""
+        root.title("Branespace")
+        root.minsize(600, 360)
+        root.protocol("WM_DELETE_WINDOW", self.close)
+        frame = ttk.Frame(root, padding=24)
+        frame.grid(sticky="nsew")
+        root.columnconfigure(0, weight=1)
+        root.rowconfigure(0, weight=1)
+        frame.columnconfigure(0, weight=1)
+        self.heading = ttk.Label(frame, font=("sans-serif", 22, "bold"))
+        self.heading.grid(row=0, sticky="w", pady=(0, 16))
+        self.detail = ttk.Label(frame, wraplength=560, justify="left")
+        self.detail.grid(row=1, sticky="ew", pady=(0, 20))
+        self.buttons = {}
+        for row, entries in enumerate(
+            (
+                (
+                    ("open", "Set up Branespace", self.open),
+                    ("enable", "Enable background startup", self.enable),
+                ),
+                (
+                    ("pair", "Pair this browser…", self.pair),
+                    ("stop", "Stop Branespace…", self.stop),
+                ),
+                (
+                    ("choose", "Choose instance…", self.choose),
+                    ("storage", "Review storage…", self.storage),
+                    ("update", "Review app update…", self.update),
+                ),
+            ),
+            start=2,
+        ):
+            actions = ttk.Frame(frame)
+            actions.grid(row=row, sticky="w", pady=(0, 12))
+            for column, (key, title, action) in enumerate(entries):
+                button = ttk.Button(actions, text=title, command=action)
+                button.grid(row=0, column=column, padx=(0, 8))
+                self.buttons[key] = button
+        self.location = ttk.Label(frame, wraplength=560, justify="left")
+        self.location.grid(row=5, sticky="ew", pady=(8, 10))
+        self.buttons["refresh"] = ttk.Button(frame, text="Refresh status", command=self.refresh)
+        self.buttons["refresh"].grid(row=6, sticky="w")
+        self.render()
+        self.refresh()
+        self.timer = root.after(100, self.tick)
+
+    def render(self):
+        pending = self.busy or self.closing
+        initializing = self.state in {"loading", "starting", "setting_up", "reviewing_storage"}
+        ready = self.state in {"foreground", "prepared"}
+        allowed = {
+            "open": not initializing
+            and self.state not in {"app_update_required", "update_review_required"},
+            "enable": ready,
+            "pair": self.state in {"running", "foreground"},
+            "stop": self.state in {"running", "foreground", "starting"}
+            or self.foreground is not None,
+            "choose": self.foreground is None,
+            "storage": not initializing and self.state != "app_update_required",
+            "update": self.state == "app_update_required" and self.expected_update is not None,
+            "refresh": True,
+        }
+        for key, button in self.buttons.items():
+            button.state(["!disabled" if allowed[key] and not pending else "disabled"])
+        self.buttons["open"].configure(
+            text="Set up Branespace" if self.state == "setup_required" else "Open Branespace"
+        )
+        self.buttons["enable"].configure(
+            text="Resume background startup" if self.start_at_login else "Enable background startup"
+        )
+        for key, visible in (
+            ("enable", ready),
+            ("update", self.state == "app_update_required"),
+            ("storage", self.state != "app_update_required"),
+        ):
+            self.buttons[key].grid() if visible else self.buttons[key].grid_remove()
+        heading, detail = {
+            "setup_required": (
+                "Welcome to Branespace",
+                (
+                    "Set up your instance in the browser and choose its database. Then return here "
+                    "to enable background startup."
+                ),
+            ),
+            "foreground": (
+                "Finish setting up",
+                (
+                    "Complete browser pairing, then enable or resume background startup. Branespace"
+                    " will restart once and reconnect your workspace."
+                ),
+            ),
+            "prepared": (
+                "Finish setting up",
+                "Open your workspace and complete browser pairing, then enable background startup.",
+            ),
+            "running": (
+                "Branespace is running",
+                (
+                    "Your workspace is ready. You can close this window; Branespace will keep "
+                    "running and start when you sign in."
+                ),
+            ),
+            "setting_up": (
+                "Complete setup in your browser",
+                (
+                    "Choose your database and finish pairing. Keep this window open until you "
+                    "enable background startup."
+                ),
+            ),
+            "reviewing_storage": (
+                "Review storage in your browser",
+                (
+                    "Review the saved database and confirm any required update there. Then open "
+                    "your workspace and return here to resume background startup."
+                ),
+            ),
+            "app_update_required": (
+                "Finish updating Branespace",
+                (
+                    "Review this app update before resuming background startup. Your existing "
+                    "workspace and browser pairing will be retained."
+                ),
+            ),
+            "update_review_required": (
+                "Finish reviewing this update",
+                (
+                    "Background startup is paused. Choose Review storage, open your workspace, then"
+                    " return here to resume background startup."
+                ),
+            ),
+            "stopped": (
+                "Branespace is stopped",
+                "Open your workspace to start it again. Its background registration is retained.",
+            ),
+            "loading": (
+                "Checking Branespace",
+                "Checking the selected instance and its background service.",
+            ),
+            "starting": (
+                "Starting Branespace",
+                "Please wait. Complete database setup in your browser if it opens.",
+            ),
+        }.get(self.state, ("Branespace needs attention", MESSAGES.get(self.reason, GENERIC_ERROR)))
+        if pending:
+            heading, detail = (
+                "Getting Branespace ready",
+                "Waiting for the current operation to finish. Please keep this window open.",
+            )
+        self.heading.configure(text=heading)
+        self.detail.configure(text=detail)
+        self.location.configure(text="Instance: " + str(self.home))
+
+    def refresh(self):
+        if self.polling or self.busy or self.closing:
+            return
+        self.polling = True
+        self._request("status", "status")
+
+    def _request(self, action, kind):
+        home, epoch = self.home, self.epoch
+
+        def work():
+            reply = self.commands.request(action, home)
+            self.results.put((kind, epoch, reply))
+
+        threading.Thread(target=work, daemon=True).start()
+
+    def tick(self):
+        self.timer = None
+        while not self.results.empty():
+            kind, epoch, reply = self.results.get_nowait()
+            if kind == "status":
+                self.polling = False
+            if epoch != self.epoch:
+                continue
+            if kind == "action":
+                self.busy = False
+                if reply["state"] == "needs_attention":
+                    self.after_stop = None
+                    self.dialogs.showerror(
+                        "Branespace needs attention",
+                        MESSAGES.get(reply.get("reason"), GENERIC_ERROR),
+                        parent=self.root,
+                    )
+                elif self.after_stop is not None:
+                    if reply["state"] != "stopped":
+                        self.after_stop = None
+                        self.dialogs.showerror(
+                            "Shutdown could not be confirmed",
+                            MESSAGES["operation_unverified"],
+                            parent=self.root,
+                        )
+                    elif self.foreground is not None and self.foreground.poll() is None:
+                        self.stopping_foreground = self.busy = True
+                    else:
+                        self.foreground = None
+                        self._continue_review()
+                self.refresh()
+                continue
+            if self.busy:
+                continue
+            self.state, self.reason = reply["state"], reply.get("reason", "")
+            self.start_at_login = reply.get("start_at_login", False)
+            self.expected_update = reply.get("expected_update")
+            if self.foreground is not None and self.foreground.poll() is None:
+                if self.reviewing and self.state not in {"foreground", "running"}:
+                    self.state = "reviewing_storage"
+                elif self.state in {"setup_required", "prepared"}:
+                    self.state = "setting_up"
+            reopen = (
+                self.first_observation
+                and self.start_at_login
+                and self.state in {"running", "stopped"}
+            )
+            self.first_observation = False
+            if reopen:
+                self.open()
+        if self.foreground is not None and self.foreground.poll() is not None:
+            failed = self.foreground.returncode != 0
+            self.foreground = None
+            self.reviewing = False
+            if self.stopping_foreground:
+                self.stopping_foreground = self.busy = False
+            elif failed and not self.closing:
+                self.dialogs.showerror("Branespace could not open", GENERIC_ERROR, parent=self.root)
+            self._continue_review()
+            self.refresh()
+        if self.closing and self.foreground is None and not self.polling:
+            self.destroy()
+            return
+        self.render()
+        self.timer = self.root.after(100, self.tick)
+        if not hasattr(self, "next_refresh") or time.monotonic() >= self.next_refresh:
+            self.next_refresh = time.monotonic() + 2
+            self.refresh()
+
+    def perform(self, action):
+        if self.busy or self.closing:
+            return
+        self.epoch += 1
+        self.busy = True
+        self.render()
+        self._request(action, "action")
+
+    def launch(self, action, expected_update=None):
+        if (
+            self.busy
+            or self.closing
+            or (self.foreground is not None and self.foreground.poll() is None)
+        ):
+            return
+        try:
+            self.epoch += 1
+            self.foreground = self.commands.spawn(
+                action, self.home, foreground=True, expected_update=expected_update
+            )
+            self.reviewing = action in {"storage-review", "update-review"}
+            self.state = "starting"
+            self.render()
+        except OSError, ValueError:
+            self.state, self.reason = "needs_attention", "app_runtime_unavailable"
+            self.render()
+
+    def open(self):
+        if self.state in {
+            "loading",
+            "starting",
+            "setting_up",
+            "reviewing_storage",
+            "app_update_required",
+            "update_review_required",
+        }:
+            return
+        if self.start_at_login or self.foreground is not None:
+            self.perform("open")
+        else:
+            self.launch("open")
+
+    def enable(self):
+        self.perform("resume" if self.start_at_login else "enable")
+
+    def confirm(self, title, text):
+        return self.dialogs.askokcancel(title, text, parent=self.root)
+
+    def pair(self):
+        if self.confirm(
+            "Pair this browser?",
+            "This grants the default browser profile access to the selected local instance.",
+        ):
+            self.perform("pair")
+
+    def storage(self):
+        if self.confirm(
+            "Review this instance’s storage?",
+            (
+                "Branespace will stop this instance and open its saved database for review. "
+                "Database updates require separate confirmation in the browser. Return here to "
+                "resume background startup."
+            ),
+        ):
+            self.review("storage-review")
+
+    def update(self):
+        if self.expected_update and self.confirm(
+            "Review this app update?",
+            (
+                "Branespace will stop this instance and register this app for it. Its saved "
+                "database will open for review; updates require separate confirmation. "
+                "Background startup remains paused until you resume it."
+            ),
+        ):
+            self.review("update-review", self.expected_update)
+
+    def review(self, action, expected_update=None):
+        if self.busy or self.closing:
+            return
+        if self.foreground is not None and self.foreground.poll() is None:
+            # A successful explicit stop must settle this window's first-run
+            # launcher before starting another. Unknown stop results never advance.
+            self.after_stop = (action, expected_update)
+            self.perform("stop")
+        else:
+            self.launch(action, expected_update)
+
+    def _continue_review(self):
+        if self.after_stop is not None and not self.busy and not self.closing:
+            action, digest = self.after_stop
+            self.after_stop = None
+            self.launch(action, digest)
+
+    def stop(self):
+        if not self.confirm(
+            "Stop Branespace?",
+            (
+                "Your workspace will be unavailable until you open it again. Current work will "
+                "settle before shutdown."
+            ),
+        ):
+            return
+        if self.foreground is not None and self.state in {
+            "starting",
+            "setting_up",
+            "reviewing_storage",
+        }:
+            self.epoch += 1
+            self.stopping_foreground = self.busy = True
+            self.foreground.terminate()
+            self.render()
+        else:
+            self.perform("stop")
+
+    def choose(self):
+        if self.busy or self.foreground is not None:
+            return
+        chosen = self.files.askdirectory(
+            title="Choose a Branespace instance folder", mustexist=False, parent=self.root
+        )
+        if not chosen:
+            return
+        try:
+            home = instance_path(chosen)
+            self.preferences.save(home)
+        except OSError, ValueError:
+            self.dialogs.showerror(
+                "Instance choice was not saved",
+                (
+                    "Choose a writable folder and check your desktop preference file. The previous "
+                    "selection was retained."
+                ),
+                parent=self.root,
+            )
+            return
+        self.home, self.state = home, "loading"
+        self.epoch += 1
+        self.first_observation = False
+        self.render()
+        self.refresh()
+
+    def close(self):
+        if self.busy or self.closing:
+            return
+        if self.foreground is not None and self.foreground.poll() is None:
+            if not self.confirm(
+                "Stop setup and close?",
+                (
+                    "Background startup has not taken over this window’s workspace. Closing stops "
+                    "that setup or storage review. Your data is retained."
+                ),
+            ):
+                return
+            self.closing = True
+            self.epoch += 1
+            self.foreground.terminate()
+            self.render()
+        elif self.polling:
+            self.closing = True  # Reap the in-flight read before closing the window.
+            self.render()
+        else:
+            self.destroy()  # A registered background service remains running.
+
+    def destroy(self):
+        if self.timer is not None:
+            self.root.after_cancel(self.timer)
+            self.timer = None
+        self.root.destroy()
+
+
+def main() -> int:
+    import tkinter
+    from tkinter import filedialog, messagebox
+
+    parser = argparse.ArgumentParser(description="Open the Branespace desktop controls.")
+    parser.add_argument("--resources", type=Path, required=True)
+    parser.add_argument("--home", type=Path)
+    args = parser.parse_args()
+    if (
+        sys.platform != "linux"
+        or Path(sys.executable).absolute() != args.resources / "runtime/bin/python3.14"
+    ):
+        parser.error("Use the complete application's bundled desktop launcher.")
+    root = tkinter.Tk(className="Branespace")
+    user_home = Path.home()
+    preferences = Preferences(user_home / ".branespace-desktop")
+    try:
+        home = (
+            instance_path(str(args.home))
+            if args.home
+            else preferences.load(user_home / ".branespace")
+        )
+    except OSError, ValueError:
+        messagebox.showwarning(
+            "Choose an instance explicitly",
+            (
+                "The saved desktop preference could not be read. Choose an instance folder for "
+                "this window. No new instance was selected automatically."
+            ),
+            parent=root,
+        )
+        chosen = filedialog.askdirectory(
+            title="Choose a Branespace instance folder", mustexist=False, parent=root
+        )
+        if not chosen:
+            root.destroy()
+            return 1
+        home = instance_path(chosen)
+    DesktopWindow(root, NativeCommands(args.resources, user_home), home, preferences)
+    root.mainloop()
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

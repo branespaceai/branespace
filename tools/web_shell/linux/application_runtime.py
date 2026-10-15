@@ -27,7 +27,7 @@ from tools.web_shell.distribution.desktop_dependencies import (
     prepare_tls_bundle,
 )
 from tools.web_shell.distribution.starter_plugins import PluginSource, capture_starter_plugins
-from tools.web_shell.linux import launcher, native, python_input
+from tools.web_shell.linux import desktop_entry, launcher, native, python_input
 from tools.web_shell.linux.python_archive import runtime_inventory
 from tools.web_shell.native.commands import run_step
 from tools.web_shell.native.runtime_files import private_tree
@@ -225,7 +225,9 @@ def prepare_runtime(
             runtime, workspace=workspace, wheels=wheels, starter_inventory=json.loads(starter_bytes)
         )
         tls = prepare_tls_bundle(runtime, wheels=wheels)
-        command_files = launcher.install_launcher(payload)
+        launcher.install_launcher(payload)
+        desktop_files = desktop_entry.install_desktop(payload)
+        command_files = runtime_inventory(payload / "bin")
         native_images = inspect_native_runtime(runtime, workspace)
         private_tree(runtime)
         files = runtime_inventory(runtime)
@@ -254,11 +256,13 @@ def prepare_runtime(
             ),
             "tls_trust": tls,
             "command_files": command_files,
+            "desktop_files": desktop_files,
             "files": files,
             "limits": [
                 "No desktop login, OS-range qualification or database connection was exercised.",
                 "System zlib and the recorded libc/C++ libraries remain installer prerequisites.",
                 "The command launcher requires /bin/sh and GNU /usr/bin/readlink.",
+                "The desktop window needs an X11-compatible graphical login; font integration remains unqualified.",
             ],
         }
         _write_json(runtime / "desktop-runtime.json", record)

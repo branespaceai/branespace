@@ -3644,6 +3644,83 @@ desktop menu integration, public installer or package-manager publication was
 performed for this slice. AlmaLinux's older coreutils was inspected previously;
 the new complete launcher scenario was exercised on Debian only.
 
+### Linux desktop window and menu entry — R&D checkpoint (2026-10-15)
+
+`tools/web_shell/linux/desktop_ui.py` adds a small native window over the existing
+closed `shell desktop` commands. It uses Tk already present in the portable
+Python runtime. Core retains instance selection, release verification, database
+admission, pairing and service ownership. The window does not open a database,
+interpret a pairing URL, create permissions or own a second service manager.
+
+The window offers setup/open, enable/resume background startup, explicit stop,
+browser pairing, instance selection and storage/app-update review. It remembers
+only the last explicitly chosen instance folder in a private local preference.
+Missing preferences do not create a home; malformed or redirected saved paths
+require an explicit choice. Status and actions run outside the Tk event loop.
+Stale observations cannot replace a newer choice. Storage review waits for a
+confirmed stop and the owned foreground launcher's exit; an uncertain stop never
+advances or repeats. Closing an owned first-run window requires confirmation and
+waits for settlement. Closing after background handoff retains the service.
+
+Runtime preparation now captures `desktop/desktop_ui.py` and
+`bin/branespace-desktop` alongside the terminal command. The graphical launcher
+uses the same isolated bundled interpreter after relocation. A separate command
+can prepare an inert menu entry without publishing it or registering a service:
+
+```console
+.venv/bin/python -m tools.web_shell.linux.desktop_entry \
+  --application /absolute/private/Branespace \
+  --output /absolute/private/preparation/branespace.desktop
+```
+
+The entry uses Desktop Entry quoting, a fixed `/usr/bin/env --` exec, and no
+shell evaluation. The fixed exec handles GIO's executable check before literal
+percent expansion. Paths containing `=` or control characters are rejected.
+Real `desktop-file-validate` and GIO launches preserved spaces, apostrophes,
+quotes, dollar/backtick characters, backslashes, Unicode and literal `%f`/`%u`.
+This is preparation only; the installer still owns menu publication/removal.
+
+Focused host checks passed 92 tests with 15 native Linux/display tests skipped:
+
+```console
+.venv/bin/python -m unittest \
+  tests.unit.release.linux_runtime.test_desktop_protocol \
+  tests.unit.release.linux_runtime.test_desktop_entry \
+  tests.unit.release.linux_runtime.test_desktop_window \
+  tests.unit.release.linux_runtime.test_application_runtime \
+  tests.architecture.application.test_desktop_service_boundary \
+  tests.architecture.repository.test_import_and_core_boundaries \
+  tests.architecture.repository.test_repository_architecture_policy.RepositoryArchitecturePolicyTests.test_test_tier_manifest_covers_current_inventory
+```
+
+In the offline Debian 13 arm64 R&D container, the same protocol, entry and window
+modules plus `test_launcher` passed all 33 tests under Xvfb. They cover real child
+output limits and timeouts, environment isolation, private preferences, native
+menu parsing, Tk button states, stale status, confirmed and uncertain shutdown,
+window close, update selection and foreground-to-background handoff. Ruff and
+shell syntax passed. Test-tier identities were refreshed by discovery only.
+
+A separate installed native-window rehearsal used the unchanged
+`BranespaceRecovery` Core/Shell/runtime and an already paired disposable home:
+Open started its foreground workspace; Enable completed the systemd handoff;
+closing the window retained the service; reopening attached to it; explicit
+Stop/Open restarted the same instance. Installation identity, selected database,
+origin and browser bindings remained unchanged. The fixture performed only local
+model discovery/embedding work. The test stopped the service and removed its
+registration afterward, retaining the home and a pre-test copy. A fresh-window
+probe also confirmed that observation alone creates no instance.
+
+The virtual display exposed a remaining visual prerequisite: this portable Tk
+build lacks Xft and falls back to a small fixed font with the default Xvfb font
+path. Debian `xfonts-scalable` made additional families available only with an
+explicit server font path; it did not establish acceptable default rendering.
+Font provisioning/readable typography, a real desktop login/Wayland session,
+fresh end-to-end setup through the window, menu installation, package ownership
+and release qualification remain. No application artifact was rebuilt, release
+pin changed, public support range asserted or qualification performed.
+Private results and screenshots are under
+`/private/tmp/branespace-linux-desktop-ui-20261015/`.
+
 ## Remaining work
 
 1. Repeat the installed permission/conversation workflow on a clean machine.
@@ -3680,8 +3757,10 @@ the new complete launcher scenario was exercised on Debian only.
    drift. The desktop CLI now selects Linux's existing user service. The Run
    controls race is fixed, and focused installed Stop/Resume and user-manager
    restart checks preserve unsent drafts and permit the next explicit conversation
-   without replay or page navigation. Finish a fresh complete Linux desktop
-   workflow, desktop menu integration, publication and qualification inputs.
+   without replay or page navigation. The native window now passes installed
+   background handoff and Stop/Open checks, and menu preparation passes real GIO
+   parsing. Finish readable native typography, a fresh complete Linux desktop
+   workflow, menu publication, distribution and qualification inputs.
    The approved v2 compatibility implementation still needs integrated platform
    evidence and qualification.
 4. Homebrew, Chocolatey and signed APT/DNF distributions sharing installation behavior.

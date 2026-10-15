@@ -1,0 +1,203 @@
+"""Native Tk controls over a deterministic command double; no instance effects."""
+
+import os
+import sys
+import tempfile
+import unittest
+from contextlib import suppress
+from pathlib import Path
+from unittest.mock import Mock, patch
+
+from tools.web_shell.linux import desktop_ui as ui
+
+
+class Child:
+    returncode = None
+
+    def __init__(self):
+        self.terminated = False
+
+    def poll(self):
+        return self.returncode
+
+    def terminate(self):
+        self.terminated = True
+
+
+@unittest.skipUnless(
+    sys.platform == "linux" and os.environ.get("DISPLAY"), "Native Linux Tk display required"
+)
+class DesktopWindowTests(unittest.TestCase):
+    def setUp(self):
+        import tkinter
+
+        self.root = tkinter.Tk(className="Branespace")
+        self.root.withdraw()
+        self.directory = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
+        self.home = self.directory / "uninitialized instance"
+        self.commands = Mock(spec=ui.NativeCommands)
+        self.commands.spawn.side_effect = lambda *a, **kw: Child()
+        self.requests = []
+        self.enterContext(
+            patch.object(
+                ui.DesktopWindow,
+                "_request",
+                lambda window, action, kind: self.requests.append((action, kind, window.epoch)),
+            )
+        )
+        self.window = ui.DesktopWindow(
+            self.root, self.commands, self.home, ui.Preferences(self.directory / "preferences")
+        )
+        self.window.dialogs = Mock()
+        self.window.dialogs.askokcancel.return_value = True
+        self.window.files = Mock()
+
+    def tearDown(self):
+        import tkinter
+
+        with suppress(tkinter.TclError):  # A close test may already have destroyed its root.
+            self.window.destroy()
+
+    def tick(self):
+        if self.window.timer is not None:
+            self.root.after_cancel(self.window.timer)
+            self.window.timer = None
+        self.window.tick()
+
+    def deliver(self, state, *, kind="status", epoch=None, **fields):
+        self.window.results.put(
+            (
+                kind,
+                self.window.epoch if epoch is None else epoch,
+                {"state": state, "reason": "", **fields},
+            )
+        )
+        self.tick()
+
+    def test_fresh_window_is_read_only_until_setup_is_chosen(self):
+        self.assertEqual([request[0] for request in self.requests], ["status"])
+        self.deliver("setup_required", start_at_login=False)
+        self.commands.spawn.assert_not_called()
+        self.assertFalse(self.home.exists())
+        self.assertEqual(self.window.heading.cget("text"), "Welcome to Branespace")
+        self.window.buttons["open"].invoke()
+        self.commands.spawn.assert_called_once_with(
+            "open", self.home, foreground=True, expected_update=None
+        )
+        self.assertEqual(self.window.state, "starting")
+
+    def test_first_registered_observation_opens_workspace_once(self):
+        self.deliver("running", start_at_login=True)
+        self.assertEqual([r[0] for r in self.requests].count("open"), 1)
+        self.deliver("opened", kind="action")
+        self.deliver("running", start_at_login=True)
+        self.assertEqual([r[0] for r in self.requests].count("open"), 1)
+        self.commands.spawn.assert_not_called()
+
+    def test_enable_handoff_finishes_without_stopping_the_background_service(self):
+        self.deliver("setup_required", start_at_login=False)
+        self.window.open()
+        child = self.window.foreground
+        self.deliver("foreground", start_at_login=False)
+        self.window.buttons["enable"].invoke()
+        self.assertEqual(self.requests[-1][0], "enable")
+        child.returncode = 0
+        self.deliver("running", kind="action", start_at_login=True)
+        self.deliver("running", start_at_login=True)
+        self.assertIsNone(self.window.foreground)
+        self.window.close()
+        self.assertNotIn("stop", [r[0] for r in self.requests])
+        self.assertFalse(child.terminated)
+
+    def test_stale_status_after_action_or_instance_change_is_ignored(self):
+        self.deliver("setup_required")
+        before = self.window.epoch
+        self.window.open()
+        self.deliver("running", epoch=before, start_at_login=True)
+        self.assertEqual(self.window.state, "starting")
+        self.assertFalse(self.window.start_at_login)
+        self.assertEqual([r[0] for r in self.requests].count("open"), 0)
+
+    def test_unknown_stop_never_advances_to_storage_review(self):
+        self.deliver("setup_required")
+        self.window.open()
+        self.deliver("foreground")
+        self.window.storage()
+        self.assertEqual(self.requests[-1][0], "stop")
+        self.deliver("needs_attention", kind="action", reason="service_stop_unverified")
+        self.assertIsNone(self.window.after_stop)
+        self.assertEqual(self.commands.spawn.call_count, 1)
+        self.window.dialogs.showerror.assert_called_once()
+        self.window.foreground.returncode = 0
+        self.tick()
+        self.assertEqual(self.commands.spawn.call_count, 1)
+
+    def test_storage_review_waits_for_confirmed_stop_and_child_exit(self):
+        self.deliver("setup_required")
+        self.window.open()
+        child = self.window.foreground
+        self.deliver("foreground")
+        self.window.storage()
+        self.deliver("stopped", kind="action")
+        self.assertEqual(self.commands.spawn.call_count, 1)
+        self.assertTrue(self.window.busy)
+        child.returncode = 0
+        self.tick()
+        self.assertEqual(self.commands.spawn.call_count, 2)
+        self.assertEqual(self.commands.spawn.call_args.args[0], "storage-review")
+
+    def test_child_exit_before_stop_acknowledgement_does_not_start_review(self):
+        self.deliver("setup_required")
+        self.window.open()
+        self.deliver("foreground")
+        self.window.storage()
+        self.window.foreground.returncode = 0
+        self.tick()
+        self.assertEqual(self.commands.spawn.call_count, 1)
+        self.deliver("stopped", kind="action")
+        self.assertEqual(self.commands.spawn.call_args.args[0], "storage-review")
+
+    def test_close_setup_waits_for_its_child_and_does_not_kill_a_service(self):
+        self.deliver("setup_required")
+        self.window.open()
+        child = self.window.foreground
+        self.window.polling = False
+        self.window.dialogs.askokcancel.return_value = False
+        self.window.close()
+        self.assertFalse(child.terminated)
+        self.window.dialogs.askokcancel.return_value = True
+        self.window.close()
+        self.assertTrue(child.terminated)
+        self.assertTrue(self.window.closing)
+        self.assertTrue(self.root.winfo_exists())
+        child.returncode = 0
+        self.tick()
+        self.assertNotIn("stop", [r[0] for r in self.requests])
+        self.assertIsNone(self.window.timer)
+
+    def test_close_waits_for_pending_status_without_reopening(self):
+        self.window.close()
+        self.assertTrue(self.window.closing)
+        self.deliver("running", start_at_login=True)
+        self.assertEqual([r[0] for r in self.requests], ["status"])
+        self.assertIsNone(self.window.timer)
+
+    def test_explicit_instance_choice_preserves_previous_selection_on_save_failure(self):
+        self.deliver("setup_required")
+        self.window.files.askdirectory.return_value = str(self.directory / "next instance")
+        with patch.object(self.window.preferences, "save", side_effect=OSError):
+            self.window.choose()
+        self.assertEqual(self.window.home, self.home)
+        self.window.choose()
+        self.assertEqual(self.window.home, self.directory / "next instance")
+        self.assertFalse(self.window.home.exists())
+        self.assertEqual(self.window.preferences.load(self.home), self.window.home)
+
+    def test_update_requires_current_selection_and_forwards_exact_digest(self):
+        self.deliver("app_update_required", start_at_login=True)
+        self.assertTrue(self.window.buttons["update"].instate(["disabled"]))
+        self.deliver("app_update_required", start_at_login=True, expected_update="a" * 64)
+        self.window.buttons["update"].invoke()
+        self.commands.spawn.assert_called_once_with(
+            "update-review", self.home, foreground=True, expected_update="a" * 64
+        )
