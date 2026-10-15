@@ -241,6 +241,7 @@ describe("Shell contribution workspace", () => {
         <Show when={generation()} keyed>
           <WorkspaceViewPane
             viewId={viewId}
+            interactive={true}
             snapshot={views.snapshot()[0]}
             views={views}
           />
@@ -534,6 +535,7 @@ describe("Shell contribution workspace", () => {
     draft.value = "Keep this unsent draft";
     draft.dispatchEvent(new Event("input", { bubbles: true }));
     const selection = host.querySelector<HTMLButtonElement>(".agentic-profile-trigger")!.value;
+    expect(draft.closest<HTMLElement>(".workspace-pane__mount")?.inert).toBe(false);
 
     setAuthorityState("locked");
     await waitFor(
@@ -547,6 +549,8 @@ describe("Shell contribution workspace", () => {
     expect(host.querySelector(".agentic-workspace")).toBe(retainedView);
     expect(host.querySelector("[role='tab']")).toBe(retainedTab);
     expect(host.querySelectorAll(".agentic-workspace")).toHaveLength(1);
+    expect(draft.closest<HTMLElement>(".workspace-pane__mount")?.inert).toBe(true);
+    expect(host.querySelector('button[aria-label="Send message"]')?.closest<HTMLElement>(".workspace-pane__mount")?.inert).toBe(true);
     expect(bindAgenticView).toHaveBeenCalledTimes(1);
     expect(operations.listSequentialCompositionPresets).toHaveBeenCalledTimes(1);
 
@@ -562,6 +566,7 @@ describe("Shell contribution workspace", () => {
     expect(bindAgenticView).toHaveBeenCalledTimes(1);
     await waitFor(() => vi.mocked(operations.listSequentialCompositionPresets!).mock.calls.length === 2 && !draft.disabled);
     expect(draft.value).toBe("Keep this unsent draft");
+    expect(draft.closest<HTMLElement>(".workspace-pane__mount")?.inert).toBe(false);
     expect(host.querySelector<HTMLButtonElement>(".agentic-profile-trigger")!.value).toBe(selection);
     setAuthorityState("active");
     await flushMicrotasks();
@@ -590,9 +595,11 @@ describe("Shell contribution workspace", () => {
     draft.value = "Do not submit this after reconnecting";
     draft.dispatchEvent(new Event("input", { bubbles: true }));
     expect(draft.disabled).toBe(true);
+    expect(draft.closest<HTMLElement>(".workspace-pane__mount")?.inert).toBe(true);
 
     setAuthorityState("suspended");
     await flushMicrotasks();
+    expect(draft.closest<HTMLElement>(".workspace-pane__mount")?.inert).toBe(true);
     expect(operations.listSequentialCompositionPresets).toHaveBeenCalledTimes(1);
     setAuthorityState("active");
     await waitFor(() => vi.mocked(operations.inspectModelOnlyRunAuthority).mock.calls.length === 1 &&
@@ -601,6 +608,7 @@ describe("Shell contribution workspace", () => {
     expect(host.querySelector(".agentic-workspace")).toBe(retainedView);
     expect(draft.value).toBe("Do not submit this after reconnecting");
     expect(draft.disabled).toBe(false);
+    expect(draft.closest<HTMLElement>(".workspace-pane__mount")?.inert).toBe(false);
     expect(host.querySelector<HTMLButtonElement>('button[aria-label="Send message"]')!.disabled).toBe(runAuthority !== "active");
     expect(operations.listSequentialCompositionPresets).toHaveBeenCalledTimes(2);
     expect(operations.submitAgentSessionTurn).not.toHaveBeenCalled();

@@ -7,6 +7,7 @@ interface WorkspaceViewPaneProps {
   readonly viewId: string;
   readonly snapshot: FrontendViewSnapshot | undefined;
   readonly active?: boolean;
+  readonly interactive: boolean;
   readonly views: FrontendViewManager;
 }
 
@@ -60,6 +61,7 @@ export function WorkspaceViewPane(props: WorkspaceViewPaneProps) {
       </Show>
       <div
         class="workspace-pane__mount"
+        inert={!props.interactive}
         ref={(element) => {
           mountTarget = element;
         }}

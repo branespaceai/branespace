@@ -91,6 +91,7 @@ describe("Shell contribution workspace", () => {
       () => (
         <WorkspaceViewPane
           viewId={snapshot.instance.id}
+          interactive={true}
           snapshot={snapshot}
           views={views}
         />
@@ -490,7 +491,7 @@ describe("Shell contribution workspace", () => {
       "Semantic 3D spatial perspective",
     );
     expect(unavailable?.getAttribute("data-ui-tooltip")).toBe(
-      "Semantic 3D spatial perspective",
+      "Spatial unavailable",
     );
     expect(unavailable?.getAttribute("aria-pressed")).toBe("false");
     unavailable?.click();

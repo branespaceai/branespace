@@ -890,6 +890,7 @@ export function ShellCompositionWorkspace(
                   fallback={
                     <WorkspaceViewPane
                       viewId={viewId}
+                      interactive={currentAuthorityState() === "active"}
                       snapshot={viewSnapshots().get(viewId)}
                       active={
                         activePluginViewId() === undefined &&
