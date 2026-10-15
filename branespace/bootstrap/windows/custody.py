@@ -195,6 +195,22 @@ class WindowsBootstrapDirectory:
 
 
 @contextmanager
+def private_directory(path: Path):
+    """Retain an existing private directory and its no-reparse ancestors."""
+    api = WindowsBootstrapApi()
+    try:
+        with _absolute(api, path) as root:
+            directory = WindowsBootstrapDirectory(api, root)
+            try:
+                directory.require()
+                yield directory
+            finally:
+                directory.active = False
+    except OSError as exc:
+        raise CoreStorageUnavailable(_ERROR) from exc
+
+
+@contextmanager
 def locked_directory(
     path: Path,
     *,

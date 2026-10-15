@@ -4223,6 +4223,73 @@ The browser proof and closed control operations are unchanged. The 21 selected
 desktop/ADR checks pass; inventory discovery records 19,009 tests across 1,643
 modules without executing the full suite. Release qualification remains unrun.
 
+### Windows product control transport: focused R&D checkpoint, 2026-10-15
+
+The application control API now dispatches to a Windows named-pipe adapter while
+retaining the existing closed operations, request/result correlation and 16 KiB
+codec. The adapter binds the current user's SID and the private config directory's
+NTFS identity; retained no-reparse directory handles prevent path replacement.
+It creates one local-only first pipe instance with a protected current-user-only
+DACL, verifies the actual descriptor and OS-reported peer process user, and opens
+clients with anonymous SQOS. It neither impersonates clients nor grants authority
+from a caller-supplied PID or pipe name.
+
+Overlapped transfers share an absolute transaction deadline. Cancellation must
+settle before native buffers are freed. An unconfirmed cancellation retains the
+native allocation/event/pipe until process exit and disables further control I/O;
+the process-wide eight-operation budget bounds those retained allocations. It
+does not terminate Core or retry an uncertain mutation. The successful-response
+close path waits for client closure within the same deadline, avoiding an
+unbounded flush and preserving the existing wire protocol.
+
+An actual Windows test exposed a late-connection race: disconnecting after an
+idle accept timeout could discard a client arriving at the deadline. The adapter
+now preserves that connection for peer verification on the next poll. Focused
+portable and native regressions cover that interleaving. A separate injected
+cleanup failure verifies that a newly created pipe is closed if releasing its
+temporary descriptor fails.
+
+Validation used the dedicated non-administrator Windows Server 2025 test account
+and its relocated Python 3.14.8. The exact changed sources and tests were copied
+with a verified digest into its disposable component tree. The saved runner
+`pipe-control-recovery-run.py` runs
+`tests.unit.app.runtime.test_web_shell_control -v` through `unittest` with isolated
+Python, an explicit component root, streaming diagnostics and a 40-second outer
+bound. Its log, `pipe-control-tests-recovery.txt`, records **20 passed, 6 POSIX
+tests skipped**, in 10.319 seconds. The ten native cases include separate-process
+status/synthetic pairing, case aliases, conflicting servers, stable handle counts
+after idle cancellation, malformed/partial/abandoned input recovery, anonymous
+principal refusal, broader-DACL refusal, anonymous client impersonation level,
+late connections and a lost mutation result without retry. No real pairing grant
+or conversation was submitted.
+
+The initial batch exceeded its outer bound because a test client passed `null`
+instead of the codec's empty browser field for status; the fixture now reports
+early child exits directly. The native failure log
+`pipe-control-tests-corrected.txt` preserves the subsequent late-connection
+failure before the product fix. A later command-wrapper quoting error occurred
+before tests started; executing the saved runner removed that wrapper ambiguity.
+These are R&D diagnostics, not canonical release evidence.
+
+On macOS, this focused command passed **58 tests, with 10 native Windows tests
+skipped**:
+
+```sh
+.venv/bin/python -m unittest \
+  tests.unit.app.runtime.test_web_shell_control \
+  tests.unit.app.runtime.test_web_shell_supervisor \
+  tests.unit.app.runtime.test_web_shell_supervisor_restart_safety \
+  tests.architecture.application.test_desktop_service_boundary
+```
+
+The kernel/bootstrap import-boundary checks (2 tests), Ruff on all changed Python
+files and structure checks on the three affected source/test directories also
+passed. This completes only the native transport slice. Windows runtime locking,
+listener/child transfer, installed supervisor launch, real pairing, service
+startup and complete installation/recovery remain open. Foreign named-user and
+cross-machine attempts were not performed. No dependency repin, release artifact,
+compatibility lock or release qualification was produced.
+
 ## Remaining work
 
 1. Repeat the installed permission/conversation workflow on a clean machine.
@@ -4271,8 +4338,8 @@ modules without executing the full suite. Release qualification remains unrun.
    Windows installed-runtime portability, distribution and qualification inputs.
    A copied Windows CPython runtime now passes the limited relocation/native
    module/Tk probe above; it does not yet contain the full application closure.
-   The approved named-pipe boundary now has the synthetic native evidence above;
-   installed control/child integration remains open.
+   The approved named-pipe boundary now has the focused product-transport evidence
+   above; installed supervisor/child integration remains open.
    The approved v2 compatibility implementation still needs integrated platform
    evidence and qualification.
 4. Homebrew, Chocolatey and signed APT/DNF distributions sharing installation behavior.

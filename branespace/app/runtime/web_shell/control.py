@@ -8,7 +8,7 @@ import socket
 import stat
 import struct
 from collections.abc import Mapping
-from contextlib import suppress
+from contextlib import contextmanager, suppress
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Literal
@@ -17,6 +17,13 @@ from uuid import RFC_4122, UUID, uuid4
 
 from branespace.app.runtime.web_shell.protocol import TrustedWebShellLaunch
 from branespace.bootstrap.home.paths import ensure_home, resolve_home
+from branespace.kernel.domain.substrate.storage import CoreStorageUnavailable
+
+from .windows_control import (
+    WindowsControlChannel,
+    WindowsControlListener,
+    connect_windows_control,
+)
 
 WEB_SHELL_CONTROL_SOCKET_FILENAME = "installed-runtime.sock"
 WEB_SHELL_CONTROL_MAX_FRAME_BYTES = 16 * 1024
@@ -381,17 +388,26 @@ class InstalledRuntimeControlListener:
             pass
 
 
+RuntimeControlListener = InstalledRuntimeControlListener | WindowsControlListener
+ControlChannel = socket.socket | WindowsControlChannel
+
+
 def installed_runtime_control_path(home: Path) -> Path:
     """Validate the native socket address without creating an instance."""
     path = resolve_home(home) / "config" / WEB_SHELL_CONTROL_SOCKET_FILENAME
-    if len(os.fsencode(path)) > 103:
+    if os.name != "nt" and len(os.fsencode(path)) > 103:
         raise WebShellControlError("installed runtime control path is too long.")
     return path
 
 
-def bind_installed_runtime_control(home: Path) -> InstalledRuntimeControlListener:
-    """Bind one private per-home UDS while the caller holds the runtime lock."""
+def bind_installed_runtime_control(home: Path) -> RuntimeControlListener:
+    """Bind private native control while the caller holds the runtime lock."""
 
+    if os.name == "nt":
+        try:
+            return WindowsControlListener(ensure_home(home))
+        except (OSError, CoreStorageUnavailable) as exc:
+            raise WebShellControlError("installed runtime control is unavailable.") from exc
     if os.name != "posix" or not hasattr(socket, "AF_UNIX"):
         raise WebShellControlError("installed runtime control is unsupported.")
     path = installed_runtime_control_path(home)
@@ -444,22 +460,14 @@ def request_installed_runtime_control(
 ) -> WebShellControlResult:
     if type(request) is not WebShellControlRequest:
         raise WebShellControlError("Web Shell control request is invalid.")
-    app_home = resolve_home(home)
-    path = app_home / "config" / WEB_SHELL_CONTROL_SOCKET_FILENAME
-    _require_private_control_path(path)
-    client = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
     try:
-        client.settimeout(_timeout(timeout_seconds))
-        client.connect(os.fspath(path))
-        send_control_payload(client, request.to_payload())
-        payload = receive_control_payload(client)
-        result = WebShellControlResult.from_payload(payload)
-    except (OSError, WebShellControlError) as exc:
+        with _connect_control(resolve_home(home), _timeout(timeout_seconds)) as client:
+            send_control_payload(client, request.to_payload())
+            result = WebShellControlResult.from_payload(receive_control_payload(client))
+    except (OSError, WebShellControlError, CoreStorageUnavailable) as exc:
         raise WebShellControlUnavailableError(
             "installed Web Shell runtime control is unavailable."
         ) from exc
-    finally:
-        client.close()
     if result.request_id != request.request_id or result.operation != request.operation:
         raise WebShellControlUnavailableError(
             "installed Web Shell runtime control response is invalid."
@@ -467,7 +475,23 @@ def request_installed_runtime_control(
     return result
 
 
-def send_control_payload(channel: socket.socket, payload: Mapping[str, object]) -> None:
+@contextmanager
+def _connect_control(home: Path, timeout: float):
+    if os.name == "nt":
+        with connect_windows_control(home, timeout) as client:
+            yield client
+        return
+    if os.name != "posix" or not hasattr(socket, "AF_UNIX"):
+        raise WebShellControlError("installed runtime control is unsupported.")
+    path = home / "config" / WEB_SHELL_CONTROL_SOCKET_FILENAME
+    _require_private_control_path(path)
+    with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as client:
+        client.settimeout(timeout)
+        client.connect(os.fspath(path))
+        yield client
+
+
+def send_control_payload(channel: ControlChannel, payload: Mapping[str, object]) -> None:
     raw = _canonical_json_bytes(payload)
     if not raw or len(raw) > WEB_SHELL_CONTROL_MAX_FRAME_BYTES:
         raise WebShellControlError("Web Shell control frame size is invalid.")
@@ -477,7 +501,7 @@ def send_control_payload(channel: socket.socket, payload: Mapping[str, object]) 
         raise WebShellControlError("Web Shell control frame write failed.") from exc
 
 
-def receive_control_payload(channel: socket.socket) -> dict[str, object]:
+def receive_control_payload(channel: ControlChannel) -> dict[str, object]:
     try:
         header = _receive_exact(channel, _FRAME_HEADER.size)
         (size,) = _FRAME_HEADER.unpack(header)
@@ -489,7 +513,7 @@ def receive_control_payload(channel: socket.socket) -> dict[str, object]:
     return _parse_object(raw)
 
 
-def _receive_exact(channel: socket.socket, size: int) -> bytes:
+def _receive_exact(channel: ControlChannel, size: int) -> bytes:
     chunks: list[bytes] = []
     remaining = size
     while remaining:

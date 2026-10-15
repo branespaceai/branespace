@@ -18,7 +18,7 @@ from uuid import uuid4
 
 from branespace.app.runtime.storage.selection import select_core_storage
 from branespace.app.runtime.web_shell.control import (
-    InstalledRuntimeControlListener,
+    RuntimeControlListener,
     WebShellControlError,
     WebShellControlRequest,
     WebShellControlResult,
@@ -145,7 +145,7 @@ class WebShellSession:
         core_listener: socket.socket,
         shell_listener: socket.socket,
         runtime_lock_descriptor: int,
-        control_listener: InstalledRuntimeControlListener,
+        control_listener: RuntimeControlListener,
         shell_origin: str,
         spec: WebShellLaunchSpec,
         release: VerifiedWebShellRelease,
@@ -566,7 +566,7 @@ def start_web_shell(
     runtime_lock_descriptor: int | None = None
     core_listener: socket.socket | None = None
     shell_listener: socket.socket | None = None
-    control_listener: InstalledRuntimeControlListener | None = None
+    control_listener: RuntimeControlListener | None = None
     children: list[_Child] = []
     supervisor_lifetime_id = str(uuid4())
     storage_runtime_gate = None

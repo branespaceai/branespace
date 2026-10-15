@@ -1,12 +1,20 @@
 from __future__ import annotations
 
+import ctypes as c
 import os
 import socket
 import stat
+import subprocess
+import sys
 import tempfile
 import threading
+import time
 import unittest
+from contextlib import contextmanager
 from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import Mock
+from uuid import uuid4
 
 from branespace.app.runtime.web_shell.control import (
     WebShellControlError,
@@ -18,6 +26,21 @@ from branespace.app.runtime.web_shell.control import (
     send_control_payload,
 )
 from branespace.app.runtime.web_shell.protocol import TrustedWebShellLaunch
+from branespace.app.runtime.web_shell.windows_control import (
+    WindowsControlChannel,
+    WindowsControlListener,
+    connect_windows_control,
+)
+from branespace.app.runtime.web_shell.windows_control_io import (
+    IOCustody,
+    Overlapped,
+    WindowsControlApi,
+    WindowsPipe,
+)
+from branespace.app.runtime.web_shell.windows_control_security import (
+    Attributes,
+    WindowsControlSecurity,
+)
 
 SHELL_ORIGIN = "http://127.0.0.1:49152"
 REQUEST_ID = "10000000-0000-4000-8000-000000000001"
@@ -133,6 +156,506 @@ class WebShellControlTests(unittest.TestCase):
         finally:
             left.close()
             right.close()
+
+
+class _NativeIOFixture:
+    """Fault injection for buffer custody; this is not Windows API conformance."""
+
+    def __init__(self, mode):
+        self.mode, self.error, self.done = mode, 997, False
+        self.buffers, self.freed, self.closed = {}, [], []
+        self.cancelled = False
+        self.api = WindowsControlApi.__new__(WindowsControlApi)
+        self.api.custody = IOCustody()
+        self.api.last_error = lambda: self.error
+        self.api.kernel = SimpleNamespace(
+            LocalAlloc=self.allocate,
+            LocalFree=self.free,
+            CloseHandle=self.close,
+            CreateEventW=lambda *_: 99,
+            ReadFile=self.start,
+            WriteFile=self.start,
+            WaitForSingleObject=self.wait,
+            CancelIoEx=self.cancel,
+            GetOverlappedResult=self.result,
+        )
+
+    def allocate(self, _, size):
+        block = c.create_string_buffer(size)
+        pointer = c.addressof(block)
+        self.buffers[pointer] = block
+        return pointer
+
+    def free(self, pointer):
+        assert not any(self.buffers[pointer].raw), "retired native memory must be cleared"
+        self.freed.append(pointer)
+        del self.buffers[pointer]
+        return 0
+
+    def close(self, handle):
+        self.closed.append(handle)
+        return True
+
+    def start(self, handle, buffer, size, count, overlapped):
+        assert count is None  # async byte counts never point to temporary Python memory
+        self.buffer, self.overlapped = buffer, overlapped
+        overlapped._obj.internal = 0x103
+        if self.mode == "interrupted":
+            raise KeyboardInterrupt
+        self.error = 997
+        return False
+
+    def wait(self, event, milliseconds):
+        assert 0 < milliseconds <= 30000
+        if self.mode == "complete":
+            self.done = True
+            c.memmove(self.buffer, b"done", 4)
+            return 0
+        return 258
+
+    def cancel(self, handle, overlapped):
+        self.cancelled = True
+        self.done = self.mode in {"cancelled", "interrupted"}
+        return True
+
+    def result(self, handle, overlapped, count, wait):
+        assert wait is False
+        if self.done and not self.cancelled:
+            count._obj.value = 4
+            return True
+        self.error = 995 if self.done else 996
+        return False
+
+
+class WindowsControlCustodyTests(unittest.TestCase):
+    def test_completed_read_frees_and_clears_the_native_allocation(self):
+        native = _NativeIOFixture("complete")
+        self.assertEqual(native.api.io(42, "read", 4, time.monotonic() + 1), b"done")
+        self.assertFalse(native.buffers)
+        self.assertEqual(native.closed, [99])
+        self.assertFalse(native.cancelled)
+
+    def test_confirmed_cancellation_releases_each_budget_slot(self):
+        native = _NativeIOFixture("cancelled")
+        for _ in range(12):
+            with self.assertRaises(TimeoutError):
+                native.api.io(42, "read", 4, time.monotonic() + 1)
+        self.assertFalse(native.buffers)
+        self.assertEqual(len(native.freed), 12)
+        native.api.custody.require_healthy()
+
+    def test_unsettled_cancellation_retains_native_memory_and_disables_further_io(self):
+        native = _NativeIOFixture("unsettled")
+        with self.assertRaises(TimeoutError):
+            native.api.io(42, "read", 4, time.monotonic() + 1)
+        self.assertTrue(native.cancelled)
+        self.assertEqual(len(native.buffers), 1)
+        # A late OS write would still address live memory, not a freed object.
+        c.memmove(native.buffer, b"late", 4)
+        self.assertEqual(c.string_at(native.buffer, 4), b"late")
+        native.api.close(42)
+        self.assertEqual(native.closed, [])
+        with self.assertRaises(OSError):
+            native.api.io(43, "read", 4, time.monotonic() + 1)
+        self.assertEqual(len(native.buffers), 1)
+        self.assertEqual(native.freed, [])
+
+    def test_interruption_after_submission_cancels_before_freeing(self):
+        native = _NativeIOFixture("interrupted")
+        with self.assertRaises(KeyboardInterrupt):
+            native.api.io(42, "read", 4, time.monotonic() + 1)
+        self.assertTrue(native.cancelled)
+        self.assertFalse(native.buffers)
+
+    def test_close_does_not_race_an_inflight_native_operation(self):
+        entered, finish = threading.Event(), threading.Event()
+        closed = []
+
+        def read(*_):
+            entered.set()
+            self.assertTrue(finish.wait(1))
+            self.assertEqual(closed, [])
+            return b"done"
+
+        pipe = WindowsPipe(SimpleNamespace(io=read, close=closed.append), 42)
+        worker = threading.Thread(target=lambda: pipe.io("read", 4, time.monotonic() + 2))
+        worker.start()
+        try:
+            self.assertTrue(entered.wait(1))
+            pipe.close()
+            self.assertEqual(closed, [])
+        finally:
+            finish.set()
+            worker.join(2)
+        self.assertFalse(worker.is_alive())
+        self.assertEqual(closed, [42])
+        pipe.close()
+        with self.assertRaises(OSError):
+            pipe.io("read", 4, time.monotonic() + 1)
+
+    def test_fragments_share_one_transaction_deadline(self):
+        pipe = Mock()
+        pipe.io.side_effect = [b"a", b"b"]
+        channel = WindowsControlChannel(pipe, deadline=1234.5)
+        self.assertEqual(channel.recv(1) + channel.recv(1), b"ab")
+        self.assertEqual([call.args[-1] for call in pipe.io.call_args_list], [1234.5, 1234.5])
+
+    def test_idle_accept_timeout_does_not_disconnect_a_late_client(self):
+        listener = WindowsControlListener.__new__(WindowsControlListener)
+        listener.accepting = threading.Lock()
+        listener.closed, listener.active = threading.Event(), threading.Event()
+        listener.pipe = Mock()
+        listener.pipe.io.side_effect = [TimeoutError(), 0]
+        with self.assertRaises(TimeoutError):
+            listener.accept()
+        listener.pipe.disconnect.assert_not_called()
+        listener.pipe.peer.assert_not_called()
+        channel, _ = listener.accept()
+        listener.pipe.peer.assert_called_once()
+        self.assertTrue(listener.active.is_set())
+        channel.close()
+
+    def test_native_layout_and_allocation_budget_are_bounded(self):
+        self.assertEqual(c.sizeof(Overlapped), 32)
+        custody = IOCustody()
+        for _ in range(8):
+            custody.admit()
+        with self.assertRaises(OSError):
+            custody.admit()
+
+    def test_peer_identity_rejects_foreign_changed_and_exited_processes(self):
+        for mode in ("foreign", "changed", "exited"):
+            with self.subTest(mode=mode):
+                security = WindowsControlSecurity.__new__(WindowsControlSecurity)
+                security.user = "expected-user"
+                security.require_process_principal = Mock()
+                security.process_user = Mock(
+                    return_value="foreign-user" if mode == "foreign" else security.user
+                )
+                pids = iter([21, 22 if mode == "changed" else 21])
+
+                def identify(handle, pid, pids=pids):
+                    pid._obj.value = next(pids)
+                    return True
+
+                security.kernel = Mock()
+                security.kernel.GetNamedPipeClientProcessId = identify
+                security.kernel.OpenProcess.return_value = 35
+                security.kernel.WaitForSingleObject.return_value = 0 if mode == "exited" else 258
+                with self.assertRaises(OSError):
+                    security.require_peer(42, server=True)
+                security.kernel.CloseHandle.assert_called_once_with(35)
+
+    def test_failed_descriptor_cleanup_closes_the_just_created_server(self):
+        @contextmanager
+        def descriptor():
+            yield Attributes()
+            raise OSError("injected descriptor cleanup failure")
+
+        api = WindowsControlApi.__new__(WindowsControlApi)
+        api.security = SimpleNamespace(descriptor=descriptor)
+        api.kernel = Mock()
+        api.kernel.CreateNamedPipeW.return_value = 42
+        api.custody = IOCustody()
+        with self.assertRaises(OSError):
+            api.server("test address")
+        api.kernel.CloseHandle.assert_called_once_with(42)
+
+
+_WINDOWS_CLIENT = """
+import sys
+from pathlib import Path
+sys.path.insert(0,sys.argv[1])
+from branespace.app.runtime.web_shell.control import (
+    WebShellControlRequest,WebShellControlUnavailableError,request_installed_runtime_control,
+    receive_control_payload,send_control_payload,
+)
+from branespace.app.runtime.web_shell.windows_control import connect_windows_control
+home,mode=Path(sys.argv[2]),sys.argv[3]
+if mode in {'oversize','partial','abandon'}:
+    with connect_windows_control(home,2) as channel:
+        if mode=='oversize': channel.sendall((16385).to_bytes(4,'big'))
+        elif mode=='partial': channel.sendall((20).to_bytes(4,'big')+b'{')
+        else: channel.sendall(b'x')
+        sys.stdin.buffer.readline()
+else:
+    operation='pair' if mode in {'pair','lost_result'} else 'status'
+    request=WebShellControlRequest(request_id='10000000-0000-4000-8000-000000000001',operation=operation,
+        target_browser='edge' if operation=='pair' else '')
+    try:
+        result=request_installed_runtime_control(home,request,timeout_seconds=.2 if mode=='lost_result' else 2)
+    except WebShellControlUnavailableError:
+        assert mode in {'mismatch','lost_result'}
+    else:
+        assert mode!='mismatch' and result.state=='ok' and result.shell_origin=='http://127.0.0.1:49152'
+        if mode=='pair':
+            assert result.trusted_launch is not None and 'branespace_handoff' not in repr(result)
+print('verified',flush=True)
+"""
+
+
+@unittest.skipUnless(os.name == "nt", "Requires native local Windows pipes and NTFS")
+class WindowsNativeControlTests(unittest.TestCase):
+    def setUp(self):
+        self.temporary = tempfile.TemporaryDirectory(
+            dir=Path.home(), prefix="branespace-control-test-"
+        )
+        self.addCleanup(self.temporary.cleanup)
+        self.home = Path(self.temporary.name) / "home"
+        self.listener = bind_installed_runtime_control(self.home)
+        self.addCleanup(self.listener.close)
+
+    def accept(self, child):
+        deadline = time.monotonic() + 5
+        while True:
+            try:
+                return self.listener.socket.accept()[0]
+            except TimeoutError:
+                if child.poll() is not None:
+                    _, stderr = child.communicate(timeout=1)
+                    self.fail(f"Client exited before connection: {stderr.decode()}")
+                if time.monotonic() >= deadline:
+                    raise
+
+    def client(self, mode, *, home=None):
+        child = subprocess.Popen(
+            [
+                sys.executable,
+                "-I",
+                "-B",
+                "-c",
+                _WINDOWS_CLIENT,
+                str(Path(__file__).resolve().parents[4]),
+                str(home or self.home),
+                mode,
+            ],
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+        )
+
+        def settle():
+            if child.poll() is None:
+                child.kill()
+            child.communicate(timeout=5)
+
+        self.addCleanup(settle)
+        return child
+
+    def exchange(self, mode="status", *, home=None):
+        child = self.client(mode, home=home)
+        with self.accept(child) as channel:
+            request = WebShellControlRequest.from_payload(receive_control_payload(channel))
+            result = WebShellControlResult(
+                request_id=LAUNCH_ID if mode == "mismatch" else request.request_id,
+                operation=request.operation,
+                state="ok",
+                shell_origin=SHELL_ORIGIN,
+                trusted_launch=TrustedWebShellLaunch(TRUSTED_URL) if mode == "pair" else None,
+                pairing_launch_id=LAUNCH_ID if mode == "pair" else None,
+                expires_at="2026-09-05T12:05:00.000000Z" if mode == "pair" else None,
+            )
+            send_control_payload(channel, result.to_payload())
+        stdout, stderr = child.communicate(timeout=5)
+        self.assertEqual(child.returncode, 0, stderr.decode())
+        self.assertEqual(stdout.strip(), b"verified")
+
+    def test_real_process_exchange_and_case_alias_bind_the_same_private_home(self):
+        self.exchange()
+        self.exchange("pair", home=Path(str(self.home).upper()))
+        self.exchange("mismatch")
+
+    def test_conflicting_server_is_refused_without_disturbing_the_first(self):
+        with self.assertRaises(WebShellControlError):
+            bind_installed_runtime_control(self.home)
+        self.exchange()
+
+    def test_idle_cancellation_preserves_handle_count_and_listener(self):
+        api = self.listener.pipe.api
+        api.kernel.GetProcessHandleCount.argtypes = [c.c_void_p, c.POINTER(c.c_uint32)]
+        api.kernel.GetProcessHandleCount.restype = c.c_int32
+
+        def count():
+            value = c.c_uint32()
+            self.assertTrue(
+                api.kernel.GetProcessHandleCount(api.kernel.GetCurrentProcess(), c.byref(value))
+            )
+            return value.value
+
+        before = count()
+        for _ in range(8):
+            started = time.monotonic()
+            with self.assertRaises(TimeoutError):
+                self.listener.socket.accept()
+            self.assertLess(time.monotonic() - started, 1.5)
+        self.assertEqual(count(), before)
+        self.exchange()
+
+    def test_oversized_partial_and_abandoned_frames_leave_the_listener_usable(self):
+        for mode in ("oversize", "partial", "abandon"):
+            with self.subTest(mode=mode):
+                child = self.client(mode)
+                with self.accept(child) as channel:
+                    channel.settimeout(0.2)
+                    if mode == "abandon":
+                        child.stdin.write(b"close\n")
+                        child.stdin.flush()
+                    with self.assertRaises(WebShellControlError) as failure:
+                        receive_control_payload(channel)
+                    if mode == "partial":
+                        self.assertIsInstance(failure.exception.__cause__, TimeoutError)
+                if mode != "abandon":
+                    child.stdin.write(b"close\n")
+                    child.stdin.flush()
+                _, stderr = child.communicate(timeout=5)
+                self.assertEqual(child.returncode, 0, stderr.decode())
+                self.exchange()
+
+    def test_client_connecting_between_idle_polls_is_preserved(self):
+        with self.assertRaises(TimeoutError):
+            self.listener.accept()
+        with connect_windows_control(self.home, 2) as client:
+            request = WebShellControlRequest(request_id=REQUEST_ID, operation="status")
+            send_control_payload(client, request.to_payload())
+            channel, _ = self.listener.accept()
+            with channel:
+                self.assertEqual(receive_control_payload(channel), request.to_payload())
+                result = WebShellControlResult(
+                    request_id=REQUEST_ID, operation="status", state="ok", shell_origin=SHELL_ORIGIN
+                )
+                send_control_payload(channel, result.to_payload())
+                self.assertEqual(receive_control_payload(client), result.to_payload())
+                client.close()
+        self.exchange()
+
+    def test_nonexistent_instance_is_not_created_by_a_control_request(self):
+        from branespace.app.runtime.web_shell.control import WebShellControlUnavailableError
+
+        absent = self.home.parent / "absent"
+        with self.assertRaises(WebShellControlUnavailableError):
+            request_installed_runtime_control(
+                absent, WebShellControlRequest(request_id=REQUEST_ID, operation="status")
+            )
+        self.assertFalse(absent.exists())
+
+    def test_client_confers_only_anonymous_impersonation_authority(self):
+        api = self.listener.pipe.api
+        security = api.security.security
+        security.ImpersonateNamedPipeClient.argtypes = [c.c_void_p]
+        security.ImpersonateNamedPipeClient.restype = c.c_int32
+        security.RevertToSelf.argtypes = []
+        security.RevertToSelf.restype = c.c_int32
+        child = self.client("status")
+        with self.accept(child) as channel:
+            request = WebShellControlRequest.from_payload(receive_control_payload(channel))
+            if not security.ImpersonateNamedPipeClient(self.listener.pipe.handle):
+                self.assertEqual(c.get_last_error(), 1368)
+            else:
+                try:
+                    token = c.c_void_p()
+                    if not security.OpenThreadToken(
+                        api.kernel.GetCurrentThread(), 8, True, c.byref(token)
+                    ):
+                        self.assertEqual(c.get_last_error(), 1347)
+                    else:
+                        try:
+                            level, size = c.c_uint32(), c.c_uint32()
+                            self.assertTrue(
+                                security.GetTokenInformation(
+                                    token,
+                                    9,
+                                    c.byref(level),
+                                    c.sizeof(level),
+                                    c.byref(size),
+                                )
+                            )
+                            self.assertEqual(level.value, 0)
+                        finally:
+                            api.close(token.value)
+                finally:
+                    self.assertTrue(security.RevertToSelf())
+            api.security.require_process_principal()
+            send_control_payload(
+                channel,
+                WebShellControlResult(
+                    request_id=request.request_id,
+                    operation=request.operation,
+                    state="ok",
+                    shell_origin=SHELL_ORIGIN,
+                ).to_payload(),
+            )
+        _, stderr = child.communicate(timeout=5)
+        self.assertEqual(child.returncode, 0, stderr.decode())
+
+    def test_client_refuses_a_broader_pipe_descriptor_before_sending(self):
+        api = self.listener.pipe.api
+        security = api.security.security
+        descriptor = c.c_void_p()
+        address = "\\\\.\\pipe\\branespace-control-test-" + uuid4().hex
+        self.assertTrue(
+            security.ConvertStringSecurityDescriptorToSecurityDescriptorW(
+                f"O:{api.security.user}D:P(A;;0x1f01ff;;;{api.security.user})(A;;GR;;;WD)",
+                1,
+                c.byref(descriptor),
+                None,
+            )
+        )
+        try:
+            attributes = Attributes(c.sizeof(Attributes), descriptor, False)
+            handle = api.check_handle(
+                api.kernel.CreateNamedPipeW(
+                    address,
+                    0x40080003,
+                    8,
+                    1,
+                    16388,
+                    16388,
+                    2000,
+                    c.byref(attributes),
+                )
+            )
+        finally:
+            self.assertFalse(api.kernel.LocalFree(descriptor))
+        try:
+            with self.assertRaises(OSError):
+                api.client(address)
+        finally:
+            api.close(handle)
+        self.exchange()
+
+    def test_anonymous_user_cannot_open_the_product_pipe(self):
+        from branespace.app.runtime.web_shell.windows_control import _address
+        from branespace.bootstrap.windows.custody import private_directory
+
+        api = self.listener.pipe.api
+        security = api.security.security
+        security.ImpersonateAnonymousToken.argtypes = [c.c_void_p]
+        security.ImpersonateAnonymousToken.restype = c.c_int32
+        security.RevertToSelf.argtypes = []
+        security.RevertToSelf.restype = c.c_int32
+        with private_directory(self.home / "config") as directory:
+            address = _address(api, directory)
+        self.assertTrue(security.ImpersonateAnonymousToken(api.kernel.GetCurrentThread()))
+        try:
+            handle = api.kernel.CreateFileW(address, 0x120003, 0, None, 3, 0x40100000, None)
+            if handle != c.c_void_p(-1).value:
+                api.close(handle)
+                self.fail("Anonymous principal opened the product control pipe.")
+            self.assertEqual(c.get_last_error(), 5)
+        finally:
+            self.assertTrue(security.RevertToSelf())
+        self.exchange()
+
+    def test_lost_mutation_response_is_not_retried(self):
+        child = self.client("lost_result")
+        with self.accept(child) as channel:
+            request = WebShellControlRequest.from_payload(receive_control_payload(channel))
+            self.assertEqual(request.operation, "pair")
+            _, stderr = child.communicate(timeout=5)
+            self.assertEqual(child.returncode, 0, stderr.decode())
+        with self.assertRaises(TimeoutError):
+            self.listener.socket.accept()
+        self.exchange()
 
 
 if __name__ == "__main__":
