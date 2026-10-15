@@ -16,12 +16,13 @@ implementation or a successful artifact build.
 | --- | --- | --- |
 | Onboarding and browser continuity | macOS installed setup, storage review, pairing and renewal have focused R&D evidence below | Clean-host installation, actual sleep/wake and logout/reboot; repeat on the other platforms |
 | Background availability and native lifecycle | macOS LaunchAgent and Linux systemd user service have native rehearsals; wheel-installed Linux Core/Shell passed HTTP pairing and restart recovery | Linux desktop browser/setup workflow, Windows portability and startup, remaining repair scenarios |
-| Scripts and authenticated application delivery | Signed macOS runtime/app/DMG preparation and exact-version bootstrap; isolated Site/R2 delivery checks | Apple's pending notarization result, accepted-ticket installation/update rehearsal, Linux and Windows delivery |
+| Scripts and authenticated application delivery | Signed macOS runtime/app/DMG preparation, accepted R&D notarization ticket and exact-version bootstrap; isolated Site/R2 delivery checks | Complete desktop dependency/legal assembly and accepted-ticket installation/update rehearsal, Linux and Windows delivery |
 | Package managers | Installation ownership boundaries are explicit | Homebrew, Chocolatey and signed APT/DNF packages and their install/update/remove workflows |
 | Instance updates, backup and recovery | Explicit local macOS app replacement/storage review and existing stopped-node snapshot primitives | Provider-aware personal backup/recovery, package-manager ownership and complete update/uninstall workflows |
 
-The pending Apple job is `67e2b7ab-fd67-4071-93c7-a465f2d0fc50`; it was still
-`In Progress` when checked during the Linux work. Independent work continues.
+Apple accepted R&D job `67e2b7ab-fd67-4071-93c7-a465f2d0fc50`; the later
+acceptance checkpoint below records stapling and Gatekeeper verification. That
+earlier app does not qualify the expanded desktop dependency closure.
 The new Docs/Site UX was deployed to isolated staging on 2026-10-15. Its
 installation-channel availability wording must be reconciled with actual
 delivery before public release; staging presentation is not distribution evidence.
@@ -2719,6 +2720,56 @@ snapshots, `resume-model-calls.json` and the `onboarding-*.png` screenshots unde
 call assertions pass. This is a focused real-interface R&D rehearsal; no
 exhaustive suite, release qualification, clean-machine test or public publication
 was performed. Core and Shell source remain unchanged through `4d95ce35`.
+
+### Portable Linux Python input — R&D checkpoint (2026-10-15)
+
+The previous Linux test image supplies a system-built Python whose extension
+modules depend on host OpenSSL, SQLite, libffi, compression and terminal libraries.
+It cannot serve as a self-contained downloadable runtime by copying its Python
+directory. A bounded experiment instead used Astral's official
+[CPython 3.14.8, 20261013 standalone build](https://github.com/astral-sh/python-build-standalone/releases/tag/20261013).
+The upstream [archive documentation](https://docs.astral.sh/python-build-standalone/distributions/)
+distinguishes install-only payloads from full archives with component provenance.
+This is an R&D input choice, not an approved numerical Linux support range or
+a public release coordinate.
+
+The exact stripped aarch64/glibc archive, SHA-256
+`d8ae14f303d3971431184cf423ae5467202de2bc19bf6491a490250b87647d4b`,
+ran after relocation to a path containing spaces in a disposable Debian 13
+container. The test ran as uid 65534, with network disabled and access to the
+image's original Python denied. SQLite, TLS context creation, ctypes, readline
+and four compression formats worked. None of its nine ELF images reported a
+missing native dependency. This does not establish ABI support on older glibc,
+other distributions or CPUs, or a complete Branespace dependency closure.
+The first fixture attempt hit Docker overlay `EXDEV` when hiding the original
+Python; the corrected probe denied access and asserted that denial as the test
+user. Its failure evidence remains alongside the successful observations.
+
+The install-only archive retains Python/pip notices but omits native-component
+license texts. The new `tools.web_shell.linux.python_input` command therefore
+captures the separately pinned full archive's unmodified `PYTHON.json`, available
+license texts and a content-free inspection report. It verifies the archive hash,
+metadata identity, bounded regular provenance files, exact license references
+and ELF architecture headers without executing candidate code or extracting a
+runtime. Known gaps return exit 1; malformed or changed input returns exit 2.
+No result confers license approval, ABI qualification or publication eligibility.
+
+The real full archive (`45fe97bf0d07d7cef3fee5f1cab6e4a7d7e99a22e0d5f842e005ef61a9656c73`)
+contains 16 ELF images and 19 license texts. Preflight correctly reports two
+absent referenced texts, `LICENSE.zlib-ng.txt` and `LICENSE.zstd.txt`, and the
+malformed upstream value `glibc-max-symbol-version:2.17)`. It preserves that
+value rather than silently repairing it or admitting an OS range. Exact missing
+source/notice provenance and independent ABI measurement remain preparation work.
+The full archive's additional files were inspected, not executed by the earlier
+stripped-archive probe.
+
+Evidence is under `/private/tmp/branespace-linux-portable-20261015`, including
+`probe-result.json`, `initial-failure.json` and `captured-input/inspection.json`.
+The disposable container was removed; the existing database container was not
+changed. The 15 focused tests pass with
+`.venv/bin/python -m unittest tests.unit.release.linux_runtime.test_python_input -q`.
+Ruff, formatting and scoped structural checks pass. No Core/Shell artifact,
+compatibility lock, final installer or canonical qualification evidence changed.
 
 ## Remaining work
 
