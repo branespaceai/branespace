@@ -30,6 +30,7 @@ from branespace.app.runtime.web_shell.runtime_support import (
     SupportProfileError,
     current_host,
     require_supported_host,
+    validate_observations,
     validate_profile,
 )
 from tests.unit.release.four_role.four_role_lock_fixture import (
@@ -220,6 +221,37 @@ class WebShellReleaseCustodyTests(unittest.TestCase):
         ):
             with self.subTest(changes=changes), self.assertRaises(SupportProfileError):
                 require_supported_host(profile, dataclasses.replace(host, **changes))
+
+    def test_v2_explicit_browser_coordinates_match_the_profile_host(self):
+        profile = support_profile()
+        host = {
+            "python_implementation": "CPython",
+            "python_version": "3.14.5",
+            "architecture": "arm64",
+            "operating_system": "macos",
+            "operating_system_version": "26.5.2",
+        }
+        envelope = {
+            "runtime": {
+                "implementation": "cpython",
+                "version": "3.14.5",
+                "platform": "darwin",
+                "architecture": "arm64",
+            },
+            "operating_system": {"name": "macos", "version": "26.5.2", "architecture": "arm64"},
+            "browser": {
+                "name": "safari",
+                "version": "26.5.2",
+                "platform": "darwin",
+                "architecture": "arm64",
+            },
+        }
+        validate_observations(profile=profile, host=host, envelope=envelope)
+        for changes in ({"platform": "linux"}, {"architecture": "x86_64"}, {"architecture": None}):
+            candidate = copy.deepcopy(envelope)
+            candidate["browser"].update(changes)
+            with self.subTest(changes=changes), self.assertRaises(SupportProfileError):
+                validate_observations(profile=profile, host=host, envelope=candidate)
 
     def test_v2_windows_build_bounds_do_not_treat_server_as_client(self):
         profile = support_profile()

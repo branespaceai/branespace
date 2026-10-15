@@ -3,9 +3,11 @@
 from __future__ import annotations
 
 import hashlib
+import re
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from enum import StrEnum
+from pathlib import Path
 from typing import Final
 
 from tools.web_shell_browser_support import transport as _transport
@@ -97,6 +99,29 @@ class WebDriverElement:
     _generation: int
 
 
+@dataclass(frozen=True, slots=True)
+class FirefoxSelection:
+    """One explicit Linux Firefox binary and its independently captured product."""
+
+    binary: Path
+    version: str
+    build: str
+
+    def __post_init__(self) -> None:
+        if (
+            not isinstance(self.binary, Path)
+            or not self.binary.is_absolute()
+            or ".." in self.binary.parts
+            or not valid_coordinate(self.version)
+            or re.fullmatch(r"[0-9]+(?:\.[0-9]+){1,3}", self.version) is None
+            or type(self.build) is not str
+            or len(self.build) != 14
+            or not self.build.isascii()
+            or not self.build.isdecimal()
+        ):
+            raise WebShellBrowserError("Firefox selection is invalid")
+
+
 class WebDriverKey(StrEnum):
     """The bounded W3C key set used by keyboard-only qualification."""
 
@@ -130,14 +155,33 @@ class WebDriverClient:
         self,
         *,
         port: int,
-        expected_safari_version: str,
+        expected_safari_version: str | None = None,
+        firefox: FirefoxSelection | None = None,
         timeout_seconds: float = 5.0,
         maximum_response_bytes: int = MAX_RESPONSE_BYTES,
     ) -> None:
         self._port = validated_port(port)
-        if not valid_coordinate(expected_safari_version):
-            raise WebShellBrowserError("expected Safari version is invalid")
-        self._expected_safari_version = expected_safari_version
+        if expected_safari_version is not None and firefox is None:
+            name, version, platforms = "safari", expected_safari_version, {"mac", "macos"}
+            capabilities = {"browserName": "safari"}
+        elif expected_safari_version is None and isinstance(firefox, FirefoxSelection):
+            name, version, platforms = "firefox", firefox.version, {"linux"}
+            capabilities = {
+                "browserName": "firefox",
+                "moz:firefoxOptions": {
+                    "binary": str(firefox.binary),
+                    "args": ["-headless"],
+                },
+            }
+        else:
+            raise WebShellBrowserError("one explicit Safari or Linux Firefox selection is required")
+        if not valid_coordinate(version):
+            raise WebShellBrowserError("expected browser version is invalid")
+        self._expected_browser_name = name
+        self._expected_browser_version = version
+        self._expected_firefox_build = firefox.build if firefox is not None else None
+        self._expected_platforms = platforms
+        self._requested_capabilities = capabilities
         self._timeout_seconds = validated_timeout(
             timeout_seconds,
             maximum=MAX_COMMAND_TIMEOUT_SECONDS,
@@ -185,7 +229,7 @@ class WebDriverClient:
             path="/session",
             payload={
                 "capabilities": {
-                    "alwaysMatch": {"browserName": "safari"},
+                    "alwaysMatch": self._requested_capabilities,
                     "firstMatch": [{}],
                 }
             },
@@ -211,12 +255,18 @@ class WebDriverClient:
         browser_version = capabilities.get("browserVersion")
         platform_name = capabilities.get("platformName")
         if (
-            browser_name != "safari"
-            or browser_version != self._expected_safari_version
-            or platform_name not in {"mac", "macos"}
+            browser_name != self._expected_browser_name
+            or browser_version != self._expected_browser_version
+            or platform_name not in self._expected_platforms
+            or (
+                self._expected_firefox_build is not None
+                and capabilities.get("moz:buildID") != self._expected_firefox_build
+            )
         ):
             self._poisoned = True
-            raise WebShellBrowserError("WebDriver session capabilities do not match Safari")
+            raise WebShellBrowserError(
+                "WebDriver session capabilities do not match the selected browser"
+            )
         self._poisoned = False
         milliseconds = max(1, int(self._timeout_seconds * 1000))
         result = self._request(

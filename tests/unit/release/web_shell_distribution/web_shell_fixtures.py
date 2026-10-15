@@ -55,6 +55,42 @@ def support_profile():
     }
 
 
+def firefox_identity():
+    """Synthetic exact Linux observation; never release qualification evidence."""
+    return {
+        "name": "firefox",
+        "version": "153.5.0",
+        "build": "20261006170429",
+        "platform": "linux",
+        "architecture": "arm64",
+        "geckodriver_version": "0.37.1",
+        **dict.fromkeys(
+            (
+                "firefox_binary_sha256",
+                "firefox_application_ini_sha256",
+                "firefox_version_output_sha256",
+                "geckodriver_binary_sha256",
+                "geckodriver_version_output_sha256",
+            ),
+            _DIGEST,
+        ),
+    }
+
+
+def linux_firefox_profile():
+    profile = support_profile()
+    profile["operating_system"] = {
+        "name": "linux",
+        "versions": {"minimum": "6.1.0", "maximum_exclusive": "8.0.0"},
+        "libc": {"family": "glibc", "minimum": "2.36"},
+    }
+    profile["service"] = {"manager": "systemd", "scope": "user-login", "minimum": 252}
+    profile["browser"].update(
+        name="firefox", versions={"minimum": "153.5.0", "maximum_exclusive": "154.0"}
+    )
+    return profile
+
+
 class WebShellArtifactFixture:
     def __init__(self, root: Path | None = None) -> None:
         self.temporary = tempfile.TemporaryDirectory() if root is None else None

@@ -319,6 +319,15 @@ def supervise_safaridriver(parent_pid_text: str, port_text: str, workspace_text:
         workspace = Path(workspace_text)
     except ValueError, WebShellBrowserError:
         return 2
+    return supervise_driver_process(
+        parent_pid=parent_pid,
+        workspace=workspace,
+        arguments=(str(SAFARIDRIVER_PATH), "--port", str(port)),
+    )
+
+
+def supervise_driver_process(*, parent_pid: int, workspace: Path, arguments: Sequence[str]) -> int:
+    """Retain a concrete browser driver's group until its caller or driver exits."""
     if (
         parent_pid <= 1
         or os.getppid() != parent_pid
@@ -328,7 +337,7 @@ def supervise_safaridriver(parent_pid_text: str, port_text: str, workspace_text:
         return 2
     try:
         process = subprocess.Popen(
-            (str(SAFARIDRIVER_PATH), "--port", str(port)),
+            arguments,
             cwd=workspace,
             env=closed_environment(workspace),
             stdin=subprocess.DEVNULL,

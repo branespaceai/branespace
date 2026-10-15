@@ -2983,6 +2983,76 @@ redistribution-policy approval, complete legal closure, OS-range qualification,
 native browser/login coverage and public release remain separate. No canonical
 compatibility lock or final release artifact was rebuilt.
 
+### Native Linux Firefox observations — R&D checkpoint (2026-10-15)
+
+The v2 artifact and compatibility formats now accept a closed Linux Firefox
+observation alongside their existing Safari format. The Firefox observation
+records the native architecture, exact version/build, browser executable and
+application metadata digests, and exact geckodriver executable/version digests.
+Legacy v1 stays Safari-only. Explicit browser platform/architecture facts must
+agree with the declared runtime profile. The compatibility schema validator now
+enforces exactly one alternative, preserving the existing Safari constraints.
+
+`tools.web_shell_browser_support.firefox` reuses the bounded W3C client and
+retained-process supervision. It requires explicit root-owned native Linux
+executables, creates a private disposable headless profile, checks the actual
+session's version/platform/`moz:buildID`, and compares input coordinates again
+after shutdown. It downloads nothing and does not grant release qualification.
+Existing Safari selection and single-attempt handling of ambiguous effects remain
+unchanged.
+
+A real Debian 13/aarch64 rehearsal ran as uid 65534, without external networking,
+using Firefox 153.5.0esr (build 20261006170429) and Mozilla geckodriver 0.37.1.
+The driver archive was checked against its published SHA-256 before extraction.
+The actual browser passed secure-loopback fetch, EventSource, ECDSA P-256 signing,
+refusal to export its private key, and IndexedDB CryptoKey storage. After a page
+refresh, the restored non-extractable key signed successfully and its public key
+verified the signature. Final-source execution and normal cleanup passed in
+3.747 seconds. Killing only the disposable test client also drained all browser
+descendants; that check passed in 2.402 seconds. No binding or private key material
+was exported as evidence.
+
+The initial probe exposed two test-input errors and a container-init issue;
+failure diagnostics were retained before correction. The successful fixture used
+Docker init to reap orphaned children. Cleanup validation was not weakened.
+These are native browser primitive and lifecycle checks, not an installed Shell
+onboarding or background service-login rehearsal. Full Firefox distribution
+dependency custody, Linux release qualification and public support claims remain
+separate from these executable/build observations.
+
+Focused verification covered 120 distinct test cases across these commands:
+
+```sh
+.venv/bin/python -m unittest \
+  tests.unit.release.web_shell_browser.test_firefox \
+  tests.unit.release.compatibility.test_schema_alternatives \
+  tests.unit.app.runtime.test_web_shell_release_custody \
+  tests.unit.release.web_shell_distribution.test_web_shell_artifact \
+  tests.unit.release.web_shell_distribution.test_web_shell_compatibility
+.venv/bin/python -m unittest discover -s tests/unit/release/web_shell_browser -t .
+.venv/bin/python -m unittest \
+  tests.unit.release.compatibility.test_compatibility_lock \
+  tests.unit.release.web_shell_distribution.test_web_shell_candidate_preparation
+```
+
+The first two commands passed 51 and 47 tests, including 11 overlapping Firefox
+cases. The third passed 32 of 33 initially: its document-link check found an
+existing link to an R&D source document presented as a packaged release link.
+The backup runbook now uses the repository's explicit `Source only` label, and
+that exact failing test passed on rerun. Nine focused desktop-service and Shell
+restart architecture tests also passed. No full product suite or qualification
+gate was run. Inventory-only validation records 18,910 tests in 1,634 modules.
+
+Ruff and diff checks passed. Eleven affected structure scopes passed. The schema
+directory still reports two pre-existing size violations in untouched v1 files:
+`acceptance-audit-v1.schema.json` (1,419 lines) and
+`compatibility-lock-v1.schema.json` (1,092 lines). The changed v2 schemas remain
+within the limit; no structural exception was added. Disposable observations and
+failure diagnostics are retained under
+`/private/tmp/branespace-linux-browser-20261015`. The browser containers and the
+temporary local image were removed after verification. The user's development
+home and PyCharm runtime were not used or stopped.
+
 ## Remaining work
 
 1. Repeat the installed permission/conversation workflow on a clean machine.
@@ -3008,8 +3078,10 @@ compatibility lock or final release artifact was rebuilt.
    path; CPython extraction/normalization now passes through its automated
    preparation command. Automated application assembly and source-matched v2
    installed HTTP recovery now pass with builder Python inaccessible. The
-   Safari-only artifact observation format and macOS-only desktop CLI wrapper
-   still need their Linux paths before native browser/setup completion.
+   v2 artifact format now records Firefox accurately, and native Firefox
+   persistence/process-custody probes pass. The installed browser/setup workflow,
+   macOS-only desktop CLI wrapper and Linux publication/qualification inputs still
+   need their Linux paths before installation completion.
    The approved v2 compatibility implementation still needs integrated platform
    evidence and qualification.
 4. Homebrew, Chocolatey and signed APT/DNF distributions sharing installation behavior.

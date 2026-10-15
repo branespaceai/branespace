@@ -146,6 +146,11 @@ def validate_observations(*, profile: object, envelope: Mapping, host: Mapping) 
         )
         or browser.get("name") != support["browser"]["name"]
         or not _contains(support["browser"]["versions"], browser.get("version"))
+        or ("platform" in browser and browser["platform"] != PLATFORMS[name])
+        or (
+            "architecture" in browser
+            and architecture(browser["architecture"]) != support["architecture"]
+        )
     ):
         raise SupportProfileError(
             "Exact release observations differ from the declared support profile."

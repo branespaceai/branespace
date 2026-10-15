@@ -49,6 +49,23 @@ def validate_schema_value(
         raise CompatibilityLockError("compatibility lock schema composition is invalid")
     for item in all_of:
         validate_schema_value(value, schema=item, root=root, path=path, depth=depth + 1)
+    if "oneOf" in schema:
+        choices = schema["oneOf"]
+        if (
+            type(choices) is not list
+            or not choices
+            or any(type(item) is not dict for item in choices)
+        ):
+            raise CompatibilityLockError("compatibility lock schema alternatives are invalid")
+        matches = 0
+        for choice in choices:
+            try:
+                validate_schema_value(value, schema=choice, root=root, path=path, depth=depth + 1)
+            except CompatibilityLockError:
+                continue
+            matches += 1
+        if matches != 1:
+            raise CompatibilityLockError(f"{path} must match exactly one release alternative")
     reference = schema.get("$ref")
     if reference is not None:
         if type(reference) is not str or not reference.startswith("#/$defs/"):

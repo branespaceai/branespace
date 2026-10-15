@@ -33,6 +33,7 @@ from tools.compatibility.compatibility_primitives import (
 )
 from tools.release_foundation.durable_record import publish_durable_record
 from tools.release_foundation.errors import ReleaseValidationError
+from tools.web_shell.artifact._web_shell_artifact_support import runtime_module
 from tools.web_shell.artifact.web_shell_artifact import (
     ArtifactIdentity,
     WebShellArtifactError,
@@ -642,7 +643,18 @@ def _validate_host_correlations(
 
 def _stable_browser_identity(coordinates: Mapping[str, object]) -> dict[str, object]:
     if not isinstance(coordinates, Mapping):
-        raise WebShellCompatibilityError("Safari runtime coordinates must be a mapping")
+        raise WebShellCompatibilityError("Browser runtime coordinates must be a mapping")
+    if "identity" in coordinates:
+        runtime = runtime_module()
+        try:
+            identity = runtime.validate_browser_coordinate(
+                coordinates["identity"], manifest_version=2
+            )
+        except runtime.ArtifactError as error:
+            raise WebShellCompatibilityError("Firefox runtime coordinates are invalid") from error
+        if identity["name"] != "firefox":
+            raise WebShellCompatibilityError("Firefox runtime coordinates are invalid")
+        return identity
     required = {
         "safari_version",
         "safari_build",

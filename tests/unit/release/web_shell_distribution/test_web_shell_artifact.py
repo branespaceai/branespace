@@ -12,14 +12,18 @@ from unittest.mock import patch
 
 from tests.unit.release.web_shell_distribution.web_shell_fixtures import (
     WebShellArtifactFixture,
+    firefox_identity,
+    linux_firefox_profile,
     normalized_unsafe_archive,
 )
+from tools.compatibility.compatibility_primitives import canonical_json_bytes, validate_schema_value
 from tools.web_shell.artifact import web_shell_artifact
 from tools.web_shell.artifact._web_shell_artifact_legal import (
     ArtifactLegalError,
     CapturedLegalBundle,
     validate_receipt_legal_correlations,
 )
+from tools.web_shell.distribution import web_shell_compatibility as compatibility
 from tools.web_shell.legal.web_shell_legal import validate_legal_bundle
 
 
@@ -370,6 +374,105 @@ class WebShellArtifactTests(unittest.TestCase):
         mutated = json.dumps(manifest, separators=(",", ":"), sort_keys=True).encode()
         with self.assertRaisesRegex(web_shell_artifact.WebShellArtifactError, "manifest"):
             web_shell_artifact.validate_manifest_bytes(mutated)
+
+    def test_v2_firefox_archive_correlates_exact_linux_runtime_observations(self):
+        profile = linux_firefox_profile()
+        browser = firefox_identity()
+        spec = copy.replace(
+            self.fixture.spec("firefox.tar.gz"),
+            support_profile=profile,
+            browsers=(browser,),
+            server_runtime={
+                "implementation": "cpython",
+                "version": "3.14.5",
+                "platform": "linux",
+                "architecture": "arm64",
+            },
+            operating_systems=({"name": "linux", "version": "7.0.14", "architecture": "arm64"},),
+        )
+        built = web_shell_artifact.build_artifact(spec)
+        observed = web_shell_artifact.validate_artifact_bytes(built.path.read_bytes())
+        manifest = json.loads(observed.manifest_bytes)
+        self.assertEqual(manifest["schema_version"], 2)
+        self.assertEqual(manifest["support"]["browsers"], [browser])
+        schema = json.loads(
+            web_shell_artifact.SCHEMA_PATH.with_name(
+                "web-shell-artifact-manifest-v2.schema.json"
+            ).read_bytes()
+        )
+        _assert_schema_value(manifest, schema, schema)
+        lock = {
+            "source_pins": {
+                "core": {"repository_id": "branespace", "commit": self.fixture.source_commit}
+            },
+            "qualified_host": {
+                "operating_system": "linux",
+                "operating_system_version": "7.0.14",
+                "architecture": "arm64",
+                "python_implementation": "CPython",
+                "python_version": "3.14.5",
+            },
+        }
+        # A disposable partial lock checks correlation, not the fixed macOS
+        # qualification profile or publication eligibility.
+        record = compatibility._derived_record_value(
+            lock=lock,
+            compatibility_lock_bytes=canonical_json_bytes(lock),
+            artifact_identity=observed,
+            manifest=manifest,
+            integration_contract_bytes=compatibility.INTEGRATION_CONTRACT_PATH.read_bytes(),
+            browser_identity=compatibility._stable_browser_identity({"identity": browser}),
+            support_profile=profile,
+        )
+        record_schema = json.loads(
+            compatibility.SCHEMA_PATH.with_name(
+                "web-shell-compatibility-v2.schema.json"
+            ).read_bytes()
+        )
+        validate_schema_value(record, schema=record_schema, root=record_schema, path="$", depth=0)
+        compatibility._validate_host_correlations(envelope=record["envelope"], lock=lock)
+        self.assertEqual(record["envelope"]["build"]["node"]["platform"], "darwin")
+        changed = copy.deepcopy(record["envelope"])
+        changed["browser"]["architecture"] = "x86_64"
+        with self.assertRaises(compatibility.WebShellCompatibilityError):
+            compatibility._validate_host_correlations(envelope=changed, lock=lock)
+
+    def test_firefox_metadata_is_v2_only_and_its_manifest_shape_is_closed(self):
+        legacy = json.loads(
+            web_shell_artifact.build_artifact(self.fixture.spec("legacy.tar.gz")).manifest_bytes
+        )
+        legacy["support"]["browsers"] = [firefox_identity()]
+        with self.assertRaises(web_shell_artifact.WebShellArtifactError):
+            web_shell_artifact.validate_manifest_bytes(canonical_json_bytes(legacy))
+        original = copy.deepcopy(legacy)
+        original.update(schema_id="branespace.web_shell_artifact_manifest.v2", schema_version=2)
+        original["support"]["profile_sha256"] = "sha256:" + "1" * 64
+        schema = json.loads(
+            web_shell_artifact.SCHEMA_PATH.with_name(
+                "web-shell-artifact-manifest-v2.schema.json"
+            ).read_bytes()
+        )
+        for changes in (
+            {"unknown": "value"},
+            {"platform": "darwin"},
+            {"architecture": "emulated"},
+            {"version": "153.5.0beta"},
+            {"version": "153.5.0\n"},
+            {"build": "invalid"},
+            {"geckodriver_version": "0.37"},
+            {"firefox_binary_sha256": "missing"},
+        ):
+            changed = copy.deepcopy(original)
+            changed["support"]["browsers"][0].update(changes)
+            with self.subTest(changes=changes):
+                with self.assertRaises(web_shell_artifact.WebShellArtifactError):
+                    web_shell_artifact.validate_manifest_bytes(canonical_json_bytes(changed))
+                with self.assertRaises(AssertionError):
+                    _assert_schema_value(changed, schema, schema)
+        missing = copy.deepcopy(original)
+        del missing["support"]["browsers"][0]["firefox_application_ini_sha256"]
+        with self.assertRaises(web_shell_artifact.WebShellArtifactError):
+            web_shell_artifact.validate_manifest_bytes(canonical_json_bytes(missing))
 
     def test_closed_json_schema_accepts_the_built_manifest_and_rejects_unknown_fields(self) -> None:
         built = web_shell_artifact.build_artifact(self.fixture.spec("schema.tar.gz"))

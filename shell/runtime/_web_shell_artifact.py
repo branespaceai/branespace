@@ -319,28 +319,10 @@ def _validate_manifest(manifest: dict[str, object]) -> None:
         keys={"architecture", "name", "version"},
         label="operating systems",
     )
-    browser_keys = {
-        "build",
-        "bundle_identifier",
-        "name",
-        "safari_executable_sha256",
-        "safari_info_plist_sha256",
-        "safaridriver_binary_sha256",
-        "safaridriver_version",
-        "safaridriver_version_output_sha256",
-        "version",
-    }
-    _support_entries(support["browsers"], keys=browser_keys, label="browsers")
-    browser = _object(_array(support["browsers"], label="browsers")[0], label="browser")
-    if browser["name"] != "safari":
-        raise ArtifactError("Web Shell browser envelope is unsupported")
-    for key in (
-        "safari_executable_sha256",
-        "safari_info_plist_sha256",
-        "safaridriver_binary_sha256",
-        "safaridriver_version_output_sha256",
-    ):
-        _digest(browser[key], label=f"browser {key}")
+    browsers = _array(support["browsers"], label="browsers")
+    if len(browsers) != 1:
+        raise ArtifactError("Web Shell browsers envelope is invalid")
+    validate_browser_coordinate(browsers[0], manifest_version=version)
 
     legal = _object(manifest["legal"], label="legal")
     legal_paths = {
@@ -433,6 +415,49 @@ def _coordinate(value: object, *, implementation: str, include_platform: bool) -
         raise ArtifactError(f"Web Shell {implementation} coordinate is invalid")
     for key in keys - {"implementation"}:
         _bounded_string(coordinate[key], label=f"{implementation} {key}")
+
+
+def validate_browser_coordinate(value: object, *, manifest_version: int) -> dict[str, object]:
+    """Validate an exact observation; v2 alone adds native Linux Firefox."""
+    browser = _object(value, label="browser")
+    if browser.get("name") == "safari":
+        digests = {
+            "safari_executable_sha256",
+            "safari_info_plist_sha256",
+            "safaridriver_binary_sha256",
+            "safaridriver_version_output_sha256",
+        }
+        keys = digests | {"name", "version", "build", "bundle_identifier", "safaridriver_version"}
+    elif manifest_version == 2 and browser.get("name") == "firefox":
+        digests = {
+            "firefox_binary_sha256",
+            "firefox_application_ini_sha256",
+            "firefox_version_output_sha256",
+            "geckodriver_binary_sha256",
+            "geckodriver_version_output_sha256",
+        }
+        keys = digests | {
+            "name",
+            "version",
+            "build",
+            "platform",
+            "architecture",
+            "geckodriver_version",
+        }
+    else:
+        raise ArtifactError("Web Shell browser envelope is unsupported")
+    _support_entries([browser], keys=keys, label="browser")
+    for key in digests:
+        _digest(browser[key], label=f"browser {key}")
+    if browser["name"] == "firefox" and (
+        browser["platform"] != "linux"
+        or browser["architecture"] not in {"arm64", "x86_64"}
+        or re.fullmatch(r"[0-9]+(?:\.[0-9]+){1,3}", browser["version"]) is None
+        or re.fullmatch(r"[0-9]{14}", browser["build"]) is None
+        or re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", browser["geckodriver_version"]) is None
+    ):
+        raise ArtifactError("Web Shell Firefox coordinate is invalid")
+    return dict(browser)
 
 
 def _support_entries(value: object, *, keys: set[str], label: str) -> None:

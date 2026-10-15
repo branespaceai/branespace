@@ -12,9 +12,17 @@ from pathlib import Path
 from tests.unit.release.four_role.four_role_lock_fixture import (
     lock_fixture,
 )
-from tests.unit.release.web_shell_distribution.web_shell_fixtures import WebShellArtifactFixture
-from tools.compatibility.compatibility_primitives import canonical_json_bytes
+from tests.unit.release.web_shell_distribution.web_shell_fixtures import (
+    WebShellArtifactFixture,
+    firefox_identity,
+)
+from tools.compatibility.compatibility_primitives import (
+    CompatibilityLockError,
+    canonical_json_bytes,
+    validate_schema_value,
+)
 from tools.web_shell.artifact.web_shell_artifact import validate_manifest_bytes
+from tools.web_shell.distribution import web_shell_compatibility as compatibility
 from tools.web_shell.distribution.web_shell_compatibility import (
     INTEGRATION_CONTRACT_BUNDLE_PATH,
     INTEGRATION_CONTRACT_ID,
@@ -52,6 +60,49 @@ def tearDownModule() -> None:
 
 
 class WebShellCompatibilityTests(unittest.TestCase):
+    def test_v2_browser_schema_keeps_safari_and_firefox_observations_closed(self):
+        schema = json.loads(
+            SCHEMA_PATH.with_name("web-shell-compatibility-v2.schema.json").read_bytes()
+        )
+        for browser in (_browser_manifest_identity(), firefox_identity()):
+            validate_schema_value(
+                browser,
+                schema=schema["$defs"]["browser_coordinate"],
+                root=schema,
+                path="$",
+                depth=0,
+            )
+            for change in ({"unknown": "value"}, {"name": "other"}, {"version": None}):
+                with (
+                    self.subTest(browser=browser["name"], change=change),
+                    self.assertRaises(CompatibilityLockError),
+                ):
+                    validate_schema_value(
+                        {**browser, **change},
+                        schema=schema["$defs"]["browser_coordinate"],
+                        root=schema,
+                        path="$",
+                        depth=0,
+                    )
+        safari = _browser_manifest_identity()
+        safari["bundle_identifier"] = "unrelated.browser"
+        with self.assertRaises(CompatibilityLockError):
+            validate_schema_value(
+                safari, schema=schema["$defs"]["browser_coordinate"], root=schema, path="$", depth=0
+            )
+
+    def test_native_firefox_identity_rejects_missing_and_extra_fields(self):
+        browser = firefox_identity()
+        self.assertEqual(compatibility._stable_browser_identity({"identity": browser}), browser)
+        for identity in (
+            None,
+            {**browser, "unknown": "value"},
+            {k: v for k, v in browser.items() if k != "build"},
+            _browser_manifest_identity(),
+        ):
+            with self.subTest(identity=identity), self.assertRaises(WebShellCompatibilityError):
+                compatibility._stable_browser_identity({"identity": identity})
+
     def test_constructor_derives_canonical_record_and_requires_public_artifact(self) -> None:
         lock, archive, contract, expected, dependency_node_modules = _fixture_values()
 
