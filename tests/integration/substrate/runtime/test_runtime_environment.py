@@ -6,6 +6,7 @@ import ssl
 import tempfile
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
 import httpx2
@@ -18,6 +19,8 @@ from branespace.app.runtime.agent_worker.session import (
 from branespace.app.runtime.desktop import tls
 from branespace.app.runtime.inspection.environment import tls_trust_store_status
 from branespace.app.runtime.managed.issuer_transport import BoundedHttpsTransport, ManagedHttpsError
+from branespace.app.runtime.oauth.metadata_http import open_oauth_pinned_connection
+from branespace.app.runtime.plugins.registry_http import _build_registry_opener
 from tests.integration.extensions.runtime_agents.test_sequential_agent_worker_bootstrap import (
     stage_recipe,
 )
@@ -80,7 +83,7 @@ class BundledTlsIntegrationTests(unittest.TestCase):
         other = ProtocolIssuer(tls=True)
         self.addCleanup(other.close)
         with patch.dict(os.environ, self.environment(), clear=True):
-            context = ssl.create_default_context()
+            context = ssl.create_default_context(cafile=os.environ["SSL_CERT_FILE"])
             self.connect(context)
             with self.assertRaises(ssl.SSLCertVerificationError):
                 self.connect(context, hostname="not-the-server.invalid")
@@ -90,6 +93,42 @@ class BundledTlsIntegrationTests(unittest.TestCase):
             self.connect(explicit, issuer=other)
             with self.assertRaises(ssl.SSLCertVerificationError):
                 self.connect(explicit)
+
+    def test_prepared_registry_and_oauth_clients_do_not_load_supplemental_host_roots(self):
+        pin = SimpleNamespace(
+            addresses=("127.0.0.1",), host="127.0.0.1", port=self.issuer.server.server_port
+        )
+        with (
+            patch.object(tls.sys, "base_prefix", str(self.runtime)),
+            patch.dict(os.environ, {"SSL_CERT_FILE": "/unwanted/ambient-ca"}),
+            patch.object(
+                ssl.SSLContext, "load_default_certs", side_effect=AssertionError("host roots used")
+            ),
+        ):
+            self.assertEqual(tls_trust_store_status(), "available")
+            with _build_registry_opener().open(self.issuer.url + "/jwks", timeout=2) as response:
+                self.assertEqual(response.status, 200)
+            with open_oauth_pinned_connection(pin, remaining=lambda: 2) as connection:
+                self.assertEqual(connection.context.cert_store_stats()["x509_ca"], 1)
+                connection.sendall(b"GET /jwks HTTP/1.0\r\nHost: fixture\r\n\r\n")
+                with connection.makefile("rb") as response:
+                    self.assertTrue(response.read(8192).startswith(b"HTTP/1.0 200"))
+
+    def test_managed_worker_request_carries_the_selected_ca_file(self):
+        for explicit in (None, self.issuer.ca_file):
+            with (
+                self.subTest(explicit=explicit),
+                patch.object(tls.sys, "base_prefix", str(self.runtime)),
+                BoundedHttpsTransport(
+                    validate_endpoint=lambda value: None, ca_file=explicit, timeout_seconds=2
+                ) as transport,
+            ):
+                import json
+
+                request = json.loads(
+                    transport._encode_request(httpx2.Request("GET", self.issuer.url))
+                )
+                self.assertEqual(request["ca_file"], explicit or str(self.runtime / tls.CA_BUNDLE))
 
     def test_real_managed_child_uses_selected_roots_and_explicit_ca_retains_precedence(self):
         other = ProtocolIssuer(tls=True)
@@ -132,7 +171,8 @@ class BundledTlsIntegrationTests(unittest.TestCase):
             f"assert os.environ['SSL_CERT_DIR'] == {environment['SSL_CERT_DIR']!r}\n"
             "assert 'SSLKEYLOGFILE' not in os.environ\n"
             "assert 'PRIVATE_AMBIENT_CANARY' not in os.environ\n"
-            "assert ssl.create_default_context().cert_store_stats()['x509_ca'] == 1\n"
+            "context = ssl.create_default_context(cafile=os.environ['SSL_CERT_FILE'])\n"
+            "assert context.cert_store_stats()['x509_ca'] == 1\n"
             "def handle(request, context):\n    return None\n"
         )
         home, recipe = stage_recipe(self.root, {"sequential.py": source})

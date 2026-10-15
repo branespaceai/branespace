@@ -12,7 +12,7 @@ from pathlib import Path
 import httpx2
 from authlib.integrations.httpx_client import OAuth2Client
 
-from branespace.app.runtime.desktop.tls import bundled_tls_environment
+from branespace.app.runtime.desktop.tls import bundled_tls_environment, client_ca_file
 from branespace.app.runtime.managed import issuer_worker
 from branespace.app.services.governance.managed_access.config import (
     ManagedAuthenticationError,
@@ -137,7 +137,7 @@ class BoundedHttpsTransport(httpx2.BaseTransport):
                     for name, value in request.headers.raw
                 ],
                 "body": base64.b64encode(content).decode("ascii"),
-                "ca_file": self._ca_file,
+                "ca_file": client_ca_file(self._ca_file),
                 "timeout": self._timeout,
                 "profile": self._profile,
             },

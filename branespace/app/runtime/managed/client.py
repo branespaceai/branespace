@@ -22,6 +22,7 @@ from uuid import UUID
 import httpx2
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
+from branespace.app.runtime.desktop.tls import client_ca_file
 from branespace.app.runtime.managed.issuer_transport import BoundedHttpsTransport
 from branespace.app.runtime.managed.login import NativeManagedLogin
 from branespace.app.runtime.managed.material import (
@@ -399,7 +400,9 @@ class ManagedMetadataClient:
         self._clock = clock
         self._login = completed_login
         try:
-            self._trust = ssl.create_default_context(cafile=configuration.tls_ca_file)
+            self._trust = ssl.create_default_context(
+                cafile=client_ca_file(configuration.tls_ca_file)
+            )
             self._trust.minimum_version = ssl.TLSVersion.TLSv1_2
         except Exception:
             raise ManagedClientError("unavailable") from None

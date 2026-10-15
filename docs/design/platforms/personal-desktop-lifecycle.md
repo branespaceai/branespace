@@ -4756,24 +4756,75 @@ The exact Core/wheel and native-operation checks also pass after normalization.
 .venv/bin/python -m unittest tests.unit.release.web_shell_distribution.test_desktop_dependencies -q
 ```
 
-The HTTPS observation found a remaining portability defect: Python's Windows
+The HTTPS observation found a portability defect: Python's Windows
 default context adds OS-store certificates despite `SSL_CERT_FILE` and
 `SSL_CERT_DIR`. On this VM it loaded 133 roots, including 12 outside the pinned
 121-root bundle. Explicit `cafile` selection loaded exactly the pinned roots.
 This agrees with [Python's documented Windows default-store behavior](https://docs.python.org/3.14/library/ssl.html#ssl.SSLContext.load_default_certs).
-No OS certificate store or verification setting was changed. Explicit trust
-selection in the affected public transports remains required before Windows
-application admission can be claimed.
+No OS certificate store or verification setting was changed.
+
+The affected Core public clients now select the prepared CA file explicitly:
+Registry reads, OAuth metadata/token connections, managed issuer requests,
+managed metadata/execution clients and TLS readiness inspection. Explicit
+connection CA configuration retains precedence. Ordinary interpreters retain
+their defaults, and startup-storage driver trust remains governed separately.
+The bundled OpenAI `0.1.44`, Anthropic `0.1.2` and Gemini `0.1.2` source transports
+also pass their inherited selected CA file/directory to their isolated HTTPS
+clients. Existing plugin releases and live profiles were not activated or changed.
+
+A native Windows component probe executes the transferred Core modules and exact
+provider child-program bodies in the relocated runtime. The actual contexts
+contain exactly the bundle's 121 certificates; a guard against loading default
+OS roots is not triggered. Missing selected CA files refuse before constructing
+an opener. The probe uses synthetic response adapters and sends no network
+request. Its source hashes are preserved in `tls-client-result.json`; the
+installed Core wheel is unchanged. This is component evidence, not complete
+application admission or provider qualification.
+
+Focused verification passed: 16 Core TLS/runtime tests, 43 import-boundary tests,
+62 provider transport/manifest tests, and three added missing-CA refusal tests.
+After correcting two older fixtures to select their CA files explicitly, those
+two tests and 15 affected managed-client/OAuth checks passed together.
+The provider selections run from their own folders with Core, that plugin and
+its `tests` directory on `PYTHONPATH`, using Core's Python 3.14 interpreter:
+
+```sh
+.venv/bin/python -m unittest tests.unit.app.desktop.test_tls tests.integration.substrate.runtime.test_runtime_environment -v
+.venv/bin/python -m unittest tests.architecture.repository.test_import_and_core_boundaries -q
+# provider.openai
+python -B -m unittest test_http_transport_child test_manifest_and_registration -q
+python -B -m unittest test_http_transport_child.OpenAIHTTPTransportRealChildTests.test_child_fails_before_request_when_selected_ca_file_is_missing -q
+# provider.anthropic
+python -B -m unittest test_http_transport_child test_anthropic_provider -q
+python -B -m unittest test_http_transport_child.AnthropicHTTPTransportRealChildTests.test_child_fails_before_request_when_selected_ca_file_is_missing -q
+# provider.gemini
+python -B -m unittest test_http_transport_child test_provider -q
+python -B -m unittest test_http_transport_child.GeminiHTTPTransportRealChildTests.test_child_fails_before_request_when_selected_ca_file_is_missing -q
+```
+
+The final affected-client selection was:
+
+```sh
+.venv/bin/python -m unittest \
+  tests.integration.substrate.runtime.test_runtime_environment.BundledTlsIntegrationTests.test_selected_roots_verify_chain_and_still_reject_wrong_hostname_and_unknown_ca \
+  tests.integration.substrate.runtime.test_runtime_environment.BundledTlsIntegrationTests.test_actual_agent_worker_receives_trust_without_ambient_environment \
+  tests.integration.governance.managed_access.test_managed_client.ManagedMetadataClientTests.test_real_tls_metadata_requests_pin_context_and_keep_discovery_public \
+  tests.integration.governance.managed_access.test_managed_client.ManagedMetadataClientTests.test_wrong_ca_and_hostname_fail_before_bearer_release \
+  tests.integration.governance.managed_service.test_queue_client.QueueClientTests.test_preflight_then_distinct_bearers_and_maximum_text \
+  tests.unit.connections.test_oauth_metadata_http -q
+```
 
 Disposable records remain under the test account's
 `branespace-rnd/application-build-20261016`: `preparation-result.json`,
 `functional-result.json`, `relocated-functional-result.json`,
 `tls-observation.json`, `normalization-result.json`,
-`normalized-functional-result.json` and their probe sources/logs.
+`normalized-functional-result.json`, `tls-client-result.json`,
+`tls-client-probe.zip`, `tls-client-probe.txt` and their probe sources/logs.
 The runtime is at `relocated payload with spaces/runtime`. This is R&D, with no
 release artifact, compatibility-lock regeneration or dependent-repository repin.
 Plugin assembly, actual release admission, browser onboarding, login/reboot and
-qualification remain open.
+qualification remain open. Other optional plugin transports have not been
+qualified against the Windows prepared runtime.
 
 ### Sequential Agent host failure diagnosis, 2026-10-16 R&D
 
@@ -4847,7 +4898,8 @@ was replayed and no permission was changed by this diagnostic work.
    Windows installed-runtime portability, distribution and qualification inputs.
    A fresh Windows CPython runtime now contains the selected Core/dependency wheel
    closure and passes the relocation/native-operation checks above. Explicit
-   bundled TLS trust selection still needs the Windows transport correction.
+   bundled TLS trust selection now passes the affected Core and bundled cloud
+   provider component probes; complete Windows application assembly remains open.
    The approved named-pipe boundary now has the focused product-transport evidence
    above. Verified Shell assets, two child generations on one port and clean
    parent-loss shutdown now pass natively. Selected Core server/desktop dependency

@@ -12,6 +12,7 @@ from collections.abc import Callable, Sequence
 from typing import Any, Protocol
 from urllib.parse import urlsplit
 
+from branespace.app.runtime.desktop.tls import client_ca_file
 from branespace.app.services.extensions.registry import (
     REGISTRY_READ_TIMEOUT_SECONDS,
     RegistryHttpResponse,
@@ -124,7 +125,7 @@ def _build_registry_opener() -> urllib.request.OpenerDirector:
     return urllib.request.build_opener(
         urllib.request.ProxyHandler({}),
         _RejectRedirects(),
-        urllib.request.HTTPSHandler(context=ssl.create_default_context()),
+        urllib.request.HTTPSHandler(context=ssl.create_default_context(cafile=client_ca_file())),
     )
 
 

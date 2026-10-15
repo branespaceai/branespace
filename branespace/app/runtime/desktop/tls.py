@@ -50,3 +50,15 @@ def configure_bundled_tls() -> None:
     if environment:
         os.environ.update(environment)
         os.environ.pop("SSLKEYLOGFILE", None)
+
+
+def client_ca_file(explicit: str | None = None) -> str | None:
+    """Select prepared client roots without Windows' supplemental system store.
+
+    Passing a CA file to SSLContext is necessary: Windows load_default_certs()
+    adds its OS stores even when SSL_CERT_FILE names the prepared bundle.
+    An explicitly configured connection keeps its own trust selection.
+    """
+    if explicit is not None:
+        return explicit
+    return bundled_tls_environment().get("SSL_CERT_FILE")

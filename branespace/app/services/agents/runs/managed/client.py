@@ -8,6 +8,7 @@ from uuid import UUID
 
 import httpx2
 
+from branespace.app.runtime.desktop.tls import client_ca_file
 from branespace.app.runtime.managed.client import (
     _ERROR_STATUSES,
     DeploymentDescriptor,
@@ -109,7 +110,7 @@ class ManagedExecutionClient:
         self._ca_file = ca_file
         self._contextual = contextual
         try:
-            trust = ssl.create_default_context(cafile=ca_file)
+            trust = ssl.create_default_context(cafile=client_ca_file(ca_file))
             trust.minimum_version = ssl.TLSVersion.TLSv1_2
         except Exception:
             raise ManagedExecutionClientError("unavailable") from None

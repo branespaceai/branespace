@@ -17,6 +17,7 @@ from queue import Queue
 from threading import BoundedSemaphore, Lock, Thread
 from urllib.parse import urlsplit
 
+from branespace.app.runtime.desktop.tls import client_ca_file
 from branespace.app.services.governance.connections.network.public_addresses import (
     PUBLIC_ADDRESS_RULES,
     require_public_address,
@@ -342,7 +343,11 @@ def open_oauth_pinned_connection(pin, *, remaining):
             raise OAuthMetadataTransportUnavailable
         # Direct construction avoids create_default_context's ambient SSLKEYLOGFILE hook.
         context = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
-        context.load_default_certs(ssl.Purpose.SERVER_AUTH)
+        ca_file = client_ca_file()
+        if ca_file is None:
+            context.load_default_certs(ssl.Purpose.SERVER_AUTH)
+        else:
+            context.load_verify_locations(cafile=ca_file)
         context.minimum_version = ssl.TLSVersion.TLSv1_2
         context.set_alpn_protocols(["http/1.1"])
         if (

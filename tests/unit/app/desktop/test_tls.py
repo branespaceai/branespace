@@ -34,6 +34,15 @@ class BundledTlsTests(unittest.TestCase):
         self.assertEqual(tls.bundled_tls_environment(), {})
         tls.configure_bundled_tls()
         self.assertEqual(dict(os.environ), before)
+        self.assertIsNone(tls.client_ca_file())
+
+    def test_client_ca_selection_is_explicit_and_connection_override_keeps_precedence(self):
+        self.prepared()
+        self.assertEqual(tls.client_ca_file(), str(self.root / tls.CA_BUNDLE))
+        self.assertEqual(tls.client_ca_file("connection-ca.pem"), "connection-ca.pem")
+        (self.root / tls.CA_BUNDLE).unlink()
+        with self.assertRaisesRegex(ValueError, "TLS trust is unavailable"):
+            tls.client_ca_file()
 
     def test_prepared_process_and_children_select_only_runtime_relative_trust(self):
         self.prepared()
