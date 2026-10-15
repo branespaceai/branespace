@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import socket
+import sys
 import threading
 from collections.abc import Callable
 from types import FrameType
@@ -12,12 +13,14 @@ from typing import Any
 from branespace.app.server.application.main import (
     SERVER_GRACEFUL_REQUEST_DRAIN_TIMEOUT_SECONDS,
 )
+from branespace.app.server.application.retained_listener import RetainedListenerServer
 
 # A planned runtime change lets finite requests finish before lifespan teardown.
 # Registry reads and relevance queries have normal budgets longer than the short
 # transport drain used for an externally requested stop. This is a ceiling, not
 # a delay or a guarantee that every dependency will settle within it.
 MANAGED_RUNTIME_REQUEST_DRAIN_TIMEOUT_SECONDS = 30
+_WINDOWS_RETAINED_LISTENER = sys.platform == "win32"
 
 
 class WebShellCoreChildError(RuntimeError):
@@ -82,10 +85,46 @@ def serve_web_shell_core_child(
     runtime_rollover_started = False
     external_shutdown_requested = False
     graceful_shutdown_completed = False
+    retained_server: RetainedListenerServer | None = None
 
     class ReadyServer(uvicorn.Server):
+        async def serve(self, sockets: list[socket.socket] | None = None) -> None:
+            try:
+                await super().serve(sockets=sockets)
+            finally:
+                if retained_server is not None:
+                    retained_server.close()
+                    await retained_server.wait_closed()
+
         async def startup(self, sockets: list[socket.socket] | None = None) -> None:
-            await super().startup(sockets=sockets)
+            nonlocal retained_server
+            if _WINDOWS_RETAINED_LISTENER:
+                # Uvicorn still owns lifespan and protocol/drain state. Do not
+                # associate the supervisor-retained listener with this child's
+                # IOCP: Winsock keeps that association across duplicated handles,
+                # preventing the next Core process from accepting connections.
+                await super().startup(sockets=[])
+                if not self.started:
+                    return
+                self.started = False
+                retained_server = RetainedListenerServer(
+                    listener,
+                    lambda: self.config.http_protocol_class(
+                        config=self.config,
+                        server_state=self.server_state,
+                        app_state=self.lifespan.state,
+                        _loop=asyncio.get_running_loop(),
+                    ),
+                )
+                try:
+                    await retained_server.start(backlog=self.config.backlog)
+                except BaseException:
+                    await self.lifespan.shutdown()
+                    raise
+                self.servers = [retained_server]
+                self.started = True
+            else:
+                await super().startup(sockets=sockets)
             if self.started:
                 publish_ready()
 
@@ -97,6 +136,10 @@ def serve_web_shell_core_child(
 
         async def on_tick(self, counter: int) -> bool:
             nonlocal runtime_rollover_started, external_shutdown_requested
+            if retained_server is not None and retained_server.failure is not None:
+                external_shutdown_requested = True
+                request_drain_signal.set()
+                self.should_exit = True
             if parent_shutdown_requested is not None and parent_shutdown_requested():
                 external_shutdown_requested = True
                 request_drain_signal.set()
@@ -146,6 +189,10 @@ def serve_web_shell_core_child(
     )
     server = ReadyServer(config=config)
     server.run(sockets=[listener])
+    if retained_server is not None and retained_server.failure is not None:
+        raise WebShellCoreChildError(
+            "Branespace Core listener stopped accepting connections."
+        ) from retained_server.failure
     if not server.started:
         raise WebShellCoreChildError("Branespace Core listener did not start.")
     return (

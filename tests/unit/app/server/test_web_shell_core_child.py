@@ -12,9 +12,10 @@ import threading
 import time
 import unittest
 from types import ModuleType, SimpleNamespace
-from unittest.mock import Mock, patch
+from unittest.mock import AsyncMock, Mock, patch
 
 from branespace.app.runtime.web_shell.processes import _pipe_argument, _popen
+from branespace.app.server.application import web_shell_core_child
 from branespace.app.server.application.main import (
     SERVER_GRACEFUL_REQUEST_DRAIN_TIMEOUT_SECONDS,
 )
@@ -27,6 +28,11 @@ from branespace.app.server.application.web_shell_core_child import (
 
 
 class WebShellCoreChildServerTests(unittest.TestCase):
+    def setUp(self) -> None:
+        # Fake Uvicorn fixtures exercise platform-neutral coordination. Real
+        # child processes below independently select their native accept adapter.
+        self.enterContext(patch.object(web_shell_core_child, "_WINDOWS_RETAINED_LISTENER", False))
+
     def test_runtime_rollover_latch_is_single_flight_under_concurrency(self) -> None:
         latch = SupervisedRuntimeRolloverLatch()
         barrier = threading.Barrier(8)
@@ -56,11 +62,24 @@ class WebShellCoreChildServerTests(unittest.TestCase):
     def test_real_uvicorn_parent_eof_settles_lifespan_without_planned_rollover(self) -> None:
         self._exercise_real_shutdown(parent_loss=True)
 
-    def _exercise_real_shutdown(self, *, parent_loss: bool) -> None:
-        listener = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
-        self.addCleanup(listener.close)
-        listener.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 0)
-        listener.bind(("127.0.0.1", 0))
+    def test_real_uvicorn_replacement_accepts_on_same_parent_retained_listener(self) -> None:
+        with socket.socket() as listener:
+            if os.name == "nt":
+                listener.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
+            listener.bind(("127.0.0.1", 0))
+            for parent_loss in (False, True):
+                with self.subTest(parent_loss=parent_loss):
+                    self._exercise_real_shutdown(parent_loss=parent_loss, retained=listener)
+
+    def _exercise_real_shutdown(
+        self, *, parent_loss: bool, retained: socket.socket | None = None
+    ) -> None:
+        listener = retained
+        if listener is None:
+            listener = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+            self.addCleanup(listener.close)
+            listener.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 0)
+            listener.bind(("127.0.0.1", 0))
         port = listener.getsockname()[1]
         death_r, death_w = os.pipe()
         self.addCleanup(os.close, death_r)
@@ -82,11 +101,15 @@ class WebShellCoreChildServerTests(unittest.TestCase):
             environment=dict(os.environ),
         )
         self.addCleanup(_stop_process, process)
-        listener.close()
+        if retained is None:
+            listener.close()
 
         response_status: int | None = None
         response_body: bytes | None = None
-        deadline = time.monotonic() + 5.0
+        # The native Windows source rehearsal spends over five seconds importing
+        # the real application graph before HTTP startup (captured stack trace).
+        # This bounds cold startup only; request and shutdown budgets stay short.
+        deadline = time.monotonic() + (15.0 if os.name == "nt" else 5.0)
         last_connection_error: BaseException | None = None
         while response_status is None:
             connection = http.client.HTTPConnection("127.0.0.1", port, timeout=1)
@@ -98,7 +121,8 @@ class WebShellCoreChildServerTests(unittest.TestCase):
             except (ConnectionError, OSError, http.client.HTTPException) as exc:
                 last_connection_error = exc
                 if process.poll() is not None or time.monotonic() >= deadline:
-                    stdout, stderr = process.communicate(timeout=1)
+                    _stop_process(process)
+                    stdout, stderr = process.communicate(timeout=2)
                     self.fail(
                         "real Uvicorn server did not accept the rollover request: "
                         f"{last_connection_error!r}\nstdout:\n{stdout}\nstderr:\n{stderr}"
@@ -116,7 +140,12 @@ class WebShellCoreChildServerTests(unittest.TestCase):
         try:
             stdout, stderr = process.communicate(timeout=5)
         except subprocess.TimeoutExpired:
-            self.fail("real Uvicorn server did not return after the rollover request")
+            _stop_process(process)
+            stdout, stderr = process.communicate(timeout=2)
+            self.fail(
+                "real Uvicorn server did not return after the rollover request"
+                f"\nstdout:\n{stdout}\nstderr:\n{stderr}"
+            )
         self.assertEqual(
             process.returncode,
             0,
@@ -129,6 +158,7 @@ class WebShellCoreChildServerTests(unittest.TestCase):
                 "drain": True,
                 "lifespan_started": True,
                 "lifespan_stopped": True,
+                "async_subprocess": True,
                 "request_results": [] if parent_loss else [True],
                 "rollover_completed": not parent_loss,
                 "parent_lost": parent_loss,
@@ -168,6 +198,57 @@ class WebShellCoreChildServerTests(unittest.TestCase):
                 "timeout_graceful_shutdown": SERVER_GRACEFUL_REQUEST_DRAIN_TIMEOUT_SECONDS,
             },
         )
+
+    def test_native_accept_failure_drains_and_cannot_report_planned_rollover(self) -> None:
+        uvicorn = _fake_uvicorn_module(server_type=_InternalRolloverServer)
+        acceptor = SimpleNamespace(start=AsyncMock(), failure=OSError("injected accept failure"))
+        listener = Mock()
+        listener.getsockname.return_value = ("127.0.0.1", 49153)
+        drain = asyncio.Event()
+        begin = Mock()
+        with (
+            patch.dict(sys.modules, {"uvicorn": uvicorn}),
+            patch.object(web_shell_core_child, "_WINDOWS_RETAINED_LISTENER", True),
+            patch.object(web_shell_core_child, "RetainedListenerServer", return_value=acceptor),
+            self.assertRaisesRegex(WebShellCoreChildError, "stopped accepting"),
+        ):
+            serve_web_shell_core_child(
+                app=object(),
+                listener=listener,
+                request_drain_signal=drain,
+                publish_ready=Mock(),
+                runtime_rollover_requested=lambda: True,
+                begin_request_drain=begin,
+            )
+        self.assertTrue(drain.is_set())
+        self.assertTrue(_BaseServer.last_instance.should_exit)
+        self.assertEqual(
+            _BaseServer.last_instance.shutdown_timeout,
+            SERVER_GRACEFUL_REQUEST_DRAIN_TIMEOUT_SECONDS,
+        )
+        begin.assert_not_called()
+
+    def test_native_start_failure_settles_lifespan_without_publishing_readiness(self) -> None:
+        uvicorn = _fake_uvicorn_module(server_type=_StartedServer)
+        acceptor = SimpleNamespace(start=AsyncMock(side_effect=OSError("injected start failure")))
+        listener = Mock()
+        listener.getsockname.return_value = ("127.0.0.1", 49153)
+        ready = Mock()
+        with (
+            patch.dict(sys.modules, {"uvicorn": uvicorn}),
+            patch.object(web_shell_core_child, "_WINDOWS_RETAINED_LISTENER", True),
+            patch.object(web_shell_core_child, "RetainedListenerServer", return_value=acceptor),
+            self.assertRaisesRegex(OSError, "injected start failure"),
+        ):
+            serve_web_shell_core_child(
+                app=object(),
+                listener=listener,
+                request_drain_signal=asyncio.Event(),
+                publish_ready=ready,
+            )
+        ready.assert_not_called()
+        _BaseServer.last_instance.lifespan.shutdown.assert_awaited_once_with()
+        self.assertFalse(_BaseServer.last_instance.started)
 
     def test_reserved_rollover_result_requires_internal_clean_shutdown(self) -> None:
         cases = (
@@ -300,6 +381,7 @@ class _Config:
         self.app = app
         self.values = values
         self.timeout_graceful_shutdown = values["timeout_graceful_shutdown"]
+        self.backlog = 128
 
 
 class _BaseServer:
@@ -318,6 +400,7 @@ class _BaseServer:
             error_occurred=False,
             startup_failed=False,
             shutdown_failed=False,
+            shutdown=AsyncMock(),
         )
 
     async def startup(self, sockets: list[object] | None = None) -> None:
@@ -455,6 +538,13 @@ async def app(scope, receive, send):
         if startup["type"] != "lifespan.startup":
             raise RuntimeError("unexpected lifespan startup message")
         state["lifespan_started"] = True
+        # Windows must retain the Proactor loop's subprocess/pipe support.
+        child = await asyncio.create_subprocess_exec(
+            sys.executable, "-I", "-B", "-c", "print('child-ok')",
+            stdout=asyncio.subprocess.PIPE,
+        )
+        output, _ = await asyncio.wait_for(child.communicate(), 3)
+        state["async_subprocess"] = child.returncode == 0 and output.strip() == b"child-ok"
         await send({"type": "lifespan.startup.complete"})
         shutdown = await receive()
         if shutdown["type"] != "lifespan.shutdown":

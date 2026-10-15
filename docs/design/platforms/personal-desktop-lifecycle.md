@@ -4580,6 +4580,82 @@ service, user profile permission, release artifact, dependency pin or canonical
 release evidence was changed. Installed supervisor recovery, full onboarding,
 login/reboot and release qualification remain open.
 
+### Windows retained Core listener, 2026-10-16 R&D
+
+The previous checkpoint's native restart defect is repaired. A two-generation
+echo experiment first established that accepting outside the child-specific I/O
+completion port preserves the retained listener. The Windows Core adapter now
+uses one dedicated worker only for bounded `select` waits. Socket acceptance and
+handoff stay on the existing ASGI event loop, using Python's
+[accepted-socket transport API](https://docs.python.org/3.14/library/asyncio-eventloop.html#asyncio.loop.connect_accepted_socket).
+Only fresh connections join that process's completion port; the supervisor keeps
+the same listener across children. The Proactor loop retains subprocess and pipe
+support. POSIX uses its existing Uvicorn listener path.
+
+This is a transport implementation within ADR-162's existing process/listener
+ownership. It changes no Origin, pairing, authority, restart budget or settlement
+contract. Uvicorn still owns application lifespan, HTTP protocols, active
+connections and request drain. The adapter has one pending wait and at most one
+socket awaiting handoff. Failed/cancelled handoff closes that socket; shutdown
+joins the wait worker. Acceptance failure requests ordinary bounded shutdown and
+cannot report a successful planned rollover. Failed startup settles lifespan
+without publishing readiness.
+
+Native Windows verification ran the following with the copied Python 3.14.8
+runtime and `-I -B`:
+
+```text
+-m unittest tests.unit.app.server.test_retained_listener tests.unit.app.server.test_web_shell_core_child -v
+-m unittest tests.unit.app.server.test_web_shell_core_child.WebShellCoreChildServerTests.test_native_accept_failure_drains_and_cannot_report_planned_rollover tests.unit.app.server.test_web_shell_core_child.WebShellCoreChildServerTests.test_native_start_failure_settles_lifespan_without_publishing_readiness -v
+```
+
+The first command passed **15 tests in 28.606 seconds**; the two additional
+failure-coordination tests passed separately after the challenge review. Coverage
+includes real HTTP delivery, planned request drain, parent loss, replacement on
+one retained listener, asynchronous subprocess/pipes, cancellation during handoff,
+bounded acceptance, wait/transport/startup failure and joined worker cleanup.
+Initial native attempts exceeded the old five-second test startup allowance.
+Preserved stack traces place the delay in cold application imports; a readiness
+trace then completed HTTP and clean shutdown. The test's Windows cold-start
+allowance is now fifteen seconds; request and product shutdown budgets did not
+change. Failure diagnostics now settle the fixture child before collecting output.
+
+Mac verification passed **69 checks** with:
+
+```sh
+.venv/bin/python -m unittest tests.architecture.application.test_desktop_service_boundary tests.architecture.shell.test_runtime_restart_boundary tests.architecture.repository.test_import_and_core_boundaries tests.unit.app.server.test_retained_listener tests.unit.app.server.test_web_shell_core_child -q
+```
+
+The two later failure-coordination tests passed separately. Three existing real
+HTTP scenarios also passed with the new accept adapter explicitly selected on the
+Mac, supplementing the native Windows run. Ruff check, format checking and
+`git diff --check` passed. Affected source directories remain below fifteen
+entries and changed source files below 1,000 lines. Exhaustive qualification and
+the repository-wide structure check were not rerun.
+
+A fresh disposable SQLite home then passed actual Core/Shell child integration
+across three generations on the same retained listeners. The first generation
+paired a synthetic browser key and renewed it through the actual Shell HTTP proxy.
+The second renewed without a new pairing launch under the same supervisor
+lifetime; the third renewed under a new lifetime. Each replacement changed Core
+generation and bearer authority while retaining the binding, installation identity
+and Shell Origin. Exact synthetic Shell assets remained available. All six child
+exits were zero. This uses an HTTP test client and synthetic assets, not a browser
+UI, complete installed supervisor loop or qualified application assembly.
+
+The 3,457 Core Python/SQL/JSON files match the working tree, with aggregate SHA-256
+`619c573c7febe75576210329d5347906c8015b657597cdd16c7ebe3ff4ef8755`.
+Native R&D records are `retained-listener-native-final-20261016.txt`,
+`retained-listener-failure-coordination-20261016.txt`,
+`core-source-match-listener-20261016.json`,
+`core-shell-listener-pairing-20261016.json` and its per-generation stderr files
+under the test account's `branespace-rnd`. The executable disposable probe is
+retained there as `paired-core-shell-listener-20261016.py`; earlier failure logs
+remain separate. No live development home, Windows IIS/MSSQL service, user profile
+grant, release artifact or dependency pin changed. Full installed supervisor
+integration, plugin closure, browser onboarding, login/reboot and qualification
+remain open.
+
 ## Remaining work
 
 1. Repeat the installed permission/conversation workflow on a clean machine.
@@ -4632,10 +4708,10 @@ login/reboot and release qualification remain open.
    above. Verified Shell assets, two child generations on one port and clean
    parent-loss shutdown now pass natively. Selected Core server/desktop dependency
    preparation, native metadata persistence, real Core startup and first pairing
-   through the Shell proxy now pass. Core restart on its retained listener still
-   fails at Windows I/O completion port association. Resolve that defect before
-   installed supervisor recovery; the full plugin closure, application assembly
-   and installed onboarding remain open.
+   through the Shell proxy now pass. The retained Core listener restart defect is
+   fixed; three real Core/Shell generations now preserve pairing and Origin while
+   renewing authority. Complete installed supervisor integration, the full plugin
+   closure, application assembly and browser onboarding remain open.
    The approved v2 compatibility implementation still needs integrated platform
    evidence and qualification.
 4. Homebrew, Chocolatey and signed APT/DNF distributions sharing installation behavior.
