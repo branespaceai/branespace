@@ -21,7 +21,11 @@ Clarified on 2026-10-02 with ADR-159: a local trusted-Shell routing submission
 composes the existing selected-tool catalog preflight before ordinary Agent
 submission. This reuses existing catalog authority, not routing authority.
 
-Amends: ADR-034, ADR-097, ADR-127, ADR-134, ADR-135
+Owner-approved in-place amendment on 2026-10-15 admits one-time initial
+classifier settings during trusted setup, with plugin-authored defaults before
+the saved Basic Inference default. It does not grant model or routing authority.
+
+Amends: ADR-034, ADR-064, ADR-097, ADR-127, ADR-134, ADR-135
 
 Builds on ADR-004, ADR-079, ADR-115, ADR-116, ADR-117, ADR-118, ADR-123,
 ADR-136, ADR-138, ADR-139, and ADR-159.
@@ -127,6 +131,35 @@ old prepared custody; a fresh save/review captures the current revision.
 The conversation control retains the selected routing Profile after a decision.
 The resolved executable Profile is separately shown as execution provenance.
 Routing does not overwrite the user's selection or change a running Job/Run.
+
+### Initial classifier settings
+
+Trusted installation/activation and model-onboarding setup may initialize an
+activated router with exactly one required `model.infer` selector and no stored
+settings. Bounded startup reconciliation may finish that setup once its runtime
+is ready. Recognition uses the routing contract, never concrete plugin or model
+identities. Optional, deterministic and ambiguous classifiers are not selected.
+
+Saved user settings take precedence over plugin-authored schema defaults, which
+take precedence over the exact active Basic Inference global default. An authored
+classifier choice that is invalid, incomplete or unavailable requires explicit
+configuration; it is never replaced by the instance default. Other required
+settings must be satisfied by declared defaults. With no usable choice, routing
+remains unavailable and ordinary module settings expose what needs choosing.
+
+The host validates the complete settings document, exact model options and
+structured-inference contract before using the ordinary event-first settings
+command with an expected absent revision. The selected source default, activated
+schema and runtime must still be current at the serialized write boundary.
+Any saved settings, including an intentionally empty document, win over setup.
+Unknown writes are read back, never blindly retried. Setup invokes no inference
+and grants no permissions. Schema declarations remain inert; this trusted setup
+policy owns the write authority, not discovery or the manifest itself.
+
+Discovery, listings, Profile inspection and message dispatch do not initialize
+settings. Later default changes do not rewrite saved settings, Profile revisions,
+candidates, active operations or held prompts. There is no runtime substitution.
+Activation success remains distinct from incomplete classifier configuration.
 
 ### Closed portable request and result
 

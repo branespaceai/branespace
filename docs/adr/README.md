@@ -298,6 +298,11 @@ outcomes. The selected routing Profile remains separate from actual execution.
 Its same-day bounded callback amendment permits an optional positive output-token
 limit; omission defers to model-provider defaults while fixed result bounds and
 single-attempt semantics remain unchanged.
+Its 2026-10-15 initial-classifier amendment permits trusted setup to save one
+validated choice when settings are absent: plugin-authored defaults precede the
+exact saved Basic Inference default. ADR-064/097/127 are amended only for this
+initialization; discovery remains inert, saved edits win, and later default
+changes, message dispatch and listings do not rewrite settings or grant authority.
 Existing engines, model packages, target grants and active Runs are unchanged.
 ADR-159's owner-approved 2026-10-02 unified-callable amendment adds one v4
 model-facing catalogue and correlated exchange, with provider-owned representation.

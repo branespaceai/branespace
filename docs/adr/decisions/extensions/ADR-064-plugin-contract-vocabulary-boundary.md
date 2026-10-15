@@ -6,6 +6,10 @@ Date: 2026-06-29
 
 Accepted
 
+Amended by ADR-171 on 2026-10-15 for trusted initial router setup consuming
+existing literal settings defaults. Declarations remain inert; setup owns the
+validated settings write, and neither defaults nor discovery grant authority.
+
 Amended by ADR-121 on 2026-07-17 to admit inert `settings_actions`, the
 namespaced `x-branespace-options` annotation, and the narrowly governed
 `memory.active_generation_pin.v1` runtime facet without creating generic

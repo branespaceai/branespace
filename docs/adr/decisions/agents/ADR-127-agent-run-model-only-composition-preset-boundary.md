@@ -11,6 +11,10 @@ Amended by ADR-171 on 2026-10-01 to admit the separately revisioned
 Profiles. Model-only documents, defaults, grants and execution remain unchanged;
 routing selection neither creates authority nor rewrites a target revision.
 
+Amended by ADR-171 on 2026-10-15 to permit the exact active global default as
+initial router configuration only when no saved settings or authored classifier
+default exists. Later default changes do not propagate into saved router settings.
+
 Accepted on 2026-08-20 after the owner selected Agentic composition presets as
 the first saved profile family.
 
@@ -132,8 +136,9 @@ identities may make the unchanged preset available again.
 
 ### Selection And Precedence
 
-The optional default only preselects fields in a trusted direct surface. It
-never starts work. Selecting a preset expands to its exact current fields, and
+The optional default preselects fields in a trusted direct surface and may seed
+initial router settings under ADR-171's bounded setup rule. It never starts
+work. Selecting a preset expands to its exact current fields, and
 the user may make an explicit per-operation override before submission. That
 explicit operation selection wins for that one request and does not mutate the
 preset or default.

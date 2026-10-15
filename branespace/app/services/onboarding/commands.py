@@ -11,6 +11,7 @@ from branespace.app.services.agents.composition_presets import (
     AgentRunCompositionPresetCommandOutcomeUnknown,
     AgentRunCompositionPresetQueryError,
 )
+from branespace.app.services.agents.routing.setup import initialize_router_classifiers
 from branespace.app.services.agents.sequential_presets import (
     SequentialAgentRunCompositionPresetCommandError,
     SequentialAgentRunCompositionPresetCommandOutcomeUnknown,
@@ -343,6 +344,15 @@ def apply_onboarding(
             )
         composition_runtime = mounted_runtime or ephemeral_runtime
         try:
+            if composition_runtime is not None:
+                initialize_router_classifiers(
+                    home=home,
+                    plugin_source_roots=roots,
+                    mounted_runtime=composition_runtime,
+                    storage_provider=storage.provider,
+                    command_origin=command_origin,
+                    actor_id=actor_id,
+                )
             if composition_runtime is not None and all(
                 plugin_id in runtime_loaded_plugin_ids
                 for plugin_id in runtime_plugin_ids

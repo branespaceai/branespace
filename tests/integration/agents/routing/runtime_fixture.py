@@ -71,6 +71,9 @@ class RuntimeFixture:
         storage_provider=None,
         optional_classifier=False,
         save_settings=True,
+        router_schema=None,
+        router_plugin_id=ROUTER_PLUGIN,
+        model_options=False,
     ):
         self.temporary = tempfile.TemporaryDirectory(prefix="routing-runtime-")
         self.directory = Path(self.temporary.name)
@@ -89,15 +92,25 @@ class RuntimeFixture:
         self.mounted = None
         self.reviews = None
         self.profile = None
+        self.router_plugin_id = router_plugin_id
+        self.router_provider_id = router_plugin_id + ".default"
         self.control = self.directory / "model-control.json"
         self.calls = self.directory / "model-calls.jsonl"
         self.configure()
         for name in ("core.tools", "core.models", "core.conversations", "core.artifacts"):
             shutil.copytree(REPOSITORY_ROOT / "plugins" / name, self.root / name)
         shutil.copytree(ROUTER_SOURCE, self.root / "profile.router")
-        if second_selector or optional_classifier:
+        if (
+            second_selector
+            or optional_classifier
+            or router_schema is not None
+            or router_plugin_id != ROUTER_PLUGIN
+        ):
             path = self.root / "profile.router" / "plugin.json"
             manifest = json.loads(path.read_text())
+            manifest["id"] = router_plugin_id
+            if router_schema is not None:
+                manifest["settings_schema"] = router_schema
             properties = manifest["settings_schema"]["properties"]
             if second_selector:
                 properties["other_classifier"] = dict(properties["classifier_model"])
@@ -106,10 +119,12 @@ class RuntimeFixture:
                 # deliberate fixture variant is not the official model router.
                 manifest["settings_schema"]["required"] = []
             path.write_text(json.dumps(manifest), encoding="utf-8")
+            source = self.root / "profile.router" / "router_runtime" / "runtime.py"
+            source.write_text(source.read_text().replace(ROUTER_PLUGIN, router_plugin_id))
         if router_behavior is not None:
             self._adversarial_router(router_behavior)
-        self._write_model(structured)
-        for plugin_id in (MODEL_PLUGIN, ROUTER_PLUGIN):
+        self._write_model(structured, model_options=model_options)
+        for plugin_id in (MODEL_PLUGIN, router_plugin_id):
             install_plugin(
                 home=self.home,
                 plugin_id=plugin_id,
@@ -140,7 +155,7 @@ class RuntimeFixture:
             replace_plugin_settings(
                 home=self.home,
                 plugin_source_roots=(self.root,),
-                plugin_id=ROUTER_PLUGIN,
+                plugin_id=router_plugin_id,
                 settings=settings,
                 expected_revision=None,
                 command_origin="local.cli",
@@ -174,7 +189,7 @@ class RuntimeFixture:
     def binding(self):
         return inspect_router_binding(
             self.home,
-            ROUTER_PROVIDER,
+            self.router_provider_id,
             (self.root,),
             self.mounted,
             storage_provider=self.storage_provider,
@@ -227,7 +242,7 @@ class RuntimeFixture:
             command_origin="local.cli",
             idempotency_key=str(uuid4()),
             display_name="Synthetic routing profile",
-            router_provider_id=ROUTER_PROVIDER,
+            router_provider_id=self.router_provider_id,
             candidates=tuple(candidates),
             fallback_alias=fallback_alias,
         )
@@ -289,7 +304,7 @@ class RuntimeFixture:
                 transactions=session.transactions,
             ).revoke(**asdict(request.grant), actor_id="synthetic-operator")
 
-    def _write_model(self, structured):
+    def _write_model(self, structured, *, model_options=False):
         folder = self.root / "routing_classifier"
         folder.mkdir()
         contract = MODEL_INFER_STRUCTURED_CONTRACT_ID if structured else MODEL_INFER_CONTRACT_ID
@@ -363,6 +378,15 @@ def register(context):
         contract_digest={digest!r})
     context.declare_model_inference_authority(provider_id={MODEL_PROVIDER!r},
         provider_class="deterministic_test", data_egress_class="none", connection_type_id=None)
+    if {model_options!r}:
+        context.declare_model_provider_options(provider_id={MODEL_PROVIDER!r}, resolver=options)
+
+def options(query, context):
+    selected = query.requested_model_id or {MODEL_ID!r}
+    return {{"schema_id": "model.provider_options.v1", "provider_id": {MODEL_PROVIDER!r},
+        "capability_name": "model.infer", "options": [] if selected == "unavailable" else [
+            {{"model_id": selected, "availability": "available", "resolved_target": None}}
+        ]}}
 """,
             encoding="utf-8",
         )

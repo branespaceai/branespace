@@ -12,6 +12,7 @@ from branespace.app.services.agents.composition_presets import (
     get_agent_run_composition_preset,
     list_agent_run_composition_presets,
 )
+from branespace.app.services.agents.routing.setup import initialize_router_classifiers
 from branespace.app.services.agents.sequential_presets import (
     SequentialAgentRunCompositionPresetCommandError,
     SequentialAgentRunCompositionPresetQueryError,
@@ -592,6 +593,12 @@ def reconcile_ready_profiles(
     *, home, mounted_runtime, plugin_source_roots, reconcile_standard, storage_context
 ):
     """Reconcile startup-owned profiles against the now-ready runtime."""
+    initialize_router_classifiers(
+        home=home,
+        mounted_runtime=mounted_runtime,
+        plugin_source_roots=plugin_source_roots,
+        storage_provider=storage_context.provider,
+    )
     reconcile_sequential_preset_computer_selections(
         home=home, mounted_runtime=mounted_runtime, storage_context=storage_context
     )

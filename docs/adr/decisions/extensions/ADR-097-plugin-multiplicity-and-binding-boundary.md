@@ -11,6 +11,11 @@ an exact saved Profile candidate set. The plugin proposes an alias; host
 admission still produces the operation plan. No ambient downstream routing,
 registry discovery, inferred permission or active-Run substitution is added.
 
+Amended by ADR-171 on 2026-10-15 for bounded initial classifier setup: trusted
+setup may save an authored default or the exact saved Basic Inference default
+only when router settings are absent. This does not select an operation or grant
+authority; later user settings and exact operation binding remain authoritative.
+
 Clarified on 2026-07-14 for direct surface initiation and plugin-contributed
 operation UI.
 
@@ -39,6 +44,8 @@ operation binding plan            = exact resolved participation
 Plugin activation is availability, not selection. A profile is configuration,
 not execution or permission. Every authoritative or exclusive operation must
 resolve a deterministic operation plan before side effects begin.
+ADR-171 separately permits one-time initial classifier configuration during
+trusted setup; activation alone still grants no execution or model authority.
 
 ## Available Multiplicity
 

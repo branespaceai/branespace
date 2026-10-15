@@ -41,6 +41,11 @@ class ArchitectureBoundaryTests(unittest.TestCase):
             },
         }
         specialized_public_modules_by_package = {
+            Path("app/services/extensions/registry_acquisition"): {
+                "__init__.py",
+                "commands.py",
+                "sources.py",
+            },
             # The v1 snapshot owner admits a captured storage profile before native inspection.
             Path("app/services/backups"): {
                 "__init__.py",
@@ -94,6 +99,7 @@ class ArchitectureBoundaryTests(unittest.TestCase):
                 "catalog_readiness.py",
                 "inspection.py",
                 "invocation.py",
+                "setup.py",
                 "storage.py",
                 "submission_context.py",
             },

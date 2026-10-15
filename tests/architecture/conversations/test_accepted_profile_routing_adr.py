@@ -22,11 +22,11 @@ class AcceptedProfileRoutingAdrTests(unittest.TestCase):
     def test_one_new_decision_is_accepted_reciprocal_and_in_the_spine(self):
         self.assertEqual(adr_status(self.owner), "Accepted")
         self.assertEqual(
-            adr_declared_amendment_targets(self.owner), {"034", "097", "127", "134", "135"}
+            adr_declared_amendment_targets(self.owner), {"034", "064", "097", "127", "134", "135"}
         )
-        for number in ("034", "097", "127", "134", "135"):
+        for number in ("034", "064", "097", "127", "134", "135"):
             self.assertIn("Amended by ADR-171", markdown_section(self.records[number], "Status"))
-        self.assertLess(len(self.owner.splitlines()), 300)
+        self.assertLess(len(self.owner.splitlines()), 350)
         self.assertNotIn("Normative companion:", self.owner)
         for gate in (
             "Concrete pressure",
@@ -60,6 +60,25 @@ class AcceptedProfileRoutingAdrTests(unittest.TestCase):
         ):
             with self.subTest(rule=rule):
                 self.assertIn(rule, self.text)
+
+    def test_initial_settings_are_bounded_and_never_runtime_substitution(self):
+        for rule in (
+            "Owner-approved in-place amendment on 2026-10-15",
+            "exactly one required `model.infer` selector and no stored settings",
+            "Saved user settings take precedence over plugin-authored schema defaults",
+            "take precedence over the exact active Basic Inference global default",
+            "invalid, incomplete or unavailable requires explicit configuration",
+            "expected absent revision",
+            "current at the serialized write boundary",
+            "Unknown writes are read back, never blindly retried",
+            "Setup invokes no inference and grants no permissions",
+            "Profile inspection and message dispatch do not initialize settings",
+            "There is no runtime substitution",
+        ):
+            with self.subTest(rule=rule):
+                self.assertIn(rule, self.text)
+        for number in ("064", "097", "127"):
+            self.assertIn("2026-10-15", markdown_section(self.records[number], "Status"))
 
     def test_classifier_is_optional_bounded_and_cannot_hide_failed_effects(self):
         for rule in (
