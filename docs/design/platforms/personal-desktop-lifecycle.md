@@ -3993,6 +3993,136 @@ previous unrelated ADR-175 heading failure remains outside this slice. Actual
 graphical login/reboot, native package installation/replacement and release
 qualification remain unrun. No public package publication follows from these checks.
 
+## Windows runtime relocation and native control — 2026-10-15 R&D
+
+### Observed runtime feasibility
+
+The dedicated non-administrator Windows Server 2025 test account ran a copied
+CPython 3.14.8 directory, then ran the same probe after that copy was moved into
+`runtime relocated 20261015`. The earlier copy location no longer supplied the
+interpreter. Both invocations used `-I -B`; executable, prefix, base prefix,
+every Python search path and the inspected native extension modules resolved
+inside the selected copy. The development source `.pth` hook was absent and
+`branespace` was not importable through an ambient source checkout.
+
+Both probes passed an in-memory SQLite query, ECDSA P-256 signing/verification,
+TLS context verification settings, and creation/update/destruction of a native
+Tk window. Observed versions were SQLite 3.59.4, OpenSSL 3.5.9 and Tcl 9.0.4,
+with Tk reporting `win32`. The copies include the seven previously installed
+test distributions, not the complete desktop dependency closure. No network TLS
+exchange, prepared CA-root policy, Core installation, browser pairing, service,
+update or reboot was tested by this probe. The original interpreter remained
+installed; path assertions establish module selection, not clean-host readiness.
+
+The remote records are retained under
+`C:\Users\CodexBuddy\branespace-rnd`: `relocation-probe.py`,
+`runtime-first-result.json` and `runtime-moved-result.json`. A first attempt
+failed because remote keyboard entry changed characters in the disposable probe;
+the faulty script was retained as `relocation-probe-input-failed.py`. Re-entering
+the script through clipboard paste resolved that fixture failure. No product
+source or Windows security policy was changed for these runtime checks.
+
+The two successful commands were:
+
+```powershell
+& (Join-Path $bRuntime 'python.exe') -I -B $bProbePath $bRuntime (Join-Path $bWork 'runtime-first-result.json')
+& (Join-Path $bMoved 'python.exe') -I -B $bProbePath $bMoved (Join-Path $bWork 'runtime-moved-result.json')
+```
+
+Here `$bWork` is the test directory above, `$bRuntime` is its original
+`runtime-relocation-20261015` copy, `$bMoved` is the subsequently moved
+`runtime relocated 20261015` directory, and `$bProbePath` is the retained probe.
+The Mac's `/private/tmp/branespace-windows-runtime-20261015/observed-results.json`
+is explicitly a transcription of observed console results, not a remote-file
+download or canonical release receipt.
+
+The full CPython runtime is a feasible input for further R&D. The
+[CPython Windows documentation](https://docs.python.org/3.14/using/windows.html)
+states that its minimal embeddable distribution omits Tcl/Tk and pip; that archive
+alone cannot supply the existing native window. This result does not select a
+public download format or qualify redistribution of the tested directory.
+
+### Proposed bounded native-control admission
+
+Status: **Proposed; owner review pending.** The following is review material,
+not implementation authority. ADR-162 currently defers Windows's equivalent of
+the protected native control socket. The installed implementation also rejects
+Windows runtime locks and assumes POSIX child descriptors. The relocated Python
+probe does not remove these gates.
+
+The proposed amendment admits Windows local named pipes for the existing
+same-OS-user native control channel. The installed supervisor remains the owner
+of one home's runtime lock, exact stable Shell origin and private Core listener.
+The channel carries only the existing closed operations and bounded JSON frames.
+Ordinary Open still issues no pairing authority; Pair remains explicit. A pipe
+name is a non-secret rendezvous address, never an authentication credential.
+
+The Windows adapter must create a local-only pipe with a protected, explicit
+current-user DACL, reject remote clients, and refuse a pre-existing first server
+instance. Before accepting or sending authority-bearing data, each endpoint must
+validate its connected peer against the current local user; inability to prove
+that identity fails closed. A client must not confer impersonation authority on
+the server. Endpoint naming must bind the intended private home without treating
+caller-supplied names or PIDs as authority. The same-user native-process and host
+administrator exclusions remain those of the existing personal threat model.
+
+Microsoft documents that a default named-pipe descriptor can admit read access
+for Everyone/anonymous, so a default descriptor is unsuitable here. It also
+documents first-instance refusal, remote-client rejection and overlapped I/O.
+See [named-pipe access control](https://learn.microsoft.com/en-us/windows/win32/ipc/named-pipe-security-and-access-rights)
+and [CreateNamedPipe](https://learn.microsoft.com/en-us/windows/win32/api/winbase/nf-winbase-createnamedpipea).
+These API facilities inform the design; their presence does not prove the
+adapter's identity, cancellation or cleanup behavior.
+
+Connection, request, response and cleanup work must be bounded. The existing
+16 KiB frame limit and closed request/result codecs remain intact. Native I/O
+requires deadlines and verified cancellation/handle cleanup; a failed response
+does not authorize retrying Pair, shutdown or origin rebind. A busy, foreign or
+unverifiable endpoint remains unavailable instead of falling back to HTTP,
+another port, broad ACLs or an elevated process.
+
+Private files and runtime exclusion use the existing Windows bootstrap custody
+rules. Child launch needs a Windows adapter for exact handle inheritance,
+retained process handles, parent-death custody and listener transfer. It must
+preserve ADR-164's settlement, generation identity, bounded restart and unknown
+effect semantics. These are implementation obligations under the existing
+supervisor ownership, not permission for a generic process-control capability.
+The browser v2 proof, selected storage authority and plugin lifecycle are unchanged.
+
+The accepted personal login-startup profile can then use a per-user Task
+Scheduler task with the user's existing interactive token and ordinary privilege,
+using Microsoft's documented [task security contexts](https://learn.microsoft.com/en-us/windows/win32/taskschd/security-contexts-for-running-tasks).
+No stored password, elevation, boot-before-login service or database migration is
+implied. The owner-approved personal startup policy already governs this behavior;
+the new decision requested here is Windows native control admission. A real
+CodexBuddy desktop login and a separately coordinated reboot test are still
+needed before claiming login/reboot availability on the shared server.
+
+Alternatives are retaining the Windows deferral, or adding an HTTP control
+credential and authentication protocol. Deferral leaves the requested installed
+workflow unavailable. An HTTP control boundary adds credential custody and
+network-facing authority unnecessarily. A native same-user adapter preserves the
+existing ownership model without a new service, dependency, kernel primitive or
+normative companion. This is an in-place ADR-162 amendment; no new ADR number or
+retired identity is needed. Acceptance must update the register, ADR-162,
+security guidance and executable native-boundary checks together.
+
+### Smallest subsequent verification
+
+First prove a disposable same-user pipe exchange and refused conflicting server,
+foreign-user and remote connections, with bounded stalled/oversized requests and
+complete handle cleanup. Then integrate the existing control codecs and test
+duplicate launch, explicit Pair, stable-origin conflict and settled shutdown.
+Only after native child/listener custody works should a complete installed
+onboarding/conversation/restart rehearsal and per-user login task follow.
+Client Windows, Server builds, architectures, package signatures, PowerShell and
+Chocolatey delivery, application updates and release qualification remain
+separate evidence. No public platform-support claim follows from this proposal.
+
+This documentation-only checkpoint was checked with `git diff --check`, a scoped
+design-directory structure check, and inspection of the new section's links,
+code fences and pending-review status. No product suite was rerun for the prose.
+
 ## Remaining work
 
 1. Repeat the installed permission/conversation workflow on a clean machine.
@@ -4037,6 +4167,8 @@ qualification remain unrun. No public package publication follows from these che
    passes from a root-owned shared application; two-user read access and private
    instance isolation pass. Finish actual graphical login, menu publication,
    Windows installed-runtime portability, distribution and qualification inputs.
+   A copied Windows CPython runtime now passes the limited relocation/native
+   module/Tk probe above; it does not yet contain the full application closure.
    The approved v2 compatibility implementation still needs integrated platform
    evidence and qualification.
 4. Homebrew, Chocolatey and signed APT/DNF distributions sharing installation behavior.
