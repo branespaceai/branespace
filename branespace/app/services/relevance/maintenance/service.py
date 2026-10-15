@@ -64,6 +64,7 @@ from .contracts import (
 )
 from .custody import (
     RelevanceHostProjectionJobCustody,
+    _ProjectionAdmissionBusy,
     database_admission_wait,
     execute_after_operation_admission,
 )
@@ -198,10 +199,17 @@ class RelevanceHostProjectionMaintenanceService:
     @contextmanager
     def _write_projection(self, storage, authority_scope=None):
         """Commit one coordination transition before any provider callback."""
-        with storage.admission_transaction():
-            if authority_scope is not None:
-                self._require_authorization(authority_scope, storage=storage)
-            yield storage.projections
+        entered = False
+        try:
+            with storage.admission_transaction():
+                entered = True
+                if authority_scope is not None:
+                    self._require_authorization(authority_scope, storage=storage)
+                yield storage.projections
+        except TransactionAdmissionBusy as error:
+            if entered:
+                raise
+            raise _ProjectionAdmissionBusy from error
 
     def _authority_scope_for_record(
         self,
@@ -639,6 +647,10 @@ class RelevanceHostProjectionMaintenanceService:
     def _settle_known_receipt(self, **values: Any) -> RelevanceHostProjectionMaintenanceAttempt:
         try:
             return self._settle_receipt(**values)
+        except _ProjectionAdmissionBusy:
+            # A completed checkpoint remains durable if a later target update
+            # must wait. The next poll reads it; no provider work is replayed.
+            return database_admission_wait(values["record"])
         except Exception as error:
             report_maintenance_failure(values["record"], error, stage="settle_receipt")
             return _attempt(
@@ -691,7 +703,7 @@ class RelevanceHostProjectionMaintenanceService:
                     provider_receipt_digest=receipt.digest,
                     now=self._now(),
                 )
-        except TransactionAdmissionBusy:
+        except _ProjectionAdmissionBusy:
             # Keep the exact operation for receipt recovery; never redispatch.
             return database_admission_wait(record)
         if operation.operation_kind is RelevanceHostProjectionOperationKind.FINALIZE and (

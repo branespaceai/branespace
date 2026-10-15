@@ -35,7 +35,7 @@ from .contracts import (
     RelevanceHostProjectionSourceAdvanced,
     _attempt,
 )
-from .custody import database_admission_wait
+from .custody import _ProjectionAdmissionBusy, database_admission_wait
 from .diagnostics import report_maintenance_failure
 from .planning import (
     promoted_source_generation,
@@ -457,6 +457,8 @@ def _drive_maintenance_attempt(owner, record, *, exact: bool):
         with owner._storage.open() as storage:
             try:
                 return owner._drive_acquired(storage=storage, record=acquired)
+            except _ProjectionAdmissionBusy:
+                return database_admission_wait(acquired)
             except RelevanceHostProjectionSourceAdvanced:
                 with storage.snapshot():
                     current = storage.projections.get(acquired.job_id)

@@ -210,6 +210,94 @@ class MaintenanceDatabaseContentionTests(TestCase):
         )
         self.assertEqual(len(self.owner.requests), 2)
 
+    def test_busy_target_growth_reservation_and_promotion_wait_without_repeating_work(self):
+        self.owner.current_revision = 2
+        transitions = (
+            (State.COALESCED, ()),
+            (State.PROMOTION_RESERVED, (State.APPLIED, State.FINALIZED)),
+            (State.PROMOTED, ()),
+        )
+        for expected, preparation in transitions:
+            for state in preparation:
+                self.assertEqual(self.owner.run_once().state, state)
+            before = self._record(self.record.job_id)
+            requests = list(self.owner.requests)
+            with (
+                self.subTest(transition=expected),
+                self.assertNoLogs("branespace.app.services.relevance.maintenance", level="WARNING"),
+            ):
+                self._assert_waiting(self._contended_attempt("operation"))
+            current = self._record(self.record.job_id)
+            self.assertEqual(current.checkpoint, before.checkpoint)
+            self.assertEqual(current.lifecycle_state, before.lifecycle_state)
+            self.assertIsNone(current.inflight_operation)
+            self.assertEqual(self.owner.requests, requests)
+            self.assertIsNone(
+                commands.read_active_failure(
+                    problem_key(current), storage_provider=sqlite_storage_provider(self.home)
+                )
+            )
+            self.assertEqual(self.owner.run_once().state, expected)
+        self.assertEqual(len(self.owner.requests), 2)
+
+    def test_busy_target_growth_after_receipt_keeps_checkpoint_and_resumes_without_replay(self):
+        with closing(connect_existing_database(database_path(self.home))) as blocker:
+            revalidate = self.owner.revalidate_prepared
+
+            def grow_after_checkpoint(**values):
+                settled = values["record"].checkpoint.provider_receipt_digest is not None
+                if settled:
+                    self.owner.current_revision = 2
+                prepared = revalidate(**values)
+                if settled:
+                    blocker.execute("BEGIN IMMEDIATE")
+                return prepared
+
+            with (
+                patch.object(self.owner, "revalidate_prepared", side_effect=grow_after_checkpoint),
+                self.assertNoLogs("branespace.app.services.relevance.maintenance", level="WARNING"),
+            ):
+                try:
+                    self._assert_waiting(self.owner.run_once())
+                finally:
+                    if blocker.in_transaction:
+                        blocker.execute("ROLLBACK")
+        settled = self._record(self.record.job_id)
+        self.assertIsNone(settled.inflight_operation)
+        self.assertEqual(settled.checkpoint.indexed_through_revision, 1)
+        self.assertEqual(settled.checkpoint.target_corpus_revision, 1)
+        self.assertIsNotNone(settled.checkpoint.provider_receipt_digest)
+        self.assertIsNone(
+            commands.read_active_failure(
+                problem_key(settled), storage_provider=sqlite_storage_provider(self.home)
+            )
+        )
+        self.assertEqual(
+            [self.owner.run_once().state for _ in range(5)],
+            [
+                State.COALESCED,
+                State.APPLIED,
+                State.FINALIZED,
+                State.PROMOTION_RESERVED,
+                State.PROMOTED,
+            ],
+        )
+        self.assertEqual(len(self.owner.requests), 3)
+        self.assertTrue(all(request["phase"] == "execute" for request in self.owner.requests))
+
+    def test_admission_marker_from_transition_body_is_not_safe_waiting(self):
+        self.assertEqual(self.owner.run_once().state, State.APPLIED)
+        self.assertEqual(self.owner.run_once().state, State.FINALIZED)
+        with patch.object(
+            SQLiteRelevanceHostProjectionCoordinationStore,
+            "reserve_promotion",
+            side_effect=TransactionAdmissionBusy("body already entered"),
+        ):
+            attempt = self.owner.run_once()
+        self.assertEqual(attempt.reason_code, "relevance.maintenance.retry")
+        self.assertEqual(self._record(self.record.job_id).lifecycle_state, Lifecycle.ACTIVE)
+        self.assertEqual(len(self.owner.requests), 2)
+
     def test_source_growth_does_not_supply_inflight_recovery_or_permission(self):
         with patch.object(
             self.owner,

@@ -4860,6 +4860,57 @@ was replayed and no permission was changed by this diagnostic work.
 .venv/bin/python -m unittest tests.integration.agents.debugging.test_selected_standard_history.SQLiteStandardDebuggerTests.test_http_history_before_and_after_turn_settlement_joins_actual_capture -v
 ```
 
+### Development classifier interruption and indexing contention, 2026-10-16 R&D
+
+The reported follow-up failures stopped in router classification before an Agent
+turn was created. Windows TLS preparation had advanced the live OpenAI source
+manifest from `0.1.43` to `0.1.44` while the development instance still had
+`0.1.43` activated. Its exact connection-contract resolver rejected that source
+drift. A read-only comparison against the actual selected Oracle store rejected
+the newer source and accepted the activated manifest; after restoring the source,
+the normal resolver and existing default connection both passed. The historical
+handler exception was not retained, so this establishes the concrete failure
+mechanism rather than recovering an original traceback. No model request,
+permission change, activation or held-prompt replay was used for this check.
+
+Plugin commit `83ed19c` restores the active provider sources. The Windows TLS
+work remains on `codex/windows-runtime-ca-preparation` at `60c6d10`, with an
+isolated checkout for further Windows preparation. Both branches are pushed to
+the private plugin repository. Further preparation must use that checkout and
+must not advance manifests in a source root used by the live development Core.
+
+The pasted indexing diagnostics exposed a separate omission: safe database-write
+admission deferral covered acquisition, operation creation and receipt checkpoint
+settlement, but not target coalescing, promotion reservation or promotion. The
+host now distinguishes contention proven before entering its own projection
+transaction from failures raised by a planner, provider, transaction body or
+uncertain commit. Those proven waits retain completed checkpoints and existing
+failure evidence, return to the ordinary poll interval and never redispatch
+provider work. Durable operation, grant and recovery rules are unchanged.
+
+Three new tests reproduced four missed transitions before the fix. All 18
+contention tests passed afterward, including real SQLite locks, checkpoint
+retention, resumption and rejection of false admission markers. The related
+maintenance, authorization, settlement and import-boundary selection ran 92
+tests: 90 passed and two old diagnostic assertions still expected SQLite-specific
+labels removed by the existing storage-port conversion. Those two tests were
+updated to assert the current closed port-label contract and passed individually;
+the logging implementation was not changed. Ruff and formatting checks passed.
+
+```sh
+.venv/bin/python -m unittest tests.integration.relevance.maintenance.test_database_contention -v
+.venv/bin/python -m unittest tests.integration.relevance.maintenance.test_service tests.integration.relevance.maintenance.test_authorization tests.integration.substrate.operational_failures.test_relevance_settlement tests.architecture.repository.test_import_and_core_boundaries -v
+.venv/bin/python -m unittest tests.integration.substrate.operational_failures.test_relevance_settlement.IndexingSettlementTests.test_database_diagnostic_prints_only_closed_storage_port_labels tests.integration.substrate.operational_failures.test_relevance_settlement.IndexingSettlementTests.test_raw_database_failure_diagnostic_before_session_exit_is_content_free -v
+```
+
+These are focused R&D checks, not release qualification. The live Core has not
+been restarted to load the indexing correction, and a fresh explicit classifier
+conversation remains untested. The separate relevance queries exhausted their
+15-second budgets with 51–76 authority checks and 11–15 provider database scopes;
+their latency is not resolved by this correction. The inclusive timing fields
+overlap and must not be summed as independent elapsed time. Query deadlines and
+authority checks have not been loosened.
+
 ## Remaining work
 
 1. Repeat the installed permission/conversation workflow on a clean machine.

@@ -28,6 +28,7 @@ from branespace.data_layer.sqlite.relevance.projections.store import (
 from branespace.kernel.domain.relevance.host_projection_jobs import (
     RelevanceHostProjectionCoverageState as Coverage,
 )
+from branespace.kernel.domain.substrate.storage import CoreStorageUnavailable
 from tests.integration.relevance.maintenance import test_service as fixtures
 from tests.integration.relevance.maintenance._fixtures import metadata
 from tests.integration.substrate.operational_failures import test_relevance as operational_fixtures
@@ -51,7 +52,8 @@ class IndexingSettlementTests(TestCase):
         native.sqlite_errorname = "private forged error name"
         with self.assertLogs(diagnostics._LOGGER, level="WARNING") as captured:
             diagnostics.report_maintenance_failure(None, native, stage="settle_receipt")
-        self.assertIn("database_errors=SQLITE_BUSY:5", captured.output[0])
+        self.assertIn("database_errors=unavailable", captured.output[0])
+        self.assertNotIn("SQLITE_BUSY", captured.output[0])
         self.assertNotIn("private", captured.output[0])
         self.assertIsNone(captured.records[0].exc_info)
 
@@ -65,15 +67,18 @@ class IndexingSettlementTests(TestCase):
             self.assertIn("database_errors=unavailable", captured.output[0])
             self.assertNotIn("private", captured.output[0])
 
-    def test_database_diagnostic_prints_only_validated_backend_codes(self):
+    def test_database_diagnostic_prints_only_closed_storage_port_labels(self):
         native = sqlite3.OperationalError("private SQL, account, path and credential")
         native.sqlite_errorcode = sqlite3.SQLITE_BUSY
         native.sqlite_errorname = "private forged error name"
-        wrapped = DatabaseSessionError("private wrapper", sqlite_cause=native)
-        wrapped.__cause__ = native
+        backend = DatabaseSessionError("private backend wrapper", sqlite_cause=native)
+        backend.__cause__ = native
+        wrapped = CoreStorageUnavailable("private storage wrapper")
+        wrapped.__cause__ = backend
         with self.assertLogs(diagnostics._LOGGER, level="WARNING") as captured:
             diagnostics.report_maintenance_failure(None, wrapped, stage="acquire")
-        self.assertIn("database_errors=SQLITE_BUSY:5", captured.output[0])
+        self.assertIn("database_errors=storage_unavailable", captured.output[0])
+        self.assertNotIn("SQLITE_BUSY", captured.output[0])
         self.assertNotIn("private", captured.output[0])
         self.assertIsNone(captured.records[0].exc_info)
         lookalike = RuntimeError("private external exception")

@@ -22,7 +22,6 @@ from branespace.kernel.domain.relevance.host_projection_maintenance_authority im
 from branespace.kernel.ports.relevance.relevance_projections import (
     RelevanceHostProjectionCoordinationRecord,
 )
-from branespace.kernel.ports.substrate.transactions import TransactionAdmissionBusy
 
 from ..persistence.projections import RelevanceProjectionStorage
 from .authorization import (
@@ -40,6 +39,10 @@ from .contracts import (
     _attempt,
     embedding_plan_reuses_promoted_generation,
 )
+
+
+class _ProjectionAdmissionBusy(RuntimeError):
+    """The host projection transaction could not enter its body."""
 
 
 def database_admission_wait(record):
@@ -79,7 +82,7 @@ def execute_after_operation_admission(
                 batch_digest=None if batch is None else batch.batch_digest,
                 now=owner._now(),
             )
-    except TransactionAdmissionBusy:
+    except _ProjectionAdmissionBusy:
         return database_admission_wait(record)
     return owner._execute_operation(storage=storage, record=opened, prepared=prepared, batch=batch)
 
