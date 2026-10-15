@@ -95,7 +95,10 @@ export function parseCompositionPresetCatalog(
       (candidate) => candidate.presetId === defaultPresetId,
     );
     if (preset === undefined || preset.revision !== revision) {
-      throw new TypeError("Default composition preset correlation is invalid.");
+      // Replacement can leave the saved default pointing at an older revision.
+      // Do not preselect a different revision, but keep current explicit choices
+      // reviewable. The default is not authority for any destination's grants.
+      defaultPresetId = null;
     }
   }
   return { defaultPresetId, presets };

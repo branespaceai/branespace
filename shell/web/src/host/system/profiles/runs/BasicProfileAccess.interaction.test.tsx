@@ -3,6 +3,9 @@ import { render } from "solid-js/web";
 import { afterEach, describe, expect, test, vi } from "vitest";
 import type { AgenticHostOperations, AgenticViewOperations, ModelOnlyRunAuthority } from "../../../../contracts/agents/agentic";
 import type { CompositionPreset } from "../../../../contracts/onboarding/onboarding";
+import { createAgenticHostOperations } from "../../../../bridge/agents/agenticClient";
+import { compositionPresets, modelAuthority, routeClient } from "../../../../bridge/agents/agenticClient.test.fixture";
+import { parseCompositionPresetCatalog } from "../../../../bridge/agents/agenticProfileProjections";
 import { chooseProfileOption, profileControl } from "../configuration/profileTestControls";
 import { ProfileDetails } from "./SystemRunProfilesPanel";
 import { BasicProfileAccess } from "./BasicProfileAccess";
@@ -33,6 +36,46 @@ async function ready() { await vi.waitFor(() => expect(document.body.textContent
 const allow = "Allow model and conversation access";
 
 describe("Basic destination independent authority", () => {
+  test.each(["replaced", "missing"])("a %s default does not block exact destination review through the real catalog adapter", async state => {
+    const wire = compositionPresets();
+    const destination = parseCompositionPresetCatalog(wire).presets[0]!;
+    if (state === "replaced") wire.default.preset_revision = `rev_${"f".repeat(32)}`;
+    else wire.default.preset_id = `preset_${"f".repeat(32)}`;
+    const get = vi.fn(async (path: string) => {
+      if (path === "/api/v1/agent-run-composition-presets?limit=100") return wire;
+      if (path.startsWith("/api/v1/agent-runs/model-authority?")) return modelAuthority("inspect", "active");
+      throw new Error(`Unexpected review read: ${path}`);
+    });
+    const post = vi.fn(), put = vi.fn(), remove = vi.fn();
+    const host = createAgenticHostOperations(routeClient(get, post, put, remove));
+    disposers.push(host.clear);
+    const onAccessReview = vi.fn();
+    mount(() => <BasicProfileAccess profile={destination} host={host.operations} onAccessReview={onAccessReview} />);
+    await vi.waitFor(() => expect(document.body.textContent).toContain("Model and conversation access is allowed for Text."));
+    expect(parseCompositionPresetCatalog(wire)).toEqual({ defaultPresetId: null, presets: [destination] });
+    expect(get.mock.calls.some(([path]) => path.startsWith("/api/v1/agent-runs/model-authority?"))).toBe(true);
+    expect(onAccessReview).toHaveBeenLastCalledWith(expect.objectContaining({ presetId: destination.presetId, presetRevision: destination.revision, state: "allowed" }));
+    expect(post).not.toHaveBeenCalled(); expect(put).not.toHaveBeenCalled(); expect(remove).not.toHaveBeenCalled();
+  });
+  test("a stale default cannot make a changed destination eligible for review", async () => {
+    const wire = compositionPresets();
+    const destination = parseCompositionPresetCatalog(wire).presets[0]!;
+    wire.presets[0]!.revision = `rev_${"f".repeat(32)}`;
+    const get = vi.fn(async () => wire), put = vi.fn();
+    const host = createAgenticHostOperations(routeClient(get, vi.fn(), put));
+    disposers.push(host.clear);
+    mount(() => <BasicProfileAccess profile={destination} host={host.operations} />);
+    await vi.waitFor(() => expect(document.body.textContent).toContain("This exact destination could not be reviewed"));
+    expect(get.mock.calls).toHaveLength(1);
+    expect(put).not.toHaveBeenCalled();
+    expect(document.body.textContent).not.toContain("Model and conversation access is allowed");
+  });
+  test("malformed defaults and incomplete catalogs still fail validation", () => {
+    const wire = compositionPresets();
+    expect(() => parseCompositionPresetCatalog({ ...wire, default: { ...wire.default, preset_revision: "invalid" } })).toThrow();
+    expect(() => parseCompositionPresetCatalog({ ...wire, next_after_preset_id: wire.presets[0]!.preset_id })).toThrow();
+    expect(() => parseCompositionPresetCatalog({ ...wire, presets: [{ ...wire.presets[0]!, model_provider_id: "" }] })).toThrow();
+  });
   test("existing Basic details expose exact model and history review, with mutation only on explicit consent", async () => {
     const { view, host } = fixture();
     mount(() => <ProfileDetails profile={{ family: "model-only", preset: profile, isDefault: false }} agenticHost={host} />);
