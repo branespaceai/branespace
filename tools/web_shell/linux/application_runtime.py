@@ -5,6 +5,8 @@ base selection. Wheel bytes and starter Git inputs remain independently pinned.
 This command performs no downloads, instance setup, service registration or
 release qualification. Native wheels must already have been prepared on their
 matching ABI builder; their derived hashes belong in the supplied wheel lock.
+Pinned Tcl/Tk source inputs rebuild Tk with Xft; the recorded native font
+libraries and installed fonts remain explicit desktop OS prerequisites.
 """
 
 from __future__ import annotations
@@ -27,7 +29,7 @@ from tools.web_shell.distribution.desktop_dependencies import (
     prepare_tls_bundle,
 )
 from tools.web_shell.distribution.starter_plugins import PluginSource, capture_starter_plugins
-from tools.web_shell.linux import desktop_entry, launcher, native, python_input
+from tools.web_shell.linux import desktop_entry, launcher, native, python_input, tk_runtime
 from tools.web_shell.linux.python_archive import runtime_inventory
 from tools.web_shell.native.commands import run_step
 from tools.web_shell.native.runtime_files import private_tree
@@ -44,7 +46,7 @@ _SYSTEM_LIBRARIES = {
     "libstdc++.so.6",
     "libz.so.1",
     "libresolv.so.2",
-}
+} | tk_runtime.SYSTEM_LIBRARIES
 _PROBE = r"""
 import importlib,importlib.metadata,json,platform,sys
 from pathlib import Path
@@ -176,6 +178,8 @@ def prepare_runtime(
     wheelhouse: Path,
     dependency_lock: Path,
     plugin_sources: tuple[PluginSource, ...],
+    tcl_source: Path,
+    tk_source: Path,
     workspace: Path,
     output: Path,
 ) -> dict:
@@ -214,6 +218,13 @@ def prepare_runtime(
         capture_starter_plugins(plugin_sources, starter)
         starter_bytes = (starter / "starter-plugins.json").read_bytes()
         runtime = payload / "runtime"
+        font_renderer = tk_runtime.install_tk(
+            runtime,
+            tcl_source=tcl_source,
+            tk_source=tk_source,
+            workspace=workspace,
+            provenance=payload / "provenance",
+        )
         # Discard only this copied base's bundled pip and README. The selected
         # application wheel closure supplies every site-packages payload anew.
         site = runtime / "lib/python3.14/site-packages"
@@ -257,12 +268,15 @@ def prepare_runtime(
             "tls_trust": tls,
             "command_files": command_files,
             "desktop_files": desktop_files,
+            "font_renderer": font_renderer,
+            "provenance_files": runtime_inventory(payload / "provenance"),
             "files": files,
             "limits": [
                 "No desktop login, OS-range qualification or database connection was exercised.",
                 "System zlib and the recorded libc/C++ libraries remain installer prerequisites.",
                 "The command launcher requires /bin/sh and GNU /usr/bin/readlink.",
-                "The desktop window needs an X11-compatible graphical login; font integration remains unqualified.",
+                "The desktop window requires X11, the recorded Xft/fontconfig library closure and installed fonts.",
+                "Actual graphical login, font selection and display scaling need independent native checks.",
             ],
         }
         _write_json(runtime / "desktop-runtime.json", record)
@@ -308,7 +322,15 @@ def prepare_runtime(
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    for name in ("python-base", "wheelhouse", "dependency-lock", "workspace", "output"):
+    for name in (
+        "python-base",
+        "wheelhouse",
+        "dependency-lock",
+        "tcl-source",
+        "tk-source",
+        "workspace",
+        "output",
+    ):
         parser.add_argument("--" + name, type=Path, required=True)
     parser.add_argument("--expected-python-preparation-sha256", required=True)
     parser.add_argument("--plugin-source", nargs=3, action="append", required=True)
@@ -319,6 +341,8 @@ def main() -> int:
             expected_python_preparation_sha256=args.expected_python_preparation_sha256,
             wheelhouse=args.wheelhouse,
             dependency_lock=args.dependency_lock,
+            tcl_source=args.tcl_source,
+            tk_source=args.tk_source,
             plugin_sources=tuple(
                 PluginSource(Path(root), commit, catalog)
                 for root, commit, catalog in args.plugin_source

@@ -114,6 +114,16 @@ class LinuxApplicationPreparationTests(unittest.TestCase):
             result["python"]["resolved_libraries"], {"libc.so.6": "/usr/lib/libc.so.6"}
         )
 
+    def test_native_resolution_records_the_required_system_font_libraries(self):
+        self.native(
+            facts={"versions": ["GLIBC_2.17"], "search_paths": [], "needed": ["libXft.so.2"]},
+            resolution="libXft.so.2 => /usr/lib/libXft.so.2 (0x1234)\n",
+        )
+        result = app.inspect_native_runtime(self.runtime, self.root)
+        self.assertEqual(
+            result["python"]["resolved_libraries"], {"libXft.so.2": "/usr/lib/libXft.so.2"}
+        )
+
     def test_extension_without_libc_requirements_needs_no_version_declarations(self):
         self.native(
             facts={"versions": [], "search_paths": [], "needed": []},

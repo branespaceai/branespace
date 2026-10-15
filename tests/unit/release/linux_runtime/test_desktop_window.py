@@ -74,6 +74,16 @@ class DesktopWindowTests(unittest.TestCase):
         )
         self.tick()
 
+    def test_prepared_fonts_honor_the_requested_heading_size_and_weight(self):
+        from tkinter import font
+
+        self.assertEqual(self.root.tk.call("tk::pkgconfig", "get", "fontsystem"), "xft")
+        heading = font.Font(root=self.root, font=self.window.heading.cget("font"))
+        body = font.nametofont("TkDefaultFont", root=self.root)
+        self.assertEqual(heading.actual()["size"], 22)
+        self.assertEqual(heading.actual()["weight"], "bold")
+        self.assertGreater(heading.metrics("linespace"), body.metrics("linespace") * 1.5)
+
     def test_fresh_window_is_read_only_until_setup_is_chosen(self):
         self.assertEqual([request[0] for request in self.requests], ["status"])
         self.deliver("setup_required", start_at_login=False)

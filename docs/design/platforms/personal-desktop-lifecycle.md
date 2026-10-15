@@ -15,7 +15,7 @@ implementation or a successful artifact build.
 | Part | Current evidence | Work still required |
 | --- | --- | --- |
 | Onboarding and browser continuity | macOS installed setup/recovery and Linux Firefox storage choice, pairing, onboarding and conversation have focused R&D evidence below; controlled Linux shell revision drift is corrected and a fresh four-conversation workflow passes | Clean-host installation, actual sleep/wake and logout/reboot; Windows workflow |
-| Background availability and native lifecycle | macOS LaunchAgent and Linux systemd user service have native rehearsals; fresh installed Linux onboarding, handoff, Stop/Resume and user-manager restart preserve the draft, browser binding and subsequent conversation | Fresh setup through the Linux native window, Windows portability and startup, remaining repair scenarios |
+| Background availability and native lifecycle | macOS LaunchAgent and Linux systemd user service have native rehearsals; fresh Linux native-window onboarding, handoff, Stop/Open and a separate user-manager restart rehearsal preserve drafts, browser bindings and subsequent conversations | Real graphical login, Windows portability and startup, remaining repair scenarios |
 | Scripts and authenticated application delivery | Signed macOS runtime/app/DMG preparation, accepted R&D notarization ticket and exact-version bootstrap; isolated Site/R2 delivery checks | Complete desktop dependency/legal assembly and accepted-ticket installation/update rehearsal, Linux and Windows delivery |
 | Package managers | Installation ownership boundaries are explicit | Homebrew, Chocolatey and signed APT/DNF packages and their install/update/remove workflows |
 | Instance updates, backup and recovery | Explicit local macOS app replacement/storage review and existing stopped-node snapshot primitives | Provider-aware personal backup/recovery, package-manager ownership and complete update/uninstall workflows |
@@ -3788,6 +3788,75 @@ setup and typography, real graphical login/Wayland, sleep/reboot, clean-host
 installation, wider platform admission and release qualification remain. No
 compatibility pin, canonical artifact or public distribution was updated.
 
+### Linux native fonts and desktop preparation — 2026-10-15
+
+The unreadable window was reproduced under the same default Xvfb display and
+system font packages. The original portable Tk reported its `x11` font backend
+and rendered both the requested 22-point bold heading and body as fixed 9-point
+text. Rebuilding the same Tk `9.0.4` with Xft rendered the requested bold heading
+and proportional body text, without editing the display server's font path.
+This matches the upstream runtime's [open Xft issue](https://github.com/astral-sh/python-build-standalone/issues/740).
+
+`tools.web_shell.linux.application_runtime` now requires local `--tcl-source`
+and `--tk-source` archives alongside its existing inputs. Their exact upstream
+hashes are checked before compilation. The bounded build uses Tcl only for its
+build tools/stubs and replaces one Tk library; Python, the runtime Tcl library
+and Tk scripts remain unchanged. It records the compiler, build options, native
+requirements, old/new library hashes and both upstream notices. The output
+retains R&D/non-publication status and captures its complete provenance files.
+Build failures and changed inputs do not overwrite the selected library.
+
+The examined library needs only glibc `2.17` symbols and has no build-directory
+search path. X11, Xft, fontconfig and their closed, observed system-library
+closure remain explicit OS dependencies; installing Tk alone is insufficient.
+The native experiment caught missing `libXft` in the minimal Debian image before
+rendering. The installer must provide that closure, fonts and a desktop URL
+opener. No package installation or download is hidden inside runtime preparation.
+
+The automated preparation passed as uid/gid 1000 in an offline AlmaLinux 8.10
+builder. Only `lib/libtcl9tk9.0.so` changed, and the application native audit
+accepted all 95 images. Its exact prepared bytes were then used by the Debian 13
+desktop tests. Thirty-four native window, command and menu tests passed without
+skips, including a new check that the requested heading size and bold weight
+actually render. Seventy-four focused host/architecture checks passed:
+
+```console
+.venv/bin/python -B -m unittest \
+  tests.unit.release.linux_runtime.test_tk_runtime \
+  tests.unit.release.linux_runtime.test_application_runtime \
+  tests.architecture.application.test_desktop_service_boundary \
+  tests.architecture.repository.test_import_and_core_boundaries \
+  tests.architecture.repository.test_repository_architecture_policy.RepositoryArchitecturePolicyTests.test_test_tier_manifest_covers_current_inventory -q
+```
+
+Ruff check/format, scoped structure checks and the preparation CLI help passed.
+The test inventory was refreshed by discovery only. No exhaustive suite,
+compatibility repin, final application assembly or release qualification ran.
+Private source pins, build logs, measured fonts and before/after screenshots are
+under `/private/tmp/branespace-linux-tk-xft-20261015/`.
+
+A fresh native-window workflow then passed with those exact prepared Tk bytes,
+the existing frozen Core/Shell/runtime and the corrected computer provider. The
+window remained read-only before Open. Open used the normal desktop URL opener
+and exposed all five storage choices; the browser explicitly chose SQLite,
+paired, completed five-step onboarding, selected local inference and embedding
+fixtures independently and approved the usual permissions. Three explicit
+conversations completed across background handoff and Stop/Open. Closing the
+window left the service running; reopening retained the same instance, browser
+binding, conversation and unsent draft without page navigation or automatic
+submission. Cleanup stopped the runtime, removed its test service registration,
+released both home locks and returned SQLite integrity `ok`.
+
+The first fixture attempt lacked desktop command files; the second typed before
+the browser's handoff lock cleared. Both failures were retained. The final
+fixture installed the existing desktop commands and waited for the observed
+locked-to-ready transition. Neither attempt is counted as a product pass.
+The modified application's earlier preparation records remain baseline
+provenance, not qualification of its new Tk bytes. The desktop and builder
+containers were stopped with their homes and build evidence retained. Actual
+graphical login/Wayland, physical sleep/reboot, clean-host installation, menu
+publication, wider OS admission and release qualification remain outstanding.
+
 ## Remaining work
 
 1. Repeat the installed permission/conversation workflow on a clean machine.
@@ -3827,8 +3896,9 @@ compatibility pin, canonical artifact or public distribution was updated.
    user-manager restart checks preserve unsent drafts and permit the next explicit conversation
    without replay or page navigation. The native window now passes installed
    background handoff and Stop/Open checks, and menu preparation passes real GIO
-   parsing. Finish readable native typography, a fresh complete Linux desktop
-   workflow, menu publication, distribution and qualification inputs.
+   parsing. Readable Xft typography and fresh native-window onboarding through
+   conversation, handoff and Stop/Open now pass. Finish actual graphical login,
+   menu publication, distribution and qualification inputs.
    The approved v2 compatibility implementation still needs integrated platform
    evidence and qualification.
 4. Homebrew, Chocolatey and signed APT/DNF distributions sharing installation behavior.
