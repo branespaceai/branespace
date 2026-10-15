@@ -14,8 +14,8 @@ implementation or a successful artifact build.
 
 | Part | Current evidence | Work still required |
 | --- | --- | --- |
-| Onboarding and browser continuity | macOS installed setup, storage review, pairing and renewal have focused R&D evidence below | Clean-host installation, actual sleep/wake and logout/reboot; repeat on the other platforms |
-| Background availability and native lifecycle | macOS LaunchAgent and Linux systemd user service have native rehearsals; wheel-installed Linux Core/Shell passed HTTP pairing and restart recovery | Linux desktop browser/setup workflow, Windows portability and startup, remaining repair scenarios |
+| Onboarding and browser continuity | macOS installed setup/recovery and Linux Firefox storage choice, pairing, onboarding and conversation have focused R&D evidence below | Clean-host installation, actual sleep/wake and logout/reboot; Linux Run controls recovery issue below; Windows workflow |
+| Background availability and native lifecycle | macOS LaunchAgent and Linux systemd user service have native rehearsals; installed Linux browser conversations survive desktop enrollment and explicit stop/resume | Complete Linux user-manager restart conversation recovery, Windows portability and startup, remaining repair scenarios |
 | Scripts and authenticated application delivery | Signed macOS runtime/app/DMG preparation, accepted R&D notarization ticket and exact-version bootstrap; isolated Site/R2 delivery checks | Complete desktop dependency/legal assembly and accepted-ticket installation/update rehearsal, Linux and Windows delivery |
 | Package managers | Installation ownership boundaries are explicit | Homebrew, Chocolatey and signed APT/DNF packages and their install/update/remove workflows |
 | Instance updates, backup and recovery | Explicit local macOS app replacement/storage review and existing stopped-node snapshot primitives | Provider-aware personal backup/recovery, package-manager ownership and complete update/uninstall workflows |
@@ -3287,6 +3287,100 @@ The next implementation slice is the Linux desktop CLI and existing systemd
 user-service path; the first-turn investigation remains open for the new bounded
 diagnostics to resolve on recurrence.
 
+### Linux desktop command wiring — R&D checkpoint (2026-10-15)
+
+Commit `192f5ede` connects the installed `shell desktop` interface to the
+existing personal systemd user-service implementation. Ordinary status/open,
+explicit background enrollment, storage review, app re-registration and resume
+now admit Linux. Local macOS bundle inspection/replacement still rejects Linux
+before reading a candidate or starting an operation. Closed native responses
+also distinguish unsupported OS-user/configuration/manager profiles without
+exposing diagnostic prose.
+
+Two application paths previously constructed `LaunchAgent` directly: resume
+after storage review and validation of an old registration before app update.
+Both now use the existing platform manager. Linux update review therefore
+checks the actual unit bytes and loaded definition, including changed fragments,
+drop-ins and pending reloads. Current release/storage admission and settled
+foreground shutdown still precede resume. The update attention hold still blocks
+ordinary startup; no database choice, pairing authority or effect is replayed.
+This applies ADR-162's accepted personal-login profile without changing it.
+
+Four new regression cases first reproduced three failures and one error on the
+unchanged implementation. After the fix, the following command passed 76 tests:
+
+```sh
+.venv/bin/python -B -m unittest \
+  tests.unit.app.desktop.test_cli \
+  tests.unit.app.desktop.test_application \
+  tests.unit.app.desktop.test_storage_review \
+  tests.unit.app.desktop.test_app_update \
+  tests.unit.app.desktop.test_systemd \
+  tests.unit.app.desktop.test_replacement \
+  tests.architecture.application.test_desktop_service_boundary
+```
+
+The first five modules also passed 55 tests using the actual wheel-installed
+Linux Core. No source override was used. A matching disposable Core wheel and
+Shell were built from the same commit; the installed desktop `verify` command
+passed before creating a home. The wheel SHA-256 is
+`2965d8461c67e3ab3f9b941293e6308631631bc78f8b93d0125ea6e1c9f96518`.
+
+Ruff, formatting and scoped structure checks pass. The CLI, runtime and test
+directories contain 3, 12 and 13 entries, with maximum source lengths of 148,
+270 and 343 lines. Private inputs, commands and fixture diagnostics are retained
+under `/private/tmp/branespace-linux-desktop-20261015`. No canonical artifact,
+compatibility lock, release qualification or public distribution was advanced.
+
+The installed browser/systemd rehearsal completed all five onboarding steps,
+explicit permission review and a conversation. Real desktop Enable handed the
+foreground instance to the user service. Duplicate Enable preserved its PID;
+Open returned only the same origin. The same browser completed another
+conversation after that handoff and a third after explicit desktop Stop/Resume,
+without navigation or re-pairing. Storage selection, installation identity and
+the non-extractable browser binding remained unchanged.
+
+Restarting the actual test user's systemd manager automatically started the
+registered service with a new PID. The same browser binding and command authority
+recovered, but the next Send reported **"Run controls could not be checked"**.
+That installed scenario failed and remains open. The stopped failure database
+contains exactly three durable turns and passes `PRAGMA integrity_check`; the
+fourth message was not submitted or automatically replayed. No task-limit hit
+occurred in the test user's service hierarchy. The next diagnostic must identify
+the failing read/currentness boundary rather than infer a cause from the generic
+UI error. Relevant read paths are `bootstrap/runControlsState.ts` and
+`bridge/agents/runControlsClient.ts`; both retain authority fences. This is
+distinct from the earlier accepted-turn preparation failure.
+
+A separate focused storage/update-review rehearsal passed eight checks. It
+verified the same installed bytes, created storage and a browser binding,
+enrolled the user service, and explicitly re-registered a changed disposable
+compatibility envelope at the same paths. Ordinary Open remained blocked during
+the review hold. After the existing UI's return-to-Branespace action, explicit
+Resume settled the foreground Core and started systemd with the same binding.
+Removal deleted only the owned service registration. This checks re-registration
+and storage-reviewed resume; it does not exercise replacement of Linux binaries
+or qualify a download/update channel.
+
+The earlier review fixture incorrectly waited for a second native launch URL.
+The already paired instance uses the existing return button instead; the failed
+attempt is retained separately. Final read-only checks found no owned service
+units, saved selections, Core/Shell/browser processes or held runtime locks.
+All four initialized test homes passed SQLite integrity checks and were retained,
+including the three-turn recovery failure. The disposable container is stopped.
+
+The container uses Debian 13/aarch64, bundled Python 3.14.8, Firefox 153.5.0 and
+systemd 257. It has no external network or host mounts. Its private cgroup mount
+needed writable access for systemd. Fixture corrections are retained separately:
+temporary mounts initially hid Docker-copied inputs; the browser test-driver
+scope inherited a 76-task limit; and a foreground helper initially retained its
+session lock after shutdown instead of matching the real entrypoint's context
+manager. Inputs/workspaces now use the test account's home, only the driver scope
+uses the existing 512-task container ceiling, and the helper releases custody.
+The corrected installed recovery failure above is not counted as a pass.
+Neither these container checks nor a user-manager restart prove physical
+login/logout, reboot, sleep/wake or release eligibility.
+
 ## Remaining work
 
 1. Repeat the installed permission/conversation workflow on a clean machine.
@@ -3318,9 +3412,11 @@ diagnostics to resolve on recurrence.
    full onboarding, explicit permissions and conversation. Automatic reconnection
    and another conversation after both Core-child and supervisor restarts now
    pass without page navigation. Investigate the separately observed intermittent
-   first-turn preparation failure. The macOS-only desktop
-   CLI wrapper, Linux user-login integration and Linux publication/qualification
-   inputs still need their Linux paths before installation completion.
+   first-turn preparation failure. The desktop CLI now selects Linux's existing
+   user service, and browser conversations survive enrollment and Stop/Resume.
+   The later user-manager restart recovered service/binding authority but exposed
+   a Run controls read failure before Send. Resolve that issue and finish the
+   complete Linux desktop workflow, launcher, publication and qualification inputs.
    The approved v2 compatibility implementation still needs integrated platform
    evidence and qualification.
 4. Homebrew, Chocolatey and signed APT/DNF distributions sharing installation behavior.
