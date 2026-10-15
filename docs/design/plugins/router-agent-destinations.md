@@ -277,6 +277,11 @@ slow serial reads, draft preservation, no fallback and no implicit replay.
 The development Shell loaded the change and showed the missing text requirement
 and visible footer action. The owner chose to apply that consent personally.
 No live permission, failed attempt or held prompt was changed by this repair.
-The backend preflight is verified in the disposable runtime and loads in the
-development Core on its next normal restart. Exhaustive suites, real-provider
-execution, release qualification and release artifacts were not run.
+The backend preflight is verified in the disposable runtime but is not active
+in the development Core. Its existing Oracle binding admits exact source bytes;
+activation therefore requires stopping that Core, running the normal
+`branespace storage-maintain --home /Users/ivansivak/.branespace-dev` admission,
+and restarting its existing development launch. This was not performed while
+the owner was using the live permission review. The Shell repair and the missing
+consent do not depend on that restart. Exhaustive suites, real-provider execution,
+release qualification and release artifacts were not run.
