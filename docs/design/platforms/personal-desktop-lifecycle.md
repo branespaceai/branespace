@@ -4725,6 +4725,80 @@ artifact or dependency pin changed. Complete application dependency/plugin
 assembly, actual release admission, browser onboarding, OS login/reboot and
 qualification remain open.
 
+### Windows fresh application dependency runtime, 2026-10-16 R&D
+
+A fresh Windows CPython 3.14.8 tree now contains an offline, hash-checked
+installation of Core and its 38 selected dependency wheels. The Core wheel was
+built from `badf6232`; all 3,457 Python/SQL/JSON inputs match aggregate SHA-256
+`04c91071fad987ef59be24e55f53c5697354498f8f7c07d04c4e6c9c63f2f8b3`.
+The target-side dependency-closure verifier and `python -I -B -m pip check` pass.
+No site-packages tree, executable `.pth`, virtual environment or developer import
+hook was copied into the application runtime.
+
+Actual native checks pass before and after moving the payload into a path with
+spaces: isolated imports, exact installed Core/wheel matching, NumPy/usearch
+nearest-neighbour lookup, AES-GCM, Pillow image encoding/decoding, Tcl 9.0.4 and
+SQLite 3.50.4 operations. Identity, HTTP and all selected database-driver modules
+import successfully. These checks make no model or external-database requests;
+driver imports do not establish remote connection or deployment qualification.
+
+The shared preparation helpers now explicitly support Windows' `Lib/site-packages`
+and `Scripts` layout. Their exact function bodies pass a native disposable probe:
+the pinned CA bytes match their installed wheel, all 12 generated absolute-path
+console launchers are removed, the interpreter remains unchanged, and retained
+wheel RECORD entries stay within site-packages. This probe extracts the two
+function definitions from the transferred source; it does not claim execution of
+the complete application builder. The focused dependency-preparation suite passes
+17 tests, including mismatched CA refusal and unexpected external-record refusal.
+The exact Core/wheel and native-operation checks also pass after normalization.
+
+```sh
+.venv/bin/python -m unittest tests.unit.release.web_shell_distribution.test_desktop_dependencies -q
+```
+
+The HTTPS observation found a remaining portability defect: Python's Windows
+default context adds OS-store certificates despite `SSL_CERT_FILE` and
+`SSL_CERT_DIR`. On this VM it loaded 133 roots, including 12 outside the pinned
+121-root bundle. Explicit `cafile` selection loaded exactly the pinned roots.
+This agrees with [Python's documented Windows default-store behavior](https://docs.python.org/3.14/library/ssl.html#ssl.SSLContext.load_default_certs).
+No OS certificate store or verification setting was changed. Explicit trust
+selection in the affected public transports remains required before Windows
+application admission can be claimed.
+
+Disposable records remain under the test account's
+`branespace-rnd/application-build-20261016`: `preparation-result.json`,
+`functional-result.json`, `relocated-functional-result.json`,
+`tls-observation.json`, `normalization-result.json`,
+`normalized-functional-result.json` and their probe sources/logs.
+The runtime is at `relocated payload with spaces/runtime`. This is R&D, with no
+release artifact, compatibility-lock regeneration or dependent-repository repin.
+Plugin assembly, actual release admission, browser onboarding, login/reboot and
+qualification remain open.
+
+### Sequential Agent host failure diagnosis, 2026-10-16 R&D
+
+The reported Desktop-listing failure stopped after Memory preparation, before
+any model or computer operation. Its internal host exception had been discarded
+by the callback-failure conversion, so the existing record cannot establish the
+cause. A concurrent successful Run used the same engine, model and 30-minute
+lifetime; expiry or a different configuration does not explain the failure.
+
+The host now records bounded Core source coordinates, closed storage-error labels
+and the closed callback operation name before conversion. Diagnostics do not log
+exception messages, prompts, file contents, credentials or plugin source paths,
+and logger failure cannot alter child termination. The native worker/diagnostics
+and import-boundary selection passed 53 tests; the production host's skill-catalog
+failure test and a disposable actual Agent/HTTP history test each passed separately.
+After the owner restarted Core, a new explicitly submitted Desktop-listing attempt
+succeeded in the Web Shell. The original cause remains unproven; no held prompt
+was replayed and no permission was changed by this diagnostic work.
+
+```sh
+.venv/bin/python -m unittest tests.integration.extensions.runtime_agents.test_worker_failure_diagnostics tests.unit.app.services.agent_sessions.test_sequential_start_diagnostics tests.architecture.repository.test_import_and_core_boundaries -v
+.venv/bin/python -m unittest tests.unit.agents.runs.test_sequential_agent_worker_host_session.SequentialAgentWorkerHostSessionTests.test_skill_catalog_writer_failure_is_logged_before_the_host_is_retired -v
+.venv/bin/python -m unittest tests.integration.agents.debugging.test_selected_standard_history.SQLiteStandardDebuggerTests.test_http_history_before_and_after_turn_settlement_joins_actual_capture -v
+```
+
 ## Remaining work
 
 1. Repeat the installed permission/conversation workflow on a clean machine.
@@ -4771,8 +4845,9 @@ qualification remain open.
    workflow and package removal with exact data retention now pass. Finish actual
    graphical login and menu launch,
    Windows installed-runtime portability, distribution and qualification inputs.
-   A copied Windows CPython runtime now passes the limited relocation/native
-   module/Tk probe above; it does not yet contain the full application closure.
+   A fresh Windows CPython runtime now contains the selected Core/dependency wheel
+   closure and passes the relocation/native-operation checks above. Explicit
+   bundled TLS trust selection still needs the Windows transport correction.
    The approved named-pipe boundary now has the focused product-transport evidence
    above. Verified Shell assets, two child generations on one port and clean
    parent-loss shutdown now pass natively. Selected Core server/desktop dependency

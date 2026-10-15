@@ -147,7 +147,9 @@ def dependency_plan(
     return {"wheels": records, "requirements": sorted(requirements)}
 
 
-def prepare_tls_bundle(runtime: Path, *, wheels: Mapping[str, LockedWheel]) -> dict[str, str]:
+def prepare_tls_bundle(
+    runtime: Path, *, wheels: Mapping[str, LockedWheel], windows: bool = False
+) -> dict[str, str]:
     """Use exact upstream public roots; never import certificate-provider code."""
     wheel = wheels.get("certifi")
     if (
@@ -159,7 +161,8 @@ def prepare_tls_bundle(runtime: Path, *, wheels: Mapping[str, LockedWheel]) -> d
         raise ReleaseValidationError("desktop runtime requires the pinned public CA wheel")
     with zipfile.ZipFile(io.BytesIO(wheel.contents)) as archive:
         contents = archive.read("certifi/cacert.pem")
-    installed = runtime / "lib/python3.14/site-packages/certifi/cacert.pem"
+    site = runtime / ("Lib/site-packages" if windows else "lib/python3.14/site-packages")
+    installed = site / "certifi/cacert.pem"
     if installed.read_bytes() != contents:
         raise ReleaseValidationError("installed CA bundle differs from its pinned wheel")
     # The unmodified certifi distribution and its license remain in site-packages.
@@ -176,13 +179,13 @@ def prepare_tls_bundle(runtime: Path, *, wheels: Mapping[str, LockedWheel]) -> d
     }
 
 
-def remove_console_wrappers(runtime: Path) -> None:
+def remove_console_wrappers(runtime: Path, *, windows: bool = False) -> None:
     """The app runs modules; remove pip's build-path-dependent convenience scripts."""
-    scripts = runtime / "bin"
+    scripts = runtime / ("Scripts" if windows else "bin")
     removed = set()
     wrappers = []
     for path in scripts.iterdir():
-        if path.name == "python3.14":
+        if not windows and path.name == "python3.14":
             continue
         if path.is_symlink():
             target = Path(os.readlink(path))
@@ -195,7 +198,7 @@ def remove_console_wrappers(runtime: Path) -> None:
     # Validate aliases while their targets still exist, independent of directory order.
     for path in wrappers:
         path.unlink()
-    site = runtime / "lib/python3.14/site-packages"
+    site = runtime / ("Lib/site-packages" if windows else "lib/python3.14/site-packages")
     for record in sorted(site.glob("*.dist-info/RECORD")):
         rows = list(csv.reader(io.StringIO(record.read_text())))
         retained = []

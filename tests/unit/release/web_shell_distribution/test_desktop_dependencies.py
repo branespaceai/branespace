@@ -8,6 +8,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+import zipfile
 from pathlib import Path
 from unittest.mock import patch
 
@@ -184,6 +185,35 @@ class DesktopDependencyPreparationTests(unittest.TestCase):
             dependencies.prepare_tls_bundle(self.root, wheels={})
         self.assertFalse((self.root / dependencies.CA_BUNDLE).exists())
 
+    def test_windows_ca_preparation_copies_only_the_exact_installed_wheel_roots(self):
+        roots = b"public CA fixture\n"
+        stream = io.BytesIO()
+        with zipfile.ZipFile(stream, "w") as archive:
+            archive.writestr("certifi/cacert.pem", roots)
+        wheel = _locked_wheel("certifi", dependencies.CERTIFI_VERSION, stream.getvalue())
+        for exact in (False, True):
+            runtime = self.root / str(exact)
+            installed = runtime / "Lib/site-packages/certifi/cacert.pem"
+            installed.parent.mkdir(parents=True)
+            installed.write_bytes(roots if exact else b"different roots")
+            with (
+                self.subTest(exact=exact),
+                patch.object(dependencies, "CERTIFI_SHA256", wheel.sha256),
+            ):
+                if not exact:
+                    with self.assertRaisesRegex(ReleaseValidationError, "differs"):
+                        dependencies.prepare_tls_bundle(
+                            runtime, wheels={"certifi": wheel}, windows=True
+                        )
+                    self.assertFalse((runtime / dependencies.CA_BUNDLE).exists())
+                    continue
+                result = dependencies.prepare_tls_bundle(
+                    runtime, wheels={"certifi": wheel}, windows=True
+                )
+                self.assertEqual((runtime / result["file"]).read_bytes(), roots)
+                self.assertEqual(list((runtime / result["directory"]).iterdir()), [])
+                self.assertEqual(installed.read_bytes(), roots)
+
     def test_standalone_wheel_script_is_not_silently_discarded(self):
         wheels = {
             "branespace": _locked_wheel("branespace", "0.1.0rc1", _core_wheel_bytes()),
@@ -215,6 +245,30 @@ class DesktopDependencyPreparationTests(unittest.TestCase):
         (site / "RECORD").write_text("../../../outside,sha256=x,1\ndemo.dist-info/RECORD,,\n")
         with self.assertRaisesRegex(ReleaseValidationError, "external payload"):
             dependencies.remove_console_wrappers(self.root)
+
+    def test_windows_console_cleanup_removes_pip_executables_and_their_records(self):
+        (self.root / "python.exe").write_bytes(b"interpreter")
+        scripts = self.root / "Scripts"
+        scripts.mkdir()
+        (scripts / "branespace.exe").write_bytes(b"launcher with absolute build path")
+        info = self.root / "Lib/site-packages/branespace.dist-info"
+        info.mkdir(parents=True)
+        record = info / "RECORD"
+        record.write_text(
+            "../../Scripts/branespace.exe,sha256=x,10\nbranespace.dist-info/RECORD,,\n"
+        )
+        dependencies.remove_console_wrappers(self.root, windows=True)
+        self.assertEqual(list(scripts.iterdir()), [])
+        self.assertEqual((self.root / "python.exe").read_bytes(), b"interpreter")
+        self.assertEqual(record.read_text(), "branespace.dist-info/RECORD,,\n")
+
+    def test_windows_console_cleanup_refuses_an_unexpected_external_payload(self):
+        (self.root / "Scripts").mkdir()
+        info = self.root / "Lib/site-packages/demo.dist-info"
+        info.mkdir(parents=True)
+        (info / "RECORD").write_text("../../outside,sha256=x,1\ndemo.dist-info/RECORD,,\n")
+        with self.assertRaisesRegex(ReleaseValidationError, "external payload"):
+            dependencies.remove_console_wrappers(self.root, windows=True)
 
     def test_console_cleanup_removes_linux_relative_aliases_without_removing_interpreter(self):
         scripts = self.root / "bin"
