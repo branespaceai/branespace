@@ -1129,6 +1129,15 @@ ADR-162 already owns installed-runtime identity/listeners and ADR-164 owns child
 rollover; no independent owner or new ADR number is needed. Managed boot-before-login
 service authority remains with ADR-174.
 
+ADR-162's owner-approved 2026-10-15 Windows native-control amendment replaces
+the platform deferral with local-only named pipes: explicit protected current-user
+DACLs, first-instance exclusion and verified connected-peer identity in both
+directions. Clients confer no impersonation authority. Closed operations, bounded
+frames/I/O and settled handle custody preserve existing supervisor ownership;
+uncertain mutations never gain automatic retry, HTTP fallback or elevation.
+Pairing, personal startup, ADR-164 settlement and private storage authority remain
+unchanged. No new ADR identity, retired identity or normative companion is needed.
+
 The owner-approved 2026-10-15 shared application inputs amendment separates
 distributed program files from private operational state. macOS/Linux application
 readers admit current-user or root ownership and public read access, reject

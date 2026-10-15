@@ -314,6 +314,14 @@ Branespace is currently a local-first, same-user, trusted-host system:
   interrupted exchange is inspected before continuing, never blindly repeated.
   Download trust, package-manager ownership, multi-instance updates and database
   rollback are outside that local replacement profile.
+- The approved Windows native-control boundary requires local-only named pipes with protected
+  explicit current-user DACLs, remote-client rejection and first-instance exclusion.
+  Each endpoint verifies its connected peer before authority-bearing data; clients
+  confer no impersonation authority. Pipe names and caller-supplied PIDs are not
+  credentials. Closed operations and bounded frames/I/O require cancellation and
+  handle cleanup; an uncertain mutation is never automatically retried. Failure
+  grants no HTTP fallback, broader ACL, elevation or new pairing/service authority.
+  Same-user native compromise and host administrators retain the existing exclusions.
 - Shared application inputs on macOS/Linux may belong to the current user or
   root and be publicly readable; they must not be group/world writable. Dedicated
   application readers reject foreign owners, indirect paths and special files.

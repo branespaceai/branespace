@@ -3993,6 +3993,58 @@ previous unrelated ADR-175 heading failure remains outside this slice. Actual
 graphical login/reboot, native package installation/replacement and release
 qualification remain unrun. No public package publication follows from these checks.
 
+## Debian native package installation/removal — 2026-10-15 R&D
+
+A disposable Debian package now passes initial installation, native-window and
+browser lifecycle, and removal in Debian 13.7 arm64. The isolated container had
+no network and no host mounts. The existing R&D application fixture was packaged
+without rebuilding release artifacts, updating compatibility locks or repinning
+dependencies. This is package feasibility evidence, not an APT repository,
+production package recipe, upgrade policy or platform qualification.
+
+The local package `branespace-rd_0.0.0~rd20261015.1_arm64.deb` contains the
+application under `/opt/branespace-deb-rd`, a `/usr/bin/branespace-rd` symlink and
+one desktop entry. Its control archive has only metadata and checksums: no
+maintainer scripts, implicit service registration, startup or database creation.
+All 12,391 application file/link records match the source fixture. Root ownership,
+read-only shared inputs and `dpkg --verify` pass. Both ordinary test users can run
+the installed CLI's status command without creating an instance.
+
+The first `apt-get --no-download` local-file invocation failed with an internal
+pathname error before installing the package. The failure was retained and
+`dpkg-query` confirmed absence. Removing that flag, while retaining the
+network-isolated container, installed the same bytes successfully; no dependency
+download, upgrade or package replacement occurred.
+
+The seven-minute native-window/Firefox rehearsal used the installed application
+and its exact bundled interpreter. It presented all five storage choices before
+explicit SQLite selection, completed browser pairing and five-step onboarding,
+then completed three conversations against the synthetic local model fixture.
+Native background handoff preserved the installation and browser binding; closing
+the window left the instance running. Stop/Open recovered the same composer,
+view and draft without automatic submission. Cleanup removed the test user's
+startup registration, released both runtime locks and verified SQLite integrity.
+This drives the real native window and OS URL opener; it does not test clicking
+an actual desktop menu or logging in/rebooting a graphical machine.
+
+`apt-get -y remove branespace-rd` then removed only the fixture package. The
+application, command and menu entry disappeared; all 121 retained instance paths
+kept their bytes, owner and permissions exactly. SQLite remained healthy with
+three completed conversations. The test display/login units and the dedicated
+container were stopped; the existing database container was untouched.
+
+Host evidence and disposable scripts are retained in
+`/private/tmp/branespace-deb-install-20261015/`, including `package-result.json`,
+`window-result.json`, `removal-result.json`, the first failure, installation and
+removal logs, and `running-window.png`. The retained package has SHA-256
+`ddf8865d3c754c95a39f8cf21be4488c0fb353833108dcf88f5d96e3734ac290` and is
+255,998,354 bytes. The stopped container retains that package and full file
+inventories. This fixture is explicitly ineligible for public publication.
+
+Active package replacement, multiple-user update coordination, RPM/DNF, signed
+repositories, other CPU/OS combinations and release qualification remain open.
+The personal in-app updater continues to refuse shared/package application paths.
+
 ## Windows runtime relocation and native control — 2026-10-15 R&D
 
 ### Observed runtime feasibility
@@ -4042,15 +4094,15 @@ states that its minimal embeddable distribution omits Tcl/Tk and pip; that archi
 alone cannot supply the existing native window. This result does not select a
 public download format or qualify redistribution of the tested directory.
 
-### Proposed bounded native-control admission
+### Approved bounded native-control admission
 
-Status: **Proposed; owner review pending.** The following is review material,
-not implementation authority. ADR-162 currently defers Windows's equivalent of
-the protected native control socket. The installed implementation also rejects
-Windows runtime locks and assumes POSIX child descriptors. The relocated Python
-probe does not remove these gates.
+The owner approved this boundary on 2026-10-15. ADR-162's corresponding in-place
+Windows amendment is the authority; this section records design and R&D scope.
+The installed implementation still rejects Windows runtime locks and assumes
+POSIX child descriptors. Approval and the relocated Python probe do not establish
+that those implementation obligations have been completed.
 
-The proposed amendment admits Windows local named pipes for the existing
+The amendment admits Windows local named pipes for the existing
 same-OS-user native control channel. The installed supervisor remains the owner
 of one home's runtime lock, exact stable Shell origin and private Core listener.
 The channel carries only the existing closed operations and bounded JSON frames.
@@ -4094,7 +4146,7 @@ Scheduler task with the user's existing interactive token and ordinary privilege
 using Microsoft's documented [task security contexts](https://learn.microsoft.com/en-us/windows/win32/taskschd/security-contexts-for-running-tasks).
 No stored password, elevation, boot-before-login service or database migration is
 implied. The owner-approved personal startup policy already governs this behavior;
-the new decision requested here is Windows native control admission. A real
+the newly approved decision is Windows native control admission. A real
 CodexBuddy desktop login and a separately coordinated reboot test are still
 needed before claiming login/reboot availability on the shared server.
 
@@ -4104,7 +4156,7 @@ workflow unavailable. An HTTP control boundary adds credential custody and
 network-facing authority unnecessarily. A native same-user adapter preserves the
 existing ownership model without a new service, dependency, kernel primitive or
 normative companion. This is an in-place ADR-162 amendment; no new ADR number or
-retired identity is needed. Acceptance must update the register, ADR-162,
+retired identity is needed. Acceptance updates the register, ADR-162,
 security guidance and executable native-boundary checks together.
 
 ### Smallest subsequent verification
@@ -4121,7 +4173,55 @@ separate evidence. No public platform-support claim follows from this proposal.
 
 This documentation-only checkpoint was checked with `git diff --check`, a scoped
 design-directory structure check, and inspection of the new section's links,
-code fences and pending-review status. No product suite was rerun for the prose.
+code fences and then-pending review status. No product suite was rerun for that
+prose checkpoint; subsequent approval is recorded above.
+
+### First native pipe experiment after approval
+
+The dedicated CodexBuddy account now passes the bounded synthetic exchange in
+`tools/development/windows_native_rehearsal.py` using its relocated CPython
+3.14.8. The worker creates only randomly named local test pipes and child probe
+processes. It does not start Core, access an instance, issue pairing, register a
+service or change the server's accounts, IIS or SQL Server configuration.
+
+The Windows APIs verified an explicit protected current-user-only descriptor on
+both ends and the connected peer's process user before synthetic data exchange.
+Duplicate server creation was refused, including a separate probe with spare
+instance capacity to distinguish first-instance exclusion from a full pipe.
+Anonymous clients were refused. An attempted server impersonation could obtain
+only anonymous authority, demonstrating the client's explicit security quality
+of service setting. Eight idle accept deadlines cancelled and settled without
+handle-count growth. An oversized frame and a stalled request were refused;
+the same server then completed another exchange. Eleven successful checkpoints
+were observed, including repeated exchange/impersonation assertions.
+
+The first probe expected access-denied for a duplicate single-instance pipe;
+Windows returned pipe-busy instead. That failed expectation is retained in
+`windows-pipe-first-failure.json`. The revised probe accepts the two appropriate
+refusal codes and independently proves first-instance rejection with spare
+capacity. `windows-pipe-first-pass.json` retains the initial eight-check pass;
+`windows-pipe-result.json` holds the stronger eleven-check pass. These files and
+the executed `windows_pipe_probe.py` remain under the test account's
+`branespace-rnd` directory. The committed rehearsal has equivalent parsed logic
+after formatting/import sorting; its non-import AST SHA-256 is
+`ccfb9e9c8bc33ca6cc74c971ff4552b68df95bdd3719270b4e58bd2391987196`.
+
+This is an isolated feasibility experiment, not the installed transport. It
+uses only synthetic frames, with an explicit one-byte test acknowledgment before
+disconnect; that acknowledgment is not an amendment to the application protocol.
+An unacknowledged cancellation terminates only the disposable worker. The
+installed adapter must instead preserve supervisor settlement and safe memory/
+handle ownership through every failure. Foreign named-user and cross-machine
+connection attempts, private-home endpoint binding, existing control codecs,
+listener/child transfer, pairing and complete Windows startup remain untested.
+The test pipe explicitly rejects remote clients; that flag is not itself a
+cross-machine test. No Windows release-support claim follows.
+
+The approval checkpoint updates ADR-162, its register, the existing companion's
+implementation note, security guidance and one architecture regression test.
+The browser proof and closed control operations are unchanged. The 21 selected
+desktop/ADR checks pass; inventory discovery records 19,009 tests across 1,643
+modules without executing the full suite. Release qualification remains unrun.
 
 ## Remaining work
 
@@ -4141,7 +4241,7 @@ code fences and pending-review status. No product suite was rerun for the prose.
    signed release assembly, release publication and an integrated rehearsal.
    Actual R&D notarization/stapling and Gatekeeper bootstrap verification now pass;
    isolated staging delivery has passed its inert-file checks.
-3. Complete the Linux desktop browser/setup workflow and Windows installed-runtime
+3. Finish Linux graphical login/reboot checks and Windows installed-runtime
    portability, then their installers. The exact-host Linux Core/Shell service and
    HTTP binding/recovery rehearsal has passed. A relocated Python 3.14.8 runtime
    with all 38 selected dependencies now passes targeted native/CLI checks in
@@ -4165,13 +4265,19 @@ code fences and pending-review status. No product suite was rerun for the prose.
    parsing. Readable Xft typography and fresh native-window onboarding through
    conversation, handoff and Stop/Open now pass. The same complete workflow now
    passes from a root-owned shared application; two-user read access and private
-   instance isolation pass. Finish actual graphical login, menu publication,
+   instance isolation pass. Disposable Debian installation, the complete installed
+   workflow and package removal with exact data retention now pass. Finish actual
+   graphical login and menu launch,
    Windows installed-runtime portability, distribution and qualification inputs.
    A copied Windows CPython runtime now passes the limited relocation/native
    module/Tk probe above; it does not yet contain the full application closure.
+   The approved named-pipe boundary now has the synthetic native evidence above;
+   installed control/child integration remains open.
    The approved v2 compatibility implementation still needs integrated platform
    evidence and qualification.
 4. Homebrew, Chocolatey and signed APT/DNF distributions sharing installation behavior.
+   Initial local Debian package installation/removal passes; active package
+   replacement and signed repository publication remain separate.
 5. Provider-aware backup/recovery and updates respecting package-manager ownership.
 
 The first profile starts after OS login. A continuously available headless instance

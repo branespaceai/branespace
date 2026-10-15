@@ -800,9 +800,10 @@ old-origin bindings before publishing the new bootstrap origin, and never
 changes Core-owned user data.
 
 The current implemented control transport is a mode-restricted Unix-domain
-socket on POSIX hosts. A current-user-protected Windows named pipe remains a
-later platform slice; the implementation fails closed there instead of claiming
-equivalent custody. A running origin rebind revokes the exact old origin first,
+socket on POSIX hosts. ADR-162's 2026-10-15 amendment admits protected Windows
+named pipes; installed integration remains unavailable until its native custody
+obligations are implemented and tested. This admission does not change the closed
+control or browser protocol. A running origin rebind revokes the exact old origin first,
 then resets the initial-pairing marker before acknowledging success and exiting.
 If that reset fails, the runtime stays available and explicit `shell.pair`
 remains the recovery path. An offline rebind resets the marker before durable

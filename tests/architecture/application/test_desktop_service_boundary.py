@@ -6,6 +6,40 @@ ROOT = Path(__file__).resolve().parents[3]
 
 
 class DesktopServiceBoundaryTests(unittest.TestCase):
+    def test_windows_native_control_admission_retains_existing_authority(self):
+        adr = " ".join(
+            (
+                ROOT
+                / "docs/adr/decisions/surfaces"
+                / "ADR-162-durable-browser-profile-shell-binding-and-stable-installed-origin-boundary.md"
+            )
+            .read_text()
+            .split()
+        )
+        for clause in (
+            "Owner-approved Windows amendment, 2026-10-15",
+            "protected explicit current-user DACL",
+            "remote-client rejection and first-server-instance exclusion",
+            "Both endpoints verify their connected peer",
+            "clients confer no impersonation authority",
+            "uncertain mutations are never automatically retried",
+            "ADR-164's settlement, generation and recovery rules",
+            "the browser proof and closed control protocol are unchanged",
+        ):
+            self.assertIn(clause, adr)
+        self.assertNotIn("Windows equivalent deferred", adr)
+        self.assertIn(
+            "ADR-162's 2026-10-15 amendment admits protected Windows",
+            (
+                ROOT / "docs/adr/companions/2026-09-05-local-shell-browser-binding-v2-contract.md"
+            ).read_text(),
+        )
+        self.assertIn("Windows native-control amendment", (ROOT / "docs/adr/README.md").read_text())
+        self.assertIn(
+            "Windows native-control boundary requires local-only named pipes",
+            (ROOT / ".github/SECURITY.md").read_text(),
+        )
+
     def test_shared_application_reads_preserve_private_service_and_replacement_custody(self):
         adr = " ".join(
             (

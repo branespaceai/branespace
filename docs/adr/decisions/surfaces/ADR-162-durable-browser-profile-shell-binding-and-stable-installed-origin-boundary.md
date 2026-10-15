@@ -13,16 +13,15 @@ Accepted on 2026-09-05 after the owner approved stable origins, browser-profile 
 
 Normative companion: docs/adr/companions/2026-09-05-local-shell-browser-binding-v2-contract.md
 
-Owner-directed in-place amendment, 2026-09-21: replace the initial concurrent-presenter admission cap
-with expiry- and issuance-rate-bounded retention so ordinary browser use cannot exhaust page access.
+Owner-directed in-place amendment, 2026-09-21: replace the initial concurrent-presenter admission cap with expiry- and issuance-rate-bounded retention so ordinary browser use cannot exhaust page access.
 
-Owner-approved in-place amendment, 2026-10-14: personal OS-user login startup wraps
-the installed supervisor, superseding the packaging deferral without changing browser authority.
+Owner-approved in-place amendment, 2026-10-14: personal OS-user login startup wraps the installed supervisor, superseding the packaging deferral without changing browser authority.
 
 Packaging clarification, 2026-10-14: prepared public TLS roots are explicit at entry and clean-exec launch.
 Update amendment, 2026-10-14: explicit local bundle replacement precedes re-registration; startup stays held until storage-checked resume under ADR-175.
 Owner-approved download amendment, 2026-10-14: separate macOS application acquisition authenticates an exact release before executing it; local replacement grants no acquisition authority.
 Owner-approved ownership amendment, 2026-10-15: distributed application inputs may be root-owned and publicly readable on macOS/Linux instead of requiring current-user ownership and private metadata; private instance/service custody is unchanged.
+Owner-approved Windows amendment, 2026-10-15: local-only, explicitly user-protected named pipes replace the Windows native-control deferral; verified peer identity and bounded I/O preserve the existing installed-runtime authority.
 
 Amends: ADR-040, ADR-042, ADR-126
 
@@ -53,9 +52,8 @@ The supervisor acquires one per-home runtime lock. On first launch it binds an a
 reads the assigned port, and atomically persists installation metadata before passing the bound listener to the Shell child.
 Later launches bind exactly the persisted port. A conflict fails closed; it never silently selects another origin.
 
-The supervisor separately binds and retains the private Core listener and keeps
-both listeners across bounded child restart. A duplicate ordinary invocation
-attaches to the existing per-home runtime and opens its stable origin.
+The supervisor separately binds and retains the private Core listener and keeps both listeners across bounded child restart.
+A duplicate ordinary invocation attaches to the existing per-home runtime and opens its stable origin.
 
 The operations are deliberately distinct:
 
@@ -64,10 +62,8 @@ shell.open  -> open the stable non-secret origin; mint no authority
 shell.pair  -> create one explicit short-lived trusted browser launch
 ```
 
-An explicit OS-user-authorized origin-rebind recovery may select another
-OS-assigned port, preserve Core-owned data, revoke every old-origin binding, and
-require fresh pairing. Stable-listener custody is an installed-runtime concern;
-OS-user login startup follows the personal desktop profile below.
+Explicit OS-user-authorized origin-rebind recovery may select another OS-assigned port, preserve Core-owned data, revoke every old-origin binding, and require fresh pairing.
+Stable-listener custody is an installed-runtime concern; OS-user login startup follows the personal desktop profile below.
 
 ### Personal desktop startup (2026-10-14 amendment)
 
@@ -116,10 +112,8 @@ The browser companion is unchanged; no acquisition companion or kernel abstracti
 
 ### One Durable Credential Per Browser Profile
 
-Each paired browser profile owns an independent canonical opaque `binding_id` and a non-extractable
-ECDSA P-256 private `CryptoKey` in the Shell origin's IndexedDB. Core durably stores only the matching
-canonical 91-byte SPKI public key and event-backed binding lifecycle. Several bindings may share the
-same installation, origin, and `local.node.operator`; none of those tuples is unique.
+Each paired browser profile owns an independent canonical opaque `binding_id` and a non-extractable ECDSA P-256 private `CryptoKey` in the Shell origin's IndexedDB.
+Core durably stores only the matching canonical 91-byte SPKI public key and event-backed binding lifecycle. Several bindings may share the same installation, origin, and `local.node.operator`; none of those tuples is unique.
 
 The private key is neither exported nor routinely rotated. A binding remains active until explicit revocation, browser key loss, installation identity replacement, deliberate origin rebind, or explicit future credential migration.
 A transactionally enforced active-binding quota is tunable; sixteen is the initial default, not an architecture constant.
@@ -190,8 +184,14 @@ or eviction of another live page. Durable browser-profile binding quotas remain 
 Additional trusted launches, binding inventory and revocation require the current
 bearer, exact Origin and Host, and fresh ECDSA binding proof. Bearer possession alone
 never authorizes pairing. Native `shell.pair` primarily uses a same-user protected
-local control socket: permission-restricted Unix-domain IPC on macOS/Linux, with
-the Windows equivalent deferred to its platform slice.
+local control channel: permission-restricted Unix-domain IPC on macOS/Linux and
+local-only named pipes on Windows.
+
+Windows control requires a protected explicit current-user DACL, remote-client rejection and first-server-instance exclusion.
+Both endpoints verify their connected peer's current-user identity before authority-bearing data; clients confer no impersonation authority. Names bind the private home but are never credentials, and caller-supplied PIDs prove nothing.
+Closed operations and 16 KiB frames retain bounded connection/I/O, cancellation and handle cleanup. Foreign, busy or unverifiable endpoints fail closed without HTTP fallback, broader ACLs or elevation; uncertain mutations are never automatically retried.
+Private file/lock custody and exact child-handle/listener transfer preserve the supervisor's ownership and ADR-164's settlement, generation and recovery rules. Same-user native compromise and host administrators remain outside the isolation guarantee.
+This replaces platform deferral to admit the personal installed workflow without a second credential protocol. It grants no new pairing, service, storage or effect authority; the browser proof and closed control protocol are unchanged.
 
 Revocation targets one `binding_id` and serializes against challenge,
 presenter, and pairing issuance through one binding-authority coordinator.
@@ -297,4 +297,4 @@ compromise remain outside the local-personal threat boundary.
 
 Installed homes retain stable origins, recover authority without an old bearer, preserve views through transient loss and pair/revoke profiles independently while meaningful data remains Core-owned.
 This requires per-home supervision, public-key projections/events, strict challenges/coordinators, IndexedDB/WebCrypto custody and origin-conflict recovery.
-Windows IPC, portable selective export, hostile-native-process defense and immediate revocation of already bearer-admitted commands remain later work.
+Portable selective export, hostile-native-process defense and immediate revocation of already bearer-admitted commands remain later work. Windows admission requires native implementation evidence; it is not release qualification.
