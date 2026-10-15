@@ -2522,6 +2522,124 @@ plus Ruff and formatting checks. Test inventory discovery records 18,807 tests
 across 1,624 modules; it did not execute the complete suite. All inspection
 outputs remain R&D and ineligible for publication.
 
+## Desktop dependency redistribution — proposed owner decision (2026-10-15)
+
+Status: **Proposed; owner approval pending.** This is a dependency-disposition
+proposal for the complete desktop distribution. Approval authorizes implementation
+and disposable rehearsal; qualification and public release retain their existing
+gates. Core and first-party plugins retain the approved `AGPL-3.0-only` license.
+
+The old Python legal profile rejects every mandatory GPL-family dependency and
+recognizes a small set of SPDX identifiers. The actual desktop dependency closure
+includes the following additional terms and embedded components:
+
+| Input inspected | Observed declaration or payload | Proposed handling |
+| --- | --- | --- |
+| CFFI 2.1.1 | `MIT-0` | Recognize the upstream identifier; retain its exact license text. |
+| NumPy 2.5.2 | `BSD-3-Clause AND 0BSD AND MIT AND Zlib AND CC0-1.0` | Retain every required term and nested license file. |
+| python-oracledb 26.0.1 | `UPL-1.0 OR Apache-2.0`; separate third-party license collection | Select the already supported Apache alternative; retain the complete upstream collection and notices. |
+| Pillow 12.3.0 | `MIT-CMU`; native libraries and an embedded CycloneDX inventory | Retain the exact inventory and component terms, including FTL, IJG, libtiff and X11 where present; establish actual inclusion separately from optional source declarations. |
+| Psycopg and psycopg-binary 3.3.6 | `LGPL-3.0-only`; libpq, OpenSSL, LDAP and Kerberos libraries in the binary wheel | Admit these exact LGPL components only with their source, notices and demonstrated rebuild/replacement path; separately account for each bundled library. |
+| unixODBC 2.3.14 and included libltdl | LGPL library code; GPL tools in the complete retained source archive | Keep the library and source-only tool roles explicit, retain complete source and build instructions, and verify the chosen upstream version terms. No GPL tool executable is added to the desktop app by this proposal. |
+| Pillow's FriBiDi shim | LGPL declaration with a source digest in the embedded inventory | Include it in the scoped LGPL review and source/rebuild materials; establish whether and where the component is actually incorporated. |
+
+The proposed policy admits the listed upstream permissive identifiers and these
+specific LGPL components when their complete evidence passes. It does not turn
+unknown/custom licenses or arbitrary GPL dependencies into automatic approvals.
+Dual-license alternatives remain explicit. A declared license is recorded
+separately from any selected alternative and from the evidence satisfying its
+distribution requirements. A commercial Branespace license grants no additional
+rights over these third-party components.
+
+Before a distributable artifact can pass, require an exact inventory covering the
+Python interpreter, every installed wheel, embedded/vendored code, native
+libraries, and starter plugins. Bind each included component to its package or
+source digest, retained original notices and license texts, selected terms, and
+required source/build/replacement materials. Missing provenance, missing text,
+unresolved inclusion, or an unproven replacement path remains a failure.
+
+For copyleft components, prepare the corresponding-source bundle alongside the
+binary and its authenticated manifest, including our changes and the material
+needed to rebuild the combined distribution. Rehearse a user-controlled rebuild
+and replacement without the project's private signing keys. Retain both LGPL
+and the incorporated GPL texts where required. Publishing a source URL alone is
+not treated as completion of these gates. The precise release materials must be
+verified against each component's actual terms; this proposal is not a legal
+compatibility certification.
+
+Current evidence is private R&D under
+`/private/tmp/branespace-odbc-integration-20261015`. The 38-package input inspection
+authenticated all upstream wheels and both derived variants. Pydantic-core's
+embedded inventory validates 101 required Cargo components and two excluded
+components; its source/text corpus now passes the disposable verification below.
+Pillow's generic
+inventory is not sufficient to infer that every optional library was bundled.
+Psycopg's wheel includes ten native client-library images but only declares its
+top-level LGPL text; their component sources/notices need separate capture.
+Cryptography's statically linked native dependencies, pip's vendored packages,
+and the Python installer's native libraries also require complete accounting.
+
+Primary references: [Psycopg's binary distribution model](https://www.psycopg.org/psycopg3/docs/basic/install.html#binary-installation),
+[Psycopg 3.3.6 license](https://github.com/psycopg/psycopg/blob/3.3.6/LICENSE.txt),
+[Cryptography's native installation model](https://cryptography.io/en/latest/installation/),
+[LGPL 3.0](https://www.gnu.org/licenses/lgpl-3.0.html), and
+[LGPL 2.1](https://www.gnu.org/licenses/old-licenses/lgpl-2.1.html).
+Exact installed package bytes and the retained unixODBC source are the evidence
+for the version-specific observations above.
+
+## Embedded dependency legal corpus — R&D checkpoint (2026-10-15)
+
+The Python legal inspector now recognizes the exact conventional filename
+`THIRD_PARTY_LICENSES.txt`, including the python-oracledb wheel's declared
+90,513-byte collection. Inspection retains that file, LICENSE and NOTICE without
+changing their bytes. Missing, binary, empty, invalid UTF-8 and unrecognized
+documents still fail, and license-expression acceptance remains unchanged.
+Before/after observations are `oracle-legal-files-before.json` and
+`oracle-legal-files-after.json` in the existing private ODBC workspace.
+
+The release-legal API and CLI now accept an optional `cargo_legal_corpus` /
+`--cargo-legal-corpus`. The existing exact-component verifier validates the
+captured corpus against the wheel's embedded SBOM before the existing renderer
+includes its texts and manifest digest. Input files cannot alias other inputs or
+published files. Output must remain outside the corpus, and full recapture before
+staging and commit rejects additions, substitutions and removal. Omitting the
+input preserves the legacy explicit "not supplied" result. This does not enable
+wheelhouse redistribution or make the current desktop profile qualified.
+
+The disposable workspace `/private/tmp/branespace-cargo-legal-rd-20261015` holds
+101 crate archives whose SHA-256 values match the exact Pydantic-core 2.46.5 SBOM,
+retained legal documents, acquisition records and a verified 158-text corpus.
+That count includes generated source-provenance notices, clearly distinguished
+from unchanged upstream license texts. Alternative-license and supplementary
+documents are retained too. Coverage follows the SBOM's all-target required
+scope; it does not establish which components were linked into the Mac binary.
+
+One crate, `wit-bindgen-rt` 0.39.0, omitted its workspace license document. Its
+authenticated `.cargo_vcs_info.json` names upstream commit
+`f2393e6e98fa5f9236cac580db8a3fc9de6a4b70`. The fetched crate manifest exactly
+matches the archive's `Cargo.toml.orig`; the parent manifest declares the same
+version, repository and inherited license expression. The unchanged parent MIT
+text and those source documents are retained with their digests. Five manifests
+use Cargo's [documented legacy slash spelling](https://doc.rust-lang.org/stable/style-guide/cargo.html)
+for `MIT OR Apache-2.0`; that normalization is confined to this private source
+inspection, and the normalized declarations match the SBOM.
+
+The corpus manifest SHA-256 is
+`de18ee906a053f103f239b295cac01c8918eaba43e83f16e35d3086017ed7c1c`;
+its parent wheel SHA-256 is
+`1a353f84de772f423b5ffb11d7ae352fbbef0f446f3c0b0af0f8236d7233606e`.
+`corpus-result.json` records the exact SBOM identity and per-document provenance.
+The complete current-desktop compliance pipeline still needs its expanded
+profile, native component accounting and the proposed owner license disposition.
+No canonical lock, release coordinate or production publication changed.
+
+Validation: `.venv/bin/python -m unittest tests.unit.release.legal.test_cargo_corpus_generation tests.unit.release.legal.test_python_legal_files tests.unit.release.legal.test_python_wheel_tags tests.unit.release.legal.test_release_legal_generator tests.unit.release.legal.test_release_legal_agpl -q`
+passed 51 focused tests. Ruff, formatting, scoped structural budgets and
+`git diff --check` pass. Test inventory discovery validates 18,823 tests across
+1,626 modules without executing the full suite. The new generator/CLI tests use
+disposable fixtures; the real 101-component corpus was checked independently
+against the exact wheel SBOM. Neither result is release qualification.
+
 ## Remaining work
 
 1. Repeat the installed permission/conversation workflow on a clean machine.

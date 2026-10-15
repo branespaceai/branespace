@@ -203,7 +203,9 @@ def legal_path_kind(value: str) -> str:
     """Classify only conventional legal-document basenames."""
 
     name = PurePosixPath(value).name.casefold()
-    if name.startswith(("license", "licence", "licensing", "copying")):
+    if name.startswith(("license", "licence", "licensing", "copying")) or name == (
+        "third_party_licenses.txt"
+    ):
         return "license"
     if name.startswith("notice"):
         return "notice"

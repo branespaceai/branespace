@@ -29,6 +29,7 @@ class ComplianceSpec:
     core_source_notice: Path | None = None
     core_source_copyright: Path | None = None
     core_source_licensing: Path | None = None
+    cargo_legal_corpus: Path | None = None
 
 
 @dataclass(frozen=True, slots=True)

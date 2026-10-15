@@ -6,7 +6,7 @@ import hashlib
 from dataclasses import dataclass
 from pathlib import Path
 
-from tools.release_legal.cargo import inspect_pydantic_core_sbom
+from tools.release_legal.cargo import inspect_cargo_legal_corpus, inspect_pydantic_core_sbom
 from tools.release_legal.custody import (
     assert_distinct_files,
     capture_exact_directory,
@@ -40,6 +40,7 @@ from tools.release_legal.render import RenderedEvidence, render_evidence
 class _EvaluatedCompliance:
     explicit: tuple[CapturedFile, ...]
     wheelhouse: tuple[CapturedFile, ...]
+    cargo_legal_files: tuple[CapturedFile, ...]
     expected_filenames: frozenset[str]
     rendered: RenderedEvidence
 
@@ -71,7 +72,9 @@ def verify_compliance(spec: ComplianceSpec) -> ComplianceIdentity:
         raise ReleaseLegalError(
             "published release-legal evidence differs from the exact release inputs"
         )
-    assert_distinct_files((*evaluated.explicit, *evaluated.wheelhouse, *published))
+    assert_distinct_files(
+        (*evaluated.explicit, *evaluated.wheelhouse, *evaluated.cargo_legal_files, *published)
+    )
     _revalidate_evaluated(spec, evaluated)
     if capture_tree(output, label="published release-legal evidence") != published:
         raise ReleaseLegalError("published release-legal evidence changed during verification")
@@ -133,7 +136,21 @@ def _evaluate_compliance(spec: ComplianceSpec) -> _EvaluatedCompliance:
         expected_filenames=expected_filenames,
         label="dependency wheelhouse",
     )
-    _validate_output_separation(spec.output, wheelhouse_root=spec.wheelhouse, explicit=explicit)
+    cargo_root = (
+        spec.cargo_legal_corpus.expanduser().absolute()
+        if spec.cargo_legal_corpus is not None
+        else None
+    )
+    cargo_files = (
+        capture_tree(cargo_root, label="Cargo legal corpus") if cargo_root is not None else ()
+    )
+    _validate_output_separation(
+        spec.output,
+        wheelhouse_root=spec.wheelhouse,
+        explicit=explicit,
+        cargo_root=cargo_root,
+    )
+    assert_distinct_files((*explicit, *wheelhouse, *cargo_files))
     by_filename = {item.path.name: item for item in wheelhouse}
     runtime = tuple(
         inspect_locked_wheel(
@@ -187,14 +204,18 @@ def _evaluate_compliance(spec: ComplianceSpec) -> _EvaluatedCompliance:
         pydantic[0].embedded_cyclonedx,
         expected_version=pydantic[0].coordinate.version,
     )
-    assert_distinct_files((*explicit, *wheelhouse))
+    cargo_legal = (
+        inspect_cargo_legal_corpus(cargo_files, inventory=cargo, root=cargo_root)
+        if cargo_root is not None
+        else None
+    )
     rendered = render_evidence(
         core_wheel=core_wheel,
         core_sdist=core_sdist,
         runtime=runtime,
         build_only=build_only,
         cargo=cargo,
-        cargo_legal=None,
+        cargo_legal=cargo_legal,
         qualified=qualified,
         core_legal=core_legal,
         server_lock_sha256=server_lock_file.sha256,
@@ -208,6 +229,7 @@ def _evaluate_compliance(spec: ComplianceSpec) -> _EvaluatedCompliance:
     return _EvaluatedCompliance(
         explicit=explicit,
         wheelhouse=wheelhouse,
+        cargo_legal_files=cargo_files,
         expected_filenames=expected_filenames,
         rendered=rendered,
     )
@@ -220,6 +242,13 @@ def _revalidate_evaluated(spec: ComplianceSpec, evaluated: _EvaluatedCompliance)
         expected_filenames=evaluated.expected_filenames,
         wheelhouse_root=spec.wheelhouse,
     )
+    if spec.cargo_legal_corpus is not None:
+        try:
+            current = capture_tree(spec.cargo_legal_corpus, label="Cargo legal corpus")
+        except ReleaseLegalError as exc:
+            raise ReleaseLegalError("Cargo legal corpus changed during generation") from exc
+        if current != evaluated.cargo_legal_files:
+            raise ReleaseLegalError("Cargo legal corpus changed during generation")
 
 
 def _compliance_identity(output: Path, rendered: RenderedEvidence) -> ComplianceIdentity:
@@ -255,6 +284,8 @@ def _validate_spec(spec: ComplianceSpec) -> None:
     )
     if any(item is not None and not isinstance(item, Path) for item in legal_paths):
         raise ReleaseLegalError("Core source legal path is invalid")
+    if spec.cargo_legal_corpus is not None and not isinstance(spec.cargo_legal_corpus, Path):
+        raise ReleaseLegalError("Cargo legal corpus path is invalid")
     if type(spec.strict_public) is not bool or type(spec.redistribute_wheelhouse) is not bool:
         raise ReleaseLegalError("release-legal distribution flags are invalid")
     if spec.redistribute_wheelhouse:
@@ -268,9 +299,12 @@ def _validate_output_separation(
     *,
     wheelhouse_root: Path,
     explicit: tuple[CapturedFile, ...],
+    cargo_root: Path | None,
 ) -> None:
     absolute = output.expanduser().absolute()
     protected = (wheelhouse_root.resolve(strict=True), *(item.path for item in explicit))
+    if cargo_root is not None:
+        protected = (*protected, cargo_root.resolve(strict=True))
     if any(
         absolute == path or absolute.is_relative_to(path) or path.is_relative_to(absolute)
         for path in protected

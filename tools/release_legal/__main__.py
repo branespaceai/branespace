@@ -18,6 +18,9 @@ def main() -> int:
     parser.add_argument("--server-lock", type=Path, required=True)
     parser.add_argument("--dev-lock", type=Path, required=True)
     parser.add_argument("--wheelhouse", type=Path, required=True)
+    parser.add_argument(
+        "--cargo-legal-corpus", type=Path, help="Exact source-bound Cargo license-text corpus."
+    )
     parser.add_argument("--source-date-epoch", type=int, required=True)
     parser.add_argument("--document-namespace", required=True)
     parser.add_argument("--core-source-license", type=Path)
@@ -44,6 +47,7 @@ def main() -> int:
             core_source_notice=args.core_source_notice,
             core_source_copyright=args.core_source_copyright,
             core_source_licensing=args.core_source_licensing,
+            cargo_legal_corpus=args.cargo_legal_corpus,
         )
     )
     print(
