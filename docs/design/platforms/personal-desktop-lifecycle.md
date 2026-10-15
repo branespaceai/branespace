@@ -14,8 +14,8 @@ implementation or a successful artifact build.
 
 | Part | Current evidence | Work still required |
 | --- | --- | --- |
-| Onboarding and browser continuity | macOS installed setup/recovery and Linux Firefox storage choice, pairing, onboarding and conversation have focused R&D evidence below | Clean-host installation, actual sleep/wake and logout/reboot; Linux Run controls recovery issue below; Windows workflow |
-| Background availability and native lifecycle | macOS LaunchAgent and Linux systemd user service have native rehearsals; installed Linux browser conversations survive desktop enrollment and explicit stop/resume | Complete Linux user-manager restart conversation recovery, Windows portability and startup, remaining repair scenarios |
+| Onboarding and browser continuity | macOS installed setup/recovery and Linux Firefox storage choice, pairing, onboarding and conversation have focused R&D evidence below; workspace interaction now pauses during authority recovery | Clean-host installation, actual sleep/wake and logout/reboot; intermittent Linux first-turn preparation failure below; Windows workflow |
+| Background availability and native lifecycle | macOS LaunchAgent and Linux systemd user service have native rehearsals; installed Linux Stop/Resume and user-manager restart preserve the draft, browser binding and subsequent conversation | Complete a fresh Linux workflow without the separate first-turn failure, Windows portability and startup, remaining repair scenarios |
 | Scripts and authenticated application delivery | Signed macOS runtime/app/DMG preparation, accepted R&D notarization ticket and exact-version bootstrap; isolated Site/R2 delivery checks | Complete desktop dependency/legal assembly and accepted-ticket installation/update rehearsal, Linux and Windows delivery |
 | Package managers | Installation ownership boundaries are explicit | Homebrew, Chocolatey and signed APT/DNF packages and their install/update/remove workflows |
 | Instance updates, backup and recovery | Explicit local macOS app replacement/storage review and existing stopped-node snapshot primitives | Provider-aware personal backup/recovery, package-manager ownership and complete update/uninstall workflows |
@@ -2721,6 +2721,30 @@ call assertions pass. This is a focused real-interface R&D rehearsal; no
 exhaustive suite, release qualification, clean-machine test or public publication
 was performed. Core and Shell source remain unchanged through `4d95ce35`.
 
+### Safari display and same-tab recovery follow-up (2026-10-15)
+
+With the Mac unlocked, native Safari controls became available again. The
+preserved `89967cd1` app/home reopened at its plain loopback origin using the
+existing browser binding and rendered both saved exchanges. The setup wizard,
+its close confirmation, and the restored conversation agreed between native
+accessibility observations and screenshots. The earlier blank page and stale
+setup dialog were not reproduced; their original cause remains unproven.
+
+A native Stop/Open cycle paused command authority and then restored it in the
+same Safari tab without navigation, reload or another pairing link. This was a
+display/reconnection check of the preserved older candidate: its profile-unavailable
+projection remained, the loopback model fixture was not restarted, and no new
+conversation was submitted. It does not validate later source changes or replace
+the current installed workflow rehearsal.
+
+Cleanup returned the instance to `prepared` with no registered service or held
+runtime locks. Storage, installation identity, port and both existing browser
+bindings matched the prior stopped snapshot. The one temporary tab closed and
+all 15 pre-existing Safari tabs remained. Content-free comparisons and screenshots
+are recorded in `safari-display-followup-result.json` under
+`/private/tmp/branespace-v2-integrated-20261015`. No product source change,
+exhaustive suite or release qualification was part of this follow-up.
+
 ### Portable Linux Python input — R&D checkpoint (2026-10-15)
 
 The previous Linux test image supplies a system-built Python whose extension
@@ -3381,6 +3405,99 @@ The corrected installed recovery failure above is not counted as a pass.
 Neither these container checks nor a user-manager restart prove physical
 login/logout, reboot, sleep/wake or release eligibility.
 
+## Workspace interaction during recovery — R&D checkpoint (2026-10-15)
+
+The installed `192f5ede` Linux failure was narrowed to Send remaining clickable
+while command authority was reconnecting. A closed diagnostic trace observed
+`runControls.source.refresh()` reject `state_unavailable` before any controls
+request was sent. Automatic recovery then read both controls endpoints with
+HTTP 200 about one second later. No eleventh turn was admitted; ten earlier
+synthetic turns had completed. This was a pre-admission UI race, separate from
+the intermittent accepted first-turn preparation failure tracked above.
+
+Source checkpoint `79c60613` makes the mounted bundled workspace `inert` whenever
+command authority is not active. Native browser interaction pauses while the
+existing view, draft and selected profile remain mounted. The existing command
+checks and active-transition refresh remain authoritative. Recovery does not
+submit a draft, grant permission or replay an external effect. This implements
+ADR-162's existing recovery behavior without changing its authority boundary.
+
+Focused validation used these commands from `shell/web` with the existing Node
+runtime at `/private/tmp/branespace-portability-20261014/build-tools/bin/node`:
+
+```sh
+node node_modules/vitest/vitest.mjs run --environment jsdom \
+  src/host/workspace/composition/WorkspaceChrome.interaction.test.tsx \
+  src/bootstrap/runControlsState.test.ts \
+  src/modules/agentic/turns/runControls.interaction.test.ts
+node node_modules/vitest/vitest.mjs run --environment jsdom \
+  src/host/workspace/composition/ShellCompositionWorkspace.interaction.test.tsx
+node node_modules/typescript/bin/tsc --noEmit
+```
+
+The 47 plus 10 tests and type check passed. The three strengthened authority
+regressions failed before the change and pass afterward, including retained
+view/draft/profile, locked and suspended states, revoked grants, and no automatic
+submission. A stale tooltip expectation also failed on a clean `1e4498a9` source
+export; its assertion was corrected to the existing “Spatial unavailable” copy.
+Scoped structure checks and `git diff --check` passed. jsdom's existing unimplemented
+`scrollTo` notices remain unrelated to these assertions.
+
+Diagnostic outputs are retained under
+`/private/tmp/branespace-run-controls-20261015`. The original three-turn failure
+home was copied before later probes; those probes recorded every additional
+synthetic turn. Test-driver mistakes (multiline transport validation, the fetch
+receiver, and observer realm) are preserved separately from the reproduced
+product race. The fix's source-matched disposable pair is prepared under
+`/private/tmp/branespace-recovery-fixed-20261015`; it is not a canonical release
+artifact or qualification record.
+
+The installed `79c60613` Core/Shell pair passed a focused native Firefox check
+on Debian 13/aarch64. During Stop/Resume, the mounted workspace became natively
+inert: Send was excluded from pointer hit testing, focus left the workspace, and
+an actual WebDriver Return key admitted no turn. Recovery restored the same
+mounted view, composer and exact unsent draft. It did not submit automatically.
+The next explicit Send completed normally. Restarting the actual test user
+manager repeated the inert/active transition, changed the service PID, retained
+the same browser binding and draft without page navigation, and allowed another
+explicit Send. This is a user-manager restart, not a physical reboot.
+
+The fresh full workflow preceding that focused check completed database choice,
+pairing and all five onboarding steps, but its first accepted turn failed before
+dispatch. Its closed diagnostic identifies mounted computer-resource declaration
+drift, separate from the fixed Send race; the differing field remains under
+investigation. The original failed turn and a stopped baseline copy are retained.
+The focused recovery check explicitly opened a separate conversation, completed
+three new turns, and left the failed turn unchanged. It is therefore focused
+recovery evidence, not a passing fresh integrated installation workflow.
+
+`recovery-focused-v1-result.json` and `recovery-focused-v1-cleanup.json` record the
+observations. Read-back found three completed turns and the preserved failed turn,
+SQLite integrity `ok`, unchanged instance identity/port/storage, no registered
+test service or saved selection, no held runtime locks, and no remaining test
+Core, Shell, browser or model process. The exact installed pair had no Core source
+overlay; its earlier application-preparation receipt is retained only as baseline
+provenance for the changed disposable copy. No release qualification was run.
+
+The native coordinator was run with
+`.venv/bin/python -I -B /private/tmp/branespace-recovery-fixed-20261015/run_focused.py`;
+its bounded wrapper invokes the installed interpreter as the container's existing
+non-administrator account and restarts only that test account's user manager.
+
+Two subsequent fresh-home diagnostics retained the installed artifacts and
+inserted a disposable Core-child observation wrapper, preserving the original
+resource checks and exceptions. The first reached model dispatch but exceeded
+the browser response deadline while global tracing remained enabled. The second
+removed global tracing after attaching a narrow provider observer and completed
+database choice, all onboarding permissions and the first conversation. Neither
+reproduced declaration drift, so no differing field or correction is yet proven.
+Stopped read-back found one completed turn in each diagnostic home; the first
+browser deadline remains a failed test despite its later durable completion.
+These instrumented runs do not replace the uninstrumented installation gate.
+Results and cleanup observations are under
+`/private/tmp/branespace-linux-declaration-20261015`. The container was stopped
+after retaining both homes and verifying released locks and database integrity.
+
 ## Remaining work
 
 1. Repeat the installed permission/conversation workflow on a clean machine.
@@ -3391,8 +3508,9 @@ login/logout, reboot, sleep/wake or release eligibility.
    R&D. Source-matched v2 app assembly, conversation, background handoff and idle
    recovery now pass in disposable installed integration. Full onboarding
    permission completion and persistence across a normal restart also pass in
-   Chrome. The expanded legal profile, complete release assembly and Safari
-   display investigation remain separate.
+   Chrome. Safari's same-tab display/reconnection follow-up also passes; the
+   original display anomaly was not reproduced and its cause remains unproven.
+   The expanded legal profile and complete release assembly remain separate.
 2. Test actual sleep/wake and logout/reboot, and extend repair coverage beyond
    idle-instance crash recovery. Complete the approved download path with real Mac
    signed release assembly, release publication and an integrated rehearsal.
@@ -3412,11 +3530,12 @@ login/logout, reboot, sleep/wake or release eligibility.
    full onboarding, explicit permissions and conversation. Automatic reconnection
    and another conversation after both Core-child and supervisor restarts now
    pass without page navigation. Investigate the separately observed intermittent
-   first-turn preparation failure. The desktop CLI now selects Linux's existing
-   user service, and browser conversations survive enrollment and Stop/Resume.
-   The later user-manager restart recovered service/binding authority but exposed
-   a Run controls read failure before Send. Resolve that issue and finish the
-   complete Linux desktop workflow, launcher, publication and qualification inputs.
+   first-turn preparation failure, now narrowed to mounted resource declaration
+   drift. The desktop CLI now selects Linux's existing user service. The Run
+   controls race is fixed, and focused installed Stop/Resume and user-manager
+   restart checks preserve unsent drafts and permit the next explicit conversation
+   without replay or page navigation. Finish a fresh complete Linux desktop
+   workflow, launcher, publication and qualification inputs.
    The approved v2 compatibility implementation still needs integrated platform
    evidence and qualification.
 4. Homebrew, Chocolatey and signed APT/DNF distributions sharing installation behavior.
