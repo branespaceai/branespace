@@ -210,11 +210,15 @@ export class SpatialChrome {
     setUiTooltip(this.mode, label);
   }
 
-  placeRelatedStatus(inReaderFooter = false): void {
+  placeRelatedStatus(): void {
     const railOnly = !this.#fullSpatial && !!this.composer?.parentElement &&
       (this.field.hidden || this.root.dataset.readerLayout === "ambient");
-    this.relatedReads?.place(this.root.hidden || railOnly ? undefined :
-      inReaderFooter ? this.readerSemanticFooter : this.relatedStatusAnchor);
+    if (this.#fullSpatial) {
+      if (this.relatedStatusAnchor.parentElement !== this.root) this.root.append(this.relatedStatusAnchor);
+    } else if (this.relatedStatusAnchor.previousElementSibling !== this.readerSemanticFilter) {
+      this.readerSemanticFilter.after(this.relatedStatusAnchor);
+    }
+    this.relatedReads?.place(this.root.hidden ? undefined : this.relatedStatusAnchor);
     // A collapsed rail cannot contain a readable pending-source disclosure.
     const dockPending = railOnly && this.root.dataset.sourcePending === "true";
     this.alternative.classList.toggle("spatial-alternative--docked", dockPending);

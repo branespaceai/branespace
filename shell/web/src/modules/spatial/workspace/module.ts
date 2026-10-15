@@ -235,8 +235,9 @@ class SpatialFallbackController implements Disposable {
     });
     this.#records.mount(this.chrome.toolbar, this.chrome.root,
       this.chrome.readerContextualLayer, () => this.scheduleLayout());
-    // Keep view controls first, followed by feedback, relevance, and progress.
-    this.chrome.toolbar.append(this.#feedbackVisibility.control, this.chrome.readerSemanticFilter, this.chrome.relevanceLoading);
+    // Keep related-item details directly below the relevance slider.
+    this.chrome.toolbar.append(this.#feedbackVisibility.control, this.chrome.readerSemanticFilter,
+      this.chrome.relatedStatusAnchor, this.chrome.relevanceLoading);
     this.ensureDomainRecordCatalog();
     this.#perspective.mount(this.#abort.signal);
     const signal = this.#abort.signal;

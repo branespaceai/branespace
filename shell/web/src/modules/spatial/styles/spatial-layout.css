@@ -130,7 +130,12 @@
 .spatial-related-status-anchor {
   position: absolute; top: .5rem; left: .5rem; z-index: 12; pointer-events: auto;
 }
-.spatial-reader-semantic-footer > .related-read-status-button { flex: none; }
+.spatial-toolbar > .spatial-related-status-anchor {
+  position: static; display: flex; flex: none; justify-content: center; width: 36px;
+}
+.spatial-toolbar > .spatial-related-status-anchor:not(:has(.related-read-status-button:not([hidden]))) {
+  display: none;
+}
 .spatial-control__glyph,
 .spatial-reader-semantic-filter { display: none; }
 .spatial-reader-semantic-filter[hidden] { display: none !important; }

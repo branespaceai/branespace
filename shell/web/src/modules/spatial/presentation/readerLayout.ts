@@ -517,7 +517,7 @@ export class SpatialReaderLayout {
       focused.focus({ preventScroll: true });
     this.chrome.readerSemanticFooter.style.gridColumn = "1 / -1";
     this.chrome.readerSemanticFooter.hidden = false;
-    this.chrome.placeRelatedStatus(true);
+    this.chrome.placeRelatedStatus();
     const hasContinuation = this.callbacks.hasMessageContinuation() ||
       this.callbacks.hasDomainRecordContinuation();
     const countText = (candidates.length === loadedCount

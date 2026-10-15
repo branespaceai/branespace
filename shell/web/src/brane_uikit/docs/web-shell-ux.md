@@ -655,6 +655,9 @@ view through background refreshes and spatial-mode round trips. Before the first
 real results, the toggle explains that particles will appear automatically.
 Pending-source and recovery controls remain reachable above the composer while
 the particle field is collapsed.
+The related-items info button stays in the left rail directly below the relevance
+slider, including while the particle field is collapsed. Its tooltip and details
+dialog remain available without adding a row above the composer.
 A compact circular indicator reports active relevance work, with a status tooltip
 available on hover and keyboard focus. Use indeterminate progress while the owner
 does not supply numeric completion; do not invent a percentage.

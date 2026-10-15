@@ -18,7 +18,7 @@
 .related-read-status-fallback { display: flex; justify-content: flex-start; }
 .related-read-status-fallback[hidden], .related-read-status-button[hidden] { display: none !important; }
 .related-read-status-button {
-  width: 2rem; height: 2rem; min-width: 2rem; padding: .35rem; flex: none;
+  width: 2rem; height: 2rem; min-width: 2rem; min-height: 2rem; padding: .35rem; flex: none;
   border-radius: 50%; color: var(--br-text-muted); pointer-events: auto;
 }
 .related-read-status-details { display: grid; gap: 1rem; }

@@ -574,7 +574,7 @@
   box-shadow: none;
 }
 
-.product-shell .spatial-enhancement:not(.spatial-enhancement--full) .spatial-toolbar > :not(.spatial-heading):not(.spatial-control--primary):not(.spatial-relevance-permissions):not(.spatial-status):not(.spatial-renderer-loading):not(.domain-record-create-menu):not(.spatial-feedback-hidden):not(.spatial-reader-semantic-filter):not(.spatial-reader-toggle):not(.spatial-relevance-loading) {
+.product-shell .spatial-enhancement:not(.spatial-enhancement--full) .spatial-toolbar > :not(.spatial-heading):not(.spatial-control--primary):not(.spatial-relevance-permissions):not(.spatial-status):not(.spatial-renderer-loading):not(.domain-record-create-menu):not(.spatial-feedback-hidden):not(.spatial-reader-semantic-filter):not(.spatial-reader-toggle):not(.spatial-relevance-loading):not(.spatial-related-status-anchor) {
   display: none;
 }
 
@@ -757,10 +757,6 @@
     bottom: auto;
     grid-column: 1;
     grid-row: 1 / -1;
-  }
-
-  .product-shell .spatial-enhancement[data-reader-layout="grid"]:not(.spatial-enhancement--full) .spatial-related-status-anchor {
-    left: 64px;
   }
 
   .product-shell .spatial-enhancement[data-reader-layout="grid"]:not(.spatial-enhancement--full) .spatial-reader-semantic-filter {
