@@ -215,3 +215,29 @@ class DesktopDependencyPreparationTests(unittest.TestCase):
         (site / "RECORD").write_text("../../../outside,sha256=x,1\ndemo.dist-info/RECORD,,\n")
         with self.assertRaisesRegex(ReleaseValidationError, "external payload"):
             dependencies.remove_console_wrappers(self.root)
+
+    def test_console_cleanup_removes_linux_relative_aliases_without_removing_interpreter(self):
+        scripts = self.root / "bin"
+        scripts.mkdir()
+        (scripts / "python3.14").write_bytes(b"interpreter")
+        (scripts / "python").symlink_to("python3.14")
+        (scripts / "pydoc3.14").write_bytes(b"wrapper")
+        (scripts / "pydoc3").symlink_to("pydoc3.14")
+        info = self.root / "lib/python3.14/site-packages/demo.dist-info"
+        info.mkdir(parents=True)
+        record = info / "RECORD"
+        record.write_text("../../../bin/pydoc3,,\ndemo.dist-info/RECORD,,\n")
+        dependencies.remove_console_wrappers(self.root)
+        self.assertEqual([p.name for p in scripts.iterdir()], ["python3.14"])
+        self.assertEqual((scripts / "python3.14").read_bytes(), b"interpreter")
+        self.assertEqual(record.read_text(), "demo.dist-info/RECORD,,\n")
+
+    def test_console_cleanup_refuses_an_alias_outside_the_runtime_scripts(self):
+        scripts = self.root / "bin"
+        scripts.mkdir()
+        outside = self.root / "keep"
+        outside.write_bytes(b"unchanged")
+        (scripts / "tool").symlink_to("../keep")
+        with self.assertRaisesRegex(ReleaseValidationError, "alias escapes"):
+            dependencies.remove_console_wrappers(self.root)
+        self.assertEqual(outside.read_bytes(), b"unchanged")

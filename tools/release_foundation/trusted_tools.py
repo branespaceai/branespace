@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import os
 import stat
+import sys
 from pathlib import Path
 
 from tools.release_foundation.errors import ReleaseValidationError
@@ -27,13 +28,15 @@ def trusted_git_executable() -> str:
         status = TRUSTED_GIT.lstat()
     except OSError as exc:
         raise ReleaseValidationError("trusted system Git is unavailable") from exc
-    restricted = getattr(stat, "SF_RESTRICTED", 0)
+    # Python exposes the constant on Linux too, but st_flags is platform-specific.
+    # Keep macOS's protected-file requirement; Unix ownership/mode checks apply below.
+    restricted = getattr(stat, "SF_RESTRICTED", 0) if sys.platform == "darwin" else 0
     if (
         not stat.S_ISREG(status.st_mode)
         or status.st_uid != 0
         or stat.S_IMODE(status.st_mode) & 0o022
         or not stat.S_IMODE(status.st_mode) & 0o111
-        or (restricted and not status.st_flags & restricted)
+        or (restricted and not getattr(status, "st_flags", 0) & restricted)
     ):
         raise ReleaseValidationError("trusted system Git has an unsafe filesystem identity")
     return str(TRUSTED_GIT)

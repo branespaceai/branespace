@@ -13,13 +13,13 @@ import platform
 import plistlib
 import re
 import shutil
-import stat
 from dataclasses import dataclass
 from pathlib import Path
 
 from tools.release_foundation.bundle_io import read_regular_input
 from tools.release_foundation.errors import ReleaseValidationError
-from tools.release_foundation.process import run_captured_process_result
+from tools.web_shell.native.commands import run_step as run_step
+from tools.web_shell.native.runtime_files import private_tree as private_tree
 
 PYTHON_URL = "https://www.python.org/ftp/python/3.14.5/python-3.14.5-macos11.pkg"
 PYTHON_SHA256 = "b28a8dc33c456dd06c97024697d63ca916cfb494594c06fa3e4ef4d41fa82335"
@@ -145,49 +145,6 @@ class DeveloperID:
             raise ReleaseValidationError("signed code lacks hardened runtime or secure timestamp")
 
 
-def run_step(
-    command: list[str],
-    *,
-    workspace: Path,
-    label: str,
-    timeout: float = 180,
-    user_keychain: bool = False,
-) -> bytes:
-    """Bound execution and retain private diagnostics, including failed steps."""
-    if user_keychain and command[0] != "/usr/bin/codesign":
-        raise ReleaseValidationError("only native signing may use the operator's Keychain home")
-    state = workspace / "progress.json"
-    state.write_text(json.dumps({"phase": label, "state": "running"}) + "\n")
-    state.chmod(0o600)
-    try:
-        result = run_captured_process_result(
-            command,
-            cwd=workspace,
-            environment={
-                # Runtime probes remain isolated; codesign needs the existing
-                # user's Keychain search list, without inheriting other variables.
-                "HOME": str(Path.home() if user_keychain else workspace),
-                "PATH": "/usr/bin:/bin:/usr/sbin:/sbin",
-                "LANG": "C",
-            },
-            timeout_seconds=timeout,
-            label=label,
-            maximum_stdout_bytes=1024 * 1024,
-            maximum_stderr_bytes=1024 * 1024,
-            child_umask=0o077,
-        )
-        log = workspace / (label + ".log")
-        log.write_bytes(result.stdout + result.stderr)
-        log.chmod(0o600)
-        if result.returncode:
-            raise ReleaseValidationError(f"{label} failed; see the private preparation log")
-    except BaseException:
-        state.write_text(json.dumps({"phase": label, "state": "failed"}) + "\n")
-        raise
-    state.write_text(json.dumps({"phase": label, "state": "passed"}) + "\n")
-    return result.stdout
-
-
 def extract_python(package: Path, *, workspace: Path, runtime: Path) -> None:
     contents = read_regular_input(package, label="PSF Python installer")
     if hashlib.sha256(contents).hexdigest() != PYTHON_SHA256:
@@ -244,21 +201,6 @@ def extract_python(package: Path, *, workspace: Path, runtime: Path) -> None:
     # Retain the installer's complete license notice as well as stdlib/framework licenses.
     shutil.copyfile(expanded / "Resources/License.rtf", runtime / "PYTHON-INSTALLER-LICENSE.rtf")
     private_tree(runtime)
-
-
-def private_tree(root: Path) -> None:
-    for path in (root, *sorted(root.rglob("*"))):
-        info = path.lstat()
-        if stat.S_ISLNK(info.st_mode):
-            target = Path(os.readlink(path))
-            if target.is_absolute() or not path.resolve(strict=True).is_relative_to(root):
-                raise ReleaseValidationError("runtime link escapes the prepared tree")
-        elif stat.S_ISDIR(info.st_mode):
-            path.chmod(0o700)
-        elif stat.S_ISREG(info.st_mode) and info.st_nlink == 1:
-            path.chmod(0o700 if info.st_mode & 0o111 else 0o600)
-        else:
-            raise ReleaseValidationError("runtime contains an unsupported filesystem entry")
 
 
 def dependency_names(output: bytes) -> set[str]:

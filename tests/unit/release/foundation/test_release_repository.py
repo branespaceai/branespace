@@ -6,9 +6,11 @@ import subprocess
 import tempfile
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import patch
 
 from tools.release_foundation import repository as repository_support
+from tools.release_foundation import trusted_tools
 from tools.release_foundation.errors import ReleaseValidationError
 from tools.release_foundation.repository import verify_exact_pinned_worktree
 from tools.release_gate_runner.execution import sanitized_environment
@@ -18,6 +20,46 @@ from tools.release_support import archives, external_tests, identity, inputs
 from tools.release_support import audit as release_audit
 
 _GIT = "/usr/bin/git"
+
+
+class TrustedGitPlatformTests(unittest.TestCase):
+    def test_linux_keeps_unix_checks_without_requiring_macos_stat_flags(self):
+        status = SimpleNamespace(st_mode=stat.S_IFREG | 0o755, st_uid=0)
+        with (
+            patch.object(trusted_tools.sys, "platform", "linux"),
+            patch.object(Path, "lstat", return_value=status),
+        ):
+            self.assertEqual(trusted_tools.trusted_git_executable(), _GIT)
+
+    def test_macos_still_requires_the_protected_file_flag(self):
+        for flags in (None, 0, stat.SF_RESTRICTED):
+            status = SimpleNamespace(st_mode=stat.S_IFREG | 0o755, st_uid=0)
+            if flags is not None:
+                status.st_flags = flags
+            with (
+                patch.object(trusted_tools.sys, "platform", "darwin"),
+                patch.object(Path, "lstat", return_value=status),
+            ):
+                if flags == stat.SF_RESTRICTED:
+                    self.assertEqual(trusted_tools.trusted_git_executable(), _GIT)
+                else:
+                    with self.assertRaises(ReleaseValidationError):
+                        trusted_tools.trusted_git_executable()
+
+    def test_linux_does_not_admit_unowned_writable_nonexecutable_or_linked_git(self):
+        for mode, uid in (
+            (stat.S_IFREG | 0o755, 501),
+            (stat.S_IFREG | 0o775, 0),
+            (stat.S_IFREG | 0o644, 0),
+            (stat.S_IFLNK | 0o777, 0),
+        ):
+            status = SimpleNamespace(st_mode=mode, st_uid=uid)
+            with (
+                patch.object(trusted_tools.sys, "platform", "linux"),
+                patch.object(Path, "lstat", return_value=status),
+                self.assertRaises(ReleaseValidationError),
+            ):
+                trusted_tools.trusted_git_executable()
 
 
 class ExactReleaseRepositoryTests(unittest.TestCase):

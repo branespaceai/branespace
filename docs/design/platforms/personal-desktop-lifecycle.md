@@ -2909,6 +2909,80 @@ container was removed. Application dependency/CA assembly, installed desktop
 integration and qualification remain separate; no Core/Shell bytes, canonical
 compatibility lock or final release artifact changed.
 
+### Automated Linux application assembly — R&D checkpoint (2026-10-15)
+
+`tools.web_shell.linux.application_runtime` now combines an explicitly selected
+Python preparation record, the exact local wheel closure and pinned starter
+plugin sources. Its inputs include `--python-base`, the caller's expected
+preparation SHA-256, `--wheelhouse`, `--dependency-lock`, repeated
+`--plugin-source ROOT COMMIT CATALOG`, and fresh workspace/output paths. It
+performs no downloads, instance setup, service registration or qualification.
+The base record now binds its retained provenance inventory as well as runtime
+bytes. Application assembly keeps those notices and the original input blockers.
+
+The shared dependency installer handles relative Linux console aliases while
+retaining exact installed RECORD checks. Common command execution and private
+runtime-tree checks now live under `tools/web_shell/native`, with existing macOS
+consumers unchanged. The system-Git validator applies macOS filesystem flags
+only on macOS; Linux still requires root-owned, non-writable, executable regular
+`/usr/bin/git`. All native images are inspected, including NumPy extensions with
+no versioned requirements. Relative bundled-library paths are preserved; missing,
+escaping or unexpected external libraries fail. The observed system zlib,
+resolver, libc and C++ libraries remain explicit installer prerequisites, not
+bundled libraries or an inferred support guarantee.
+
+The real offline Debian 13/aarch64 command passed with 38 pinned packages,
+94 ELF images and 13,605 runtime inventory entries. TLS loaded the exact bundled
+CA roots with hostname verification enabled. Runtime/dependency probes passed
+before and after relocation and again at the final path with the builder's
+`/usr/local` Python inaccessible to the unprivileged test user. The SQL Server
+manager is the bundled unixODBC derivative; no vendor driver or external database
+connection was exercised.
+
+A second disposable application path combined this runtime, its Linux starter
+catalog and source-matched Core/Shell inputs from
+`89967cd14f42b42fad474ec23b515c3368ecc02f`. Existing v2 release verification passed
+without creating a home. The installed HTTP rehearsal then explicitly selected
+SQLite for its disposable home, paired and renewed a client binding, recovered
+from an idle Core-child crash in 4.588 seconds, and renewed the same binding after
+a complete supervisor stop/start without new pairing. Wrong-Origin renewal was
+refused, the stopped database passed integrity checking, and both runtime
+inventories remained unchanged.
+
+This is HTTP-client evidence, not browser IndexedDB/UI or native service-login
+qualification. The artifact parser still has only the Safari observation format.
+The private fixture therefore retains the actual, unexercised Mac Safari
+coordinate and original Mac Node/npm build evidence; neither is relabeled as a
+Linux observation. Native Firefox 153.5.0esr was measured separately but was not
+substituted into that contract or exercised through the UI. The macOS-only
+desktop CLI wrapper also remains separate from this generic installed-runtime
+rehearsal. Extending the v2 browser-evidence format and Linux desktop entrypoint
+is still required for a complete Linux installation experience.
+
+The focused command passed 85 tests:
+
+```sh
+.venv/bin/python -m unittest \
+  tests.unit.release.linux_runtime.test_application_runtime \
+  tests.unit.release.linux_runtime.test_python_runtime \
+  tests.unit.release.linux_runtime.test_python_archive \
+  tests.unit.release.linux_runtime.test_odbc_wheel \
+  tests.unit.release.web_shell_distribution.test_desktop_dependencies \
+  tests.unit.release.web_shell_distribution.test_desktop_runtime \
+  tests.unit.release.foundation.test_release_repository -q
+```
+
+Ruff, diff, eight scoped structure checks and their parent-directory budgets passed.
+Inventory-only discovery validated 18,890 test identities in 1,632 modules;
+full product suites were not run.
+Preparation failures and their corrections, installed HTTP results, source
+comparisons and the case-preserving runtime archive are retained under
+`/private/tmp/branespace-linux-application-20261015`. The disposable container
+was removed after its processes stopped. The upstream malformed CRT declaration,
+redistribution-policy approval, complete legal closure, OS-range qualification,
+native browser/login coverage and public release remain separate. No canonical
+compatibility lock or final release artifact was rebuilt.
+
 ## Remaining work
 
 1. Repeat the installed permission/conversation workflow on a clean machine.
@@ -2932,7 +3006,10 @@ compatibility lock or final release artifact changed.
    with all 38 selected dependencies now passes targeted native/CLI checks in
    Debian 13 and AlmaLinux 8. ODBC preparation now has an automated, tested wheel
    path; CPython extraction/normalization now passes through its automated
-   preparation command. Complete application runtime assembly remains.
+   preparation command. Automated application assembly and source-matched v2
+   installed HTTP recovery now pass with builder Python inaccessible. The
+   Safari-only artifact observation format and macOS-only desktop CLI wrapper
+   still need their Linux paths before native browser/setup completion.
    The approved v2 compatibility implementation still needs integrated platform
    evidence and qualification.
 4. Homebrew, Chocolatey and signed APT/DNF distributions sharing installation behavior.

@@ -134,6 +134,9 @@ class LinuxPythonRuntimeTests(unittest.TestCase):
             (self.output / "provenance/licenses/LICENSE.cpython.txt").read_bytes(), b"Exact notice"
         )
         self.assertEqual(report["files"], python_archive.runtime_inventory(self.output / "runtime"))
+        self.assertEqual(
+            report["provenance_files"], python_archive.runtime_inventory(self.output / "provenance")
+        )
         self.assertEqual(len(report["probes"]), 2)
         self.assertIn("relocated payload", report["probes"][1]["prefix"])
         self.assertEqual(

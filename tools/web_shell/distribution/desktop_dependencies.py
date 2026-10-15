@@ -6,6 +6,7 @@ import csv
 import hashlib
 import io
 import json
+import os
 import zipfile
 from collections.abc import Mapping
 from email import policy
@@ -20,7 +21,8 @@ from tools.release_foundation.python_environment import (
     validate_site_packages_inventory,
 )
 from tools.release_foundation.python_wheel import LockedWheel, locked_wheel_scripts
-from tools.web_shell.distribution.macos_python import private_tree, run_step
+from tools.web_shell.native.commands import run_step
+from tools.web_shell.native.runtime_files import private_tree
 
 CERTIFI_VERSION = "2026.7.22"
 CERTIFI_SHA256 = "62f22742b58a1a33014a2b6b706588a8d7e2a88ae7bd1a6ebe8c992928483775"
@@ -178,19 +180,27 @@ def remove_console_wrappers(runtime: Path) -> None:
     """The app runs modules; remove pip's build-path-dependent convenience scripts."""
     scripts = runtime / "bin"
     removed = set()
+    wrappers = []
     for path in scripts.iterdir():
         if path.name == "python3.14":
             continue
-        if path.is_symlink() or not path.is_file() or path.stat().st_nlink != 1:
+        if path.is_symlink():
+            target = Path(os.readlink(path))
+            if target.is_absolute() or not path.resolve(strict=True).is_relative_to(scripts):
+                raise ReleaseValidationError("runtime console alias escapes its scripts directory")
+        elif not path.is_file() or path.stat().st_nlink != 1:
             raise ReleaseValidationError("pip generated an unsupported console wrapper")
-        removed.add(path.resolve())
+        removed.add(path.absolute())
+        wrappers.append(path)
+    # Validate aliases while their targets still exist, independent of directory order.
+    for path in wrappers:
         path.unlink()
     site = runtime / "lib/python3.14/site-packages"
     for record in sorted(site.glob("*.dist-info/RECORD")):
         rows = list(csv.reader(io.StringIO(record.read_text())))
         retained = []
         for row in rows:
-            target = (site / row[0]).resolve()
+            target = Path(os.path.abspath(site / row[0]))
             if target in removed:
                 continue
             if not target.is_relative_to(site):

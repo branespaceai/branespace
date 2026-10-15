@@ -14,6 +14,7 @@ from unittest.mock import patch
 
 from tools.release_foundation.errors import ReleaseValidationError
 from tools.web_shell.distribution import desktop_runtime, macos_python
+from tools.web_shell.native import commands
 
 
 class DesktopRuntimePreparationTests(unittest.TestCase):
@@ -119,7 +120,7 @@ class DesktopRuntimePreparationTests(unittest.TestCase):
 
     def test_keychain_home_is_available_only_to_codesign(self):
         result = SimpleNamespace(returncode=0, stdout=b"ok", stderr=b"")
-        with patch.object(macos_python, "run_captured_process_result", return_value=result) as run:
+        with patch.object(commands, "run_captured_process_result", return_value=result) as run:
             macos_python.run_step([sys.executable, "-V"], workspace=self.root, label="isolated")
             self.assertEqual(run.call_args.kwargs["environment"]["HOME"], str(self.root))
             macos_python.run_step(

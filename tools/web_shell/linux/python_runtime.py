@@ -235,6 +235,7 @@ def prepare_python(archive: Path, *, notices: NoticeInputs, workspace: Path, out
         "changed_paths": sorted(changed),
         "tools": tools,
         "probes": [first_probe, last_probe],
+        "provenance_files": runtime_inventory(relocated / "provenance"),
         "files": files,
         "limits": [
             "Measured native requirements do not repair upstream claims or qualify an OS range.",

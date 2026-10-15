@@ -80,14 +80,13 @@ def inspect_elf(path: Path, *, workspace: Path, label: str) -> dict[str, object]
         label=label + "-versions",
     ).decode("utf-8")
     needed = re.findall(r"\(NEEDED\).*Shared library: \[([^\]]+)\]", dynamic)
-    if not needed or len(needed) != len(set(needed)) or "Version needs section" not in versions:
+    version_needs = versions.partition("Version needs section")[2]
+    if len(needed) != len(set(needed)):
         raise ReleaseValidationError("native dependency lacks unambiguous ELF requirements")
     return {
         "sha256": hashlib.sha256(raw).hexdigest(),
         "needed": sorted(needed),
-        "versions": sorted(
-            set(re.findall(r"Name: ([^\s]+)", versions.split("Version needs section", 1)[1]))
-        ),
+        "versions": sorted(set(re.findall(r"Name: ([^\s]+)", version_needs))),
         "search_paths": re.findall(r"\((?:RUNPATH|RPATH)\).*\[([^\]]*)\]", dynamic),
         "sonames": re.findall(r"\(SONAME\).*Library soname: \[([^\]]+)\]", dynamic),
     }
