@@ -3053,6 +3053,70 @@ failure diagnostics are retained under
 temporary local image were removed after verification. The user's development
 home and PyCharm runtime were not used or stopped.
 
+### Installed Linux Firefox setup and recovery — R&D checkpoint (2026-10-15)
+
+A disposable installed application assembled from Core/Shell commit
+`b2264f457591d18ecd8b5e16bb197432b5da4780` passed seven real-browser checks on
+Debian 13/aarch64, Python 3.14.8 and Firefox 153.5.0esr. It ran as uid/gid 65534
+with external networking disconnected and builder Python inaccessible. The
+installed runtime contained all 38 selected dependencies. The Linux test fixture
+retained every non-manifest Shell payload and the actual Mac Node/npm build
+receipt byte-for-byte; its narrow compatibility inputs are disposable R&D
+inputs, not qualified support bounds.
+
+The browser displayed all five storage choices, explicitly created a SQLite
+home, and completed normal browser pairing with a non-extractable IndexedDB key.
+Page refresh restored the same binding. After an idle Core-child crash, browser
+navigation recovered the same instance and binding. A full supervisor stop/start
+followed by browser navigation also preserved the binding, installation identity,
+origin and storage configuration without issuing another pairing credential.
+Stopped-instance SQLite integrity was `ok`. These checks establish reconnection
+after navigation; automatic recovery without navigation was not established.
+
+The passing command was:
+
+```sh
+docker exec --user 65534:65534 --workdir /tmp \
+  --env HOME=/tmp/linux-shell-rd --env PYTHONDONTWRITEBYTECODE=1 \
+  branespace-linux-shell-rd-20261015 \
+  '/tmp/linux shell app/runtime/bin/python3.14' -I -B \
+  /tmp/linux-shell-rd/installed_browser_probe.py browser-fifth
+```
+
+The subsequent `onboarding-sixth onboarding` run used the same command prefix
+and a loopback-only model protocol fixture. Model discovery and selection worked,
+but **Save and review permissions** failed while publishing the bounded runtime
+generation. A normal runtime-loader diagnostic identified only Local Linux
+Computer Provider 0.1.0 as `failed_entrypoint`; the other activated runtimes
+loaded. Its native admission explicitly requires Python 3.14.7 and kernel
+7.0.12-linuxkit, while this installed candidate uses Python 3.14.8 and kernel
+7.0.14-linuxkit. A direct admission probe reproduced
+`LocalLinuxProviderUnavailableError`. Its separate private CPython launcher
+recognition still passed. No provider admission was bypassed and no command
+execution was attempted through the unavailable provider.
+
+Full onboarding permission completion and a conversation therefore remain
+unproven on this candidate. The next slice is a separately tested Linux
+computer-provider admission update, followed by the same installed browser
+scenario. The Shell's v2 compatibility policy does not itself waive this
+provider's independent admission checks.
+
+Initial assembly failures came from disposable fixture permissions: Git-tracked
+file modes had been changed before verification. Restoring the exact tracked
+modes made application assembly pass. Browser-harness selector and model-fetch
+expectation errors were also corrected after preserving their failure records.
+The installed application source was unchanged throughout the browser runs.
+
+Results, input digests, failure diagnostics and the final R&D harness are retained
+under `/private/tmp/branespace-linux-shell-20261015`; `summary.json` separates the
+seven passing checks from the onboarding blocker. Browser and application
+processes drained after each run. The disconnected disposable container is
+retained for follow-up. The user's development home and PyCharm runtime were
+neither used nor stopped. This was a real-interface R&D investigation. No product
+suite or qualification gate was run, and no canonical compatibility lock or final
+release artifact was produced. This checkpoint changes documentation only and
+was checked with `git diff --check` and retained-result assertions.
+
 ## Remaining work
 
 1. Repeat the installed permission/conversation workflow on a clean machine.
@@ -3079,9 +3143,12 @@ home and PyCharm runtime were not used or stopped.
    preparation command. Automated application assembly and source-matched v2
    installed HTTP recovery now pass with builder Python inaccessible. The
    v2 artifact format now records Firefox accurately, and native Firefox
-   persistence/process-custody probes pass. The installed browser/setup workflow,
-   macOS-only desktop CLI wrapper and Linux publication/qualification inputs still
-   need their Linux paths before installation completion.
+   persistence/process-custody probes pass. Installed Firefox storage setup,
+   pairing, refresh and reconnection after navigation now pass. Full onboarding
+   is blocked by the Linux computer provider's older exact native admission;
+   permission completion and conversation remain unproven. The macOS-only desktop
+   CLI wrapper, Linux user-login integration and Linux publication/qualification
+   inputs still need their Linux paths before installation completion.
    The approved v2 compatibility implementation still needs integrated platform
    evidence and qualification.
 4. Homebrew, Chocolatey and signed APT/DNF distributions sharing installation behavior.
