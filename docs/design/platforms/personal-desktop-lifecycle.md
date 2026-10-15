@@ -3225,6 +3225,68 @@ The earlier intermittent `sequential_run_preparation_unavailable` failure remain
 an open investigation. No exhaustive suite, public publication, canonical repin
 or release qualification was performed.
 
+### First-turn preparation diagnostics — R&D checkpoint (2026-10-15)
+
+The preserved `provider-automatic` failure occurred before any Agent Run or
+model inference. Its accepted profile remained active at the same revision;
+its accepted limits were unchanged. The next focused fresh-home run completed
+onboarding and its first conversation, so the earlier intermittent failure is
+still unresolved. Repeated success is not an explanation of that failure.
+
+Commit `073e05e9` connects three previously silent sequential-conversation
+preparation catches to the existing content-free Run diagnostic reporter. They
+record the fixed stage, bounded Core code locations and recognized storage-port
+error categories. Initial challenge preparation now uses the same reporter
+instead of logging raw exception prose. No prompt, model input, provider path,
+credential or exception message is added to these diagnostics. Logging failure,
+including a throwing logging handler, cannot change known pre-dispatch failure
+or skip preparation cleanup. Canonical turn outcomes and retry authority are
+unchanged.
+
+The diagnostic tests were aligned with the existing storage-port error categories
+instead of expecting SQLite-specific exceptions at the application boundary.
+The focused command passed 30 tests on the Mac:
+
+```sh
+.venv/bin/python -B -m unittest \
+  tests.unit.app.services.agent_sessions.test_sequential_start_diagnostics \
+  tests.unit.app.services.agent_sessions.test_sequential_presenter_binding \
+  tests.unit.app.services.agent_sessions.test_function_tool_start_diagnostics
+```
+
+The same 30 tests also passed inside the installed Linux runtime with a declared
+source overlay. An attempted full application launch with that overlay was
+correctly rejected: the modified installed Core did not match its exact wheel.
+The failed start is retained. No release verifier was bypassed. A matching
+Core wheel and Shell were then built once from `073e05e9` as disposable R&D
+inputs, installed into another app copy, and passed the normal integrity check.
+The wheel SHA-256 is
+`84d695e496f8616cd0739931baba465e5d926199f5e873955d205790db68e44e`.
+
+That matching candidate passed 13 browser checks covering storage selection,
+pairing, onboarding, explicit permissions and the first conversation with the
+loopback model fixture. Stopped-instance integrity was `ok`; bounded diagnostics
+contained no Run failures. The focused browser command was:
+
+```sh
+docker exec --user 65534:65534 --workdir /tmp \
+  --env HOME=/tmp/linux-provider-onboarding-rd --env PYTHONDONTWRITEBYTECODE=1 \
+  branespace-linux-shell-rd-20261015 \
+  '/tmp/linux shell matched diagnostics candidate/runtime/bin/python3.14' -I -B \
+  /tmp/linux-provider-onboarding-rd/first_turn_probe.py first-turn-matched onboarding
+```
+
+Ruff, format and `git diff --check` passed. The three affected code directories
+pass the structure checker, with 7, 12 and 8 entries and maximum source-file
+lengths of 956, 963 and 983 lines respectively. Commands, hashes, failed and
+passing results, diagnostic fields and the exact R&D harness are retained under
+`/private/tmp/branespace-turn-preparation-20261015`. Test browser, Core and Shell
+processes exited. The user's development runtime and home were untouched.
+No exhaustive gate, canonical repin, public publication or qualification occurred.
+The next implementation slice is the Linux desktop CLI and existing systemd
+user-service path; the first-turn investigation remains open for the new bounded
+diagnostics to resolve on recurrence.
+
 ## Remaining work
 
 1. Repeat the installed permission/conversation workflow on a clean machine.
