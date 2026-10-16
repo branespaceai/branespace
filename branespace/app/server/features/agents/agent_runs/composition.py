@@ -36,6 +36,7 @@ from branespace.app.services.agents.runs.memory_aware import (
 )
 from branespace.app.services.extensions.management.lifecycle.admission import (
     PluginLifecycleAdmission,
+    PluginLifecycleUpdatePaused,
 )
 from branespace.app.services.extensions.runtime import (
     MountedPluginRuntime,
@@ -56,6 +57,7 @@ from branespace.kernel.domain.governance.commands import LOCAL_HTTP_COMMAND_ORIG
 from branespace.kernel.ports.agents.conversation_storage import ConversationStorageProvider
 from branespace.kernel.ports.substrate.native_stats import NativeStatsRepository
 from branespace.surfaces.http.features.agents.agent_runs.model_profiles.contracts import (
+    AgentRunCommandAdmissionPaused,
     AgentRunCommandProjection,
     AgentRunModelAuthorityEndpointOutcomeUnknown,
     AgentRunModelAuthorityEndpointRejected,
@@ -190,24 +192,29 @@ class AppAgentRunCommand:
         execution_profile: str = AGENT_RUN_EXECUTION_PROFILE,
         conversation_history_source: AgentRunConversationHistorySourceReader | None = None,
     ) -> AgentRunCommandProjection:
-        return agent_run_command_projection_from_result(
-            self._lifecycle_admission.run_agent(
-                invoke_agent_run_from_local_http,
-                home=self._app_home,
-                storage_provider=self._storage_provider,
-                authority_scope=authority_scope,
-                idempotency_key=idempotency_key,
-                agent_provider_id=agent_provider_id,
-                model_provider_id=model_provider_id,
-                model_id=model_id,
-                request_payload=request_payload,
-                plugin_source_roots=self._plugin_source_roots,
-                runtime_loading_result=current_runtime_loading_result(self._runtime_loading_result),
-                activity_sink=activity_sink,
-                execution_profile=execution_profile,
-                conversation_history_source=conversation_history_source,
+        try:
+            return agent_run_command_projection_from_result(
+                self._lifecycle_admission.run_agent(
+                    invoke_agent_run_from_local_http,
+                    home=self._app_home,
+                    storage_provider=self._storage_provider,
+                    authority_scope=authority_scope,
+                    idempotency_key=idempotency_key,
+                    agent_provider_id=agent_provider_id,
+                    model_provider_id=model_provider_id,
+                    model_id=model_id,
+                    request_payload=request_payload,
+                    plugin_source_roots=self._plugin_source_roots,
+                    runtime_loading_result=current_runtime_loading_result(
+                        self._runtime_loading_result
+                    ),
+                    activity_sink=activity_sink,
+                    execution_profile=execution_profile,
+                    conversation_history_source=conversation_history_source,
+                )
             )
-        )
+        except PluginLifecycleUpdatePaused:
+            raise AgentRunCommandAdmissionPaused() from None
 
 
 def agent_run_command_projection_from_result(
@@ -539,23 +546,26 @@ class AppMemoryAwareAgentRunCommand:
                 for selection in memory_observe
             ),
         )
-        return memory_aware_agent_run_projection_from_result(
-            self._lifecycle_admission.run_agent(
-                invoke_memory_aware_agent_run_from_local_http,
-                native_stats_repository=self._native_stats_repository,
-                storage_provider=self._storage_provider,
-                home=self._app_home,
-                authority_scope=authority_scope,
-                idempotency_key=idempotency_key,
-                request_payload=request_payload,
-                profile_plan=profile_plan,
-                agent_provider_id=agent_provider_id,
-                model_provider_id=model_provider_id,
-                model_id=model_id,
-                mounted_runtime=self._mounted_runtime,
-                plugin_source_roots=self._plugin_source_roots,
+        try:
+            return memory_aware_agent_run_projection_from_result(
+                self._lifecycle_admission.run_agent(
+                    invoke_memory_aware_agent_run_from_local_http,
+                    native_stats_repository=self._native_stats_repository,
+                    storage_provider=self._storage_provider,
+                    home=self._app_home,
+                    authority_scope=authority_scope,
+                    idempotency_key=idempotency_key,
+                    request_payload=request_payload,
+                    profile_plan=profile_plan,
+                    agent_provider_id=agent_provider_id,
+                    model_provider_id=model_provider_id,
+                    model_id=model_id,
+                    mounted_runtime=self._mounted_runtime,
+                    plugin_source_roots=self._plugin_source_roots,
+                )
             )
-        )
+        except PluginLifecycleUpdatePaused:
+            raise AgentRunCommandAdmissionPaused() from None
 
 
 def memory_aware_agent_run_projection_from_result(

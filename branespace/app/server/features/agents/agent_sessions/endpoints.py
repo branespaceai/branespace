@@ -72,6 +72,7 @@ def compose_session_endpoints(
             function_tool_endpoint=function_tool_endpoint,
             remote_catalog=None if remote_tools is None else remote_tools.catalog,
             execution=service._execution,
+            lifecycle_admission=lifecycle_admission,
         )
         if database_is_current
         else None

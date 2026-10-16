@@ -556,6 +556,8 @@ class _NormalScheduledWorkflow:
                         self.assertTrue(model.inference_entered.wait(15))
                         hold = scheduler.pause_for_update()
                         self.assertFalse(scheduler.update_pause_settled(hold))
+                        admission = client.app.state.services.agent_run_command._lifecycle_admission
+                        self.assertIsNone(admission.try_pause_for_update())
                     finally:
                         model.inference_release.set()
                 deadline = time.monotonic() + 75
@@ -578,6 +580,9 @@ class _NormalScheduledWorkflow:
                 self.assert_turn(client, session_id, turn_id, revoked=revoked)
                 if update_pause:
                     self.wait_for_update_pause(scheduler, hold)
+                    agent_hold = admission.try_pause_for_update()
+                    self.assertIsNotNone(agent_hold)
+                    admission.resume_after_update(agent_hold)
                     scheduler.resume_after_update(hold)
                 scheduler.tick()
                 self.assertEqual(model.inference_calls, expected_calls)
@@ -720,6 +725,9 @@ class _NormalScheduledWorkflow:
 
 
 class NormalSQLiteSchedulingTests(_NormalScheduledWorkflow, unittest.TestCase):
+    def test_postponed_update_during_routing_finishes_exactly_once(self):
+        self.exercise_normal_workflow(revoked=False, routed=True, update_pause=True)
+
     def test_postponed_update_allows_running_turn_to_finish_and_never_replays_it(self):
         self.exercise_normal_workflow(revoked=False, update_pause=True)
 

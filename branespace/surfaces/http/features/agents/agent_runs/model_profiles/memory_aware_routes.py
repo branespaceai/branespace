@@ -44,6 +44,7 @@ from branespace.kernel.domain.models.model_inference_authority import (
 from branespace.surfaces.http.application.dependencies import get_http_services
 from branespace.surfaces.http.application.services import HttpServices
 from branespace.surfaces.http.features.agents.agent_runs.model_profiles.contracts import (
+    AgentRunCommandAdmissionPaused,
     MemoryAwareAgentRunCommand,
     MemoryAwareAgentRunCommandProjection,
     MemoryAwareAgentRunLaneProjection,
@@ -231,6 +232,8 @@ async def post_memory_aware_agent_run(
             result_reason=result_reason,
             invocation_reason=invocation_reason,
         )
+    except AgentRunCommandAdmissionPaused:
+        raise_http_error(503, "Branespace is preparing an update. This run was not started.")
     except Exception:
         raise_http_error(503, "Memory-aware agent run endpoint is unavailable.")
 

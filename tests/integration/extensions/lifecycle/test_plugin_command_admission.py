@@ -54,6 +54,225 @@ PLUGIN_ID = "ai.branespace.fixture.provider"
 HTTP_ORIGIN = "local.http"
 
 
+class ApplicationUpdateAdmissionTests(unittest.TestCase):
+    def test_function_tool_submission_reports_bounded_unavailability_before_setup(self):
+        from types import SimpleNamespace
+
+        from branespace.app.server.features.agents.agent_sessions.function_tools import (
+            AppFunctionToolWebEndpoint,
+        )
+        from branespace.surfaces.http.features.agents.agent_sessions.function_tool_contracts import (
+            FunctionToolWebEndpointUnavailable,
+        )
+
+        gate = PluginLifecycleAdmission()
+        hold = gate.try_pause_for_update()
+        endpoint = SimpleNamespace(_lifecycle_admission=gate, require_surface=Mock())
+        with self.assertRaises(FunctionToolWebEndpointUnavailable):
+            AppFunctionToolWebEndpoint.submit(
+                endpoint,
+                session_id="unused",
+                preset_id="unused",
+                expected_revision="unused",
+                text_blocks=("fixture",),
+                computer_allowance=1,
+                delegation_lifetime_seconds=60,
+                idempotency_key="fixture",
+            )
+        endpoint.require_surface.assert_not_called()
+        gate.resume_after_update(hold)
+
+    def test_idle_hold_refuses_new_work_without_entering_commands(self):
+        gate = PluginLifecycleAdmission()
+        hold = gate.try_pause_for_update()
+        self.assertIsNotNone(hold)
+        command = Mock()
+        for operation in (gate.run_agent, gate.change_plugin):
+            with self.assertRaises(PluginLifecycleAdmissionUnavailable):
+                operation(command)
+        command.assert_not_called()
+        with self.assertRaises(PluginLifecycleAdmissionUnavailable):
+            gate.try_pause_for_update()
+        gate.resume_after_update(hold)
+        gate.run_agent(command)
+        command.assert_called_once_with()
+
+    def test_busy_probe_leaves_nested_admitted_work_usable(self):
+        reader = Mock(return_value=False)
+        gate = PluginLifecycleAdmission(has_pending_activity=reader)
+        with gate.agent_activity():
+            self.assertIsNone(gate.try_pause_for_update())
+            self.assertEqual(gate.run_agent(lambda: "continued"), "continued")
+            reader.assert_not_called()
+        hold = gate.try_pause_for_update()
+        self.assertIsNotNone(hold)
+        gate.resume_after_update(hold)
+
+    def test_plugin_change_makes_update_busy_without_waiting_or_interrupting(self):
+        gate = PluginLifecycleAdmission()
+        entered, release = Event(), Event()
+
+        def changing():
+            with gate.plugin_change():
+                entered.set()
+                self.assertTrue(release.wait(3))
+                return "completed"
+
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            change = pool.submit(changing)
+            try:
+                self.assertTrue(entered.wait(1))
+                probe = pool.submit(gate.try_pause_for_update)
+                self.assertIsNone(probe.result(timeout=0.2))
+            finally:
+                release.set()
+            self.assertEqual(change.result(timeout=1), "completed")
+
+    def test_storage_probe_and_new_agent_admission_have_one_order(self):
+        entered, release, attempting = Event(), Event(), Event()
+        command = Mock()
+
+        def read():
+            entered.set()
+            self.assertTrue(release.wait(3))
+            return False
+
+        gate = PluginLifecycleAdmission(has_pending_activity=read)
+
+        def submit():
+            attempting.set()
+            gate.run_agent(command)
+
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            probe = pool.submit(gate.try_pause_for_update)
+            try:
+                self.assertTrue(entered.wait(1))
+                submission = pool.submit(submit)
+                self.assertTrue(attempting.wait(1))
+                self.assertFalse(submission.done())
+            finally:
+                release.set()
+            hold = probe.result(timeout=1)
+            with self.assertRaises(PluginLifecycleAdmissionUnavailable):
+                submission.result(timeout=1)
+        command.assert_not_called()
+        gate.resume_after_update(hold)
+
+    def test_invalid_or_unreadable_activity_does_not_leave_a_pause(self):
+        for invalid in (None, 0, "", object(), ValueError("private fixture")):
+            with self.subTest(value=type(invalid).__name__):
+                gate = PluginLifecycleAdmission(
+                    has_pending_activity=Mock(side_effect=[invalid, False])
+                )
+                with self.assertRaises(PluginLifecycleAdmissionUnavailable) as error:
+                    gate.try_pause_for_update()
+                self.assertNotIn("private fixture", str(error.exception))
+                self.assertEqual(gate.run_agent(lambda: "available"), "available")
+                hold = gate.try_pause_for_update()
+                self.assertIsNotNone(hold)
+                gate.resume_after_update(hold)
+
+    def test_foreign_or_stale_handle_cannot_release_current_pause(self):
+        first, second = PluginLifecycleAdmission(), PluginLifecycleAdmission()
+        hold, foreign = first.try_pause_for_update(), second.try_pause_for_update()
+        for invalid in (None, object(), foreign):
+            with self.assertRaises(PluginLifecycleAdmissionUnavailable):
+                first.resume_after_update(invalid)
+        first.resume_after_update(hold)
+        later = first.try_pause_for_update()
+        with self.assertRaises(PluginLifecycleAdmissionUnavailable):
+            first.resume_after_update(hold)
+        with self.assertRaises(PluginLifecycleAdmissionUnavailable):
+            first.run_agent(lambda: self.fail("stale release admitted a command"))
+        first.resume_after_update(later)
+        second.resume_after_update(foreign)
+
+    def test_selected_queued_running_and_cancelling_turns_keep_update_busy(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            service, preset_id, revision = configured_service(Path(temporary))
+            gate = PluginLifecycleAdmission(
+                has_pending_activity=selected_agent_activity_reader(
+                    service.app_home,
+                    storage_provider=service._execution.provider,
+                )
+            )
+            turn = create_and_submit(
+                service, preset_id=preset_id, preset_revision=revision, suffix="update"
+            )
+            self.assertIsNone(gate.try_pause_for_update())
+            service.claim_next_turn(generation_id=new_worker_generation_id())
+            self.assertIsNone(gate.try_pause_for_update())
+            service.cancel_turn(
+                session_id=turn.session_id,
+                turn_id=turn.turn_id,
+                command_origin=HTTP_ORIGIN,
+                authority_scope=AUTHORITY_SCOPE,
+                idempotency_key="cancel-update",
+            )
+            self.assertIsNone(gate.try_pause_for_update())
+            self.assertEqual(
+                service.get_turn(session_id=turn.session_id, turn_id=turn.turn_id).state,
+                "cancellation_requested",
+            )
+            recovered = service.reconcile_interrupted_turns()
+            self.assertEqual(recovered.outcome_unknown_turn_ids, (turn.turn_id,))
+            hold = gate.try_pause_for_update()
+            self.assertIsNotNone(hold)
+            gate.resume_after_update(hold)
+            self.assertEqual(
+                service.get_turn(session_id=turn.session_id, turn_id=turn.turn_id).state,
+                "outcome_unknown",
+            )
+
+    def test_http_turn_is_refused_before_acceptance_and_can_be_submitted_after_resume(self):
+        from fastapi.testclient import TestClient
+
+        from branespace.app.server.features.agents.agent_sessions.composition import (
+            AppAgentSessionEndpoint,
+        )
+        from tests.integration.agents.sessions.http_session_fixtures import (
+            AUTHORIZATION,
+            PATH,
+            route_app,
+        )
+
+        with tempfile.TemporaryDirectory() as temporary:
+            service, preset, revision = configured_service(Path(temporary))
+            gate = PluginLifecycleAdmission(
+                has_pending_activity=selected_agent_activity_reader(
+                    service.app_home,
+                    storage_provider=service._execution.provider,
+                )
+            )
+            endpoint = AppAgentSessionEndpoint(
+                service=service, worker=None, lifecycle_admission=gate
+            )
+            with TestClient(route_app(endpoint)) as client:
+                created = client.post(
+                    PATH, headers={**AUTHORIZATION, "Idempotency-Key": "update-create"}, json={}
+                )
+                session_id = created.json()["session"]["session_id"]
+                url = f"{PATH}/{session_id}/turns"
+                body = dict(
+                    preset_id=preset,
+                    preset_revision=revision,
+                    model_id=None,
+                    goal=[dict(type="text", text="Test update admission")],
+                )
+                headers = {**AUTHORIZATION, "Idempotency-Key": "update-submit"}
+                hold = gate.try_pause_for_update()
+                rejected = client.post(url, headers=headers, json=body)
+                self.assertEqual(rejected.status_code, 409, rejected.text)
+                self.assertIn("update", rejected.json()["detail"])
+                self.assertIsNone(
+                    service.get_session(session_id=session_id, limit=10).summary.active_turn_id
+                )
+                gate.resume_after_update(hold)
+                accepted = client.post(url, headers=headers, json=body)
+                self.assertEqual(accepted.status_code, 202, accepted.text)
+                self.assertIsNone(gate.try_pause_for_update())
+
+
 class PluginCommandAdmissionTests(unittest.TestCase):
     def test_process_admission_refuses_before_persistence_and_releases_after_failure(self):
         gate = PluginLifecycleAdmission()

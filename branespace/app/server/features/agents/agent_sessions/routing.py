@@ -2,7 +2,7 @@
 
 import hashlib
 import time
-from contextlib import suppress
+from contextlib import ExitStack, suppress
 from dataclasses import asdict
 from threading import Event, RLock, Thread
 from uuid import UUID, uuid4, uuid5
@@ -20,6 +20,12 @@ from branespace.app.services.agents.routing.target_authority import (
     require_routed_destination_authority,
 )
 from branespace.app.services.agents.sessions.personal.projections import require_session
+from branespace.app.services.extensions.management.lifecycle.activity import (
+    selected_agent_activity_reader,
+)
+from branespace.app.services.extensions.management.lifecycle.admission import (
+    PluginLifecycleAdmission,
+)
 from branespace.bootstrap.home.paths import resolve_home
 from branespace.kernel.domain.agents.construction.sequential_response_construction import (
     AgentRunSequentialResponseConstructionSelection,
@@ -74,6 +80,7 @@ class AppRoutingSessionEndpoint:
         vault=None,
         remote_catalog=None,
         _recover_on_start=True,
+        lifecycle_admission=None,
     ):
         if execution is None or execution.provider is None:
             raise TypeError("Routing submissions require a storage composition.")
@@ -82,6 +89,11 @@ class AppRoutingSessionEndpoint:
         self._roots, self._mounted = tuple(plugin_source_roots), mounted_runtime
         self._sessions, self._tools, self._vault = session_endpoint, function_tool_endpoint, vault
         self._catalog = remote_catalog
+        self._lifecycle_admission = lifecycle_admission or PluginLifecycleAdmission(
+            has_pending_activity=selected_agent_activity_reader(
+                self._home, storage_provider=self._storage
+            ),
+        )
         self._lock, self._owners, self._closed = RLock(), {}, False
         if _recover_on_start:
             self._recover()
@@ -137,89 +149,109 @@ class AppRoutingSessionEndpoint:
         **surface,
     ):
         surface = self.require_surface(**surface)
-        try:
-            session_id = require_correlation_id(session_id)
-            key = validate_idempotency_key(idempotency_key)
-            command = dict(
-                session_id=session_id,
-                router_profile_id=router_profile_id,
-                expected_revision=expected_revision,
-                text_blocks=list(text_blocks),
-                attachments=[dict(item) for item in attachments],
-                attachment_egress_confirmed=attachment_egress_confirmed,
-                computer_allowance=computer_allowance,
-                delegation_lifetime_seconds=delegation_lifetime_seconds,
-                read_requests=list(read_requests),
-                response_construction=response_construction,
-            )
-            fingerprint = _digest(command)
-            with self._lock:
-                if self._closed:
-                    raise RoutingSubmissionUnavailable()
-                previous = self._by_key(key)
-                if previous is not None:
-                    if previous.request_digest != fingerprint or previous.session_id != session_id:
-                        raise RoutingSubmissionRejected()
-                    return self._projection(previous, surface)
-                profile = self._profile(router_profile_id, expected_revision)
-                record = RoutingAttempt(
-                    attempt_id=str(uuid4()),
+        with ExitStack() as admission:
+            try:
+                admission.enter_context(self._lifecycle_admission.agent_activity())
+                session_id = require_correlation_id(session_id)
+                key = validate_idempotency_key(idempotency_key)
+                command = dict(
                     session_id=session_id,
                     router_profile_id=router_profile_id,
-                    router_profile_revision=expected_revision,
-                    request_key_digest=_digest(key),
-                    request_digest=fingerprint,
-                    submitted_content_object_id=ObjectId.from_bytes(
-                        message_content_bytes_from_text_blocks(tuple(text_blocks))
-                    ).value,
+                    expected_revision=expected_revision,
+                    text_blocks=list(text_blocks),
+                    attachments=[dict(item) for item in attachments],
+                    attachment_egress_confirmed=attachment_egress_confirmed,
+                    computer_allowance=computer_allowance,
+                    delegation_lifetime_seconds=delegation_lifetime_seconds,
+                    read_requests=list(read_requests),
+                    response_construction=response_construction,
                 )
+                fingerprint = _digest(command)
+                with self._lock:
+                    if self._closed:
+                        raise RoutingSubmissionUnavailable()
+                    previous = self._by_key(key)
+                    if previous is not None:
+                        if (
+                            previous.request_digest != fingerprint
+                            or previous.session_id != session_id
+                        ):
+                            raise RoutingSubmissionRejected()
+                        return self._projection(previous, surface)
+                    profile = self._profile(router_profile_id, expected_revision)
+                    record = RoutingAttempt(
+                        attempt_id=str(uuid4()),
+                        session_id=session_id,
+                        router_profile_id=router_profile_id,
+                        router_profile_revision=expected_revision,
+                        request_key_digest=_digest(key),
+                        request_digest=fingerprint,
+                        submitted_content_object_id=ObjectId.from_bytes(
+                            message_content_bytes_from_text_blocks(tuple(text_blocks))
+                        ).value,
+                    )
 
-                def reserve(store, context):
-                    session = require_session(context, session_id)
-                    if session is None or session.archived:
-                        raise RoutingSubmissionRejected()
-                    if context.session.turns.active_for_conversation(session_id) is not None:
-                        raise RoutingSubmissionRejected()
-                    return store.reserve(record)
+                    def reserve(store, context):
+                        session = require_session(context, session_id)
+                        if session is None or session.archived:
+                            raise RoutingSubmissionRejected()
+                        if context.session.turns.active_for_conversation(session_id) is not None:
+                            raise RoutingSubmissionRejected()
+                        return store.reserve(record)
 
-                try:
-                    record, created = self._transaction(reserve)
-                except TransactionOutcomeUnknownError:
-                    # No provider was entered. Only exact canonical readback can
-                    # close a reservation whose local acknowledgement was lost.
-                    def close_unstarted(store, _):
-                        if store.get(record.attempt_id) == record:
-                            store.advance(
-                                record, state="failed", reason_code="routing_start_unavailable"
-                            )
+                    try:
+                        record, created = self._transaction(reserve)
+                    except TransactionOutcomeUnknownError:
+                        # No provider was entered. Only exact canonical readback can
+                        # close a reservation whose local acknowledgement was lost.
+                        def close_unstarted(store, _):
+                            if store.get(record.attempt_id) == record:
+                                store.advance(
+                                    record, state="failed", reason_code="routing_start_unavailable"
+                                )
 
-                    with suppress(Exception):
-                        self._transaction(close_unstarted)
-                    raise
-                if not created:
-                    return self._projection(record, surface)
-                cancellation = Event()
-                deadline = time.monotonic_ns() + 60_000_000_000
-                thread = Thread(
-                    target=self._serve,
-                    args=(record, profile, command, surface, cancellation, deadline),
-                    name="branespace-profile-routing",
-                    daemon=True,
-                )
-                self._owners[record.attempt_id] = (cancellation, thread, deadline)
-                try:
-                    thread.start()
-                except Exception:
-                    self._owners.pop(record.attempt_id, None)
-                    self._finish(record.attempt_id, "failed", "routing_start_unavailable")
-                    raise
-            return self._projection(record, surface)
-        except RoutingSubmissionRejected, RoutingSubmissionUnavailable:
-            raise
-        except RoutingAttemptConflict as error:
-            raise RoutingSubmissionRejected() from error
-        except Exception as error:
-            raise RoutingSubmissionUnavailable() from error
+                        with suppress(Exception):
+                            self._transaction(close_unstarted)
+                        raise
+                    if not created:
+                        return self._projection(record, surface)
+                    cancellation = Event()
+                    deadline = time.monotonic_ns() + 60_000_000_000
+                    # Transfer process custody before returning HTTP acceptance.
+                    # The destination may enter this same gate later; a busy update
+                    # probe must leave that admitted continuation usable.
+                    admitted = admission.pop_all()
+                    try:
+                        thread = Thread(
+                            target=self._serve_admitted,
+                            args=(
+                                admitted,
+                                record,
+                                profile,
+                                command,
+                                surface,
+                                cancellation,
+                                deadline,
+                            ),
+                            name="branespace-profile-routing",
+                            daemon=True,
+                        )
+                        self._owners[record.attempt_id] = (cancellation, thread, deadline)
+                        thread.start()
+                    except Exception:
+                        try:
+                            self._owners.pop(record.attempt_id, None)
+                            self._finish(record.attempt_id, "failed", "routing_start_unavailable")
+                        finally:
+                            admitted.close()
+                        raise
+                return self._projection(record, surface)
+            except RoutingSubmissionRejected, RoutingSubmissionUnavailable:
+                raise
+            except RoutingAttemptConflict as error:
+                raise RoutingSubmissionRejected() from error
+            except Exception as error:
+                raise RoutingSubmissionUnavailable() from error
 
     def read_submission(self, *, session_id, idempotency_key, **surface):
         surface = self.require_surface(**surface)
@@ -307,6 +339,10 @@ class AppRoutingSessionEndpoint:
             return store.advance(current, state=state, reason_code=reason)
 
         return self._transaction(change)
+
+    def _serve_admitted(self, admitted, *args):
+        with admitted:
+            self._serve(*args)
 
     def _serve(self, record, profile, command, surface, cancellation, deadline):
         try:

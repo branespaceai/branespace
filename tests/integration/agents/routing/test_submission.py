@@ -3,6 +3,7 @@
 import sqlite3
 import tempfile
 import unittest
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from threading import Event
 from types import SimpleNamespace
@@ -11,6 +12,12 @@ from unittest.mock import patch
 from branespace.app.server.features.agents.agent_sessions.composition import AppAgentSessionEndpoint
 from branespace.app.server.features.agents.agent_sessions.routing import AppRoutingSessionEndpoint
 from branespace.app.services.agents.routing.invocation import RoutingInvocationResult
+from branespace.app.services.extensions.management.lifecycle.activity import (
+    selected_agent_activity_reader,
+)
+from branespace.app.services.extensions.management.lifecycle.admission import (
+    PluginLifecycleAdmission,
+)
 from branespace.kernel.domain.agents.presets.routing_presets import RoutingProfileCandidate
 from branespace.surfaces.http.features.agents.agent_sessions.contracts import (
     AgentSessionEndpointRejected,
@@ -41,7 +48,15 @@ class RoutingSubmissionTests(unittest.TestCase):
             authority_scope=AUTHORITY_SCOPE,
             idempotency_key="routing-session",
         ).session.session_id
-        self.sessions = AppAgentSessionEndpoint(service=self.service, worker=None)
+        self.gate = PluginLifecycleAdmission(
+            has_pending_activity=selected_agent_activity_reader(
+                self.service.app_home,
+                storage_provider=self.service._execution.provider,
+            )
+        )
+        self.sessions = AppAgentSessionEndpoint(
+            service=self.service, worker=None, lifecycle_admission=self.gate
+        )
         self.tools = SimpleNamespace(require_surface=lambda **surface: surface)
         self.owner = self.make_owner()
         self.addCleanup(self.owner.close)
@@ -109,6 +124,7 @@ class RoutingSubmissionTests(unittest.TestCase):
             session_endpoint=self.sessions,
             function_tool_endpoint=self.tools,
             execution=self.service._execution,
+            lifecycle_admission=self.gate,
         )
 
     def invoke(self, **kwargs):
@@ -128,6 +144,92 @@ class RoutingSubmissionTests(unittest.TestCase):
         return self.owner.read_submission(
             session_id=self.session, idempotency_key="routed-request", **self.surface
         )
+
+    def test_update_probe_during_routing_reservation_is_busy(self):
+        entered, release = Event(), Event()
+        original = self.owner._transaction
+
+        def transaction(callback):
+            if not entered.is_set():
+                entered.set()
+                self.assertTrue(release.wait(3))
+            return original(callback)
+
+        with (
+            ThreadPoolExecutor(max_workers=1) as pool,
+            patch.object(self.owner, "_transaction", side_effect=transaction),
+        ):
+            submitting = pool.submit(self.owner.submit, **self.command)
+            hold = None
+            try:
+                self.assertTrue(entered.wait(1))
+                hold = self.gate.try_pause_for_update()
+                self.assertIsNone(hold)
+            finally:
+                if hold is not None:
+                    self.gate.resume_after_update(hold)
+                release.set()
+            submitting.result(timeout=2)
+        self.assertEqual(self.wait()["state"], "submitted")
+
+    def test_router_handoff_remains_busy_until_destination_turn_settles(self):
+        self.owner.submit(**self.command)
+        self.assertTrue(self.started.wait(5))
+        self.assertIsNone(self.gate.try_pause_for_update())
+        final = self.wait()
+        self.assertEqual(final["state"], "submitted")
+        self.assertIsNone(self.gate.try_pause_for_update())
+        self.service.cancel_turn(
+            session_id=self.session,
+            turn_id=final["submission"].turn.turn_id,
+            command_origin="local.http",
+            authority_scope=AUTHORITY_SCOPE,
+            idempotency_key="update-cancel-queued",
+        )
+        hold = self.gate.try_pause_for_update()
+        self.assertIsNotNone(hold)
+        self.gate.resume_after_update(hold)
+        self.assertEqual(len(self.calls), 1)
+
+    def test_update_hold_refuses_router_before_reservation_and_resumes_normally(self):
+        hold = self.gate.try_pause_for_update()
+        with self.assertRaises(RoutingSubmissionUnavailable):
+            self.owner.submit(**self.command)
+        self.assertIsNone(self.owner._by_key("routed-request"))
+        self.assertEqual(self.calls, [])
+        self.gate.resume_after_update(hold)
+        self.owner.submit(**self.command)
+        self.assertEqual(self.wait()["state"], "submitted")
+        self.assertEqual(len(self.calls), 1)
+
+    def test_thread_start_failure_releases_custody_after_terminal_receipt(self):
+        with (
+            patch(_OWNER + ".Thread.start", side_effect=RuntimeError("fixture start failed")),
+            self.assertRaises(RoutingSubmissionUnavailable),
+        ):
+            self.owner.submit(**self.command)
+        self.assertEqual(self.owner._by_key("routed-request").state, "failed")
+        hold = self.gate.try_pause_for_update()
+        self.assertIsNotNone(hold)
+        self.gate.resume_after_update(hold)
+
+    def test_unconfirmed_routing_settlement_keeps_update_busy_after_thread_exit(self):
+        self.result = RoutingInvocationResult(
+            "failed", reason_code="routing_classifier_max_output_tokens"
+        )
+        self.owner.submit(**self.command)
+        self.assertTrue(self.started.wait(5))
+        with patch.object(
+            self.owner, "_finish", side_effect=RuntimeError("fixture settlement failed")
+        ):
+            final = self.wait()
+        self.assertEqual(final["state"], "classifying")
+        self.assertIsNone(self.gate.try_pause_for_update())
+        self.owner._recover()
+        hold = self.gate.try_pause_for_update()
+        self.assertIsNotNone(hold)
+        self.gate.resume_after_update(hold)
+        self.assertEqual(len(self.calls), 1)
 
     def test_quick_accept_duplicate_and_poll_dispatch_one_exact_target(self):
         accepted = self.owner.submit(**self.command)

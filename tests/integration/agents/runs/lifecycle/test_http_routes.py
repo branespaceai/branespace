@@ -112,6 +112,39 @@ class HttpAgentRunTests(unittest.TestCase):
             self.assertFalse(app_home.exists())
             self.assertNotIn("not-json", response.text)
 
+    def test_update_pause_rejects_before_any_command_reservation_or_provider_work(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            source = root / "plugins"
+            write_fixture_plugins(source, behavior="success")
+            home = initialized_home(root)
+            activate_direct_plugins(home, source)
+            grant_model_authority(home, source)
+            client = TestClient(
+                create_server_app_with_local_secret(app_home=home, plugin_source_roots=(source,))
+            )
+            gate = client.app.state.services.agent_run_command._lifecycle_admission
+            hold = gate.try_pause_for_update()
+            self.assertIsNotNone(hold)
+            before = command_idempotency_count(home)
+            rejected = client.post(
+                PATH, headers={**AUTHORIZATION, **IDEMPOTENCY}, json=request_body(goal=PRIVATE_GOAL)
+            )
+            self.assertEqual(rejected.status_code, 503)
+            self.assertEqual(
+                rejected.json()["detail"],
+                "Branespace is preparing an update. This run was not started.",
+            )
+            self.assertEqual(rejected.headers["cache-control"], "no-store")
+            self.assertNotIn(PRIVATE_GOAL, rejected.text)
+            self.assertEqual(command_idempotency_count(home), before)
+            gate.resume_after_update(hold)
+            accepted = client.post(
+                PATH, headers={**AUTHORIZATION, **IDEMPOTENCY}, json=request_body(goal=PRIVATE_GOAL)
+            )
+            self.assertEqual(accepted.status_code, 200)
+            self.assertEqual(command_idempotency_count(home), before + 1)
+
     def test_typed_request_completes_once_and_duplicate_omits_transient_response(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             root = Path(tmpdir)
@@ -371,6 +404,7 @@ class HttpAgentRunTests(unittest.TestCase):
                     request.cancel()
                     await asyncio.sleep(0)
                     self.assertFalse(command.completed.is_set())
+                    self.assertIsNone(gate.try_pause_for_update())
                     with self.assertRaises(PluginLifecycleAgentActivity):
                         gate.change_plugin(mutation)
                     mutation.assert_not_called()

@@ -6525,3 +6525,41 @@ maintenance still need coordinated admission. Native package custody, compatible
 selected-storage admission, replacement and restart then need one complete
 disposable update rehearsal. No complete updater, package-manager update flow,
 cross-platform qualification or release eligibility is claimed by this slice.
+
+## Shared agent update admission — R&D 2026-10-16
+
+**Status: agent/plugin admission and routing custody implemented; whole-instance
+update coordination remains incomplete.** This continues the accepted normal
+update amendment under ADR-162/175 without a separate user preparation step.
+
+An update can now acquire a reversible hold over the existing agent/plugin
+admission group only while both process custody and selected-storage activity
+are idle. Busy probes preserve admitted nested continuations. Invalid or
+unreadable activity refuses the hold without leaving intake paused. Routing
+joins that group before reservation and retains custody through classification
+and destination handoff. Canonical unsettled routing attempts remain busy after
+a thread exits, alongside queued, running and cancelling conversation turns.
+Foreign or stale handles cannot release a current hold.
+
+Conversation and direct model/memory-aware HTTP submissions report explicitly
+that an update-held request was not started. Function-tool submissions use their
+existing bounded unavailable response. Same-key resubmission after release can
+start once; HTTP cancellation does not retire admitted provider work.
+
+Validation: 94 distinct focused tests passed, including normal-server ordinary
+and routed conversations with a held model response, pause/resume and restart
+without replay; existing plugin lifecycle, routing, tool consent, Memory HTTP
+and architecture checks also passed. Ruff lint/format, diff whitespace and ten
+scoped source/test structure checks passed. Discovery validated 19,259 tests in
+1,652 modules, including 17 new tests; exhaustive suites were not run. The
+existing 1,694-line test-tier inventory remains structural debt; only its
+counts/hashes changed. Exact commands, timings, baseline failures and limits:
+`/private/tmp/branespace-update-admission-evidence-20261016.md`.
+
+This hold is not whole-instance readiness. Pending-message and channel intake
+must settle their own claims before acquiring it; other effects, maintenance and
+HTTP mutations still need coordination. Native package custody, compatible
+selected-storage admission, replacement and restart remain to compose and
+rehearse. No complete updater, cross-platform qualification or release
+eligibility is claimed. All tests used disposable homes and synthetic providers;
+the live development instance was untouched.
