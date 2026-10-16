@@ -30,6 +30,22 @@ def sequence_states(connection):
     )
 
 
+def vector_dimensions(column):
+    """Accept only the dense float32 representation used by selected storage."""
+    info = column.get("vector_info")
+    match = (
+        re.fullmatch(r"VECTOR\((\*|[1-9][0-9]*),FLOAT32,DENSE\)", info)
+        if type(info) is str and column.get("data_type") == "VECTOR"
+        else None
+    )
+    if match is None:
+        raise CoreStorageUnavailable("Oracle recovery vector representation is unsupported.")
+    dimensions = None if match[1] == "*" else int(match[1])
+    if dimensions is not None and not 1 <= dimensions <= 8192:
+        raise CoreStorageUnavailable("Oracle recovery vector dimensions exceed their bound.")
+    return dimensions
+
+
 def read_catalog(connection):
     """Read complete definitions; normalize generated names, never application data."""
     if connection.version.split(".", 1)[0] != "23":
@@ -60,16 +76,22 @@ def read_catalog(connection):
         (
             "SELECT table_name,column_id,column_name,data_type,data_length,data_precision"
             ",data_scale,nullable,char_used,char_length,data_default,identity_column,virt"
-            "ual_column,collation FROM user_tab_cols WHERE hidden_column='NO' ORDER BY "
+            "ual_column,collation,vector_info FROM user_tab_cols WHERE hidden_column='NO' ORDER BY "
             "table_name,column_id"
         ),
     )
     if any(
-        item["data_type"] not in {"VARCHAR2", "CHAR", "CLOB", "NUMBER", "BINARY_DOUBLE", "RAW"}
+        item["data_type"]
+        not in {"VARCHAR2", "CHAR", "CLOB", "NUMBER", "BINARY_DOUBLE", "RAW", "VECTOR"}
         or item["virtual_column"] != "NO"
         for item in columns
     ):
         raise CoreStorageUnavailable("Oracle recovery contains an unsupported native value type.")
+    for column in columns:
+        if column["data_type"] == "VECTOR":
+            vector_dimensions(column)
+        elif column["vector_info"] is not None:
+            raise CoreStorageUnavailable("Oracle recovery vector metadata is inconsistent.")
     constraints = rows(
         connection,
         (

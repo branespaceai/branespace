@@ -2,7 +2,9 @@
 
 import hashlib
 import math
+import struct
 import time
+from array import array
 from contextlib import contextmanager
 from decimal import Decimal
 from threading import get_ident
@@ -11,6 +13,7 @@ from branespace.data_layer.oracle.database.catalog import (
     identifier,
     require_catalog,
     sequence_states,
+    vector_dimensions,
 )
 from branespace.data_layer.oracle.database.migrations import manifest_digest
 from branespace.data_layer.oracle.database.statements import _raw_json_text, row, rows
@@ -42,6 +45,16 @@ def _value(value):
         return b"D" + str(value).encode("ascii")
     if type(value) is float and math.isfinite(value):
         return b"F" + value.hex().encode("ascii")
+    if (
+        type(value) is array
+        and value.typecode == "f"
+        and value.itemsize == 4
+        and 1 <= len(value) <= 8192
+        and all(math.isfinite(item) for item in value)
+    ):
+        # A fixed endian float32 encoding retains exact component bits,
+        # including signed zero, without converting vectors to decimal JSON.
+        return b"V" + struct.pack(f"<{len(value)}f", *value).hex().encode("ascii")
     raise CoreStorageUnavailable("Oracle snapshot contains an unsupported value.")
 
 
@@ -86,6 +99,17 @@ def table_rows(connection, catalog, table):
             fetch_decimals=True,
         )
         for values in cursor:
+            for column, value in zip(columns, values, strict=True):
+                if column["data_type"] == "VECTOR":
+                    dimensions = vector_dimensions(column)
+                    if value is not None and (
+                        type(value) is not array
+                        or value.typecode != "f"
+                        or value.itemsize != 4
+                        or (dimensions is not None and len(value) != dimensions)
+                    ):
+                        raise CoreStorageUnavailable("Oracle snapshot vector type differs.")
+                    _value(value)
             # NUMBER has no binary rounding; retain integral values as integers
             # and fractional values as exact Decimals. BINARY_DOUBLE stays float.
             yield tuple(

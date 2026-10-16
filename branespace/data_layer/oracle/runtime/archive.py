@@ -5,8 +5,10 @@ import json
 import math
 import os
 import stat
+import struct
 import tempfile
 import time
+from array import array
 from contextlib import contextmanager
 from dataclasses import dataclass
 from decimal import Decimal
@@ -18,6 +20,7 @@ from branespace.data_layer.oracle.database.catalog import (
     identifier,
     require_catalog,
     sequence_states,
+    vector_dimensions,
 )
 from branespace.data_layer.oracle.database.snapshot import (
     _part,
@@ -33,7 +36,7 @@ from branespace.kernel.domain.substrate.storage import (
     storage_payload_digest,
 )
 
-TOOL_VERSION = "branespace-oracle-logical-v1"
+TOOL_VERSION = "branespace-oracle-logical-v2"
 _MAX_LINE = 64 * 1024 * 1024
 
 
@@ -146,6 +149,15 @@ def _decode(value, column):
             result = float.fromhex(text)
             if not math.isfinite(result):
                 raise ValueError
+        elif tag == "V" and kind == "VECTOR":
+            dimensions = vector_dimensions(column)
+            if not 8 <= len(text) <= 65_536 or len(text) % 8:
+                raise ValueError
+            raw = bytes.fromhex(text)
+            count = len(raw) // 4
+            if len(raw) * 2 != len(text) or (dimensions is not None and count != dimensions):
+                raise ValueError
+            result = array("f", struct.unpack(f"<{count}f", raw))
         else:
             raise ValueError
         if _encode(result) != value:

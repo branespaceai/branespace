@@ -256,3 +256,12 @@ MySQL; SQL Server remains unexecuted. See the
 [generation checkpoint](projection-generations-rd.md), including the embedding
 plugin/relevance owner/storage adapter distinction. Runtime cutover and removal
 of the private stores remain unfinished.
+
+Oracle's native vector serialization is now exercised through a full disposable
+backup/replacement/history transition, retaining exact float32 values and lexical
+terms. Its recovery catalog also checks vector dimensions and representation.
+The [message-vector recovery checkpoint](message-vector-storage-rd.md#native-oracle-vector-backup-and-restoration)
+records the 3 native and 69 value/boundary checks. It uses a disposable schema
+profile; canonical recovery profiles, native ANN index recovery and live feature
+cutover remain unfinished. The personal/scheduled command and other relational
+owners listed above still require their full normalization and integration.

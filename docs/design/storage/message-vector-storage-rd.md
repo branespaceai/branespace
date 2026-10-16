@@ -235,10 +235,12 @@ scopes; `/private/tmp/brane-oracle-native-vector-structure.json`. Other engines'
 native suites and exhaustive/release checks were not repeated for this Oracle
 representation change.
 
-These changes target fresh R&D schemas only. Branespace's native ANN query path,
-supported server/feature admission and vector-aware current-version backup/restore
-remain unfinished. Recovery catalogs, serialization and profiles must recognize native
-vectors before this adapter is eligible for dev cutover or qualification.
+These changes target fresh R&D schemas only. Branespace's native ANN query path
+and supported server/feature admission remain unfinished. Vector-aware catalog
+capture, serialization and replacement were subsequently exercised in the
+[Oracle recovery checkpoint](#native-oracle-vector-backup-and-restoration) below.
+Canonical recovery profiles remain unchanged; this adapter is not yet eligible
+for dev cutover or qualification.
 
 ## Normalized lexical terms alongside message vectors
 
@@ -287,8 +289,9 @@ Ruff check/format and diff whitespace checks passed. The unchanged structure
 checker passed all 17 affected parent scopes;
 `/private/tmp/brane-lexical-structure.json`. SQL Server native execution,
 current-version recovery, live plugin cutover, full integrated workflows and
-release qualification remain unrun. The existing private store is still active
-in the development instance; this slice alone does not remove that split.
+release qualification were not run in this lexical-term checkpoint. The existing
+private store is still active in the development instance; this slice alone does
+not remove that split.
 
 ## Native ANN dimensionality: proposed provisioning boundary
 
@@ -408,6 +411,76 @@ provider's existing HNSW recipe or prove HNSW behavior. This test also does not
 exercise Branespace's provisioning authority, generation lifecycle, filtered
 candidate completeness, backup/recovery or live selected-adapter query path.
 Those remain required integration work.
+
+## Native Oracle vector backup and restoration
+
+The current-schema recovery path now understands the selected adapter's dense
+float32 vector values. Previously its scalar encoder rejected `array('f', ...)`
+with `CoreStorageUnavailable: Oracle snapshot contains an unsupported value`.
+The closed archive format is now `branespace-oracle-logical-v2`. Its vector tag
+retains canonical little-endian float32 bits, not decimal approximations.
+Snapshot fingerprints and archive verification use the same encoding. The
+decoder rejects nonfinite components, wrong types, noncanonical encodings and
+dimensions outside the current 1–8,192 bound before replacement starts.
+
+Native catalog capture includes `USER_TAB_COLS.VECTOR_INFO`, so exact schema
+comparison covers dimensions, float format and dense representation. Only
+`VECTOR(*,FLOAT32,DENSE)` or a bounded fixed-width float32 declaration is accepted.
+Sparse, float64 and unspecified-precision vector columns are not silently
+converted. The database still owns dimensions and foreign-key enforcement.
+
+The disposable integrated test creates a private conversation, messages, vector
+spaces, Jobs, vectors and lexical terms through their existing owners. It retains
+3-, 1,536- and 8,192-dimensional vectors, including negative zero and a subnormal
+component. Earlier builds are invalidated through their owner before another
+build uses the same source. After a backup, the fixture simulates vector loss,
+captures the newer tail, performs actual native replacement, publishes the new
+history and reopens through the selected storage interface. Exact vectors and
+terms return; the newer synthetic event is absent, and the old history cannot
+reopen. No model call or re-embedding is involved. A separate check rejects
+catalog drift; another rejects an unsupported vector format.
+
+R&D uses a profile generated from that disposable schema and kept in its private
+temporary directory. Every later catalog inspection still requires that exact
+profile. The bundled `fingerprint_profile.json` is unchanged; this is not a
+qualification repin or admission of the current branch for live recovery. Native
+ANN index catalogs and index rebuild/recovery are still outside this test.
+
+Focused commands on 2026-10-16, from the isolated worktree:
+
+```sh
+PYTHONPATH=/Users/ivansivak/.codex/worktrees/unified-instance-storage/branespace \
+  /Users/ivansivak/dev/projects/branespace/.venv/bin/python -B \
+  /private/tmp/branespace-storage-ownership-audit-20261016/run_oracle_content.py \
+  tests.integration.substrate.restore.oracle.test_vector_archive
+
+/Users/ivansivak/dev/projects/branespace/.venv/bin/python -B -m unittest \
+  tests.unit.substrate.storage.test_oracle_archive_vectors \
+  tests.architecture.governance.test_policy_storage_composition \
+  tests.architecture.repository.test_import_and_core_boundaries -v
+```
+
+The native run passed 3 tests in 42.107 seconds, and the value/boundary run passed
+69 tests in 40.199 seconds. Logs are
+`/private/tmp/brane-oracle-vector-archive-final.log` and
+`/private/tmp/brane-oracle-vector-archive-boundaries.log`. Ruff check/format,
+diff whitespace, local-link checks and the unchanged structure policy passed;
+the five structure reports are in
+`/private/tmp/brane-oracle-vector-archive-structure.json`.
+
+Earlier failure logs remain available as
+`/private/tmp/brane-oracle-vector-archive.log`,
+`/private/tmp/brane-oracle-vector-archive-diagnostic.log` and
+`/private/tmp/brane-oracle-vector-archive-2.log`. They exposed incomplete test
+setup: simultaneous active builds for one source, absent private conversation
+ownership, and a catalog-drift assertion reached before DDL-invalidated triggers
+were recompiled. Correcting those fixture obligations did not weaken production
+guards. The corrected full replacement first passed in 21.973 seconds in
+`/private/tmp/brane-oracle-vector-archive-3.log`, before the final combined run.
+
+Other engines' native recovery suites, whole-feature runtime cutover, native ANN
+recovery and release qualification were not run. No existing home, dev Core
+process, model grant, release profile or public deployment was changed.
 
 ## Outstanding before dev cutover
 
