@@ -5077,6 +5077,112 @@ checks. The existing signed application/release and provider-aware maintenance
 work remains separate. No exhaustive verifier, compatibility repin, final app
 build or canonical evidence was run.
 
+## RPM installation and repeatable Linux packaging — 2026-10-16 R&D
+
+A signed disposable RPM now passes initial local-file DNF installation and
+stopped-node removal on Fedora 44/aarch64, with glibc 2.43 and systemd 259.9.
+The existing application and compatibility profile were reused unchanged;
+AlmaLinux 8 supplied the unprivileged RPM builder. Neither container had host
+mounts or network access during the package probes. No official signing key was
+used, and this does not establish a signed DNF repository or platform qualification.
+
+With `localpkg_gpgcheck=1` and repositories disabled, DNF rejected an unsigned
+package, an unknown signer and a corrupted payload before installation. After
+explicitly importing a one-day disposable test key into the test container's RPM
+database, installation preserved all 12,391 application file/link records.
+Root-owned read-only inputs, menu validation and `rpm -V` passed. Both ordinary
+test users received `setup_required` without creating a home. The unchanged
+installed-release verifier also accepted the existing compatibility profile.
+
+One user then explicitly initialized SQLite. After stopped-node package removal,
+the application, command and menu disappeared while all fifteen retained instance
+paths kept their bytes, owner and modes. The database remained healthy with 84
+tables; the second user could not read its private configuration. The signed RPM
+SHA-256 was `59cf6095c3708ccb1652f561c67593515eeb6a9d6c6b71096155651a2c1379da`.
+Reports and private diagnostics were retained under
+`/private/tmp/branespace-rpm-install-20261016`; the private test key was not copied
+out of its container. The first harness assumed `runuser` existed; after retaining
+that failure, the probe resumed the installed package using explicit process
+UID/GID selection, without reinstalling it or repeating the signature mutations.
+
+The successful Debian and RPM mechanics now have a repeatable command in
+`tools/web_shell/delivery/linux_package.py`. It inspects an existing prepared
+application, requires its explicit SHA-256 inventory selection, projects its
+existing v2 glibc/systemd requirements, and builds unsigned `branespace-rd`
+fixtures as an ordinary Linux user. Example invocation from a source checkout:
+
+```sh
+python -B -m tools.web_shell.delivery.linux_package inspect \
+  --application /absolute/prepared-application
+python -B -m tools.web_shell.delivery.linux_package prepare \
+  --application /absolute/prepared-application \
+  --workspace /absolute/new-package-workspace \
+  --expected-application-sha256 SHA256_FROM_INSPECTION \
+  --format rpm
+```
+
+Choose `deb` for the Debian format. The command runs no application code and
+performs no downloads, signing, installation, instance creation or service
+registration. Its fixed R&D names and license-notice description are deliberately
+ineligible for publication. Release labels, full legal closure and authenticated
+repository delivery remain separate. RPM runtime scriptlets, triggers and private
+library exports are refused; Debian contains only control metadata and standard
+installed-file checksums. Package-time stripping and bytecode transformations are
+disabled. Both actual archives are extracted and their application payload,
+launcher target and menu checked before a successful preparation record appears.
+
+The local inventory preserves file bytes, executable meaning, directories and
+contained relative links while assigning root-readable package modes. New copies
+discard source ACLs/xattrs rather than carrying workstation metadata into the
+package. Unsafe ancestors, foreign ownership, writable/special modes, hard links,
+special files, escaping links and entry/byte-limit violations are refused.
+Source and output are recaptured to detect changes. This assumes a stable,
+operator-owned preparation environment; it does not claim isolation from a
+compromised same-user process or authenticate a downloaded application.
+
+The actual command built both formats offline from the same 13,830-entry
+application inventory, SHA-256
+`45c840334ce562fccc946ad219cb43600db1dbb7783e6c9ee4b22b315c380f5b`.
+The RPM SHA-256 was
+`1ab849d7e4f2e9fd624af4ba089ffb406f182920106e2e1784d46b6d1b49d007`;
+the Debian archive SHA-256 was
+`5a4c726a9715580d0be9b1e1b5bf5353a606c00067f2e349775422a3a767fd55`.
+The first source preflight correctly rejected three imported files retaining a
+Mac UID. A separate builder-owned copy preserved their bytes and left the original
+fixture unchanged. No permission check was relaxed. The final stricter inventory
+was also checked against the already extracted RPM without another build.
+
+The generated Debian package also passed installation, `dpkg --verify`,
+ordinary-user CLI status without home creation, and removal. Its minimal test
+image initially lacked the declared `libxft2` and `xdg-utils` dependencies;
+`dpkg -i` correctly left it unpacked/unconfigured. That state and failure were
+retained. APT completed those dependencies from the configured Debian repository;
+the container was disconnected again before verification and removal. This was
+an installation prerequisite, not a relaxation of the package dependencies.
+Reports are retained under `/private/tmp/branespace-linux-package-command-20261016`.
+Only owned test containers were stopped; the live development checkout/home and
+existing Oracle container were unchanged.
+
+Focused verification:
+
+```sh
+/Users/ivansivak/dev/projects/branespace/.venv/bin/python -B -m unittest tests.unit.release.web_shell_delivery.test_linux_package tests.unit.release.linux_runtime.test_desktop_entry -q
+```
+
+The local run passed sixteen cases with five native-only skips. All fifteen new
+package tests passed natively on both AlmaLinux and Debian, including Linux
+set-ID modes, which this Mac silently discarded. Changed inputs, changed archive
+payloads, unsafe source paths, output reuse and timed-out steps are covered;
+timeouts retain the phase without retrying the command. The complete earlier
+Debian GUI workflow was not repeated for this packaging-tool change. Signed
+repository delivery, active package updates, graphical login/reboot and Windows
+login-task execution remain open. This is focused R&D evidence, with no repinning,
+new release assembly, exhaustive verifier or canonical qualification. Ruff,
+format checking, `git diff --check` and the skill structure checks passed for
+`tools/web_shell/delivery` and `tests/unit/release/web_shell_delivery`, with no
+exclusions. Computer-use still reported the Mac locked after the latest Windows
+availability message, so no Windows login-task execution result is claimed.
+
 ## Remaining work
 
 1. Repeat the installed permission/conversation workflow on a clean machine.
@@ -5141,8 +5247,10 @@ build or canonical evidence was run.
    The approved v2 compatibility implementation still needs integrated platform
    evidence and qualification.
 4. Homebrew, Chocolatey and signed APT/DNF distributions sharing installation behavior.
-   Initial local Debian package installation/removal passes; active package
-   replacement and signed repository publication remain separate.
+   Initial Debian package installation/removal and signed local-file RPM/DNF
+   installation/removal pass. Both formats now have an unsigned R&D preparation
+   command that verifies the actual archive payload. Active package replacement,
+   release recipes and signed repository publication remain separate.
 5. Provider-aware backup/recovery and updates respecting package-manager ownership.
 
 The first profile starts after OS login. A continuously available headless instance
