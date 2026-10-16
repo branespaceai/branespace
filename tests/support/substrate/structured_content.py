@@ -121,6 +121,91 @@ class StructuredContentContract:
             self.assertEqual(tasks.definition(first["definition_id"]), definition)
         self.assertFalse((self.home / "objects").exists())
 
+    def test_database_enforces_schedule_parent_content_and_current_definition(self):
+        from branespace.kernel.domain.agents.scheduling.records import Occurrence
+
+        with self.provider.session() as session, session.transaction() as scope:
+            first = session.schedules.save(
+                str(uuid4()), b'{"title":"First"}', state="paused", next_at=None, scope=scope
+            )
+            other = session.schedules.save(
+                str(uuid4()), b'{"title":"Other"}', state="paused", next_at=None, scope=scope
+            )
+            occurrence = session.schedules.put(
+                Occurrence(str(uuid4()), first.definition_id, 1, "2030-01-01T00:00:00Z", "claimed"),
+                scope=scope,
+            )
+        for table, column, value, key, selected in (
+            (
+                "scheduled_task_definitions",
+                "schedule_id",
+                str(uuid4()),
+                "definition_id",
+                first.definition_id,
+            ),
+            (
+                "scheduled_task_definitions",
+                "content_object_id",
+                "a" * 64,
+                "definition_id",
+                first.definition_id,
+            ),
+            (
+                "scheduled_tasks",
+                "definition_id",
+                other.definition_id,
+                "schedule_id",
+                first.schedule_id,
+            ),
+            (
+                "scheduled_occurrences",
+                "occurrence_id",
+                str(uuid4()),
+                "occurrence_id",
+                occurrence.occurrence_id,
+            ),
+        ):
+            with (
+                self.subTest(table=table, column=column),
+                self.provider.session() as session,
+                self.assertRaises(self.constraint_error),
+                session.transaction(),
+            ):
+                self.native_update(session, table, column, value, key, selected)
+        with (
+            self.provider.session() as session,
+            self.assertRaises(self.constraint_error),
+            session.transaction(),
+        ):
+            self.native_delete(
+                session, "structured_content_references", "brane_id", first.schedule_id
+            )
+        with self.provider.session(readonly=True) as session, session.read_snapshot():
+            self.assertEqual(session.schedules.get(first.schedule_id), first)
+            self.assertEqual(session.schedules.occurrence(occurrence.occurrence_id), occurrence)
+        # Native fixtures may share their disposable namespace between cases.
+        # Retire the deliberately ownerless low-level records before an app test.
+        with self.provider.session() as session, session.transaction() as scope:
+            session.schedules.put(
+                occurrence.advance(state="cancelled"), previous=occurrence, scope=scope
+            )
+            for value in (first, other):
+                session.schedules.put(value.advance(state="deleted"), previous=value, scope=scope)
+
+    def test_rejected_schedule_save_leaves_no_partial_parent(self):
+        for content, state, due in (
+            (b"[]", "paused", None),
+            (b"{}", "active", None),
+            (b"{}", "paused", "not-a-date"),
+            (b"{}", "deleted", None),
+        ):
+            identity = str(uuid4())
+            with self.provider.session() as session, session.transaction() as scope:
+                with self.assertRaises(ValueError):
+                    session.schedules.save(identity, content, state=state, next_at=due, scope=scope)
+                self.assertIsNone(session.branes.get_brane(identity))
+                self.assertIsNone(session.schedules.get(identity))
+
     def test_message_graph_publishes_body_in_same_database_without_files(self):
         from branespace.app.services.agents.conversations.messages.content import (
             MessageContentReader,

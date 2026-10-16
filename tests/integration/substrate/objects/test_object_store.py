@@ -652,6 +652,11 @@ class SQLiteStructuredContentTests(StructuredContentContract, unittest.TestCase)
                 (object_id.value,),
             ).fetchone()[0]
 
+    def native_update(self, session, table, column, value, key, selected):
+        session._connection.execute(
+            f"UPDATE {table} SET {column}=? WHERE {key}=?", (value, selected)
+        )
+
     def native_delete(self, session, table, column, value):
         session._connection.execute(f"DELETE FROM {table} WHERE {column}=?", (value,))
 
@@ -695,6 +700,13 @@ class OracleStructuredContentTests(StructuredContentContract, OracleFixture, uni
                 (object_id.value,),
             )["total"]
 
+    def native_update(self, session, table, column, value, key, selected):
+        from branespace.data_layer.oracle.database.statements import execute
+
+        execute(
+            session._connection, f"UPDATE {table} SET {column}=:1 WHERE {key}=:2", (value, selected)
+        )
+
     def native_delete(self, session, table, column, value):
         from branespace.data_layer.oracle.database.statements import execute
 
@@ -716,6 +728,11 @@ class PostgreSQLStructuredContentTests(StructuredContentContract, PostgreSQLRest
                 "SELECT count(*) AS total FROM structured_content_objects WHERE object_id=%s",
                 (object_id.value,),
             ).fetchone()["total"]
+
+    def native_update(self, session, table, column, value, key, selected):
+        session._connection.execute(
+            f"UPDATE {table} SET {column}=%s WHERE {key}=%s", (value, selected)
+        )
 
     def native_delete(self, session, table, column, value):
         session._connection.execute(f"DELETE FROM {table} WHERE {column}=%s", (value,))
@@ -745,6 +762,15 @@ class MySQLStructuredContentTests(StructuredContentContract, unittest.TestCase):
                 "SELECT count(*) AS total FROM structured_content_objects WHERE object_id=%s",
                 (object_id.value,),
             )["total"]
+
+    def native_update(self, session, table, column, value, key, selected):
+        from branespace.data_layer.mysql.database.statements import execute
+
+        execute(
+            session._connection,
+            f"UPDATE {table} SET {column}=%(1)s WHERE {key}=%(2)s",
+            (value, selected),
+        )
 
     def native_delete(self, session, table, column, value):
         from branespace.data_layer.mysql.database.statements import execute
@@ -776,6 +802,15 @@ class SQLServerStructuredContentTests(StructuredContentContract, unittest.TestCa
                 "SELECT count(*) AS total FROM structured_content_objects WHERE object_id=%(1)s",
                 (object_id.value,),
             )["total"]
+
+    def native_update(self, session, table, column, value, key, selected):
+        from branespace.data_layer.sqlserver.database.statements import execute
+
+        execute(
+            session._connection,
+            f"UPDATE {table} SET {column}=%(1)s WHERE {key}=%(2)s",
+            (value, selected),
+        )
 
     def native_delete(self, session, table, column, value):
         from branespace.data_layer.sqlserver.database.statements import execute

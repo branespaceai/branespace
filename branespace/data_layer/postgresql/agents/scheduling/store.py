@@ -10,8 +10,10 @@ from branespace.data_layer.postgresql.substrate.graph import (
     PostgreSQLBraneStore,
     PostgreSQLRelationStore,
 )
+from branespace.kernel.domain.agents.scheduling.contract import utc_time
 from branespace.kernel.domain.agents.scheduling.records import (
     MAX_SCHEDULES,
+    SCHEDULE_DEFINITION_CONTENT_SCHEMA_ID,
     SOURCE,
     Occurrence,
     Schedule,
@@ -26,14 +28,15 @@ from branespace.kernel.domain.substrate.branes import (
     RelationParticipant,
     RelationTargetType,
 )
-from branespace.kernel.domain.substrate.objects import ObjectId
+from branespace.kernel.domain.substrate.objects import ObjectId, structured_content_identity
 from branespace.kernel.services.branes.identity_facts import require_brane_fact
 
 
 class PostgreSQLScheduleStore:
-    def __init__(self, connection, transactions):
+    def __init__(self, connection, transactions, *, content=None):
         self._connection = self.db = connection
         self._transactions = transactions
+        self._content = content
         self.events = PostgreSQLEventStore(connection, transactions)
         self._branes = PostgreSQLBraneStore(connection, transactions)
         self._relations = PostgreSQLRelationStore(connection, transactions)
@@ -73,7 +76,44 @@ class PostgreSQLScheduleStore:
                 raise ScheduleConflict("Schedule definition does not match canonical state.")
             return value
 
-    def define(self, schedule_id, content_object_id, *, scope=None):
+    def save(self, schedule_id, content, *, state, next_at, previous=None, scope=None):
+        """Create the parent, retained body, definition and current state in one writer."""
+        self._writer(scope)
+        identity(schedule_id)
+        if self._content is None:
+            raise ScheduleConflict("Schedule content custody is unavailable.")
+        if self.get(schedule_id) != previous:
+            raise ScheduleConflict("This task changed. Refresh before editing.")
+        if state not in {"active", "paused"} or (state == "active" and next_at is None):
+            raise ScheduleConflict("Invalid saved schedule state.")
+        if next_at is not None:
+            utc_time(next_at)
+        if previous is not None and previous.state == "deleted":
+            raise ScheduleConflict("This schedule was deleted.")
+        structured_content_identity(content)
+        if len(content) > 65_536:
+            raise ScheduleConflict("Scheduled instructions are too large.")
+        if previous is None:
+            self._create_brane(schedule_id, "schedule")
+        stored = self._content.publish(
+            brane_id=schedule_id,
+            schema_id=SCHEDULE_DEFINITION_CONTENT_SCHEMA_ID,
+            content=content,
+            scope=scope,
+        )
+        definition_id = self._define(schedule_id, stored.object_id.value, scope=scope)
+        value = Schedule(
+            schedule_id,
+            1 if previous is None else previous.revision + 1,
+            definition_id,
+            state,
+            next_at,
+            None if previous is None else previous.conversation_id,
+        )
+        require_schedule_transition(value, previous)
+        return self._write(value, previous, self.definition(definition_id))
+
+    def _define(self, schedule_id, content_object_id, *, scope):
         self._writer(scope)
         identity(schedule_id)
         ObjectId(content_object_id)
@@ -251,16 +291,27 @@ class PostgreSQLScheduleStore:
         if is_schedule and definition["schedule_id"] != value_id:
             raise ScheduleConflict("Schedule definition belongs to another task.")
         if previous is None:
-            brane_type = "core.scheduled." + kind + ".v1"
-            creation = self.events.append(
-                event_type=BRANE_CREATED_EVENT_TYPE,
-                source=BRANE_EVENT_SOURCE,
-                actor_id="local.node.operator",
-                payload={"brane_id": value_id, "brane_type": brane_type},
-            )
-            self._branes.create_brane(
-                brane_id=value_id, brane_type=brane_type, source_event_id=creation.id
-            )
+            if is_schedule:
+                raise ScheduleConflict("A new schedule requires its retained definition.")
+            self._create_brane(value_id, kind)
+        return self._write(value, previous, definition)
+
+    def _create_brane(self, value_id, kind):
+        brane_type = "core.scheduled." + kind + ".v1"
+        creation = self.events.append(
+            event_type=BRANE_CREATED_EVENT_TYPE,
+            source=BRANE_EVENT_SOURCE,
+            actor_id="local.node.operator",
+            payload={"brane_id": value_id, "brane_type": brane_type},
+        )
+        self._branes.create_brane(
+            brane_id=value_id, brane_type=brane_type, source_event_id=creation.id
+        )
+
+    def _write(self, value, previous, definition):
+        is_schedule = type(value) is Schedule
+        kind = "schedule" if is_schedule else "occurrence"
+        value_id = value.schedule_id if is_schedule else value.occurrence_id
         event = self.events.append(
             event_type=SOURCE + "." + kind,
             actor_id="local.node.operator",

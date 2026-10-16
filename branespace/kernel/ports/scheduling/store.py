@@ -8,9 +8,19 @@ from branespace.kernel.ports.substrate.transactions import TransactionScope
 
 class ScheduleStore(Protocol):
     def definition(self, definition_id: str) -> dict[str, str]: ...
-    def define(
-        self, schedule_id: str, content_object_id: str, *, scope: TransactionScope
-    ) -> str: ...
+    def save(
+        self,
+        schedule_id: str,
+        content: bytes,
+        *,
+        state: str,
+        next_at: str | None,
+        previous: Schedule | None = None,
+        scope: TransactionScope,
+    ) -> Schedule:
+        """Atomically retain the definition and publish its current schedule."""
+        ...
+
     def get(self, schedule_id: str) -> Schedule | None: ...
     def occurrence(self, occurrence_id: str) -> Occurrence | None: ...
     def list(self) -> tuple[Schedule, ...]: ...

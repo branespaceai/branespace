@@ -20,6 +20,7 @@ CREATE TABLE scheduled_task_definitions (
     definition_id VARCHAR(36) PRIMARY KEY,
     schedule_id VARCHAR(36) NOT NULL,
     content_object_id VARCHAR(64) NOT NULL,
+    UNIQUE (schedule_id, definition_id),
     FOREIGN KEY (definition_id) REFERENCES events(id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_bin
 /
@@ -34,6 +35,8 @@ CREATE TABLE scheduled_occurrences (
     reason LONGTEXT,
     latest_event_id VARCHAR(36) NOT NULL,
     UNIQUE (definition_id,due_at),
+    FOREIGN KEY (occurrence_id) REFERENCES branes(id),
+    CHECK(turn_id IS NULL OR session_id IS NOT NULL),
     FOREIGN KEY (definition_id) REFERENCES scheduled_task_definitions(definition_id),
     FOREIGN KEY (latest_event_id) REFERENCES events(id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_bin
@@ -47,9 +50,10 @@ CREATE TABLE scheduled_tasks (
     conversation_id VARCHAR(36),
     reason LONGTEXT,
     latest_event_id VARCHAR(36) NOT NULL,
+    FOREIGN KEY(schedule_id, definition_id)
+        REFERENCES scheduled_task_definitions(schedule_id, definition_id),
     CHECK (state<>'active' OR next_at IS NOT NULL),
     FOREIGN KEY (schedule_id) REFERENCES branes(id),
-    FOREIGN KEY (definition_id) REFERENCES scheduled_task_definitions(definition_id),
     FOREIGN KEY (conversation_id) REFERENCES branes(id),
     FOREIGN KEY (latest_event_id) REFERENCES events(id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_bin

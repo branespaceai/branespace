@@ -115,15 +115,17 @@ CREATE TABLE conversation_pending_inputs (
 );
 CREATE TABLE scheduled_task_definitions (
     definition_id TEXT COLLATE "C" PRIMARY KEY REFERENCES events(id),
-    schedule_id TEXT COLLATE "C" NOT NULL, content_object_id TEXT NOT NULL
+    schedule_id TEXT COLLATE "C" NOT NULL, content_object_id TEXT COLLATE "C" NOT NULL,
+    UNIQUE(schedule_id, definition_id)
 );
 CREATE TABLE scheduled_occurrences (
-    occurrence_id TEXT COLLATE "C" PRIMARY KEY,
+    occurrence_id TEXT COLLATE "C" PRIMARY KEY REFERENCES branes(id),
     definition_id TEXT COLLATE "C" NOT NULL REFERENCES scheduled_task_definitions(definition_id),
     revision BIGINT NOT NULL CHECK (revision > 0), due_at TEXT NOT NULL,
     state TEXT NOT NULL CHECK (state IN ('claimed','running','completed','failed','cancelled','outcome_unknown','skipped')),
     session_id TEXT COLLATE "C", turn_id TEXT COLLATE "C", reason TEXT,
-    latest_event_id TEXT COLLATE "C" NOT NULL REFERENCES events(id), UNIQUE(definition_id, due_at)
+    latest_event_id TEXT COLLATE "C" NOT NULL REFERENCES events(id), UNIQUE(definition_id, due_at),
+    CHECK(turn_id IS NULL OR session_id IS NOT NULL)
 );
 CREATE INDEX direct_pending_session ON conversation_pending_inputs(session_id);
 CREATE INDEX direct_occurrence_session ON scheduled_occurrences(session_id);

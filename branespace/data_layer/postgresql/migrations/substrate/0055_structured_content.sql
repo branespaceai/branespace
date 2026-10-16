@@ -35,3 +35,8 @@ END;
 $$;
 CREATE TRIGGER structured_content_reference_prune AFTER DELETE ON structured_content_references
     FOR EACH ROW EXECUTE FUNCTION structured_content_prune();
+
+-- The fresh schema installs this reference after both parent tables exist.
+ALTER TABLE scheduled_task_definitions ADD CONSTRAINT scheduled_definition_content_fk
+    FOREIGN KEY(schedule_id, content_object_id)
+    REFERENCES structured_content_references(brane_id, object_id);

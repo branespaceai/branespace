@@ -17,11 +17,12 @@ CREATE UNIQUE INDEX routing_active_conversation ON conversation_routing_attempts
 CREATE TABLE scheduled_task_definitions (
     definition_id VARCHAR2(36 BYTE) PRIMARY KEY REFERENCES events(id),
     schedule_id VARCHAR2(36 BYTE) NOT NULL,
-    content_object_id VARCHAR2(64 BYTE) NOT NULL
+    content_object_id VARCHAR2(64 BYTE) NOT NULL,
+    UNIQUE(schedule_id, definition_id)
 )
 /
 CREATE TABLE scheduled_occurrences (
-    occurrence_id VARCHAR2(36 BYTE) PRIMARY KEY,
+    occurrence_id VARCHAR2(36 BYTE) PRIMARY KEY REFERENCES branes(id),
     definition_id VARCHAR2(36 BYTE) NOT NULL REFERENCES scheduled_task_definitions(definition_id),
     revision NUMBER(19) NOT NULL CHECK (revision>0),
     due_at VARCHAR2(64 BYTE) NOT NULL,
@@ -30,18 +31,21 @@ CREATE TABLE scheduled_occurrences (
     turn_id VARCHAR2(36 BYTE),
     reason CLOB,
     latest_event_id VARCHAR2(36 BYTE) NOT NULL REFERENCES events(id),
-    UNIQUE (definition_id,due_at)
+    UNIQUE (definition_id,due_at),
+    CHECK(turn_id IS NULL OR session_id IS NOT NULL)
 )
 /
 CREATE TABLE scheduled_tasks (
     schedule_id VARCHAR2(36 BYTE) PRIMARY KEY REFERENCES branes(id),
     revision NUMBER(19) NOT NULL CHECK (revision>0),
-    definition_id VARCHAR2(36 BYTE) NOT NULL REFERENCES scheduled_task_definitions(definition_id),
+    definition_id VARCHAR2(36 BYTE) NOT NULL,
     state VARCHAR2(9 BYTE) NOT NULL CHECK (state IN ('active','paused','completed','missed','deleted')),
     next_at VARCHAR2(64 BYTE),
     conversation_id VARCHAR2(36 BYTE) REFERENCES branes(id),
     reason CLOB,
     latest_event_id VARCHAR2(36 BYTE) NOT NULL REFERENCES events(id),
+    FOREIGN KEY(schedule_id, definition_id)
+        REFERENCES scheduled_task_definitions(schedule_id, definition_id),
     CHECK (state<>'active' OR next_at IS NOT NULL)
 )
 /

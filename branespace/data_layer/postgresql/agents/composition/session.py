@@ -397,7 +397,9 @@ class PostgreSQLConversationSession:
         )
         self.routing_profiles = PostgreSQLRoutingProfileStore(connection, self.transactions)
         self.routing_attempts = PostgreSQLRoutingAttemptStore(connection, self.transactions)
-        self.schedules = PostgreSQLScheduleStore(connection, self.transactions)
+        self.schedules = PostgreSQLScheduleStore(
+            connection, self.transactions, content=self.structured_content
+        )
         self.channel_records = PostgreSQLRemoteChannelRecords(connection, self.transactions)
         self.lifecycle = PostgreSQLPluginLifecycleStore(connection, self.transactions)
         self.settings = PostgreSQLPluginSettingsStore(connection, self.transactions)

@@ -91,14 +91,14 @@ class ScheduledTaskTests(unittest.TestCase):
     def test_definition_failure_rolls_back_schedule_and_event(self):
         from branespace.app.services.agents.scheduling.storage import PrivateSchedules
 
-        publish = PrivateSchedules.publish_definition
+        publish = PrivateSchedules.save
 
-        def fail(store, definition_id, raw):
-            publish(store, definition_id, raw)
+        def fail(store, *args, **kwargs):
+            publish(store, *args, **kwargs)
             raise RuntimeError("Synthetic failure after schedule body insertion")
 
         with (
-            patch.object(PrivateSchedules, "publish_definition", fail),
+            patch.object(PrivateSchedules, "save", fail),
             self.assertRaises(RuntimeError),
         ):
             self.save()
@@ -106,23 +106,24 @@ class ScheduledTaskTests(unittest.TestCase):
         with self.service.transaction(readonly=True) as store:
             self.assertIsNone(store.context.session.branes.get_brane(self.schedule))
 
-    def test_missing_definition_reference_cannot_use_legacy_file(self):
-        from branespace.bootstrap.adapters.object_store.local.store import LocalObjectStore
-        from branespace.kernel.domain.capabilities.contract_encoding import canonical_json_bytes
-        from branespace.kernel.domain.substrate.objects import ObjectNotFoundError
-        from branespace.kernel.ports.agents.conversation_storage import ConversationStorageError
+    def test_definition_edit_failure_retains_previous_schedule(self):
+        from branespace.app.services.agents.scheduling.storage import PrivateSchedules
 
         first = self.save()
-        LocalObjectStore(root=self.service.home / "objects").put(
-            canonical_json_bytes(first["definition"])
-        )
-        with self.service.transaction() as store:
-            store.context.session.structured_content.remove_references(
-                brane_id=self.schedule,
-                scope=store.context.scope,
+        save = PrivateSchedules.save
+
+        def fail(store, *args, **kwargs):
+            save(store, *args, **kwargs)
+            raise RuntimeError("Synthetic failure after replacement definition")
+
+        with patch.object(PrivateSchedules, "save", fail), self.assertRaises(RuntimeError):
+            self.service.save(
+                schedule_id=self.schedule,
+                expected_revision=first["revision"],
+                definition={**first["definition"], "title": "Aborted replacement"},
+                active=True,
             )
-        with self.assertRaises((ObjectNotFoundError, ConversationStorageError)):
-            self.service.definition(first["definition_id"])
+        self.assertEqual(self.service.snapshot()[0], first)
 
     def test_concurrent_tick_reserves_exactly_one_occurrence(self):
         self.save()
@@ -258,8 +259,8 @@ class SelectedSchedulingContract:
     test_definition_failure_rolls_back_schedule_and_event = (
         ScheduledTaskTests.test_definition_failure_rolls_back_schedule_and_event
     )
-    test_missing_definition_reference_cannot_use_legacy_file = (
-        ScheduledTaskTests.test_missing_definition_reference_cannot_use_legacy_file
+    test_definition_edit_failure_retains_previous_schedule = (
+        ScheduledTaskTests.test_definition_edit_failure_retains_previous_schedule
     )
     test_concurrent_tick_reserves_exactly_one_occurrence = (
         ScheduledTaskTests.test_concurrent_tick_reserves_exactly_one_occurrence
@@ -331,9 +332,13 @@ class SelectedSchedulingContract:
 
         with self.provider.session() as first, self.provider.session() as second:
             with first.transaction() as scope, self.assertRaises(TransactionScopeError):
-                second.schedules.define(self.schedule, "sha256:" + "a" * 64, scope=scope)
+                second.schedules.save(
+                    self.schedule, b"{}", state="paused", next_at=None, scope=scope
+                )
             with self.assertRaises(TransactionScopeError):
-                first.schedules.define(self.schedule, "sha256:" + "a" * 64, scope=scope)
+                first.schedules.save(
+                    self.schedule, b"{}", state="paused", next_at=None, scope=scope
+                )
 
     def test_missing_active_projection_cannot_release_capacity(self):
         self.save()

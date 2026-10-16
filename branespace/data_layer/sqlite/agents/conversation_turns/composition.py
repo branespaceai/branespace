@@ -367,7 +367,9 @@ class SQLiteConversationSession:
         )
         self.routing_profiles = SQLiteRoutingProfileStore(connection)
         self.routing_attempts = SQLiteRoutingAttemptStore(connection, self.transactions)
-        self.schedules = SQLiteScheduleStore(connection, self.transactions)
+        self.schedules = SQLiteScheduleStore(
+            connection, self.transactions, content=self.structured_content
+        )
         self.channel_records = SQLiteRemoteChannelRecords(connection, self.transactions)
         self.lifecycle = SQLitePluginLifecycleStore(connection)
         self.settings = SQLitePluginSettingsStore(connection)

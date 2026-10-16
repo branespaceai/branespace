@@ -334,7 +334,9 @@ class MySQLConversationSession:
         )
         self.routing_profiles = MySQLRoutingProfileStore(connection, self.transactions)
         self.routing_attempts = MySQLRoutingAttemptStore(connection, self.transactions)
-        self.schedules = MySQLScheduleStore(connection, self.transactions)
+        self.schedules = MySQLScheduleStore(
+            connection, self.transactions, content=self.structured_content
+        )
         self.channel_records = MySQLRemoteChannelRecords(connection, self.transactions)
         self.lifecycle = MySQLPluginLifecycleStore(connection, self.transactions)
         self.settings = MySQLPluginSettingsStore(connection, self.transactions)

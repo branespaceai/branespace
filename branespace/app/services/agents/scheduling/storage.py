@@ -35,9 +35,20 @@ class PrivateSchedules:
             raise ScheduleConflict("Scheduled task authority is unavailable.")
         return value
 
-    def define(self, schedule_id, content_object_id):
-        self.get(schedule_id)
-        return self.store.define(schedule_id, content_object_id, scope=self.context.scope)
+    def save(self, schedule_id, raw, *, state, next_at, previous=None):
+        if previous is not None:
+            self._owned(previous)
+        value = self.store.save(
+            schedule_id,
+            raw,
+            state=state,
+            next_at=next_at,
+            previous=previous,
+            scope=self.context.scope,
+        )
+        if previous is None:
+            self._record_ownership(schedule_id)
+        return value
 
     def definition_content(self, definition_id):
         value = self.definition(definition_id)
@@ -50,17 +61,6 @@ class PrivateSchedules:
         if raw is None:
             raise ScheduleConflict("Scheduled instructions are unavailable.")
         return json.loads(raw)
-
-    def publish_definition(self, definition_id, raw):
-        value = self.definition(definition_id)
-        stored = self.context.session.structured_content.publish(
-            brane_id=value["schedule_id"],
-            schema_id=SCHEDULE_DEFINITION_CONTENT_SCHEMA_ID,
-            content=raw,
-            scope=self.context.scope,
-        )
-        if stored.object_id.value != value["content_object_id"]:
-            raise ScheduleConflict("Scheduled instructions differ from their definition.")
 
     def get(self, schedule_id):
         return self._owned(self.store.get(schedule_id))
@@ -88,15 +88,20 @@ class PrivateSchedules:
                 require_session(self.context, value.session_id)
         result = self.store.put(value, previous=previous, scope=self.context.scope)
         if previous is None:
-            record_resource_ownership(
-                registry=self.context.registry,
-                ownership=self.context.session.ownership,
-                transaction_scope=self.context.scope,
-                principal_scope=self.context.principal_scope,
-                resource_id=value.schedule_id if type(value) is Schedule else value.occurrence_id,
-                actor_id="local.node.operator",
+            self._record_ownership(
+                value.schedule_id if type(value) is Schedule else value.occurrence_id
             )
         return result
+
+    def _record_ownership(self, resource_id):
+        record_resource_ownership(
+            registry=self.context.registry,
+            ownership=self.context.session.ownership,
+            transaction_scope=self.context.scope,
+            principal_scope=self.context.principal_scope,
+            resource_id=resource_id,
+            actor_id="local.node.operator",
+        )
 
     def turn(self, turn_id):
         value = self.context.session.turns.get(turn_id)

@@ -27,6 +27,7 @@ CREATE TABLE scheduled_task_definitions (
     definition_id nvarchar(512) COLLATE Latin1_General_100_BIN2_UTF8 PRIMARY KEY NONCLUSTERED,
     schedule_id nvarchar(36) COLLATE Latin1_General_100_BIN2_UTF8 NOT NULL,
     content_object_id nvarchar(64) COLLATE Latin1_General_100_BIN2_UTF8 NOT NULL,
+    UNIQUE NONCLUSTERED (schedule_id, definition_id),
     FOREIGN KEY (definition_id) REFERENCES events(id),
     CHECK (DATALENGTH(definition_id)<=72)
 )
@@ -41,6 +42,8 @@ CREATE TABLE scheduled_occurrences (
     turn_id nvarchar(36) COLLATE Latin1_General_100_BIN2_UTF8,
     reason nvarchar(max) COLLATE Latin1_General_100_BIN2_UTF8,
     latest_event_id nvarchar(512) COLLATE Latin1_General_100_BIN2_UTF8 NOT NULL,
+    FOREIGN KEY (occurrence_id) REFERENCES branes(id),
+    CHECK(turn_id IS NULL OR session_id IS NOT NULL),
     FOREIGN KEY (definition_id) REFERENCES scheduled_task_definitions(definition_id),
     FOREIGN KEY (latest_event_id) REFERENCES events(id),
     CHECK (DATALENGTH(definition_id)<=72),
@@ -58,9 +61,10 @@ CREATE TABLE scheduled_tasks (
     conversation_id nvarchar(512) COLLATE Latin1_General_100_BIN2_UTF8,
     reason nvarchar(max) COLLATE Latin1_General_100_BIN2_UTF8,
     latest_event_id nvarchar(512) COLLATE Latin1_General_100_BIN2_UTF8 NOT NULL,
+    FOREIGN KEY(schedule_id, definition_id)
+        REFERENCES scheduled_task_definitions(schedule_id, definition_id),
     CHECK (state<>'active' OR next_at IS NOT NULL),
     FOREIGN KEY (schedule_id) REFERENCES branes(id),
-    FOREIGN KEY (definition_id) REFERENCES scheduled_task_definitions(definition_id),
     FOREIGN KEY (conversation_id) REFERENCES branes(id),
     FOREIGN KEY (latest_event_id) REFERENCES events(id),
     CHECK (DATALENGTH(schedule_id)<=72),

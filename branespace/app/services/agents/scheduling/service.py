@@ -9,12 +9,10 @@ from branespace.kernel.domain.agents.scheduling.contract import recurrence, time
 from branespace.kernel.domain.agents.scheduling.records import (
     MAX_SCHEDULES,
     Occurrence,
-    Schedule,
     ScheduleConflict,
     identity,
 )
 from branespace.kernel.domain.capabilities.contract_encoding import canonical_json_bytes
-from branespace.kernel.domain.substrate.objects import ObjectId
 
 
 class ScheduledTasks:
@@ -58,7 +56,6 @@ class ScheduledTasks:
         )
         if active and due is None:
             raise ScheduleConflict("Choose a future scheduled time.")
-        object_id = ObjectId.from_bytes(raw).value
         with self.transaction() as store:
             previous = store.get(schedule_id)
             if (0 if previous is None else previous.revision) != expected_revision:
@@ -69,19 +66,13 @@ class ScheduledTasks:
                 raise ScheduleConflict("At most 100 scheduled tasks are supported.")
             if store.occurrences(schedule_id, active=True):
                 raise ScheduleConflict("Wait for this task's current run before editing it.")
-            definition_id = store.define(schedule_id, object_id)
-            store.put(
-                Schedule(
-                    schedule_id,
-                    expected_revision + 1,
-                    definition_id,
-                    "active" if active else "paused",
-                    due,
-                    None if previous is None else previous.conversation_id,
-                ),
+            store.save(
+                schedule_id,
+                raw,
+                state="active" if active else "paused",
+                next_at=due,
                 previous=previous,
             )
-            store.publish_definition(definition_id, raw)
         return self.snapshot()
 
     @staticmethod

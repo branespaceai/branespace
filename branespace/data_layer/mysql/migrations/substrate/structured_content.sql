@@ -35,3 +35,9 @@ BEGIN
         AND NOT EXISTS (SELECT 1 FROM structured_content_references WHERE object_id=OLD.object_id);
 END
 /
+
+-- Installed after the fresh schema has created both parent tables.
+ALTER TABLE scheduled_task_definitions ADD CONSTRAINT scheduled_definition_content_fk
+    FOREIGN KEY(schedule_id, content_object_id)
+    REFERENCES structured_content_references(brane_id, object_id)
+/

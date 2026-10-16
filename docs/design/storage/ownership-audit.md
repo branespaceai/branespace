@@ -196,3 +196,21 @@ functional dependencies, foreign keys, deletion/retention and transactional writ
 order. Avoid an EAV replacement for a proper model. Retain canonical event
 semantics and explicitly derived projections. Do not build a legacy-data importer
 or spend time making the old development home compatible with the new schema.
+
+
+## Fresh-schema correction checkpoint — 2026-10-16
+
+The schedule parent/body gap above now has a focused correction on the isolated
+R&D branch: the selected writer creates the parent and retained body before its
+definition, and native foreign keys enforce their exact relationship and the
+current schedule's definition ownership. Focused cases passed on SQLite,
+PostgreSQL, Oracle and MySQL; SQL Server is implemented but not executed here.
+See [the R&D checkpoint](structured-content-rd.md#fresh-schedule-relationship-checkpoint--2026-10-16)
+for commands and scope.
+
+The relational review also found that schedule history can retain conversation
+and turn IDs after the conversation deletion owner removes those branes. Their
+lifecycle needs a coordinated correction before enforcing the remaining foreign
+keys. This remains part of fresh-schema correctness, alongside command-field
+normalization and Memory/vector and operation-ledger ownership. It is not a reason
+to build legacy imports or preserve the existing dev database.

@@ -268,6 +268,61 @@ queue's `test_scheduled_dispatch_executes_once_and_is_inspected_over_http` and
 queue's `test_fifo_real_engine_signout_and_duplicate_inspection_never_repeat_effect`
 and contextual queue's `test_edited_intent_keeps_exact_material_and_one_canonical_completion`.
 
+## Fresh schedule relationship checkpoint — 2026-10-16
+
+The selected schedule port now saves its canonical parent, retained definition
+body, definition record and current schedule in one writer. The application no
+longer creates a definition that refers to a parent/body it will publish later.
+Invalid state, date and content fail before any parent is created. Ownership is
+recorded in that same application transaction. Failed create/edit transactions
+leave no partial schedule and retain the prior revision respectively.
+
+All five fresh schemas now constrain a definition to its exact retained
+parent/body pair, constrain a current schedule to one of its own definitions,
+and constrain an occurrence identity to its brane. Removing content still used
+by a definition is rejected by the database. This closes the demonstrated
+schedule parent/content constraint gap; it does not normalize the fields within
+the captured command JSON.
+
+Focused checks:
+
+- `python -B -m unittest
+  tests.integration.agents.pending_inputs.test_scheduled_tasks.ScheduledTaskTests
+  tests.integration.agents.pending_inputs.test_scheduled_tasks.SelectedSQLiteScheduledTasks
+  tests.integration.substrate.objects.test_object_store.SQLiteStructuredContentTests.test_database_enforces_schedule_parent_content_and_current_definition -v`:
+  33 passed, including revisions, rollback, restart, projection rebuild,
+  concurrent claims and turn acceptance. The final SQLite shared contract cases
+  were rerun with the architecture checks after the review refinement.
+- The shared `StructuredContentTests` cases
+  `test_database_enforces_schedule_parent_content_and_current_definition`,
+  `test_scheduled_definition_uses_selected_database_without_files`, and
+  `test_rejected_schedule_save_leaves_no_partial_parent` passed on PostgreSQL,
+  Oracle and MySQL using the disposable native runners. The initial MySQL test
+  reached a separate CHECK constraint before the intended foreign key; the
+  fixture now isolates the tested relationship. The initial Oracle app case
+  found ownerless records left by the preceding low-level test in its shared
+  disposable namespace; those test records are now explicitly retired.
+- `python -B -m unittest
+  tests.architecture.conversations.test_accepted_scheduling_adr
+  tests.architecture.governance.test_policy_storage_composition
+  tests.architecture.repository.test_import_and_core_boundaries` plus the three
+  SQLite shared cases: 62 passed.
+- With `BRANESPACE_TEST_ENGINE_ROOT` pointing to the local official source catalog,
+  `python -B -m unittest
+  tests.integration.agents.pending_inputs.test_selected_queue.SQLiteSelectedQueueTests.test_scheduled_dispatch_executes_once_and_is_inspected_over_http -v`:
+  one passed through the real scheduled dispatch and HTTP inspection path.
+- Ruff, diff whitespace validation and the default skill structural policy were
+  checked over the affected source: 25 directories, with no structural violations.
+
+The lifecycle review found another existing constraint gap: conversation deletion
+physically removes conversation/turn branes, while schedule history retains their
+IDs. Some native current-schedule references already prevent that deletion;
+other occurrence references are unconstrained. Resolve this through the owning
+schedule/deletion lifecycle before adding those foreign keys. Do not add a
+cascade that loses occurrence outcome evidence or suppress the constraints.
+SQL Server native execution and complete current-version recovery remain unrun.
+No live dev data was reset, migrated or modified for this checkpoint.
+
 ## Required before resetting the dev environment
 
 This branch is **not ready for dev cutover**. Finish the normalized owner schemas
