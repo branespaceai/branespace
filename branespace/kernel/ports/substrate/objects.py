@@ -22,7 +22,7 @@ class ObjectStore(Protocol):
 class StructuredContentStore(Protocol):
     """Structured brane content in the caller's selected database transaction.
 
-    Message bodies and versioned business documents are the concrete consumers.
+    Message bodies, captured commands and versioned business documents are consumers.
     The owning service validates its schema and authorizes the brane. This port
     owns exact UTF-8 JSON content and database references, never physical files,
     permissions or arbitrary plugin SQL. The existing content hash is retained.

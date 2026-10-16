@@ -113,7 +113,6 @@ class ManagedQueueExecutionContract:
                 storage=self.provider,
                 namespace=self.handle,
                 authentication=auth,
-                objects=objects,
                 contracts=self.execution_endpoint.contracts,
                 service_origin=self.service_origin,
                 promote=promote_managed_input_in_transaction,

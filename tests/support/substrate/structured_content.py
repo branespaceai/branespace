@@ -13,6 +13,114 @@ from branespace.kernel.services.branes.service import BraneRegistryService
 
 
 class StructuredContentContract:
+    def test_personal_queue_publishes_and_reopens_commands_in_selected_database(self):
+        from datetime import UTC, datetime
+        from unittest.mock import patch
+
+        from branespace.app.services.agents.sessions.inputs.service import PendingInputs
+        from branespace.app.services.agents.sessions.lifecycle.private_storage import (
+            create_private_conversation_in_transaction,
+        )
+        from branespace.app.services.agents.sessions.personal.storage import (
+            PersonalExecutionStorage,
+        )
+        from branespace.app.services.governance.identity.local import (
+            initialize_local_identity_in_session,
+        )
+        from branespace.bootstrap.adapters.object_store.local.store import LocalObjectStore
+        from branespace.kernel.domain.governance.identity import PrincipalScope
+
+        with self.provider.session() as session, session.transaction() as scope:
+            principal = initialize_local_identity_in_session(session, scope=scope)
+            conversation, _ = create_private_conversation_in_transaction(
+                session=session,
+                transaction_scope=scope,
+                principal_scope=PrincipalScope(principal.principal_id, principal.private_space_id),
+                clock=lambda: datetime(2026, 10, 16, tzinfo=UTC),
+                authority_scope="test:command-content",
+                idempotency_key=str(uuid4()),
+            )
+        execution = PersonalExecutionStorage(self.provider)
+        queue = PendingInputs(self.home, execution=execution)
+        command = {
+            "family": "ordinary",
+            "submission": {
+                "preset_id": "preset_" + "a" * 32,
+                "preset_revision": "rev_" + "b" * 32,
+                "goal": [{"type": "text", "text": "Original native command"}],
+            },
+        }
+        with patch.object(LocalObjectStore, "put", side_effect=AssertionError("file write")):
+            first = queue.enqueue(
+                session_id=conversation.conversation_id,
+                input_id=str(uuid4()),
+                mode="queue",
+                command=command,
+            )
+            edited = queue.edit(
+                session_id=conversation.conversation_id,
+                input_id=first.input_id,
+                revision=first.revision,
+                action="edit",
+                text="Edited native command",
+            )
+            reopened = PendingInputs(self.home, execution=execution)
+            self.assertEqual(
+                reopened.command(edited)["submission"]["goal"][0]["text"], "Edited native command"
+            )
+        self.assertEqual(self.body_count(ObjectId(first.command_object_id)), 1)
+        self.assertEqual(self.body_count(ObjectId(edited.command_object_id)), 1)
+        self.assertFalse((self.home / "objects").exists())
+
+    def test_scheduled_definition_uses_selected_database_without_files(self):
+        from datetime import UTC, datetime
+        from types import SimpleNamespace
+        from unittest.mock import patch
+
+        from branespace.app.services.agents.scheduling.service import ScheduledTasks
+        from branespace.app.services.agents.sessions.personal.storage import (
+            PersonalExecutionStorage,
+        )
+        from branespace.app.services.governance.identity.local import (
+            initialize_local_identity_in_session,
+        )
+        from branespace.bootstrap.adapters.object_store.local.store import LocalObjectStore
+
+        with self.provider.session() as session, session.transaction() as scope:
+            initialize_local_identity_in_session(session, scope=scope)
+        tasks = ScheduledTasks(
+            self.home,
+            SimpleNamespace(next=lambda *_: "2030-01-01T00:00:00Z"),
+            execution=PersonalExecutionStorage(self.provider),
+            clock=lambda: datetime(2026, 10, 16, tzinfo=UTC),
+        )
+        definition = {
+            "title": "Native database schedule",
+            "provider_id": "test.calendar",
+            "conversation_mode": "new",
+            "family": "ordinary",
+            "rule": {
+                "frequency": "once",
+                "timezone": "UTC",
+                "hour": 0,
+                "minute": 0,
+                "weekday": 0,
+                "monthday": 1,
+                "once_at": "2030-01-01T00:00:00Z",
+            },
+            "submission": {
+                "preset_id": "preset_" + "a" * 32,
+                "preset_revision": "rev_" + "b" * 32,
+                "goal": [{"type": "text", "text": "Scheduled native command"}],
+            },
+        }
+        with patch.object(LocalObjectStore, "put", side_effect=AssertionError("file write")):
+            first = tasks.save(
+                schedule_id=str(uuid4()), expected_revision=0, definition=definition, active=True
+            )[0]
+            self.assertEqual(tasks.definition(first["definition_id"]), definition)
+        self.assertFalse((self.home / "objects").exists())
+
     def test_message_graph_publishes_body_in_same_database_without_files(self):
         from branespace.app.services.agents.conversations.messages.content import (
             MessageContentReader,

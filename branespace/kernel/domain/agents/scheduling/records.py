@@ -6,6 +6,7 @@ from uuid import UUID
 from .contract import utc_time
 
 SOURCE = "kernel.scheduling"
+SCHEDULE_DEFINITION_CONTENT_SCHEMA_ID = "core.scheduled.definition_content.v1"
 MAX_SCHEDULES = 100
 ACTIVE_OCCURRENCES = frozenset({"claimed", "running"})
 TERMINAL_OCCURRENCES = frozenset({"completed", "failed", "cancelled", "outcome_unknown", "skipped"})

@@ -23,6 +23,7 @@ from branespace.kernel.domain.agents.sessions.pending_inputs import (
     INPUT_BRANE,
     INPUT_EVENT,
     INPUT_SOURCE,
+    MANAGED_INPUT_CONTENT_SCHEMA_ID,
     PendingInput,
     PendingInputConflict,
 )
@@ -157,6 +158,7 @@ def capture_object_roster(snapshot) -> tuple[tuple[str, str], ...]:
     if len(rows) > MAX_OBJECT_REFERENCES:
         raise CoreStorageUnavailable("Backup exceeds its qualified object-reference limit.")
     roster, owners, messages, input_receipts = set(), {}, set(), set()
+    admitted_content = set()
     seen_record_relations = set()
     for row in rows:
         snapshot.require_active()
@@ -325,7 +327,20 @@ def capture_object_roster(snapshot) -> tuple[tuple[str, str], ...]:
                     "Backup message database content is unavailable."
                 ) from None
         else:
-            roster.add((conversation_id, object_id))
+            try:
+                raw = content_store.read(
+                    brane_id=record.input_id,
+                    schema_id=MANAGED_INPUT_CONTENT_SCHEMA_ID,
+                    object_id=ObjectId(object_id),
+                    max_bytes=131_072,
+                )
+                if raw is None:
+                    raise ValueError
+            except OSError, ValueError:
+                raise CoreStorageUnavailable(
+                    "Backup input database content is unavailable."
+                ) from None
+        admitted_content.add((conversation_id, object_id))
     if seen_record_relations != set(record_objects):
         raise CoreStorageUnavailable("Backup record content relation is unavailable.")
     live_messages = connection.execute(
@@ -347,7 +362,8 @@ def capture_object_roster(snapshot) -> tuple[tuple[str, str], ...]:
         (MAX_OBJECT_REFERENCES + 1,),
     ).fetchall()
     if len(required) > MAX_OBJECT_REFERENCES or any(
-        (row["conversation_id"], ObjectId(row["object_id"]).value) not in roster for row in required
+        (row["conversation_id"], ObjectId(row["object_id"]).value) not in admitted_content
+        for row in required
     ):
         raise CoreStorageUnavailable(
             "Backup content projection lacks its canonical object relation."

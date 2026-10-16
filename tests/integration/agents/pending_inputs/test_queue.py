@@ -25,6 +25,7 @@ from branespace.kernel.domain.agents.sessions.managed_pending_inputs import (
 from branespace.kernel.domain.agents.sessions.pending_inputs import (
     INPUT_EVENT,
     INPUT_SOURCE,
+    PERSONAL_INPUT_CONTENT_SCHEMA_ID,
     PendingInput,
     PendingInputConflict,
 )
@@ -243,7 +244,7 @@ class PendingInputTests(unittest.TestCase):
             authority_scope=AUTHORITY_SCOPE,
             idempotency_key="cancel-before-snapshot",
         )
-        transaction = self.inputs.transaction
+        transaction = self.inputs.content_transaction
         concurrent = PendingInputs(self.sessions.app_home, execution=self.sessions._execution)
         intervened = []
 
@@ -265,7 +266,7 @@ class PendingInputTests(unittest.TestCase):
                 )
                 intervened.append(True)
 
-        with patch.object(self.inputs, "transaction", side_effect=intervene):
+        with patch.object(self.inputs, "content_transaction", side_effect=intervene):
             snapshot = self.inputs.snapshot(self.session_id)
         self.assertEqual(intervened, [True])
         self.assertFalse(snapshot["control"]["paused"])
@@ -312,12 +313,15 @@ class PendingInputTests(unittest.TestCase):
             idempotency_key="delete-with-queue",
         )
         self.assertFalse(result.content_cleanup_pending)
-        for item in (first, edited):
-            with self.assertRaises(ObjectNotFoundError):
-                self.inputs.objects.get_bounded(
-                    ObjectId(item.command_object_id),
-                    max_bytes=2_000_000,
-                )
+        with self.inputs.content_transaction(readonly=True) as (context, _store):
+            for item in (first, edited):
+                with self.assertRaises(ObjectNotFoundError):
+                    context.session.structured_content.read(
+                        brane_id=item.input_id,
+                        schema_id=PERSONAL_INPUT_CONTENT_SCHEMA_ID,
+                        object_id=ObjectId(item.command_object_id),
+                        max_bytes=2_000_000,
+                    )
         with self.inputs.transaction() as store:
             self.assertIsNone(store.get(first.input_id))
             from branespace.data_layer.sqlite.agents.pending_inputs.store import (
@@ -326,6 +330,95 @@ class PendingInputTests(unittest.TestCase):
 
             SQLitePendingInputStore(store._connection).rebuild()
             self.assertIsNone(store.get(first.input_id))
+
+    def test_command_revisions_reopen_from_database_without_file_writes(self):
+        from branespace.bootstrap.adapters.object_store.local.store import LocalObjectStore
+
+        with patch.object(LocalObjectStore, "put", side_effect=AssertionError("file write")):
+            first = self.enqueue("Original database command")
+            edited = self.inputs.edit(
+                session_id=self.session_id,
+                input_id=first.input_id,
+                revision=first.revision,
+                action="edit",
+                text="Edited database command",
+            )
+            reopened = PendingInputs(self.sessions.app_home)
+            self.assertEqual(
+                reopened.command(edited)["submission"]["goal"][0]["text"],
+                "Edited database command",
+            )
+        with reopened.content_transaction(readonly=True) as (context, _store):
+            for item, text in (
+                (first, "Original database command"),
+                (edited, "Edited database command"),
+            ):
+                raw = context.session.structured_content.read(
+                    brane_id=item.input_id,
+                    schema_id=PERSONAL_INPUT_CONTENT_SCHEMA_ID,
+                    object_id=ObjectId(item.command_object_id),
+                    max_bytes=2_000_000,
+                )
+                self.assertEqual(json.loads(raw)["submission"]["goal"][0]["text"], text)
+
+    def test_failed_content_publication_rolls_back_enqueue_and_edit(self):
+        from branespace.data_layer.sqlite.substrate.content.store import (
+            SQLiteStructuredContentStore,
+        )
+
+        original = SQLiteStructuredContentStore.publish
+
+        def fail(store, **kwargs):
+            original(store, **kwargs)
+            raise RuntimeError("Synthetic failure after database body insertion")
+
+        input_id = str(uuid4())
+        with (
+            patch.object(SQLiteStructuredContentStore, "publish", fail),
+            self.assertRaises(RuntimeError),
+        ):
+            self.enqueue(input_id=input_id)
+        with self.inputs.content_transaction(readonly=True) as (context, store):
+            self.assertIsNone(store.get(input_id))
+            self.assertIsNone(context.session.branes.get_brane(input_id))
+            self.assertEqual(
+                context.session._connection.execute(
+                    "SELECT COUNT(*) FROM structured_content_references WHERE brane_id=?",
+                    (input_id,),
+                ).fetchone()[0],
+                0,
+            )
+        first = self.enqueue("Keep original")
+        with (
+            patch.object(SQLiteStructuredContentStore, "publish", fail),
+            self.assertRaises(RuntimeError),
+        ):
+            self.inputs.edit(
+                session_id=self.session_id,
+                input_id=first.input_id,
+                revision=first.revision,
+                action="edit",
+                text="Must roll back",
+            )
+        self.assertEqual(
+            self.inputs.command(first)["submission"]["goal"][0]["text"], "Keep original"
+        )
+
+    def test_missing_command_reference_does_not_fall_back_to_legacy_file(self):
+        from branespace.bootstrap.adapters.object_store.local.store import LocalObjectStore
+        from branespace.kernel.domain.capabilities.contract_encoding import canonical_json_bytes
+        from branespace.kernel.ports.agents.conversation_storage import ConversationStorageError
+
+        item = self.enqueue()
+        raw = canonical_json_bytes(self.inputs.command(item))
+        LocalObjectStore(root=self.sessions.app_home / "objects").put(raw)
+        with self.inputs.content_transaction() as (context, _store):
+            context.session.structured_content.remove_references(
+                brane_id=item.input_id,
+                scope=context.scope,
+            )
+        with self.assertRaises(ConversationStorageError):
+            self.inputs.command(item)
 
     def test_resume_before_a_running_turn_ends_does_not_acknowledge_future_failure(self):
         self.enqueue()

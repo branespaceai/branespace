@@ -1,10 +1,16 @@
 """Private local schedule access through the startup-supplied session."""
 
+import json
 from contextlib import contextmanager
 
 from branespace.app.services.agents.sessions.personal.projections import require_session
 from branespace.app.services.agents.sessions.personal.storage import personal_turn_session
-from branespace.kernel.domain.agents.scheduling.records import Schedule, ScheduleConflict
+from branespace.kernel.domain.agents.scheduling.records import (
+    SCHEDULE_DEFINITION_CONTENT_SCHEMA_ID,
+    Schedule,
+    ScheduleConflict,
+)
+from branespace.kernel.domain.substrate.objects import ObjectId
 from branespace.kernel.services.branes.resource_ownership import record_resource_ownership
 
 
@@ -32,6 +38,29 @@ class PrivateSchedules:
     def define(self, schedule_id, content_object_id):
         self.get(schedule_id)
         return self.store.define(schedule_id, content_object_id, scope=self.context.scope)
+
+    def definition_content(self, definition_id):
+        value = self.definition(definition_id)
+        raw = self.context.session.structured_content.read(
+            brane_id=value["schedule_id"],
+            schema_id=SCHEDULE_DEFINITION_CONTENT_SCHEMA_ID,
+            object_id=ObjectId(value["content_object_id"]),
+            max_bytes=65_536,
+        )
+        if raw is None:
+            raise ScheduleConflict("Scheduled instructions are unavailable.")
+        return json.loads(raw)
+
+    def publish_definition(self, definition_id, raw):
+        value = self.definition(definition_id)
+        stored = self.context.session.structured_content.publish(
+            brane_id=value["schedule_id"],
+            schema_id=SCHEDULE_DEFINITION_CONTENT_SCHEMA_ID,
+            content=raw,
+            scope=self.context.scope,
+        )
+        if stored.object_id.value != value["content_object_id"]:
+            raise ScheduleConflict("Scheduled instructions differ from their definition.")
 
     def get(self, schedule_id):
         return self._owned(self.store.get(schedule_id))

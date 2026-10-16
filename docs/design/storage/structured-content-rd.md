@@ -6,6 +6,22 @@ amendment to [ADR-175](../../adr/decisions/substrate/ADR-175-startup-selected-co
 The [ownership audit](ownership-audit.md) remains the baseline inventory for the
 full correction. The checkpoints below do not resolve its remaining splits.
 
+Latest scope: fresh databases and a reset dev home. The owner explicitly removed
+legacy imports and backward compatibility from this pre-release correction.
+Historical migration/checksum observations below are evidence already gathered,
+not additional work or cutover gates. Finish the relational correction and its
+focused fresh-instance workflow, then return to the approved five-part packaging
+and instance-lifecycle plan.
+
+The owner's subsequent 3NF clarification also requires a field/key/relationship
+review of each relational owner. This branch's exact-byte JSON preservation is
+an intermediate placement/atomicity correction, **not completion of that schema
+review**. Normalized command fields, typed profile/version and attachment
+references, content blocks, domain-record relationships and vector/source
+integrity must be inspected before cutover. A generic JSON row is not sufficient
+evidence of relational correctness. Canonical event encodings and genuinely
+opaque text remain distinct from structured entities that need native constraints.
+
 ## Implemented in the isolated branch
 
 `codex/unified-instance-storage-rnd` adds a transaction-bound structured-content
@@ -192,25 +208,79 @@ the two selected-intake denial checks for cancellation and a lost/foreign Web
 presenter. Engine fixtures used the explicitly supplied official plugin catalog;
 no fixture wrote to that catalog or the dev instance.
 
-## Required before dev cutover
+## Command-content checkpoint
 
-This branch is **not ready to merge into a running instance**. Existing file-backed
-business documents require an explicit, writer-fenced import preserving exact
-bytes, every historical version and all identities. There is intentionally no
-runtime fallback to their old files. Original files must remain until import and
-recovery validation complete.
+Personal queued and steering inputs, managed queue inputs and scheduled-task
+definitions now store their exact captured bodies in selected database storage.
+Their event, graph, state and body changes share one writer. Reads retain the
+existing private authority checks and use the same snapshot as the metadata.
+Schedule listing no longer opens an extra transaction per definition. Promoting
+an input consumes that stored body; attachment bytes remain physical files.
 
-Existing file-backed message bodies also require the explicit import before
-cutover. Fresh message bodies now use the new port; queued, routing and scheduled
-command documents do not yet. Memory and relevance vectors, generations,
-receipts, tombstones and recovery state still use the old private SQLite stores.
-Generic plugin activation and skill operation ledgers also remain to be corrected.
-None is disposable merely because it is outside the selected database today.
+Native backup inventories verify historical managed-input bodies in the DB and
+omit them from the physical-file roster. Their canonical content coverage is
+separate from that roster, so database-owned message/turn references are still
+verified. This does not broaden the backup profile to schedules or file artifacts.
+The existing full native recovery schema profiles remain unfinished.
 
-The native recovery catalog profiles still describe the old schema and reject
-full backup/restore of this candidate. They must be updated and actual archive
-replacement rehearsed after the new native schema is settled. Passing object
-inventory checks is not a successful database backup/restore rehearsal. SQL
-Server native execution, populated native upgrades, data import, all five
-providers' integrated recovery and the remaining ownership audit items are
-outstanding. No live data was migrated and no dev Core restart was performed.
+Focused observations:
+
+- The initial queue/schedule/managed-HTTP run exercised 69 tests, with 48 native
+  cases skipped: 67 passed and two obsolete fixture assertions failed. The
+  deletion assertion now inspects database references; the reconciliation race
+  hooks the new shared record/content transaction. Both passed on rerun.
+- The follow-up 44-case run passed 42 cases; two missing-content tests expected
+  the adapter's inner exception instead of the SQLite session's public storage
+  error. Both corrected assertions passed. The tests still require failure even
+  when matching bytes exist in the old file location.
+- Four actual local/managed workflows passed: scheduled dispatch, queue edit/FIFO
+  with reopened HTTP receipts, managed sign-out/duplicate inspection without
+  effect replay, and managed edited input with a real file-backed attachment.
+  Fixtures use the explicitly supplied official Engine source catalog; initial
+  missing-source fixture failures were corrected without changing production code.
+- Two shared fresh-instance cases passed on SQLite, PostgreSQL, Oracle and
+  MySQL: queue create/edit/reopen and scheduled definition storage, with file
+  writes forbidden. SQL Server has the same application composition but was not
+  executed on this host.
+- PostgreSQL passed 17 native backup inventory cases and two new managed HTTP
+  command cases. Three schedule revision/rollback/missing-reference cases also
+  passed across the initial run and its corrected exception assertion.
+- A disposable schema probe demonstrated the missing schedule-parent/content
+  foreign keys described in the ownership audit. That gap remains open and is
+  not disguised by the successful application-level tests.
+- The 94-case architecture/metadata run passed 92 cases. ADR-175's missing Context
+  section was repaired and its structural check passed alongside the three
+  ownership-policy checks. The other failure, ADR-133's closed-runtime wording
+  assertion, fails identically in the unchanged dev checkout; it was not hidden
+  or broadened. Ruff and the default structural checker passed for 17 changed
+  Python directories (23 files at that check).
+
+The relevant commands use `tests.integration.agents.pending_inputs.test_queue`,
+`test_scheduled_tasks`, the two new cases on
+`tests.integration.governance.managed_service.test_queue_http`, and
+`tests.integration.substrate.restore.native.test_object_roster`.
+The shared native cases are `test_personal_queue_publishes_and_reopens_commands_in_selected_database`
+and `test_scheduled_definition_uses_selected_database_without_files` on each
+configured `StructuredContentTests` class. Schedule revision coverage is named
+`test_definition_revisions_stay_in_database`. Workflow cases are the selected
+queue's `test_scheduled_dispatch_executes_once_and_is_inspected_over_http` and
+`test_http_edits_order_actual_worker_and_reloaded_receipts`, plus the managed
+queue's `test_fifo_real_engine_signout_and_duplicate_inspection_never_repeat_effect`
+and contextual queue's `test_edited_intent_keeps_exact_material_and_one_canonical_completion`.
+
+## Required before resetting the dev environment
+
+This branch is **not ready for dev cutover**. Finish the normalized owner schemas
+and constraints, Memory/relevance vectors and state, plugin activation/migration
+records and skill operation ledgers in the selected database. The next work is
+fresh-schema correctness; no legacy importer, compatibility shim or old-home
+repair is required. The captured JSON representation is an intermediate step,
+not a completed 3NF model.
+
+Run the smallest fresh-instance integrated workflow across the supported adapters
+and current-version database/file-store recovery once the schema is settled.
+SQL Server native execution remains unverified on this host. Reconcile native
+recovery schema profiles for the new model; successful inventory checks alone do
+not prove restore. Reset only the approved development environment when the
+replacement is ready. No dev reset, live data migration or Core restart has yet
+been performed. Release qualification and public publication remain separate.

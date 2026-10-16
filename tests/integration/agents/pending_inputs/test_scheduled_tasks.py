@@ -6,6 +6,7 @@ import unittest
 from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from unittest.mock import patch
 from uuid import uuid4
 
 from branespace.app.services.agents.scheduling.service import ScheduledTasks
@@ -65,6 +66,63 @@ class ScheduledTaskTests(unittest.TestCase):
     def due(self):
         self.now += timedelta(hours=1)
         return self.service.claim_due()
+
+    def test_definition_revisions_stay_in_database(self):
+        from branespace.bootstrap.adapters.object_store.local.store import LocalObjectStore
+
+        with patch.object(LocalObjectStore, "put", side_effect=AssertionError("file write")):
+            first = self.save()
+            changed = {**first["definition"], "title": "Changed task"}
+            latest = self.service.save(
+                schedule_id=self.schedule,
+                expected_revision=first["revision"],
+                definition=changed,
+                active=True,
+            )[0]
+        reopened = ScheduledTasks(
+            self.service.home,
+            Calendar(),
+            execution=self.service.execution,
+            clock=lambda: self.now,
+        )
+        self.assertEqual(reopened.definition(first["definition_id"]), first["definition"])
+        self.assertEqual(reopened.definition(latest["definition_id"]), changed)
+
+    def test_definition_failure_rolls_back_schedule_and_event(self):
+        from branespace.app.services.agents.scheduling.storage import PrivateSchedules
+
+        publish = PrivateSchedules.publish_definition
+
+        def fail(store, definition_id, raw):
+            publish(store, definition_id, raw)
+            raise RuntimeError("Synthetic failure after schedule body insertion")
+
+        with (
+            patch.object(PrivateSchedules, "publish_definition", fail),
+            self.assertRaises(RuntimeError),
+        ):
+            self.save()
+        self.assertEqual(self.service.snapshot(), [])
+        with self.service.transaction(readonly=True) as store:
+            self.assertIsNone(store.context.session.branes.get_brane(self.schedule))
+
+    def test_missing_definition_reference_cannot_use_legacy_file(self):
+        from branespace.bootstrap.adapters.object_store.local.store import LocalObjectStore
+        from branespace.kernel.domain.capabilities.contract_encoding import canonical_json_bytes
+        from branespace.kernel.domain.substrate.objects import ObjectNotFoundError
+        from branespace.kernel.ports.agents.conversation_storage import ConversationStorageError
+
+        first = self.save()
+        LocalObjectStore(root=self.service.home / "objects").put(
+            canonical_json_bytes(first["definition"])
+        )
+        with self.service.transaction() as store:
+            store.context.session.structured_content.remove_references(
+                brane_id=self.schedule,
+                scope=store.context.scope,
+            )
+        with self.assertRaises((ObjectNotFoundError, ConversationStorageError)):
+            self.service.definition(first["definition_id"])
 
     def test_concurrent_tick_reserves_exactly_one_occurrence(self):
         self.save()
@@ -194,6 +252,15 @@ class ScheduledTaskTests(unittest.TestCase):
 class SelectedSchedulingContract:
     save = ScheduledTaskTests.save
     due = ScheduledTaskTests.due
+    test_definition_revisions_stay_in_database = (
+        ScheduledTaskTests.test_definition_revisions_stay_in_database
+    )
+    test_definition_failure_rolls_back_schedule_and_event = (
+        ScheduledTaskTests.test_definition_failure_rolls_back_schedule_and_event
+    )
+    test_missing_definition_reference_cannot_use_legacy_file = (
+        ScheduledTaskTests.test_missing_definition_reference_cannot_use_legacy_file
+    )
     test_concurrent_tick_reserves_exactly_one_occurrence = (
         ScheduledTaskTests.test_concurrent_tick_reserves_exactly_one_occurrence
     )

@@ -232,6 +232,15 @@ Its owner-directed 2026-10-16 amendment requires one selected database for all
 instance-owned relational state, including Memory and relevance vectors, private
 operation ledgers and structured message/business content. Physical file bytes
 remain in the file store; their metadata and relationships remain in the DB.
+The owner's same-day clarification requires at least 3NF for relational models,
+explicit keys and database-enforced relationships. Preserved JSON encodings do
+not substitute for that model; canonical events and rebuildable projections keep
+their existing roles. Schema review remains part of the correction.
+The owner then explicitly removed legacy-data import and backward compatibility
+from this pre-release correction, authorizing fresh databases and a reset of the
+development environment when the replacement is ready. This does not authorize
+resetting other deployments. Fresh-instance correctness and current-version
+backup/restore remain required; compatibility work is not a cutover gate.
 ADR-013/121/150/156/158/161 retain logical ownership and effect/authority semantics,
 but no longer require separate plugin SQLite files. Missing backend capabilities
 never authorize fallback. Existing implementations require explicit correction.

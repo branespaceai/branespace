@@ -12,14 +12,15 @@ from branespace.app.services.agents.sessions.personal.storage import (
     personal_turn_session,
     select_personal_execution_storage,
 )
-from branespace.bootstrap.adapters.object_store.local.store import LocalObjectStore
 from branespace.kernel.domain.agents.sessions.pending_inputs import (
     MAX_PENDING_INPUTS,
     MAX_STEERING_BYTES,
+    PERSONAL_INPUT_CONTENT_SCHEMA_ID,
     PendingInput,
     PendingInputConflict,
 )
 from branespace.kernel.domain.capabilities.contract_encoding import canonical_json_bytes
+from branespace.kernel.domain.substrate.objects import ObjectId
 from branespace.kernel.domain.tools.agent.authority.scopes import (
     CONTEXTUAL_FUNCTION_TOOLS_PROFILE,
     FUNCTION_TOOLS_PROFILE,
@@ -44,45 +45,70 @@ class PendingInputs:
     def __init__(self, home, *, execution=None):
         self.home = home
         self.execution = select_personal_execution_storage(home) if execution is None else execution
-        self.objects = LocalObjectStore(root=home / "objects")
 
     @contextmanager
     def transaction(self, *, readonly=False):
+        with self.content_transaction(readonly=readonly) as (_context, store):
+            yield store
+
+    @contextmanager
+    def content_transaction(self, *, readonly=False):
+        """Bind private records and their content to one selected snapshot/writer."""
         with personal_turn_session(self.execution, readonly=readonly) as context:
             if readonly:
                 with context.session.personal_inputs.reader(context.principal_scope) as reader:
-                    yield reader
+                    yield context, reader
             else:
-                yield context.session.personal_inputs.bound(context.principal_scope, context.scope)
+                yield (
+                    context,
+                    context.session.personal_inputs.bound(context.principal_scope, context.scope),
+                )
 
-    def command(self, record, *, store=None):
+    def command(self, record, *, store=None, content=None):
         if store is None:
-            with self.transaction(readonly=True) as current:
-                return self.command(record, store=current)
+            with self.content_transaction(readonly=True) as (context, current):
+                return self.command(
+                    record, store=current, content=context.session.structured_content
+                )
+        if content is None:
+            raise PendingInputConflict("Pending input content requires the caller's snapshot.")
         if store.get(record.input_id) != record:
             raise PendingInputConflict("Pending input changed before content access.")
-        return read_command(self.objects, record)
+        return read_command(content, record)
 
-    def _object(self, command):
+    @staticmethod
+    def _content(command):
         raw = canonical_json_bytes(command)
         if len(raw) > 2_000_000:
             raise PendingInputConflict("Pending input exceeds its size limit.")
-        return self.objects.put(raw).object_id.value
+        return raw
+
+    @staticmethod
+    def _publish(context, record, raw):
+        stored = context.session.structured_content.publish(
+            brane_id=record.input_id,
+            schema_id=PERSONAL_INPUT_CONTENT_SCHEMA_ID,
+            content=raw,
+            scope=context.scope,
+        )
+        if stored.object_id.value != record.command_object_id:
+            raise PendingInputConflict("Pending input content differs from its record.")
+        return record
 
     def snapshot(self, session_id):
-        with self.transaction(readonly=True) as store:
+        with self.content_transaction(readonly=True) as (context, store):
             session = store.latest_turn(session_id)
             records, changes, pause = self._reconciliation(store, session)
             if not changes and pause is None:
-                return self._snapshot(store, session, records)
+                return self._snapshot(context, store, session, records)
         # The observed need to reconcile is not permission to apply stale facts.
         # Reopen the writer and derive every transition from its current snapshot.
-        with self.transaction() as store:
+        with self.content_transaction() as (context, store):
             session = store.latest_turn(session_id)
             records = self._reconcile(store, session)
-            return self._snapshot(store, session, records)
+            return self._snapshot(context, store, session, records)
 
-    def _snapshot(self, store, session, records):
+    def _snapshot(self, context, store, session, records):
         active = None if session.active_turn_id is None else store.get_turn(session.active_turn_id)
         return dict(
             control=store.control(session.conversation_id),
@@ -94,7 +120,12 @@ class PendingInputs:
                 else None
             ),
             items=[
-                dict(**record.payload(), command=self.command(record, store=store)["submission"])
+                dict(
+                    **record.payload(),
+                    command=self.command(
+                        record, store=store, content=context.session.structured_content
+                    )["submission"],
+                )
                 for record in records
             ],
         )
@@ -134,7 +165,8 @@ class PendingInputs:
                 )
             )
         ).hexdigest()
-        with self.transaction() as store:
+        raw = self._content(command)
+        with self.content_transaction() as (context, store):
             session = store.latest_turn(session_id)
             previous = store.get(input_id)
             if previous is not None:
@@ -148,7 +180,7 @@ class PendingInputs:
                 self._require_steering(store, session, target_turn_id, command)
             elif target_turn_id is not None:
                 raise PendingInputConflict("A queued prompt cannot target a running turn.")
-            return store.put(
+            record = store.put(
                 PendingInput(
                     input_id=input_id,
                     session_id=session_id,
@@ -156,11 +188,12 @@ class PendingInputs:
                     revision=1,
                     state="pending",
                     position=max((r.position for r in records), default=0) + 1,
-                    command_object_id=self._object(command),
+                    command_object_id=ObjectId.from_bytes(raw).value,
                     request_digest=digest,
                     target_turn_id=target_turn_id,
                 )
             )
+            return self._publish(context, record, raw)
 
     def _require_steering(self, store, session, target_turn_id, command):
         turn = None if target_turn_id is None else store.get_turn(target_turn_id)
@@ -179,7 +212,7 @@ class PendingInputs:
             raise PendingInputConflict("This turn already has 16 operator updates.")
 
     def edit(self, *, session_id, input_id, revision, action, text=None):
-        with self.transaction() as store:
+        with self.content_transaction() as (context, store):
             store.latest_turn(session_id)
             item = store.get(input_id)
             if item is None or item.session_id != session_id or item.revision != revision:
@@ -197,12 +230,16 @@ class PendingInputs:
                     raise PendingInputConflict(
                         "The edited prompt must be between 1 and 16,384 bytes."
                     )
-                command = self.command(item, store=store)
+                command = self.command(
+                    item, store=store, content=context.session.structured_content
+                )
                 if item.mode == "steer":
                     command["submission"]["text"] = text
                 else:
                     command["submission"]["goal"] = [{"type": "text", "text": text}]
-                return store.advance(item, command_object_id=self._object(command))
+                raw = self._content(command)
+                record = store.advance(item, command_object_id=ObjectId.from_bytes(raw).value)
+                return self._publish(context, record, raw)
             if action not in {"earlier", "later"} or item.mode != "queue":
                 raise PendingInputConflict("Invalid queue action.")
             candidates = [
@@ -216,13 +253,15 @@ class PendingInputs:
             return item
 
     def control(self, *, session_id, revision, paused, presenter_surface=None):
-        with self.transaction() as store:
+        with self.content_transaction() as (context, store):
             session = store.latest_turn(session_id)
             if not paused and presenter_surface is not None:
                 for item in store.list(session_id):
                     if item.mode != "queue" or item.state != "pending":
                         continue
-                    command = self.command(item, store=store)
+                    command = self.command(
+                        item, store=store, content=context.session.structured_content
+                    )
                     prior = command["surface"]
                     if any(
                         prior[key] != presenter_surface[key]
@@ -233,7 +272,11 @@ class PendingInputs:
                         )
                     if prior["presenter_session_id"] != presenter_surface["presenter_session_id"]:
                         command["surface"] = dict(presenter_surface)
-                        store.advance(item, command_object_id=self._object(command))
+                        raw = self._content(command)
+                        record = store.advance(
+                            item, command_object_id=ObjectId.from_bytes(raw).value
+                        )
+                        self._publish(context, record, raw)
             return store.set_control(
                 session_id,
                 expected_revision=revision,
@@ -349,12 +392,15 @@ class PendingInputs:
                         self.hold(item, "handoff_interrupted")
 
     def model_updates(self, *, run_id, invocation_id):
-        with self.transaction() as store:
+        with self.content_transaction() as (context, store):
             return self.model_updates_in_current_transaction(
-                store=store, run_id=run_id, invocation_id=invocation_id
+                store=store,
+                content=context.session.structured_content,
+                run_id=run_id,
+                invocation_id=invocation_id,
             )
 
-    def model_updates_in_current_transaction(self, *, store, run_id, invocation_id):
+    def model_updates_in_current_transaction(self, *, store, content, run_id, invocation_id):
         """Use the exact principal- and scope-bound pending-input participant."""
         turn = store.turn_for_run(run_id)
         if turn is None or turn.state != "running" or turn.execution_profile not in STEER_PROFILES:
@@ -368,7 +414,7 @@ class PendingInputs:
         ]
         texts = tuple(
             "User update submitted during this job:\n"
-            + self.command(r, store=store)["submission"]["text"]
+            + self.command(r, store=store, content=content)["submission"]["text"]
             for r in items
         )
         for item in items:

@@ -25,6 +25,12 @@ verified TLS otherwise, with normal driver trust or an imported public CA.
 Amended on 2026-10-16 by explicit owner instruction: one selected database holds
 all instance-owned relational data, including plugin-private content and vectors;
 physical files retain separate file-store custody. Logical ownership is unchanged.
+Clarified on 2026-10-16 by the owner: instance-owned relational models must be
+normalized to at least third normal form (3NF); moving JSON files into database
+columns alone does not establish a correct relational model.
+Amended in place on 2026-10-16 by the owner: this pre-release correction targets
+fresh databases and a reset development environment. Legacy split-store import
+and backward compatibility are explicitly out of scope.
 Owner authorized implementation on 2026-10-05. Acceptance qualifies no engine, artifact or deployment.
 Amends: ADR-001, ADR-002, ADR-010, ADR-013, ADR-016, ADR-040, ADR-042, ADR-074, ADR-121, ADR-122, ADR-126, ADR-143, ADR-150, ADR-156, ADR-158, ADR-161, ADR-162
 Builds on ADR-003, ADR-173 and ADR-174.
@@ -44,6 +50,16 @@ Builds on ADR-003, ADR-173 and ADR-174.
   presentation. PostgreSQL is a proving implementation, not architecture.
 - **Ownership:** Core owns logical invariants; one selected trusted infrastructure
   adapter owns physical persistence; host setup owns its independent boot proof.
+
+## Context
+
+The selected adapter must open the instance before database-backed feature
+activation can run. Its custody therefore needs independent infrastructure
+admission. Database choice must also cover every instance-owned relational
+record, including feature-private state, with consistent ownership and recovery.
+The split-store implementation and unconstrained serialized references fail that
+expectation; the owner has directed a normalized, single-database correction for
+fresh development instances while retaining a separate physical file store.
 
 ## Decision
 
@@ -290,6 +306,24 @@ file store may implement the same boundary later. File publication/deletion and
 DB commits still need explicit reconciliation. No large-file BLOB requirement or
 cloud file-store implementation follows from this amendment.
 
+Instance-owned relational models use at least third normal form (3NF), with
+explicit candidate keys, typed relationships, foreign keys, uniqueness and
+domain constraints. Repeated entities and independently meaningful relationships
+must not be hidden in a serialized document or a generic key/value substitute.
+Native adapters enforce equivalent integrity across all five supported engines.
+Owner contracts still govern authorization and effects; SQL custody does not
+move feature behavior or policy into Core.
+
+Immutable event envelopes, exact content encodings and genuinely opaque values
+may retain their representation inside the selected database when required by
+their contract. Such encodings do not replace relational entities or referential
+integrity. Durable events remain canonical and normalized projections remain
+rebuildable; a projection is not a competing source of truth. Any deliberate
+denormalized projection must name its canonical inputs and rebuild semantics.
+Storing JSON bytes in a column is not evidence that the relational modeling
+requirement is finished. The correction includes a field/key/relationship review
+of each owner.
+
 Bootstrap bindings, credentials/vaults, native device keys, executables, locks and
 rebuildable caches remain explicit separate infrastructure custody. They must not
 hide an application record or effect ledger. An explicitly selected external
@@ -298,8 +332,13 @@ does not select one, mirror it or authorize additional model disclosure.
 
 Each adapter must establish its version and required feature eligibility. Missing
 vector support or an unavailable selected database never permits a hidden SQLite
-fallback. Migration preserves identities, exact vectors, tombstones and uncertain
-effects, verifies references before cutover and does not replay or re-embed work.
+fallback. The current pre-release correction targets fresh databases; the owner
+has authorized resetting the existing development environment when its replacement
+is ready. Legacy split-store import, compatibility shims and preservation of the
+old development data are not requirements of this correction. Do not infer that
+this reset authorizes wiping any other deployment. Current-version backup/restore
+preserves identities, exact vectors, tombstones and uncertain effects and does not
+replay or re-embed work.
 Backup/restore identifies database, physical files and independent trust custody;
 recognized restored history remains fenced. This decision authorizes correction,
 not a claim that existing split-store installations already conform.

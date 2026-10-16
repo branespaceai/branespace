@@ -7,7 +7,6 @@ from branespace.app.services.governance.managed_access.node_credentials import (
     NodeCredentialRegistration,
     NodeCredentialTarget,
 )
-from branespace.bootstrap.adapters.object_store.local.store import LocalObjectStore
 from branespace.kernel.domain.agents.runs.agent_run_contracts import (
     AgentRunContextualRequest,
     AgentRunRequest,
@@ -217,7 +216,7 @@ def promote_managed_input_in_transaction(
         read_managed_input_command,
     )
 
-    command = read_managed_input_command(LocalObjectStore(root=app_home / "objects"), head.input)
+    command = read_managed_input_command(session.structured_content, head.input)
     attachments = managed_input_attachments(command)
     if attachments and not contextual:
         raise ManagedEndpointError("upgrade_required")

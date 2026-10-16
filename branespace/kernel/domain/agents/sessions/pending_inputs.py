@@ -10,6 +10,8 @@ MAX_STEERING_BYTES = 16_384
 INPUT_SOURCE = "kernel.conversation_inputs"
 INPUT_EVENT = "kernel.conversation_inputs.updated"
 INPUT_BRANE = "core.conversation.pending_input.v1"
+PERSONAL_INPUT_CONTENT_SCHEMA_ID = "core.conversation.personal_input_content.v1"
+MANAGED_INPUT_CONTENT_SCHEMA_ID = "core.conversation.managed_input_content.v1"
 ACTIVE_INPUT_STATES = frozenset({"pending", "dispatching", "running", "applied", "held"})
 TRANSITIONS = {
     "pending": {"pending", "dispatching", "applied", "removed", "held"},

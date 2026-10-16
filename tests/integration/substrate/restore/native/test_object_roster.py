@@ -20,13 +20,17 @@ from branespace.kernel.domain.agents.sessions.managed_pending_inputs import (
     ManagedPendingInputCapture,
     input_relation_id,
 )
-from branespace.kernel.domain.agents.sessions.pending_inputs import PendingInput
+from branespace.kernel.domain.agents.sessions.pending_inputs import (
+    MANAGED_INPUT_CONTENT_SCHEMA_ID,
+    PendingInput,
+)
 from branespace.kernel.domain.governance.identity import ResourceAuthorityError
 from branespace.kernel.domain.governance.managed_identity import (
     ExternalIdentityKey,
     NodeAuthorityScope,
 )
 from branespace.kernel.domain.substrate.branes import RelationParticipant, RelationTargetType
+from branespace.kernel.domain.substrate.objects import ObjectId
 from branespace.kernel.domain.substrate.storage import CoreStorageUnavailable
 from tests.integration.substrate.restore.native import fixture
 
@@ -57,8 +61,16 @@ class PostgreSQLObjectRosterTests(fixture.PostgreSQLRestoreFixture):
                 actor_id="local.node.operator",
                 scope=scope,
             )
+            self.input_bytes = b'{"text_blocks":["Synthetic queued command"]}'
             self.input = PendingInput(
-                str(uuid4()), self.conversation, "queue", 1, "pending", 1, "c" * 64, "d" * 64
+                str(uuid4()),
+                self.conversation,
+                "queue",
+                1,
+                "pending",
+                1,
+                ObjectId.from_bytes(self.input_bytes).value,
+                "d" * 64,
             )
             capture = ManagedPendingInputCapture(
                 self.input.input_id,
@@ -68,6 +80,12 @@ class PostgreSQLObjectRosterTests(fixture.PostgreSQLRestoreFixture):
                 node.enrollment_event_id,
             )
             session.pending_inputs.create(self.input, capture, scope=scope)
+            session.structured_content.publish(
+                brane_id=self.input.input_id,
+                schema_id=MANAGED_INPUT_CONTENT_SCHEMA_ID,
+                content=self.input_bytes,
+                scope=scope,
+            )
 
     @contextmanager
     def writer(self):
@@ -110,22 +128,37 @@ class PostgreSQLObjectRosterTests(fixture.PostgreSQLRestoreFixture):
             current = session.pending_inputs.get(
                 self.conversation, self.input.input_id, scope=scope
             )
-            return session.pending_inputs.update(
+            result = session.pending_inputs.update(
                 replace(
                     current.record,
                     revision=current.record.revision + 1,
-                    command_object_id=content or current.record.command_object_id,
+                    command_object_id=(
+                        ObjectId.from_bytes(content).value
+                        if content is not None
+                        else current.record.command_object_id
+                    ),
                     position=position or current.record.position,
                 ),
                 previous=current,
                 scope=scope,
             )
+            if content is not None:
+                session.structured_content.publish(
+                    brane_id=self.input.input_id,
+                    schema_id=MANAGED_INPUT_CONTENT_SCHEMA_ID,
+                    content=content,
+                    scope=scope,
+                )
+            return result
 
-    def test_known_message_and_input_objects_map_to_exact_private_resources(self):
-        self.assertEqual(
-            self.capture(),
-            tuple(sorted(((self.conversation, "c" * 64),))),
-        )
+    def test_message_and_input_content_are_verified_without_physical_file_roster(self):
+        self.assertEqual(self.capture(), ())
+
+    def test_missing_input_database_reference_is_not_a_physical_file_reference(self):
+        with self.writer() as (session, scope):
+            session.structured_content.remove_references(brane_id=self.input.input_id, scope=scope)
+        with self.assertRaises(CoreStorageUnavailable):
+            self.capture()
 
     def test_missing_canonical_private_owner_denies_object_capture(self):
         with self.writer() as (session, _scope):
@@ -214,18 +247,22 @@ class PostgreSQLObjectRosterTests(fixture.PostgreSQLRestoreFixture):
             self.capture()
 
     def test_historical_input_content_survives_edits_without_inventing_revision_links(self):
-        self.edit_input(content="e" * 64)
+        self.edit_input(content=b'{"text_blocks":["Edited command"]}')
         self.edit_input(position=2)
-        self.assertEqual(
-            set(self.capture()),
-            {
-                (self.conversation, "c" * 64),
-                (self.conversation, "e" * 64),
-            },
-        )
+        self.assertEqual(self.capture(), ())
+
+    def test_missing_historical_database_body_blocks_capture_with_current_body_intact(self):
+        self.edit_input(content=b'{"text_blocks":["Edited command"]}')
+        with self.writer() as (session, _scope):
+            session._connection.execute(
+                "DELETE FROM structured_content_references WHERE brane_id=%s AND object_id=%s",
+                (self.input.input_id, self.input.command_object_id),
+            )
+        with self.assertRaises(CoreStorageUnavailable):
+            self.capture()
 
     def test_historical_input_body_cannot_disappear_when_current_body_still_exists(self):
-        self.edit_input(content="e" * 64)
+        self.edit_input(content=b'{"text_blocks":["Edited command"]}')
         with self.writer() as (session, _scope):
             session._connection.execute(
                 "DELETE FROM relations WHERE id=%s",

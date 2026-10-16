@@ -1,11 +1,9 @@
 """Bind selected turn acceptance to a private, immutable scheduled definition."""
 
 import hashlib
-import json
 
 from branespace.app.services.agents.scheduling.storage import PrivateSchedules
 from branespace.app.services.agents.sessions.personal.projections import require_session
-from branespace.bootstrap.adapters.object_store.local.store import LocalObjectStore
 from branespace.kernel.domain.agents.scheduling.records import ScheduleConflict
 from branespace.kernel.domain.capabilities.contract_encoding import canonical_json_bytes
 from branespace.kernel.domain.substrate.message_content import (
@@ -47,13 +45,7 @@ def selected_schedule(
         or (value.state == "claimed" and conversation.archived)
     ):
         raise ScheduleConflict("Scheduled admission changed.")
-    metadata = store.definition(value.definition_id)
-    raw = LocalObjectStore(root=home / "objects").get_bounded(
-        ObjectId(metadata["content_object_id"]), max_bytes=65_536
-    )
-    if raw is None:
-        raise ScheduleConflict("Scheduled instructions are unavailable.")
-    definition = json.loads(raw)
+    definition = store.definition_content(value.definition_id)
     body = definition["submission"]
     expected_content = ObjectId.from_bytes(
         message_content_bytes_from_text_blocks(tuple(block["text"] for block in body["goal"]))

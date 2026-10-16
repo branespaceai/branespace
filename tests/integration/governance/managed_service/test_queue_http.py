@@ -63,7 +63,6 @@ class QueueHttpContract:
             storage=self.provider,
             namespace=self.handle,
             authentication=ManagedAccessTokenVerifier(self.configuration),
-            objects=LocalObjectStore(root=self.home / "objects"),
             contracts=None,
             service_origin="https://service.example.test",
             promote=promote_managed_input_in_transaction,
@@ -153,6 +152,38 @@ class QueueHttpContract:
         }
         response = self.client.post(self.path, headers=self.auth(subject, node=True), json=body)
         return response, body
+
+    def test_command_body_is_database_owned_at_http_boundary(self):
+        with patch.object(LocalObjectStore, "put", side_effect=AssertionError("file write")):
+            response, body = self.enqueue()
+            self.assertEqual(response.status_code, 200, response.text)
+            path = self.path + "/" + body["input_id"]
+            edit = self.client.post(
+                path + "/edit",
+                headers=self.auth(),
+                json={"expected_revision": 1, "text_blocks": ["Edited database command"]},
+            )
+            self.assertEqual(edit.status_code, 200, edit.text)
+            detail = self.client.get(path, headers=self.auth())
+            self.assertEqual(detail.status_code, 200, detail.text)
+            self.assertEqual(detail.json()["command"]["text_blocks"], ["Edited database command"])
+
+    def test_failed_command_body_publication_does_not_accept_input(self):
+        publish = self.queue._publish
+
+        def fail(session, scope, record, raw):
+            publish(session, scope, record, raw)
+            raise RuntimeError("Synthetic failure after database body insertion")
+
+        with patch.object(self.queue, "_publish", side_effect=fail):
+            response, body = self.enqueue()
+        self.assertEqual(response.status_code, 503)
+        listing = self.client.get(self.path, headers=self.auth())
+        self.assertEqual(listing.status_code, 200, listing.text)
+        self.assertEqual(listing.json()["inputs"], [])
+        retry, _ = self.enqueue(input_id=body["input_id"])
+        self.assertEqual(retry.status_code, 200, retry.text)
+        self.assertFalse(retry.json()["duplicate"])
 
     def control(self, revision=0, *, paused=False):
         body = {"expected_revision": revision, "paused": paused}

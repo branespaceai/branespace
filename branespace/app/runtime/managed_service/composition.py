@@ -158,7 +158,6 @@ def compose_managed_service(
                 storage=storage,
                 namespace=namespace,
                 authentication=ManagedAccessTokenVerifier(configuration.issuer.oidc()),
-                objects=objects,
                 contracts=contracts,
                 service_origin=configuration.public_origin,
                 promote=promote_managed_input_in_transaction,

@@ -473,6 +473,7 @@ class _BoundFunctionToolModel:
                 principal = require_personal_scope(self._storage)
                 updates = inputs.model_updates_in_current_transaction(
                     store=self._storage.personal_inputs.bound(principal, scope),
+                    content=self._storage.structured_content,
                     run_id=self.identity.run_id,
                     invocation_id=context.invocation_id,
                 )

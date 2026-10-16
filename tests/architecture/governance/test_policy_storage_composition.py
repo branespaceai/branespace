@@ -291,6 +291,12 @@ class AcceptedStorageOwnershipAdrTests(unittest.TestCase):
             "current authorization, deletion and projection freshness checks remain necessary",
             "does not replay or re-embed work",
             "never permits a hidden SQLite fallback",
+            "Instance-owned relational models use at least third normal form (3NF)",
+            "explicit candidate keys, typed relationships, foreign keys, uniqueness",
+            "Such encodings do not replace relational entities or referential integrity",
+            "Durable events remain canonical and normalized projections remain rebuildable",
+            "Legacy split-store import, compatibility shims and preservation of the "
+            "old development data are not requirements",
         ):
             with self.subTest(clause=clause):
                 self.assertIn(clause, self.storage)

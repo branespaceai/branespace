@@ -149,12 +149,15 @@ class AppPendingInputEndpoint:
             self.service.hold(item, "handoff_needs_review")
 
     def _settle_routing(self, session_id):
-        with self.service.transaction() as store:
+        with self.service.content_transaction() as (context, store):
             items = store.list(session_id)
             for item in items:
                 if (
                     item.state != "dispatching"
-                    or self.service.command(item, store=store)["family"] != "routing"
+                    or self.service.command(
+                        item, store=store, content=context.session.structured_content
+                    )["family"]
+                    != "routing"
                 ):
                     continue
                 digest = (

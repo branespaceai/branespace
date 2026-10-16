@@ -11,6 +11,13 @@ embeddings. No data loss or unauthorized disclosure was established by this audi
 Existing application-level checks do not substitute for database constraints or a
 complete, coordinated recovery boundary.
 
+Scope update, 2026-10-16: the owner requires at least 3NF and database-enforced
+relationships and explicitly removes legacy imports and backward compatibility
+from the correction. Fresh databases and a reset dev environment are approved.
+The baseline migration-preservation obligations below are superseded for this
+pre-release reset; they are not work items. Existing implementation and evidence
+remain useful for locating every split. Current-version recovery still matters.
+
 ## Scope and method
 
 Source baseline: Core `0ab3ceef`, official plugins `83ed19c311438909c342f33d98fb4c680670a855`
@@ -163,3 +170,29 @@ Keep native credentials, external integrations and physical files in the documen
 recovery inventory. No blanket claim that all data lives in one database should
 hide those intentional boundaries. No source changes, release repins or exhaustive
 product suites were part of the read-only inventory.
+
+## Relational review started after the placement audit
+
+The exact-byte database port is a placement/atomicity step, not a normalized
+command or domain model. Initial field-level inspection found:
+
+| Owner | Existing relational facts | Missing review or constraint |
+| --- | --- | --- |
+| Pending inputs | Input/conversation identity, revision, state, position, turn links, event reference | Execution family, exact profile/version selection, text-block order and attachment-version references remain inside captured JSON. Model them through the command owner, including historical revisions and schema constraints. |
+| Scheduled tasks | Definition/event identity, current schedule and occurrence rows, unique definition/due time | Definition parent/content and several occurrence session/turn IDs lack native foreign keys. Schedule title, recurrence, captured execution selection and text blocks remain in JSON. |
+| Structured content port | Immutable body digest and byte length, parent/body references with foreign keys | Exact representation custody does not define the relationships within a command or business document. Do not mistake its two tables for the completed relational model. |
+| Domain records | Stable/version branes, current revision, lifecycle, source-event references | Plugin-declared typed fields and relationships need owner-specific modeling; label/summary search projections do not replace the complete business record. |
+| Memory and relevance | Core-owned source identities plus existing private provider tables | Source/version/history/generation relationships must become enforced same-database references, alongside native vector persistence and query paths. |
+
+A disposable SQLite probe inserted a `scheduled_task_definitions` row with a
+real event ID but nonexistent schedule and content IDs; the database accepted it.
+The probe transaction was rolled back. The corresponding fresh-schema DDL in all
+five adapters also lacks those two foreign keys. This is a demonstrated integrity
+gap; no live data was inspected or altered by the probe. Native application-level
+currentness checks do not make the absent constraints exist.
+
+Proceed with fresh schemas and typed owner contracts, checking candidate keys,
+functional dependencies, foreign keys, deletion/retention and transactional write
+order. Avoid an EAV replacement for a proper model. Retain canonical event
+semantics and explicitly derived projections. Do not build a legacy-data importer
+or spend time making the old development home compatible with the new schema.

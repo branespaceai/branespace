@@ -4,8 +4,8 @@ import json
 from collections.abc import Callable
 from dataclasses import dataclass, field
 
-from branespace.bootstrap.adapters.object_store.local.store import LocalObjectStore
 from branespace.kernel.domain.agents.sessions.pending_inputs import (
+    PERSONAL_INPUT_CONTENT_SCHEMA_ID,
     PendingInput,
     PendingInputConflict,
 )
@@ -26,8 +26,13 @@ def selected_text_command(command):
     )
 
 
-def read_command(objects, record):
-    raw = objects.get_bounded(ObjectId(record.command_object_id), max_bytes=2_000_000)
+def read_command(content, record):
+    raw = content.read(
+        brane_id=record.input_id,
+        schema_id=PERSONAL_INPUT_CONTENT_SCHEMA_ID,
+        object_id=ObjectId(record.command_object_id),
+        max_bytes=2_000_000,
+    )
     if raw is None:
         raise PendingInputConflict("Pending input content is unavailable.")
     invalid = False
@@ -84,7 +89,7 @@ class PersonalPendingInputAdmission:
         verified = self.require_presenter()
         store = context.session.personal_inputs.bound(context.principal_scope, context.scope)
         record = store.require_claim(self.record)
-        command = read_command(LocalObjectStore(root=service.app_home / "objects"), record)
+        command = read_command(context.session.structured_content, record)
         captured = command["submission"]
         if (
             not selected_text_command(command)

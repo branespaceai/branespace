@@ -1,12 +1,10 @@
 """Event-backed schedule management and transactional occurrence reservations."""
 
-import json
 from contextlib import contextmanager
 from datetime import UTC, datetime
 from uuid import UUID, uuid5
 
 from branespace.app.services.agents.scheduling.storage import schedule_session
-from branespace.bootstrap.adapters.object_store.local.store import LocalObjectStore
 from branespace.kernel.domain.agents.scheduling.contract import recurrence, timestamp
 from branespace.kernel.domain.agents.scheduling.records import (
     MAX_SCHEDULES,
@@ -23,7 +21,6 @@ class ScheduledTasks:
     def __init__(self, home, planner, *, execution, clock=lambda: datetime.now(UTC)):
         self.home, self.planner, self.clock = home, planner, clock
         self.execution = execution
-        self.objects = LocalObjectStore(root=home / "objects")
 
     @contextmanager
     def transaction(self, *, readonly=False):
@@ -31,28 +28,20 @@ class ScheduledTasks:
             yield store
 
     def definition(self, definition_id):
-        with self.transaction() as store:
-            value = store.definition(definition_id)
-        raw = self.objects.get_bounded(ObjectId(value["content_object_id"]), max_bytes=65_536)
-        if raw is None:
-            raise ScheduleConflict("Scheduled instructions are unavailable.")
-        return json.loads(raw)
+        with self.transaction(readonly=True) as store:
+            return store.definition_content(definition_id)
 
     def snapshot(self):
-        with self.transaction() as store:
+        with self.transaction(readonly=True) as store:
             records = store.list()
-            history = {
-                r.schedule_id: [o.payload() for o in store.occurrences(r.schedule_id, limit=20)]
+            return [
+                dict(
+                    **r.payload(),
+                    definition=store.definition_content(r.definition_id),
+                    occurrences=[o.payload() for o in store.occurrences(r.schedule_id, limit=20)],
+                )
                 for r in records
-            }
-        return [
-            dict(
-                **r.payload(),
-                definition=self.definition(r.definition_id),
-                occurrences=history[r.schedule_id],
-            )
-            for r in records
-        ]
+            ]
 
     def save(self, *, schedule_id, expected_revision, definition, active):
         identity(schedule_id)
@@ -69,7 +58,7 @@ class ScheduledTasks:
         )
         if active and due is None:
             raise ScheduleConflict("Choose a future scheduled time.")
-        object_id = self.objects.put(raw).object_id.value
+        object_id = ObjectId.from_bytes(raw).value
         with self.transaction() as store:
             previous = store.get(schedule_id)
             if (0 if previous is None else previous.revision) != expected_revision:
@@ -92,6 +81,7 @@ class ScheduledTasks:
                 ),
                 previous=previous,
             )
+            store.publish_definition(definition_id, raw)
         return self.snapshot()
 
     @staticmethod

@@ -32,6 +32,7 @@ from branespace.kernel.domain.agents.sessions.managed_pending_inputs import (
     require_uuid,
 )
 from branespace.kernel.domain.agents.sessions.pending_inputs import (
+    MANAGED_INPUT_CONTENT_SCHEMA_ID,
     MAX_PENDING_INPUTS,
     MAX_STEERING_BYTES,
     PendingInput,
@@ -129,10 +130,15 @@ def _command(value):
     return value
 
 
-def read_managed_input_command(objects, fact):
+def read_managed_input_command(content, fact):
     """Materialize exact service content only while its private permit is held."""
     try:
-        raw = objects.get_bounded(ObjectId(fact.record.command_object_id), max_bytes=131_072)
+        raw = content.read(
+            brane_id=fact.record.input_id,
+            schema_id=MANAGED_INPUT_CONTENT_SCHEMA_ID,
+            object_id=ObjectId(fact.record.command_object_id),
+            max_bytes=131_072,
+        )
         if raw is None:
             raise ValueError
         value = json.loads(raw, object_pairs_hook=json_object_without_duplicate_keys)
@@ -178,14 +184,13 @@ class ManagedInputApplication:
         storage,
         namespace,
         authentication,
-        objects,
         contracts,
         service_origin,
         promote,
         clock=time.time,
     ):
         self.home, self.storage, self.namespace = home, storage, namespace
-        self.authentication, self.objects, self.contracts = authentication, objects, contracts
+        self.authentication, self.contracts = authentication, contracts
         self.service_origin, self._promote, self.clock = service_origin, promote, clock
 
     def _execute(self, *, conversation_id, operation, action=None, **authority):
@@ -314,7 +319,7 @@ class ManagedInputApplication:
         def read(session, scope, _membership, _proof):
             self._reconcile(session, scope, conversation_id, self._authority(_membership, _proof))
             fact, capture = self._fact(session, scope, conversation_id, input_id)
-            command = read_managed_input_command(self.objects, fact)
+            command = read_managed_input_command(session.structured_content, fact)
             if (
                 command.get("attachments")
                 and authority["contract"] != MANAGED_CONTEXTUAL_INPUT_CONTRACT
@@ -451,7 +456,7 @@ class ManagedInputApplication:
             active = session.pending_inputs.list_active(conversation_id, scope=scope)
             if len(active) >= MAX_PENDING_INPUTS:
                 raise ManagedEndpointError("conflict")
-            stored = self.objects.put(canonical_json_bytes(command))
+            raw = canonical_json_bytes(command)
             fact = session.pending_inputs.create(
                 PendingInput(
                     payload["input_id"],
@@ -460,12 +465,13 @@ class ManagedInputApplication:
                     1,
                     "pending",
                     max((value.record.position for value in active), default=0) + 1,
-                    stored.object_id.value,
+                    ObjectId.from_bytes(raw).value,
                     digest,
                 ),
                 capture,
                 scope=scope,
             )
+            self._publish(session, scope, fact.record, raw)
             return {"input": _metadata(fact, capture), "duplicate": False}
 
         return self._execute(
@@ -489,13 +495,10 @@ class ManagedInputApplication:
             elif record.state != "pending":
                 raise ManagedEndpointError("conflict")
             elif action == "edit":
-                command = read_managed_input_command(self.objects, fact)
+                command = read_managed_input_command(session.structured_content, fact)
                 command["text_blocks"] = _texts(payload["text_blocks"])
-                updated = record.advance(
-                    command_object_id=self.objects.put(
-                        canonical_json_bytes(command)
-                    ).object_id.value
-                )
+                raw = canonical_json_bytes(command)
+                updated = record.advance(command_object_id=ObjectId.from_bytes(raw).value)
             elif action == "reorder":
                 if payload["direction"] not in {"earlier", "later"}:
                     raise ManagedEndpointError("invalid_request")
@@ -518,6 +521,8 @@ class ManagedInputApplication:
             else:
                 raise ManagedEndpointError("conflict")
             result = session.pending_inputs.update(updated, previous=fact, scope=scope)
+            if action == "edit":
+                self._publish(session, scope, result.record, raw)
             return {"input": _metadata(result, capture)}
 
         return self._execute(
@@ -526,6 +531,19 @@ class ManagedInputApplication:
 
     def edit(self, **arguments):
         return self._change("edit", **arguments)
+
+    @staticmethod
+    def _publish(session, scope, record, raw):
+        if len(raw) > 131_072:
+            raise ManagedEndpointError("invalid_request")
+        stored = session.structured_content.publish(
+            brane_id=record.input_id,
+            schema_id=MANAGED_INPUT_CONTENT_SCHEMA_ID,
+            content=raw,
+            scope=scope,
+        )
+        if stored.object_id.value != record.command_object_id:
+            raise ManagedEndpointError("unavailable")
 
     def reorder(self, **arguments):
         return self._change("reorder", **arguments)
