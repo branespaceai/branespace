@@ -192,6 +192,54 @@ class ProjectionJournalStorageCompositionTests(unittest.TestCase):
                     signature(getattr(implementation, operation)).bind(None, **arguments)
 
 
+class ProjectionGenerationStorageCompositionTests(unittest.TestCase):
+    def test_native_publication_adapters_share_a_finite_port(self):
+        from importlib import import_module
+
+        from branespace.kernel.ports.relevance.projection_generations import (
+            RelevanceProjectionGenerationStore,
+        )
+
+        calls = {
+            "save": {"record": None, "previous": None, "scope": None},
+            "get": {"job_id": None},
+        }
+        self.assertEqual(
+            {
+                name
+                for name in RelevanceProjectionGenerationStore.__dict__
+                if not name.startswith("_")
+            },
+            set(calls),
+        )
+        for engine, prefix in (
+            ("sqlite", "SQLite"),
+            ("postgresql", "PostgreSQL"),
+            ("oracle", "Oracle"),
+            ("mysql", "MySQL"),
+            ("sqlserver", "SQLServer"),
+        ):
+            module = (
+                "relevance.vectors.generations"
+                if engine == "sqlite"
+                else "models.projection_generations"
+            )
+            implementation = getattr(
+                import_module(f"branespace.data_layer.{engine}.{module}"),
+                prefix + "RelevanceProjectionGenerationStore",
+            )
+            self.assertEqual(
+                {name for name in implementation.__dict__ if not name.startswith("_")},
+                set(calls),
+            )
+            for operation, arguments in calls.items():
+                with self.subTest(engine=engine, operation=operation):
+                    signature(getattr(RelevanceProjectionGenerationStore, operation)).bind(
+                        None, **arguments
+                    )
+                    signature(getattr(implementation, operation)).bind(None, **arguments)
+
+
 class StartupStorageFactoryTests(unittest.TestCase):
     def test_factory_contract_and_implementations_exclude_private_host_dependencies(self):
         from importlib import import_module

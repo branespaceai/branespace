@@ -78,6 +78,7 @@ CREATE TABLE relevance_projection_operation_journal (
     embedding_was_dispatched BIGINT NOT NULL,
     revision BIGINT NOT NULL,
     response_payload NVARCHAR(MAX),
+    UNIQUE (job_id,operation_id),
     FOREIGN KEY (job_id) REFERENCES relevance_host_projection_coordination(job_id),
     CHECK (operation_kind IN ('seed','apply','finalize')),
     CHECK (opening_acquisition_generation BETWEEN 1 AND 9007199254740991),
@@ -99,9 +100,48 @@ CREATE TABLE relevance_projection_operation_journal (
     CHECK (response_payload IS NULL OR (ISJSON(response_payload)=1 AND LEN(response_payload)<=65536))
 )
 /
-CREATE INDEX relevance_journal_job_page ON relevance_projection_operation_journal(job_id,operation_id)
-/
 CREATE TRIGGER relevance_journal_update_guard ON relevance_projection_operation_journal AFTER UPDATE AS BEGIN SET XACT_ABORT OFF; IF EXISTS (SELECT 1 FROM inserted n FULL JOIN deleted o ON n.operation_id=o.operation_id WHERE n.operation_id IS NULL OR o.operation_id IS NULL OR (o.operation_id<>n.operation_id OR o.job_id<>n.job_id OR o.operation_digest<>n.operation_digest OR o.operation_kind<>n.operation_kind OR o.opening_acquisition_generation<>n.opening_acquisition_generation OR o.opening_checkpoint_revision<>n.opening_checkpoint_revision OR o.opening_target_revision<>n.opening_target_revision OR o.target_corpus_revision<>n.target_corpus_revision OR o.from_revision<>n.from_revision OR o.through_revision<>n.through_revision OR COALESCE(o.batch_digest,'-')<>COALESCE(n.batch_digest,'-') OR o.opened_at<>n.opened_at OR COALESCE(o.execute_request_digest,'-')<>COALESCE(n.execute_request_digest,'-') OR n.revision<>o.revision+1 OR NOT ((o.state='reserved' AND n.state IN ('embedding_dispatched','completed','aborted','effect_unresolved')) OR (o.state='embedding_dispatched' AND n.state IN ('completed','effect_unresolved'))) OR (n.state<>'embedding_dispatched' AND n.embedding_was_dispatched<>o.embedding_was_dispatched))) THROW 50025,'Projection journal transition conflicts',1; END
 /
 CREATE TRIGGER relevance_journal_delete_guard ON relevance_projection_operation_journal AFTER DELETE AS BEGIN SET XACT_ABORT OFF; THROW 50025,'Projection journal history is retained',1; END
+/
+
+-- Publication progress is separate from Core checkpoint settlement and query promotion.
+CREATE TABLE relevance_projection_generations (
+    job_id NVARCHAR(36) COLLATE Latin1_General_100_BIN2_UTF8 NOT NULL PRIMARY KEY NONCLUSTERED,
+    base_job_id NVARCHAR(36) COLLATE Latin1_General_100_BIN2_UTF8,
+    created_operation_id NVARCHAR(36) COLLATE Latin1_General_100_BIN2_UTF8 NOT NULL,
+    last_operation_id NVARCHAR(36) COLLATE Latin1_General_100_BIN2_UTF8 NOT NULL,
+    state NVARCHAR(12) COLLATE Latin1_General_100_BIN2_UTF8 NOT NULL,
+    indexed_through_revision BIGINT NOT NULL,
+    inherited_state_materialized BIGINT NOT NULL,
+    revision BIGINT NOT NULL,
+    FOREIGN KEY (job_id) REFERENCES relevance_host_projection_coordination(job_id),
+    FOREIGN KEY (base_job_id) REFERENCES relevance_projection_generations(job_id),
+    FOREIGN KEY (job_id,created_operation_id) REFERENCES relevance_projection_operation_journal(job_id,operation_id),
+    FOREIGN KEY (job_id,last_operation_id) REFERENCES relevance_projection_operation_journal(job_id,operation_id),
+    CHECK (base_job_id IS NULL OR base_job_id<>job_id),
+    CHECK (state IN ('building','ready','abandoned')),
+    CHECK (indexed_through_revision BETWEEN 0 AND 9007199254740991),
+    CHECK (revision BETWEEN 0 AND 9007199254740991),
+    CHECK (inherited_state_materialized IN (0,1)),
+    CHECK (base_job_id IS NOT NULL OR inherited_state_materialized=0)
+)
+/
+
+CREATE TRIGGER relevance_generation_update_guard ON relevance_projection_generations AFTER UPDATE AS
+BEGIN
+    SET XACT_ABORT OFF;
+    IF EXISTS (SELECT 1 FROM inserted n FULL JOIN deleted o ON n.job_id=o.job_id
+        WHERE n.job_id IS NULL OR o.job_id IS NULL OR (o.job_id<>n.job_id
+    OR COALESCE(o.base_job_id,'-')<>COALESCE(n.base_job_id,'-')
+    OR o.created_operation_id<>n.created_operation_id
+    OR o.state<>'building'
+    OR n.revision<>o.revision+1
+    OR n.indexed_through_revision<o.indexed_through_revision
+    OR n.inherited_state_materialized<o.inherited_state_materialized))
+        THROW 50026,'Projection generation transition conflicts',1;
+END
+/
+CREATE TRIGGER relevance_generation_delete_guard ON relevance_projection_generations AFTER DELETE AS
+BEGIN SET XACT_ABORT OFF; THROW 50026,'Projection generation history is retained',1; END
 /

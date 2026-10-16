@@ -134,6 +134,7 @@ _MESSAGE_VECTOR_TABLES = frozenset(
         "relevance_vector_message_versions",
         "relevance_message_vectors",
         "relevance_projection_operation_journal",
+        "relevance_projection_generations",
     )
 )
 _SUBSTRATE_TABLES = _LEGACY_SUBSTRATE_TABLES | _STRUCTURED_CONTENT_TABLES | _MESSAGE_VECTOR_TABLES

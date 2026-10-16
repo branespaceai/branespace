@@ -79,9 +79,10 @@ suite or release gate was run.
 ## Remaining integration
 
 This checkpoint adds custody; the live relevance plugin still uses its private
-SQLite workflow. Sealed owner access, generation/document/tombstone/retirement
-operations and native similarity search still need integration before that path
-can be removed. Memory and the other splits in the
-[ownership audit](ownership-audit.md) also remain unfinished. No existing dev home
+SQLite workflow. The subsequent [generation checkpoint](projection-generations-rd.md)
+adds selected-storage publication progress and exact receipt/base relationships.
+Sealed owner access, document/tombstone/retirement operations and native similarity
+search still need integration before that path can be removed. Memory and the other
+splits in the [ownership audit](ownership-audit.md) also remain unfinished. No existing dev home
 was imported, reset, migrated or restarted; no recovery profile or release
 artifact was repinned.

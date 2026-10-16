@@ -119,6 +119,9 @@ from branespace.data_layer.postgresql.models.message_vectors import PostgreSQLMe
 from branespace.data_layer.postgresql.models.native_tool_checks import (
     PostgreSQLNativeToolCheckStore,
 )
+from branespace.data_layer.postgresql.models.projection_generations import (
+    PostgreSQLRelevanceProjectionGenerationStore,
+)
 from branespace.data_layer.postgresql.models.projection_journal import (
     PostgreSQLRelevanceProjectionJournalStore,
 )
@@ -445,6 +448,13 @@ class PostgreSQLConversationSession:
             coordination=self.relevance_projections,
             require_readable=self.require_coherent_read,
         )
+        self.relevance_generations = PostgreSQLRelevanceProjectionGenerationStore(
+            connection,
+            self.transactions,
+            coordination=self.relevance_projections,
+            journal=self.relevance_journal,
+            require_readable=self.require_coherent_read,
+        )
         self.message_vectors = PostgreSQLMessageVectorStore(
             connection,
             self.transactions,
@@ -590,6 +600,7 @@ class PostgreSQLConversationSession:
             self.structured_content,
             self.message_vectors,
             self.relevance_journal,
+            self.relevance_generations,
             self.managed_input_content,
             self.domain_record_changes,
             self.feedback,
@@ -697,6 +708,7 @@ class PostgreSQLConversationSession:
             self.structured_content,
             self.message_vectors,
             self.relevance_journal,
+            self.relevance_generations,
             self.managed_input_content,
             self.domain_record_changes,
             self.feedback,

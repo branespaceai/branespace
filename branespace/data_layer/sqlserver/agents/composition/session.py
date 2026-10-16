@@ -118,6 +118,9 @@ from branespace.data_layer.sqlserver.models.embedding_presets import (
 )
 from branespace.data_layer.sqlserver.models.message_vectors import SQLServerMessageVectorStore
 from branespace.data_layer.sqlserver.models.native_tool_checks import SQLServerNativeToolCheckStore
+from branespace.data_layer.sqlserver.models.projection_generations import (
+    SQLServerRelevanceProjectionGenerationStore,
+)
 from branespace.data_layer.sqlserver.models.projection_journal import (
     SQLServerRelevanceProjectionJournalStore,
 )
@@ -430,6 +433,13 @@ class SQLServerConversationSession:
             coordination=self.relevance_projections,
             require_readable=self.require_coherent_read,
         )
+        self.relevance_generations = SQLServerRelevanceProjectionGenerationStore(
+            connection,
+            self.transactions,
+            coordination=self.relevance_projections,
+            journal=self.relevance_journal,
+            require_readable=self.require_coherent_read,
+        )
         self.message_vectors = SQLServerMessageVectorStore(
             connection,
             self.transactions,
@@ -570,6 +580,7 @@ class SQLServerConversationSession:
             self.structured_content,
             self.message_vectors,
             self.relevance_journal,
+            self.relevance_generations,
             self.managed_input_content,
             self.domain_record_changes,
             self.feedback,
@@ -675,6 +686,7 @@ class SQLServerConversationSession:
             self.structured_content,
             self.message_vectors,
             self.relevance_journal,
+            self.relevance_generations,
             self.managed_input_content,
             self.domain_record_changes,
             self.feedback,

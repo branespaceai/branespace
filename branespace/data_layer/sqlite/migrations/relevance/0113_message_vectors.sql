@@ -75,6 +75,7 @@ CREATE TABLE relevance_projection_operation_journal (
     embedding_was_dispatched INTEGER NOT NULL,
     revision INTEGER NOT NULL,
     response_payload TEXT,
+    UNIQUE (job_id,operation_id),
     FOREIGN KEY (job_id) REFERENCES relevance_host_projection_coordination(job_id),
     CHECK (operation_kind IN ('seed','apply','finalize')),
     CHECK (opening_acquisition_generation BETWEEN 1 AND 9007199254740991),
@@ -96,8 +97,41 @@ CREATE TABLE relevance_projection_operation_journal (
     CHECK (response_payload IS NULL OR (json_valid(response_payload) AND json_type(response_payload)='object' AND length(response_payload)<=65536))
 ) STRICT;
 
-CREATE INDEX relevance_journal_job_page ON relevance_projection_operation_journal(job_id,operation_id);
-
 CREATE TRIGGER relevance_journal_update_guard BEFORE UPDATE ON relevance_projection_operation_journal WHEN (OLD.operation_id<>NEW.operation_id OR OLD.job_id<>NEW.job_id OR OLD.operation_digest<>NEW.operation_digest OR OLD.operation_kind<>NEW.operation_kind OR OLD.opening_acquisition_generation<>NEW.opening_acquisition_generation OR OLD.opening_checkpoint_revision<>NEW.opening_checkpoint_revision OR OLD.opening_target_revision<>NEW.opening_target_revision OR OLD.target_corpus_revision<>NEW.target_corpus_revision OR OLD.from_revision<>NEW.from_revision OR OLD.through_revision<>NEW.through_revision OR COALESCE(OLD.batch_digest,'-')<>COALESCE(NEW.batch_digest,'-') OR OLD.opened_at<>NEW.opened_at OR COALESCE(OLD.execute_request_digest,'-')<>COALESCE(NEW.execute_request_digest,'-') OR NEW.revision<>OLD.revision+1 OR NOT ((OLD.state='reserved' AND NEW.state IN ('embedding_dispatched','completed','aborted','effect_unresolved')) OR (OLD.state='embedding_dispatched' AND NEW.state IN ('completed','effect_unresolved'))) OR (NEW.state<>'embedding_dispatched' AND NEW.embedding_was_dispatched<>OLD.embedding_was_dispatched)) BEGIN SELECT RAISE(ABORT,'Projection journal transition conflicts'); END;
 
 CREATE TRIGGER relevance_journal_delete_guard BEFORE DELETE ON relevance_projection_operation_journal BEGIN SELECT RAISE(ABORT,'Projection journal history is retained'); END;
+
+-- Publication progress is separate from Core checkpoint settlement and query promotion.
+CREATE TABLE relevance_projection_generations (
+    job_id TEXT NOT NULL PRIMARY KEY,
+    base_job_id TEXT,
+    created_operation_id TEXT NOT NULL,
+    last_operation_id TEXT NOT NULL,
+    state TEXT NOT NULL,
+    indexed_through_revision INTEGER NOT NULL,
+    inherited_state_materialized INTEGER NOT NULL,
+    revision INTEGER NOT NULL,
+    FOREIGN KEY (job_id) REFERENCES relevance_host_projection_coordination(job_id),
+    FOREIGN KEY (base_job_id) REFERENCES relevance_projection_generations(job_id),
+    FOREIGN KEY (job_id,created_operation_id) REFERENCES relevance_projection_operation_journal(job_id,operation_id),
+    FOREIGN KEY (job_id,last_operation_id) REFERENCES relevance_projection_operation_journal(job_id,operation_id),
+    CHECK (base_job_id IS NULL OR base_job_id<>job_id),
+    CHECK (state IN ('building','ready','abandoned')),
+    CHECK (indexed_through_revision BETWEEN 0 AND 9007199254740991),
+    CHECK (revision BETWEEN 0 AND 9007199254740991),
+    CHECK (inherited_state_materialized IN (0,1)),
+    CHECK (base_job_id IS NOT NULL OR inherited_state_materialized=0)
+) STRICT;
+
+CREATE TRIGGER relevance_generation_update_guard BEFORE UPDATE ON relevance_projection_generations
+WHEN (OLD.job_id<>NEW.job_id
+    OR COALESCE(OLD.base_job_id,'-')<>COALESCE(NEW.base_job_id,'-')
+    OR OLD.created_operation_id<>NEW.created_operation_id
+    OR OLD.state<>'building'
+    OR NEW.revision<>OLD.revision+1
+    OR NEW.indexed_through_revision<OLD.indexed_through_revision
+    OR NEW.inherited_state_materialized<OLD.inherited_state_materialized)
+BEGIN SELECT RAISE(ABORT,'Projection generation transition conflicts'); END;
+
+CREATE TRIGGER relevance_generation_delete_guard BEFORE DELETE ON relevance_projection_generations
+BEGIN SELECT RAISE(ABORT,'Projection generation history is retained'); END;

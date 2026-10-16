@@ -90,6 +90,9 @@ from branespace.data_layer.mysql.models.embedding_presets import (
 )
 from branespace.data_layer.mysql.models.message_vectors import MySQLMessageVectorStore
 from branespace.data_layer.mysql.models.native_tool_checks import MySQLNativeToolCheckStore
+from branespace.data_layer.mysql.models.projection_generations import (
+    MySQLRelevanceProjectionGenerationStore,
+)
 from branespace.data_layer.mysql.models.projection_journal import (
     MySQLRelevanceProjectionJournalStore,
 )
@@ -378,6 +381,13 @@ class MySQLConversationSession:
             coordination=self.relevance_projections,
             require_readable=self.require_coherent_read,
         )
+        self.relevance_generations = MySQLRelevanceProjectionGenerationStore(
+            connection,
+            self.transactions,
+            coordination=self.relevance_projections,
+            journal=self.relevance_journal,
+            require_readable=self.require_coherent_read,
+        )
         self.message_vectors = MySQLMessageVectorStore(
             connection,
             self.transactions,
@@ -516,6 +526,7 @@ class MySQLConversationSession:
             self.structured_content,
             self.message_vectors,
             self.relevance_journal,
+            self.relevance_generations,
             self.managed_input_content,
             self.domain_record_changes,
             self.feedback,
@@ -621,6 +632,7 @@ class MySQLConversationSession:
             self.structured_content,
             self.message_vectors,
             self.relevance_journal,
+            self.relevance_generations,
             self.managed_input_content,
             self.domain_record_changes,
             self.feedback,

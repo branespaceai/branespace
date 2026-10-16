@@ -247,3 +247,12 @@ message-vector writer transaction. Eleven focused cases pass on SQLite,
 PostgreSQL, Oracle and MySQL; SQL Server native execution remains unrun. This
 still does not switch the relevance runtime away from private SQLite. See the
 [journal checkpoint](projection-journal-rd.md) for evidence and remaining work.
+
+Generation publication now also uses a typed selected-storage port, with native
+Job, operation and base-generation foreign keys. Vectors, journal completion and
+publication progress can commit or roll back together without promoting Core's
+query eligibility. Nine focused cases passed on SQLite, PostgreSQL, Oracle and
+MySQL; SQL Server remains unexecuted. See the
+[generation checkpoint](projection-generations-rd.md), including the embedding
+plugin/relevance owner/storage adapter distinction. Runtime cutover and removal
+of the private stores remain unfinished.
