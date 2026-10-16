@@ -48,8 +48,10 @@ from branespace.kernel.domain.agents.sessions.pending_inputs import (
     INPUT_EVENT,
     INPUT_SOURCE,
     MAX_PENDING_INPUTS,
+    PERSONAL_INPUT_CONTENT_SCHEMA_ID,
     PendingInput,
     PendingInputConflict,
+    require_pending_input_content,
     require_personal_input_change,
     require_personal_input_facts,
 )
@@ -119,6 +121,7 @@ class OraclePersonalPendingInputStore:
         intake,
         deletions,
         managed_inputs,
+        content,
         expected_history=None,
     ):
         self._connection, self._transactions = (connection, transactions)
@@ -126,6 +129,7 @@ class OraclePersonalPendingInputStore:
         self._identities, self._ownership, self._history = (identities, ownership, history)
         self._events, self._branes, self._relations = (events, branes, relations)
         self._intake, self._deletions, self._managed = (intake, deletions, managed_inputs)
+        self._content = content
         self._expected_history = expected_history
         self._principal_scope = self._scope = None
         self._operation_admission = None
@@ -175,6 +179,7 @@ class OraclePersonalPendingInputStore:
             self._intake,
             self._deletions,
             self._managed,
+            self._content,
         ):
             if (
                 participant._connection is not self._connection
@@ -558,9 +563,10 @@ class OraclePersonalPendingInputStore:
             return self.control(session_id)
 
     @_native_operation
-    def put(self, record, *, previous=None):
+    def put(self, record, *, previous=None, content=None):
         self._owner(record.session_id)
         require_personal_input_change(record, previous)
+        require_pending_input_content(record, previous, content)
         if self.get(record.input_id) != previous:
             raise PendingInputConflict("Personal input changed. Refresh before editing.")
         if previous is None and len(self.list(record.session_id)) >= MAX_PENDING_INPUTS:
@@ -581,6 +587,13 @@ class OraclePersonalPendingInputStore:
                     brane_id=record.input_id, brane_type=INPUT_BRANE, source_event_id=event.id
                 )
                 self._create_relation(record.input_id, "conversation", record.session_id, event.id)
+            if content is not None:
+                self._content.publish(
+                    brane_id=record.input_id,
+                    schema_id=PERSONAL_INPUT_CONTENT_SCHEMA_ID,
+                    content=content,
+                    scope=self._scope,
+                )
             if previous is None or record.command_object_id != previous.command_object_id:
                 self._create_relation(
                     record.input_id,
@@ -604,8 +617,8 @@ class OraclePersonalPendingInputStore:
             return self.get(record.input_id)
 
     @_native_operation
-    def advance(self, record, **changes):
-        return self.put(record.advance(**changes), previous=record)
+    def advance(self, record, *, content=None, **changes):
+        return self.put(record.advance(**changes), previous=record, content=content)
 
     def _turn_args(self):
         return dict(

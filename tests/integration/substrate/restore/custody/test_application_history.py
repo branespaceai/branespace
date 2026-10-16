@@ -82,6 +82,12 @@ class ManagedRestoreHistoryApplicationTests(unittest.TestCase):
         )
         credential, digest = str(uuid4()), "8" * 64
         with self.writer() as (session, scope):
+            pending = session.pending_inputs.get(
+                self.conversation_id, self.pending.input_id, scope=scope
+            )
+            session.pending_inputs.update(
+                pending.record.advance(state="removed"), previous=pending, scope=scope
+            )
             node = node_registry(session).enroll(
                 authority,
                 credential_id=credential,
@@ -166,7 +172,7 @@ class ManagedRestoreHistoryApplicationTests(unittest.TestCase):
             "--native-tool-directory",
             "/unused-test-transport",
         )
-        self.assertEqual(backup["object_count"], 3)
+        self.assertEqual(backup["object_count"], 0)
         self.command("resume")
         self.command("identity", "revoke", "--subject", "alice", "--expected-revision", "1")
         self.command("drain")
@@ -175,7 +181,7 @@ class ManagedRestoreHistoryApplicationTests(unittest.TestCase):
             self.accepted.turn.submitted_content_object_id,
             self.completed.output_content_object_id,
         ):
-            self.assertTrue(self.objects.delete(ObjectId(object_id)))
+            self.assertFalse(self.objects.exists(ObjectId(object_id)))
         self.assertEqual(self.apply(record)["phase"], "settled")
         self.mount()
         cutoff = record["cutover_iat"]

@@ -169,13 +169,15 @@ class QueueHttpContract:
             self.assertEqual(detail.json()["command"]["text_blocks"], ["Edited database command"])
 
     def test_failed_command_body_publication_does_not_accept_input(self):
-        publish = self.queue._publish
+        with self.operator_provider.session() as session:
+            content_type = type(session.managed_input_content)
+        publish = content_type.publish
 
-        def fail(session, scope, record, raw):
-            publish(session, scope, record, raw)
+        def fail(store, **values):
+            publish(store, **values)
             raise RuntimeError("Synthetic failure after database body insertion")
 
-        with patch.object(self.queue, "_publish", side_effect=fail):
+        with patch.object(content_type, "publish", fail):
             response, body = self.enqueue()
         self.assertEqual(response.status_code, 503)
         listing = self.client.get(self.path, headers=self.auth())

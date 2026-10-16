@@ -16,6 +16,9 @@ from branespace.data_layer.oracle.runtime.history import OracleHistoryReader
 from branespace.data_layer.oracle.substrate.branes import OracleBraneStore
 from branespace.data_layer.oracle.substrate.events import OracleEventStore, _event
 from branespace.data_layer.oracle.substrate.relations import OracleRelationStore
+from branespace.kernel.domain.agents.sessions.managed_input_content import (
+    require_managed_input_content,
+)
 from branespace.kernel.domain.agents.sessions.managed_pending_inputs import (
     CAPTURE_EVENT,
     CAPTURE_RELATION,
@@ -50,10 +53,18 @@ _ACCEPTED = "kernel.conversation.turn.accepted"
 
 class OraclePendingInputStore:
     def __init__(
-        self, connection, transactions, *, turns=None, history=None, expected_history=None
+        self,
+        connection,
+        transactions,
+        *,
+        turns=None,
+        history=None,
+        expected_history=None,
+        content=None,
     ):
         self._connection, self._transactions = (connection, transactions)
         self._turns = turns
+        self._content = content
         self._history = (
             OracleHistoryReader(connection, transactions) if history is None else history
         )
@@ -307,9 +318,12 @@ class OraclePendingInputStore:
             )
         return replace(control, history_id=history.history_id)
 
-    def create(self, record, capture, *, scope):
+    def create(self, record, capture, *, command, scope):
         self._active(scope)
         require_initial_input(record, capture)
+        require_managed_input_content(record, command)
+        if self._content is None:
+            raise PendingInputConflict("Managed input content custody is unavailable.")
         self._require_current_capture(capture, scope)
         current = self.get(record.session_id, record.input_id, scope=scope)
         if current is not None:
@@ -336,6 +350,7 @@ class OraclePendingInputStore:
             self._branes.create_brane(
                 brane_id=record.input_id, brane_type=INPUT_BRANE, source_event_id=event.id
             )
+            self._content.publish(brane_id=record.input_id, command=command, scope=scope)
             self._create_relation(
                 record, "conversation", "conversation", record.session_id, event.id
             )

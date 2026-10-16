@@ -12,10 +12,53 @@ from branespace.kernel.ports.substrate.transactions import TransactionScopeError
 from branespace.kernel.services.branes.service import BraneRegistryService
 
 
+def create_managed_command(session, scope, *, text="Synthetic queued command"):
+    """Canonical profile and command in the fixture's existing selected writer."""
+    from branespace.kernel.domain.agents.presets.composition_presets import (
+        AGENT_RUN_COMPOSITION_PRESET_CREATED_EVENT_TYPE,
+        AGENT_RUN_COMPOSITION_PRESET_EVENT_SOURCE,
+        AgentRunCompositionPresetDocument,
+        AgentRunCompositionPresetRecord,
+        AgentRunCompositionPresetStatus,
+        preset_snapshot_payload,
+    )
+    from branespace.kernel.domain.agents.sessions.managed_input_content import ManagedInputCommand
+
+    session.require_participants(scope)
+    stamp = "2026-10-16T12:00:00.000Z"
+    profile = AgentRunCompositionPresetRecord(
+        "preset_" + uuid4().hex,
+        AgentRunCompositionPresetDocument(
+            "Fixture profile",
+            "test.agent",
+            "test.agent.plugin",
+            "test.model",
+            "test.model.plugin",
+            "test-model",
+        ),
+        "rev_" + uuid4().hex,
+        AgentRunCompositionPresetStatus.ACTIVE,
+        stamp,
+        stamp,
+    )
+    session.events.append(
+        event_type=AGENT_RUN_COMPOSITION_PRESET_CREATED_EVENT_TYPE,
+        source=AGENT_RUN_COMPOSITION_PRESET_EVENT_SOURCE,
+        actor_id=None,
+        payload=preset_snapshot_payload(profile, command_origin="local.cli"),
+    )
+    session.presets.create(
+        preset_id=profile.preset_id,
+        document=profile.document,
+        revision=profile.revision,
+        timestamp=stamp,
+    )
+    return ManagedInputCommand(profile.preset_id, profile.revision, (text,))
+
+
 class StructuredContentContract:
-    def test_personal_queue_publishes_and_reopens_commands_in_selected_database(self):
+    def personal_queue_fixture(self):
         from datetime import UTC, datetime
-        from unittest.mock import patch
 
         from branespace.app.services.agents.sessions.inputs.service import PendingInputs
         from branespace.app.services.agents.sessions.lifecycle.private_storage import (
@@ -27,7 +70,6 @@ class StructuredContentContract:
         from branespace.app.services.governance.identity.local import (
             initialize_local_identity_in_session,
         )
-        from branespace.bootstrap.adapters.object_store.local.store import LocalObjectStore
         from branespace.kernel.domain.governance.identity import PrincipalScope
 
         with self.provider.session() as session, session.transaction() as scope:
@@ -50,6 +92,15 @@ class StructuredContentContract:
                 "goal": [{"type": "text", "text": "Original native command"}],
             },
         }
+        return queue, conversation, command
+
+    def test_personal_queue_publishes_and_reopens_commands_in_selected_database(self):
+        from unittest.mock import patch
+
+        from branespace.app.services.agents.sessions.inputs.service import PendingInputs
+        from branespace.bootstrap.adapters.object_store.local.store import LocalObjectStore
+
+        queue, conversation, command = self.personal_queue_fixture()
         with patch.object(LocalObjectStore, "put", side_effect=AssertionError("file write")):
             first = queue.enqueue(
                 session_id=conversation.conversation_id,
@@ -64,12 +115,97 @@ class StructuredContentContract:
                 action="edit",
                 text="Edited native command",
             )
-            reopened = PendingInputs(self.home, execution=execution)
+            reopened = PendingInputs(self.home, execution=queue.execution)
             self.assertEqual(
                 reopened.command(edited)["submission"]["goal"][0]["text"], "Edited native command"
             )
         self.assertEqual(self.body_count(ObjectId(first.command_object_id)), 1)
         self.assertEqual(self.body_count(ObjectId(edited.command_object_id)), 1)
+        self.assertFalse((self.home / "objects").exists())
+
+    def test_database_rejects_pending_input_without_its_exact_content_reference(self):
+        queue, conversation, command = self.personal_queue_fixture()
+        first = queue.enqueue(
+            session_id=conversation.conversation_id,
+            input_id=str(uuid4()),
+            mode="queue",
+            command=command,
+        )
+        command["submission"]["goal"][0]["text"] = "Another input's command"
+        other = queue.enqueue(
+            session_id=conversation.conversation_id,
+            input_id=str(uuid4()),
+            mode="queue",
+            command=command,
+        )
+        for replacement in ("0" * 64, other.command_object_id):
+            with (
+                self.subTest(replacement=replacement),
+                self.provider.session() as session,
+                self.assertRaises(self.constraint_error),
+                session.transaction(),
+            ):
+                self.native_update(
+                    session,
+                    "conversation_pending_inputs",
+                    "command_object_id",
+                    replacement,
+                    "input_id",
+                    first.input_id,
+                )
+        with (
+            self.provider.session() as session,
+            self.assertRaises(self.constraint_error),
+            session.transaction(),
+        ):
+            self.native_delete(session, "structured_content_references", "brane_id", first.input_id)
+        self.assertEqual(
+            queue.command(first)["submission"]["goal"][0]["text"], "Original native command"
+        )
+        self.assertEqual(self.body_count(ObjectId(first.command_object_id)), 1)
+
+    def test_caught_personal_publication_failure_rolls_back_content_and_input(self):
+        from unittest.mock import patch
+
+        from branespace.kernel.domain.agents.sessions.pending_inputs import PendingInput
+        from branespace.kernel.domain.capabilities.contract_encoding import canonical_json_bytes
+        from branespace.kernel.domain.governance.identity import PrincipalScope
+
+        _, conversation, command = self.personal_queue_fixture()
+        command["submission"]["goal"][0]["text"] = "Rollback-only command " + uuid4().hex
+        content = canonical_json_bytes(command)
+        object_id = ObjectId.from_bytes(content)
+        record = PendingInput(
+            str(uuid4()),
+            conversation.conversation_id,
+            "queue",
+            1,
+            "pending",
+            1,
+            object_id.value,
+            "b" * 64,
+        )
+        with self.provider.session() as session, session.transaction() as scope:
+            identity = session.local_identity.read()
+            store = session.personal_inputs.bound(
+                PrincipalScope(identity.principal_id, identity.private_space_id), scope
+            )
+            publish = session.structured_content.publish
+            before = session.events.list_events()
+
+            def fail_after_publication(**arguments):
+                publish(**arguments)
+                raise RuntimeError("Synthetic after-publication failure")
+
+            with (
+                patch.object(session.structured_content, "publish", fail_after_publication),
+                self.assertRaisesRegex(RuntimeError, "after-publication"),
+            ):
+                store.put(record, content=content)
+            self.assertIsNone(store.get(record.input_id))
+            self.assertIsNone(session.branes.get_brane(record.input_id))
+            self.assertEqual(session.events.list_events(), before)
+        self.assertEqual(self.body_count(object_id), 0)
         self.assertFalse((self.home / "objects").exists())
 
     def test_scheduled_definition_uses_selected_database_without_files(self):

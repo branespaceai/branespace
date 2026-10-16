@@ -46,7 +46,12 @@ class PendingInputStore(Protocol):
         self, session_id: str, input_id: str, *, scope: TransactionScope
     ) -> ManagedPendingInputCapture | None: ...
     def create(
-        self, record: PendingInput, capture: ManagedPendingInputCapture, *, scope: TransactionScope
+        self,
+        record: PendingInput,
+        capture: ManagedPendingInputCapture,
+        *,
+        command: ManagedInputCommand,
+        scope: TransactionScope,
     ) -> PendingInputFact: ...
     def update(
         self, record: PendingInput, *, previous: PendingInputFact, scope: TransactionScope

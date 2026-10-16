@@ -275,7 +275,10 @@ def initialize_managed_core_under_maintenance(
         raise CoreStorageUnavailable("Managed destination differs from the staged intent.")
     # Validate through the admitted adapter before persisting target coordinates
     # or initialization intent. Constructing a factory does not read credentials.
-    compose_managed_setup(home, binding, destination, vault)
+    credentials = (
+        vault if isinstance(vault, BootCredentialResolver) else BootCredentialResolver(home, vault)
+    )
+    compose_managed_setup(home, binding, destination, credentials)
     if publish_destination(home, destination) != digest:
         raise CoreStorageUnavailable("Managed destination changed during publication.")
     if staged is None:

@@ -395,7 +395,7 @@ class SQLiteConversationSession:
         self.domain_record_changes = SQLiteDomainRecordRelevanceChangeStore(connection)
         self.feedback = SQLiteFeedbackStore(connection)
         self.pending_inputs = SQLiteManagedPendingInputStore(
-            connection, self.transactions, turns=self.turns
+            connection, self.transactions, content=self.managed_input_content, turns=self.turns
         )
         self.intake = SQLiteDirectIntakeGuard(connection, self.transactions, self.pending_inputs)
         self.personal_inputs = SQLitePersonalPendingInputStore(
@@ -412,6 +412,7 @@ class SQLiteConversationSession:
             intake=self.intake,
             deletions=self.deletions,
             managed_inputs=self.pending_inputs,
+            content=self.structured_content,
             expected_history=expected_history,
         )
         self.permissions = SQLitePermissionGrantStore(connection)

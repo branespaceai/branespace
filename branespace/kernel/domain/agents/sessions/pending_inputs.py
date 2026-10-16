@@ -3,7 +3,7 @@
 from dataclasses import asdict, dataclass, replace
 from uuid import UUID
 
-from branespace.kernel.domain.substrate.objects import ObjectId
+from branespace.kernel.domain.substrate.objects import ObjectId, structured_content_identity
 
 MAX_PENDING_INPUTS = 16
 MAX_STEERING_BYTES = 16_384
@@ -26,6 +26,19 @@ TRANSITIONS = {
 
 class PendingInputConflict(ValueError):
     pass
+
+
+def require_pending_input_content(record, previous, content):
+    """New content must exist in the same writer before projecting its reference."""
+    if content is None:
+        if previous is None or record.command_object_id != previous.command_object_id:
+            raise PendingInputConflict("New pending input content is required.")
+        return
+    if type(content) is not bytes or not 1 <= len(content) <= 2_000_000:
+        raise PendingInputConflict("Pending input content exceeds its bound.")
+    stored, _ = structured_content_identity(content)
+    if stored.object_id.value != record.command_object_id:
+        raise PendingInputConflict("Pending input content differs from its identity.")
 
 
 @dataclass(frozen=True)

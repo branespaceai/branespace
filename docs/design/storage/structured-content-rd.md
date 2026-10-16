@@ -395,13 +395,93 @@ Focused R&D verification (Python is the main checkout's Python 3.14 virtualenv):
   changed source scopes. SQL Server code and schema are present, but native
   execution is unrun: `pyodbc.drivers()` still returns an empty list on this host.
 
-The review identified a separate remaining owner constraint: the current shared
-`conversation_pending_inputs.command_object_id` is still a hash-only field.
-Its exact retained input/content pair must gain a native foreign key, with the
-personal and managed writers reordered together so the reference exists before
-projection. Schedule deletion/retention coordination, personal/scheduled command
-fields, business-record fields, Memory/vectors and skill ledgers also remain open.
-This checkpoint is not a completed database correction or a dev-cutover gate.
+The review at this checkpoint identified the shared input/content foreign-key
+gap addressed below. Schedule deletion/retention coordination, personal/scheduled
+command fields, business-record fields, Memory/vectors and skill ledgers remain
+open. This is not a completed database correction or a dev-cutover gate.
+
+## Pending-input reference checkpoint — 2026-10-16
+
+The five fresh native schemas now enforce
+`conversation_pending_inputs(input_id, command_object_id)` against the exact
+retained pair in `structured_content_references`. Referencing another input's
+existing content is rejected, as is deleting a current input's reference. This
+does not replace the remaining command-field normalization work.
+
+Personal `put`/`advance` receive changed content through their existing typed
+storage port. Managed `create` requires a `ManagedInputCommand` through
+`PendingInputStore`. Native adapters create the input brane and publish its
+content before projecting the queue row, inside the existing operation savepoint.
+Managed edits publish before advancing the current reference in the same outer
+transaction. Caught publication failures roll back the new content, graph and
+queue facts. Conversation deletion removes queue rows before retained content.
+
+Application command owners import no native adapter. Added architecture checks
+exercise the same port-call signatures on SQLite, PostgreSQL, Oracle, MySQL and
+SQL Server. SQL, driver details, foreign keys and savepoints remain in the data
+layer. No old-schema importer, conversion path or compatibility shim was added.
+
+Focused commands and results (main-checkout Python 3.14, `-B -m unittest`, `-v`):
+
+- `tests.integration.agents.pending_inputs.test_queue.SQLitePersonalPendingTests`,
+  `tests.integration.agents.pending_inputs.test_managed_storage.SQLiteManagedQueueStorageTests`
+  and the three shared cases below passed 42 checks. Log:
+  `/private/tmp/branespace-pending-owner-sqlite.log`.
+- `tests.integration.substrate.objects.test_object_store.<Engine>StructuredContentTests`:
+  `test_database_rejects_pending_input_without_its_exact_content_reference`,
+  `test_caught_personal_publication_failure_rolls_back_content_and_input`, and
+  `test_personal_queue_publishes_and_reopens_commands_in_selected_database`
+  passed on SQLite, PostgreSQL, Oracle and MySQL. The Oracle rollback fixture was
+  corrected to use unique content because its class shares a disposable schema;
+  a body retained by a preceding case must survive rollback. Logs:
+  `/private/tmp/branespace-pending-owner-{postgresql,oracle,mysql}.log` and
+  `/private/tmp/branespace-pending-owner-oracle-rerun.log`.
+- PostgreSQL additionally passed the managed store's caught-publication-failure
+  and deletion cases, `PostgreSQLObjectRosterTests` and
+  `PostgreSQLQueueCohortTests` in `tests.integration.substrate.restore.native`
+  (26 checks including the three shared cases). The reference-deletion fixture
+  was corrected to catch the expected constraint error before session teardown
+  wraps driver exceptions; its rerun passed. Log:
+  `/private/tmp/branespace-pending-owner-postgresql-rerun.log`.
+- `tests.architecture.governance.test_policy_storage_composition`,
+  `tests.architecture.repository.test_import_and_core_boundaries`,
+  `tests.integration.governance.managed_service.test_queue_http.SQLiteQueueHttpTests`
+  and `tests.integration.substrate.restore.custody.test_backup_objects.BackupObjectsTests`
+  passed 79 checks. Log: `/private/tmp/branespace-pending-interface-http.log`.
+- The two deterministic Engine cases named in the preceding checkpoint, plus
+  `PendingInputTests.test_idempotent_enqueue_and_projection_rebuild` and
+  `PendingInputTests.test_command_revisions_reopen_from_database_without_file_writes`,
+  passed four checks. Log: `/private/tmp/branespace-pending-command-engine.log`.
+- Three `StorageSetupOperationsTests` cases passed: transport validation,
+  rejection of unadopted secret references, and reconciliation after entered
+  initializer failure. These cover a separate fresh managed CLI initialization
+  correction exposed by recovery testing: wrap its fallback vault in the
+  existing `BootCredentialResolver` before passing it to the setup interface.
+  Existing home ownership and secret-custody checks remain in effect.
+
+Recovery fixtures now assert database-owned command/message bytes, with zero
+physical command files in the backup roster. Physical-file publication and
+acknowledgement-loss coverage remains in `BackupObjectsTests`. PostgreSQL's
+checked-in native schema/archive profiles deliberately remain unchanged during
+this R&D iteration, so the ordinary backup gate rejects the new schema. The
+disposable rehearsal uses exact temporary profiles derived from a separate fresh
+database, not the database under test. Four recovery cases passed with that
+fixture: CLI backup/restore with renewed private access, interrupted finalization
+without replaying native replacement, deletion exclusions, and completed-turn
+history read through HTTP after restore and renewed membership. The history
+fixture explicitly removes its queued input before admitting the separate direct
+turn; it does not bypass the single-intake-owner rule. Logs:
+`/private/tmp/branespace-pending-disposable-restore.log` and
+`/private/tmp/branespace-pending-disposable-restore-lifecycle.log`, with the history
+rerun in `/private/tmp/branespace-pending-disposable-history.log`.
+
+Final Ruff formatting/lint, Python parsing and diff whitespace checks passed.
+The skill's default structural checker passed all 26 changed parent scopes;
+`/private/tmp/branespace-pending-structure.json` records their coverage.
+
+These are disposable conformance checks, not native recovery qualification.
+SQL Server native execution, the complete fresh-instance workflow and final
+recovery-profile reconciliation remain outstanding. The dev home is unchanged.
 
 ## Required before resetting the dev environment
 

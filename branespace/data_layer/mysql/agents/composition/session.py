@@ -374,6 +374,7 @@ class MySQLConversationSession:
         self.pending_inputs = MySQLPendingInputStore(
             connection,
             self.transactions,
+            content=self.managed_input_content,
             turns=self.turns,
             history=self.history,
             expected_history=expected_history,
@@ -393,6 +394,7 @@ class MySQLConversationSession:
             intake=self.intake,
             deletions=self.deletions,
             managed_inputs=self.pending_inputs,
+            content=self.structured_content,
             expected_history=expected_history,
         )
         self.permissions = MySQLPermissionGrantStore(connection, self.transactions)

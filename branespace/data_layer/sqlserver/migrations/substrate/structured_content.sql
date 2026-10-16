@@ -110,3 +110,9 @@ CREATE INDEX managed_input_commands_profile_revision_idx ON managed_input_comman
 /
 CREATE INDEX managed_input_attachments_artifact_version_id_idx ON managed_input_attachments(artifact_version_id)
 /
+
+-- Fresh schema: a current input must retain content under its own identity.
+ALTER TABLE conversation_pending_inputs ADD CONSTRAINT pending_input_content_fk
+    FOREIGN KEY(input_id,command_object_id)
+    REFERENCES structured_content_references(brane_id,object_id)
+/

@@ -125,3 +125,9 @@ BEGIN
     END IF;
 END;
 /
+
+-- Fresh schema: a current input must retain content under its own identity.
+ALTER TABLE conversation_pending_inputs ADD CONSTRAINT pending_input_content_fk
+    FOREIGN KEY(input_id,command_object_id)
+    REFERENCES structured_content_references(brane_id,object_id)
+/

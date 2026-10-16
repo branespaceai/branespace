@@ -49,8 +49,10 @@ from branespace.kernel.domain.agents.sessions.managed_pending_inputs import (
     ManagedPendingInputCapture,
 )
 from branespace.kernel.domain.agents.sessions.pending_inputs import PendingInput
+from branespace.kernel.domain.capabilities.contract_encoding import canonical_json_bytes
 from branespace.kernel.domain.governance.identity import PrincipalScope
 from branespace.kernel.domain.governance.managed_identity import NodeAuthorityScope
+from branespace.kernel.domain.substrate.objects import ObjectId, StoredObject
 from branespace.kernel.domain.substrate.storage import CoreStorageUnavailable
 from branespace.surfaces.http.application.managed import create_managed_asgi_app
 from branespace.surfaces.http.features.governance.managed_access.contracts import (
@@ -60,6 +62,7 @@ from tests.integration.governance.managed_access.issuer_fixture import ProtocolI
 from tests.integration.governance.managed_service.test_configuration import configuration_payload
 from tests.integration.substrate.restore.native.native_tools_fixture import DockerPostgreSQLTools
 from tests.integration.substrate.runtime import test_managed_storage_bootstrap as native
+from tests.support.substrate.structured_content import create_managed_command
 
 
 class PersonalSnapshotAdmissionTests(unittest.TestCase):
@@ -381,21 +384,12 @@ class ManagedRestoreApplicationTests(unittest.TestCase):
         self.member = self.command("identity", "provision", "--subject", "alice")
         self.scope = PrincipalScope(self.member["principal_id"], self.member["private_space_id"])
         self.objects = LocalObjectStore(root=self.home / "objects")
-        # Pending commands still use physical custody until their separate import
-        # slice. Retain this fixture's file-publication recovery coverage.
-        self.content = json.dumps(
-            {
-                "preset_id": "preset_" + "a" * 32,
-                "preset_revision": "rev_" + "a" * 32,
-                "text_blocks": ["synthetic retained pending input"],
-            },
-            sort_keys=True,
-            separators=(",", ":"),
-        ).encode()
-        self.body = self.objects.put(self.content)
         self.message_content = prepare_text_blocks_content(("Synthetic retained private message",))
         selected = self.selected()
         with self.writer() as (session, scope):
+            command = create_managed_command(session, scope, text="Synthetic retained input")
+            self.content = canonical_json_bytes(command.payload())
+            self.body = StoredObject(ObjectId.from_bytes(self.content), len(self.content))
             conversation, _ = create_private_conversation_in_transaction(
                 session=session,
                 transaction_scope=scope,
@@ -415,7 +409,7 @@ class ManagedRestoreApplicationTests(unittest.TestCase):
             )
             authority = NodeAuthorityScope(
                 selected.identity.store_id,
-                selected.history_binding.admission.history_id,
+                selected.identity.history_id,
                 payload["issuer"]["context_id"],
                 self.scope,
             )
@@ -443,7 +437,8 @@ class ManagedRestoreApplicationTests(unittest.TestCase):
                 node.node_id,
                 node.enrollment_event_id,
             )
-            session.pending_inputs.create(pending, capture, scope=scope)
+            session.pending_inputs.create(pending, capture, command=command, scope=scope)
+            self.pending = pending
         self.sentinel = "cohost_id_" + uuid4().hex
         with open_connection(self.fixture.operator) as connection:
             connection.execute(sql.SQL("CREATE SCHEMA {}").format(sql.Identifier(self.sentinel)))
@@ -510,12 +505,23 @@ class ManagedRestoreApplicationTests(unittest.TestCase):
             "--native-tool-directory",
             "/unused-test-transport",
         )
-        self.assertEqual(result["object_count"], 1)
+        self.assertEqual(result["object_count"], 0)
         self.command("resume")
         self.before = self.selected()
         self.command("identity", "revoke", "--subject", "alice", "--expected-revision", "1")
         self.command("drain")
         return result
+
+    def command_bytes(self, record=None):
+        record = self.pending if record is None else record
+        with (
+            self.selected().runtime_storage().session(readonly=True) as session,
+            session.read_snapshot(),
+        ):
+            command = session.managed_input_content.read(
+                brane_id=record.input_id, object_id=ObjectId(record.command_object_id)
+            )
+            return canonical_json_bytes(command.payload())
 
     def prepare(self, name="safety"):
         return self.command(
@@ -604,7 +610,8 @@ class ManagedRestoreApplicationTests(unittest.TestCase):
         response = self.read_private(cutoff + 1)
         self.assertEqual(response.status_code, 200, response.text)
         self.assertEqual(response.json()["conversation_id"], self.conversation_id)
-        self.assertEqual(self.objects.get(self.body.object_id), self.content)
+        self.assertEqual(self.command_bytes(), self.content)
+        self.assertFalse(self.objects.exists(self.body.object_id))
         with open_connection(self.fixture.operator) as connection:
             self.assertEqual(
                 connection.execute(
@@ -666,26 +673,20 @@ class ManagedRestoreApplicationTests(unittest.TestCase):
         self.assertEqual(settled["phase"], "settled")
         self.assertEqual(dispatches, [1])
 
-    def test_lost_object_publication_keeps_admission_closed_until_readback_without_native_replay(
+    def test_interrupted_finalization_keeps_admission_closed_until_readback_without_native_replay(
         self,
     ):
         self.backup()
         record = self.prepare()
         newer = self.objects.put(b"newer unreferenced retained object").object_id
-        self.assertTrue(self.objects.delete(self.body.object_id))
-        put = LocalObjectStore.put
-        publications = []
+        restore_objects = managed_restore.restore_objects
 
-        def lose_publication_ack(owner, content):
-            result = put(owner, content)
-            if owner._root == self.home / "objects":
-                publications.append(result.object_id)
-                raise OSError("synthetic content publication acknowledgment loss")
-            return result
+        def interrupted_finalization(*args, **kwargs):
+            restore_objects(*args, **kwargs)
+            raise OSError("synthetic finalization interruption")
 
-        with patch.object(LocalObjectStore, "put", lose_publication_ack):
+        with patch.object(managed_restore, "restore_objects", interrupted_finalization):
             self.apply(record, expected=1)
-        self.assertEqual(publications, [self.body.object_id])
         inspection = self.command("restore", "inspect", "--intent", record["restore_id"])
         self.assertEqual(inspection["phase"], "published")
         self.assertTrue(inspection["admission_matches"])
@@ -697,7 +698,8 @@ class ManagedRestoreApplicationTests(unittest.TestCase):
             repeated = self.command("restore", "reconcile", "--intent", record["restore_id"])
         self.assertEqual(settled, repeated)
         self.assertEqual(settled["phase"], "settled")
-        self.assertEqual(self.objects.get(self.body.object_id), self.content)
+        self.assertEqual(self.command_bytes(), self.content)
+        self.assertFalse(self.objects.exists(self.body.object_id))
         self.assertEqual(self.objects.get(newer), b"newer unreferenced retained object")
 
     def test_damaged_archive_stays_unentered_until_explicit_corrected_apply(self):

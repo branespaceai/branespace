@@ -15,7 +15,6 @@ from branespace.app.services.agents.sessions.personal.storage import (
 from branespace.kernel.domain.agents.sessions.pending_inputs import (
     MAX_PENDING_INPUTS,
     MAX_STEERING_BYTES,
-    PERSONAL_INPUT_CONTENT_SCHEMA_ID,
     PendingInput,
     PendingInputConflict,
 )
@@ -82,18 +81,6 @@ class PendingInputs:
         if len(raw) > 2_000_000:
             raise PendingInputConflict("Pending input exceeds its size limit.")
         return raw
-
-    @staticmethod
-    def _publish(context, record, raw):
-        stored = context.session.structured_content.publish(
-            brane_id=record.input_id,
-            schema_id=PERSONAL_INPUT_CONTENT_SCHEMA_ID,
-            content=raw,
-            scope=context.scope,
-        )
-        if stored.object_id.value != record.command_object_id:
-            raise PendingInputConflict("Pending input content differs from its record.")
-        return record
 
     def snapshot(self, session_id):
         with self.content_transaction(readonly=True) as (context, store):
@@ -191,9 +178,10 @@ class PendingInputs:
                     command_object_id=ObjectId.from_bytes(raw).value,
                     request_digest=digest,
                     target_turn_id=target_turn_id,
-                )
+                ),
+                content=raw,
             )
-            return self._publish(context, record, raw)
+            return record
 
     def _require_steering(self, store, session, target_turn_id, command):
         turn = None if target_turn_id is None else store.get_turn(target_turn_id)
@@ -238,8 +226,9 @@ class PendingInputs:
                 else:
                     command["submission"]["goal"] = [{"type": "text", "text": text}]
                 raw = self._content(command)
-                record = store.advance(item, command_object_id=ObjectId.from_bytes(raw).value)
-                return self._publish(context, record, raw)
+                return store.advance(
+                    item, command_object_id=ObjectId.from_bytes(raw).value, content=raw
+                )
             if action not in {"earlier", "later"} or item.mode != "queue":
                 raise PendingInputConflict("Invalid queue action.")
             candidates = [
@@ -273,10 +262,9 @@ class PendingInputs:
                     if prior["presenter_session_id"] != presenter_surface["presenter_session_id"]:
                         command["surface"] = dict(presenter_surface)
                         raw = self._content(command)
-                        record = store.advance(
-                            item, command_object_id=ObjectId.from_bytes(raw).value
+                        store.advance(
+                            item, command_object_id=ObjectId.from_bytes(raw).value, content=raw
                         )
-                        self._publish(context, record, raw)
             return store.set_control(
                 session_id,
                 expected_revision=revision,

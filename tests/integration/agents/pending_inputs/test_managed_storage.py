@@ -4,6 +4,7 @@ import os
 import unittest
 from contextlib import contextmanager
 from dataclasses import replace
+from unittest.mock import patch
 from uuid import uuid4
 
 from branespace.app.services.agents.conversations.messages.message_graph import (
@@ -22,10 +23,12 @@ from branespace.app.services.agents.sessions.lifecycle.private_mutations import 
     mutate_owned_conversation_in_transaction,
 )
 from branespace.bootstrap.adapters.object_store.local.store import LocalObjectStore
+from branespace.kernel.domain.agents.sessions.managed_input_content import ManagedInputCommand
 from branespace.kernel.domain.agents.sessions.managed_pending_inputs import (
     ManagedPendingInputCapture,
 )
 from branespace.kernel.domain.agents.sessions.pending_inputs import (
+    MANAGED_INPUT_CONTENT_SCHEMA_ID,
     PendingInput,
     PendingInputConflict,
 )
@@ -35,7 +38,8 @@ from branespace.kernel.domain.agents.sessions.session_turns import (
     AgentSessionTurnValidationError,
     turn_event_payload,
 )
-from branespace.kernel.domain.substrate.objects import ObjectId
+from branespace.kernel.domain.capabilities.contract_encoding import canonical_json_bytes
+from branespace.kernel.domain.substrate.objects import ObjectId, ObjectNotFoundError
 from branespace.kernel.ports.agents.conversation_storage import ConversationStorageError
 from branespace.kernel.ports.substrate.transactions import TransactionScopeError
 from tests.integration.agents.runs.lifecycle import test_managed_turn_admission as turn_fixture
@@ -52,6 +56,18 @@ class ManagedQueueStorageContract:
             session.require_participants(scope)
             yield session, scope
 
+    def input_command(self, text="Synthetic queued input"):
+        return ManagedInputCommand(self.preset.preset_id, self.preset.revision, (text,))
+
+    def command_id(self, text="Synthetic queued input"):
+        return ObjectId.from_bytes(canonical_json_bytes(self.input_command(text).payload())).value
+
+    def publish_edit(self, session, scope, record):
+        command = self.input_command("Edited queued input")
+        return session.managed_input_content.publish(
+            brane_id=record.input_id, command=command, scope=scope
+        ).object_id.value
+
     def record(self, *, position=1):
         value = PendingInput(
             input_id=str(uuid4()),
@@ -60,7 +76,7 @@ class ManagedQueueStorageContract:
             revision=1,
             state="pending",
             position=position,
-            command_object_id="a" * 64,
+            command_object_id=self.command_id(),
             request_digest="b" * 64,
         )
         capture = ManagedPendingInputCapture(
@@ -75,7 +91,41 @@ class ManagedQueueStorageContract:
     def create(self, *, position=1):
         record, capture = self.record(position=position)
         with self.transaction() as (session, scope):
-            return session.pending_inputs.create(record, capture, scope=scope)
+            return session.pending_inputs.create(
+                record, capture, command=self.input_command(), scope=scope
+            )
+
+    def test_caught_publication_failure_leaves_no_input_content_or_capture(self):
+        record, capture = self.record()
+        with self.transaction() as (session, scope):
+            before = session.events.list_events()
+            publish = session.managed_input_content.publish
+
+            def fail_after_publication(**arguments):
+                publish(**arguments)
+                raise RuntimeError("Synthetic after-publication failure")
+
+            with (
+                patch.object(session.managed_input_content, "publish", fail_after_publication),
+                self.assertRaisesRegex(RuntimeError, "after-publication"),
+            ):
+                session.pending_inputs.create(
+                    record, capture, command=self.input_command(), scope=scope
+                )
+            self.assertEqual(session.events.list_events(), before)
+            self.assertIsNone(session.branes.get_brane(record.input_id))
+            self.assertIsNone(
+                session.pending_inputs.get(self.conversation, record.input_id, scope=scope)
+            )
+            self.assertIsNone(
+                session._connection.execute(
+                    "SELECT object_id FROM structured_content_objects"
+                ).fetchone()
+            )
+        with self.transaction() as (session, scope):
+            self.assertIsNone(
+                session.pending_inputs.get(self.conversation, record.input_id, scope=scope)
+            )
 
     def resume(self):
         with self.transaction() as (session, scope):
@@ -125,7 +175,9 @@ class ManagedQueueStorageContract:
                     lambda scope=scope: session.pending_inputs.get_capture(
                         self.conversation, record.input_id, scope=scope
                     ),
-                    lambda scope=scope: session.pending_inputs.create(record, capture, scope=scope),
+                    lambda scope=scope: session.pending_inputs.create(
+                        record, capture, command=self.input_command(), scope=scope
+                    ),
                     lambda scope=scope: session.pending_inputs.update(
                         record, previous=None, scope=scope
                     ),
@@ -153,13 +205,23 @@ class ManagedQueueStorageContract:
     def test_enqueue_restart_duplicate_and_conflict_preserve_one_canonical_origin(self):
         record, capture = self.record()
         with self.transaction() as (session, scope):
-            first = session.pending_inputs.create(record, capture, scope=scope)
+            first = session.pending_inputs.create(
+                record, capture, command=self.input_command(), scope=scope
+            )
             events = len(session.events.list_events())
-            self.assertEqual(session.pending_inputs.create(record, capture, scope=scope), first)
+            self.assertEqual(
+                session.pending_inputs.create(
+                    record, capture, command=self.input_command(), scope=scope
+                ),
+                first,
+            )
             self.assertEqual(len(session.events.list_events()), events)
             with self.assertRaises(PendingInputConflict):
                 session.pending_inputs.create(
-                    replace(record, request_digest="c" * 64), capture, scope=scope
+                    replace(record, request_digest="c" * 64),
+                    capture,
+                    command=self.input_command(),
+                    scope=scope,
                 )
         with self.transaction() as (session, scope):
             self.assertEqual(
@@ -185,7 +247,11 @@ class ManagedQueueStorageContract:
             with self.assertRaises(PendingInputConflict):
                 self.head(session, scope, second, control)
             edited = session.pending_inputs.update(
-                first.record.advance(command_object_id="c" * 64), previous=first, scope=scope
+                first.record.advance(
+                    command_object_id=self.publish_edit(session, scope, first.record)
+                ),
+                previous=first,
+                scope=scope,
             )
             with self.assertRaises(PendingInputConflict):
                 self.head(session, scope, first, control)
@@ -243,7 +309,9 @@ class ManagedQueueStorageContract:
             )
             record, capture = self.record(position=2)
             with self.assertRaises(PendingInputConflict):
-                session.pending_inputs.create(record, capture, scope=scope)
+                session.pending_inputs.create(
+                    record, capture, command=self.input_command(), scope=scope
+                )
 
     def test_capture_rejects_another_conversation_or_enrollment(self):
         first = self.create()
@@ -273,14 +341,20 @@ class ManagedQueueStorageContract:
             records = []
             for position in range(1, 17):
                 record, capture = self.record(position=position)
-                records.append(session.pending_inputs.create(record, capture, scope=scope))
+                records.append(
+                    session.pending_inputs.create(
+                        record, capture, command=self.input_command(), scope=scope
+                    )
+                )
             extra, capture = self.record(position=17)
             with self.assertRaises(PendingInputConflict):
-                session.pending_inputs.create(extra, capture, scope=scope)
+                session.pending_inputs.create(
+                    extra, capture, command=self.input_command(), scope=scope
+                )
             session.pending_inputs.update(
                 records[0].record.advance(state="removed"), previous=records[0], scope=scope
             )
-            session.pending_inputs.create(extra, capture, scope=scope)
+            session.pending_inputs.create(extra, capture, command=self.input_command(), scope=scope)
             self.assertEqual(
                 len(session.pending_inputs.list_active(self.conversation, scope=scope)), 16
             )
@@ -289,7 +363,11 @@ class ManagedQueueStorageContract:
         first = self.create()
         with self.transaction() as (session, scope):
             current = session.pending_inputs.update(
-                first.record.advance(command_object_id="c" * 64), previous=first, scope=scope
+                first.record.advance(
+                    command_object_id=self.publish_edit(session, scope, first.record)
+                ),
+                previous=first,
+                scope=scope,
             )
         cases = (
             (
@@ -364,7 +442,9 @@ class ManagedQueueStorageContract:
             self.assertRaisesRegex(RuntimeError, "rollback"),
             self.transaction() as (session, scope),
         ):
-            session.pending_inputs.create(record, capture, scope=scope)
+            session.pending_inputs.create(
+                record, capture, command=self.input_command(), scope=scope
+            )
             raise RuntimeError("rollback")
         with self.transaction() as (session, scope):
             self.assertIsNone(
@@ -386,7 +466,11 @@ class ManagedQueueStorageContract:
             proof = self.head(session, scope, first, control)
             session.intake.require_pending_submission_available(proof, scope=scope)
             updated = session.pending_inputs.update(
-                first.record.advance(command_object_id="c" * 64), previous=first, scope=scope
+                first.record.advance(
+                    command_object_id=self.publish_edit(session, scope, first.record)
+                ),
+                previous=first,
+                scope=scope,
             )
             with self.assertRaises(PendingInputConflict):
                 session.intake.require_pending_submission_available(proof, scope=scope)
@@ -408,16 +492,25 @@ class ManagedQueueStorageContract:
 
     def _assert_queue_content_cleanup(self, *, corrupt_historical_relations=False):
         objects = LocalObjectStore(root=self.home / "objects")
-        original = objects.put(b"Synthetic original queued command").object_id
-        edited = objects.put(b"Synthetic edited queued command").object_id
+        original = ObjectId(self.command_id())
+        edited = ObjectId(self.command_id("Edited queued input"))
         record, capture = self.record()
         record = replace(record, command_object_id=original.value)
         owner = self.authority.principal_scope
         with self.transaction() as (session, scope):
-            fact = session.pending_inputs.create(record, capture, scope=scope)
+            fact = session.pending_inputs.create(
+                record, capture, command=self.input_command(), scope=scope
+            )
+            self.publish_edit(session, scope, fact.record)
             session.pending_inputs.update(
                 fact.record.advance(command_object_id=edited.value), previous=fact, scope=scope
             )
+            for object_id in (original, edited):
+                session.structured_content.inspect_reference(
+                    brane_id=record.input_id,
+                    schema_id=MANAGED_INPUT_CONTENT_SCHEMA_ID,
+                    object_id=object_id,
+                )
             unrelated = objects.put(b"Synthetic content unrelated to this queue").object_id
             if corrupt_historical_relations:
                 from branespace.kernel.domain.agents.sessions.managed_pending_inputs import (
@@ -502,9 +595,14 @@ class ManagedQueueStorageContract:
                 "conversation_input_controls",
             ):
                 self.assertIsNone(session._connection.execute(f"SELECT * FROM {table}").fetchone())
-        self.assertTrue(objects.exists(original))
-        self.assertTrue(objects.exists(edited))
         with self.transaction() as (session, scope):
+            for object_id in (original, edited):
+                with self.assertRaises(ObjectNotFoundError):
+                    session.structured_content.inspect_reference(
+                        brane_id=record.input_id,
+                        schema_id=MANAGED_INPUT_CONTENT_SCHEMA_ID,
+                        object_id=object_id,
+                    )
             self.assertEqual(
                 reconcile_owned_content_deletions_in_transaction(
                     session=session,

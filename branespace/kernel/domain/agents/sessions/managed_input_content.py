@@ -6,12 +6,22 @@ from branespace.kernel.domain.agents.presets.composition_presets import (
     validate_preset_id,
     validate_preset_revision,
 )
-from branespace.kernel.domain.agents.sessions.pending_inputs import MAX_STEERING_BYTES
+from branespace.kernel.domain.agents.sessions.pending_inputs import (
+    MAX_STEERING_BYTES,
+    require_pending_input_content,
+)
 from branespace.kernel.domain.agents.sessions.session_turns import (
     AgentSessionTurnAttachment,
     validate_agent_session_turn_attachments,
 )
+from branespace.kernel.domain.capabilities.contract_encoding import canonical_json_bytes
 from branespace.kernel.domain.governance.scoped_permissions import validate_scope_digest
+
+
+def require_managed_input_content(record, command):
+    if type(command) is not ManagedInputCommand:
+        raise ValueError("A validated managed command is required.")
+    require_pending_input_content(record, None, canonical_json_bytes(command.payload()))
 
 
 @dataclass(frozen=True, slots=True)

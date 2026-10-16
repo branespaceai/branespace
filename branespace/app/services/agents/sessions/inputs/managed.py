@@ -445,9 +445,9 @@ class ManagedInputApplication:
                     digest,
                 ),
                 capture,
+                command=ManagedInputCommand.from_payload(command),
                 scope=scope,
             )
-            self._publish(session, scope, fact.record, command)
             return {"input": _metadata(fact, capture), "duplicate": False}
 
         return self._execute(
@@ -496,9 +496,9 @@ class ManagedInputApplication:
                 updated = record.advance(position=other.record.position)
             else:
                 raise ManagedEndpointError("conflict")
-            result = session.pending_inputs.update(updated, previous=fact, scope=scope)
             if action == "edit":
-                self._publish(session, scope, result.record, command)
+                self._publish(session, scope, updated, command)
+            result = session.pending_inputs.update(updated, previous=fact, scope=scope)
             return {"input": _metadata(result, capture)}
 
         return self._execute(

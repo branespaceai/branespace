@@ -19,11 +19,14 @@ from branespace.kernel.domain.agents.sessions.pending_inputs import (
     PendingInputConflict,
 )
 from branespace.kernel.domain.agents.sessions.session_turns import AgentSessionTurnValidationError
+from branespace.kernel.domain.capabilities.contract_encoding import canonical_json_bytes
 from branespace.kernel.domain.governance.managed_identity import (
     ExternalIdentityKey,
     NodeAuthorityScope,
 )
+from branespace.kernel.domain.substrate.objects import ObjectId
 from tests.integration.substrate.restore.native import fixture
+from tests.support.substrate.structured_content import create_managed_command
 
 
 class PostgreSQLQueueCohortTests(fixture.PostgreSQLRestoreFixture):
@@ -49,6 +52,7 @@ class PostgreSQLQueueCohortTests(fixture.PostgreSQLRestoreFixture):
                 idempotency_key=str(uuid4()),
             )
             self.conversation = conversation.conversation_id
+            self.input_command = create_managed_command(session, scope)
         self.enroll_node()
 
     @contextmanager
@@ -94,7 +98,7 @@ class PostgreSQLQueueCohortTests(fixture.PostgreSQLRestoreFixture):
             1,
             "pending",
             position,
-            "a" * 64,
+            ObjectId.from_bytes(canonical_json_bytes(self.input_command.payload())).value,
             "b" * 64,
         )
         capture = ManagedPendingInputCapture(
@@ -105,7 +109,9 @@ class PostgreSQLQueueCohortTests(fixture.PostgreSQLRestoreFixture):
             self.node.enrollment_event_id,
         )
         with self.transaction() as (session, scope):
-            return session.pending_inputs.create(record, capture, scope=scope)
+            return session.pending_inputs.create(
+                record, capture, command=self.input_command, scope=scope
+            )
 
     def resume(self):
         with self.transaction() as (session, scope):

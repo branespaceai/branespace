@@ -43,6 +43,80 @@ class PolicyStorageCompositionTests(unittest.TestCase):
                 self.assertFalse(imported.startswith("branespace.app.runtime.storage"), imported)
 
 
+class PendingContentStorageCompositionTests(unittest.TestCase):
+    def test_application_command_owners_have_no_native_storage_dependency(self):
+        from branespace.app.services.agents.sessions.inputs import managed, service
+
+        for module in (managed, service):
+            for imported in imported_module_names(Path(module.__file__)):
+                self.assertFalse(imported.startswith("branespace.data_layer"), imported)
+
+    def test_every_native_command_adapter_implements_the_same_port_calls(self):
+        from importlib import import_module
+
+        from branespace.kernel.ports.agents.pending_inputs import (
+            ManagedInputContentStore,
+            PendingInputStore,
+        )
+        from branespace.kernel.ports.agents.personal_pending_inputs import (
+            BoundPersonalPendingInputs,
+        )
+
+        for engine, prefix in (
+            ("sqlite", "SQLite"),
+            ("postgresql", "PostgreSQL"),
+            ("oracle", "Oracle"),
+            ("mysql", "MySQL"),
+            ("sqlserver", "SQLServer"),
+        ):
+            root = f"branespace.data_layer.{engine}.agents."
+            root += "pending_inputs" if engine == "sqlite" else "inputs"
+            managed = prefix + (
+                "ManagedPendingInputStore" if engine == "sqlite" else "PendingInputStore"
+            )
+            for module, implementation, port, operation, arguments in (
+                (
+                    "managed",
+                    managed,
+                    PendingInputStore,
+                    "create",
+                    {"record": None, "capture": None, "command": None, "scope": None},
+                ),
+                (
+                    "content",
+                    prefix + "ManagedInputContentStore",
+                    ManagedInputContentStore,
+                    "publish",
+                    {"brane_id": None, "command": None, "scope": None},
+                ),
+                (
+                    "content",
+                    prefix + "ManagedInputContentStore",
+                    ManagedInputContentStore,
+                    "read",
+                    {"brane_id": None, "object_id": None},
+                ),
+                (
+                    "personal",
+                    prefix + "PersonalPendingInputStore",
+                    BoundPersonalPendingInputs,
+                    "put",
+                    {"record": None, "previous": None, "content": None},
+                ),
+                (
+                    "personal",
+                    prefix + "PersonalPendingInputStore",
+                    BoundPersonalPendingInputs,
+                    "advance",
+                    {"record": None, "content": None, "position": 2},
+                ),
+            ):
+                with self.subTest(engine=engine, operation=operation, port=port.__name__):
+                    adapter = getattr(import_module(root + "." + module), implementation)
+                    signature(getattr(port, operation)).bind(None, **arguments)
+                    signature(getattr(adapter, operation)).bind(None, **arguments)
+
+
 class StartupStorageFactoryTests(unittest.TestCase):
     def test_factory_contract_and_implementations_exclude_private_host_dependencies(self):
         from importlib import import_module

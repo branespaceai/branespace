@@ -458,6 +458,8 @@ class PendingInputTests(unittest.TestCase):
 
 
 class PersonalPendingContract:
+    input_content = b'{"text":"Synthetic pending input"}'
+
     def fixture_execute(self, session, statement, values=()):
         return session._connection.execute(statement, values)
 
@@ -485,7 +487,7 @@ class PersonalPendingContract:
             1,
             "pending",
             1,
-            "a" * 64,
+            ObjectId.from_bytes(self.input_content).value,
             "b" * 64,
         )
 
@@ -525,7 +527,7 @@ class PersonalPendingContract:
     def test_reader_has_no_write_authority_and_expires_with_its_context(self):
         record = self.record()
         with self.transaction() as (_, writer, __):
-            writer.put(record)
+            writer.put(record, content=self.input_content)
         with self.storage.session() as session:
             with (
                 self.assertRaises(TransactionScopeError),
@@ -538,7 +540,9 @@ class PersonalPendingContract:
                     self.assertEqual(reader.get(record.input_id), record)
                     self.assertEqual(reader.list(record.session_id), (record,))
                     mutations = (
-                        lambda: reader.put(replace(record, input_id=str(uuid4()))),
+                        lambda: reader.put(
+                            replace(record, input_id=str(uuid4())), content=self.input_content
+                        ),
                         lambda: reader.advance(record, position=2),
                         lambda: reader.set_control(
                             record.session_id, expected_revision=0, paused=True
@@ -628,7 +632,7 @@ class PersonalPendingContract:
                 ),
                 self.assertRaises(RuntimeError),
             ):
-                store.put(record)
+                store.put(record, content=self.input_content)
             self.assertIsNone(store.get(record.input_id))
             self.assertIsNone(session.branes.get_brane(record.input_id))
             self.assertEqual(session.events.list_events(), before)
@@ -636,7 +640,7 @@ class PersonalPendingContract:
     def test_stale_revision_immutable_identity_and_missing_relation_refused(self):
         record = self.record()
         with self.transaction() as (session, store, _):
-            store.put(record)
+            store.put(record, content=self.input_content)
             changed = store.advance(record, position=2)
             with self.assertRaises(PendingInputConflict):
                 store.advance(record, position=3)
@@ -651,7 +655,7 @@ class PersonalPendingContract:
     def test_missing_terminal_projection_cannot_hide_live_inventory(self):
         record = self.record()
         with self.transaction() as (session, store, _):
-            store.put(record)
+            store.put(record, content=self.input_content)
             session.events.append(
                 event_type=INPUT_EVENT,
                 source="wrong.owner",
@@ -670,12 +674,12 @@ class PersonalPendingContract:
     def test_claim_survives_pause_but_not_another_dispatch(self):
         record = self.record()
         with self.transaction() as (_, store, __):
-            store.put(record)
+            store.put(record, content=self.input_content)
             claimed = store.advance(record, state="dispatching")
             store.set_control(record.session_id, expected_revision=0, paused=True)
             self.assertEqual(store.require_claim(claimed), claimed)
             other = self.record(record.session_id)
-            store.put(other)
+            store.put(other, content=self.input_content)
             store.advance(other, state="dispatching")
             with self.assertRaises(ValueError):
                 store.require_claim(claimed)
@@ -683,7 +687,7 @@ class PersonalPendingContract:
     def test_managed_capture_is_not_local_queue_authority(self):
         record = self.record()
         with self.transaction() as (session, store, _):
-            store.put(record)
+            store.put(record, content=self.input_content)
             session.events.append(
                 event_type=CAPTURE_EVENT,
                 source=INPUT_SOURCE,
@@ -726,7 +730,7 @@ class PersonalPendingContract:
     def test_missing_owner_projection_cannot_erase_recovery_or_reuse_previous_authority(self):
         record = self.record()
         with self.transaction() as (session, store, _):
-            store.put(record)
+            store.put(record, content=self.input_content)
             self.assertEqual(store.sessions(), (record.session_id,))
             self.assertEqual(store.get(record.input_id), record)
             self.fixture_execute(
@@ -742,7 +746,7 @@ class PersonalPendingContract:
         record = self.record()
         other = self.conversation() if move else record.session_id
         with self.transaction() as (session, store, _):
-            store.put(record)
+            store.put(record, content=self.input_content)
             if invalid_interior:
                 held = record.advance(state="held")
                 for intermediate in (held, replace(held, revision=3, state="pending")):
@@ -802,7 +806,7 @@ class PersonalPendingContract:
         turn = self._cancel_for_history(self.create())
         record = self.record(turn.conversation_id)
         with self.transaction() as (session, store, _):
-            store.put(record)
+            store.put(record, content=self.input_content)
             self.fixture_execute(
                 session,
                 "DELETE FROM conversation_agent_turns WHERE turn_id = " + self.placeholder,

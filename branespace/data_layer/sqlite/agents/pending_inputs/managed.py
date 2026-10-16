@@ -8,6 +8,9 @@ from branespace.data_layer.sqlite.substrate.events.store import SQLiteEventStore
 from branespace.data_layer.sqlite.substrate.identity.nodes import SQLiteEnrolledNodeStore
 from branespace.data_layer.sqlite.substrate.identity.ownership import SQLiteResourceOwnershipStore
 from branespace.data_layer.sqlite.substrate.relations.store import SQLiteRelationStore
+from branespace.kernel.domain.agents.sessions.managed_input_content import (
+    require_managed_input_content,
+)
 from branespace.kernel.domain.agents.sessions.managed_pending_inputs import (
     CAPTURE_EVENT,
     CAPTURE_RELATION,
@@ -39,9 +42,10 @@ _ACTIVE = "('pending','dispatching','running','applied','held')"
 
 
 class SQLiteManagedPendingInputStore:
-    def __init__(self, connection, transactions, *, turns=None):
+    def __init__(self, connection, transactions, *, turns=None, content=None):
         self._connection, self._transactions = connection, transactions
         self._turns = turns
+        self._content = content
         self._events = SQLiteEventStore(connection)
         self._branes = SQLiteBraneStore(connection)
         self._relations = SQLiteRelationStore(connection)
@@ -341,9 +345,12 @@ class SQLiteManagedPendingInputStore:
                 (*record.payload().values(), event_id, record.input_id),
             )
 
-    def create(self, record, capture, *, scope):
+    def create(self, record, capture, *, command, scope):
         self._require(scope)
         require_initial_input(record, capture)
+        require_managed_input_content(record, command)
+        if self._content is None:
+            raise PendingInputConflict("Managed input content custody is unavailable.")
         current = self.get(record.session_id, record.input_id, scope=scope)
         if current is not None:
             previous_capture = self.get_capture(record.session_id, record.input_id, scope=scope)
@@ -376,6 +383,7 @@ class SQLiteManagedPendingInputStore:
             self._branes.create_brane(
                 brane_id=record.input_id, brane_type=INPUT_BRANE, source_event_id=event.id
             )
+            self._content.publish(brane_id=record.input_id, command=command, scope=scope)
             self._create_relation(record.input_id, "conversation", record.session_id, event.id)
             self._create_relation(
                 record.input_id, "content:1", record.command_object_id, event.id, object_target=True

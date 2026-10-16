@@ -29,12 +29,15 @@ from branespace.kernel.domain.agents.sessions.managed_pending_inputs import (
     ManagedPendingInputCapture,
 )
 from branespace.kernel.domain.agents.sessions.pending_inputs import PendingInput
+from branespace.kernel.domain.capabilities.contract_encoding import canonical_json_bytes
 from branespace.kernel.domain.governance.managed_identity import NodeAuthorityScope
+from branespace.kernel.domain.substrate.objects import ObjectId, ObjectNotFoundError, StoredObject
 from branespace.surfaces.http.application.managed import create_managed_asgi_app
 from branespace.surfaces.http.features.governance.managed_access.contracts import (
     MANAGED_CONVERSATION_CONTRACT,
 )
 from tests.integration.substrate.restore.custody import test_application as fixture
+from tests.support.substrate.structured_content import create_managed_command
 
 
 @unittest.skipUnless(
@@ -51,12 +54,16 @@ class ManagedRestoreExclusionApplicationTests(unittest.TestCase):
     writer = fixture.ManagedRestoreApplicationTests.writer
     prepare = fixture.ManagedRestoreApplicationTests.prepare
     apply = fixture.ManagedRestoreApplicationTests.apply
+    command_bytes = fixture.ManagedRestoreApplicationTests.command_bytes
 
     def create_doomed_input(self):
-        self.doomed_content = b"synthetic permanently deleted queued command"
-        self.doomed_body = self.objects.put(self.doomed_content)
         selected = self.selected()
         with self.writer() as (session, scope):
+            command = create_managed_command(session, scope, text="Synthetic deleted command")
+            self.doomed_content = canonical_json_bytes(command.payload())
+            self.doomed_body = StoredObject(
+                ObjectId.from_bytes(self.doomed_content), len(self.doomed_content)
+            )
             conversation, _ = create_private_conversation_in_transaction(
                 session=session,
                 transaction_scope=scope,
@@ -98,6 +105,7 @@ class ManagedRestoreExclusionApplicationTests(unittest.TestCase):
                     node.node_id,
                     node.enrollment_event_id,
                 ),
+                command=command,
                 scope=scope,
             )
 
@@ -144,9 +152,9 @@ class ManagedRestoreExclusionApplicationTests(unittest.TestCase):
             "--native-tool-directory",
             "/unused-test-transport",
         )
-        self.assertEqual(backup["object_count"], 2)
+        self.assertEqual(backup["object_count"], 0)
         archived_objects = LocalObjectStore(root=self.root / "backup" / "objects")
-        self.assertEqual(archived_objects.get(self.doomed_body.object_id), self.doomed_content)
+        self.assertFalse(archived_objects.exists(self.doomed_body.object_id))
         self.command("resume")
         with self.writer() as (session, scope):
             session.pending_inputs.update(
@@ -171,17 +179,17 @@ class ManagedRestoreExclusionApplicationTests(unittest.TestCase):
             self.assertEqual(cleanup.status_code, 200, cleanup.text)
             self.assertFalse(cleanup.json()["content_cleanup_pending"])
         self.assertFalse(self.objects.exists(self.doomed_body.object_id))
+        with self.assertRaises(ObjectNotFoundError):
+            self.command_bytes(self.input.record)
         self.command("drain")
         record = self.prepare()
         review = self.command("restore", "inspect", "--intent", record["restore_id"])
         exclusions = [item for item in review["entries"] if item["kind"] == "permanent_deletion"]
         self.assertEqual(len(exclusions), 1)
         self.assertEqual(exclusions[0]["fact"]["deletion"]["conversation_id"], self.doomed)
-        # Simulate local loss only after the complete safety archive exists.
-        self.assertTrue(self.objects.delete(self.body.object_id))
         self.assertFalse(self.objects.exists(self.body.object_id))
         self.assertEqual(self.apply(record)["phase"], "settled")
-        self.assertEqual(self.objects.get(self.body.object_id), self.content)
+        self.assertEqual(self.command_bytes(), self.content)
         self.assertFalse(self.objects.exists(self.doomed_body.object_id))
 
         self.command("identity", "revoke", "--subject", "alice", "--expected-revision", "1")
@@ -239,4 +247,5 @@ class ManagedRestoreExclusionApplicationTests(unittest.TestCase):
                     self.assertEqual(result.status_code, 404, result.text)
                     self.assertEqual(result.json(), {"detail": "not_found"})
         self.assertFalse(self.objects.exists(self.doomed_body.object_id))
-        self.assertEqual(self.objects.get(self.body.object_id), self.content)
+        self.assertEqual(self.command_bytes(), self.content)
+        self.assertEqual(self.command_bytes(self.input.record), self.doomed_content)

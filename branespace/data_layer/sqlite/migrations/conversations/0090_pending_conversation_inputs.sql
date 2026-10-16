@@ -1,5 +1,5 @@
 -- 3NF projections: one row per input, one control row per conversation.
--- Content/configuration is object-backed; events are canonical.
+-- Command content is retained in the selected database; events are canonical.
 CREATE TABLE conversation_pending_inputs (
     input_id TEXT PRIMARY KEY REFERENCES branes(id),
     session_id TEXT NOT NULL REFERENCES branes(id),
@@ -13,7 +13,9 @@ CREATE TABLE conversation_pending_inputs (
     target_turn_id TEXT REFERENCES branes(id),
     turn_id TEXT REFERENCES branes(id),
     reason TEXT,
-    latest_event_id TEXT NOT NULL REFERENCES events(id)
+    latest_event_id TEXT NOT NULL REFERENCES events(id),
+    FOREIGN KEY(input_id,command_object_id)
+        REFERENCES structured_content_references(brane_id,object_id)
 );
 CREATE INDEX pending_inputs_by_session ON conversation_pending_inputs(session_id, position);
 CREATE INDEX pending_inputs_by_turn ON conversation_pending_inputs(target_turn_id, state);

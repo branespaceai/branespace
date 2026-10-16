@@ -221,7 +221,12 @@ text-block and attachment/version relations in all five fresh schemas. Reads
 reconstruct those rows instead of reading the JSON encoding. Four focused cases
 passed on each of SQLite, PostgreSQL, Oracle and MySQL, plus real HTTP and Engine
 workflows; SQL Server remains unexecuted. See the [managed command checkpoint](structured-content-rd.md#normalized-managed-command-checkpoint--2026-10-16).
-The shared pending-input current row still needs its exact input/content foreign
-key and coordinated write ordering. This finding applies to both personal and
-managed owners and remains explicit follow-up; it is not solved by the new
-command-content tables. No dev reset or live migration has occurred.
+The shared pending-input current row now has its exact input/content foreign key
+in all five fresh schemas. Both personal and managed writers publish the required
+content before projecting the input, within the same selected transaction.
+Application owners use storage interfaces; database SQL and transaction details
+remain in the native adapters. Focused interface, integrity, rollback, HTTP and
+Engine checks pass; see the [pending-input checkpoint](structured-content-rd.md#pending-input-reference-checkpoint--2026-10-16)
+for native coverage and recovery limits. No dev reset or live migration has
+occurred. Personal/scheduled command fields, business records, Memory/vectors and
+operation ledgers remain part of the unfinished correction.
