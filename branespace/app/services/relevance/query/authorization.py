@@ -29,6 +29,7 @@ from branespace.kernel.domain.relevance.query_v1 import (
     RelevanceQueryRequest,
     relevance_query_request_digest,
     relevance_query_route_digest,
+    validate_relevance_query_request_for_grant,
 )
 from branespace.kernel.domain.substrate.json_values import to_json_compatible
 
@@ -39,6 +40,23 @@ SPATIAL_RELEVANCE_CALLER_PLUGIN_ID = "ai.branespace.shell.spatial"
 SPATIAL_RELEVANCE_PURPOSE_ID = "spatial.conversation.relevance.v1"
 
 _IDENTIFIER_PATTERN = re.compile(r"^[a-z][a-z0-9_]*(?:\.[a-z][a-z0-9_]*)*$")
+
+
+def query_grant_remains_current(
+    request: RelevanceQueryRequest,
+    sealed_route: SealedRelevanceRoute,
+    *,
+    is_current: Callable[[ScopedPermissionGrant], bool],
+    grant: ScopedPermissionGrant,
+    expected_route: SealedRelevanceRoute,
+) -> bool:
+    if sealed_route is not expected_route:
+        return False
+    try:
+        validate_relevance_query_request_for_grant(request, grant)
+        return is_current(grant) is True
+    except BaseException:
+        return False
 
 
 class RelevanceAuthorizationRouteState(StrEnum):

@@ -102,6 +102,7 @@ class ArchitectureBoundaryTests(unittest.TestCase):
                 "setup.py",
                 "storage.py",
                 "submission_context.py",
+                "target_authority.py",
             },
             Path("app/services/agents/routing_profiles"): {
                 "__init__.py",
@@ -657,7 +658,12 @@ class ArchitectureBoundaryTests(unittest.TestCase):
                 "routes.py",
             },
             "agents/tools/unified_execution": {"catalogue.py", "custody.py", "diagnostics.py"},
-            "relevance/persistence": {"authorization.py", "operations.py", "projections.py"},
+            "relevance/persistence": {
+                "authorization.py",
+                "operations.py",
+                "projections.py",
+                "query_reads.py",
+            },
         }
         for service in (
             "agents/runs/function_tools",

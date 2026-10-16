@@ -3,7 +3,7 @@ from __future__ import annotations
 import math
 import time
 from collections.abc import Callable, Iterable
-from contextlib import suppress
+from contextlib import AbstractContextManager, nullcontext, suppress
 from dataclasses import dataclass
 from enum import StrEnum
 from pathlib import Path
@@ -243,6 +243,7 @@ def invoke_relevance_query(
     invocation_lane: RelevanceProviderInvocationLane | None,
     local_execution_binding: RelevanceQueryLocalExecutionBinding | None = None,
     now_unix_ms: Callable[[], int] | None = None,
+    invocation_read_scope: Callable[[], AbstractContextManager] = nullcontext,
 ) -> RelevanceQueryInvocationResult:
     """Invoke one sealed relevance route once through its mounted runtime membrane."""
 
@@ -255,6 +256,7 @@ def invoke_relevance_query(
             revalidate_currentness,
             revalidate_response,
             clock,
+            invocation_read_scope,
         )
     ):
         return _result(
@@ -312,6 +314,7 @@ def invoke_relevance_query(
             local_execution_binding=local_execution_binding,
             clock=clock,
             timings=timings,
+            invocation_read_scope=invocation_read_scope,
         ),
         deadline_seconds=remaining_seconds,
     )
@@ -359,6 +362,7 @@ def _invoke_in_mounted_scope(
     local_execution_binding: RelevanceQueryLocalExecutionBinding | None,
     clock: Callable[[], int],
     timings: _RelevanceQueryTimings,
+    invocation_read_scope: Callable[[], AbstractContextManager],
 ) -> RelevanceQueryInvocationResult:
     try:
         operation_scope = mounted_runtime.open_operation_scope()
@@ -368,23 +372,24 @@ def _invoke_in_mounted_scope(
             RelevanceQueryInvocationReason.MOUNTED_RUNTIME_UNAVAILABLE,
         )
     try:
-        invocation = operation_scope._run_while_active(
-            lambda: _invoke_while_mounted(
-                app_home=app_home,
-                plugin_source_roots=plugin_source_roots,
-                mounted_runtime=mounted_runtime,
-                sealed_route=sealed_route,
-                request=request,
-                consume_operation_nonce=consume_operation_nonce,
-                revalidate_grant=revalidate_grant,
-                revalidate_currentness=revalidate_currentness,
-                revalidate_response=revalidate_response,
-                vault=vault,
-                local_execution_binding=local_execution_binding,
-                clock=clock,
-                timings=timings,
+        with invocation_read_scope():
+            invocation = operation_scope._run_while_active(
+                lambda: _invoke_while_mounted(
+                    app_home=app_home,
+                    plugin_source_roots=plugin_source_roots,
+                    mounted_runtime=mounted_runtime,
+                    sealed_route=sealed_route,
+                    request=request,
+                    consume_operation_nonce=consume_operation_nonce,
+                    revalidate_grant=revalidate_grant,
+                    revalidate_currentness=revalidate_currentness,
+                    revalidate_response=revalidate_response,
+                    vault=vault,
+                    local_execution_binding=local_execution_binding,
+                    clock=clock,
+                    timings=timings,
+                )
             )
-        )
         if type(invocation) is not RelevanceQueryInvocationResult:
             raise TypeError
         return invocation

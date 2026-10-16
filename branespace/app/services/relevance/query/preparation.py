@@ -19,6 +19,7 @@ from branespace.app.services.relevance.persistence.projections import (
     RelevanceProjectionStorage,
     projection_storage_snapshot,
 )
+from branespace.app.services.relevance.persistence.query_reads import RelevanceQueryGrantReads
 from branespace.app.services.relevance.query.preparation_values import (
     RelevanceIndexingNeedsAttention,
     RelevanceIndexingPending,
@@ -479,6 +480,7 @@ class ProductionRelevanceQueryService(
                 }
                 for facet in discovered.source.semantic_facets
             )
+            grant_reads = RelevanceQueryGrantReads(self)
             facts = PreparedRelevanceLaneFacts(
                 query=focus.authority_query,
                 target_classes=target_classes,
@@ -497,6 +499,7 @@ class ProductionRelevanceQueryService(
                     grant,
                     expected=discovered.active_grant,
                     expected_revision=discovered.grant_revision,
+                    reads=grant_reads,
                 ),
                 route_is_current=lambda _request, route: self._lane_is_current(
                     discovered,
@@ -519,6 +522,7 @@ class ProductionRelevanceQueryService(
                     authority_scope=scope,
                 ),
                 local_execution_binding=local_binding,
+                invocation_read_scope=grant_reads.scope,
             )
             return RelevanceLanePreparation.ready(facts), operation
         except RelevanceQueryRouteBusy:
@@ -691,6 +695,7 @@ class ProductionRelevanceQueryService(
         *,
         expected: ScopedPermissionGrant | None,
         expected_revision: int | None = None,
+        reads: RelevanceQueryGrantReads | None = None,
     ) -> bool:
         if (
             type(grant) is not ScopedPermissionGrant
@@ -700,7 +705,10 @@ class ProductionRelevanceQueryService(
             return False
         try:
             if expected_revision is not None:
-                return query_grant_revision(self, grant) == expected_revision
+                revision = (
+                    query_grant_revision(self, grant) if reads is None else reads.revision(grant)
+                )
+                return revision == expected_revision
             records = matching_query_grants(
                 self,
                 caller_plugin_id=grant.caller_plugin_id,

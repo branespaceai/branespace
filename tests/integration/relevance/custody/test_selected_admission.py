@@ -17,7 +17,8 @@ from branespace.app.services.extensions.runtime.loading.runtime_loading import (
     load_plugin_runtime_providers,
 )
 from branespace.app.services.extensions.runtime.mounted.mount import mount_plugin_runtime
-from branespace.app.services.relevance.persistence.operations import QueryStorage
+from branespace.app.services.relevance.persistence.operations import QueryStorage, query_storage
+from branespace.app.services.relevance.persistence.query_reads import RelevanceQueryGrantReads
 from branespace.app.services.relevance.query import settlement
 from branespace.app.services.relevance.query.coordinator import (
     build_relevance_query_authority_scope_for_caller,
@@ -374,6 +375,105 @@ class SelectedAdmissionContract:
             ).revoke(**key, actor_id="local.node.operator")
         self.assertIsNone(owner._matching_active_grant(authority))
         self.assertFalse(owner._grant_is_current(grant, expected=grant))
+
+    def _query_grant_reads(self):
+        self.arrange()
+        owner = self.owner()
+        authority = self.authority()
+        key = dict(
+            caller_plugin_id="ai.branespace.shell.spatial",
+            capability_name=RELEVANCE_QUERY_CAPABILITY_NAME,
+            risk_class=RELEVANCE_QUERY_REQUIRED_RISK_CLASS,
+            authority_scope_schema_id=RELEVANCE_QUERY_AUTHORITY_SCOPE_SCHEMA_ID,
+            authority_scope_digest=authority.digest,
+        )
+        with self.storage.session() as session:
+            record = ScopedPermissionGrantService(
+                grants=session.scoped_permissions,
+                events=session.events,
+                transactions=session.transactions,
+            ).grant(**key, authority_scope=authority.payload, actor_id="local.node.operator")
+        return owner, authority, record.to_grant(), key
+
+    def test_query_read_scope_reuses_session_but_observes_revoke_and_equal_regrant(self):
+        owner, authority, grant, key = self._query_grant_reads()
+        reads = RelevanceQueryGrantReads(owner)
+        with (
+            patch(
+                "branespace.app.services.relevance.persistence.query_reads.query_storage",
+                wraps=query_storage,
+            ) as opened,
+            reads.scope(),
+        ):
+            first = reads.revision(grant)
+            self.assertIsInstance(first, int)
+            for _ in range(5):
+                self.assertEqual(reads.revision(grant), first)
+            with self.storage.session() as writer:
+                service = ScopedPermissionGrantService(
+                    grants=writer.scoped_permissions,
+                    events=writer.events,
+                    transactions=writer.transactions,
+                )
+                service.revoke(**key, actor_id="local.node.operator")
+                self.assertIsNone(reads.revision(grant))
+                service.grant(
+                    **key, authority_scope=authority.payload, actor_id="local.node.operator"
+                )
+                self.assertGreater(reads.revision(grant), first)
+                self.assertFalse(
+                    owner._grant_is_current(
+                        grant, expected=grant, expected_revision=first, reads=reads
+                    )
+                )
+            self.assertEqual(opened.call_count, 1)
+        self.assertGreater(reads.revision(grant), first)
+        with self.assertRaises(CoreStorageUnavailable), reads.scope():
+            self.fail("a worker scope cannot reopen")
+
+    def test_failed_query_grant_observation_poisoned_until_worker_scope_closes(self):
+        owner, _, grant, _ = self._query_grant_reads()
+        reads = RelevanceQueryGrantReads(owner)
+        with reads.scope():
+            first = reads.revision(grant)
+            with (
+                patch.object(
+                    reads._storage.session.scoped_permissions,
+                    "get_current_with_event_revision",
+                    side_effect=CoreStorageUnavailable("fixture observation failed"),
+                ),
+                self.assertRaises(CoreStorageUnavailable),
+            ):
+                reads.revision(grant)
+            with self.assertRaises(CoreStorageUnavailable):
+                reads.revision(grant)
+        # A later explicit recovery observation opens its own session.
+        self.assertEqual(reads.revision(grant), first)
+
+    def test_query_read_scope_rejects_foreign_thread_without_closing_owner(self):
+        owner, _, grant, _ = self._query_grant_reads()
+        reads = RelevanceQueryGrantReads(owner)
+        with reads.scope(), ThreadPoolExecutor(max_workers=1) as pool:
+            first = reads.revision(grant)
+            future = pool.submit(reads.revision, grant)
+            with self.assertRaises(CoreStorageUnavailable):
+                future.result(timeout=2)
+            self.assertEqual(reads.revision(grant), first)
+
+    def test_query_read_scope_still_checks_pinned_history_on_each_observation(self):
+        owner, _, grant, _ = self._query_grant_reads()
+        reads = RelevanceQueryGrantReads(owner)
+        with reads.scope():
+            self.assertIsInstance(reads.revision(grant), int)
+            with (
+                patch.object(
+                    reads._storage.session.history,
+                    "require_current",
+                    side_effect=CoreStorageUnavailable("fixture history changed"),
+                ),
+                self.assertRaises(CoreStorageUnavailable),
+            ):
+                reads.revision(grant)
 
     def test_lost_create_acknowledgement_keeps_exact_failed_receipt_without_dispatch(self):
         self.arrange()

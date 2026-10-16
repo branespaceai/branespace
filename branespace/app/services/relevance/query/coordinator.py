@@ -3,6 +3,7 @@ from __future__ import annotations
 import re
 from collections.abc import Callable, Iterable, Mapping
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import AbstractContextManager, nullcontext
 from dataclasses import dataclass, field
 from enum import StrEnum
 from functools import partial
@@ -39,6 +40,7 @@ from .authorization import (
 from .authorization import (
     build_relevance_query_request as _build_authorized_relevance_request,
 )
+from .authorization import query_grant_remains_current
 from .federation import (
     MAX_RELEVANCE_FEDERATION_LANES,
     RelevanceFederationLaneOutcome,
@@ -156,6 +158,9 @@ class PreparedRelevanceLaneFacts:
         repr=False,
         compare=False,
     )
+    invocation_read_scope: Callable[[], AbstractContextManager] = field(
+        default=nullcontext, repr=False, compare=False
+    )
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "query", _frozen_mapping("query", self.query))
@@ -177,6 +182,7 @@ class PreparedRelevanceLaneFacts:
                 self.route_is_current,
                 self.response_is_current,
                 self.consume_operation_nonce,
+                self.invocation_read_scope,
             )
         ):
             raise ValueError("prepared relevance currentness and nonce facts must be callable.")
@@ -669,8 +675,8 @@ def _invoke_pending_lane(
         request=request,
         consume_operation_nonce=facts.consume_operation_nonce,
         revalidate_grant=partial(
-            _grant_remains_current,
-            facts=facts,
+            query_grant_remains_current,
+            is_current=facts.grant_is_current,
             grant=scoped_grant,
             expected_route=sealed_route,
         ),
@@ -689,6 +695,7 @@ def _invoke_pending_lane(
         vault=vault,
         invocation_lane=lane.invocation_lane,
         local_execution_binding=facts.local_execution_binding,
+        invocation_read_scope=facts.invocation_read_scope,
         now_unix_ms=now_unix_ms,
     )
 
@@ -811,23 +818,6 @@ def _resolve_preparation(
             RelevanceLanePreparationState.PREPARATION_UNAVAILABLE
         )
     return preparation
-
-
-def _grant_remains_current(
-    request: RelevanceQueryRequest,
-    sealed_route: SealedRelevanceRoute,
-    *,
-    facts: PreparedRelevanceLaneFacts,
-    grant: ScopedPermissionGrant,
-    expected_route: SealedRelevanceRoute,
-) -> bool:
-    if sealed_route is not expected_route:
-        return False
-    try:
-        validate_relevance_query_request_for_grant(request, grant)
-        return facts.grant_is_current(grant) is True
-    except BaseException:
-        return False
 
 
 def _route_remains_current(

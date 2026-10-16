@@ -88,6 +88,7 @@ class ArchitectureBoundaryTests(unittest.TestCase):
             "relevance/sources/storage.py",
             "relevance/persistence/projections.py",
             "relevance/persistence/operations.py",
+            "relevance/persistence/query_reads.py",
             "relevance/runtime/planner_facts.py",
         ):
             path = PACKAGE_ROOT / "app/services" / relative

@@ -2,8 +2,9 @@
 
 import asyncio
 import tempfile
+import threading
 import unittest
-from contextlib import nullcontext
+from contextlib import contextmanager, nullcontext
 from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
@@ -16,6 +17,7 @@ from branespace.app.services.extensions.runtime.loading.runtime_loading import (
 )
 from branespace.app.services.extensions.runtime.mounted.mount import mount_plugin_runtime
 from branespace.app.services.governance.connection_context import RuntimeConnectionResolutionError
+from branespace.app.services.relevance.persistence.query_reads import RelevanceQueryGrantReads
 from branespace.app.services.relevance.query.coordinator import (
     RelevanceCoordinationContext,
     _build_relevance_request,
@@ -235,7 +237,15 @@ class SelectedDisclosureContract:
             response=response or self.response(self.request),
         )
 
-    def invoke(self):
+    def invoke(self, *, read_scope_wrapper=nullcontext, now_unix_ms=None):
+        reads = RelevanceQueryGrantReads(self.owner)
+        revision = reads.revision(self.grant)
+
+        @contextmanager
+        def read_scope():
+            with reads.scope(), read_scope_wrapper():
+                yield
+
         return invoke_relevance_query(
             app_home=self.home,
             plugin_source_roots=(),
@@ -246,7 +256,7 @@ class SelectedDisclosureContract:
                 self.operation, nonce=nonce, authority_scope=self.request.authority_scope
             ),
             revalidate_grant=lambda *_: self.owner._grant_is_current(
-                self.grant, expected=self.grant
+                self.grant, expected=self.grant, expected_revision=revision, reads=reads
             ),
             revalidate_currentness=lambda *_: (
                 self.focus_value
@@ -254,8 +264,65 @@ class SelectedDisclosureContract:
             ),
             revalidate_response=lambda _request, response, _route: self.current(response),
             invocation_lane=RelevanceProviderInvocationLane(),
-            now_unix_ms=lambda: 1_791_369_600_000,
+            now_unix_ms=now_unix_ms or (lambda: 1_791_369_600_000),
+            invocation_read_scope=read_scope,
         )
+
+    def test_read_scope_is_owned_by_worker_after_caller_timeout(self):
+        self.prepare()
+        entered, release, closed = threading.Event(), threading.Event(), threading.Event()
+        threads = []
+
+        @contextmanager
+        def track_scope():
+            threads.append(threading.get_ident())
+            try:
+                yield
+            finally:
+                threads.append(threading.get_ident())
+                closed.set()
+
+        def hold():
+            self.assertFalse(closed.is_set())
+            entered.set()
+            if not release.wait(3):
+                raise AssertionError("fixture did not release provider")
+            self.assertFalse(closed.is_set())
+
+        self.after_read = hold
+        try:
+            result = self.invoke(
+                read_scope_wrapper=track_scope,
+                now_unix_ms=lambda: self.request.payload["deadline_unix_ms"] - 40,
+            )
+            self.assertTrue(entered.wait(2))
+            self.assertIs(result.state, RelevanceQueryInvocationState.DEADLINE_EXCEEDED)
+            self.assertFalse(closed.is_set())
+        finally:
+            release.set()
+            self.assertTrue(closed.wait(3))
+        self.assertEqual(len(threads), 2)
+        self.assertEqual(threads[0], threads[1])
+        self.assertNotEqual(threads[0], threading.get_ident())
+
+    def test_read_scope_closes_after_provider_failure(self):
+        self.prepare()
+        closed = []
+
+        @contextmanager
+        def track_scope():
+            try:
+                yield
+            finally:
+                closed.append(True)
+
+        def fail():
+            raise RuntimeError("fixture provider failed")
+
+        self.after_read = fail
+        result = self.invoke(read_scope_wrapper=track_scope)
+        self.assertIs(result.state, RelevanceQueryInvocationState.PROVIDER_FAILED)
+        self.assertEqual(closed, [True])
 
     def revoke(self):
         with self.storage.session() as session:
