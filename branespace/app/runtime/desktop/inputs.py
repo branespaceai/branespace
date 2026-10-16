@@ -15,6 +15,10 @@ MAX_CATALOG_ENTRIES = 100_000
 
 def directory(path: Path) -> None:
     """Admit trusted shared custody without granting writes or following links."""
+    if os.name == "nt":
+        from .inputs_windows import directory as windows_directory
+
+        return windows_directory(path)
     if not path.is_absolute() or path == path.parent or ".." in path.parts:
         raise DesktopServiceError("invalid_app_bundle")
     for current in (*reversed(path.parents), path):
@@ -40,7 +44,7 @@ def _regular(info: os.stat_result) -> None:
         raise DesktopServiceError("invalid_app_bundle")
 
 
-def read_json(path: Path) -> dict[str, object]:
+def _read_posix(path: Path) -> bytes:
     directory(path.parent)
     descriptor = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC | os.O_NONBLOCK)
     try:
@@ -58,6 +62,16 @@ def read_json(path: Path) -> dict[str, object]:
             raise DesktopServiceError("invalid_app_bundle")
     finally:
         os.close(descriptor)
+    return raw
+
+
+def read_json(path: Path) -> dict[str, object]:
+    if os.name == "nt":
+        from .inputs_windows import read_bytes
+
+        raw = read_bytes(path, MAX_METADATA_BYTES)
+    else:
+        raw = _read_posix(path)
 
     def unique(items):
         result = {}
@@ -78,6 +92,10 @@ def read_json(path: Path) -> dict[str, object]:
 
 def catalog_tree(root: Path) -> None:
     """Check inert bundled sources before discovery; runtime admission stays separate."""
+    if os.name == "nt":
+        from .inputs_windows import catalog_tree as windows_catalog_tree
+
+        return windows_catalog_tree(root, MAX_CATALOG_ENTRIES)
     directory(root)
     pending = [root]
     count = 0

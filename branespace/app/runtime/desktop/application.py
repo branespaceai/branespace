@@ -51,8 +51,9 @@ def app_spec(resources: Path, home: Path) -> WebShellLaunchSpec:
     # A copied virtualenv would retain an external base Python. Both the actual
     # interpreter and prefix must belong to this app's portable runtime.
     runtime = resources / "runtime"
+    executable = runtime / ("python.exe" if sys.platform == "win32" else "bin/python3.14")
     if (
-        Path(sys.executable).absolute() != runtime / "bin/python3.14"
+        Path(sys.executable).absolute() != executable
         or Path(sys.base_prefix).resolve() != runtime.resolve()
         or Path(sys.prefix).resolve() != runtime.resolve()
     ):

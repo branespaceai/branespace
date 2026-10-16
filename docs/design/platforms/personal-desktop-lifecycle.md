@@ -4911,6 +4911,52 @@ their latency is not resolved by this correction. The inclusive timing fields
 overlap and must not be summed as independent elapsed time. Query deadlines and
 authority checks have not been loosened.
 
+### Windows private application metadata and catalogue reads, 2026-10-16 R&D
+
+The personal application reader now uses the existing native NTFS handle adapter
+for Windows metadata and inert bundled plugin sources. It retains root/child
+handles, verifies native identity and name bindings, rejects reparses, hard links,
+alternate streams and active writers, and checks protected current-user/admin
+ACLs without changing them. Metadata stays bounded to 64 KiB; catalogue traversal
+has entry/depth limits and rejects ambiguous names. Shared Windows package
+ownership is not admitted by this slice. Runtime admission, activation, selected
+storage and private service authority remain separate.
+
+`app_spec` accepts the portable Windows interpreter at `runtime/python.exe` while
+retaining exact executable, prefix and base-prefix checks. Its native fixture
+reaches a launch specification using private metadata and an inert manifest,
+without creating the supplied instance home or executing a sibling canary module.
+The fixture substitutes interpreter coordinates; it is not a complete assembled
+application or installed-release verification.
+
+The exact candidate files were loaded in a disposable process over the prepared
+Windows CPython 3.14.8 runtime. The installed Core wheel was not overwritten.
+`python.exe -I -B -u probe.py` ran the source `tests/unit/app/desktop/test_inputs.py`:
+**13 passed, 12 POSIX cases skipped**, in 0.271 seconds. This includes six native
+filesystem cases and seven portable fault-injection cases. No tests failed.
+Native records are `test-output.txt`, `results.json`, `sources.json` and the probe
+under `branespace-rnd/application-input-probe-1b5cd194` in the dedicated test
+account. The transferred archive SHA-256 is
+`1b5cd194b9db6cb6a44ae4b450092e5f7605f7e95d34bcfd1531d9696f36c090`;
+its source manifest SHA-256 is
+`723bd485fe95296b0ed32d9a2b0222bd10ccb4d0b5e55b4a48ea074de53ad70e`.
+
+The isolated Mac checkout passed **39 tests, six native Windows cases skipped**:
+
+```sh
+python -B -m unittest tests.unit.app.desktop.test_inputs tests.unit.app.desktop.test_application tests.architecture.application.test_desktop_service_boundary -q
+```
+
+Ruff check/format checking, `git diff --check`, and the skill structure checker
+for the affected source/test directories passed. The challenge review covered
+identity/ACL changes during reads, discovery ordering, native errors, path aliases
+and the distinction between application inputs and service custody. This is
+focused R&D evidence; exhaustive and qualification gates were not run. The next
+composed gap is Windows desktop command/service selection: the current command
+still requires macOS/Linux paths and service registration, independently of these
+file readers. Full application assembly, real browser onboarding, login/reboot,
+package delivery and provider-aware maintenance remain open.
+
 ## Remaining work
 
 1. Repeat the installed permission/conversation workflow on a clean machine.
