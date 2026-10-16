@@ -83,6 +83,18 @@ establish installed service behavior, normal Core settlement or login/reboot
 recovery. The account's shell was inside an Administrator desktop, so its own
 interactive-login task test still requires a full CodexBuddy desktop session.
 
+The successful Windows invocation used the prepared private runtime:
+
+```powershell
+$probeDir = Join-Path $env:USERPROFILE 'branespace-rnd\quiet-launcher-native-20261016'
+$probePython = Join-Path $env:USERPROFILE 'branespace-rnd\application-build-20261016\relocated payload with spaces\runtime\python.exe'
+$probeScript = Join-Path $probeDir 'tests\unit\release\web_shell_delivery\test_windows_quiet_launcher.py'
+$env:BRANESPACE_QUIET_LAUNCHER_FIXTURES = $probeDir
+$probeProcess = Start-Process -FilePath $probePython -ArgumentList @('-I','-B',('"' + $probeScript + '"'),'-v') -NoNewWindow -Wait -PassThru -RedirectStandardOutput (Join-Path $probeDir 'attempt2.stdout.log') -RedirectStandardError (Join-Path $probeDir 'attempt2.stderr.log')
+Get-Content (Join-Path $probeDir 'attempt2.stderr.log')
+Write-Output ('BRANESPACE_QUIET_PROBE_EXIT=' + $probeProcess.ExitCode)
+```
+
 Primary API references: [process creation flags](https://learn.microsoft.com/en-us/windows/win32/procthread/process-creation-flags),
 [explicit handles and atomic job assignment](https://learn.microsoft.com/en-us/windows/win32/api/processthreadsapi/nf-processthreadsapi-updateprocthreadattribute),
 and [job lifetime semantics](https://learn.microsoft.com/en-us/windows/win32/procthread/job-objects).
