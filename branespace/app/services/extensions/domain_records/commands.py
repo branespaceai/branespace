@@ -27,7 +27,6 @@ from branespace.app.services.extensions.domain_records.dtos import (
     DomainRecordCommandAuthority,
     DomainRecordMutationResult,
 )
-from branespace.bootstrap.adapters.object_store.local.store import LocalObjectStore
 from branespace.kernel.domain.capabilities.contract_encoding import canonical_json_bytes
 from branespace.kernel.domain.domain_records.projections import (
     DomainRecordCurrentRow,
@@ -182,7 +181,6 @@ def create_domain_record(
                         events=events,
                         projections=projections,
                     )
-                stored = LocalObjectStore(root=app_home / "objects").put(content)
                 stable = branes.create_brane_in_current_transaction(
                     scope=transaction,
                     brane_type=activated.declaration.stable_brane_type,
@@ -200,6 +198,12 @@ def create_domain_record(
                     scope=transaction,
                     brane_type=activated.declaration.version_brane_type,
                     actor_id=actor_id,
+                )
+                stored = session.structured_content.publish(
+                    brane_id=version.id,
+                    schema_id=activated.declaration.record_schema_id,
+                    content=content,
+                    scope=transaction,
                 )
                 _create_version_relations(
                     branes,
@@ -524,14 +528,17 @@ def _mutate_existing(
                         raise DomainRecordCommandUnavailable(
                             "Domain-record replacement content is unavailable."
                         )
-                    content_object_id = (
-                        LocalObjectStore(root=app_home / "objects").put(content).object_id.value
-                    )
                     version = branes.create_brane_in_current_transaction(
                         scope=transaction,
                         brane_type=activated.declaration.version_brane_type,
                         actor_id=actor_id,
                     )
+                    content_object_id = session.structured_content.publish(
+                        brane_id=version.id,
+                        schema_id=activated.declaration.record_schema_id,
+                        content=content,
+                        scope=transaction,
+                    ).object_id.value
                     _create_version_relations(
                         branes,
                         transaction=transaction,

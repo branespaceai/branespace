@@ -147,6 +147,7 @@ from branespace.data_layer.sqlserver.sequential.initialization import (
 )
 from branespace.data_layer.sqlserver.sequential.turn_binding import SQLServerFunctionToolTurnStore
 from branespace.data_layer.sqlserver.substrate.branes import SQLServerBraneStore
+from branespace.data_layer.sqlserver.substrate.content import SQLServerStructuredContentStore
 from branespace.data_layer.sqlserver.substrate.events import SQLServerEventStore
 from branespace.data_layer.sqlserver.substrate.memory_jobs import (
     SQLServerMemoryRevectorizeJobAuthorizationStore,
@@ -224,6 +225,9 @@ class SQLServerConversationSession:
             expected_history=expected_history,
         )
         self.branes = SQLServerBraneStore(connection, self.transactions)
+        self.structured_content = SQLServerStructuredContentStore(
+            connection, self.transactions, require_readable=self.require_coherent_read
+        )
         self.relations = SQLServerRelationStore(connection, self.transactions)
         self.notifications = SQLServerNotificationRepository(connection, self.transactions)
         self.idempotency = SQLServerCommandIdempotencyRegistry(connection, self.transactions)
@@ -535,6 +539,7 @@ class SQLServerConversationSession:
             self.relevance_messages,
             self.spatial_candidates,
             self.domain_records,
+            self.structured_content,
             self.domain_record_changes,
             self.feedback,
             self.notifications,
@@ -636,6 +641,7 @@ class SQLServerConversationSession:
             self.relevance_messages,
             self.spatial_candidates,
             self.domain_records,
+            self.structured_content,
             self.domain_record_changes,
             self.feedback,
             self.notifications,

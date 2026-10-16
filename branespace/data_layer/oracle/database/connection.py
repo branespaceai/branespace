@@ -21,7 +21,7 @@ from branespace.data_layer.transport.security import certificate_bytes
 from branespace.kernel.ports.agents.conversation_storage import ConversationStorageError
 
 _NAME = re.compile(r"[A-Z][A-Z0-9_]{0,127}\Z")
-_SUBSTRATE_TABLES = frozenset(
+_LEGACY_SUBSTRATE_TABLES = frozenset(
     {
         "CORE_WRITE_SERIALIZATION",
         "LOCAL_SHELL_BROWSER_BINDINGS",
@@ -114,6 +114,11 @@ _SUBSTRATE_TABLES = frozenset(
         "AGENT_RUN_FUNCTION_TOOL_PRESET_BINDINGS",
     }
 )
+# The original cohort stays fixed so installed migration receipts remain a prefix.
+_STRUCTURED_CONTENT_TABLES = frozenset(
+    ("STRUCTURED_CONTENT_OBJECTS", "STRUCTURED_CONTENT_REFERENCES")
+)
+_SUBSTRATE_TABLES = _LEGACY_SUBSTRATE_TABLES | _STRUCTURED_CONTENT_TABLES
 
 
 @dataclass(frozen=True, slots=True)

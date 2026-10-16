@@ -154,6 +154,7 @@ from branespace.data_layer.sqlite.runtime.history import SQLiteHistoryReader
 from branespace.data_layer.sqlite.runtime.initialization import require_core_store_identity
 from branespace.data_layer.sqlite.runtime.provider_selection import require_selected_revision
 from branespace.data_layer.sqlite.substrate.branes.store import SQLiteBraneStore
+from branespace.data_layer.sqlite.substrate.content.store import SQLiteStructuredContentStore
 from branespace.data_layer.sqlite.substrate.events.profile_preparation_changes import (
     SQLiteProfilePreparationChangeReader,
     SQLiteProfilePreparationSessionReader,
@@ -229,6 +230,9 @@ class SQLiteConversationSession:
             connection, transactions=self.transactions
         )
         self.history = SQLiteHistoryReader(connection, self.transactions)
+        self.structured_content = SQLiteStructuredContentStore(
+            connection, self.transactions, require_readable=self.require_coherent_read
+        )
         self.deletions = SQLiteAgentSessionDeletionStore(connection, self.transactions)
         self.events = SQLiteEventStore(connection)
         self.preparation_changes = SQLiteProfilePreparationSessionReader(
@@ -512,6 +516,7 @@ class SQLiteConversationSession:
             self.relevance_messages,
             self.spatial_candidates,
             self.domain_records,
+            self.structured_content,
             self.domain_record_changes,
             self.feedback,
             self.notifications,
@@ -627,6 +632,7 @@ class SQLiteConversationSession:
             self.relevance_messages,
             self.spatial_candidates,
             self.domain_records,
+            self.structured_content,
             self.domain_record_changes,
             self.feedback,
             self.notifications,

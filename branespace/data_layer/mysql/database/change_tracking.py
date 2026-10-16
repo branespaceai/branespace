@@ -17,9 +17,9 @@ def _trigger(table, operation):
     return "mysql_changed_" + sha256((table + ":" + operation).encode()).hexdigest()[:16]
 
 
-def change_tracking_statements():
+def change_tracking_statements(*, tables=_SUBSTRATE_TABLES, include_inventory=True):
     result = []
-    for table in sorted(_SUBSTRATE_TABLES - {"mysql_storage_changes"}):
+    for table in sorted(tables - {"mysql_storage_changes"}):
         for operation in ("INSERT", "UPDATE", "DELETE"):
             result.append(
                 f"CREATE TRIGGER {_trigger(table, operation)} BEFORE {operation} ON {table} FOR EACH ROW "
@@ -28,14 +28,15 @@ def change_tracking_statements():
     # INFORMATION_SCHEMA filtering uses the invoker even through a definer
     # view. A definer routine executes the catalog read under the operator and
     # exposes only this database's metadata, with no runtime TRIGGER authority.
-    result.append(
-        "CREATE PROCEDURE core_trigger_inventory() SQL SECURITY DEFINER READS SQL DATA "
-        "SELECT TRIGGER_NAME AS "
-        "trigger_name,EVENT_OBJECT_TABLE AS table_name,EVENT_MANIPULATION AS "
-        "operation,ACTION_TIMING AS timing,ACTION_ORIENTATION AS "
-        "orientation,ACTION_STATEMENT AS body FROM information_schema.TRIGGERS WHERE "
-        "TRIGGER_SCHEMA=DATABASE()"
-    )
+    if include_inventory:
+        result.append(
+            "CREATE PROCEDURE core_trigger_inventory() SQL SECURITY DEFINER READS SQL DATA "
+            "SELECT TRIGGER_NAME AS "
+            "trigger_name,EVENT_OBJECT_TABLE AS table_name,EVENT_MANIPULATION AS "
+            "operation,ACTION_TIMING AS timing,ACTION_ORIENTATION AS "
+            "orientation,ACTION_STATEMENT AS body FROM information_schema.TRIGGERS WHERE "
+            "TRIGGER_SCHEMA=DATABASE()"
+        )
     return tuple(result)
 
 

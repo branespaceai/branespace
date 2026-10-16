@@ -26,10 +26,10 @@ def install_change_tracking(connection):
         execute(connection, statement)
 
 
-def change_tracking_statements():
+def change_tracking_statements(*, tables=_SUBSTRATE_TABLES):
     """Return the exact adapter-owned guards for installation and manifest hashing."""
     statements = []
-    for table in sorted(_SUBSTRATE_TABLES - {"ORACLE_STORAGE_CHANGES"}):
+    for table in sorted(tables - {"ORACLE_STORAGE_CHANGES"}):
         statements.append(
             f"CREATE TRIGGER {_trigger(table)} BEFORE INSERT OR UPDATE OR DELETE ON {table} "
             + _GUARD_BODY,

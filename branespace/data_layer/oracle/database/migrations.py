@@ -12,6 +12,10 @@ from importlib import resources
 
 from oracledb import DatabaseError
 
+from branespace.data_layer.oracle.database.connection import (
+    _LEGACY_SUBSTRATE_TABLES,
+    _STRUCTURED_CONTENT_TABLES,
+)
 from branespace.data_layer.oracle.database.statements import execute, rows
 from branespace.kernel.domain.substrate.storage import CoreStorageUnavailable
 
@@ -72,7 +76,7 @@ def load_migrations() -> tuple[OracleMigration, ...]:
     whole; this is neither a SQL translator nor an arbitrary script executor.
     """
     root = resources.files("branespace.data_layer.oracle.migrations")
-    expected = {name + ".sql" for name in _SOURCES}
+    expected = {name + ".sql" for name in _SOURCES} | {"substrate/structured_content.sql"}
     actual = {
         group.name + "/" + item.name
         for group in root.iterdir()
@@ -94,9 +98,24 @@ def load_migrations() -> tuple[OracleMigration, ...]:
     # The mutation clock must cover every table, including operator metadata.
     from branespace.data_layer.oracle.database.change_tracking import change_tracking_statements
 
-    for number, statement in enumerate(change_tracking_statements(), 1):
+    for number, statement in enumerate(
+        change_tracking_statements(tables=_LEGACY_SUBSTRATE_TABLES), 1
+    ):
         result.append(
             OracleMigration(f"{len(_SOURCES) + 1:04d}.{number:04d}", "mutation-clock", statement)
+        )
+    # Append after the immutable legacy mutation-clock cohort. Adding tables
+    # must not renumber or rehash already-applied native DDL receipts.
+    source = root.joinpath("substrate/structured_content.sql").read_text(encoding="utf-8")
+    if not source or len(source.encode("utf-8")) > 1024 * 1024:
+        raise CoreStorageUnavailable("Oracle content migration resource is invalid.")
+    statements = tuple(value.strip() for value in source.split("\n/\n") if value.strip())
+    guards = change_tracking_statements(tables=_STRUCTURED_CONTENT_TABLES)
+    for index, statement in enumerate((*statements, *guards), 1):
+        result.append(
+            OracleMigration(
+                f"{len(_SOURCES) + 2:04d}.{index:04d}", "substrate/structured_content", statement
+            )
         )
     return tuple(result)
 

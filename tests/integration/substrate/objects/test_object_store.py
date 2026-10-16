@@ -8,9 +8,14 @@ import tempfile
 import unittest
 from pathlib import Path
 from unittest.mock import patch
+from uuid import uuid4
 
 from branespace.bootstrap.adapters.object_store.local import store as object_store_module
 from branespace.bootstrap.adapters.object_store.local.store import LocalObjectStore
+from branespace.data_layer.sqlite.agents.conversation_turns.composition import (
+    SQLiteConversationStorageProvider,
+)
+from branespace.data_layer.sqlite.runtime.initialization import SQLiteCoreStorageBootstrap
 from branespace.kernel.domain.substrate.objects import (
     ObjectId,
     ObjectIdValidationError,
@@ -19,6 +24,12 @@ from branespace.kernel.domain.substrate.objects import (
     ObjectValidationError,
     StoredObject,
 )
+from branespace.kernel.domain.substrate.storage import CoreStoreIdentity
+from tests.integration.substrate.restore.native.fixture import PostgreSQLRestoreFixture
+from tests.support.substrate.mysql import MYSQL_AVAILABLE, MYSQL_REQUIRED
+from tests.support.substrate.oracle import ORACLE_AVAILABLE, ORACLE_REQUIRED, OracleFixture
+from tests.support.substrate.sqlserver import SQLSERVER_AVAILABLE, SQLSERVER_REQUIRED
+from tests.support.substrate.structured_content import StructuredContentContract
 
 STORE_MODULE = "branespace.bootstrap.adapters.object_store.local.store"
 
@@ -621,6 +632,213 @@ def directory_label(descriptor: int, *, root: Path, digest_prefix: str) -> str:
 
 def stat_is_directory(descriptor: int) -> bool:
     return stat.S_ISDIR(os.fstat(descriptor).st_mode)
+
+
+class SQLiteStructuredContentTests(StructuredContentContract, unittest.TestCase):
+    def setUp(self):
+        import sqlite3
+
+        self.constraint_error = sqlite3.IntegrityError
+        self.home = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        path = self.home / "instance.sqlite3"
+        identity = CoreStoreIdentity(*(str(uuid4()) for _ in range(3)), "1" * 64)
+        SQLiteCoreStorageBootstrap(path).initialize(identity)
+        self.provider = SQLiteConversationStorageProvider(path, expected_identity=identity)
+
+    def body_count(self, object_id):
+        with self.provider.session(readonly=True) as session, session.read_snapshot():
+            return session._connection.execute(
+                "SELECT count(*) FROM structured_content_objects WHERE object_id=?",
+                (object_id.value,),
+            ).fetchone()[0]
+
+    def native_delete(self, session, table, column, value):
+        session._connection.execute(f"DELETE FROM {table} WHERE {column}=?", (value,))
+
+
+@unittest.skipUnless(ORACLE_AVAILABLE, ORACLE_REQUIRED)
+class OracleStructuredContentTests(StructuredContentContract, OracleFixture, unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        super().setUpClass()
+        from branespace.data_layer.oracle.database.connection import open_connection
+        from branespace.data_layer.oracle.runtime.identity import publish_initial_identity
+        from branespace.data_layer.oracle.transactions.unit_of_work import OracleUnitOfWork
+
+        with open_connection(cls.owner) as connection:
+            transactions = OracleUnitOfWork(connection)
+            with transactions.transaction() as scope:
+                publish_initial_identity(
+                    connection, transactions, cls.initialization_identity, scope=scope
+                )
+
+    def setUp(self):
+        import oracledb
+
+        from branespace.data_layer.oracle.agents.composition.session import (
+            OracleConversationProofProvider,
+        )
+
+        self.home = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.constraint_error = oracledb.DatabaseError
+        self.provider = OracleConversationProofProvider(
+            self.runtime, self.initialization_identity.store_id
+        )
+
+    def body_count(self, object_id):
+        from branespace.data_layer.oracle.database.statements import row
+
+        with self.provider.session(readonly=True) as session, session.read_snapshot():
+            return row(
+                session._connection,
+                "SELECT count(*) AS total FROM structured_content_objects WHERE object_id=:1",
+                (object_id.value,),
+            )["total"]
+
+    def native_delete(self, session, table, column, value):
+        from branespace.data_layer.oracle.database.statements import execute
+
+        execute(session._connection, f"DELETE FROM {table} WHERE {column}=:1", (value,))
+
+
+class PostgreSQLStructuredContentTests(StructuredContentContract, PostgreSQLRestoreFixture):
+    def setUp(self):
+        import psycopg
+
+        super().setUp()
+        self.home = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.constraint_error = psycopg.IntegrityError
+        self.provider = self.provider()
+
+    def body_count(self, object_id):
+        with self.provider.session(readonly=True) as session, session.read_snapshot():
+            return session._connection.execute(
+                "SELECT count(*) AS total FROM structured_content_objects WHERE object_id=%s",
+                (object_id.value,),
+            ).fetchone()["total"]
+
+    def native_delete(self, session, table, column, value):
+        session._connection.execute(f"DELETE FROM {table} WHERE {column}=%s", (value,))
+
+
+@unittest.skipUnless(MYSQL_AVAILABLE, MYSQL_REQUIRED)
+class MySQLStructuredContentTests(StructuredContentContract, unittest.TestCase):
+    def setUp(self):
+        import pymysql
+
+        from branespace.data_layer.mysql.agents.composition.session import (
+            MySQLConversationProofProvider,
+        )
+        from tests.support.substrate.mysql import initialize_fixture
+
+        native = initialize_fixture(self)
+        self.home = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.constraint_error = pymysql.IntegrityError
+        self.provider = MySQLConversationProofProvider(native.runtime, native.identity.store_id)
+
+    def body_count(self, object_id):
+        from branespace.data_layer.mysql.database.statements import row
+
+        with self.provider.session(readonly=True) as session, session.read_snapshot():
+            return row(
+                session._connection,
+                "SELECT count(*) AS total FROM structured_content_objects WHERE object_id=%s",
+                (object_id.value,),
+            )["total"]
+
+    def native_delete(self, session, table, column, value):
+        from branespace.data_layer.mysql.database.statements import execute
+
+        execute(session._connection, f"DELETE FROM {table} WHERE {column}=%s", (value,))
+
+
+@unittest.skipUnless(SQLSERVER_AVAILABLE, SQLSERVER_REQUIRED)
+class SQLServerStructuredContentTests(StructuredContentContract, unittest.TestCase):
+    def setUp(self):
+        import pyodbc
+
+        from branespace.data_layer.sqlserver.agents.composition.session import (
+            SQLServerConversationProofProvider,
+        )
+        from tests.support.substrate.sqlserver import initialize_fixture
+
+        native = initialize_fixture(self)
+        self.home = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.constraint_error = pyodbc.IntegrityError
+        self.provider = SQLServerConversationProofProvider(native.runtime, native.identity.store_id)
+
+    def body_count(self, object_id):
+        from branespace.data_layer.sqlserver.database.statements import row
+
+        with self.provider.session(readonly=True) as session, session.read_snapshot():
+            return row(
+                session._connection,
+                "SELECT count(*) AS total FROM structured_content_objects WHERE object_id=%(1)s",
+                (object_id.value,),
+            )["total"]
+
+    def native_delete(self, session, table, column, value):
+        from branespace.data_layer.sqlserver.database.statements import execute
+
+        execute(session._connection, f"DELETE FROM {table} WHERE {column}=%(1)s", (value,))
+
+
+class StructuredContentMigrationContinuityTests(unittest.TestCase):
+    """The 2026-10-16 ownership correction must preserve already-applied receipts."""
+
+    def require_prefix(self, engine, count, expected, driver=None):
+        import json
+        from importlib import import_module
+        from importlib.util import find_spec
+
+        if driver is not None and find_spec(driver) is None:
+            self.skipTest("requires optional " + driver)
+        module = "manager" if engine == "sqlite" else "migrations"
+        migrations = import_module(f"branespace.data_layer.{engine}.database.{module}")
+        current = migrations.load_migrations()
+        self.assertGreater(len(current), count)
+        prefix = [(m.version, m.name, m.checksum) for m in current[:count]]
+        self.assertEqual(
+            hashlib.sha256(json.dumps(prefix, separators=(",", ":")).encode()).hexdigest(), expected
+        )
+        self.assertEqual(len({m.version for m in current}), len(current))
+
+    def test_sqlite_directory_reorganization_preserves_receipts(self):
+        self.require_prefix(
+            "sqlite", 110, "10cfa421556ce37697579f0e973182ec0529b5400fa7e240cdfb73e465a35cda"
+        )
+
+    def test_postgresql_receipts_remain_exact(self):
+        self.require_prefix(
+            "postgresql",
+            54,
+            "cc16a8159b555863829675dcb125c7e5d964148050dcdd5cddc83b3a66e07b61",
+            "psycopg",
+        )
+
+    def test_oracle_generated_mutation_guards_do_not_renumber_old_receipts(self):
+        self.require_prefix(
+            "oracle",
+            309,
+            "ee9cfa7de6775fda4afaa7c06c60e108c24e53c438646a08622a26f2b5ed0736",
+            "oracledb",
+        )
+
+    def test_mysql_generated_mutation_guards_do_not_renumber_old_receipts(self):
+        self.require_prefix(
+            "mysql",
+            519,
+            "d4997b692361f26ccbc087707ec25576d5365d791d5bbac5cb112ca26b80588a",
+            "pymysql",
+        )
+
+    def test_sqlserver_generated_mutation_guards_do_not_renumber_old_receipts(self):
+        self.require_prefix(
+            "sqlserver",
+            408,
+            "aa77455c9202e5218c59955158d771ea1b5fe7f9bb78c57a6499a1c952f2eb62",
+            "pyodbc",
+        )
 
 
 if __name__ == "__main__":

@@ -113,6 +113,13 @@ class SelectedRecordContract:
         self.assertEqual(result.json()["document"]["title"], "Private selected item")
         with self.storage.session(readonly=True) as session, session.read_snapshot():
             self.assertIsNotNone(session.ownership.get_owned(created["record_id"], self.principal))
+            row = session.domain_records.get(
+                declaring_plugin_id=self.record_identity["declaring_plugin_id"],
+                record_type_id=self.record_identity["record_type_id"],
+                record_id=created["record_id"],
+            )
+            self.assertIsNotNone(row)
+            self.assertFalse(self.objects.exists(ObjectId(row.content_object_id)))
 
     def send(self, operation, **values):
         action = values.get("action_id")
@@ -166,7 +173,12 @@ class SelectedRecordContract:
             )
             document = {"title": "FOREIGN PRIVATE CONTENT", "note": "Synthetic private fixture"}
             content = commands._content_bytes(self.declaration, document)
-            object_id = self.objects.put(content).object_id.value
+            object_id = session.structured_content.publish(
+                brane_id=version.id,
+                schema_id=self.declaration.declaration.record_schema_id,
+                content=content,
+                scope=scope,
+            ).object_id.value
             store = session.domain_records.for_private_scope(principal)
             commands._create_version_relations(
                 registry,
@@ -256,7 +268,10 @@ class SelectedRecordContract:
         created, _ = self.create()
         foreign = self.foreign_record(created["record_id"])
         # Foreign content is deliberately absent: a private read must never touch it.
-        self.objects.delete(ObjectId(foreign.content_object_id))
+        with self.storage.session() as session, session.transaction() as scope:
+            session.structured_content.remove_references(
+                brane_id=foreign.current_version_brane_id, scope=scope
+            )
         response = self.send("read", record_id=foreign.record_id)
         self.assertEqual(response.status_code, 404, response.text)
         for operation, values in (
@@ -380,7 +395,10 @@ class SelectedRecordContract:
             "UPDATE resource_ownerships SET principal_id=?,private_space_id=? WHERE resource_id=?",
             (self.principal.principal_id, self.principal.private_space_id, foreign.record_id),
         )
-        self.objects.delete(ObjectId(foreign.content_object_id))
+        with self.storage.session() as session, session.transaction() as scope:
+            session.structured_content.remove_references(
+                brane_id=foreign.current_version_brane_id, scope=scope
+            )
         for operation, values in (
             ("read", {"record_id": foreign.record_id}),
             ("query", {"limit": 1}),

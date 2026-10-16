@@ -12,7 +12,7 @@ from branespace.app.runtime.storage.backup_objects import capture_objects, resto
 from branespace.data_layer.postgresql.database.object_manifest import capture_object_roster
 from branespace.data_layer.sqlite.database.manager import database_path
 from branespace.kernel.domain.governance.identity import ResourceAuthorityError
-from branespace.kernel.domain.substrate.objects import ObjectId, ObjectNotFoundError
+from branespace.kernel.domain.substrate.objects import ObjectId
 from branespace.kernel.domain.substrate.storage import CoreStorageUnavailable
 from tests.integration.domain_records import test_selected_records as records
 from tests.integration.substrate.restore.native.fixture import PostgreSQLRestoreFixture
@@ -56,9 +56,19 @@ class PostgreSQLRecordObjectBackupTests(PostgreSQLRestoreFixture):
                 record_id=record_id,
             )
 
+    def database_document(self, row, provider=None):
+        with (provider or self.storage).session(readonly=True) as session, session.read_snapshot():
+            return session.structured_content.read(
+                brane_id=row.current_version_brane_id,
+                schema_id=self.declaration.declaration.record_schema_id,
+                object_id=ObjectId(row.content_object_id),
+                max_bytes=65_536,
+            )
+
     @contextmanager
     def snapshot(self):
         history = self.enroll()
+        self.storage = self.provider(history)
         namespace = self.bound_namespace(history)
         departed = namespace.drain()
         with (
@@ -78,27 +88,24 @@ class PostgreSQLRecordObjectBackupTests(PostgreSQLRestoreFixture):
         self.assertEqual(response.status_code, 200, response.text)
         self.assertTrue(self.root.is_relative_to(self.home))
         shutil.rmtree(self.root)
-        expected = tuple(sorted((row.record_id, row.content_object_id) for row in (first, current)))
         with self.snapshot() as snapshot:
             roster = capture_object_roster(snapshot)
-            self.assertEqual(roster, expected)
+            self.assertEqual(roster, ())
+        for row in (first, current):
+            self.assertIsNotNone(self.database_document(row))
 
-    def test_captured_objects_can_restore_both_exact_record_documents(self):
+    def test_database_documents_do_not_enter_the_physical_file_archive(self):
         first, current = self.record_versions()
-        expected = {
-            row.content_object_id: self.objects.get(ObjectId(row.content_object_id))
-            for row in (first, current)
-        }
+        expected = {row.content_object_id: self.database_document(row) for row in (first, current)}
         directory = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve() / "archive"
         directory.mkdir(mode=0o700)
         with self.snapshot() as snapshot:
             manifest = capture_objects(self.home, directory, capture_object_roster(snapshot))
-        self.assertEqual(manifest.object_count, 2)
-        for digest in expected:
-            self.objects.delete(ObjectId(digest))
+        self.assertEqual(manifest.object_count, 0)
         restore_objects(self.home, directory, manifest, excluded_resources=())
-        for digest, content in expected.items():
-            self.assertEqual(self.objects.get(ObjectId(digest)), content)
+        for row in (first, current):
+            self.assertEqual(self.database_document(row), expected[row.content_object_id])
+            self.assertFalse(self.objects.exists(ObjectId(row.content_object_id)))
 
     def test_historical_relation_cannot_be_omitted_from_the_roster(self):
         first, _ = self.record_versions()
@@ -140,12 +147,15 @@ class PostgreSQLRecordObjectBackupTests(PostgreSQLRestoreFixture):
         ):
             capture_object_roster(snapshot)
 
-    def test_missing_historical_object_prevents_successful_archive_publication(self):
+    def test_missing_historical_database_body_prevents_successful_archive_publication(self):
         first, _ = self.record_versions()
-        self.objects.delete(ObjectId(first.content_object_id))
+        with self.storage.session() as session, session.transaction() as scope:
+            session.structured_content.remove_references(
+                brane_id=first.current_version_brane_id, scope=scope
+            )
         directory = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve() / "archive"
         directory.mkdir(mode=0o700)
-        with self.snapshot() as snapshot, self.assertRaises(ObjectNotFoundError):
+        with self.snapshot() as snapshot, self.assertRaises(CoreStorageUnavailable):
             capture_objects(self.home, directory, capture_object_roster(snapshot))
         self.assertFalse((directory / "objects-000000.json").exists())
 
@@ -204,8 +214,11 @@ class PostgreSQLRecordObjectBackupTests(PostgreSQLRestoreFixture):
                 actor_id=None,
                 payload={"synthetic": True},
             )
-        for row in (first, current):
-            self.objects.delete(ObjectId(row.content_object_id))
+        with self.storage.session() as session, session.transaction() as scope:
+            for row in (first, current):
+                session.structured_content.remove_references(
+                    brane_id=row.current_version_brane_id, scope=scope
+                )
         with namespace.restoration(expected_history=history, departed=departed) as lease:
             restore_objects(self.home, directory, objects, excluded_resources=())
             with prepare_replacement(
@@ -223,7 +236,8 @@ class PostgreSQLRecordObjectBackupTests(PostgreSQLRestoreFixture):
         read = read_domain_record(**args, storage=new_reader)
         self.assertEqual(read.record.revision, 2)
         self.assertEqual(read.document["title"], "Revised record")
-        self.assertIsNotNone(self.objects.get(ObjectId(first.content_object_id)))
+        self.assertIsNotNone(self.database_document(first, self.provider(restored_history)))
+        self.assertFalse(self.objects.exists(ObjectId(first.content_object_id)))
         self.assertEqual(new_reader.principal, old_reader.principal)
         with (
             self.provider(restored_history).session(readonly=True) as session,
@@ -243,7 +257,7 @@ class PostgreSQLRecordObjectBackupTests(PostgreSQLRestoreFixture):
         with self.snapshot() as snapshot:
             self.assertEqual(
                 capture_object_roster(snapshot),
-                tuple(sorted((row.record_id, row.content_object_id) for row in (first, current))),
+                (),
             )
 
     def extra_content_relation(self, version_id, object_id):

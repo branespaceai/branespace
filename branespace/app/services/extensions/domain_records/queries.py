@@ -26,7 +26,6 @@ from branespace.app.services.extensions.domain_records.dtos import (
     DomainRecordSemanticRow,
     DomainRecordSemanticSnapshot,
 )
-from branespace.bootstrap.adapters.object_store.local.store import LocalObjectStore
 from branespace.kernel.domain.capabilities.contract_encoding import canonical_json_bytes
 from branespace.kernel.domain.domain_records.projections import (
     DomainRecordCurrentRow,
@@ -129,7 +128,7 @@ def read_domain_record(
         if row is not None:
             _require_row_matches_declaration(row, activated)
             exact_document = _read_exact_document(
-                app_home,
+                session,
                 row=row,
                 activated=activated,
             )
@@ -209,7 +208,7 @@ def read_domain_record_relevance_source(
         if row is not None:
             _require_row_matches_declaration(row, activated)
             exact_document = _read_exact_document(
-                app_home,
+                session,
                 row=row,
                 activated=activated,
             )
@@ -298,7 +297,7 @@ def query_domain_records(
         corpus_revision, _ = store.corpus_revision()
         for row in rows:
             _require_row_matches_declaration(row, activated)
-            document = _read_exact_document(app_home, row=row, activated=activated)
+            document = _read_exact_document(session, row=row, activated=activated)
             _require_graph_matches_declaration(
                 session,
                 principal=storage.principal,
@@ -362,7 +361,7 @@ def read_domain_record_semantic_snapshot(
                     continue
                 _require_row_matches_declaration(row, declaration)
                 document = _read_exact_document(
-                    app_home,
+                    session,
                     row=row,
                     activated=declaration,
                 )
@@ -802,14 +801,16 @@ def _require_version_graph(
 
 
 def _read_exact_document(
-    app_home: Path,
+    storage_session,
     *,
     row: DomainRecordCurrentRow,
     activated: ActivatedDomainRecordType,
 ) -> Mapping[str, Any]:
     try:
-        content = LocalObjectStore(root=app_home / "objects").get_bounded(
-            ObjectId(row.content_object_id),
+        content = storage_session.structured_content.read(
+            brane_id=row.current_version_brane_id,
+            schema_id=activated.declaration.record_schema_id,
+            object_id=ObjectId(row.content_object_id),
             max_bytes=65_536,
         )
         if content is None:

@@ -10,6 +10,7 @@ from branespace.data_layer.oracle.extensions.domain_record_objects import (
 )
 from branespace.data_layer.oracle.governance.identity.ownership import OracleResourceOwnershipStore
 from branespace.data_layer.oracle.substrate.branes import OracleBraneStore
+from branespace.data_layer.oracle.substrate.content import OracleStructuredContentStore
 from branespace.data_layer.oracle.substrate.events import OracleEventStore, _event
 from branespace.data_layer.oracle.substrate.relations import OracleRelationStore
 from branespace.kernel.domain.agents.sessions.managed_pending_inputs import (
@@ -142,6 +143,9 @@ def capture_object_roster(snapshot) -> tuple[tuple[str, str], ...]:
         events=events,
         relations=relations,
         ownership=ownership,
+        content_store=OracleStructuredContentStore(
+            connection, transactions, require_readable=snapshot.require_active
+        ),
         limit=MAX_OBJECT_REFERENCES,
     )
     rows = native_rows(
@@ -160,7 +164,8 @@ def capture_object_roster(snapshot) -> tuple[tuple[str, str], ...]:
         snapshot.require_active()
         if row["relation_id"] in record_objects:
             seen_record_relations.add(row["relation_id"])
-            roster.add(record_objects[row["relation_id"]])
+            # Exact structured bytes are already part of the database archive.
+            # Their verified relation must not make the physical-file copier run.
             continue
         relation = relations.get_relation(row["relation_id"])
         if relation is None or relation.relation_type not in {_MESSAGE_CONTENT, _INPUT_CONTENT}:

@@ -21,7 +21,7 @@ from branespace.data_layer.mysql.database.statements import execute, row, rows
 from branespace.data_layer.transport.security import certificate_bytes
 from branespace.kernel.ports.agents.conversation_storage import ConversationStorageError
 
-_SUBSTRATE_TABLES = frozenset(
+_LEGACY_SUBSTRATE_TABLES = frozenset(
     [
         "agent_run_function_tool_preset_bindings",
         "agent_run_model_only_composition_presets",
@@ -114,6 +114,12 @@ _SUBSTRATE_TABLES = frozenset(
         "settings",
     ]
 )
+# The original cohort stays fixed so installed migration receipts remain a prefix.
+_STRUCTURED_CONTENT_TABLES = frozenset(
+    ("structured_content_objects", "structured_content_references")
+)
+_SUBSTRATE_TABLES = _LEGACY_SUBSTRATE_TABLES | _STRUCTURED_CONTENT_TABLES
+
 
 _NAME = re.compile(r"[a-z][a-z0-9_]{0,63}\Z")
 _USER = re.compile(r"[a-z][a-z0-9_]{0,31}\Z")

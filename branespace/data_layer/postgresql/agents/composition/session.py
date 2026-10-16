@@ -147,6 +147,7 @@ from branespace.data_layer.postgresql.sequential.initialization import (
     PostgreSQLSequentialInitializationRuntimeStore,
 )
 from branespace.data_layer.postgresql.sequential.turn_binding import PostgreSQLFunctionToolTurnStore
+from branespace.data_layer.postgresql.substrate.content import PostgreSQLStructuredContentStore
 from branespace.data_layer.postgresql.substrate.events import PostgreSQLEventStore
 from branespace.data_layer.postgresql.substrate.graph import (
     PostgreSQLBraneStore,
@@ -235,6 +236,9 @@ class PostgreSQLConversationSession:
             expected_history=expected_history,
         )
         self.branes = PostgreSQLBraneStore(connection, self.transactions)
+        self.structured_content = PostgreSQLStructuredContentStore(
+            connection, self.transactions, require_readable=self.require_coherent_read
+        )
         self.relations = PostgreSQLRelationStore(connection, self.transactions)
         self.notifications = PostgreSQLNotificationRepository(connection, self.transactions)
         self.idempotency = PostgreSQLCommandIdempotencyRegistry(connection, self.transactions)
@@ -553,6 +557,7 @@ class PostgreSQLConversationSession:
             self.relevance_messages,
             self.spatial_candidates,
             self.domain_records,
+            self.structured_content,
             self.domain_record_changes,
             self.feedback,
             self.notifications,
@@ -656,6 +661,7 @@ class PostgreSQLConversationSession:
             self.relevance_messages,
             self.spatial_candidates,
             self.domain_records,
+            self.structured_content,
             self.domain_record_changes,
             self.feedback,
             self.notifications,

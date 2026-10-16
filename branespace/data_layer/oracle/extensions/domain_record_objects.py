@@ -1,8 +1,11 @@
 """Native backup custody of historical Core-owned record content, without plugin code."""
 
+import json
+
 from branespace.data_layer.oracle.database.statements import row as native_row
 from branespace.data_layer.oracle.database.statements import rows as native_rows
 from branespace.data_layer.oracle.substrate.events import _event
+from branespace.kernel.domain.capabilities.contract_encoding import canonical_json_bytes
 from branespace.kernel.domain.extensions.domain_records import (
     validate_domain_record_action_id,
     validate_domain_record_revision,
@@ -10,7 +13,11 @@ from branespace.kernel.domain.extensions.domain_records import (
 )
 from branespace.kernel.domain.governance.identity import PrincipalScope, ResourceOwnership
 from branespace.kernel.domain.substrate.branes import RelationParticipant, RelationTargetType
-from branespace.kernel.domain.substrate.objects import ObjectId
+from branespace.kernel.domain.substrate.objects import (
+    ObjectId,
+    ObjectNotFoundError,
+    ObjectStoreIntegrityError,
+)
 from branespace.kernel.domain.substrate.storage import CoreStorageUnavailable
 from branespace.kernel.services.branes.identity_facts import (
     require_brane_fact,
@@ -120,7 +127,39 @@ def _relation(connection, relations, events, participants, fact, after):
     return relation
 
 
-def capture_record_object_relations(snapshot, *, branes, events, relations, ownership, limit):
+def _require_database_document(snapshot, content_store, version_id, object_id):
+    """Verify historical bytes without loading current plugin code or a file store."""
+    reference = native_row(
+        snapshot._connection,
+        "SELECT schema_id FROM structured_content_references WHERE brane_id=:1 AND object_id=:2",
+        (version_id, object_id),
+    )
+    if reference is None:
+        raise CoreStorageUnavailable("Backup record database content reference is unavailable.")
+    try:
+        content = content_store.read(
+            brane_id=version_id,
+            schema_id=reference["schema_id"],
+            object_id=ObjectId(object_id),
+            max_bytes=65_536,
+        )
+        if content is None:
+            raise ValueError
+        envelope = json.loads(content)
+        if (
+            set(envelope) != {"record_schema_id", "value"}
+            or envelope["record_schema_id"] != reference["schema_id"]
+            or type(envelope["value"]) is not dict
+            or canonical_json_bytes(envelope) != content
+        ):
+            raise ValueError
+    except ObjectNotFoundError, ObjectStoreIntegrityError, ValueError:
+        raise CoreStorageUnavailable("Backup record database content is invalid.") from None
+
+
+def capture_record_object_relations(
+    snapshot, *, branes, events, relations, ownership, content_store, limit
+):
     """Return only proven content-relation IDs -> (private root, content digest).
 
     Host-owned lifecycle facts attest these exact identities. Active declarations,
@@ -198,6 +237,7 @@ def capture_record_object_relations(snapshot, *, branes, events, relations, owne
         )
         if version_relation.relation_type == content_relation.relation_type:
             raise CoreStorageUnavailable("Backup record relation roles are ambiguous.")
+        _require_database_document(snapshot, content_store, version_id, object_id)
         result[content_relation.id] = (record_id, object_id)
     projected = native_rows(
         connection,

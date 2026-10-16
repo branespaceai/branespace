@@ -250,7 +250,7 @@ def _read_local_partition(
                 continue
             _require_row_matches_declaration(row, declaration)
             document = _read_exact_document(
-                app_home,
+                session,
                 row=row,
                 activated=declaration,
             )

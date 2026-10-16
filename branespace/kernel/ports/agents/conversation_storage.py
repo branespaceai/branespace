@@ -106,6 +106,7 @@ from branespace.kernel.ports.substrate.notifications import (
     BackgroundWorkReader,
     NotificationRepository,
 )
+from branespace.kernel.ports.substrate.objects import StructuredContentStore
 from branespace.kernel.ports.substrate.relations import RelationStore
 from branespace.kernel.ports.substrate.settings import ResponseConstructionSelectionStore
 from branespace.kernel.ports.substrate.status import OperationalFailureStore
@@ -272,6 +273,7 @@ class ConversationStorageSession(Protocol):
         ...
 
     domain_records: DomainRecordProjectionStore
+    structured_content: StructuredContentStore
     domain_record_changes: DomainRecordChangeStore
     local_identity: LocalIdentityStore
     agent_run_policy: AgentRunPolicyStore

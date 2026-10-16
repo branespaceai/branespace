@@ -5,6 +5,10 @@ from dataclasses import dataclass
 from hashlib import sha256
 from importlib import resources
 
+from branespace.data_layer.mysql.database.connection import (
+    _LEGACY_SUBSTRATE_TABLES,
+    _STRUCTURED_CONTENT_TABLES,
+)
 from branespace.data_layer.mysql.database.statements import execute, rows
 from branespace.data_layer.mysql.transactions.unit_of_work import in_transaction
 from branespace.kernel.domain.substrate.storage import CoreStorageUnavailable
@@ -69,7 +73,7 @@ def load_migrations() -> tuple[MySQLMigration, ...]:
         for item in group.iterdir()
         if item.is_file() and item.name.endswith(".sql")
     }
-    if actual != {name + ".sql" for name in _SOURCES}:
+    if actual != {name + ".sql" for name in _SOURCES} | {"substrate/structured_content.sql"}:
         raise CoreStorageUnavailable("MySQL migration resource inventory differs.")
     result = []
     for group, name in enumerate(_SOURCES, 1):
@@ -82,9 +86,24 @@ def load_migrations() -> tuple[MySQLMigration, ...]:
             result.append(MySQLMigration(f"{group:04d}.{index:04d}", name, statement))
     from branespace.data_layer.mysql.database.change_tracking import change_tracking_statements
 
-    for index, statement in enumerate(change_tracking_statements(), 1):
+    for index, statement in enumerate(
+        change_tracking_statements(tables=_LEGACY_SUBSTRATE_TABLES), 1
+    ):
         result.append(
             MySQLMigration(f"{len(_SOURCES) + 1:04d}.{index:04d}", "mutation-clock", statement)
+        )
+    # Append after the immutable legacy mutation-clock cohort. Adding tables
+    # must not renumber or rehash already-applied native DDL receipts.
+    source = root.joinpath("substrate/structured_content.sql").read_text(encoding="utf-8")
+    if not source or len(source.encode("utf-8")) > 1024 * 1024:
+        raise CoreStorageUnavailable("MySQL content migration resource is invalid.")
+    statements = tuple(value.strip() for value in source.split("\n/\n") if value.strip())
+    guards = change_tracking_statements(tables=_STRUCTURED_CONTENT_TABLES, include_inventory=False)
+    for index, statement in enumerate((*statements, *guards), 1):
+        result.append(
+            MySQLMigration(
+                f"{len(_SOURCES) + 2:04d}.{index:04d}", "substrate/structured_content", statement
+            )
         )
     return tuple(result)
 

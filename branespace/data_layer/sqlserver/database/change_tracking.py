@@ -25,10 +25,8 @@ def _definition(table):
     )
 
 
-def change_tracking_statements():
-    return tuple(
-        _definition(table) for table in sorted(_SUBSTRATE_TABLES - {"sqlserver_storage_changes"})
-    )
+def change_tracking_statements(*, tables=_SUBSTRATE_TABLES):
+    return tuple(_definition(table) for table in sorted(tables - {"sqlserver_storage_changes"}))
 
 
 def install_change_tracking(connection):

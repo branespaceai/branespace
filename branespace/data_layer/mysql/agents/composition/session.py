@@ -111,6 +111,7 @@ from branespace.data_layer.mysql.sequential.initialization import (
 )
 from branespace.data_layer.mysql.sequential.turn_binding import MySQLFunctionToolTurnStore
 from branespace.data_layer.mysql.substrate.branes import MySQLBraneStore
+from branespace.data_layer.mysql.substrate.content import MySQLStructuredContentStore
 from branespace.data_layer.mysql.substrate.events import MySQLEventStore
 from branespace.data_layer.mysql.substrate.memory_jobs import (
     MySQLMemoryRevectorizeJobAuthorizationStore,
@@ -184,6 +185,9 @@ class MySQLConversationSession:
             expected_history=expected_history,
         )
         self.branes = MySQLBraneStore(connection, self.transactions)
+        self.structured_content = MySQLStructuredContentStore(
+            connection, self.transactions, require_readable=self.require_coherent_read
+        )
         self.relations = MySQLRelationStore(connection, self.transactions)
         self.notifications = MySQLNotificationRepository(connection, self.transactions)
         self.idempotency = MySQLCommandIdempotencyRegistry(connection, self.transactions)
@@ -481,6 +485,7 @@ class MySQLConversationSession:
             self.relevance_messages,
             self.spatial_candidates,
             self.domain_records,
+            self.structured_content,
             self.domain_record_changes,
             self.feedback,
             self.notifications,
@@ -582,6 +587,7 @@ class MySQLConversationSession:
             self.relevance_messages,
             self.spatial_candidates,
             self.domain_records,
+            self.structured_content,
             self.domain_record_changes,
             self.feedback,
             self.notifications,

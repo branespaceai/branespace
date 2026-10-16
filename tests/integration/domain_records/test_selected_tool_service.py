@@ -12,7 +12,6 @@ from branespace.app.services.extensions.domain_records.tool_service import (
     DomainRecordServiceUnavailable,
 )
 from branespace.app.services.extensions.management.settings import replace_plugin_settings
-from branespace.bootstrap.adapters.object_store.local.store import LocalObjectStore
 from branespace.kernel.ports.substrate.transactions import TransactionCommitOutcomeUnknownError
 from tests.integration.agents.function_tool_preparation.storage import test_profile
 from tests.integration.domain_records.selected_tool_fixture import (
@@ -173,15 +172,17 @@ class SelectedRecordToolContract(SelectedRecordToolFixture):
                         principal_id=foreign.principal_id,
                         private_space_id=foreign.private_space_id,
                     )
-                    with patch.object(session.local_identity, "read", return_value=identity):
+                    with (
+                        patch.object(session.local_identity, "read", return_value=identity),
+                        patch.object(
+                            session.structured_content,
+                            "read",
+                            side_effect=AssertionError("Private content read"),
+                        ),
+                    ):
                         yield session
 
-        with (
-            patch.object(prepared._storage, "provider", ChangedIdentity()),
-            patch.object(
-                LocalObjectStore, "get", side_effect=AssertionError("Private content read")
-            ),
-        ):
+        with patch.object(prepared._storage, "provider", ChangedIdentity()):
             with self.assertRaises(DomainRecordServiceUnavailable):
                 sdk.query(record_type_id="crm.contact.v2")
             with self.assertRaises(DomainRecordServiceUnavailable):
