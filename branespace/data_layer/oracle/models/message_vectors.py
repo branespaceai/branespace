@@ -3,12 +3,14 @@
 These bounded storage methods have no model, ranking, promotion or grant logic.
 """
 
-import sys
 from array import array
 
 from oracledb import DB_TYPE_VECTOR
 
 from branespace.data_layer.oracle.database.statements import execute, row, rows
+from branespace.data_layer.oracle.models.native_vector_publication import publish_layout
+from branespace.data_layer.oracle.models.native_vector_values import from_native as _vector_bytes
+from branespace.data_layer.oracle.models.native_vector_values import to_native as _native_vector
 from branespace.data_layer.relevance_vectors.records import (
     SPACE_COLUMNS,
     lexical_terms_from_rows,
@@ -19,25 +21,6 @@ from branespace.data_layer.relevance_vectors.records import (
     space_values,
 )
 from branespace.kernel.ports.relevance.message_vectors import MessageVectorStorageError
-
-
-def _native_vector(raw):
-    value = array("f")
-    if value.itemsize != 4:
-        raise MessageVectorStorageError("Native vector representation is unavailable.")
-    value.frombytes(raw)
-    if sys.byteorder != "little":
-        value.byteswap()
-    return value
-
-
-def _vector_bytes(value):
-    if type(value) is not array or value.typecode != "f" or value.itemsize != 4:
-        raise MessageVectorStorageError("Stored native vector representation differs.")
-    if sys.byteorder != "little":
-        value = array("f", value)
-        value.byteswap()
-    return value.tobytes()
 
 
 class OracleMessageVectorStore:
@@ -70,6 +53,13 @@ class OracleMessageVectorStore:
             }:
                 raise MessageVectorStorageError("Exact eligible message content is unavailable.")
             self._retain_vectors(job_id, vectors, sources)
+            publish_layout(
+                self._connection,
+                self._transactions,
+                record=record,
+                vector_space=vector_space,
+                vectors=vectors,
+            )
 
     def _retain_generation(self, job_id, vector_space):
         existing = self._row(

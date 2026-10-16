@@ -1,6 +1,27 @@
 ALTER TABLE conversation_relevance_messages ADD CONSTRAINT relevance_message_content_key UNIQUE(message_id,content_object_id)
 /
 -- Text-vector custody: exact bytes, normalized descriptors, and same-database references.
+-- Operator-owned projection of entered/settled online DDL in the existing Job/event history.
+CREATE TABLE relevance_native_vector_layouts (
+    job_id VARCHAR2(36 CHAR) NOT NULL PRIMARY KEY,
+    request_digest VARCHAR2(71 CHAR) NOT NULL,
+    FOREIGN KEY(job_id) REFERENCES relevance_host_projection_coordination(job_id),
+    CHECK(REGEXP_LIKE(request_digest,'^sha256:[0-9a-f]{64}$','c'))
+)
+/
+CREATE TABLE relevance_native_vector_steps (
+    job_id VARCHAR2(36 CHAR) NOT NULL,
+    step VARCHAR2(8 CHAR) NOT NULL,
+    intent_event_id VARCHAR2(36 CHAR) NOT NULL UNIQUE,
+    completion_event_id VARCHAR2(36 CHAR) UNIQUE,
+    PRIMARY KEY(job_id,step),
+    FOREIGN KEY(job_id) REFERENCES relevance_native_vector_layouts(job_id),
+    FOREIGN KEY(intent_event_id) REFERENCES events(id),
+    FOREIGN KEY(completion_event_id) REFERENCES events(id),
+    CHECK(step IN ('table','grant')),
+    CHECK(completion_event_id IS NULL OR completion_event_id<>intent_event_id)
+)
+/
 CREATE TABLE relevance_text_vector_spaces (
     space_digest VARCHAR2(71 CHAR) PRIMARY KEY NOT NULL,
     provider_id VARCHAR2(255 CHAR) NOT NULL,

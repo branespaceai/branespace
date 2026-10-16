@@ -63,7 +63,7 @@ def vector_space(dimensions=3):
     )
 
 
-def job_metadata(space, facet_id="message.text"):
+def job_metadata(space, facet_id="message.text", *, index_kind=None):
     original = metadata(1)
     payload = dict(original.payload)
     descriptor = replace(
@@ -72,6 +72,10 @@ def job_metadata(space, facet_id="message.text"):
         dimensions=space.dimensions,
         normalization=space.payload["normalization"],
     )
+    if index_kind is not None:
+        descriptor = replace(
+            descriptor, index_kind_id=index_kind[0], index_kind_digest=index_kind[1]
+        )
     facets = RelevanceHostProjectionFacetSet.from_declarations(
         source_plugin_id=MESSAGE_SOURCE_PLUGIN_ID,
         declarations=(RelevanceHostProjectionFacetDeclaration(facet_id, "sha256:" + "8" * 64),),
@@ -121,7 +125,9 @@ def job_metadata(space, facet_id="message.text"):
 
 
 class MessageVectorContract:
-    def fixture(self, count=2, dimensions=3, space=None, facet_id="message.text"):
+    def fixture(
+        self, count=2, dimensions=3, space=None, facet_id="message.text", *, index_kind=None
+    ):
         space = vector_space(dimensions) if space is None else space
         dimensions = space.dimensions
         with self.provider.session() as session, session.transaction() as scope:
@@ -161,7 +167,7 @@ class MessageVectorContract:
                         (MessageLexicalTerm("u:" + format(number, "024x"), number + 1),),
                     )
                 )
-            selected = job_metadata(space, facet_id)
+            selected = job_metadata(space, facet_id, index_kind=index_kind)
             job = session.runtime.create_job(
                 job_type=RELEVANCE_HOST_PROJECTION_JOB_TYPE, payload=selected.payload
             )

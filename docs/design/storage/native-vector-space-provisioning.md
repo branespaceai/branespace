@@ -112,5 +112,121 @@ exact adapter-owned vector objects and retains the independent DDL credential.
 ADR-175's maintenance exclusion and ADR-161's pure-planner input boundary are
 amended in place, with reciprocal metadata, the decision spine, security policy
 and focused structural checks. No new numbered ADR or normative companion was
-created. Product runtime implementation and engine qualification remain pending;
-the disposable Oracle layout probe is feasibility evidence only.
+created. The original disposable Oracle layout probe is feasibility evidence;
+the implementation checkpoint below is a separate, focused R&D result.
+
+## Oracle preparation checkpoint — 2026-10-17
+
+The closed `NativeVectorLayoutProvisioner` port now has a concrete personal
+Oracle implementation. It accepts a captured storage revision and an acquired
+maintenance Job with the exact embedding space and admitted index recipe. It
+checks canonical identity/history, acquisition and lifecycle before entering or
+settling each operation. A different space, history, or HNSW descriptor cannot
+be treated as the admitted Oracle IVF recipe.
+
+The implementation prepares one native `VECTOR(n,FLOAT32,DENSE)` child table per
+Job. The table's fixed Job constraint and composite foreign key reference the
+normalized selected-database message vectors. Preparation records use two
+normalized tables: a layout identity keyed by Job, and entered/settled steps
+keyed by Job and step. Their foreign keys point to the existing Job coordination
+and canonical events. There are no sidecar files or separate databases.
+
+The operator connection holds a shared initialization barrier and an exclusive
+exact-Job session lock across DDL commits. General schema maintenance and a
+second preparation owner are excluded; ordinary runtime transactions can
+continue. Runtime credentials are checked for their restricted privilege profile
+and receive only SELECT/INSERT/DELETE on the derived table. Preparation metadata
+remains operator-owned and read-only to the runtime.
+
+Each table/grant step commits its intent before executing DDL outside the content
+writer. Reopening verifies the exact columns, dimensions, representation,
+constraints, source foreign keys, indexes, trigger absence and grants against
+the retained event. Oracle's own vector LOB index is matched through its native
+catalog relationship, not accepted by a name prefix. A lost acknowledgement is
+settled only after matching native facts. An absent object after entered DDL
+remains unresolved and is never blindly recreated. Existing objects without
+intent, altered dimensions, disabled foreign keys and stale acquisition owners
+fail closed.
+
+For the explicit native recipe, message-vector publication requires settled
+preparation and copies vectors into the child table in the existing writer and
+savepoint. Repeated publication verifies exact float32 bytes. Source deletion
+cascades through the source-version, base-vector and child-table foreign keys.
+Caught late publication failures roll back the base rows as well as the child
+projection; an unprepared publication cannot perform DDL.
+
+This prepares storage, not a completed ANN index. Oracle permits IVF creation on
+an empty table; a separate build step can instead use populated vectors for
+clustering. See Oracle's [vector index guidelines](https://docs.oracle.com/en/database/oracle/oracle-database/26/vecse/guidelines-using-vector-indexes.html)
+and [IVF creation parameters](https://docs.oracle.com/en/database/oracle/oracle-database/26/vecse/inverted-file-flat-index-creation-syntax-and-parameters.html).
+
+### Focused verification
+
+The existing isolated Oracle runner creates temporary owner/runtime principals,
+installs fresh schemas, and removes only those fixture users afterward:
+
+```sh
+PYTHONPATH="$PWD" /Users/ivansivak/dev/projects/branespace/.venv/bin/python -B \
+  /private/tmp/branespace-storage-ownership-audit-20261016/run_oracle_content.py \
+  tests.integration.relevance.storage.test_oracle_vector_provisioning.OracleVectorProvisioningTests
+```
+
+All **13 tests passed in 24.073 seconds** on Oracle 23.26.3. The run covers
+768/1,536-dimensional layouts, equal-width model separation, interruption and
+catalog reconciliation, restricted privileges, concurrent writers and exclusive
+maintenance, stale-owner refusal, publication rollback, native keys, and source
+deletion. Evidence: `/private/tmp/brane-oracle-vector-provisioning-4.log`.
+
+The review then found that a partial set of grants without a grant intent could
+be mistaken for absence. Catalog inspection now rejects that state instead of
+extending it. The new regression and the existing complete/lost-acknowledgement
+grant cases all passed (**3 cases, 11.234 seconds**), bringing this checkpoint to
+14 distinct native scenarios:
+
+```sh
+PYTHONPATH="$PWD" /Users/ivansivak/dev/projects/branespace/.venv/bin/python -B \
+  /private/tmp/branespace-storage-ownership-audit-20261016/run_oracle_content.py \
+  tests.integration.relevance.storage.test_oracle_vector_provisioning.OracleVectorProvisioningTests.test_partial_grants_without_an_entered_grant_step_are_not_adopted \
+  tests.integration.relevance.storage.test_oracle_vector_provisioning.OracleVectorProvisioningTests.test_exact_layout_is_reinspectable_and_runtime_has_no_ddl_or_journal_authority \
+  tests.integration.relevance.storage.test_oracle_vector_provisioning.OracleVectorProvisioningTests.test_lost_grant_acknowledgement_reconciles_without_repeating_any_ddl
+```
+
+Evidence: `/private/tmp/brane-oracle-vector-grant-reconciliation.log`. Optional
+test discovery also succeeds without an Oracle fixture and skips native cases;
+that discovery check is not native execution evidence.
+
+The existing `OracleMessageVectorTests` contract also passed all **19 cases** in
+the preceding combined run. That run exposed two failures in the newly added
+publication tests because canonical events freeze nested mappings. The correction
+uses the established JSON-value conversion before digesting the retained intent;
+the final 13-case run includes both corrected publication cases. Initial failure
+evidence remains in `/private/tmp/brane-oracle-vector-publication-1.log`.
+
+Three focused import/port boundary checks passed:
+
+```sh
+/Users/ivansivak/dev/projects/branespace/.venv/bin/python -B -m unittest \
+  tests.architecture.repository.test_import_and_core_boundaries.ArchitectureBoundaryTests.test_kernel_does_not_import_concrete_layers \
+  tests.architecture.repository.test_import_and_core_boundaries.ArchitectureBoundaryTests.test_data_layer_does_not_import_app_bootstrap_or_surfaces \
+  tests.architecture.repository.test_import_and_core_boundaries.ArchitectureBoundaryTests.test_core_consumers_receive_ports_instead_of_native_storage -v
+```
+
+Evidence: `/private/tmp/brane-native-vector-boundaries.log` (3.982 seconds).
+Ruff and Python parsing passed for all 12 changed Python files. The default skill
+structure check passed the seven affected directories, recorded in
+`/private/tmp/brane-native-vector-structure.json`. All 35 local Markdown links
+resolve; nine existing sibling-plugin references use the original projects
+directory because this isolated worktree has no sibling plugin checkout.
+`git diff --check` passed. These are R&D checks, not release qualification.
+
+### Remaining integration
+
+The provisioning port is deliberately not composed into normal startup or the
+embedding planner yet. Native index construction/query admission, dynamic-object
+backup/restore and retirement, managed namespace custody, and the remaining
+database adapters must be integrated and tested first. Existing strict recovery
+and general-maintenance catalogs reject these dynamic objects; they cannot
+silently omit them from a backup or grant an unrecognized table. No canonical
+recovery profile, live development schema, plugin lock or release artifact was
+regenerated. The live Semantic Space path still requires its selected-database
+cutover and an end-to-end test.

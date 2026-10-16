@@ -275,3 +275,9 @@ Ordinary/function/routing and scheduled command fields remain unfinished.
 The owner also approved bounded online vector provisioning; ADR-175/161 now record
 the separate operator boundary and pure-planner capability input. That approval
 is not evidence that product ANN provisioning or live relevance cutover is complete.
+The first [Oracle preparation checkpoint](native-vector-space-provisioning.md#oracle-preparation-checkpoint--2026-10-17)
+now implements the typed operator-only preparation port, same-database Job/event
+intent, native catalog reconciliation and transactional child-vector publication.
+Fourteen native scenarios pass, including interrupted DDL, concurrent writers, exact
+dimensions, source foreign keys and rollback. Native index construction, planner
+wiring, dynamic-layout recovery and live feature cutover remain outstanding.
