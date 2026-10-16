@@ -4985,11 +4985,14 @@ native records; its supervisor session was stubbed in that component test.
 - Source-manifest SHA-256: `a5f3de8136db75c0f30d6fc88a751ebeba5789c5aa40d603cd53e2ab2a1b1f62`.
 - Remote disposable output: `branespace-rnd/service-custody-probe-9b750dce/results.json`
   and `test-output.txt` beneath the test account profile.
-- Local focused command: `.venv/bin/python -B -m unittest
+- From the isolated worktree, the focused command was
+  `/Users/ivansivak/dev/projects/branespace/.venv/bin/python -B -m unittest
   tests.unit.app.desktop.test_windows tests.unit.app.desktop.test_selection
   tests.unit.app.desktop.test_management tests.unit.app.desktop.test_runner -q`:
-  38 cases, 31 passed and seven native-only skips. Ruff and the skill structure
-  check passed; both affected source/test directories contain fifteen entries.
+  38 cases, 31 passed and seven native-only skips. The same interpreter running
+  `-m unittest tests.architecture.application.test_desktop_service_boundary -q`
+  passed all nine architecture checks. Ruff and the skill structure check passed;
+  both affected source/test directories contain fifteen entries.
 
 A separate disposable Task Scheduler experiment established that this
 non-administrator can create, inspect and remove a task for its own account with
