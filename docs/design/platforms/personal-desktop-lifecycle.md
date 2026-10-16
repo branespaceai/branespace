@@ -5342,12 +5342,12 @@ this documentation-only addition; scope and `git diff --check` were checked.
 
 ## Windows console-free service entry candidate — 2026-10-16 R&D
 
-The Windows task candidate still executes its selected `python.exe` directly.
+The initial Windows task candidate executed its selected `python.exe` directly.
 Its `Hidden` task preference does not prove a console-free process launch.
-A separate native GUI-subsystem entry is now prepared under
+A separate native GUI-subsystem entry is prepared under
 [`tools/web_shell/windows`](../../../tools/web_shell/windows/README.md), with
-focused probes under `tests/unit/release/web_shell_delivery`. It is **not wired
-into task registration, installed or natively verified**.
+focused probes under `tests/unit/release/web_shell_delivery`. Native fixture
+verification passed as recorded below; combined task execution remains unverified.
 
 This packaging experiment preserves the exact interpreter rather than treating
 `pythonw.exe` as interchangeable with the saved selection. The fixed entry is
@@ -5419,8 +5419,9 @@ to the Mac. This run launched only synthetic fixture executables, not Core or a
 service. It used a CodexBuddy shell inside an Administrator desktop. A full
 CodexBuddy login session is still needed for the task/login checks.
 
-Before integration, verify exact task-action binding and nested job composition
-with the real installed runner. The complete Windows application,
+The subsequent adapter slice below checks exact task-action binding locally.
+Native job composition with the real installed runner still needs verification.
+The complete Windows application,
 GUI onboarding, signing, distribution legal closure, login/reboot and qualification
 remain open. This candidate does not change ADR-162 or the service authority.
 
@@ -5879,3 +5880,56 @@ was modified. This is focused R&D evidence for a proposal, not release qualifica
 The first profile starts after OS login. A continuously available headless instance
 needs the separate managed service profile and appropriate noninteractive credentials.
 Database selection remains explicit and never silently falls back to SQLite.
+
+## Windows task-to-launcher integration candidate — 2026-10-16 R&D
+
+The isolated task adapter now derives `bin/BranespaceService.exe` from the exact
+selected `runtime/python.exe` and supplies only the instance path. It rejects
+another interpreter name, runtime position or non-normalized path before invoking
+Task Scheduler. The existing fixed COM script still compares the complete task
+XML and protected current-user descriptor. No arbitrary executable setting,
+selection-schema change, new privilege or service authority is introduced.
+The runtime/interpreter and release checks inside the runner remain independent.
+
+Publish/start require both executable files to pass the existing native private
+application reader and a bounded nonempty image-header check. This is file custody,
+not publisher authentication or release verification. Inspect/cancel/remove do
+not require the files to exist: they reconcile the exact registered action so
+application damage cannot itself make registration retirement impossible. Stop
+still requests Core shutdown once and waits for exclusive runner custody before
+cancelling a queued OS retry; the launcher adds no force-stop or replay authority.
+
+Focused regression verification from the isolated worktree was:
+
+```sh
+/Users/ivansivak/dev/projects/branespace/.venv/bin/python -B -m unittest tests.unit.app.desktop.test_windows tests.unit.app.desktop.test_management tests.unit.app.desktop.test_selection tests.unit.app.desktop.test_runner tests.architecture.application.test_desktop_service_boundary -q
+```
+
+**65 discovered, 54 passed and 11 Windows-only skips**, in 0.176 seconds. New
+cases cover the fixed action, rejected layout, private executable reads before
+publish/start, and cleanup with unavailable application files. Native task-definition
+fixtures now create private copies of the interpreter under the expected layout;
+they never execute those stand-ins or initialize an instance. They remain unrun
+for this revision. Ruff, formatting and scoped structure checks pass; both affected
+Python directories retain fifteen entries, and the largest file is 689 lines.
+The unrelated existing `tools/repository/test-tiers.toml` size violation remains
+outside this slice; this is not a whole-repository compliance claim.
+
+A separate disposable native composition probe is prepared at
+`/private/tmp/branespace-windows-runner-20261016/composition.zip`, SHA-256
+`08f65707cea2f3cde042c044225a6694b6353f029db4d202f37159b5ae20b0d5`.
+It checks the prepared runtime baseline before copying it and overlays only the
+nine changed Core files. A fixture-only startup hook substitutes synthetic release
+admission and HTML, while the actual CLI, private selection, runner, supervisor,
+Core/Shell children, native controls and browser binding renewal execute normally.
+The intended observation is two console-free start/stop cycles at one stable
+origin, duplicate exclusion, unchanged binding, settled children and released locks.
+This probe has been syntax-checked but **has not run**. It is not an application
+release, compatibility lock or qualification artifact.
+
+Jump Desktop stopped accepting guest input during preparation; reconnecting the
+viewer led to a black display. No probe was transferred or executed, and no Windows
+service/task, IIS/MSSQL installation, live development home or primary checkout was
+changed. Actual composition, native task-definition verification, full CodexBuddy
+login, reboot, GUI onboarding and packaging/signing remain open. This source
+candidate is not an operational Windows startup claim or release qualification.

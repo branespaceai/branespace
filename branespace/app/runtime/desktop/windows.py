@@ -138,7 +138,7 @@ try {
   $trigger.UserId = $owner
   $trigger.Enabled = $true
   $action = $definition.Actions.Create(0)
-  $action.Path = $request.interpreter
+  $action.Path = $request.executable
   $action.Arguments = $request.arguments
   $action.WorkingDirectory = $request.working_directory
 
@@ -284,6 +284,28 @@ def user_paths() -> tuple[Path, Path]:
     return user, local
 
 
+def _task_executable(interpreter: Path) -> Path:
+    from .selection import absolute
+
+    interpreter = absolute(str(interpreter))
+    if (
+        interpreter.name.casefold() != "python.exe"
+        or interpreter.parent.name.casefold() != "runtime"
+    ):
+        raise DesktopServiceError("invalid_selection")
+    # The native entry derives this same runtime from its own fixed location.
+    # No new executable choice enters the private selection record.
+    return interpreter.parent.parent / "bin/BranespaceService.exe"
+
+
+def _require_task_inputs(interpreter: Path, executable: Path) -> None:
+    from .inputs_windows import read_bytes as read_application_bytes
+
+    for path in (interpreter, executable):
+        if not read_application_bytes(path, 16 * 1024 * 1024).startswith(b"MZ"):
+            raise DesktopServiceError("invalid_app_bundle")
+
+
 def _task_request(paths, operation: str, selection) -> dict[str, object]:
     import base64
     import json
@@ -300,19 +322,22 @@ def _task_request(paths, operation: str, selection) -> dict[str, object]:
     user, local, system = _native_paths()
     if user != paths.user_home or local != paths.local_state_home:
         raise DesktopServiceError("registration_changed")
+    executable = _task_executable(selection.interpreter)
     payload = {
         "name": paths.label,
         "operation": operation,
-        "interpreter": str(selection.interpreter),
-        "arguments": subprocess.list2cmdline(
-            ["-I", "-B", "-m", "branespace", "shell", "service", "run", "--home", str(paths.home)]
-        ),
+        "executable": str(executable),
+        "arguments": subprocess.list2cmdline(["--home", str(paths.home)]),
         "working_directory": str(user),
     }
     # Task Scheduler expands environment references in exec-action fields.
     # Do not allow a literal selected path to turn into another path on login.
-    if any("%" in payload[key] for key in ("interpreter", "arguments", "working_directory")):
+    if any("%" in payload[key] for key in ("executable", "arguments", "working_directory")):
         raise DesktopServiceError("invalid_selection")
+    if operation in {"publish", "start"}:
+        _require_task_inputs(selection.interpreter, executable)
+    # Inspect, stop and remove must still reconcile the exact registered action
+    # when its application files have gone missing. They execute no candidate.
     raw = json.dumps(payload, ensure_ascii=True)
     if len(raw) > 32768:
         raise DesktopServiceError("invalid_selection")

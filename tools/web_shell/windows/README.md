@@ -1,10 +1,10 @@
 # Windows personal-service launcher candidate
 
-This is an **unqualified R&D candidate**. Nothing currently installs this binary
-or selects it in the Windows login task. `desktop/windows.py` still registers the
-selected Python interpreter directly. The focused native tests below pass;
-installed lifecycle composition must pass before connecting this launcher to that
-adapter.
+This is an **unqualified R&D candidate**. The Windows task adapter now derives
+this launcher from the selected application's `runtime/python.exe` and passes
+only `--home`. No live task or application has been changed. The focused native
+launcher tests below pass; combined runner/task execution and login/reboot remain
+unverified and must pass before this integration can be treated as operational.
 
 The intended application layout is:
 
@@ -25,8 +25,13 @@ There is no shell, PATH lookup, arbitrary command, browser action, task
 registration or database initialization in the launcher. The existing runner
 still owns exact release/installation admission, runtime exclusion, known-failure
 holds and shutdown. The wrapper waits for that process and propagates its exit
-status. A future task adapter must compare this fixed action with the selected
-application/interpreter; this source alone does not change registration authority.
+status. The task adapter compares this fixed action with the selected
+application/interpreter without a new executable setting or selection schema.
+Publish/start read both images through the private Windows application reader;
+its ACL, reparse, hard-link and stream checks remain in force. The bounded image
+header check is not publisher authentication. Inspect/stop/remove retain exact
+task-definition verification but need no application-file read, so a damaged
+entrypoint does not prevent retirement of its registration.
 
 A GUI-subsystem entry plus `CREATE_NO_WINDOW` avoids relying on Task Scheduler's
 `Hidden` preference or treating `pythonw.exe` as the already selected interpreter.

@@ -25,6 +25,37 @@ class WindowsOperationalLogicTests(unittest.TestCase):
             patch.object(windows, "retained_directory", return_value=nullcontext(self.directory))
         )
 
+    def test_task_images_use_private_native_application_reader(self):
+        from branespace.app.runtime.desktop import inputs_windows
+
+        interpreter = self.path.parent / "application/runtime/python.exe"
+        executable = self.path.parent / "application/bin/BranespaceService.exe"
+        with patch.object(inputs_windows, "read_bytes", return_value=b"MZfixture") as read:
+            windows._require_task_inputs(interpreter, executable)
+        self.assertEqual(
+            read.call_args_list,
+            [
+                unittest.mock.call(interpreter, 16 * 1024 * 1024),
+                unittest.mock.call(executable, 16 * 1024 * 1024),
+            ],
+        )
+        for failure in (b"", b"not an executable"):
+            with (
+                patch.object(inputs_windows, "read_bytes", side_effect=[b"MZfixture", failure]),
+                self.assertRaisesRegex(files.DesktopServiceError, "^invalid_app_bundle$"),
+            ):
+                windows._require_task_inputs(interpreter, executable)
+        with (
+            patch.object(
+                inputs_windows,
+                "read_bytes",
+                side_effect=files.DesktopServiceError("invalid_app_bundle"),
+            ) as read,
+            self.assertRaisesRegex(files.DesktopServiceError, "^invalid_app_bundle$"),
+        ):
+            windows._require_task_inputs(interpreter, executable)
+        read.assert_called_once()
+
     def test_existing_exact_registration_is_idempotent_but_new_bytes_need_replacement(self):
         self.directory.read.return_value = b"first"
         windows.write_bytes(self.path, b"first")
@@ -301,7 +332,9 @@ class WindowsTaskLogicTests(unittest.TestCase):
         self.paths = ServicePaths(
             self.user / "instance with spaces", self.user, "win32", self.local
         )
-        self.selection = SimpleNamespace(interpreter=self.user / "application" / "python.exe")
+        self.selection = SimpleNamespace(interpreter=self.user / "application/runtime/python.exe")
+        self.launcher = self.user / "application/bin/BranespaceService.exe"
+        self.input_check = self.enterContext(patch.object(windows, "_require_task_inputs"))
         self.agent = windows.WindowsUserTask(self.paths)
         self.enterContext(
             patch.object(
@@ -343,23 +376,12 @@ class WindowsTaskLogicTests(unittest.TestCase):
         self.assertEqual(command[0], str(self.system / "WindowsPowerShell/v1.0/powershell.exe"))
         self.assertEqual(base64.b64decode(command[-1]).decode("utf-16-le"), windows._TASK_SCRIPT)
         payload = json.loads(options["input"])
-        self.assertEqual(payload["interpreter"], str(self.selection.interpreter))
+        self.assertEqual(payload["executable"], str(self.launcher))
+        self.input_check.assert_called_once_with(self.selection.interpreter, self.launcher)
         self.assertEqual(payload["working_directory"], str(self.user))
         self.assertEqual(
             payload["arguments"],
-            subprocess.list2cmdline(
-                [
-                    "-I",
-                    "-B",
-                    "-m",
-                    "branespace",
-                    "shell",
-                    "service",
-                    "run",
-                    "--home",
-                    str(self.paths.home),
-                ]
-            ),
+            subprocess.list2cmdline(["--home", str(self.paths.home)]),
         )
         self.assertNotIn(str(self.paths.home), windows._TASK_SCRIPT)
         self.assertNotIn("-ExecutionPolicy", command)
@@ -367,6 +389,36 @@ class WindowsTaskLogicTests(unittest.TestCase):
         self.assertEqual(options["timeout"], 15)
         self.assertEqual(options["creationflags"], 0x08000000)
         self.assertIs(options["stderr"], subprocess.DEVNULL)
+
+    def test_fixed_application_layout_and_private_inputs_precede_execution(self):
+        with patch.object(subprocess, "run") as run:
+            for path in (
+                self.user / "python.exe",
+                self.user / "runtime/pythonw.exe",
+                self.user / "application/elsewhere/python.exe",
+                self.user / "application/runtime/../runtime/python.exe",
+            ):
+                with (
+                    self.subTest(path=path),
+                    self.assertRaisesRegex(files.DesktopServiceError, "^invalid_selection$"),
+                ):
+                    windows._task_request(self.paths, "publish", SimpleNamespace(interpreter=path))
+            for operation in ("publish", "start"):
+                self.input_check.side_effect = files.DesktopServiceError("invalid_app_bundle")
+                with self.assertRaisesRegex(files.DesktopServiceError, "^invalid_app_bundle$"):
+                    windows._task_request(self.paths, operation, self.selection)
+        run.assert_not_called()
+
+    def test_damaged_application_does_not_prevent_inspection_stop_or_removal(self):
+        response = SimpleNamespace(
+            returncode=0, stdout='{"registered":false,"enabled":false,"state":0,"instances":0}'
+        )
+        self.input_check.side_effect = AssertionError("Application code read during cleanup")
+        for operation in ("inspect", "cancel", "remove"):
+            with patch.object(subprocess, "run", return_value=response) as run:
+                windows._task_request(self.paths, operation, self.selection)
+            run.assert_called_once()
+        self.input_check.assert_not_called()
 
     def test_environment_expansion_and_foreign_profile_fail_before_os_call(self):
         from dataclasses import replace
@@ -554,7 +606,15 @@ class WindowsTaskNativeTests(unittest.TestCase):
 
         self.parent = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
         self.paths = paths_for(self.parent / "unused instance")
-        self.selection = SimpleNamespace(interpreter=Path(sys.executable).absolute())
+        self.app = self.parent / "application"
+        for directory in (self.app / "runtime", self.app / "bin"):
+            windows.private_directory(directory, create=True)
+        from branespace.bootstrap.windows.custody import private_directory
+
+        for directory, leaf in (("runtime", "python.exe"), ("bin", "BranespaceService.exe")):
+            with private_directory(self.app / directory) as retained:
+                retained.publish(leaf, Path(sys.executable).read_bytes(), 16 * 1024 * 1024)
+        self.selection = SimpleNamespace(interpreter=self.app / "runtime/python.exe")
         self.assertEqual(self.paths.platform, "win32")
         self.assertFalse(windows._task_request(self.paths, "inspect", self.selection)["registered"])
         self.addCleanup(self.cleanup_task)
@@ -600,9 +660,9 @@ if($null -ne $t){if($t.GetInstances(0).Count -ne 0){throw 'Test task unexpectedl
         self.assertTrue(original["enabled"])
         self.assertEqual(original["instances"], 0)
         self.assertEqual(windows._task_request(self.paths, "publish", self.selection), original)
-        changed = SimpleNamespace(interpreter=self.selection.interpreter.with_name("different.exe"))
+        changed = SimpleNamespace(interpreter=self.parent / "other/runtime/python.exe")
         with self.assertRaisesRegex(files.DesktopServiceError, "^registration_changed$"):
-            windows._task_request(self.paths, "publish", changed)
+            windows._task_request(self.paths, "inspect", changed)
         self.assertEqual(windows._task_request(self.paths, "inspect", self.selection), original)
         windows._task_request(self.paths, "cancel", self.selection)
         removed = windows._task_request(self.paths, "remove", self.selection)
