@@ -8,6 +8,10 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 from branespace.app.runtime.plugins import manifest_io as loader
+from branespace.app.runtime.plugins.sources import (
+    discover_activation_manifest_candidates,
+    discover_source_plugins,
+)
 from branespace.kernel.domain.extensions.plugins import (
     ManifestValidationPhase,
     PluginManifestValidationError,
@@ -159,20 +163,65 @@ class PluginManifestFailureMemoTests(unittest.TestCase):
         self.invalid()
         self.assertEqual(loader._validated_manifest.cache_info().currsize, 1)
 
-    def test_failure_values_share_existing_64_entry_bound(self) -> None:
-        for value in range(65):
+    def test_repeated_65_plugin_catalog_does_not_revalidate_unchanged_contents(self) -> None:
+        root = self.path.parent / "catalog"
+        for index in range(65):
+            data = valid_manifest_data()
+            data["id"] = f"example.plugin{index:02}"
+            data["migrations"] = []
+            directory = root / data["id"]
+            directory.mkdir(parents=True)
+            (directory / "plugin.json").write_text(json.dumps(data))
+
+        def discover():
+            sources = discover_source_plugins((root,))
+            self.assertFalse(sources.errors)
+            candidates = discover_activation_manifest_candidates(sources)
+            self.assertEqual(len(candidates), 65)
+            self.assertTrue(all(item.manifest is not None for item in candidates))
+            return candidates
+
+        with (
+            patch.object(
+                loader, "validate_plugin_manifest", wraps=loader.validate_plugin_manifest
+            ) as validate,
+            patch.object(
+                loader,
+                "_read_bounded_regular_manifest",
+                wraps=loader._read_bounded_regular_manifest,
+            ) as read,
+        ):
+            first = discover()
+            self.assertEqual(validate.call_count, 130)
+            self.assertEqual(discover(), first)
+            self.assertEqual(validate.call_count, 130)
+            self.assertEqual(read.call_count, 260)
+
+            changed = root / "example.plugin00" / "plugin.json"
+            data = json.loads(changed.read_text())
+            data["name"] = "Changed declaration"
+            changed.write_text(json.dumps(data))
+            current = discover()
+            self.assertEqual(current[0].manifest.name, "Changed declaration")
+            self.assertNotEqual(current[0], first[0])
+            self.assertEqual(validate.call_count, 132)
+
+    def test_failure_values_share_bounded_validation_cache(self) -> None:
+        capacity = loader.MAX_CACHED_MANIFEST_VALIDATIONS
+        self.assertEqual(capacity, 256)
+        for value in range(capacity + 1):
             self.path.write_text(str(value))
             with self.assertRaisesRegex(PluginManifestValidationError, "must be a JSON object"):
                 loader.load_plugin_manifest(self.path)
         before = loader._validated_manifest.cache_info()
-        self.assertEqual(before.maxsize, 64)
-        self.assertEqual(before.currsize, 64)
+        self.assertEqual(before.maxsize, capacity)
+        self.assertEqual(before.currsize, capacity)
         self.path.write_text("0")
         with self.assertRaisesRegex(PluginManifestValidationError, "must be a JSON object"):
             loader.load_plugin_manifest(self.path)
         after = loader._validated_manifest.cache_info()
         self.assertEqual(after.misses, before.misses + 1)
-        self.assertEqual(after.currsize, 64)
+        self.assertEqual(after.currsize, capacity)
 
 
 if __name__ == "__main__":

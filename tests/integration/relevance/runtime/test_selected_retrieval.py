@@ -1,5 +1,6 @@
 """Real Local Vector retrieval through selected Core storage and the HTTP surface."""
 
+import json
 import tempfile
 import threading
 import unittest
@@ -10,10 +11,12 @@ from uuid import uuid4
 
 from fastapi.testclient import TestClient
 
+from branespace.app.runtime.plugins import manifest_io
 from branespace.app.server.features.relevance_federation.composition import (
     AppRelevanceFederationEndpoint,
 )
 from branespace.kernel.domain.relevance.query_history import QUERY_OPERATION_EVENT
+from tests.contract.extensions.catalogs.manifests.test_plugin_manifests import valid_manifest_data
 from tests.integration.relevance.custody import test_selected_sources as sources
 from tests.integration.relevance.federation.test_http import AUTHORIZATION, _route_app
 from tests.integration.relevance.runtime import test_selected_planner as planner
@@ -164,6 +167,28 @@ class SelectedRetrievalContract:
         with self.storage.session(readonly=True) as session, session.read_snapshot():
             operation = session.relevance_queries.get(record["operation_id"])
             self.assertEqual(operation.state.value, "succeeded")
+
+    def test_large_source_catalog_reuses_parsing_during_real_retrieval(self):
+        self.prepare_index()
+        for index in range(65):
+            data = valid_manifest_data()
+            data["id"] = f"example.inert{index:02}"
+            data["migrations"] = []
+            directory = self.catalog / data["id"]
+            directory.mkdir()
+            (directory / "plugin.json").write_text(json.dumps(data))
+        self.authorize_query()
+        warm = self.query()
+        self.assertEqual(warm.status_code, 200, warm.text)
+        self.assertIn(self.target, warm.text)
+        with patch.object(
+            manifest_io, "validate_plugin_manifest", wraps=manifest_io.validate_plugin_manifest
+        ) as validate:
+            response = self.query()
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertIn(self.target, response.text)
+        self.assertEqual(validate.call_count, 0)
+        self.assertEqual(self.call_log.read_text().splitlines(), ["called"])
 
     def reject_after_provider_response(self, intervene):
         owner = self.composition.query_service

@@ -21,6 +21,10 @@ from branespace.kernel.services.extensions.plugins.manifest_loader import valida
 
 MAX_PLUGIN_MANIFEST_BYTES = 262_144
 MAX_PLUGIN_MANIFEST_NUMERIC_TOKEN_BYTES = 128
+# Discovery visits every manifest in both source and activation phases. Keep
+# room for the current 65-plugin catalog and its two pure validation results;
+# a smaller cyclic LRU working set otherwise misses on every repeated scan.
+MAX_CACHED_MANIFEST_VALIDATIONS = 256
 
 
 def load_plugin_manifest(
@@ -43,7 +47,7 @@ def load_plugin_manifest(
     return result
 
 
-@lru_cache(maxsize=64, typed=True)
+@lru_cache(maxsize=MAX_CACHED_MANIFEST_VALIDATIONS, typed=True)
 def _validated_manifest(
     raw_manifest: bytes, phase: ManifestValidationPhase
 ) -> PluginManifest | str:
