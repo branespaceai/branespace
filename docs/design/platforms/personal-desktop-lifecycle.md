@@ -5799,6 +5799,44 @@ restriction was rechecked, and the container was stopped. No application release
 compatibility lock, private home, installed OS startup definition or live Core
 was modified. This is focused R&D evidence for a proposal, not release qualification.
 
+## Recovery prerequisites for normal updates — 2026-10-16 R&D
+
+This is an implementation inventory for the revised update proposal, not new
+architecture authority or release qualification. Normal updates remain one action
+through the installation owner; the inventory does not restore the withdrawn
+manual preparation step.
+
+The existing recovery paths have different scopes:
+
+| Existing path | Observed boundary | Consequence for the updater |
+| --- | --- | --- |
+| Personal SQLite local-file snapshot v1 | `backup create`, `verify` and `restore` preserve selected storage and the offline principal. Capture requires exclusive stopped-runtime custody; unsettled maintenance is rejected. | A snapshot is a separate recovery input, not evidence that a running conversation settled or permission to restore it automatically. |
+| Personal remote Core storage | The local-file snapshot reader rejects any selection outside its exact bundled SQLite profile. The public guide explicitly defers coordinated personal remote backup/restore. | Copying the home cannot satisfy a database-backup prerequisite. Determine the selected provider's actual recovery support before replacing files for a change that needs it. |
+| Managed Core backup/restore | The existing commands require independent managed configuration, maintenance authority and recognized same-deployment restore custody. | Do not invoke them as a shortcut for a personal installation or treat their receipt as permission to restore another deployment. |
+| Windows personal snapshots | Current snapshot capture/inspection uses POSIX descriptor, ownership and directory-publication operations. Native Windows runtime custody does not make that implementation portable. | A Windows backup path still needs implementation and native verification; no portable backup claim follows from the startup tests. |
+
+The first automatic-update proof should use a candidate with unchanged selected
+storage inputs so that ordinary application replacement and restart can be tested
+without conflating them with database maintenance. Later proofs must separately
+cover a changed provider artifact, compatible forward maintenance and exceptional
+recovery. A compatible update must not ask the user to run `storage-maintain` by
+hand. If a particular change requires a backup that the selected provider cannot
+yet supply, explain that before disrupting the current instance; do not change the
+database choice, accept a home-only copy, or infer schema rollback from retained
+application files.
+
+Three focused existing integration scenarios passed from the isolated worktree
+on macOS in 24.639 seconds:
+
+```sh
+/Users/ivansivak/dev/projects/branespace/.venv/bin/python -B -m unittest tests.integration.substrate.restore.custody.test_application.PersonalSnapshotAdmissionTests.test_public_round_trip_retains_selected_storage_and_offline_identity tests.integration.substrate.restore.custody.test_application.PersonalSnapshotAdmissionTests.test_live_runtime_prevents_creation_and_release_allows_it tests.integration.substrate.restore.custody.test_application.PersonalSnapshotAdmissionTests.test_unsettled_maintenance_is_rejected_in_both_source_and_inert_archive -v
+```
+
+They exercised the actual CLI with disposable homes, including source capture,
+inert verification and restored-home admission. No native remote database,
+Windows snapshot, installed updater, scheduler integration or release gate was
+run. The live development home and Core process were untouched.
+
 ## Remaining work
 
 1. Repeat the installed permission/conversation workflow on a clean machine.
