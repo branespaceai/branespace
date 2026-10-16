@@ -3049,6 +3049,55 @@ container was removed. Application dependency/CA assembly, installed desktop
 integration and qualification remain separate; no Core/Shell bytes, canonical
 compatibility lock or final release artifact changed.
 
+### x86-64 Linux Python preparation — R&D checkpoint (2026-10-16)
+
+The Python input and preparation commands now accept explicit
+`--architecture x86_64`, alongside the unchanged default `aarch64` selection.
+Each selection binds its own archive digest, metadata target and ELF machine;
+the tool does not infer a target from candidate metadata. The x86-64 interpreter
+is an ET_EXEC image, uses `/lib64/ld-linux-x86-64.so.2` and has a different set
+of required GLIBC symbol versions from the ARM64 input. Those actual differences
+are checked while preserving the same private extraction, notice capture,
+bounded Tcl normalization and before/after relocation workflow.
+
+The examined input is Astral's ordinary GIL, baseline x86-64 CPython 3.14.8
+`20261013` full pgo+lto archive, SHA-256
+`6ea47477c59736c51914214a1608cc4fceb37a238e5b0ba6bb351bb665d6aca6`.
+The archive's 136,671,288-byte libpython exceeded the existing 128 MiB generic
+release-file reader. The Linux preparation reader now hashes files in bounded
+chunks with a separate 160 MiB native-input limit. It refuses links, special
+files, oversize inputs and changes during capture. The general release-file
+limit is unchanged. The original failure and its exact file facts are retained.
+
+The real preparation command passed as uid 65534 in a Debian 13 amd64 container
+with networking disabled, no host mounts and capabilities dropped. This was
+x86-64 execution through Docker's emulation on an ARM64 Mac, not a physical
+x86-64 qualification run. All 16 ELF images were inspected, only the two
+examined Tcl build paths were normalized, all 15 shared images loaded, and
+compression, SQLite in memory, TLS context construction and Tcl evaluation
+passed before and after relocation to a path containing spaces. The 6,654-entry
+runtime inventory, including 5,258 regular files, remained unchanged across the
+probes. All 22 notice texts are retained. The malformed upstream CRT declaration
+remains an explicit blocker; measured symbol requirements do not qualify an OS
+range or repair that upstream claim.
+
+Focused verification used `python -B -m unittest` with the
+`tests.unit.release.linux_runtime` modules `test_python_input`,
+`test_python_archive`, `test_python_runtime` (36 tests), followed by
+`test_python_notices`, `test_application_runtime`, `test_odbc_wheel` and
+`test_tk_runtime` (48 tests). All 84 tests pass. The checks cover explicit target
+mismatch, wrong executable type/loader/ABI and bounded streaming capture while
+preserving existing ARM64 preparation behavior. Ruff and scoped source layout
+checks pass. No exhaustive product suite or release qualification ran.
+
+Disposable inputs, failure logs, source-file hashes and successful native logs
+are under `/private/tmp/branespace-linux-x64-20261016`. The retained preparation
+record SHA-256 is
+`ee558034d9506732c4a70125e7b8dfe83147b5cb4200e053d53c9d8a93477693`.
+The containers were stopped. The complete x86-64 application dependency closure,
+application assembly, graphical session, services, installers and qualification
+remain separate. No canonical lock, final release or live instance was changed.
+
 ### Automated Linux application assembly — R&D checkpoint (2026-10-15)
 
 `tools.web_shell.linux.application_runtime` now combines an explicitly selected

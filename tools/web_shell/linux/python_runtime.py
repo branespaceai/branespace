@@ -1,6 +1,6 @@
 """Prepare a disposable Linux CPython base from explicit pinned local inputs.
 
-Requires native aarch64/glibc Linux, readelf, patchelf and ps. No network, host
+Requires matching aarch64/x86-64 glibc Linux, readelf, patchelf and ps. No network, host
 installation, service registration or release qualification is performed.
 The original malformed CRT declaration remains an explicit release blocker.
 """
@@ -37,6 +37,14 @@ SYSTEM_LIBRARIES = {
     "libutil.so.1",
     "ld-linux-aarch64.so.1",
 }
+_X86_64_GLIBC_REQUIREMENTS = {
+    "GLIBC_2.2.5",
+    "GLIBC_2.3",
+    "GLIBC_2.3.2",
+    "GLIBC_2.3.3",
+    "GLIBC_2.3.4",
+    *(f"GLIBC_2.{minor}" for minor in range(4, 18)),
+}
 _KNOWN_CRT_BLOCKER = {
     "code": "unrecognized_crt_declaration",
     "values": ["glibc-dynamic", "glibc-max-symbol-version:2.17)"],
@@ -44,8 +52,8 @@ _KNOWN_CRT_BLOCKER = {
 _PROBE = r"""
 import bz2, compression.zstd, ctypes, json, lzma, platform, readline, sqlite3, ssl, sys, tkinter, zlib
 from pathlib import Path
-root = Path(sys.argv[1])
-assert platform.python_version() == '3.14.8' and platform.machine() == 'aarch64'
+root = Path(sys.argv[2])
+assert platform.python_version() == '3.14.8' and platform.machine() == sys.argv[1]
 assert Path(sys.prefix) == root and sys.prefix == sys.base_prefix
 assert all(Path(p).is_relative_to(root) for p in sys.path)
 for module in (bz2, lzma, zlib, compression.zstd):
@@ -80,7 +88,10 @@ def _write_json(path: Path, value: object) -> None:
     path.chmod(0o600)
 
 
-def _inspect(runtime: Path, workspace: Path, *, normalized: bool) -> dict[str, dict]:
+def _inspect(
+    runtime: Path, workspace: Path, *, normalized: bool, architecture: str = "aarch64"
+) -> dict[str, dict]:
+    selected = python_input.input_for_architecture(architecture)
     images = {}
     for path in sorted(runtime.rglob("*")):
         if path.is_symlink() or not path.is_file():
@@ -90,25 +101,50 @@ def _inspect(runtime: Path, workspace: Path, *, normalized: bool) -> dict[str, d
                 continue
         name = path.relative_to(runtime).as_posix()
         label = f"elf-{'after' if normalized else 'before'}-{len(images)}"
-        facts = native.inspect_elf(path, workspace=workspace, label=label)
+        facts = native.inspect_elf(
+            path,
+            workspace=workspace,
+            label=label,
+            expected_machine=selected.elf_machine,
+            expected_type=2 if architecture == "x86_64" and name == "bin/python3.14" else 3,
+        )
         program = native.run(
             ["/usr/bin/readelf", "--program-headers", "--wide", str(path)],
             workspace=workspace,
             label=label + "-program",
         ).decode("utf-8")
         facts["interpreters"] = re.findall(r"Requesting program interpreter: ([^\]]+)", program)
-        expected_interpreters = ["/lib/ld-linux-aarch64.so.1"] if name == "bin/python3.14" else []
-        paths = dict(ORIGIN_PATHS)
+        loader = (
+            "/lib/ld-linux-aarch64.so.1"
+            if architecture == "aarch64"
+            else "/lib64/ld-linux-x86-64.so.2"
+        )
+        expected_interpreters = [loader] if name == "bin/python3.14" else []
+        paths = {
+            name.replace("aarch64", architecture): value for name, value in ORIGIN_PATHS.items()
+        }
         if not normalized:
             paths.update(BUILD_PATHS)
         expected_paths = [paths[name]] if name in paths else []
-        allowed = set(SYSTEM_LIBRARIES)
-        if name.endswith("/_tkinter.cpython-314-aarch64-linux-gnu.so"):
+        allowed = {
+            name.replace("ld-linux-aarch64.so.1", "ld-linux-x86-64.so.2")
+            if architecture == "x86_64"
+            else name
+            for name in SYSTEM_LIBRARIES
+        }
+        if name.endswith(f"/_tkinter.cpython-314-{architecture}-linux-gnu.so"):
             allowed.update({"libtcl9tk9.0.so", "libtcl9.0.so"})
         if name == "lib/libpython3.so":
             allowed.add("$ORIGIN/../lib/libpython3.14.so.1.0")
+        versions_valid = facts["versions"] == ["GLIBC_2.17"]
+        if architecture == "x86_64":
+            versions_valid = (
+                bool(facts["versions"]) and set(facts["versions"]) <= _X86_64_GLIBC_REQUIREMENTS
+            )
+            if name in {"bin/python3.14", "lib/libpython3.14.so.1.0"}:
+                versions_valid = versions_valid and "GLIBC_2.17" in facts["versions"]
         if (
-            facts["versions"] != ["GLIBC_2.17"]
+            not versions_valid
             or facts["search_paths"] != expected_paths
             or facts["interpreters"] != expected_interpreters
             or set(facts["needed"]) - allowed
@@ -124,9 +160,9 @@ def _inspect(runtime: Path, workspace: Path, *, normalized: bool) -> dict[str, d
     return images
 
 
-def _probe(runtime: Path, workspace: Path, label: str) -> dict:
+def _probe(runtime: Path, workspace: Path, label: str, *, architecture: str = "aarch64") -> dict:
     raw = native.run(
-        [str(runtime / "bin/python3.14"), "-I", "-B", "-c", _PROBE, str(runtime)],
+        [str(runtime / "bin/python3.14"), "-I", "-B", "-c", _PROBE, architecture, str(runtime)],
         workspace=workspace,
         label=label,
     )
@@ -138,20 +174,30 @@ def _probe(runtime: Path, workspace: Path, label: str) -> dict:
         not isinstance(result, dict)
         or result.get("python") != python_input.PYTHON_VERSION
         or result.get("prefix") != str(runtime)
-        or result.get("machine") != "aarch64"
+        or result.get("machine") != architecture
         or len(result.get("loaded_images", [])) != ELF_IMAGE_COUNT - 1
     ):
         raise ReleaseValidationError("Prepared Python probe identity is incorrect")
     return result
 
 
-def prepare_python(archive: Path, *, notices: NoticeInputs, workspace: Path, output: Path) -> dict:
+def prepare_python(
+    archive: Path,
+    *,
+    notices: NoticeInputs,
+    workspace: Path,
+    output: Path,
+    architecture: str = "aarch64",
+) -> dict:
+    python_input.input_for_architecture(architecture)
     if (
         platform.system() != "Linux"
-        or platform.machine() != "aarch64"
+        or platform.machine() != architecture
         or platform.libc_ver()[0] != "glibc"
     ):
-        raise ReleaseValidationError("Prepare this Python base on native aarch64/glibc Linux")
+        raise ReleaseValidationError(
+            "Prepare this Python base on its selected architecture of glibc Linux"
+        )
     for path in (workspace, output):
         if (
             not path.is_absolute()
@@ -164,7 +210,9 @@ def prepare_python(archive: Path, *, notices: NoticeInputs, workspace: Path, out
             )
     if output.is_relative_to(workspace) or workspace.is_relative_to(output):
         raise ReleaseValidationError("Python output and workspace must be separate")
-    inspection = python_input.inspect_python_input(archive, notice_inputs=notices)
+    inspection = python_input.inspect_python_input(
+        archive, notice_inputs=notices, architecture=architecture
+    )
     if inspection.report["blockers"] != [_KNOWN_CRT_BLOCKER]:
         raise ReleaseValidationError("Python provenance differs from the examined pinned input")
     workspace.mkdir(mode=0o700)
@@ -186,7 +234,7 @@ def prepare_python(archive: Path, *, notices: NoticeInputs, workspace: Path, out
         path.chmod(0o600)
     _write_json(provenance / "inspection.json", inspection.report)
     runtime = payload / "runtime"
-    extract_runtime(archive, runtime)
+    extract_runtime(archive, runtime, architecture=architecture)
     original_files = runtime_inventory(runtime)
     tools = {
         name: native.run([f"/usr/bin/{name}", "--version"], workspace=workspace, label=name)
@@ -194,14 +242,14 @@ def prepare_python(archive: Path, *, notices: NoticeInputs, workspace: Path, out
         .strip()
         for name in ("readelf", "patchelf")
     }
-    before = _inspect(runtime, workspace, normalized=False)
+    before = _inspect(runtime, workspace, normalized=False, architecture=architecture)
     for index, name in enumerate(BUILD_PATHS):
         native.run(
             ["/usr/bin/patchelf", "--remove-rpath", str(runtime / name)],
             workspace=workspace,
             label=f"remove-build-path-{index}",
         )
-    after = _inspect(runtime, workspace, normalized=True)
+    after = _inspect(runtime, workspace, normalized=True, architecture=architecture)
     for name in before:
         for field in ("needed", "versions", "sonames", "interpreters"):
             if before[name][field] != after[name][field]:
@@ -214,11 +262,11 @@ def prepare_python(archive: Path, *, notices: NoticeInputs, workspace: Path, out
     }
     if changed != set(BUILD_PATHS):
         raise ReleaseValidationError("Python native repair changed unexpected payload entries")
-    first_probe = _probe(runtime, workspace, "python-before-relocation")
+    first_probe = _probe(runtime, workspace, "python-before-relocation", architecture=architecture)
     relocated = workspace / "relocated payload"
     payload.rename(relocated)
     runtime = relocated / "runtime"
-    last_probe = _probe(runtime, workspace, "python-after-relocation")
+    last_probe = _probe(runtime, workspace, "python-after-relocation", architecture=architecture)
     if runtime_inventory(runtime) != files:
         raise ReleaseValidationError("Python runtime changed while probing or relocating")
     report = {
@@ -226,6 +274,7 @@ def prepare_python(archive: Path, *, notices: NoticeInputs, workspace: Path, out
         "release_qualified": False,
         "publication_eligible": False,
         "license_policy_approved": False,
+        "architecture": architecture,
         "source": inspection.report["source"],
         "input_blockers": inspection.report["blockers"],
         "metadata_sha256": hashlib.sha256(inspection.metadata).hexdigest(),
@@ -252,6 +301,7 @@ def prepare_python(archive: Path, *, notices: NoticeInputs, workspace: Path, out
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--architecture", choices=python_input.ARCHITECTURES, default="aarch64")
     for name in (
         "archive",
         "build-manifest",
@@ -268,6 +318,7 @@ def main() -> int:
             notices=NoticeInputs(args.build_manifest, args.zstd_source, args.zlib_ng_source),
             workspace=args.workspace,
             output=args.output,
+            architecture=args.architecture,
         )
     except (ReleaseValidationError, OSError) as error:
         parser.exit(1, f"Python preparation failed: {error}\n")

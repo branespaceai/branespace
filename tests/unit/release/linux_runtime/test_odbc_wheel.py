@@ -262,7 +262,7 @@ class LinuxODBCWheelTests(unittest.TestCase):
 
     def test_wrong_elf_architecture_is_rejected(self):
         self.manager_machine = 62
-        with self.assertRaisesRegex(ReleaseValidationError, "AArch64"):
+        with self.assertRaisesRegex(ReleaseValidationError, "selected ELF64 architecture"):
             self.prepare()
 
     def test_linked_native_build_output_is_rejected(self):

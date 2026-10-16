@@ -1,4 +1,4 @@
-"""Bounded native Linux preparation commands and AArch64 ELF observations."""
+"""Bounded Linux preparation commands and explicit ELF identity observations."""
 
 from __future__ import annotations
 
@@ -7,9 +7,9 @@ import json
 import os
 import re
 import stat
+from dataclasses import dataclass
 from pathlib import Path
 
-from tools.release_foundation.bundle_io import read_regular_input
 from tools.release_foundation.errors import ReleaseValidationError
 from tools.release_foundation.process import run_captured_process_result
 
@@ -26,6 +26,60 @@ def private_directory(path: Path) -> None:
         raise ReleaseValidationError(
             "Linux preparation workspace must be canonical, owned and private"
         )
+
+
+MAX_NATIVE_INPUT_BYTES = 160 * 1024 * 1024
+
+
+@dataclass(frozen=True)
+class FileFacts:
+    header: bytes
+    sha256: str
+    byte_count: int
+
+
+def file_facts(path: Path, *, label: str) -> FileFacts:
+    """Hash bounded runtime bytes without buffering large debug-bearing libraries."""
+    descriptor = -1
+    try:
+        flags = os.O_RDONLY | os.O_CLOEXEC | os.O_NOFOLLOW | os.O_NONBLOCK
+        descriptor = os.open(path, flags)
+        before = os.fstat(descriptor)
+        if (
+            not stat.S_ISREG(before.st_mode)
+            or before.st_nlink != 1
+            or not 0 <= before.st_size <= MAX_NATIVE_INPUT_BYTES
+        ):
+            raise ReleaseValidationError(f"{label} is not a bounded private regular file")
+        digest = hashlib.sha256()
+        header = b""
+        size = 0
+        while chunk := os.read(descriptor, 1024 * 1024):
+            size += len(chunk)
+            if size > MAX_NATIVE_INPUT_BYTES:
+                raise ReleaseValidationError(f"{label} exceeds its native input bound")
+            digest.update(chunk)
+            header += chunk[: 64 - len(header)]
+        after = os.fstat(descriptor)
+        fields = (
+            "st_dev",
+            "st_ino",
+            "st_mode",
+            "st_nlink",
+            "st_size",
+            "st_mtime_ns",
+            "st_ctime_ns",
+        )
+        if size != before.st_size or any(
+            getattr(before, key) != getattr(after, key) for key in fields
+        ):
+            raise ReleaseValidationError(f"{label} changed while it was read")
+        return FileFacts(header, digest.hexdigest(), size)
+    except OSError as error:
+        raise ReleaseValidationError(f"{label} is unavailable") from error
+    finally:
+        if descriptor >= 0:
+            os.close(descriptor)
 
 
 def run(command: list[str], *, workspace: Path, label: str, timeout: int = 30) -> bytes:
@@ -58,17 +112,24 @@ def run(command: list[str], *, workspace: Path, label: str, timeout: int = 30) -
     return result.stdout
 
 
-def inspect_elf(path: Path, *, workspace: Path, label: str) -> dict[str, object]:
+def inspect_elf(
+    path: Path, *, workspace: Path, label: str, expected_machine: int = 183, expected_type: int = 3
+) -> dict[str, object]:
     if not path.is_absolute() or path.resolve(strict=True) != path:
         raise ReleaseValidationError("native image path must not traverse a link")
-    raw = read_regular_input(path, label="Linux native image")
+    captured = file_facts(path, label="Linux native image")
+    raw = captured.header
     if (
-        len(raw) < 64
+        expected_machine not in (183, 62)
+        or expected_type not in (2, 3)
+        or len(raw) < 64
         or raw[:7] != b"\x7fELF\x02\x01\x01"
-        or int.from_bytes(raw[16:18], "little") != 3
-        or int.from_bytes(raw[18:20], "little") != 183
+        or int.from_bytes(raw[16:18], "little") != expected_type
+        or int.from_bytes(raw[18:20], "little") != expected_machine
     ):
-        raise ReleaseValidationError("native dependency must be an ELF64 AArch64 shared object")
+        raise ReleaseValidationError(
+            "native image must match its selected ELF64 architecture and object type"
+        )
     dynamic = run(
         ["/usr/bin/readelf", "--dynamic", "--wide", str(path)],
         workspace=workspace,
@@ -84,7 +145,7 @@ def inspect_elf(path: Path, *, workspace: Path, label: str) -> dict[str, object]
     if len(needed) != len(set(needed)):
         raise ReleaseValidationError("native dependency lacks unambiguous ELF requirements")
     return {
-        "sha256": hashlib.sha256(raw).hexdigest(),
+        "sha256": captured.sha256,
         "needed": sorted(needed),
         "versions": sorted(set(re.findall(r"Name: ([^\s]+)", version_needs))),
         "search_paths": re.findall(r"\((?:RUNPATH|RPATH)\).*\[([^\]]*)\]", dynamic),

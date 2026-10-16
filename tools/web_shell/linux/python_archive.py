@@ -42,11 +42,12 @@ def _link_target(name: str, target: str) -> str:
     return resolved
 
 
-def extract_runtime(archive_path: Path, runtime: Path) -> None:
+def extract_runtime(archive_path: Path, runtime: Path, *, architecture: str = "aarch64") -> None:
     """Extract install/ only, with links created last and no archive execution."""
+    selected = python_input.input_for_architecture(architecture)
     native.private_directory(runtime.parent)
     contents = read_regular_input(archive_path, label="standalone Linux CPython archive")
-    if hashlib.sha256(contents).hexdigest() != python_input.SOURCE_SHA256:
+    if hashlib.sha256(contents).hexdigest() != selected.source_sha256:
         raise ReleaseValidationError("standalone Linux CPython archive digest differs from its pin")
     runtime.mkdir(mode=0o700)
     require_case_sensitive(runtime)
@@ -125,10 +126,10 @@ def runtime_inventory(runtime: Path) -> dict[str, dict]:
                 raise ReleaseValidationError("Python runtime directory is not private")
             records[relative] = {"directory": True}
         elif stat.S_ISREG(info.st_mode) and stat.S_IMODE(info.st_mode) in {0o600, 0o700}:
-            raw = read_regular_input(path, label="Python runtime payload")
+            captured = native.file_facts(path, label="Python runtime payload")
             records[relative] = {
-                "sha256": hashlib.sha256(raw).hexdigest(),
-                "bytes": len(raw),
+                "sha256": captured.sha256,
+                "bytes": captured.byte_count,
                 "mode": stat.S_IMODE(info.st_mode),
             }
         else:
