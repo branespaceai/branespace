@@ -5799,6 +5799,63 @@ restriction was rechecked, and the container was stopped. No application release
 compatibility lock, private home, installed OS startup definition or live Core
 was modified. This is focused R&D evidence for a proposal, not release qualification.
 
+### Homebrew cask transition experiment — 2026-10-16 R&D
+
+Four grouped observations passed through 13 actual `brew install --cask`,
+`brew upgrade --cask` and `brew uninstall --cask` commands. The fixture captured
+installed Homebrew commit `cdc1ca503231b9a96da64526774915d913c3ec9f` and portable
+Ruby 4.0.7 into a separate temporary prefix. Each local ZIP contained two inert
+Python modules and a hook script; no Branespace application, home, startup entry,
+release selection or database was involved. The casks used current structured
+`*flight_steps` and a generic moved artifact, not legacy Ruby flight blocks.
+
+| Observation | Actual result |
+| --- | --- |
+| Upgrade without a runtime guard | A retained process loaded generation 1 before upgrade and generation 2 afterward. It also survived package removal with its resource file missing. |
+| Reject the new version's `preflight_steps` | Upgrade returned 1 and restored generation 1, but the target was already absent when the rejecting hook ran. Final rollback does not mean the old files stayed available throughout. |
+| Reject the installed version's `uninstall_preflight_steps` | Both upgrade and ordinary uninstall returned 1 before moving the old payload. Generation 1 remained present. |
+| Start after an idle check, before replacement | The old removal hook paused after its check; a new process started and loaded generation 1. Upgrade then completed, and that process loaded generation 2. |
+
+The findings fit the proposed single-action update experience: the normal manager
+command needs coordination before removal, with exclusion retained across the
+transition. A new-version install hook alone is too late, and an old-version idle
+check alone still races. The failed-install path also reran the old version's
+install hooks while restoring its payload; a future completion hook must not
+mistake that restoration for a successful update. These observations do not adopt
+the proposed coordination boundary or prove application work settlement.
+
+[Homebrew's current structured-hook documentation](https://docs.brew.sh/Cask-Cookbook#stanza-flight_steps)
+allows a failing `run` step to abort and describes its sandbox restrictions.
+The captured [upgrade implementation](https://github.com/Homebrew/brew/blob/cdc1ca503231b9a96da64526774915d913c3ec9f/Library/Homebrew/cask/upgrade.rb#L460)
+starts old-artifact removal before installing the new artifacts. Native sandbox
+access to Branespace's private coordinator, real signed `.app` behavior,
+other-user consumers, interruption and automatic restart still need product
+integration. The temporary prefix is Homebrew's nonstandard Tier 3 layout;
+this is hook-ordering evidence, not qualification of the supported installation.
+
+Sources, command logs, phase traces and `results.json` are retained under
+`/private/tmp/branespace-homebrew-updates-20261016`. The exact command was:
+
+```sh
+/Users/ivansivak/dev/projects/branespace/.venv/bin/python -B /private/tmp/branespace-homebrew-updates-20261016/rehearse.py
+```
+
+`rehearse.py` SHA-256 is
+`f97ec1fd977a9ab24c2379c6767729199ab9a8bc8113c33ed82166134491222f`;
+`prepare.py` SHA-256 is
+`df061ea60c2453d94bd119254337ee3eb3c2ccebe0d11acbdcf4efe4bf3711c0`.
+The initial attempt stopped before installation because the outer session sandbox
+prevented Homebrew's sandbox from starting. Its evidence remains in the sibling
+`branespace-homebrew-updates-20261016-attempt-1` directory. The native rerun passed.
+Homebrew fetched its public Core tap into the disposable prefix during upgrade;
+all fixture payloads were local, and no other package was installed. All four
+fixture payloads and their Caskroom registrations were absent after cleanup.
+The temporary Homebrew prefixes, downloaded tap, caches and working directories
+were then removed; sources, cask definitions, traces, logs and cleanup results
+remain available. The isolated Cellar contained no installed formulae.
+No live Homebrew configuration, Core instance, accepted ADR, release artifact or
+compatibility lock changed. No product suite or release qualification ran.
+
 ## Recovery prerequisites for normal updates — 2026-10-16 R&D
 
 This is an implementation inventory for the revised update proposal, not new
@@ -5912,7 +5969,9 @@ run. The live development home and Core process were untouched.
    package-update and uninstall coordination design remains explicitly unfinished.
    A two-UID native guard prototype now passes the five grouped checks above;
    the revised normal-update proposal above withdraws manual preparation and awaits
-   approval of automatic coordination and bounded storage admission.
+   approval of automatic coordination and bounded storage admission. Four native
+   Homebrew hook observations now establish removal/install ordering, rejection
+   behavior and the same check/start race; actual application integration remains.
 5. Provider-aware backup/recovery and updates respecting package-manager ownership.
 
 The first profile starts after OS login. A continuously available headless instance
