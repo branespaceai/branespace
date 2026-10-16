@@ -153,6 +153,7 @@ from branespace.data_layer.sqlite.relevance.queries.store import SQLiteRelevance
 from branespace.data_layer.sqlite.relevance.spatial_neighborhoods.store import (
     SQLiteSpatialCandidateReader,
 )
+from branespace.data_layer.sqlite.relevance.vectors.store import SQLiteMessageVectorStore
 from branespace.data_layer.sqlite.runtime.history import SQLiteHistoryReader
 from branespace.data_layer.sqlite.runtime.initialization import require_core_store_identity
 from branespace.data_layer.sqlite.runtime.provider_selection import require_selected_revision
@@ -391,6 +392,12 @@ class SQLiteConversationSession:
         )
         self.relevance_queries = SQLiteRelevanceQueryOperationStore(connection)
         self.relevance_messages = SQLiteMessageRelevanceSource(connection)
+        self.message_vectors = SQLiteMessageVectorStore(
+            connection,
+            self.transactions,
+            coordination=self.relevance_projections,
+            require_readable=self.require_coherent_read,
+        )
         self.spatial_candidates = SQLiteSpatialCandidateReader(connection, ownership=self.ownership)
         self.domain_record_changes = SQLiteDomainRecordRelevanceChangeStore(connection)
         self.feedback = SQLiteFeedbackStore(connection)
@@ -530,6 +537,7 @@ class SQLiteConversationSession:
             self.spatial_candidates,
             self.domain_records,
             self.structured_content,
+            self.message_vectors,
             self.managed_input_content,
             self.domain_record_changes,
             self.feedback,
@@ -647,6 +655,7 @@ class SQLiteConversationSession:
             self.spatial_candidates,
             self.domain_records,
             self.structured_content,
+            self.message_vectors,
             self.managed_input_content,
             self.domain_record_changes,
             self.feedback,

@@ -88,6 +88,7 @@ from branespace.data_layer.mysql.governance.permissions.scoped import (
 from branespace.data_layer.mysql.models.embedding_presets import (
     MySQLModelEmbeddingTargetPresetStore,
 )
+from branespace.data_layer.mysql.models.message_vectors import MySQLMessageVectorStore
 from branespace.data_layer.mysql.models.native_tool_checks import MySQLNativeToolCheckStore
 from branespace.data_layer.mysql.operational_failures.store import MySQLOperationalFailureStore
 from branespace.data_layer.mysql.relevance.domain_record_changes import (
@@ -368,6 +369,12 @@ class MySQLConversationSession:
         )
         self.relevance_queries = MySQLRelevanceQueryOperationStore(connection, self.transactions)
         self.relevance_messages = MySQLMessageRelevanceSource(connection)
+        self.message_vectors = MySQLMessageVectorStore(
+            connection,
+            self.transactions,
+            coordination=self.relevance_projections,
+            require_readable=self.require_coherent_read,
+        )
         self.spatial_candidates = MySQLSpatialCandidateReader(connection, ownership=self.ownership)
         self.domain_record_changes = MySQLDomainRecordRelevanceChangeStore(connection)
         self.feedback = MySQLFeedbackStore(connection, self.transactions)
@@ -498,6 +505,7 @@ class MySQLConversationSession:
             self.spatial_candidates,
             self.domain_records,
             self.structured_content,
+            self.message_vectors,
             self.managed_input_content,
             self.domain_record_changes,
             self.feedback,
@@ -601,6 +609,7 @@ class MySQLConversationSession:
             self.spatial_candidates,
             self.domain_records,
             self.structured_content,
+            self.message_vectors,
             self.managed_input_content,
             self.domain_record_changes,
             self.feedback,

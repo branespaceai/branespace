@@ -115,6 +115,7 @@ from branespace.data_layer.postgresql.governance.permissions.scoped import (
 from branespace.data_layer.postgresql.models.embedding_presets import (
     PostgreSQLModelEmbeddingTargetPresetStore,
 )
+from branespace.data_layer.postgresql.models.message_vectors import PostgreSQLMessageVectorStore
 from branespace.data_layer.postgresql.models.native_tool_checks import (
     PostgreSQLNativeToolCheckStore,
 )
@@ -435,6 +436,12 @@ class PostgreSQLConversationSession:
             connection, self.transactions
         )
         self.relevance_messages = PostgreSQLMessageRelevanceSource(connection)
+        self.message_vectors = PostgreSQLMessageVectorStore(
+            connection,
+            self.transactions,
+            coordination=self.relevance_projections,
+            require_readable=self.require_coherent_read,
+        )
         self.spatial_candidates = PostgreSQLSpatialCandidateReader(
             connection, ownership=self.ownership
         )
@@ -572,6 +579,7 @@ class PostgreSQLConversationSession:
             self.spatial_candidates,
             self.domain_records,
             self.structured_content,
+            self.message_vectors,
             self.managed_input_content,
             self.domain_record_changes,
             self.feedback,
@@ -677,6 +685,7 @@ class PostgreSQLConversationSession:
             self.spatial_candidates,
             self.domain_records,
             self.structured_content,
+            self.message_vectors,
             self.managed_input_content,
             self.domain_record_changes,
             self.feedback,

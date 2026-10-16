@@ -1,0 +1,133 @@
+"""Native message-vector persistence in the selected session's transaction.
+
+These bounded storage methods have no model, ranking, promotion or grant logic.
+"""
+
+from branespace.data_layer.relevance_vectors.records import (
+    SPACE_COLUMNS,
+    message_from_row,
+    require_page,
+    require_publication,
+    space_from_row,
+    space_values,
+)
+from branespace.data_layer.sqlserver.database.statements import execute, execute_many, row, rows
+from branespace.kernel.ports.relevance.message_vectors import MessageVectorStorageError
+
+
+class SQLServerMessageVectorStore:
+    def __init__(self, connection, transactions, *, coordination, require_readable):
+        self._connection, self._transactions = connection, transactions
+        self._coordination, self._require_readable = coordination, require_readable
+
+    def publish(self, *, job_id, vector_space, vectors, scope):
+        self._transactions.require_active_for_connection(scope, connection=self._connection)
+        record = self._coordination.get(job_id)
+        require_publication(job_id, vector_space, vectors, record)
+        with self._atomic():
+            self._retain_generation(job_id, vector_space)
+            # Read all source and existing vector facts in one bounded query.
+            # No message body or physical file is materialized.
+            markers = ",".join("%(" + str(i) + ")s" for i in range(2, len(vectors) + 2))
+            source_rows = self._rows(
+                "SELECT s.message_id,s.content_object_id,m.content_object_id AS stored_content_id,"
+                "v.vector_data FROM conversation_relevance_messages s "
+                "JOIN structured_content_references r ON r.brane_id=s.message_id "
+                "AND r.object_id=s.content_object_id "
+                "LEFT JOIN relevance_vector_message_versions m ON m.message_id=s.message_id "
+                "LEFT JOIN relevance_message_vectors v ON v.message_id=s.message_id "
+                "AND v.job_id=%(1)s WHERE s.eligible=1 AND s.message_id IN (" + markers + ")",
+                (job_id, *(item.message_id for item in vectors)),
+            )
+            sources = {item["message_id"]: item for item in source_rows}
+            if {key: row["content_object_id"] for key, row in sources.items()} != {
+                item.message_id: item.content_object_id.value for item in vectors
+            }:
+                raise MessageVectorStorageError("Exact eligible message content is unavailable.")
+            self._retain_vectors(job_id, vectors, sources)
+
+    def _retain_generation(self, job_id, vector_space):
+        existing = self._row(
+            "SELECT * FROM relevance_text_vector_spaces WHERE space_digest=%(1)s",
+            (vector_space.digest,),
+        )
+        if existing is None:
+            self._execute(
+                "INSERT INTO relevance_text_vector_spaces (space_digest,"
+                + ",".join(SPACE_COLUMNS)
+                + ") VALUES (%(1)s,%(2)s,%(3)s,%(4)s,%(5)s,%(6)s,%(7)s,%(8)s,%(9)s,%(10)s,%(11)s)",
+                space_values(vector_space),
+            )
+        elif space_from_row(existing) != vector_space:
+            raise MessageVectorStorageError("Stored vector space conflicts.")
+        existing = self._row(
+            "SELECT space_digest FROM relevance_message_vector_generations WHERE job_id=%(1)s",
+            (job_id,),
+        )
+        if existing is None:
+            self._execute(
+                "INSERT INTO relevance_message_vector_generations(job_id,space_digest) VALUES (%(1)s,%(2)s)",
+                (job_id, vector_space.digest),
+            )
+        elif existing["space_digest"] != vector_space.digest:
+            raise MessageVectorStorageError("Message vector generation conflicts.")
+
+    def _retain_vectors(self, job_id, vectors, sources):
+        versions, publications = [], []
+        for item in vectors:
+            existing = sources[item.message_id]
+            if existing["stored_content_id"] is None:
+                versions.append((item.message_id, item.content_object_id.value))
+            elif existing["stored_content_id"] != item.content_object_id.value:
+                raise MessageVectorStorageError("Message vector source version conflicts.")
+            if existing["vector_data"] is None:
+                publications.append((job_id, item.message_id, item.vector_f32le))
+            elif bytes(existing["vector_data"]) != item.vector_f32le:
+                raise MessageVectorStorageError("Message vector bytes conflict.")
+        self._execute_many(
+            "INSERT INTO relevance_vector_message_versions(message_id,content_object_id) VALUES (%(1)s,%(2)s)",
+            versions,
+        )
+        self._execute_many(
+            "INSERT INTO relevance_message_vectors(job_id,message_id,vector_data) VALUES (%(1)s,%(2)s,%(3)s)",
+            publications,
+        )
+
+    def read_page(self, *, job_id, after_message_id=None, limit=32):
+        self._require_readable()
+        require_page(job_id, after_message_id, limit)
+        descriptor = self._row(
+            "SELECT s.* FROM relevance_text_vector_spaces s "
+            "JOIN relevance_message_vector_generations g ON g.space_digest=s.space_digest WHERE g.job_id=%(1)s",
+            (job_id,),
+        )
+        if descriptor is None:
+            raise MessageVectorStorageError("Message vector generation is unavailable.")
+        vector_space = space_from_row(descriptor)
+        comparison = ">=" if after_message_id is None else ">"
+        values = self._rows(
+            "SELECT v.message_id,m.content_object_id,v.vector_data FROM relevance_message_vectors v "
+            "JOIN relevance_vector_message_versions m ON m.message_id=v.message_id "
+            "JOIN conversation_relevance_messages s ON s.message_id=m.message_id "
+            "AND s.content_object_id=m.content_object_id WHERE v.job_id=%(1)s AND s.eligible=1 "
+            "AND v.message_id"
+            + comparison
+            + "%(2)s ORDER BY v.message_id OFFSET 0 ROWS FETCH NEXT %(3)s ROWS ONLY",
+            (job_id, after_message_id or "00000000-0000-0000-0000-000000000000", limit),
+        )
+        return tuple(message_from_row(item, vector_space) for item in values)
+
+    def _row(self, statement, parameters):
+        return row(self._connection, statement, parameters)
+
+    def _rows(self, statement, parameters):
+        return rows(self._connection, statement, parameters)
+
+    def _execute(self, statement, parameters=None):
+        execute(self._connection, statement, parameters)
+
+    def _execute_many(self, statement, values):
+        execute_many(self._connection, statement, values)
+
+    def _atomic(self):
+        return self._transactions.savepoint()

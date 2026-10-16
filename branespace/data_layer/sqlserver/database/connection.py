@@ -130,7 +130,15 @@ _STRUCTURED_CONTENT_TABLES = frozenset(
         "managed_input_attachments",
     )
 )
-_SUBSTRATE_TABLES = _LEGACY_SUBSTRATE_TABLES | _STRUCTURED_CONTENT_TABLES
+_MESSAGE_VECTOR_TABLES = frozenset(
+    (
+        "relevance_text_vector_spaces",
+        "relevance_message_vector_generations",
+        "relevance_vector_message_versions",
+        "relevance_message_vectors",
+    )
+)
+_SUBSTRATE_TABLES = _LEGACY_SUBSTRATE_TABLES | _STRUCTURED_CONTENT_TABLES | _MESSAGE_VECTOR_TABLES
 
 _NAME = re.compile(r"[a-z][a-z0-9_]{0,63}")
 

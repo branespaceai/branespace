@@ -7,6 +7,7 @@ from importlib import resources
 
 from branespace.data_layer.mysql.database.connection import (
     _LEGACY_SUBSTRATE_TABLES,
+    _MESSAGE_VECTOR_TABLES,
     _STRUCTURED_CONTENT_TABLES,
 )
 from branespace.data_layer.mysql.database.statements import execute, rows
@@ -73,7 +74,10 @@ def load_migrations() -> tuple[MySQLMigration, ...]:
         for item in group.iterdir()
         if item.is_file() and item.name.endswith(".sql")
     }
-    if actual != {name + ".sql" for name in _SOURCES} | {"substrate/structured_content.sql"}:
+    if actual != {name + ".sql" for name in _SOURCES} | {
+        "substrate/structured_content.sql",
+        "relevance/message_vectors.sql",
+    }:
         raise CoreStorageUnavailable("MySQL migration resource inventory differs.")
     result = []
     for group, name in enumerate(_SOURCES, 1):
@@ -103,6 +107,22 @@ def load_migrations() -> tuple[MySQLMigration, ...]:
         result.append(
             MySQLMigration(
                 f"{len(_SOURCES) + 2:04d}.{index:04d}", "substrate/structured_content", statement
+            )
+        )
+    source = root.joinpath("relevance/message_vectors.sql").read_text(encoding="utf-8")
+    if not source or len(source.encode("utf-8")) > 1024 * 1024:
+        raise CoreStorageUnavailable("Message vector migration resource is invalid.")
+    statements = tuple(value.strip() for value in source.split("\n/\n") if value.strip())
+    for index, statement in enumerate(
+        (
+            *statements,
+            *change_tracking_statements(tables=_MESSAGE_VECTOR_TABLES, include_inventory=False),
+        ),
+        1,
+    ):
+        result.append(
+            MySQLMigration(
+                f"{len(_SOURCES) + 3:04d}.{index:04d}", "relevance/message_vectors", statement
             )
         )
     return tuple(result)

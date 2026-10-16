@@ -88,6 +88,7 @@ from branespace.data_layer.oracle.governance.permissions.scoped import (
 from branespace.data_layer.oracle.models.embedding_presets import (
     OracleModelEmbeddingTargetPresetStore,
 )
+from branespace.data_layer.oracle.models.message_vectors import OracleMessageVectorStore
 from branespace.data_layer.oracle.models.native_tool_checks import OracleNativeToolCheckStore
 from branespace.data_layer.oracle.operational_failures.store import OracleOperationalFailureStore
 from branespace.data_layer.oracle.relevance.domain_record_changes import (
@@ -376,6 +377,12 @@ class OracleConversationSession:
         )
         self.relevance_queries = OracleRelevanceQueryOperationStore(connection, self.transactions)
         self.relevance_messages = OracleMessageRelevanceSource(connection)
+        self.message_vectors = OracleMessageVectorStore(
+            connection,
+            self.transactions,
+            coordination=self.relevance_projections,
+            require_readable=self.require_coherent_read,
+        )
         self.spatial_candidates = OracleSpatialCandidateReader(connection, ownership=self.ownership)
         self.domain_record_changes = OracleDomainRecordRelevanceChangeStore(connection)
         self.feedback = OracleFeedbackStore(connection, self.transactions)
@@ -506,6 +513,7 @@ class OracleConversationSession:
             self.spatial_candidates,
             self.domain_records,
             self.structured_content,
+            self.message_vectors,
             self.managed_input_content,
             self.domain_record_changes,
             self.feedback,
@@ -609,6 +617,7 @@ class OracleConversationSession:
             self.spatial_candidates,
             self.domain_records,
             self.structured_content,
+            self.message_vectors,
             self.managed_input_content,
             self.domain_record_changes,
             self.feedback,

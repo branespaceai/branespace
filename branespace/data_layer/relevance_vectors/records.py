@@ -1,0 +1,109 @@
+"""Record encoding only: no driver, database selection, SQL or effect authority."""
+
+import math
+import struct
+
+from branespace.kernel.domain.models.model_embedding import ModelEmbeddingVectorSpace
+from branespace.kernel.domain.relevance.host_projection_jobs import (
+    RelevanceHostProjectionLifecycleState,
+)
+from branespace.kernel.domain.relevance.message_source import (
+    MESSAGE_SOURCE_AUTHORITY_ID,
+    MESSAGE_SOURCE_CORPUS_ID,
+    MESSAGE_SOURCE_PLUGIN_ID,
+)
+from branespace.kernel.domain.substrate.objects import ObjectId
+from branespace.kernel.ports.relevance.message_vectors import (
+    MessageVector,
+    MessageVectorStorageError,
+    require_message_vector_id,
+)
+
+SPACE_COLUMNS = (
+    "provider_id",
+    "provider_plugin_id",
+    "provider_artifact_digest",
+    "model_id",
+    "revision_kind",
+    "revision_id",
+    "dimensions",
+    "query_preprocessing_id",
+    "document_preprocessing_id",
+    "normalization",
+)
+
+
+def require_publication(job_id, vector_space, vectors, record):
+    require_message_vector_id(job_id)
+    if (
+        type(vector_space) is not ModelEmbeddingVectorSpace
+        or type(vectors) is not tuple
+        or not 1 <= len(vectors) <= 32
+        or any(type(item) is not MessageVector for item in vectors)
+        or len({item.message_id for item in vectors}) != len(vectors)
+        or record is None
+    ):
+        raise MessageVectorStorageError("Message vector publication is invalid.")
+    facts = record.authorization.payload
+    descriptor = record.ranking_descriptor
+    if (
+        facts["job_id"] != job_id
+        or facts["source_authority_id"] != MESSAGE_SOURCE_AUTHORITY_ID
+        or facts["source_corpus_id"] != MESSAGE_SOURCE_CORPUS_ID
+        or facts["source_plugin_id"] != MESSAGE_SOURCE_PLUGIN_ID
+        or descriptor.vector_space_digest != vector_space.digest
+        or descriptor.dimensions != vector_space.dimensions
+        or descriptor.normalization != vector_space.payload["normalization"]
+        or descriptor.metric != "cosine"
+        or len(record.facet_set.declarations) != 1
+        or record.facet_set.declarations[0].facet_id != "message.text"
+        or record.lifecycle_state is not RelevanceHostProjectionLifecycleState.ACTIVE
+    ):
+        raise MessageVectorStorageError("Message vector Job or space differs.")
+    for item in vectors:
+        require_vector_bytes(item.vector_f32le, vector_space)
+
+
+def require_vector_bytes(raw, vector_space):
+    if type(raw) is not bytes or len(raw) != vector_space.dimensions * 4:
+        raise MessageVectorStorageError("Message vector dimensions differ.")
+    values = struct.unpack("<" + str(vector_space.dimensions) + "f", raw)
+    squared = math.fsum(value * value for value in values)
+    if (
+        not all(math.isfinite(value) for value in values)
+        or squared == 0
+        or (vector_space.payload["normalization"] == "unit_l2" and abs(squared - 1) > 1e-4)
+    ):
+        raise MessageVectorStorageError("Message vector values are invalid.")
+
+
+def space_values(vector_space):
+    return (vector_space.digest, *(vector_space.payload[name] for name in SPACE_COLUMNS))
+
+
+def space_from_row(row):
+    result = ModelEmbeddingVectorSpace.from_payload(
+        {
+            "schema_id": "model.embed.vector_space.v1",
+            "encoding": "base64-f32le",
+            "distance_metric": "cosine",
+            **{name: row[name] for name in SPACE_COLUMNS},
+        }
+    )
+    if result.digest != row["space_digest"]:
+        raise MessageVectorStorageError("Stored vector space differs.")
+    return result
+
+
+def message_from_row(row, vector_space):
+    raw = bytes(row["vector_data"])
+    require_vector_bytes(raw, vector_space)
+    return MessageVector(row["message_id"], ObjectId(row["content_object_id"]), raw)
+
+
+def require_page(job_id, after_message_id, limit):
+    require_message_vector_id(job_id)
+    if after_message_id is not None:
+        require_message_vector_id(after_message_id)
+    if type(limit) is not int or not 1 <= limit <= 32:
+        raise MessageVectorStorageError("Message vector page bound is invalid.")

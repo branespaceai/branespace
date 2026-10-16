@@ -117,6 +117,38 @@ class PendingContentStorageCompositionTests(unittest.TestCase):
                     signature(getattr(adapter, operation)).bind(None, **arguments)
 
 
+class MessageVectorStorageCompositionTests(unittest.TestCase):
+    def test_native_vector_adapters_implement_the_same_engine_neutral_port(self):
+        from importlib import import_module
+
+        from branespace.kernel.ports.relevance.message_vectors import MessageVectorStore
+
+        calls = {
+            "publish": {"job_id": None, "vector_space": None, "vectors": (), "scope": None},
+            "read_page": {"job_id": None, "after_message_id": None, "limit": 32},
+        }
+        self.assertEqual(
+            {name for name in MessageVectorStore.__dict__ if not name.startswith("_")},
+            set(calls),
+        )
+        for engine, prefix in (
+            ("sqlite", "SQLite"),
+            ("postgresql", "PostgreSQL"),
+            ("oracle", "Oracle"),
+            ("mysql", "MySQL"),
+            ("sqlserver", "SQLServer"),
+        ):
+            module = "relevance.vectors.store" if engine == "sqlite" else "models.message_vectors"
+            implementation = getattr(
+                import_module(f"branespace.data_layer.{engine}.{module}"),
+                prefix + "MessageVectorStore",
+            )
+            for operation, arguments in calls.items():
+                with self.subTest(engine=engine, operation=operation):
+                    signature(getattr(MessageVectorStore, operation)).bind(None, **arguments)
+                    signature(getattr(implementation, operation)).bind(None, **arguments)
+
+
 class StartupStorageFactoryTests(unittest.TestCase):
     def test_factory_contract_and_implementations_exclude_private_host_dependencies(self):
         from importlib import import_module

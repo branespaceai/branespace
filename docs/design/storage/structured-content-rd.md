@@ -6,6 +6,10 @@ amendment to [ADR-175](../../adr/decisions/substrate/ADR-175-startup-selected-co
 The [ownership audit](ownership-audit.md) remains the baseline inventory for the
 full correction. The checkpoints below do not resolve its remaining splits.
 
+The subsequent [message-vector storage checkpoint](message-vector-storage-rd.md)
+adds native vector custody through the same selected-storage interfaces. It does
+not yet connect the relevance plugin or replace its private database workflow.
+
 Latest scope: fresh databases and a reset dev home. The owner explicitly removed
 legacy imports and backward compatibility from this pre-release correction.
 Historical migration/checksum observations below are evidence already gathered,

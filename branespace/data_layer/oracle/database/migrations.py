@@ -14,6 +14,7 @@ from oracledb import DatabaseError
 
 from branespace.data_layer.oracle.database.connection import (
     _LEGACY_SUBSTRATE_TABLES,
+    _MESSAGE_VECTOR_TABLES,
     _STRUCTURED_CONTENT_TABLES,
 )
 from branespace.data_layer.oracle.database.statements import execute, rows
@@ -76,7 +77,10 @@ def load_migrations() -> tuple[OracleMigration, ...]:
     whole; this is neither a SQL translator nor an arbitrary script executor.
     """
     root = resources.files("branespace.data_layer.oracle.migrations")
-    expected = {name + ".sql" for name in _SOURCES} | {"substrate/structured_content.sql"}
+    expected = {name + ".sql" for name in _SOURCES} | {
+        "substrate/structured_content.sql",
+        "relevance/message_vectors.sql",
+    }
     actual = {
         group.name + "/" + item.name
         for group in root.iterdir()
@@ -115,6 +119,18 @@ def load_migrations() -> tuple[OracleMigration, ...]:
         result.append(
             OracleMigration(
                 f"{len(_SOURCES) + 2:04d}.{index:04d}", "substrate/structured_content", statement
+            )
+        )
+    source = root.joinpath("relevance/message_vectors.sql").read_text(encoding="utf-8")
+    if not source or len(source.encode("utf-8")) > 1024 * 1024:
+        raise CoreStorageUnavailable("Message vector migration resource is invalid.")
+    statements = tuple(value.strip() for value in source.split("\n/\n") if value.strip())
+    for index, statement in enumerate(
+        (*statements, *change_tracking_statements(tables=_MESSAGE_VECTOR_TABLES)), 1
+    ):
+        result.append(
+            OracleMigration(
+                f"{len(_SOURCES) + 3:04d}.{index:04d}", "relevance/message_vectors", statement
             )
         )
     return tuple(result)

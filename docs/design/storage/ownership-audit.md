@@ -230,3 +230,12 @@ Engine checks pass; see the [pending-input checkpoint](structured-content-rd.md#
 for native coverage and recovery limits. No dev reset or live migration has
 occurred. Personal/scheduled command fields, business records, Memory/vectors and
 operation ledgers remain part of the unfinished correction.
+
+The next R&D slice adds a typed message-vector store to all five selected storage
+adapters, with native message/content/Job relationships, immutable facts and
+transactional bulk publication. Twelve shared cases passed on each of SQLite,
+PostgreSQL, Oracle and MySQL; SQL Server native execution remains unrun. This is
+storage custody, not a runtime cutover or ANN implementation. The relevance and
+Memory plugin splits above still require integration and removal. See the
+[message-vector checkpoint](message-vector-storage-rd.md) for exact scope and
+verification evidence.
