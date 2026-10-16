@@ -1,0 +1,229 @@
+"""Preparation failure boundaries and the fixed unsigned Windows image profile."""
+
+import hashlib
+import json
+import os
+import struct
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+from tools.release_foundation.errors import ReleaseValidationError
+from tools.web_shell.windows import launcher
+
+IMPORTS = b"\tDLL Name: KERNEL32.dll\n\tDLL Name: msvcrt.dll\n\tDLL Name: SHELL32.dll\n"
+SOURCE = Path(launcher.__file__).parent
+MANIFEST = (SOURCE / "BranespaceService.manifest").read_bytes()
+
+
+def fixture_image(manifest=MANIFEST):
+    image = bytearray(1536)
+    image[:2] = b"MZ"
+    struct.pack_into("<I", image, 0x3C, 0x80)
+    struct.pack_into("<4sHHIIIHH", image, 0x80, b"PE\0\0", 0x8664, 1, 0, 0, 0, 240, 0x22)
+    optional = 0x98
+    struct.pack_into("<H", image, optional, 0x20B)
+    struct.pack_into("<HH", image, optional + 68, 2, 0x160)
+    struct.pack_into("<I", image, optional + 108, 16)
+    struct.pack_into("<II", image, optional + 128, 0x1000, 1024)
+    struct.pack_into("<8sIIII", image, optional + 240, b".rsrc\0\0\0", 1024, 0x1000, 1024, 512)
+    for offset, identifier, target in ((0, 24, 0x80000018), (24, 1, 0x80000030), (48, 1033, 72)):
+        struct.pack_into("<HHII", image, 512 + offset + 12, 0, 1, identifier, target)
+    struct.pack_into("<IIII", image, 512 + 72, 0x1058, len(manifest), 0, 0)
+    image[600 : 600 + len(manifest)] = manifest
+    return bytes(image)
+
+
+class WindowsLauncherImageTests(unittest.TestCase):
+    def inspect(self, image, manifest=MANIFEST, report=IMPORTS):
+        return launcher.inspect_image(image, manifest=manifest, imports_report=report)
+
+    def test_exact_gui_image_with_one_non_elevating_manifest(self):
+        result = self.inspect(fixture_image())
+        self.assertEqual(result["architecture"], "x86_64")
+        self.assertEqual(result["subsystem"], "windows_gui")
+        self.assertEqual(result["requested_execution_level"], "asInvoker")
+        self.assertIs(result["ui_access"], False)
+        self.assertEqual(result["manifest_sha256"], hashlib.sha256(MANIFEST).hexdigest())
+
+    def test_rejects_wrong_headers_flags_and_extra_directories(self):
+        cases = (
+            (0x3C, "<I", 0xFFFFFFFF),
+            (0x84, "<H", 0x14C),
+            (0x86, "<H", 0),
+            (0x86, "<H", 97),
+            (0x88, "<I", 1234),
+            (0x94, "<H", 224),
+            (0x96, "<H", 0x2022),
+            (0x98, "<H", 0x10B),
+            (0x98 + 68, "<H", 3),
+            (0x98 + 70, "<H", 0x140),
+            (0x98 + 70, "<H", 0x60),
+            (0x98 + 108, "<I", 2),
+            (0x98 + 112 + 4 * 8, "<I", 1),
+            (0x98 + 112 + 13 * 8, "<I", 1),
+        )
+        for offset, format, value in cases:
+            with self.subTest(offset=offset, value=value):
+                image = bytearray(fixture_image())
+                struct.pack_into(format, image, offset, value)
+                with self.assertRaises(ReleaseValidationError):
+                    self.inspect(bytes(image))
+
+    def test_rejects_truncated_or_ambiguous_manifest_resources(self):
+        cases = (
+            (0x98 + 128, 0xFFFFFFF0),
+            (0x98 + 132, 65537),
+            (0x98 + 240 + 20, 1535),
+            (512 + 16, 23),
+            (512 + 20, 0x8000FFFF),
+            (512 + 40, 2),
+            (512 + 68, 0x80000048),
+            (512 + 72, 0xFFFFFFF0),
+            (512 + 76, 16385),
+            (512 + 84, 1),
+        )
+        for offset, value in cases:
+            with self.subTest(offset=offset, value=value):
+                image = bytearray(fixture_image())
+                struct.pack_into("<I", image, offset, value)
+                with self.assertRaises(ReleaseValidationError):
+                    self.inspect(bytes(image))
+        for truncated in (b"", b"MZ", fixture_image()[:512], fixture_image()[:800]):
+            with self.assertRaises(ReleaseValidationError):
+                self.inspect(truncated)
+
+    def test_manifest_must_match_and_cannot_request_elevation_or_ui_access(self):
+        with self.assertRaises(ReleaseValidationError):
+            self.inspect(fixture_image(), manifest=MANIFEST + b"\n")
+        for manifest in (
+            MANIFEST.replace(b"asInvoker", b"requireAdministrator"),
+            MANIFEST.replace(b'uiAccess="false"', b'uiAccess="true"'),
+            MANIFEST.replace(b'processorArchitecture="amd64"', b'processorArchitecture="x86"'),
+            b"<!DOCTYPE assembly>" + MANIFEST,
+            MANIFEST.replace(b"<assembly ", b"<incorrect ").replace(
+                b"</assembly>", b"</incorrect>"
+            ),
+            MANIFEST.replace(b'manifestVersion="1.0"', b'manifestVersion="2.0"'),
+        ):
+            with (
+                self.subTest(manifest=hashlib.sha256(manifest).hexdigest()),
+                self.assertRaises(ReleaseValidationError),
+            ):
+                self.inspect(fixture_image(manifest), manifest=manifest)
+
+    def test_native_dependency_inventory_is_closed(self):
+        for report in (
+            b"",
+            IMPORTS + b"DLL Name: unexpected.dll\n",
+            IMPORTS.replace(b"msvcrt.dll", b"KERNEL32.dll"),
+            IMPORTS + b"\xff",
+        ):
+            with self.assertRaises(ReleaseValidationError):
+                self.inspect(fixture_image(), report=report)
+
+
+@unittest.skipUnless(os.name == "posix", "Preparation requires the POSIX builder publication path")
+class WindowsLauncherPreparationTests(unittest.TestCase):
+    def setUp(self):
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.root = Path(temporary.name).resolve()
+        self.workspace = self.root / "workspace"
+        self.output = self.root / "prepared"
+        self.calls = []
+
+    def run_step(self, command, *, workspace, label, timeout):
+        self.calls.append((command, label, timeout))
+        if label.endswith("-version"):
+            return b"fixture compiler version\n"
+        if label == "compile-launcher":
+            (workspace / "BranespaceService.exe").write_bytes(fixture_image())
+        return IMPORTS if label == "inspect-image" else b""
+
+    def prepare(self):
+        with (
+            patch.object(launcher.platform, "system", return_value="Linux"),
+            patch.object(launcher, "run_step", side_effect=self.run_step),
+        ):
+            return launcher.prepare_launcher(workspace=self.workspace, output=self.output)
+
+    def test_publishes_exact_inputs_image_and_explicit_unqualified_record(self):
+        record = self.prepare()
+        self.assertIs(record["release_qualified"], False)
+        self.assertIs(record["publication_eligible"], False)
+        self.assertIs(record["signed"], False)
+        self.assertEqual(json.loads((self.output / "preparation.json").read_bytes()), record)
+        image = (self.output / "BranespaceService.exe").read_bytes()
+        self.assertEqual(image, fixture_image())
+        self.assertEqual(record["image"]["sha256"], hashlib.sha256(image).hexdigest())
+        for name, facts in record["sources"].items():
+            captured = (self.workspace / name).read_bytes()
+            self.assertEqual(captured, (SOURCE / name).read_bytes())
+            self.assertEqual(
+                facts, {"sha256": hashlib.sha256(captured).hexdigest(), "bytes": len(captured)}
+            )
+        self.assertEqual(
+            json.loads((self.workspace / "progress.json").read_text()),
+            {"phase": "complete", "state": "passed"},
+        )
+        self.assertTrue(all(Path(c[0][0]).is_absolute() and c[2] <= 120 for c in self.calls))
+
+    def test_existing_result_is_never_overwritten(self):
+        self.output.mkdir()
+        (self.output / "keep").write_text("retained")
+        with self.assertRaises(ReleaseValidationError):
+            self.prepare()
+        self.assertEqual((self.output / "keep").read_text(), "retained")
+        self.assertFalse(self.workspace.exists())
+        self.assertEqual(self.calls, [])
+
+    def test_compiler_failure_preserves_captured_inputs_and_never_publishes(self):
+        with (
+            patch.object(launcher.platform, "system", return_value="Linux"),
+            patch.object(
+                launcher, "run_step", side_effect=ReleaseValidationError("fixture failure")
+            ),
+            self.assertRaises(ReleaseValidationError),
+        ):
+            launcher.prepare_launcher(workspace=self.workspace, output=self.output)
+        self.assertFalse(self.output.exists())
+        self.assertEqual((self.workspace / "BranespaceService.manifest").read_bytes(), MANIFEST)
+        self.assertEqual(
+            json.loads((self.workspace / "failure.json").read_text()),
+            {"error_type": "ReleaseValidationError"},
+        )
+
+    def test_failed_image_inspection_never_publishes(self):
+        with (
+            patch.object(
+                launcher, "inspect_image", side_effect=ReleaseValidationError("invalid image")
+            ),
+            self.assertRaises(ReleaseValidationError),
+        ):
+            self.prepare()
+        self.assertFalse(self.output.exists())
+        self.assertTrue((self.workspace / "BranespaceService.exe").is_file())
+        self.assertTrue((self.workspace / "failure.json").is_file())
+
+    def test_target_appearing_at_publication_is_retained(self):
+        original = launcher.publish_directory_no_replace
+
+        def raced(stage, output):
+            output.mkdir()
+            (output / "keep").write_text("concurrent output")
+            return original(stage, output)
+
+        with (
+            patch.object(launcher, "publish_directory_no_replace", side_effect=raced),
+            self.assertRaises(ReleaseValidationError),
+        ):
+            self.prepare()
+        self.assertEqual(list(self.output.iterdir()), [self.output / "keep"])
+        self.assertEqual((self.output / "keep").read_text(), "concurrent output")
+        self.assertTrue((self.workspace / "failure.json").is_file())
+
+
+if __name__ == "__main__":
+    unittest.main()

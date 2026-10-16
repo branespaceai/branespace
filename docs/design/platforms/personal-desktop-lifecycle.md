@@ -5971,3 +5971,23 @@ service/task, IIS/MSSQL installation, live development home or primary checkout 
 changed. Actual composition, native task-definition verification, full CodexBuddy
 login, reboot, GUI onboarding and packaging/signing remain open. This source
 candidate is not an operational Windows startup claim or release qualification.
+
+
+## Windows launcher preparation command — 2026-10-16 R&D
+
+The [Windows launcher guide](../../../tools/web_shell/windows/README.md#automated-preparation)
+now provides a bounded, offline preparation command with captured source inputs,
+actual image/manifest checks, retained diagnostics and atomic no-replace output.
+Its real compiler result is byte-identical to the launcher already tested on the
+Windows VM. Ten new preparation cases pass on macOS and Linux, the local portable
+encoder case passes, and two native CLI failure probes pass. Five Windows runtime
+cases were not rerun; combined runner/task/login, complete app assembly and signing
+remain open. No C launcher or runtime authority changed.
+
+The new test module is registered and the saved test inventory is reconciled with
+current discovery, including three previously uncounted cases. This is discovery,
+not execution of the full suite. The affected launcher and delivery-test directories
+satisfy the structural limits. The pre-existing oversized `tools/repository/test-tiers.toml`
+is now 1,692 lines and remains outside the 1,000-line budget; no structural exception
+was introduced or full-repository compliance claimed. Its separate structural
+remediation and exhaustive/release qualification remain outstanding.

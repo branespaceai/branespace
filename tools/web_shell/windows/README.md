@@ -103,3 +103,58 @@ Write-Output ('BRANESPACE_QUIET_PROBE_EXIT=' + $probeProcess.ExitCode)
 Primary API references: [process creation flags](https://learn.microsoft.com/en-us/windows/win32/procthread/process-creation-flags),
 [explicit handles and atomic job assignment](https://learn.microsoft.com/en-us/windows/win32/api/processthreadsapi/nf-processthreadsapi-updateprocthreadattribute),
 and [job lifetime semantics](https://learn.microsoft.com/en-us/windows/win32/procthread/job-objects).
+
+
+## Automated preparation
+
+The R&D preparation command now captures the four native input files and its
+own Python source, compiles in a new private workspace, inspects the actual image
+and publishes `BranespaceService.exe` with `preparation.json` into a separate new
+directory. Run from the repository root on the Linux builder with the distribution's
+`/usr/bin/x86_64-w64-mingw32-{gcc,windres,objdump}` installed:
+
+```sh
+mkdir -m 700 /tmp/branespace-launcher-rnd
+python -B -m tools.web_shell.windows.launcher \
+  --workspace /tmp/branespace-launcher-rnd/build \
+  --output /tmp/branespace-launcher-rnd/prepared
+```
+
+The command downloads nothing and runs no Windows executable. It records source
+hashes, compiler version observations, the executable hash and inspected image
+facts. The record expressly remains unsigned, ineligible for publication and
+unqualified; it is not a complete toolchain lock or an application release.
+Each compiler/inspection step has a deadline of at most 120 seconds. Progress,
+logs and source copies stay in the workspace. An existing output is never replaced;
+failed or unconfirmed publication preserves evidence for inspection rather than
+retrying or reporting success.
+
+Checks require the x64 GUI image, the expected address/protection flags, exactly
+the existing three system imports and one embedded type-24, ID-1 manifest matching
+the captured input. Its manifest must request `asInvoker` without UI access.
+These are checks of a locally built image under the
+[PE format](https://learn.microsoft.com/en-us/windows/win32/debug/pe-format) and
+[application manifest](https://learn.microsoft.com/en-us/windows/win32/sbscs/application-manifests)
+formats, not publisher authentication or proof of Windows execution.
+
+On 2026-10-16 the actual offline preparation command produced 129,597 bytes with
+SHA-256 `dbd21a940d9d70cd6bc80af65c034d59aacc8f56c439f1af6cd5ce794d3a1f37`,
+byte-for-byte identical to the previously native-tested launcher above. The final
+preparation-record digest was
+`bc3f1f9ee53140edacec3dceb55cbdf1c7c3547ce7c74c1a5c4b7c0bacb39fdd`.
+The ten new preparation tests passed on macOS and the actual Linux builder. The
+combined local command also passed the existing portable encoder case, with five
+Windows-only cases skipped:
+
+```sh
+python -B -m unittest tests.unit.release.web_shell_delivery.test_windows_launcher_build tests.unit.release.web_shell_delivery.test_windows_quiet_launcher -q
+```
+
+Two real CLI failure probes passed: a destination conflict preserved every output
+byte, and an injected compiler failure retained its diagnostic log and failed
+progress record while publishing no output. The copied source was restored after
+that disposable failure. A review correction also rejects an invalid manifest root
+or version. Evidence remains under
+`/private/tmp/branespace-windows-launcher-command-20261016/native`; the owned
+builder was stopped. This step did not exercise a new Windows process, Task
+Scheduler, complete application assembly, signing, login or reboot.
