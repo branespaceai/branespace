@@ -16,6 +16,7 @@ from branespace.kernel.domain.governance.http_command_authority import (
 from branespace.kernel.domain.substrate.json_values import JsonValueValidationError
 from branespace.surfaces.http.application.dependencies import get_http_services
 from branespace.surfaces.http.application.services import HttpServices
+from branespace.surfaces.http.application.update_admission import update_continuation
 from branespace.surfaces.http.features.governance.local_access.contracts import (
     BrowserBindingEndpoint,
     BrowserBindingHttpProjection,
@@ -97,6 +98,7 @@ async def complete_registration(
 
 
 @router.post("/api/v2/shell/browser-bindings/{binding_id}/renewal-challenges")
+@update_continuation
 async def create_renewal_challenge(
     binding_id: str,
     request: Request,
@@ -116,6 +118,7 @@ async def create_renewal_challenge(
 
 
 @router.post("/api/v2/shell/browser-bindings/{binding_id}/renewals")
+@update_continuation
 async def complete_renewal(
     binding_id: str,
     request: Request,

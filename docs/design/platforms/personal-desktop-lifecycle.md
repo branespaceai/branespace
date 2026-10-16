@@ -6628,3 +6628,39 @@ previous tool/steering failures and the architecture length check remain open.
 No release qualification, live development-home mutation or native Windows test
 was performed. Debugging the owner's renewed semantic-space timeout takes
 priority before the next update-composition slice.
+
+
+## HTTP update intake — R&D 2026-10-16
+
+**Status: personal HTTP admission implemented; whole-instance normal updates
+remain incomplete.** New commands and OAuth callbacks are refused before body
+parsing during the reversible hold. Existing authenticated approval, cancellation,
+browser renewal and presenter controls remain available. Finite requests retain
+custody across caller cancellation until response middleware and runtime-rollover
+finalization finish. The coordinator can atomically seal intake only between
+finite requests. Passive streams keep their ordinary drain and disclosure checks;
+they do not indefinitely prevent update preparation. Shutdown stays irreversible.
+
+A real response-finalizer regression exposed premature idle in the initial
+route-only implementation and passes after moving custody around response
+handling. The disposable selected-SQLite queue proof refuses a new prompt without
+durable changes, executes it once after deliberate resume, and retains that result
+after restart. The scheduled model/tool/model proof completes existing consent
+while another schedule command is refused. Across focused checks, 34 distinct
+product tests and 30 architecture tests passed. Two pre-existing architecture
+checks also fail on base `8f3bde60`: restart-route command-policy imports and eight
+missing entries in the mutating-route inventory. These remain open.
+
+Ruff, formatting, diff whitespace and seven affected source/test structure scopes
+pass. Discovery validates 19,302 tests in 1,652 modules, including 11 added tests;
+exhaustive suites were not run. The existing test-tier inventory length violation
+remains unchanged. Exact commands, the corrected test-path invocation, failure
+evidence and limitations are in
+`/private/tmp/branespace-http-update-evidence-20261016.md`.
+
+HTTP settlement is not proof that Runs, external effects, plugin operations or
+storage have settled. Other HTTP app variants and background workers still need
+coordination before native replacement, compatible storage admission and restart.
+No live development-home mutation, native Windows test, release qualification or
+public release occurred. The Semantic Space correction is separately committed
+in the development checkout; its owner's post-restart observation is pending.

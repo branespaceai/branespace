@@ -13,6 +13,10 @@ from starlette.concurrency import run_in_threadpool
 
 from branespace.surfaces.http.application.dependencies import get_http_services
 from branespace.surfaces.http.application.services import HttpRequestDrainSignal, HttpServices
+from branespace.surfaces.http.application.update_admission import (
+    update_continuation,
+    update_observation,
+)
 from branespace.surfaces.http.features.agents.agent_sessions.contracts import (
     AgentSessionActivityProjection,
     AgentSessionAttachmentSelection,
@@ -92,6 +96,7 @@ async def list_agent_sessions(
 
 
 @router.get("/corpus-revision", response_model=AgentSessionCorpusRevisionResponse)
+@update_observation
 async def wait_for_agent_session_corpus_revision(
     request: Request,
     services: Annotated[HttpServices, Depends(get_http_services)],
@@ -342,6 +347,7 @@ async def get_agent_session(
 
 
 @router.get("/{session_id}/stream")
+@update_observation
 async def stream_agent_session(
     session_id: str,
     request: Request,
@@ -599,6 +605,7 @@ async def submit_agent_session_turn(
     "/{session_id}/turns/{turn_id}/cancel",
     response_model=AgentSessionTurnCancellationResponse,
 )
+@update_continuation
 async def cancel_agent_session_turn(
     session_id: str,
     turn_id: str,

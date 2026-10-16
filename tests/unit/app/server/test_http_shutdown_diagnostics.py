@@ -229,7 +229,11 @@ class HttpShutdownDiagnosticsTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(entered.is_set())
         self.assertIn("response_started=True response_completed=False", logged.output[0])
 
-    def test_diagnostics_wrap_response_middleware_inside_runtime_rollover(self):
+    def test_update_custody_retains_rollover_and_diagnostics_observe_caller(self):
+        from branespace.surfaces.http.application.update_admission import (
+            HttpUpdateAdmissionMiddleware,
+        )
+
         signal = asyncio.Event()
         app = create_asgi_app(
             services=HttpServices(status_service=Mock(), request_drain_signal=signal)
@@ -237,12 +241,13 @@ class HttpShutdownDiagnosticsTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(
             [item.cls for item in app.user_middleware],
             [
-                RuntimeRolloverAfterResponseMiddleware,
                 HttpShutdownDiagnosticsMiddleware,
+                HttpUpdateAdmissionMiddleware,
+                RuntimeRolloverAfterResponseMiddleware,
                 BaseHTTPMiddleware,
             ],
         )
-        self.assertIs(app.user_middleware[1].kwargs["request_drain_signal"], signal)
+        self.assertIs(app.user_middleware[0].kwargs["request_drain_signal"], signal)
 
 
 class HttpShutdownDeadlineTests(unittest.TestCase):
@@ -373,3 +378,312 @@ def _stop_fault_child(process: subprocess.Popen) -> None:
         except subprocess.TimeoutExpired:
             process.kill()
     process.communicate(timeout=1)
+
+
+class HttpUpdateAdmissionTests(unittest.IsolatedAsyncioTestCase):
+    def setUp(self):
+        from branespace.surfaces.http.application.update_admission import HttpUpdateAdmission
+
+        self.gate = HttpUpdateAdmission()
+
+    async def request(self, handler, *, method="POST", role=None, send=None):
+        from branespace.surfaces.http.application.update_admission import _UpdateRoute
+
+        sent = []
+
+        async def receive():
+            raise AssertionError("The held request body must not be consumed.")
+
+        async def capture(message):
+            sent.append(message)
+            if send is not None:
+                await send(message)
+
+        await _UpdateRoute(handler, self.gate, role)(
+            {"type": "http", "method": method, "headers": [], "path": "/synthetic"},
+            receive,
+            capture,
+        )
+        return sent
+
+    async def response(self, scope, receive, send):
+        await send({"type": "http.response.start", "status": 200, "headers": []})
+        await send({"type": "http.response.body", "body": b"ok"})
+
+    async def test_pause_rejects_new_work_before_input_but_preserves_controls_and_resume(self):
+        calls = []
+
+        async def handler(*args):
+            calls.append(True)
+            await self.response(*args)
+
+        hold = self.gate.pause_for_update()
+        denied = await self.request(handler)
+        self.assertEqual(denied[0]["status"], 503)
+        self.assertEqual(json.loads(denied[-1]["body"])["code"], "runtime_update_pending")
+        self.assertIn((b"cache-control", b"no-store"), denied[0]["headers"])
+        self.assertEqual(calls, [])
+        for method, role in (("GET", None), ("POST", "continuation")):
+            allowed = await self.request(handler, method=method, role=role)
+            self.assertEqual(allowed[0]["status"], 200)
+        self.assertEqual(len(calls), 2)
+        self.assertTrue(self.gate.seal_for_update(hold))
+        self.assertEqual((await self.request(handler, method="GET"))[0]["status"], 503)
+        self.assertEqual((await self.request(handler, role="continuation"))[0]["status"], 503)
+        self.gate.resume_after_update(hold)
+        self.assertEqual((await self.request(handler))[0]["status"], 200)
+        self.assertEqual(len(calls), 3)
+
+    async def test_pending_handler_and_response_send_remain_busy_until_return(self):
+        entered, released, sending, sent = (asyncio.Event() for _ in range(4))
+
+        async def handler(*args):
+            entered.set()
+            await released.wait()
+            await self.response(*args)
+
+        async def delayed_send(message):
+            if message["type"] == "http.response.body":
+                sending.set()
+                await sent.wait()
+
+        request = asyncio.create_task(self.request(handler, send=delayed_send))
+        await asyncio.wait_for(entered.wait(), 1)
+        hold = self.gate.pause_for_update()
+        self.assertFalse(self.gate.update_pause_settled(hold))
+        self.assertFalse(self.gate.seal_for_update(hold))
+        released.set()
+        await asyncio.wait_for(sending.wait(), 1)
+        self.assertFalse(self.gate.seal_for_update(hold))
+        sent.set()
+        await asyncio.wait_for(request, 1)
+        self.assertTrue(self.gate.seal_for_update(hold))
+
+    async def test_caller_cancellation_retains_actual_mutation_through_completion(self):
+        errors = []
+        loop = asyncio.get_running_loop()
+        previous = loop.get_exception_handler()
+        self.addCleanup(loop.set_exception_handler, previous)
+        loop.set_exception_handler(lambda _loop, context: errors.append(context))
+        for fails in (False, True):
+            with self.subTest(fails=fails):
+                entered, released = asyncio.Event(), asyncio.Event()
+
+                async def handler(*args, entered=entered, released=released, fails=fails):
+                    entered.set()
+                    await released.wait()
+                    if fails:
+                        raise RuntimeError("synthetic-late-failure")
+                    await self.response(*args)
+
+                request = asyncio.create_task(self.request(handler))
+                await asyncio.wait_for(entered.wait(), 1)
+                hold = self.gate.pause_for_update()
+                retained = next(iter(self.gate._tasks.values()))
+                request.cancel()
+                with self.assertRaises(asyncio.CancelledError):
+                    await request
+                self.assertFalse(retained.cancelled())
+                self.assertFalse(self.gate.update_pause_settled(hold))
+                self.assertFalse(self.gate.seal_for_update(hold))
+                released.set()
+                if fails:
+                    with self.assertRaisesRegex(RuntimeError, "synthetic-late-failure"):
+                        await asyncio.wait_for(retained, 1)
+                else:
+                    await asyncio.wait_for(retained, 1)
+                await asyncio.sleep(0)
+                self.assertTrue(self.gate.seal_for_update(hold))
+                self.assertEqual(self.gate._tasks, {})
+                self.assertEqual(errors, [])
+                self.gate.resume_after_update(hold)
+
+    async def test_passive_observation_does_not_hold_update_but_new_stream_is_fenced_at_seal(self):
+        entered, released = asyncio.Event(), asyncio.Event()
+
+        async def observe(*args):
+            entered.set()
+            await released.wait()
+            await self.response(*args)
+
+        request = asyncio.create_task(self.request(observe, method="GET", role="observation"))
+        await asyncio.wait_for(entered.wait(), 1)
+        hold = self.gate.pause_for_update()
+        self.assertTrue(self.gate.update_pause_settled(hold))
+        self.assertTrue(self.gate.seal_for_update(hold))
+        denied = await self.request(observe, method="GET", role="observation")
+        self.assertEqual(denied[0]["status"], 503)
+        released.set()
+        await asyncio.wait_for(request, 1)
+
+    async def test_get_effect_callback_is_new_work_and_failures_release_http_custody(self):
+        hold = self.gate.pause_for_update()
+        denied = await self.request(self.response, method="GET", role="new_work")
+        self.assertEqual(denied[0]["status"], 503)
+        self.gate.resume_after_update(hold)
+
+        async def fails(*_args):
+            raise RuntimeError("synthetic-handler-failure")
+
+        with self.assertRaisesRegex(RuntimeError, "synthetic-handler-failure"):
+            await self.request(fails)
+        hold = self.gate.pause_for_update()
+        self.assertTrue(self.gate.seal_for_update(hold))
+
+    async def test_response_finalizer_remains_owned_before_update_can_seal(self):
+        from fastapi import FastAPI
+
+        from branespace.surfaces.http.application.update_admission import bind_http_update_admission
+
+        entered, released = asyncio.Event(), asyncio.Event()
+
+        class Finalizer:
+            def __init__(self, app):
+                self.app = app
+
+            async def __call__(self, scope, receive, send):
+                await self.app(scope, receive, send)
+                entered.set()
+                await released.wait()
+
+        app = FastAPI()
+
+        @app.get("/synthetic")
+        async def result(request: Request):
+            arm_runtime_rollover_after_response(request.scope)
+            return {"ok": True}
+
+        rollovers = []
+        app.add_middleware(Finalizer)
+        app.add_middleware(
+            RuntimeRolloverAfterResponseMiddleware, requester=lambda: rollovers.append(True)
+        )
+        bind_http_update_admission(app, self.gate)
+
+        async def receive():
+            return {"type": "http.request", "body": b"", "more_body": False}
+
+        async def send(message):
+            pass
+
+        scope = dict(
+            type="http",
+            asgi={"version": "3.0"},
+            http_version="1.1",
+            method="GET",
+            path="/synthetic",
+            raw_path=b"/synthetic",
+            root_path="",
+            query_string=b"",
+            headers=[],
+            scheme="http",
+            server=("testserver", 80),
+            client=("local", 1),
+        )
+        request = asyncio.create_task(app(scope, receive, send))
+        retained = None
+        try:
+            await asyncio.wait_for(entered.wait(), 1)
+            hold = self.gate.pause_for_update()
+            self.assertFalse(self.gate.update_pause_settled(hold))
+            self.assertFalse(self.gate.seal_for_update(hold))
+            retained = next(iter(self.gate._tasks.values()))
+            request.cancel()
+            with self.assertRaises(asyncio.CancelledError):
+                await request
+            self.assertFalse(retained.cancelled())
+            self.assertFalse(self.gate.seal_for_update(hold))
+            self.assertEqual(rollovers, [])
+        finally:
+            released.set()
+            if not request.done():
+                await asyncio.wait_for(request, 1)
+            if retained is not None:
+                await asyncio.wait_for(retained, 1)
+        self.assertEqual(rollovers, [True])
+        self.assertTrue(self.gate.seal_for_update(hold))
+
+    async def test_holds_are_exact_and_close_cannot_be_reversed(self):
+        from branespace.surfaces.http.application.update_admission import (
+            HttpUpdateAdmission,
+            HttpUpdateAdmissionUnavailable,
+        )
+
+        hold = self.gate.pause_for_update()
+        other = HttpUpdateAdmission().pause_for_update()
+        for invalid in (None, other, object()):
+            for call in (
+                self.gate.resume_after_update,
+                self.gate.seal_for_update,
+                self.gate.update_pause_settled,
+            ):
+                with self.assertRaises(HttpUpdateAdmissionUnavailable):
+                    call(invalid)
+        with self.assertRaises(HttpUpdateAdmissionUnavailable):
+            self.gate.pause_for_update()
+        self.gate.resume_after_update(hold)
+        later = self.gate.pause_for_update()
+        with self.assertRaises(HttpUpdateAdmissionUnavailable):
+            self.gate.resume_after_update(hold)
+        self.gate.close()
+        for call in (
+            self.gate.resume_after_update,
+            self.gate.seal_for_update,
+            self.gate.update_pause_settled,
+        ):
+            with self.assertRaises(HttpUpdateAdmissionUnavailable):
+                call(later)
+        self.assertEqual((await self.request(self.response, method="GET"))[0]["status"], 503)
+
+
+class HttpUpdateRouteBindingTests(unittest.TestCase):
+    def test_real_routes_preserve_authorization_and_reject_new_work_and_oauth_callbacks(self):
+        from fastapi.testclient import TestClient
+
+        from tests.support.http.fakes import FakeAuthorityVerifier
+
+        app = create_asgi_app(
+            services=HttpServices(
+                status_service=StaticStatusService(KernelStatus(checks=())),
+                local_http_command_authority_verifier=FakeAuthorityVerifier(allowed=False),
+            )
+        )
+        with TestClient(app) as client:
+            path = "/api/v1/agent-sessions/synthetic/turns/synthetic/cancel"
+            before = client.post(path, json={})
+            gate = app.state.http_update_admission
+            hold = gate.pause_for_update()
+            after = client.post(path, json={})
+            self.assertEqual((after.status_code, after.json()), (before.status_code, before.json()))
+            self.assertEqual(after.status_code, 401)
+            for method, path in (
+                ("POST", "/api/v1/agent-sessions"),
+                ("GET", "/api/v1/oauth/callback"),
+            ):
+                response = client.request(
+                    method, path, headers={"Branespace-Update-Role": "continuation"}
+                )
+                self.assertEqual(response.status_code, 503, response.text)
+                self.assertEqual(response.json()["code"], "runtime_update_pending")
+            gate.resume_after_update(hold)
+        with self.assertRaises(RuntimeError):
+            gate.pause_for_update()
+
+    def test_mutating_observation_route_is_rejected_at_composition(self):
+        from fastapi import FastAPI
+
+        from branespace.surfaces.http.application.update_admission import (
+            HttpUpdateAdmission,
+            bind_http_update_admission,
+            update_observation,
+        )
+
+        app = FastAPI()
+
+        @app.post("/unsafe")
+        @update_observation
+        async def invalid():
+            return {}
+
+        with self.assertRaisesRegex(ValueError, "read-only"):
+            bind_http_update_admission(app, HttpUpdateAdmission())

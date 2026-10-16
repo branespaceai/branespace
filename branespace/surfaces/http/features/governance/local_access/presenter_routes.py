@@ -20,6 +20,7 @@ from branespace.kernel.domain.substrate.json_values import (
 )
 from branespace.surfaces.http.application.dependencies import get_http_services
 from branespace.surfaces.http.application.services import HttpServices
+from branespace.surfaces.http.application.update_admission import update_continuation
 from branespace.surfaces.http.features.governance.local_access.contracts import (
     ShellSessionReattachmentCommand,
     ShellSessionReattachmentMaterialProjection,
@@ -65,6 +66,7 @@ _HMAC_SHA256 = re.compile(r"^hmac-sha256:[0-9a-f]{64}$", re.ASCII)
 
 
 @router.post("/api/v1/shell/presenter-sessions")
+@update_continuation
 async def post_web_shell_presenter_session(
     request: Request,
     services: Annotated[HttpServices, Depends(get_http_services)],
@@ -160,6 +162,7 @@ async def post_shell_session_reattachment_registration(
 
 
 @router.post("/api/v1/shell/session-reattachments/proofs")
+@update_continuation
 async def post_shell_session_reattachment_proof(
     request: Request,
     services: Annotated[HttpServices, Depends(get_http_services)],

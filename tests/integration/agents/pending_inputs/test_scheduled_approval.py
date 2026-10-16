@@ -53,7 +53,10 @@ class ScheduledApprovalTests(unittest.TestCase):
     def test_routed_occurrence_links_acceptance_atomically_and_preserves_mcp_consent(self):
         self.exercise(routed=True)
 
-    def exercise(self, *, routed):
+    def test_update_pause_preserves_scheduled_run_http_consent_and_one_effect(self):
+        self.exercise(routed=False, http_pause=True)
+
+    def exercise(self, *, routed, http_pause=False):
         f = worker.FunctionToolHostedWebEndpointTests()
         self.addCleanup(f.doCleanups)
         f.setUp()
@@ -161,6 +164,7 @@ class ScheduledApprovalTests(unittest.TestCase):
         )
         scheduler.start()
         cached = []
+        http_holds = []
 
         def submit(**changes):
             if cached:
@@ -311,10 +315,21 @@ class ScheduledApprovalTests(unittest.TestCase):
             f.f.session = execution._session
             f.f.registry = execution.presentation_registry
             f.f.f.session_id = turn.session_id
+            if http_pause:
+                gate = client.app.state.http_update_admission
+                http_holds.append(gate.pause_for_update())
+                denied = client.post("/api/v1/scheduled-tasks", json=command, headers=headers)
+                self.assertEqual(denied.status_code, 503, denied.text)
+                self.assertEqual(denied.json()["code"], "runtime_update_pending")
             return cached[0]
 
         f.submit = submit
         f.exercise_hosted_tool_worker(retire=False, terminal_from_history=True)
+        if http_pause:
+            gate = client.app.state.http_update_admission
+            self.assertEqual(len(http_holds), 1)
+            self.assertTrue(gate.seal_for_update(http_holds[0]))
+            gate.resume_after_update(http_holds[0])
         # The running clock retires presentation custody after completion.
         # Read the durable result independently, and require old controls to fail.
         deadline = time.monotonic() + 5

@@ -19,6 +19,10 @@ from branespace.surfaces.http.application.services import (
 from branespace.surfaces.http.application.shutdown_diagnostics import (
     HttpShutdownDiagnosticsMiddleware,
 )
+from branespace.surfaces.http.application.update_admission import (
+    HttpUpdateAdmission,
+    bind_http_update_admission,
+)
 from branespace.surfaces.http.features.agents.agent_debugger.routes import (
     router as agent_debugger_router,
 )
@@ -205,10 +209,13 @@ from branespace.surfaces.http.features.substrate_inspection.routes import (
 
 def create_asgi_app(*, services: HttpServices) -> FastAPI:
     lifespan_startup_service = services.lifespan_startup_service
+    update_admission = HttpUpdateAdmission()
     app = FastAPI(
         title="branespace local node",
         version=__version__,
-        lifespan=lambda _app: branespace_lifespan(lifespan_startup_service),
+        lifespan=lambda _app: branespace_lifespan(
+            lifespan_startup_service, update_admission=update_admission
+        ),
     )
     app.add_exception_handler(
         BrowserBindingHttpError,
@@ -340,10 +347,6 @@ def create_asgi_app(*, services: HttpServices) -> FastAPI:
     app.include_router(spatial_semantic_record_neighborhoods_router)
     app.include_router(status_router)
     app.include_router(web_shell_presenter_router)
-    app.add_middleware(
-        HttpShutdownDiagnosticsMiddleware,
-        request_drain_signal=services.request_drain_signal,
-    )
     # This pure-ASGI finalizer must remain outside the decorator-backed
     # BaseHTTPMiddleware above so rollover begins only after outer response
     # handling returns or fails, including response-construction/send failure.
@@ -355,6 +358,13 @@ def create_asgi_app(*, services: HttpServices) -> FastAPI:
             if services.runtime_restart_command is not None
             else None
         ),
+    )
+    # Retain the finalizer with its admitted request after caller cancellation.
+    bind_http_update_admission(app, update_admission)
+    # Diagnostics observe caller cancellation without owning effects or cleanup.
+    app.add_middleware(
+        HttpShutdownDiagnosticsMiddleware,
+        request_drain_signal=services.request_drain_signal,
     )
     return app
 
@@ -519,12 +529,15 @@ def _sensitive_surface_unavailable_detail(
 @asynccontextmanager
 async def branespace_lifespan(
     lifespan_startup_service: LifespanStartupService | None,
+    *,
+    update_admission: HttpUpdateAdmission | None = None,
 ) -> AsyncIterator[None]:
-    if lifespan_startup_service is None:
-        yield
-        return
     try:
-        await lifespan_startup_service.start()
+        if lifespan_startup_service is not None:
+            await lifespan_startup_service.start()
         yield
     finally:
-        await lifespan_startup_service.stop()
+        if update_admission is not None:
+            update_admission.close()
+        if lifespan_startup_service is not None:
+            await lifespan_startup_service.stop()
