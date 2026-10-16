@@ -6597,3 +6597,34 @@ HTTP queue mutations and other channel/effect/maintenance owners still require
 coordinated admission before native package replacement, compatible storage
 admission and restart. This slice used disposable data and synthetic providers;
 it did not alter the live development instance or exercise Windows/native updates.
+
+
+## Channel update hold — R&D 2026-10-16
+
+**Status: reversible managed channel intake implemented; whole-instance normal
+updates remain incomplete.** New tasks and `/new` receive a bounded refusal while
+original approval, cancellation and status controls remain available. Received
+messages drain before the transport is retired. The hold requires canonical idle
+state, returned listener execution and settled computer custody; observing busy
+custody does not shut down or quarantine it. Cancellation before replacement may
+reopen only the exact route and host generation with fresh callback custody.
+Failed listeners, changed routes and permanently stopped hosts are not restored.
+The supervisor fences route starts, refuses startup-scan races and retains
+unconfirmed partial holds without resuming successful children twice.
+
+The disposable installed-plugin proof completes its original phone approval,
+refuses another task, retires and reconnects the listener, and ignores a repeated
+input without replaying the Run or computer effect. Across focused checks, 88
+distinct tests passed. One existing architecture check fails because unchanged
+ADR-159 is 454 lines against a strict fewer-than-450 limit, also present in base
+`7c1e6ff1`. Ruff, formatting and five affected structure scopes pass. Discovery
+validates 19,291 tests in 1,652 modules, including 18 new tests; exhaustive suites
+were not run. Exact commands, logs and limits are recorded in
+`/private/tmp/branespace-channel-update-evidence-20261016.md`.
+
+Other HTTP/effect/maintenance owners still need coordinated admission before
+native replacement, compatible selected-storage admission and restart. The four
+previous tool/steering failures and the architecture length check remain open.
+No release qualification, live development-home mutation or native Windows test
+was performed. Debugging the owner's renewed semantic-space timeout takes
+priority before the next update-composition slice.

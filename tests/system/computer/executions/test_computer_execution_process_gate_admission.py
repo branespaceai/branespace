@@ -23,6 +23,48 @@ from tests.support.computer.supervision.gates import (
 
 
 class ComputerExecutionProcessGateTests(unittest.TestCase):
+    def test_update_busy_probe_observes_leases_without_shutdown_or_quarantine(self):
+        gates = ComputerExecutionProcessGates()
+        self.assertFalse(gates.has_active_work())
+        http = gates.acquire_http_idempotency(scope=_scope(), idempotency_key="update-probe")
+        self.addCleanup(lambda: http.close() if http.active else None)
+        self.assertTrue(gates.has_active_work())
+        physical, handoff = _acquire_physical(
+            gates,
+            physical_resource_lock_id=_PHYSICAL_LOCK_A,
+            operation_id=_operation_id(),
+            http_idempotency_lease=http,
+        )
+        self.assertIs(physical.state, PhysicalResourceGateAcquireState.ACQUIRED)
+        try:
+            for _ in range(3):
+                self.assertTrue(gates.has_active_work())
+                self.assertFalse(
+                    gates.is_physical_resource_quarantined(
+                        physical_resource_lock_id=_PHYSICAL_LOCK_A
+                    )
+                )
+        finally:
+            handoff.close_proven_pre_t1()
+        self.assertTrue(gates.has_active_work())
+        http.close()
+        self.assertFalse(gates.has_active_work())
+        # The observation has not withdrawn admission for the next operation.
+        with gates.acquire_http_idempotency(scope=_scope(), idempotency_key="after-update-probe"):
+            self.assertTrue(gates.has_active_work())
+        self.assertFalse(gates.has_active_work())
+
+    def test_update_busy_probe_rejects_foreign_process_before_touching_lock(self):
+        gates = ComputerExecutionProcessGates()
+        with (
+            patch(
+                "branespace.app.services.computer_executions.custody.gates.os.getpid",
+                return_value=gates._process_id + 1,
+            ),
+            self.assertRaises(ComputerExecutionProcessGateError),
+        ):
+            gates.has_active_work()
+
     def test_same_http_key_waits_and_serializes_admission(self) -> None:
         gates = ComputerExecutionProcessGates()
         first = gates.acquire_http_idempotency(

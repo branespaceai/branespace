@@ -12,6 +12,7 @@ import shutil
 import sys
 import time
 import unittest
+from datetime import UTC, datetime
 from unittest.mock import patch
 from uuid import uuid4
 
@@ -30,7 +31,10 @@ from branespace.app.services.governance.remote_channels.setup import (
     pair_channel,
 )
 from branespace.app.services.governance.remote_channels.supervisor import ChannelHostSupervisor
-from branespace.kernel.domain.governance.channel_transport import CHANNEL_TRANSPORT_CAPABILITIES
+from branespace.kernel.domain.governance.channel_transport import (
+    CHANNEL_TRANSPORT_CAPABILITIES,
+    ChannelIncomingText,
+)
 from branespace.kernel.domain.governance.remote_channels import ChannelHostPolicy
 from tests.integration.agents.function_tool_preparation.profiles import (
     test_preparation as profile_fixture,
@@ -95,7 +99,7 @@ for line in sys.stdin:
     os.environ.get("BRANESPACE_IMESSAGE_SOURCE"), "independent plugin source not selected"
 )
 class InstalledChannelConversationTests(unittest.TestCase):
-    def test_installed_plugin_full_remote_computer_approval_and_reply(self):
+    def start_host(self, *, helper_source=_HELPER):
         original = profile_fixture._write_computer_plugin
 
         def install(source_root, **kwargs):
@@ -133,7 +137,7 @@ class InstalledChannelConversationTests(unittest.TestCase):
             "#!"
             + sys.executable
             + "\n"
-            + _HELPER.replace("CHAT_VALUE", repr(transport_fixture._CHAT))
+            + helper_source.replace("CHAT_VALUE", repr(transport_fixture._CHAT))
             .replace("CONTROL_FILE", repr(str(h.home / "phone-control")))
             .replace("SEND_LOG", repr(str(sends)))
         )
@@ -206,6 +210,11 @@ class InstalledChannelConversationTests(unittest.TestCase):
             mounted=h.mounted,
         )
         supervisor.start()
+        self.addCleanup(supervisor.stop)
+        return h, paired, sends, supervisor
+
+    def test_installed_plugin_full_remote_computer_approval_and_reply(self):
+        h, paired, sends, supervisor = self.start_host()
         self.assertEqual(supervisor.status(paired.configuration.route_id).state, "listening")
         host = supervisor._hosts[paired.configuration.route_id].host
         try:
@@ -256,3 +265,59 @@ class InstalledChannelConversationTests(unittest.TestCase):
             self.assertEqual(len(sends.read_text().splitlines()), 2)
         finally:
             restarted.stop()
+
+    def test_update_pause_keeps_phone_consent_and_resumes_without_replay(self):
+        helper = _HELPER.replace(
+            "            time.sleep(0.3)",
+            "            while not (control.parent / 'approve-now').exists(): time.sleep(0.01)",
+        )
+        h, paired, sends, supervisor = self.start_host(helper_source=helper)
+        host = supervisor._hosts[paired.configuration.route_id].host
+        self.wait_until(lambda: (h.home / "phone-control").exists())
+        original_transport, original_listener = host.transport, host._listener
+        hold = supervisor.pause_for_update()
+        self.assertFalse(supervisor.update_pause_settled(hold))
+        binding = host.transport.binding
+        host.transport.receiver.offer(
+            ChannelIncomingText(
+                "update-refused-input",
+                binding.account_id,
+                binding.chat_id,
+                binding.participant_id,
+                "incoming",
+                datetime.now(UTC).isoformat(),
+                "Another task",
+            )
+        )
+        self.wait_until(lambda: len(sends.read_text().splitlines()) == 2)
+        sent = [json.loads(line) for line in sends.read_text().splitlines()]
+        self.assertIn("not started", sent[1]["text"])
+        self.assertTrue(host.transport.receiver.active)
+        self.assertFalse(supervisor.update_pause_settled(hold))
+        (h.home / "approve-now").write_text("approved synthetic fixture response")
+        self.wait_until(lambda: host.last_terminal is not None and not host._worker.is_alive())
+        self.assertEqual(host.last_terminal.state.value, "completed")
+        self.wait_until(lambda: supervisor.update_pause_settled(hold))
+        self.assertFalse(original_transport.receiver.active)
+        self.assertFalse(original_listener.is_alive())
+        previous_worker = host._worker
+        supervisor.resume_after_update(hold)
+        self.assertIsNot(host.transport, original_transport)
+        self.assertEqual(host.transport.route, original_transport.route)
+        self.assertTrue(host._listener.is_alive())
+        # The native fixture reoffers its original message after subscribing.
+        # Canonical duplicate admission must not replay the Run or any effect.
+        self.wait_until(lambda: host._worker is not previous_worker and not host._worker.is_alive())
+        self.assertEqual(len(h.requests()), 1)
+        self.assertEqual(h.computer_calls.read_text(), "computer.execute called\n")
+        self.assertEqual(len(sends.read_text().splitlines()), 3)
+        with _channel_records(sqlite_storage_provider(h.home)) as (authority, _):
+            self.assertEqual(authority.route(binding.route_id), original_transport.route)
+
+    def wait_until(self, predicate):
+        deadline = time.monotonic() + 45
+        while time.monotonic() < deadline:
+            if predicate():
+                return
+            time.sleep(0.02)
+        self.fail("installed channel scenario did not settle")
