@@ -5506,6 +5506,105 @@ pre-existing generated `tools/repository/test-tiers.toml` exceeds the skill's
 explicit structure follow-up; no exclusion or relaxed limit was added, and this
 slice does not claim repository-wide structure conformance.
 
+## Native package replacement investigation — 2026-10-16
+
+**R&D feasibility evidence; no product update policy is adopted.** ADR-162's
+shared-input amendment admits reading root-owned application files but explicitly
+leaves package updates, active-runtime preservation and removal separate. The
+existing R&D Debian/RPM preparation command remains an initial-install tool with
+no maintainer scripts. The following experiment tests the missing lifecycle
+boundary; it does not qualify application updates or change Accepted decisions.
+
+The question was whether ordinary package-manager hooks can keep a running
+Python application on one complete generation while its package is replaced or
+removed. Eight tiny synthetic packages per format contained only two Python
+modules and a generation text file. No Core wheel, plugin catalog, instance,
+service, database, browser binding or application release was rebuilt or used.
+The probe loaded one module before replacement and deliberately imported the
+second afterward through a real, retained Python process. A separate case
+paused installation after an idle check, then started that process before the
+package manager unpacked its new files.
+
+Native dpkg 1.22.22 and RPM 6.0.2 each passed five observation checks:
+
+| Scenario | dpkg observation | RPM observation |
+| --- | --- | --- |
+| Update and remove without a runtime guard | The retained process held module 1.0 and imported module 2.0 after upgrade; after removal it remained alive with its resource file missing. | Same mixed-generation and missing-file result. |
+| Fail only the old package's pre-removal hook | Upgrade returned 0: dpkg tried the new package's `prerm failed-upgrade`, which succeeded, then replaced the files. | Upgrade returned 1, but the new payload was already present when the old `%preun` failed. |
+| Reject a known-active marker in the new pre-install hook | Upgrade returned 1 and retained generation 1.0. | Upgrade returned 1 and retained generation 1.0. |
+| Reject a known-active marker before ordinary removal | Removal returned 1 and retained generation 1.0. | Removal returned 1 and retained generation 1.0. |
+| Start a process after a successful idle check, before unpack | Upgrade completed and produced the same mixed-generation process. | Same successful upgrade and mixed-generation process. |
+
+The marker cases test hook ordering and rejection, not a production process
+identity, cross-user lock or shutdown implementation. The race is deterministic:
+the hook records that it checked idle, the harness starts the old generation,
+and only then permits unpacking. The real imports establish the resulting mixed
+code; a nonzero package-manager exit alone is not treated as unchanged files.
+Both synthetic packages were removed afterward and their target paths were
+confirmed absent. All three owned containers were stopped after retaining logs.
+They had no host mounts, no privileged mode and no connected Docker networks.
+The live dev home, unrelated services and existing application fixtures were
+untouched.
+
+The standalone fixture source and reports are retained under
+`/private/tmp/branespace-package-lifecycle-20261016`. The exact `probe.py` SHA-256
+is `7bcff621d2b8e787814b488525ff4d8436d9ecdbb7bc04eee383315c9c5c5a03`.
+`deb-evidence/deb-results.json` and `rpm-evidence/rpm-results.json` each record
+five cases and `outcome=passed`, with `release_qualified=false`. Their `logs`
+directories retain actual native command output, including Debian's fallback
+and RPM's failed old erasure. These are local feasibility artifacts, not canonical
+release receipts. The native scenario commands were:
+
+```sh
+/usr/local/bin/docker exec branespace-linux-package-command-deb-20261016 python3 -B /var/tmp/branespace-package-lifecycle-20261016/probe.py test deb
+/usr/local/bin/docker exec branespace-rpm-fedora-rd-20261016 python3 -B /var/tmp/branespace-package-lifecycle-20261016/probe.py test rpm
+```
+
+Each fixture was prepared with `probe.py prepare deb` or `prepare rpm`, then
+built with `probe.py build deb` or `build rpm`. The isolated AlmaLinux builder
+used its existing `/usr/libexec/platform-python` and RPM 4.14.3 tools to produce
+the synthetic RPM inputs. The Debian container built its own inputs. No download,
+signing-key change, dependency repin or exhaustive verifier was needed.
+
+Primary documentation agrees with the observed ordering:
+[Debian maintainer scripts](https://www.debian.org/doc/debian-policy/ch-maintainerscripts.html)
+define the old/new script fallback, and
+[RPM scriptlets](https://rpm.org/docs/latest/man/rpm-scriptlets.7)
+place old `%preun` after unpacking the new files and do not promise transaction
+rollback. Separately, Chocolatey's
+[documented upgrade behavior](https://docs.chocolatey.org/en-us/why/)
+says a failing `chocolateyBeforeModify.ps1` produces a warning and continues.
+Chocolatey was not executed in this experiment; that is documentation evidence
+only, not native Windows verification.
+
+The design consequences are bounded but material:
+
+- A process check or shutdown hook alone cannot protect application files across
+  package-manager replacement. Supported starts and file mutation need exclusion
+  that remains effective across the whole transition, including gaps between
+  maintainer scripts and interrupted transactions.
+- The existing native `shutdown` result acknowledges a request; it is not proof
+  that a conversation is idle or all external effects completed. Its child cleanup
+  can escalate after the configured grace period. An automatic package update
+  must not label that path as an effect-free pause or silently replay work later.
+- Shared application ownership also requires accounting for other users and
+  dormant login registrations. Protecting only the current process or current
+  user's home does not finish package uninstall.
+- Retaining versioned application generations could avoid replacement beneath
+  running processes, but cleanup and native package-manager ownership must still
+  be demonstrated. Keeping old executable bytes is not database rollback.
+
+The next bounded design investigation must compare a native stop-and-hold flow
+with retained application generations, including ordinary unattended package
+maintenance and interrupted cleanup. The intended result remains a guided user
+experience that does not require knowing Core process IDs or developer commands.
+No automatic stop authority, machine-wide registry, new privileged service or
+package-manager bypass is introduced by these findings. A concrete change to
+ADR-162's lifecycle/ownership boundary still needs the architecture workflow and
+owner approval before product implementation. Homebrew, Chocolatey, native login
+and reboot checks, actual application integration and public qualification remain
+open; these ten observations do not substitute for them.
+
 ## Remaining work
 
 1. Repeat the installed permission/conversation workflow on a clean machine.
@@ -5576,6 +5675,9 @@ slice does not claim repository-wide structure conformance.
    release recipes and signed repository publication remain separate. Native signed
    APT/DNF feed acquisition now passes the disposable positive and negative cases
    above; product implementation awaits the repository-trust proposal's approval.
+   Ten native package-transition observations now demonstrate why a pre-removal
+   hook or one-time idle check cannot protect active application files; the
+   package-update and uninstall coordination design remains explicitly unfinished.
 5. Provider-aware backup/recovery and updates respecting package-manager ownership.
 
 The first profile starts after OS login. A continuously available headless instance
