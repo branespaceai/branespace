@@ -6129,3 +6129,69 @@ The pre-existing 1,693-line `tools/repository/test-tiers.toml` still exceeds the
 compliance is claimed. Final review covered fixed child paths, argument bounds,
 handle/job lifetime, source capture and unchanged service bytes; native window
 and background-service composition remain unverified, not inferred from tests.
+
+
+## Windows dependency-build command custody — 2026-10-16 R&D
+
+Inspection of the remaining Windows assembly path found three concrete POSIX
+assumptions in the reusable dependency installer: the interpreter/site-packages
+layout, retained descriptor-relative wheel staging, and process-group cleanup.
+The earlier manual Windows dependency experiment does not turn those shared
+helpers into a native preparation command. This step implements only the native
+command execution prerequisite, keeping existing platform callers unchanged.
+
+The candidate `tools/web_shell/windows/commands.py` reuses Core's current Win32
+process layouts and protected file mechanisms. It retains exact child/job handles,
+assigns a kill-on-close job at creation, limits inherited handles to standard
+streams, and passes only OS-derived system paths plus an attempt-local temporary
+folder in the environment. It bounds each captured stream at 1 MiB, rejects a
+lingering descendant or unsuccessful exit, and records unconfirmed cleanup as a
+failure. It neither reopens by PID nor claims OS sandboxing, network isolation,
+undo of external effects or unconditional preemption of a blocked native call.
+
+Each attempt gets an exclusively created private directory before process
+creation. Reusing its label fails even if no output was produced. Nonempty logs
+are retained during capture; a zero-length stream is represented by its byte
+count. Review caught an incorrect initial use of the desktop service-record
+writer, whose 64 KiB bound and nonempty requirement do not fit build output.
+The corrected runner uses the existing native writer's explicit log bound;
+service-record policy was not changed. Creation interrupts and uncertain cleanup
+retain a failed attempt, without automatic retry or false success.
+
+Focused command:
+
+```sh
+/Users/ivansivak/dev/projects/branespace/.venv/bin/python -B -m unittest tests.unit.release.web_shell_delivery.test_windows_commands tests.unit.release.web_shell_delivery.test_windows_launcher_build tests.unit.release.web_shell_delivery.test_windows_quiet_launcher -q
+```
+
+The local run discovered 36 cases: **27 passed and 9 Windows cases skipped**.
+The new module alone has 13 passing portable cases and 4 unrun native cases.
+Portable tests use real local pipes and inert Win32 outcomes, including output
+bounds, closed environment, nonzero exit, timeout, interrupted creation, remaining
+descendants, lost accounting and preservation of an existing attempt. Native
+creation, NTFS publication and cleanup remain unverified for this new runner.
+
+The 28-file source-only probe ZIP is 38,979 bytes with SHA-256
+`1f0a207f42adfbd2cca6bdaec215541e599fd29526431cee3303d4675a0a1762`.
+It is retained at `/private/tmp/branespace-windows-build-commands-20261016/probe.zip`
+and checks hashes before importing captured source. It requires the unelevated
+CodexBuddy account and operates only on disposable temporary test directories.
+Its isolated macOS import/test path passed (13 cases, 4 native skips). The native
+probe was not transferred or executed: Jump Desktop again returned
+`cgWindowNotFound`. No installed runtime, task, database or live dev home changed.
+
+The runner must pass native testing before connection to Windows dependency
+installation. Native wheel staging, installed-file validation, complete runtime
+and application assembly, GUI onboarding and login/reboot are still open. This
+candidate does not implement the pending normal-update proposal or enter release
+qualification. No dependent source was repinned and no release artifact rebuilt.
+
+Ruff lint/format and diff whitespace checks passed. The explicit inventory now
+loads 19,212 cases across 1,652 modules; this is discovery, not full-suite
+execution. The affected Windows source and delivery-test directories satisfy the
+scoped physical-line/layout checks (largest new source: 383 lines). The existing
+oversized test-tier manifest is now 1,694 lines after registering this module;
+its structural remediation remains unresolved. No exemption or repository-wide
+compliance is claimed. Final review covered log bounds, attempt reservation,
+closed environment, native call flags, exact-handle cleanup and source-only probe
+capture. Native testing is a blocking prerequisite to integrating this runner.

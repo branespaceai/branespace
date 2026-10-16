@@ -262,3 +262,60 @@ copy this executable or install a Start menu shortcut. Complete application
 assembly must place both launchers in `bin` before a native integrated rehearsal.
 No Windows GUI execution, signing, installation, task/login or reboot result is
 claimed for this new entry. This remains R&D, not a released Windows download.
+
+
+## Native preparation commands
+
+`commands.run_step` is an R&D building block for the missing Windows dependency
+installation path. It is not yet connected to the shared dependency installer;
+that installer still has POSIX staging, interpreter-path and file-inventory
+assumptions to replace explicitly. Existing macOS/Linux preparation is unchanged.
+
+The runner selects an absolute local `.exe`, uses a closed environment derived
+from Windows system folders, and assigns its child to a private kill-on-close job
+at process creation. The inherited handle list contains only NUL input and the
+two output pipes. Process and job handles stay owned through exit and cleanup;
+PIDs are not used to reopen or kill processes. The runner checks the child exit,
+pipe completion and zero active job members before reporting success. Output
+limits, a deadline, nonzero exit, remaining descendants or native errors leave a
+failed result. Cleanup uncertainty remains explicit. This is process cleanup,
+not containment or evidence that an arbitrary external effect was undone.
+
+Every phase reserves a new protected `workspace/<label>` directory. A repeated
+label fails before starting another process. It records `progress.json` there
+and at the workspace root, retains each nonempty output stream up to 1 MiB, and
+keeps empty-stream byte counts at zero without manufacturing a log file. Temporary
+files belong inside that attempt. The command deadline is at most 600 seconds;
+it is checked around native process observation and bounded pipe capture, not
+claimed as preemption of an unresponsive OS filesystem or process-creation call.
+Normal failure cleanup has its own bounded wait. Inputs are selected by the
+preparer; this runner does not authenticate executable publishers or isolate
+network access.
+
+The implementation reuses the existing Windows process declarations and protected
+file operations. Review found that desktop service records reject empty bytes and
+cap records at 64 KiB; build logs therefore use the native writer's explicit
+capture bound instead of widening service-record limits. Accounting uses
+[QueryInformationJobObject](https://learn.microsoft.com/en-us/windows/win32/api/jobapi2/nf-jobapi2-queryinformationjobobject)
+and its [active-process count](https://learn.microsoft.com/en-us/windows/win32/api/winnt/ns-winnt-jobobject_basic_accounting_information).
+
+Run focused checks with:
+
+```sh
+python -B -m unittest tests.unit.release.web_shell_delivery.test_windows_commands -q
+```
+
+On macOS, **13 portable cases passed and 4 Windows cases skipped**. Portable
+cases use real local pipes with inert Win32 results; they verify the orchestration,
+not native process creation or NTFS behavior. The four native cases cover actual
+closed-environment capture, failed exit, timeout with a child process, and output
+overflow. They remain unrun because Jump Desktop has no controllable window.
+
+A source-only native probe bundle is ready at
+`/private/tmp/branespace-windows-build-commands-20261016/probe.zip` (38,979 bytes,
+SHA-256 `1f0a207f42adfbd2cca6bdaec215541e599fd29526431cee3303d4675a0a1762`).
+It checks its captured source hashes and requires the unelevated CodexBuddy
+account. It runs disposable tests without installing packages, writing startup
+hooks, opening a Core home or registering a task. The bundle's portable import
+and test path passed from an isolated Python invocation. Native conformance must
+pass before this primitive is used by the complete Windows runtime preparer.
