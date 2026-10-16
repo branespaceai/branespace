@@ -12,6 +12,7 @@ from starlette.concurrency import run_in_threadpool
 from branespace.kernel.domain.agents.sessions.session_turns import validate_uuid
 from branespace.surfaces.http.application.dependencies import get_http_services
 from branespace.surfaces.http.application.services import HttpServices
+from branespace.surfaces.http.application.update_admission import update_continuation
 from branespace.surfaces.http.features.agents.agent_runs.sequential.schema_primitives import (
     StrictSchema,
 )
@@ -87,6 +88,7 @@ async def response_construction_review(
     "/{session_id}/turns/{turn_id}/response-construction/decisions",
     response_model=ConversationConstructionReviewResponse,
 )
+@update_continuation
 async def decide_response_construction(
     session_id: str, turn_id: str, request: Request, controls: Controls
 ):

@@ -396,6 +396,8 @@ class MemoryRevectorizationWakeWorkerTests(unittest.IsolatedAsyncioTestCase):
                 rejected.state,
                 MemoryRevectorizationWakeSubmissionState.UNAVAILABLE,
             )
+            with self.assertRaises(MemoryRevectorizationWakeWorkerUnavailable):
+                await worker.try_pause_for_update()
             with self.assertRaises(_FatalDriverSignal):
                 await worker.stop()
 
@@ -515,6 +517,225 @@ class MemoryRevectorizationWakeWorkerTests(unittest.IsolatedAsyncioTestCase):
             tuple(inspect.signature(MemoryRevectorizationWakeWorker.submit_wake).parameters),
             ("self", "job_id"),
         )
+
+    async def test_update_waits_for_owned_work_and_preserves_buffered_notices(self):
+        await self.mounted_runtime.start()
+        loop = asyncio.get_running_loop()
+        entered, release = asyncio.Event(), threading.Event()
+        jobs = tuple(str(uuid4()) for _ in range(4))
+        calls = []
+
+        def wake(_driver, *, job_id):
+            calls.append(job_id)
+            if job_id == jobs[0]:
+                loop.call_soon_threadsafe(entered.set)
+                release.wait(3)
+            return _unavailable_drive()
+
+        worker = self._worker()
+        self.addAsyncCleanup(worker.stop)
+        with (
+            patch.object(
+                _MemoryRevectorizationDriver,
+                "discover_startup_job_ids",
+                return_value=_completed_discovery(),
+            ),
+            patch.object(_MemoryRevectorizationDriver, "wake_job", wake),
+        ):
+            try:
+                await worker.start()
+                worker.submit_wake(job_id=jobs[0])
+                await asyncio.wait_for(entered.wait(), 1)
+                worker.submit_wake(job_id=jobs[1])
+                self.assertIsNone(await worker.try_pause_for_update())
+                self.assertEqual(calls, [jobs[0]])
+            finally:
+                release.set()
+            await asyncio.wait_for(worker._queue.join(), 1)
+            hold = await worker.try_pause_for_update()
+            self.assertIsNotNone(hold)
+            self.assertTrue(worker.update_pause_settled(hold))
+            self.assertIs(
+                worker.submit_wake(job_id=jobs[2]).state,
+                MemoryRevectorizationWakeSubmissionState.ACCEPTED,
+            )
+            await asyncio.sleep(0)
+            self.assertFalse(worker.update_pause_settled(hold))
+            self.assertFalse(worker.seal_for_update(hold))
+            self.assertEqual(calls, list(jobs[:2]))
+            worker.resume_after_update(hold)
+            await asyncio.wait_for(worker._queue.join(), 1)
+            self.assertEqual(calls, list(jobs[:3]))
+            hold = await worker.try_pause_for_update()
+            self.assertTrue(worker.seal_for_update(hold))
+            self.assertIs(
+                worker.submit_wake(job_id=jobs[3]).state,
+                MemoryRevectorizationWakeSubmissionState.UNAVAILABLE,
+            )
+            worker.resume_after_update(hold)
+            await worker.stop()
+        self.assertEqual(calls, list(jobs[:3]))
+
+    async def test_update_probe_race_and_cancellation_do_not_lose_command_wake(self):
+        await self.mounted_runtime.start()
+        loop = asyncio.get_running_loop()
+        for cancelled in (False, True):
+            with self.subTest(cancelled=cancelled):
+                entered, release = asyncio.Event(), threading.Event()
+                calls, scans = [], []
+                job_id = str(uuid4())
+
+                def discover(_driver, *, limit, entered=entered, release=release, scans=scans):
+                    scans.append(limit)
+                    if len(scans) > 1:
+                        loop.call_soon_threadsafe(entered.set)
+                        release.wait(3)
+                    return _completed_discovery()
+
+                def wake(_driver, *, job_id, calls=calls):
+                    calls.append(job_id)
+                    return _unavailable_drive()
+
+                worker = self._worker()
+                self.addAsyncCleanup(worker.stop)
+                with (
+                    patch.object(
+                        _MemoryRevectorizationDriver, "discover_startup_job_ids", discover
+                    ),
+                    patch.object(_MemoryRevectorizationDriver, "wake_job", wake),
+                ):
+                    await worker.start()
+                    probe = asyncio.create_task(worker.try_pause_for_update())
+                    try:
+                        await asyncio.wait_for(entered.wait(), 1)
+                        self.assertIs(
+                            worker.submit_wake(job_id=job_id).state,
+                            MemoryRevectorizationWakeSubmissionState.ACCEPTED,
+                        )
+                        if cancelled:
+                            probe.cancel()
+                            await asyncio.sleep(0)
+                            probe.cancel()
+                        await asyncio.sleep(0)
+                        self.assertFalse(probe.done())
+                        self.assertEqual(calls, [])
+                    finally:
+                        release.set()
+                    if cancelled:
+                        with self.assertRaises(asyncio.CancelledError):
+                            await asyncio.wait_for(probe, 1)
+                    else:
+                        self.assertIsNone(await asyncio.wait_for(probe, 1))
+                    await asyncio.wait_for(worker._queue.join(), 1)
+                    self.assertEqual(calls, [job_id])
+                    await worker.stop()
+
+    async def test_update_requires_fresh_empty_durable_scan_without_replaying_jobs(self):
+        await self.mounted_runtime.start()
+        for discovery in (
+            _completed_discovery(str(uuid4())),
+            _unavailable_discovery(),
+            object(),
+            RuntimeError("private-probe-error"),
+        ):
+            with self.subTest(discovery=type(discovery).__name__):
+                worker = self._worker()
+                self.addAsyncCleanup(worker.stop)
+                with (
+                    patch.object(
+                        _MemoryRevectorizationDriver,
+                        "discover_startup_job_ids",
+                        side_effect=[_completed_discovery(), discovery, _completed_discovery()],
+                    ),
+                    patch.object(_MemoryRevectorizationDriver, "wake_job") as wake,
+                ):
+                    await worker.start()
+                    if (
+                        type(discovery) is _MemoryRevectorizationStartupDiscoveryResult
+                        and discovery.job_ids
+                    ):
+                        self.assertIsNone(await worker.try_pause_for_update())
+                    else:
+                        with self.assertRaises(MemoryRevectorizationWakeWorkerUnavailable) as error:
+                            await worker.try_pause_for_update()
+                        self.assertNotIn("private-probe-error", str(error.exception))
+                    hold = await worker.try_pause_for_update()
+                    self.assertIsNotNone(hold)
+                    self.assertTrue(worker.seal_for_update(hold))
+                    wake.assert_not_called()
+                    await worker.stop()
+
+    async def test_stop_waits_for_update_probe_and_then_invalidates_its_hold(self):
+        await self.mounted_runtime.start()
+        loop = asyncio.get_running_loop()
+        entered, release = asyncio.Event(), threading.Event()
+        scans = []
+
+        def discover(_driver, *, limit):
+            scans.append(limit)
+            if len(scans) > 1:
+                loop.call_soon_threadsafe(entered.set)
+                release.wait(3)
+            return _completed_discovery()
+
+        worker = self._worker()
+        self.addAsyncCleanup(worker.stop)
+        with patch.object(_MemoryRevectorizationDriver, "discover_startup_job_ids", discover):
+            await worker.start()
+            probe = asyncio.create_task(worker.try_pause_for_update())
+            try:
+                await asyncio.wait_for(entered.wait(), 1)
+                stopped = asyncio.create_task(worker.stop())
+                await asyncio.sleep(0)
+                self.assertFalse(stopped.done())
+                self.assertFalse(probe.done())
+            finally:
+                release.set()
+            hold = await asyncio.wait_for(probe, 1)
+            await asyncio.wait_for(stopped, 1)
+            with self.assertRaises(MemoryRevectorizationWakeWorkerUnavailable):
+                worker.seal_for_update(hold)
+
+    async def test_update_handles_and_owner_are_exact_and_stop_stays_irreversible(self):
+        await self.mounted_runtime.start()
+        worker = self._worker()
+        self.addAsyncCleanup(worker.stop)
+        with self.assertRaises(MemoryRevectorizationWakeWorkerUnavailable):
+            await worker.try_pause_for_update()
+        with (
+            patch.object(
+                _MemoryRevectorizationDriver,
+                "discover_startup_job_ids",
+                return_value=_completed_discovery(),
+            ),
+            patch.object(_MemoryRevectorizationDriver, "wake_job") as wake,
+        ):
+            await worker.start()
+            hold = await worker.try_pause_for_update()
+            with self.assertRaises(MemoryRevectorizationWakeWorkerUnavailable):
+                await worker.try_pause_for_update()
+            for invalid in (None, object()):
+                for operation in (
+                    worker.resume_after_update,
+                    worker.seal_for_update,
+                    worker.update_pause_settled,
+                ):
+                    with self.assertRaises(MemoryRevectorizationWakeWorkerUnavailable):
+                        operation(invalid)
+            with self.assertRaises(MemoryRevectorizationWakeWorkerUnavailable):
+                await asyncio.to_thread(worker.resume_after_update, hold)
+            worker.resume_after_update(hold)
+            later = await worker.try_pause_for_update()
+            with self.assertRaises(MemoryRevectorizationWakeWorkerUnavailable):
+                worker.resume_after_update(hold)
+            worker.submit_wake(job_id=str(uuid4()))
+            await asyncio.sleep(0)
+            await asyncio.wait_for(worker.stop(), 1)
+            with self.assertRaises(MemoryRevectorizationWakeWorkerUnavailable):
+                worker.resume_after_update(later)
+            with self.assertRaises(MemoryRevectorizationWakeWorkerUnavailable):
+                await worker.try_pause_for_update()
+            wake.assert_not_called()
 
     def _worker(self, *, queue_capacity: int = 64) -> MemoryRevectorizationWakeWorker:
         return MemoryRevectorizationWakeWorker(

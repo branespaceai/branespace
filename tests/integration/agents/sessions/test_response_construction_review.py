@@ -342,6 +342,9 @@ class ConversationConstructionReviewTests(unittest.TestCase):
         self.assertEqual(len(self.events()), 1)
 
     def test_http_requires_surface_proof_and_never_retries_decisions(self):
+        gate = self.client.app.state.http_update_admission
+        hold = gate.pause_for_update()
+        self.addCleanup(gate.resume_after_update, hold)
         with self.pending_review() as (plan, future):
             self.assertEqual(self.client.get(self.url).status_code, 401)
             self.assertEqual(self.client.get(self.url, headers=AUTHORIZATION).status_code, 422)

@@ -6664,3 +6664,38 @@ coordination before native replacement, compatible storage admission and restart
 No live development-home mutation, native Windows test, release qualification or
 public release occurred. The Semantic Space correction is separately committed
 in the development checkout; its owner's post-restart observation is pending.
+
+
+## Memory update preparation and continuation controls — R&D 2026-10-16
+
+**Status: Memory wake-owner hold implemented; coordinated normal updates remain
+incomplete.** An idle worker verifies a fresh bounded read-only durable Job
+snapshot before retaining a reversible hold. Live or unconfirmed rebuilds prevent
+readiness; an empty process queue alone is insufficient. Busy work continues.
+Notifications from already admitted commands buffer during the probe/hold and
+prevent sealing, then run normally after release. Probe cancellation waits for
+the storage read before restoring intake. The coordinator must fence command
+sources before sealing this lane; shutdown remains irreversible.
+
+The disposable selected-SQLite workflow completes its original Memory rebuild
+and terminal history before the hold succeeds, without repeating provider phases.
+Race checks cover new notices, repeated probe cancellation, unavailable/corrupt
+reads, shutdown during a probe, failed workers and invalid handles. Memory
+cancellation, routing cancellation and existing response-filter consent remain
+available through the HTTP hold with their original authorization checks.
+
+Focused verification passed 39 distinct product tests and 20 architecture tests.
+One incomplete route-test fixture was corrected and its two tests passed on
+rerun; the two previously recorded HTTP architecture failures remain unresolved.
+Ruff, formatting, diff whitespace and six affected structure scopes passed.
+Discovery validates 19,308 tests in 1,652 modules, including six new tests. The
+existing inventory length violation is unchanged. Exact commands, timings,
+failure explanation and limits are in
+`/private/tmp/branespace-memory-update-evidence-20261016.md`.
+
+Whole-instance coordination must still account for the remaining runtime/effect
+owners and HTTP variants, then compose native package custody, compatible storage
+admission and restart. Native Oracle/PostgreSQL, native Windows/package updates
+and exhaustive qualification were not exercised in this slice. All work used
+disposable data; the live development instance and public environments were
+untouched. The owner's Semantic Space post-restart observation remains pending.

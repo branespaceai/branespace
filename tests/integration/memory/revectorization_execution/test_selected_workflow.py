@@ -2,6 +2,7 @@
 
 import asyncio
 import os
+import threading
 import unittest
 from contextlib import ExitStack, contextmanager
 from dataclasses import replace
@@ -20,6 +21,7 @@ from branespace.app.services.memory.revectorizations.execution.driver import (
 from branespace.app.services.memory.revectorizations.execution.wake_worker import (
     MemoryRevectorizationWakeSubmissionResult,
     MemoryRevectorizationWakeSubmissionState,
+    MemoryRevectorizationWakeWorker,
 )
 from branespace.app.services.models.embedding.bindings import (
     resolve_model_embedding_operation_binding,
@@ -205,12 +207,19 @@ class SelectedMemoryWorkflow:
     def test_http_cancel_survives_restart_without_building_or_replaying(self):
         job_id = self.queue_http()
         with self._client(self.endpoint()) as client:
+            gate = client.app.state.http_update_admission
+            hold = gate.pause_for_update()
+            refused = client.post(http.PATH, headers=http.AUTHORIZATION, json={})
+            self.assertEqual(refused.status_code, 503)
+            self.assertEqual(refused.json()["code"], "runtime_update_pending")
             arguments = dict(headers=http.AUTHORIZATION | {"Idempotency-Key": "cancel"})
             response = client.post(http.PATH + "/" + job_id + "/cancel", **arguments)
             self.assertEqual(response.status_code, 202, response.text)
             self.assertEqual(response.json()["result_state"], "cancel_requested")
             replay = client.post(http.PATH + "/" + job_id + "/cancel", **arguments)
             self.assertEqual(replay.json()["result_state"], "duplicate_completed")
+            self.assertTrue(gate.seal_for_update(hold))
+            gate.resume_after_update(hold)
         self.assertEqual(self.work().items[0].owner_state, "cancel_requested")
         phases = []
 
@@ -236,6 +245,59 @@ class SQLiteMemoryWorkflowTests(SelectedMemoryWorkflow, unittest.TestCase):
         self.setup_workflow(storage.SQLiteRuntimeStorageTests.setUp)
 
     reopen = storage.SQLiteRuntimeStorageTests.reopen
+
+    def test_update_waits_for_real_rebuild_and_durable_terminal_before_sealing(self):
+        job_id = self.queue_http()
+        entered, release = threading.Event(), threading.Event()
+        phases = []
+
+        def handler(_request, context):
+            phases.append(context.phase)
+            if context.phase == "build":
+                entered.set()
+                if not release.wait(5):
+                    raise RuntimeError("disposable rebuild was not released")
+                context.promote(lambda database: self._promote_source_to_target(database, context))
+                return {"schema_version": 1, "outcome": "activated"}
+            if context.phase == "promotion_reconciliation":
+                context.confirm_promoted(
+                    lambda _database: self._confirm_active(context, target=True)
+                )
+                return {"schema_version": 1, "outcome": "already_active"}
+            raise AssertionError("unexpected rebuild phase")
+
+        self.remount(handler)
+
+        async def exercise():
+            mounted = self.fixture.mounted_runtime
+            await mounted.start()
+            worker = MemoryRevectorizationWakeWorker(
+                app_home=self.home,
+                plugin_source_roots=(self.fixture.source_root,),
+                mounted_runtime=mounted,
+            )
+            try:
+                await worker.start()
+                self.assertTrue(await asyncio.to_thread(entered.wait, 2))
+                self.assertIsNone(await worker.try_pause_for_update())
+                self.assertEqual(phases, ["build"])
+                release.set()
+                await asyncio.wait_for(worker._queue.join(), 3)
+                hold = await worker.try_pause_for_update()
+                self.assertIsNotNone(hold)
+                self.assertTrue(worker.seal_for_update(hold))
+                worker.resume_after_update(hold)
+                later = await worker.try_pause_for_update()
+                self.assertTrue(worker.seal_for_update(later))
+            finally:
+                release.set()
+                await worker.stop()
+                await mounted.stop()
+
+        with self.target():
+            asyncio.run(exercise())
+        self.assert_terminal(job_id, "completed")
+        self.assertEqual(phases, ["build", "promotion_reconciliation"])
 
 
 @unittest.skipUnless(

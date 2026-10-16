@@ -642,20 +642,30 @@ class HttpUpdateRouteBindingTests(unittest.TestCase):
 
         from tests.support.http.fakes import FakeAuthorityVerifier
 
+        endpoint = Mock()
         app = create_asgi_app(
             services=HttpServices(
                 status_service=StaticStatusService(KernelStatus(checks=())),
                 local_http_command_authority_verifier=FakeAuthorityVerifier(allowed=False),
+                agent_session_endpoint=endpoint,
+                routing_submission_endpoint=endpoint,
             )
         )
         with TestClient(app) as client:
-            path = "/api/v1/agent-sessions/synthetic/turns/synthetic/cancel"
-            before = client.post(path, json={})
+            paths = (
+                "/api/v1/agent-sessions/synthetic/turns/synthetic/cancel",
+                "/api/v1/agent-sessions/synthetic/routing-turns/synthetic/cancel",
+                "/api/v1/agent-sessions/synthetic/turns/synthetic/response-construction/decisions",
+            )
+            before = [client.post(path, json={}) for path in paths]
             gate = app.state.http_update_admission
             hold = gate.pause_for_update()
-            after = client.post(path, json={})
-            self.assertEqual((after.status_code, after.json()), (before.status_code, before.json()))
-            self.assertEqual(after.status_code, 401)
+            for path, previous in zip(paths, before, strict=True):
+                after = client.post(path, json={})
+                self.assertEqual(
+                    (after.status_code, after.json()), (previous.status_code, previous.json())
+                )
+                self.assertEqual(after.status_code, 401)
             for method, path in (
                 ("POST", "/api/v1/agent-sessions"),
                 ("GET", "/api/v1/oauth/callback"),
@@ -665,6 +675,7 @@ class HttpUpdateRouteBindingTests(unittest.TestCase):
                 )
                 self.assertEqual(response.status_code, 503, response.text)
                 self.assertEqual(response.json()["code"], "runtime_update_pending")
+            self.assertEqual(endpoint.mock_calls, [])
             gate.resume_after_update(hold)
         with self.assertRaises(RuntimeError):
             gate.pause_for_update()

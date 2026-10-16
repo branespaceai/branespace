@@ -9,6 +9,7 @@ from starlette.responses import JSONResponse
 
 from branespace.surfaces.http.application.dependencies import get_http_services
 from branespace.surfaces.http.application.services import HttpServices
+from branespace.surfaces.http.application.update_admission import update_continuation
 from branespace.surfaces.http.features.agents.agent_runs.sequential.routes import (
     NO_STORE_HEADERS,
     raise_http_error,
@@ -132,6 +133,7 @@ async def routing_submission(
 
 
 @router.post("/api/v1/agent-sessions/{session_id}/routing-turns/{attempt_id}/cancel")
+@update_continuation
 async def cancel_routing_submission(
     session_id: str,
     attempt_id: str,
