@@ -158,3 +158,45 @@ or version. Evidence remains under
 `/private/tmp/branespace-windows-launcher-command-20261016/native`; the owned
 builder was stopped. This step did not exercise a new Windows process, Task
 Scheduler, complete application assembly, signing, login or reboot.
+
+
+## Native window preparation
+
+The Windows R&D window now shares its presentation with Linux. It uses the
+prepared `runtime/pythonw.exe` only for Tk; every Core lifecycle command still
+selects `runtime/python.exe -I -B -m branespace shell desktop ...`. Commands
+receive a closed environment derived from the current Windows user and system
+folders, with `CREATE_NO_WINDOW` and no inherited standard input. The existing
+exact release, storage, service and browser checks remain authoritative.
+
+In a Windows source checkout, prepare a fresh `desktop` directory inside the
+already prepared **private, disposable** application:
+
+```powershell
+python -B -m tools.web_shell.windows.desktop_entry --application C:\path\to\disposable-app
+& 'C:\path\to\disposable-app\runtime\pythonw.exe' -I -B 'C:\path\to\disposable-app\desktop\desktop_ui.py' --resources 'C:\path\to\disposable-app'
+```
+
+The preparation command copies the shared UI and records source/interpreter
+hashes. It checks existing private Windows file custody and refuses an existing
+`desktop` directory; partial preparation is preserved for inspection. These
+hashes and image-header checks do not authenticate a publisher. The command
+does not assemble the remaining application, create shortcuts, register startup
+or launch anything. The explicit second command needs the complete application,
+including its existing release files and starter catalog.
+
+The window stores only the explicitly chosen instance path, through the
+existing protected Windows operational-file reader/writer. A missing preference
+is different from invalid or inaccessible custody; the latter asks for an
+explicit choice. It never chooses a database or reads conversation credentials.
+Windows Stop/Close use the existing cooperative control command, because
+`Popen.terminate()` there would force termination. Close waits for both a stopped
+reply and the owned launcher to exit; an unconfirmed shutdown keeps the window
+open and is not retried. A running registered service survives closing the window.
+
+The bounded command reader uses Python 3.14's
+[nonblocking pipe support](https://docs.python.org/3.14/library/os.html#os.set_blocking),
+retaining the 8 KiB reply bound and finite deadline. Local adaptation tests and
+Linux Tk regression tests pass. Native Windows pipe, window, complete app,
+onboarding, task handoff and login/reboot checks are still pending; this is not
+an operational or qualified Windows distribution.

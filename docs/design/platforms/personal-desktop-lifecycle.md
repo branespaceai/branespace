@@ -5991,3 +5991,77 @@ satisfy the structural limits. The pre-existing oversized `tools/repository/test
 is now 1,692 lines and remains outside the 1,000-line budget; no structural exception
 was introduced or full-repository compliance claimed. Its separate structural
 remediation and exhaustive/release qualification remain outstanding.
+
+
+## Shared Linux/Windows desktop window — 2026-10-16 R&D
+
+**Implemented candidate; native Windows execution pending.** The existing Linux
+Tk window moved from `tools/web_shell/linux/desktop_ui.py` to
+`tools/web_shell/native/desktop_ui.py`. The Linux preparer copies the same fixed
+application path as before. The new Windows preparer copies that shared source
+into a fresh `desktop` directory using the existing protected Windows operational
+file APIs. This remains preparation from explicitly selected local sources,
+not release authentication, application assembly, installer ownership or
+qualification. No application package, compatibility lock or dependent repository
+was rebuilt or repinned.
+
+Windows uses `pythonw.exe` for the window only. Existing Core commands retain
+`runtime/python.exe`, isolated interpreter arguments and the closed desktop CLI.
+The child environment comes from OS-derived user/system folders and omits ambient
+Python paths, credentials and browser-command overrides. A console-free creation
+flag is requested; native execution must verify that behavior in the complete app.
+Preferences retain only the explicit home path through existing private NTFS
+custody, without database selection, browser credentials or domain state.
+
+The implementation review caught two Windows shutdown hazards. First,
+`Popen.terminate()` does not provide the POSIX graceful signal used by the Linux
+window. Windows Stop/Close now request the existing native shutdown instead.
+Second, a stopped acknowledgement and the window's own foreground child exit can
+arrive in either order. Close waits for both; Stop keeps controls held until that
+child exits. Failure keeps the window available for inspection, with no force
+kill, automatic retry or new lifecycle authority. The operator-command timeout
+still reports an unconfirmed operation; it is not evidence of Core settlement.
+
+The bounded pipe reader now uses Python's nonblocking pipe API on both platforms,
+with the existing 8 KiB response bound, closed JSON projection and deadline.
+The standard-library behavior is documented for Windows pipes since Python 3.12;
+that is an implementation basis, not a substitute for the pending native test.
+
+Focused verification:
+
+```sh
+/Users/ivansivak/dev/projects/branespace/.venv/bin/python -B -m unittest tests.unit.release.web_shell_delivery.test_windows_desktop tests.unit.release.linux_runtime.test_desktop_protocol tests.unit.release.linux_runtime.test_desktop_entry tests.architecture.application.test_desktop_service_boundary -q
+```
+
+The local run discovered 38 tests: **33 passed and 5 native-only cases skipped**.
+The new tests cover exact child arguments/environment, private preference dispatch
+and failures, preparation refusal, and both shutdown acknowledgement/exit orders.
+The Windows native pipe case remains skipped on macOS. The disposable Linux GUI
+container ran the shared protocol and Tk window modules using the prepared Python
+runtime and Xvfb: **27 passed**. That includes setup, service handoff, storage
+review, background disable, font rendering and closing over deterministic command
+doubles; it does not rerun the complete installed application or Windows.
+
+The desktop controls were unavailable through Jump Desktop (`cgWindowNotFound`)
+during this work. No Windows application, service, live Core, instance, grants or
+queued prompt was changed. Native Windows preparation/window/pipe tests,
+complete app assembly and onboarding, actual task integration and login/reboot
+remain open. The normal-update proposal above remains proposed; this window
+adaptation does not implement it or restore the withdrawn Prepare for update UX.
+
+The exact Linux command was:
+
+```sh
+docker exec --user bs-test branespace-linux-desktop-manager-rd-20261015 /usr/bin/env -i HOME=/home/bs-test PATH=/usr/bin:/bin /usr/bin/xvfb-run -a /home/bs-test/BranespaceXft/runtime/bin/python3.14 -I -B /var/tmp/branespace-desktop-window-20261016/run_tests.py
+```
+
+The final 27-test run took 0.599 seconds; its retained host log is
+`/private/tmp/branespace-desktop-window-20261016/linux-tests.log`. The disposable
+container was stopped afterward. The preparation CLI's actual `--help` and
+non-Windows refusal paths also passed without creating an application directory.
+Ruff lint/format checks and diff whitespace validation passed. Test inventory
+validation covers 19,192 discovered cases in 1,651 modules; it does not execute
+the full suite. The affected native/window/test directories pass the structure
+checker (largest changed source: 931 lines). The already oversized test inventory
+is now 1,693 lines and remains unresolved; no exception or repository-wide
+structural compliance is claimed. No release qualification was run.

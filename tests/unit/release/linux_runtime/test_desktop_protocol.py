@@ -9,7 +9,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from tools.web_shell.linux import desktop_ui as ui
+from tools.web_shell.native import desktop_ui as ui
 
 
 class DesktopProtocolTests(unittest.TestCase):

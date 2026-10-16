@@ -8,7 +8,7 @@ from contextlib import suppress
 from pathlib import Path
 from unittest.mock import Mock, patch
 
-from tools.web_shell.linux import desktop_ui as ui
+from tools.web_shell.native import desktop_ui as ui
 
 
 class Child:

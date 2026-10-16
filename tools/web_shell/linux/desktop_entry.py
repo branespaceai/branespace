@@ -20,7 +20,7 @@ def install_desktop(payload: Path) -> dict:
     desktop = payload / "desktop"
     desktop.mkdir(mode=0o700)
     for source, destination, mode in (
-        (Path(__file__).with_name("desktop_ui.py"), desktop / "desktop_ui.py", 0o600),
+        (Path(__file__).parents[1] / "native/desktop_ui.py", desktop / "desktop_ui.py", 0o600),
         (
             Path(__file__).with_name("branespace-desktop.sh"),
             payload / "bin/branespace-desktop",
