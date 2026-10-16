@@ -118,7 +118,17 @@ SESSION_ENV = frozenset(
     }
 )
 ACTIONS = frozenset(
-    {"status", "open", "enable", "resume", "stop", "pair", "storage-review", "update-review"}
+    {
+        "status",
+        "open",
+        "enable",
+        "disable",
+        "resume",
+        "stop",
+        "pair",
+        "storage-review",
+        "update-review",
+    }
 )
 
 
@@ -150,8 +160,9 @@ def clean_reply(raw: bytes) -> dict:
     reason = value.get("reason", "")
     if reason == "" or (isinstance(reason, str) and reason in MESSAGES):
         result["reason"] = reason
-    if type(value.get("start_at_login")) is bool:
-        result["start_at_login"] = value["start_at_login"]
+    for field in ("start_at_login", "background_registered"):
+        if type(value.get(field)) is bool:
+            result[field] = value[field]
     digest = value.get("expected_update")
     if isinstance(digest, str) and re.fullmatch(r"[0-9a-f]{64}", digest):
         result["expected_update"] = digest
@@ -310,6 +321,7 @@ class DesktopWindow:
         self.after_stop = None
         self.reviewing = False
         self.start_at_login = False
+        self.background_registered = False
         self.expected_update = None
         self.epoch = 0
         self.state, self.reason = "loading", ""
@@ -336,6 +348,7 @@ class DesktopWindow:
                     ("pair", "Pair this browser…", self.pair),
                     ("stop", "Stop Branespace…", self.stop),
                 ),
+                (("disable", "Disable background startup…", self.disable),),
                 (
                     ("choose", "Choose instance…", self.choose),
                     ("storage", "Review storage…", self.storage),
@@ -351,9 +364,9 @@ class DesktopWindow:
                 button.grid(row=0, column=column, padx=(0, 8))
                 self.buttons[key] = button
         self.location = ttk.Label(frame, wraplength=560, justify="left")
-        self.location.grid(row=5, sticky="ew", pady=(8, 10))
+        self.location.grid(row=6, sticky="ew", pady=(8, 10))
         self.buttons["refresh"] = ttk.Button(frame, text="Refresh status", command=self.refresh)
-        self.buttons["refresh"].grid(row=6, sticky="w")
+        self.buttons["refresh"].grid(row=7, sticky="w")
         self.render()
         self.refresh()
         self.timer = root.after(100, self.tick)
@@ -366,6 +379,9 @@ class DesktopWindow:
             "open": not initializing
             and self.state not in {"app_update_required", "update_review_required"},
             "enable": ready,
+            "disable": self.background_registered
+            and not initializing
+            and self.state != "app_update_required",
             "pair": self.state in {"running", "foreground"},
             "stop": self.state in {"running", "foreground", "starting"}
             or self.foreground is not None,
@@ -384,6 +400,7 @@ class DesktopWindow:
         )
         for key, visible in (
             ("enable", ready),
+            ("disable", self.background_registered and self.state != "app_update_required"),
             ("update", self.state == "app_update_required"),
             ("storage", self.state != "app_update_required"),
         ):
@@ -404,8 +421,8 @@ class DesktopWindow:
                 ),
             ),
             "prepared": (
-                "Finish setting up",
-                "Open your workspace and complete browser pairing, then enable background startup.",
+                "Background startup is off",
+                "Open your workspace to use Branespace. You can enable background startup again here.",
             ),
             "running": (
                 "Branespace is running",
@@ -487,7 +504,7 @@ class DesktopWindow:
                 self.polling = False
             if epoch != self.epoch:
                 continue
-            if kind == "action":
+            if kind in {"action", "disable"}:
                 self.busy = False
                 if reply["state"] == "needs_attention":
                     self.after_stop = None
@@ -496,6 +513,12 @@ class DesktopWindow:
                         MESSAGES.get(reply.get("reason"), GENERIC_ERROR),
                         parent=self.root,
                     )
+                elif (
+                    kind == "disable"
+                    and self.foreground is not None
+                    and self.foreground.poll() is None
+                ):
+                    self.stopping_foreground = self.busy = True
                 elif self.after_stop is not None:
                     if reply["state"] != "stopped":
                         self.after_stop = None
@@ -515,6 +538,7 @@ class DesktopWindow:
                 continue
             self.state, self.reason = reply["state"], reply.get("reason", "")
             self.start_at_login = reply.get("start_at_login", False)
+            self.background_registered = reply.get("background_registered", False)
             self.expected_update = reply.get("expected_update")
             if self.foreground is not None and self.foreground.poll() is None:
                 if self.reviewing and self.state not in {"foreground", "running"}:
@@ -554,7 +578,7 @@ class DesktopWindow:
         self.epoch += 1
         self.busy = True
         self.render()
-        self._request(action, "action")
+        self._request(action, "disable" if action == "disable" else "action")
 
     def launch(self, action, expected_update=None):
         if (
@@ -592,6 +616,25 @@ class DesktopWindow:
 
     def enable(self):
         self.perform("resume" if self.start_at_login else "enable")
+
+    def disable(self):
+        if (
+            self.busy
+            or self.closing
+            or not self.background_registered
+            or self.state
+            in {"loading", "starting", "setting_up", "reviewing_storage", "app_update_required"}
+        ):
+            return
+        if self.confirm(
+            "Disable background startup?",
+            (
+                "Branespace will stop this workspace and stop starting at sign-in. Your instance "
+                "data and browser pairing are kept. You can open Branespace manually and enable "
+                "background startup again."
+            ),
+        ):
+            self.perform("disable")
 
     def confirm(self, title, text):
         return self.dialogs.askokcancel(title, text, parent=self.root)

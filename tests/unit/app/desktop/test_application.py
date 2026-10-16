@@ -10,8 +10,15 @@ from unittest.mock import Mock, patch
 
 from branespace.app.cli.main import main
 from branespace.app.runtime.desktop import application
-from branespace.app.runtime.desktop.files import DesktopServiceError, json_bytes, write_bytes
-from branespace.app.runtime.desktop.selection import DesktopSelection, ServicePaths
+from branespace.app.runtime.desktop.files import (
+    DesktopServiceError,
+    is_locked,
+    json_bytes,
+    locked,
+    write_bytes,
+)
+from branespace.app.runtime.desktop.launchd import LaunchAgent
+from branespace.app.runtime.desktop.selection import DesktopSelection, ServicePaths, load
 from branespace.bootstrap.home.installed_runtime import load_installed_runtime_metadata
 from tests.unit.app.desktop.fixtures import prepared
 
@@ -118,6 +125,117 @@ class DesktopApplicationTests(unittest.TestCase):
         with self.assertRaisesRegex(DesktopServiceError, "registration_changed"):
             application.open_running(paths, changed, open_url=Mock())
 
+    def test_disable_settles_both_runtimes_under_custody_then_preserves_home(self):
+        paths, selected = prepared(self)
+        LaunchAgent(paths).publish(selected)
+        sentinel = paths.home / "objects" / "keep"
+        sentinel.write_bytes(b"instance data")
+        before = {p: p.read_bytes() for p in paths.home.rglob("*") if p.is_file()}
+        phases = []
+        remove = application.management._remove_registration
+
+        def phase(name):
+            def run(actual):
+                self.assertEqual(actual, paths)
+                self.assertTrue(is_locked(paths.directory / "operator.lock"))
+                phases.append(name)
+                if name == "remove":
+                    remove(actual)
+
+            return run
+
+        with (
+            patch.object(application.management, "_stop", side_effect=phase("service")),
+            patch.object(application, "stop_foreground", side_effect=phase("foreground")),
+            patch.object(
+                application.management, "_remove_registration", side_effect=phase("remove")
+            ),
+            patch.object(application, "select_core_storage") as storage,
+        ):
+            application.disable_background(paths, selected.spec)
+        self.assertEqual(phases, ["service", "foreground", "remove"])
+        self.assertFalse(paths.selection.exists())
+        self.assertFalse(paths.plist.exists())
+        self.assertTrue((paths.directory / "operator.lock").exists())
+        self.assertEqual({p: p.read_bytes() for p in paths.home.rglob("*") if p.is_file()}, before)
+        storage.assert_not_called()
+
+    def test_disable_uncertain_shutdown_retains_registration_without_retry(self):
+        for stage in ("service", "foreground"):
+            paths, selected = prepared(self)
+            error = DesktopServiceError("service_stop_unverified")
+            with (
+                self.subTest(stage=stage),
+                patch.object(
+                    application.management,
+                    "_stop",
+                    side_effect=error if stage == "service" else None,
+                ) as stop,
+                patch.object(
+                    application,
+                    "stop_foreground",
+                    side_effect=error if stage == "foreground" else None,
+                ) as foreground,
+                patch.object(application.management, "_remove_registration") as remove,
+                self.assertRaisesRegex(DesktopServiceError, "service_stop_unverified"),
+            ):
+                application.disable_background(paths, selected.spec)
+            stop.assert_called_once_with(paths)
+            self.assertEqual(foreground.call_count, int(stage == "foreground"))
+            remove.assert_not_called()
+            self.assertEqual(load(paths), selected)
+
+    def test_disable_rechecks_exact_registration_after_acquiring_custody(self):
+        paths, selected = prepared(self)
+        changed = replace(
+            selected,
+            spec=replace(selected.spec, expected_compatibility_record_sha256="sha256:" + "b" * 64),
+        )
+
+        @contextlib.contextmanager
+        def change_before_lock(path):
+            with locked(path):
+                write_bytes(paths.selection, json_bytes(changed.payload()), replace=True)
+                yield
+
+        with (
+            patch.object(application, "locked", side_effect=change_before_lock),
+            patch.object(application.management, "_stop") as stop,
+            patch.object(application, "stop_foreground") as foreground,
+            patch.object(application.management, "_remove_registration") as remove,
+            self.assertRaisesRegex(DesktopServiceError, "registration_changed"),
+        ):
+            application.disable_background(paths, selected.spec)
+        stop.assert_not_called()
+        foreground.assert_not_called()
+        remove.assert_not_called()
+        self.assertEqual(load(paths), changed)
+
+    def test_disable_without_registration_leaves_foreground_and_home_alone(self):
+        paths, selected = self.unregistered()
+        with (
+            patch.object(application.management, "_stop") as stop,
+            patch.object(application, "stop_foreground") as foreground,
+        ):
+            application.disable_background(paths, selected.spec)
+        stop.assert_not_called()
+        foreground.assert_not_called()
+        self.assertFalse(paths.selection.exists())
+
+    def test_disabled_os_job_still_reports_saved_registration_for_removal(self):
+        paths, selected = prepared(self)
+        with (
+            patch.object(
+                application.management,
+                "status",
+                return_value={"state": "stopped", "reason": "", "start_at_login": False},
+            ),
+            patch.object(application, "running_origin", return_value=None),
+        ):
+            value = application.observation(paths, selected.spec)
+        self.assertFalse(value["start_at_login"])
+        self.assertTrue(value["background_registered"])
+
     def test_status_without_service_never_opens_storage(self):
         paths, selected = self.unregistered()
         with (
@@ -125,7 +243,15 @@ class DesktopApplicationTests(unittest.TestCase):
             patch.object(application, "select_core_storage") as storage,
         ):
             value = application.observation(paths, selected.spec)
-        self.assertEqual(value, {"state": "prepared", "reason": "", "start_at_login": False})
+        self.assertEqual(
+            value,
+            {
+                "state": "prepared",
+                "reason": "",
+                "start_at_login": False,
+                "background_registered": False,
+            },
+        )
         storage.assert_not_called()
 
     def test_open_registered_instance_only_opens_stable_origin(self):

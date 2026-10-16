@@ -9,6 +9,7 @@ final class DesktopApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private let location = NSTextField(wrappingLabelWithString: "")
     private var openButton: NSButton!
     private var enableButton: NSButton!
+    private var disableButton: NSButton!
     private var pairButton: NSButton!
     private var stopButton: NSButton!
     private var chooseButton: NSButton!
@@ -24,6 +25,7 @@ final class DesktopApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private var quitting = false
     private var state = "loading"
     private var startAtLogin = false
+    private var backgroundRegistered = false
     private var expectedUpdate: String?
     private var firstObservation = true
     private var home: URL {
@@ -50,7 +52,7 @@ final class DesktopApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
         menu.addItem(item)
         NSApp.mainMenu = menu
 
-        window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 580, height: 430),
+        window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 580, height: 480),
                           styleMask: [.titled, .closable, .miniaturizable], backing: .buffered, defer: false)
         window.title = "Branespace"
         window.delegate = self
@@ -64,6 +66,7 @@ final class DesktopApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
         openButton = button("Open Branespace", #selector(openBranespace))
         openButton.keyEquivalent = "\r"
         enableButton = button("Enable background startup", #selector(enableBackground))
+        disableButton = button("Disable background startup…", #selector(disableBackground))
         pairButton = button("Pair this browser…", #selector(pairBrowser))
         stopButton = button("Stop Branespace…", #selector(stopBranespace))
         chooseButton = button("Choose instance…", #selector(chooseInstance))
@@ -79,7 +82,7 @@ final class DesktopApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
         let instanceActions = NSStackView(views: [chooseButton, storageButton, updateButton])
         instanceActions.orientation = .horizontal
         instanceActions.spacing = 8
-        let stack = NSStackView(views: [heading, detail, actions, installButton, controls, instanceActions, location])
+        let stack = NSStackView(views: [heading, detail, actions, installButton, controls, disableButton, instanceActions, location])
         stack.orientation = .vertical
         stack.alignment = .leading
         stack.spacing = 22
@@ -115,6 +118,8 @@ final class DesktopApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
         enableButton.title = startAtLogin ? "Resume background startup" : "Enable background startup"
         openButton.isEnabled = !busy && !["loading", "starting", "setting_up", "reviewing_storage", "app_update_required", "update_review_required"].contains(state)
         enableButton.isEnabled = !busy
+        disableButton.isHidden = !installed || !backgroundRegistered || state == "app_update_required"
+        disableButton.isEnabled = !busy && !["loading", "starting", "setting_up", "reviewing_storage"].contains(state)
         pairButton.isEnabled = installed && !busy && ["running", "foreground"].contains(state)
         stopButton.isEnabled = installed && !busy && (["running", "foreground", "starting"].contains(state) || foreground?.isRunning == true)
         chooseButton.isEnabled = !busy && foreground?.isRunning != true
@@ -136,7 +141,10 @@ final class DesktopApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
             case "setup_required":
                 heading.stringValue = "Welcome to Branespace"
                 detail.stringValue = "Set up your instance in your browser and choose its database. Then return here to enable background startup."
-            case "foreground", "prepared":
+            case "prepared":
+                heading.stringValue = "Background startup is off"
+                detail.stringValue = "Open your workspace to use Branespace. You can enable background startup again here."
+            case "foreground":
                 heading.stringValue = startAtLogin ? "Ready to resume background startup" : "Finish setting up"
                 detail.stringValue = startAtLogin
                     ? "Your workspace is open. Resume background startup to finish; Branespace will restart once and reconnect your browser."
@@ -261,6 +269,7 @@ final class DesktopApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
                 }
             }
             self.startAtLogin = reply["start_at_login"] as? Bool ?? false
+            self.backgroundRegistered = reply["background_registered"] as? Bool ?? false
             self.expectedUpdate = reply["expected_update"] as? String
             self.render(reply["reason"] as? String ?? "")
             let reopen = self.firstObservation && self.startAtLogin && ["running", "stopped"].contains(self.state)
@@ -314,12 +323,24 @@ final class DesktopApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
             self.busy = false
             if reply["state"] as? String == "needs_attention" {
                 self.showError("Branespace needs attention", self.message(reply["reason"] as? String ?? ""))
+            } else if action == "disable" && self.foreground?.isRunning == true {
+                self.stoppingForeground = true
+                self.busy = true
+                self.render()
+                return
             }
             self.refresh()
         }
     }
 
     @objc private func enableBackground() { perform(startAtLogin ? "resume" : "enable") }
+
+    @objc private func disableBackground() {
+        guard !busy, !quitting, backgroundRegistered,
+              !["loading", "starting", "setting_up", "reviewing_storage", "app_update_required"].contains(state) else { return }
+        guard confirm("Disable background startup?", "Branespace will stop this workspace and stop starting at sign-in. Your instance data and browser pairing are kept. You can open Branespace manually and enable background startup again.", "Disable background startup") else { return }
+        perform("disable")
+    }
 
     @objc private func reviewAppUpdate() {
         guard !busy, state == "app_update_required", let inspected = expectedUpdate else { return }

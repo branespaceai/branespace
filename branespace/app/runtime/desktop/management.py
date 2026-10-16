@@ -139,8 +139,13 @@ def _stop(paths: ServicePaths) -> None:
 def remove(paths: ServicePaths) -> None:
     with locked(paths.directory / "operator.lock"):
         _stop(paths)
-        manager(paths).remove()
-        # Keep the lock directory so a concurrent native caller cannot create a
-        # different lock inode. No Core home, installed artifact or binding is removed.
-        for path in (paths.selection, paths.state):
-            remove_file(path)
+        _remove_registration(paths)
+
+
+def _remove_registration(paths: ServicePaths) -> None:
+    # Caller holds operator custody and has confirmed shutdown.
+    manager(paths).remove()
+    # Keep the lock directory so a concurrent native caller cannot create a
+    # different lock inode. No Core home, installed artifact or binding is removed.
+    for path in (paths.selection, paths.state):
+        remove_file(path)

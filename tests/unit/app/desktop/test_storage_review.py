@@ -208,7 +208,12 @@ class DesktopStorageReviewTests(unittest.TestCase):
         ):
             self.assertEqual(
                 application.observation(paths, selected.spec),
-                {"state": "foreground", "reason": "", "start_at_login": True},
+                {
+                    "state": "foreground",
+                    "reason": "",
+                    "start_at_login": True,
+                    "background_registered": True,
+                },
             )
         storage.assert_not_called()
         start.assert_not_called()

@@ -5418,6 +5418,94 @@ The retained build manifest matches the saved C/header/resource sources, and
 its test-source hash matches the prepared archive. The disposable build container
 was stopped after its outputs were retained; the live dev checkout was unchanged.
 
+## R&D: disable background startup from the native app (2026-10-16)
+
+The macOS and Linux windows now expose **Disable background startup…** for an
+unchanged registered application. The explicit confirmation explains that the
+workspace stops, sign-in startup is removed, and instance data/browser pairing
+remain. Ordinary Stop continues to retain the login registration. After removal,
+the window reports that background startup is off and offers manual Open and
+Enable again. Registration is observed separately from OS enablement, so an
+already disabled OS job can still be removed.
+
+This composes ADR-162's existing personal removal and native shutdown operations;
+it introduces no new service, storage, pairing or effect authority. The private
+`shell desktop disable` operation rechecks the exact selection under operator
+custody, settles the service and any foreground workspace, then removes only the
+registration/status files. Unknown shutdown preserves the registration and does
+not retry. Both windows wait for their own foreground launcher to exit before
+allowing another Open. A changed application still requires its existing review
+path; this control does not admit a replacement release.
+
+Focused checks passed:
+
+```console
+/Users/ivansivak/dev/projects/branespace/.venv/bin/python -B -m unittest \
+  tests.unit.app.desktop.test_application \
+  tests.unit.app.desktop.test_cli \
+  tests.unit.app.desktop.test_management \
+  tests.unit.app.desktop.test_storage_review \
+  tests.unit.release.linux_runtime.test_desktop_protocol -q
+# 58 passed
+
+/Users/ivansivak/dev/projects/branespace/.venv/bin/python -B -m unittest \
+  tests.architecture.application.test_desktop_service_boundary \
+  tests.architecture.repository.test_import_and_core_boundaries \
+  tests.architecture.repository.test_repository_architecture_policy.RepositoryArchitecturePolicyTests.test_test_tier_manifest_covers_current_inventory -q
+# 53 passed
+
+xvfb-run -a /home/bs-test/BranespaceXft/runtime/bin/python3.14 -B -m unittest \
+  tests.unit.release.linux_runtime.test_desktop_protocol \
+  tests.unit.release.linux_runtime.test_desktop_window -v
+# 27 passed in the offline Debian test container
+
+xcrun swiftc -typecheck \
+  -module-cache-path /private/tmp/branespace-desktop-disable-swift-cache \
+  tools/web_shell/distribution/DesktopApp.swift
+```
+
+The native Tk checks include confirmation/cancellation, disabled OS jobs, closed
+output fields, uncertain shutdown, changed applications, and the foreground exit
+race. The backend checks cover real private registration-file removal, unchanged
+home bytes, exact selection changes while acquiring custody, and absence of
+storage admission during removal. Ruff check/format and diff checks pass. The
+branch's test-tier inventory was refreshed by discovery only, including six test
+modules added earlier in this R&D branch; no exhaustive suite ran.
+
+A separate component rehearsal exercised the exact candidate desktop operator
+and Tk window against the **unchanged, verified installed runtime** in the
+existing offline Debian container. Its test command adapter used the candidate
+operator directly; the new private CLI dispatch has separate focused coverage.
+Two Enable/Disable cycles used the real systemd user service and Core. Each
+Disable removed the registration and stopped the workspace. Installation ID,
+origin, database selection, the browser binding and all four stored objects were
+retained. Original application source was verified, the pre-test disposable home
+restored, and the container stopped afterward.
+
+The attempted assembled-app rehearsal is not counted as a pass: the retained
+fixture initially lacked newer desktop dependencies, then correctly required
+storage re-admission after source changes. Explicit fixture maintenance settled
+with zero migrations. Its subsequent package-verification rejection confirmed
+that editing the frozen app does not produce a valid replacement artifact. Those
+failures are retained; no verification was disabled and no release artifact or
+compatibility lock was rebuilt. The successful component rehearsal kept the
+installed application unchanged and loaded candidate operator code only in its
+separate test clients.
+
+Evidence and test scripts are retained under
+`/private/tmp/branespace-desktop-disable-20261016/`, including
+`operator-rehearsal.json`, `operator-rehearsal.log`, native-window results and the
+initial failure logs. This is focused R&D evidence, not an assembled-app or
+release qualification result. macOS visual interaction, the final source-matched
+app rehearsal, login/reboot checks and Windows native probes remain open. The
+computer-control tool still reported the Mac locked during this slice.
+
+Affected executable source directories satisfy the structure limits. The
+pre-existing generated `tools/repository/test-tiers.toml` exceeds the skill's
+1,000-line limit (1,685 before this refresh; 1,691 afterward). It remains an
+explicit structure follow-up; no exclusion or relaxed limit was added, and this
+slice does not claim repository-wide structure conformance.
+
 ## Remaining work
 
 1. Repeat the installed permission/conversation workflow on a clean machine.

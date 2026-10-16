@@ -1,11 +1,11 @@
 schema_version = 2
-test_count = 19009
-test_id_sha256 = "f4f0326bf41a97d5dbb6aee8732423e8763f75963025374c19dbf7818e3fed01"
+test_count = 19167
+test_id_sha256 = "e70243921b77c1b312c1da8867da7b7af4e25df1e2dacff5f520c5515c703cb1"
 live_test_id = "tests.integration.models.providers.test_ollama_embedding_provider_runtime.OllamaEmbeddingLiveSmokeTests.test_qwen3_embedding_0_6b"
 
 [lanes.unit]
-test_count = 3013
-test_id_sha256 = "0760f8804143d224f4166f25313d412cfb90887615b3a92cd7358b41d7237905"
+test_count = 3154
+test_id_sha256 = "5e3e31759400f0bd36c88e4b714284b784ec8f0ce20ba0f7f4cb4e372d9d83b7"
 
 [lanes.contract]
 test_count = 1012
@@ -16,20 +16,20 @@ test_count = 642
 test_id_sha256 = "1540a55cf2b0530e471ddc3c16916b09a436b694236bbf988218c5cd4fbff4a9"
 
 [lanes.fast]
-test_count = 4667
-test_id_sha256 = "e0402f7482e70b9ed475b06e0cb8abc72afba4d110bd74b9f7b4af91229f01a9"
+test_count = 4808
+test_id_sha256 = "e55bc6531594b61bd776f0d4fa150bb338c396d7218c61a41d7e2042cc9f99c5"
 
 [lanes.integration]
-test_count = 13461
-test_id_sha256 = "9b7fc77f3b8829da20863828f50f20ed873700c5c9dfdee478e28c47f5cf4d4a"
+test_count = 13478
+test_id_sha256 = "eaf01642a90978ad7d55f8143b63f470e5b77b2e38bbe594ee8a88b6de543192"
 
 [lanes.system]
 test_count = 880
 test_id_sha256 = "7dbd3190dc109115f93dccdbb1d479af7dc4b60b4eba5aa368e6a6abd0d71fc9"
 
 [lanes.extended]
-test_count = 14341
-test_id_sha256 = "33efd26b71aff44e610a91ff73e580c9af6a55391347602d410f7af192918826"
+test_count = 14358
+test_id_sha256 = "c9920e1de36882061b9fc77a6fe0723fe32dff557cf533b763b4aad47cdd9026"
 
 [lanes.live]
 test_count = 1
@@ -1430,6 +1430,7 @@ test_id_sha256 = "d0468b1101958087ae2f22cd50f6961c29ac6e386996b7f41e136daad8c24a
 "tests.unit.app.desktop.test_storage_review" = "unit"
 "tests.unit.app.desktop.test_systemd" = "unit"
 "tests.unit.app.desktop.test_tls" = "unit"
+"tests.unit.app.desktop.test_windows" = "unit"
 "tests.unit.app.development.test_development_shell_binding" = "unit"
 "tests.unit.app.development.test_development_supervisor" = "unit"
 "tests.unit.app.development.test_development_supervisor_process" = "unit"
@@ -1453,6 +1454,7 @@ test_id_sha256 = "d0468b1101958087ae2f22cd50f6961c29ac6e386996b7f41e136daad8c24a
 "tests.unit.app.server.test_domain_record_endpoint_external_recovery" = "unit"
 "tests.unit.app.server.test_http_shutdown_diagnostics" = "unit"
 "tests.unit.app.server.test_relevance_federation_composition" = "unit"
+"tests.unit.app.server.test_retained_listener" = "unit"
 "tests.unit.app.server.test_web_shell_core_child" = "unit"
 "tests.unit.app.services.agent_debugging.test_capture" = "unit"
 "tests.unit.app.services.agent_run_composition_presets.test_legacy_computer_selection" = "unit"
@@ -1641,8 +1643,10 @@ test_id_sha256 = "d0468b1101958087ae2f22cd50f6961c29ac6e386996b7f41e136daad8c24a
 "tests.unit.release.web_shell_browser.test_web_shell_browser_parent_death" = "unit"
 "tests.unit.release.web_shell_browser.test_web_shell_browser_primitives" = "unit"
 "tests.unit.release.web_shell_browser.test_web_shell_browser_process_custody" = "unit"
+"tests.unit.release.web_shell_delivery.test_linux_package" = "unit"
 "tests.unit.release.web_shell_delivery.test_macos_delivery" = "unit"
 "tests.unit.release.web_shell_delivery.test_macos_package" = "unit"
+"tests.unit.release.web_shell_delivery.test_windows_quiet_launcher" = "unit"
 "tests.unit.release.web_shell_distribution.test_desktop_app" = "unit"
 "tests.unit.release.web_shell_distribution.test_desktop_dependencies" = "unit"
 "tests.unit.release.web_shell_distribution.test_desktop_runtime" = "unit"
@@ -1656,6 +1660,8 @@ test_id_sha256 = "d0468b1101958087ae2f22cd50f6961c29ac6e386996b7f41e136daad8c24a
 "tests.unit.release.web_shell_distribution.test_web_shell_input_tree" = "unit"
 "tests.unit.release.web_shell_distribution.test_web_shell_offline_npm" = "unit"
 "tests.unit.release.web_shell_distribution.test_web_shell_runtime" = "unit"
+"tests.unit.release.web_shell_runtime.test_installed_release_windows_custody" = "unit"
+"tests.unit.release.web_shell_runtime.test_shell_asset_custody" = "unit"
 "tests.unit.release.web_shell_runtime.test_web_shell_acceptance_installed_cli_processes" = "unit"
 "tests.unit.release.web_shell_runtime.test_web_shell_acceptance_runtime" = "unit"
 "tests.unit.release.web_shell_runtime.test_web_shell_acceptance_runtime_launcher" = "unit"
