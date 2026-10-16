@@ -16,6 +16,7 @@ from branespace.kernel.domain.substrate.objects import ObjectId
 from branespace.kernel.ports.relevance.message_vectors import (
     MessageLexicalTerm,
     MessageVector,
+    MessageVectorCandidate,
     MessageVectorSearch,
     MessageVectorStorageError,
     require_message_vector_id,
@@ -152,3 +153,30 @@ def require_page(job_id, after_message_id, limit):
         require_message_vector_id(after_message_id)
     if type(limit) is not int or not 1 <= limit <= 32:
         raise MessageVectorStorageError("Message vector page bound is invalid.")
+
+
+def require_candidates(job_id, vector_space, candidates):
+    require_message_vector_id(job_id)
+    if (
+        type(vector_space) is not ModelEmbeddingVectorSpace
+        or type(candidates) is not tuple
+        or len(candidates) > 32
+        or any(type(item) is not MessageVectorCandidate for item in candidates)
+        or len({item.message_id for item in candidates}) != len(candidates)
+    ):
+        raise MessageVectorStorageError("Message vector candidate batch is invalid.")
+
+
+def candidate_vectors_from_rows(candidates, vector_space, values, terms):
+    expected = {item.message_id: item.content_object_id.value for item in candidates}
+    if (
+        len(values) > len(candidates)
+        or len({item["message_id"] for item in values}) != len(values)
+        or any(expected.get(item["message_id"]) != item["content_object_id"] for item in values)
+    ):
+        raise MessageVectorStorageError("Message vector candidate content differs.")
+    found = {
+        item["message_id"]: message_from_row(item, vector_space, terms.get(item["message_id"], ()))
+        for item in values
+    }
+    return tuple(found[item.message_id] for item in candidates if item.message_id in found)

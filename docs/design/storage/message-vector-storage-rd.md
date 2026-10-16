@@ -482,6 +482,76 @@ Other engines' native recovery suites, whole-feature runtime cutover, native ANN
 recovery and release qualification were not run. No existing home, dev Core
 process, model grant, release profile or public deployment was changed.
 
+## Bounded candidate reads — 2026-10-17
+
+The selected-session `MessageVectorStore.read_candidates` now retrieves up to
+32 nominated message/content references in the caller's existing coherent
+snapshot or writer. All five adapters implement it. Each nonempty batch checks
+the exact stored embedding space, reads only the nominated vector rows and
+their hashed lexical counts, and preserves the request's order. It does not
+walk corpus pages or reopen a connection for each message. Missing or currently
+ineligible sources are omitted; conflicting content references and a different
+model with the same dimensions are rejected. An empty candidate set requires no
+retained vector rows, so an empty generation remains representable.
+
+This is an internal storage participant, not a plugin grant or a ranking API.
+The query owner still checks source, permission, generation and release
+authority. TF-IDF, blending and final ordering remain provider behavior. The
+method returns the original float32 vectors and lexical counts, with no source
+bodies, DDL, model invocation, checkpoint advance or promotion.
+
+The focused contract passed seven cases on each of SQLite, PostgreSQL and MySQL.
+Oracle passed the same seven plus a native ANN-to-candidate retrieval scenario
+inside one snapshot. These 29 cases cover sparse selection from 64 stored
+vectors, input order, exact content/model identity, missing references, archive
+and restore, source deletion, writer visibility, rollback, reopening, input
+bounds and a batch of 32 vectors at 8,192 dimensions. The maximum lexical count
+and 2,048-term boundary are exercised too. Oracle's additional scenario used
+64 synthetic 768-dimensional vectors and the ordinary runtime credentials.
+
+Commands from the isolated worktree:
+
+```sh
+/Users/ivansivak/dev/projects/branespace/.venv/bin/python -B -m unittest \
+  tests.integration.relevance.storage.test_vector_candidates.SQLiteVectorCandidateTests -v
+
+PYTHONPATH="$PWD" /Users/ivansivak/dev/projects/branespace/.venv/bin/python -B \
+  /private/tmp/brane-run-oracle-vector-query.py \
+  tests.integration.relevance.storage.test_vector_candidates.OracleVectorCandidateTests \
+  tests.integration.relevance.storage.test_native_vector_query.OracleNativeVectorQueryTests.test_native_candidates_hydrate_exact_vectors_in_same_snapshot
+
+/Users/ivansivak/dev/projects/branespace/.venv/bin/python -B \
+  /private/tmp/branespace-storage-ownership-audit-20261016/run_postgresql_content.py \
+  tests.integration.relevance.storage.test_vector_candidates.PostgreSQLVectorCandidateTests
+
+/Users/ivansivak/dev/projects/branespace/.venv/bin/python -B \
+  /private/tmp/run_mysql_generations_2gb.py \
+  tests.integration.relevance.storage.test_vector_candidates.MySQLVectorCandidateTests
+```
+
+SQLite completed in 4.031 seconds; Oracle in 24.661 seconds; PostgreSQL in
+9.316 seconds; MySQL in 36.321 seconds. The latter three logs are retained at
+`/private/tmp/brane-vector-candidate-{oracle,postgresql,mysql}.log`. Each native
+runner removed its disposable principals or container. SQL Server has the same
+implementation and contract, but native execution remains unrun: this host has
+no installed SQL Server ODBC driver (`pyodbc.drivers()` returned `[]`). These
+storage tests do not establish live Semantic Space behavior or release readiness.
+
+The three focused kernel/data-layer/consumer import checks passed in 3.352
+seconds using:
+
+```sh
+/Users/ivansivak/dev/projects/branespace/.venv/bin/python -B -m unittest \
+  tests.architecture.repository.test_import_and_core_boundaries.ArchitectureBoundaryTests.test_kernel_does_not_import_concrete_layers \
+  tests.architecture.repository.test_import_and_core_boundaries.ArchitectureBoundaryTests.test_data_layer_does_not_import_app_bootstrap_or_surfaces \
+  tests.architecture.repository.test_import_and_core_boundaries.ArchitectureBoundaryTests.test_core_consumers_receive_ports_instead_of_native_storage -v
+```
+
+Ruff check/format and AST parsing passed for the nine changed Python files. The
+default structure checker passed for all nine affected directories; the report
+is `/private/tmp/brane-vector-candidate-structure.json`. No schema, dependency,
+runtime artifact, live home or canonical recovery profile changed in this slice.
+
 ## Outstanding before dev cutover
 
 The existing relevance plugin still uses its old private database path. This

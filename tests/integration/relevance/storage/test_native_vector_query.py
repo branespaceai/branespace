@@ -75,6 +75,18 @@ class OracleNativeVectorQueryTests(NativeOracleVectorFixture, unittest.TestCase)
                 # boundary replaces driver errors with its transport-neutral error.
                 self.fail(f"Native query failed: {error.args[0].full_code}")
 
+    def test_native_candidates_hydrate_exact_vectors_in_same_snapshot(self):
+        request, query, vectors, _ = self.ready(count=64)
+        expected = {item.message_id: item for item in vectors}
+        with self.provider.session(readonly=True) as session, session.read_snapshot():
+            found = session.message_vectors.search_native(query)
+            selected = session.message_vectors.read_candidates(
+                job_id=request.job_id, vector_space=request.vector_space, candidates=found
+            )
+        self.assertEqual(len(found), query.limit)
+        self.assertEqual(selected, tuple(expected[item.message_id] for item in found))
+        self.assertEqual(selected[0], vectors[0])
+
     def test_typed_runtime_query_uses_ivf_and_source_deletion_is_transactional(self):
         if os.environ.get("BRANESPACE_TEST_ORACLE_INSPECT_PLANS") != "1":
             self.skipTest("requires explicit disposable execution-plan observation")

@@ -111,6 +111,24 @@ class MessageVectorCandidate:
 
 
 class MessageVectorStore(Protocol):
+    def read_candidates(
+        self,
+        *,
+        job_id: str,
+        vector_space: ModelEmbeddingVectorSpace,
+        candidates: tuple[MessageVectorCandidate, ...],
+    ) -> tuple[MessageVector, ...]:
+        """Hydrate at most 32 exact candidate references in the caller's snapshot.
+
+        Preserve request order and exact content/vector-space identity. Missing
+        or no-longer-eligible sources are omitted; a conflicting content identity
+        fails. Return original float32 bytes and lexical counts, never source
+        bodies. This internal read confers no query, source or model authority.
+        It does not enumerate the corpus, call a model, issue DDL or promote a
+        generation.
+        """
+        ...
+
     def search_native(self, request: MessageVectorSearch) -> tuple[MessageVectorCandidate, ...]:
         """Nominate at most 2,048 current source references in one coherent snapshot.
 
