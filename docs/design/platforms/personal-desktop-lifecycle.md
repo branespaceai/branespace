@@ -5400,15 +5400,34 @@ The prepared native probe archive is
 `996e51b6a863d137d557ff895765f3720a51b2cad401d41770eb85975be84266`.
 Its manifest binds all three executable hashes and the Python test source hash
 `46b2cb696c77d9d7a780819ebcb29b10776e3537246df4c0a435a7d30aa60b93`.
-Native execution is still unrun because computer controls reported the Mac locked.
-Before integration, verify native behavior, exact task-action binding and nested
-job composition with the real installed runner. The complete Windows application,
+On 2026-10-16 the exact archive and all source entries were verified again before
+transfer to the dedicated CodexBuddy account. All five native tests passed on
+Windows Server 2025; the portable compiler case was skipped there as intended
+(six discovered tests, 0.829 seconds, exit 0). Native checks observed the positive
+console control, console-free child, exact arguments including Unicode/spaces,
+wait/exit propagation, rejected inputs and launcher-loss cleanup. A final query
+found zero remaining BranespaceService or QuietProbe processes.
+
+The first PowerShell harness stopped because `ErrorActionPreference=Stop` treated
+unittest's stderr diagnostics as a `NativeCommandError`; its empty log is retained.
+A second invocation used `Start-Process -NoNewWindow -Wait -PassThru` with separate
+stdout/stderr redirects, avoiding that harness error. The native log remains at
+`C:\Users\CodexBuddy\branespace-rnd\quiet-launcher-native-20261016\attempt2.stderr.log`,
+SHA-256 `328f53f8de6e6920e719f758d834ca83bc7064fb956340bd2a5003dc899fd289`.
+Results and the hash were read back through Jump Desktop; that log was not copied
+to the Mac. This run launched only synthetic fixture executables, not Core or a
+service. It used a CodexBuddy shell inside an Administrator desktop. A full
+CodexBuddy login session is still needed for the task/login checks.
+
+Before integration, verify exact task-action binding and nested job composition
+with the real installed runner. The complete Windows application,
 GUI onboarding, signing, distribution legal closure, login/reboot and qualification
 remain open. This candidate does not change ADR-162 or the service authority.
 
 The challenge review checked executable selection, command-line ambiguity,
 handle inheritance, pre-execution job assignment, bounded encoding and the
-separation between abrupt cleanup and cooperative shutdown. Native normalization,
+separation between abrupt cleanup and cooperative shutdown. Native argument
+normalization now has the focused evidence above;
 job nesting under Task Scheduler and real runner settlement remain unproven.
 Ruff check/format checking and `git diff --check` passed. The skill structure
 check passed for the new source directory (five entries) and delivery tests
@@ -5605,135 +5624,127 @@ owner approval before product implementation. Homebrew, Chocolatey, native login
 and reboot checks, actual application integration and public qualification remain
 open; these ten observations do not substitute for them.
 
-## Shared package lifecycle — proposed 2026-10-16
+## Normal application updates — revised proposal 2026-10-16
 
-**Status: proposed; owner approval is required before product implementation.**
-This is a bounded amendment to ADR-162's shared-application and personal-startup
-boundary. It introduces no new numbered ADR, kernel primitive, background daemon,
-setuid helper, database, or download trust root. ADR-126 retains exact release and
-runtime compatibility; ADR-175 retains storage admission and maintenance. The
-Linux repository-signing proposal above remains an independent pending decision.
+**Status: proposed; not architecture authority.** The owner clarified that normal
+updates must work from **Check for updates → Update** and ordinary Homebrew,
+Chocolatey, APT and DNF commands. The earlier separate **Prepare for update**
+workflow is withdrawn. A running background service alone must not block updates.
+The owner's clarification establishes the intended experience; it is not approval
+of the earlier shared-custody mechanism or its manual preparation tradeoff.
 
-### Intended experience and explicit tradeoff
+### Intended experience
 
-The native app offers **Prepare for update**. It identifies the selected instance,
-explains that it will stop that instance, preserves the existing review hold and
-waits for its runtime to settle. The user then uses their ordinary package manager.
-After successful replacement, the existing native release/storage review resumes
-that instance at the same origin with the same home and browser bindings. A
-stopped or uncertain operation is never replayed automatically. A running process
-must not be called idle merely because its HTTP status responds.
+| Entry point | Expected behavior |
+| --- | --- |
+| Check for updates | Show the installed version, installation owner, compatible available version and release notes. Checking does not stop work or install anything. |
+| Update a personal installation | One native-authorized action verifies the candidate, waits for current work, coordinates replacement and any admitted storage maintenance, then restarts the previously running instance. |
+| Update a package-managed installation | Use the owning manager (`brew`, `choco`, `apt` or `dnf`). The app delegates to that manager through a fixed native operation, using its normal privilege prompt where needed; it never overwrites manager-owned files itself. The equivalent terminal command performs the same coordination. |
+| Work is still active | Show that the update is waiting. If work cannot settle within the bounded command window, postpone before replacing files and leave the current version usable. Do not kill or replay a conversation to satisfy an update deadline. |
+| Update completes | Keep the home, chosen database, installation identity, stable browser origin and browser bindings. Reconnect the Shell automatically. No manual release re-registration, Core restart or routine storage-maintain command. |
+| Update is interrupted or requires an exceptional migration | Show retained progress and a specific recovery action. Never report success from a missing acknowledgement, select a new database, or silently restore old data. |
+| Uninstall | The owning installer removes its startup integration and application after settled shutdown, retaining instance data by default. A separate data-deletion action remains explicit. |
 
-For uninstall, **Disable background startup** removes the selected instance's
-startup registration after settlement; the package manager can then remove the
-application once all consumers have stopped and all registrations are removed.
-Instance data and database selection remain intact. The package operation never
-traverses or deletes private homes. The UI must explain this sequence and retained
-data; it must not require discovering process IDs or knowing how to restart Core.
+An update restarts only instances that were running before the operation; a
+stopped instance stays stopped and can start normally on its next launch. Shared
+installations account for every registered consumer, including other OS users
+and dormant login entries. Idle services update without a preparation ritual.
+Updates do not grant new plugin permissions, model access, pairing or effect
+replay. Background update checking is distinct from unattended installation;
+this proposal does not silently enable automatic downloads or scheduled updates.
 
-**Tradeoff:** an unattended package update while Branespace is running is rejected
-with an actionable preparation message. Package scripts do not silently stop or
-kill a conversation, including one belonging to another OS user. On a shared
-machine, every affected user must prepare their active instances; dormant
-registrations may survive an update, but must be removed before uninstall.
-Automatic quiescing would be a separate authority choice, not an undocumented
-fallback when preparation fails.
+### Proposed coordination boundary
 
-### Proposed boundary
+The recommended implementation coordinates a normal stop/replace/restart using
+the owning installer. A package-wide guard prevents mixed application bytes;
+same-user instance coordinators retain private runtime and storage authority.
+A user-visible preparation command is not the mechanism for obtaining custody.
 
-1. **Separate package custody from private instance custody.** The package owner
-   maintains one small operational control directory outside the replaceable
-   application payload. On Linux this is a root-owned directory under
-   `/var/lib/branespace`, with a stable lease file and bounded package state.
-   These files describe application-file custody, not branes, user activity,
-   capabilities, credentials or canonical domain state. Root ownership does not
-   authenticate a download; native package trust and exact release checks remain.
-2. **Admit every supported start before loading replaceable code.** A native
-   entrypoint obtains a shared application lease, validates the package state and
-   only then starts the private interpreter or imports application code. Custody
-   covers supervisors, children and other supported application-byte consumers
-   until their retained processes have settled, including parent failure and
-   clean-exec transitions. Per-home runtime locks remain independent. Unknown or
-   interrupted package state blocks startup actionably. Direct execution of the
-   private bundled interpreter is not a supported package-launch bypass.
-3. **Keep mutation exclusion across the entire package transition.** The package
-   manager's pre-install or pre-removal path must obtain exclusive application
-   custody before modifying payload files. An active reader rejects the operation
-   before replacement. While exclusive, persist a protected pending record binding
-   the package identity, operation and selected file generation. That record keeps
-   all starts blocked after the pre-hook exits and across later script gaps or a
-   process/host restart. The stable lease inode cannot be replaced to evade an
-   existing reader. Neither an old pre-removal hook nor a one-time process check
-   is sufficient.
-4. **Clear the hold only from verified completion.** A supported completion or
-   explicit repair operation binds the pending selection and checks the actual
-   package-owned files and package-manager state before publishing readiness.
-   Failed hooks, partial unpack, abort-upgrade callbacks, unexpected identities
-   and interrupted transactions cannot clear it by default. A package-manager
-   error is not proof of unchanged files. A retained previous executable, if any,
-   is not database rollback. No candidate application Python code or user-owned
-   code executes as root merely to inspect a private instance.
-5. **Account for dormant startup registrations without reading homes.** Before
-   publishing an OS startup definition, its same-user native workflow publishes
-   a minimal registration-presence record in the package's bounded shared
-   inventory while holding application custody. It records only an opaque
-   registration identity and package selection; filesystem ownership determines
-   the OS user. No home path, control address, command, secret or conversation data
-   is needed. Per-user entries are private and removable only by their owner or
-   the trusted host administrator. The Linux candidate uses a root-owned sticky
-   inventory directory with individually user-owned private subdirectories;
-   user-supplied names or UID fields confer no authority. The implementation must
-   reject indirect, malformed, foreign-owned and unbounded inputs conservatively.
-6. **Publish and retire presence conservatively.** A failed registration must not
-   leave a live startup definition without its presence record. Removal retires
-   that record only after the exact OS definition is removed and its runtime has
-   settled; interruption may leave an extra blocking record, never an untracked
-   live definition. Uninstall requires both exclusive runtime custody and an empty
-   registration inventory. Stale-record repair uses the owner's existing private
-   registration evidence; package scripts never execute record-supplied commands,
-   scan private homes, or infer safety from a missing process or old timestamp.
-7. **Retain existing per-instance review.** Package replacement does not grant a
-   new release to a saved background registration. Native preparation retains its
-   review hold, exact selection checks reject changed bytes, and the existing
-   explicit update/storage review owns re-registration and Resume. Foreground-only
-   instances retain normal installed-release and selected-storage admission on
-   their next explicit launch. Package scripts create no instance, pairing,
-   permission, database migration or effect replay. Personal in-app replacement
-   continues to refuse package-owned paths.
+1. **Select one exact update through the installation owner.** A protected update
+   intent binds the inspected old release and verified candidate, install owner,
+   affected registrations and prior running state. Candidate availability,
+   platform compatibility and integrity are checked before disrupting service.
+   Package-manager signature/repository trust remains native. Direct macOS
+   acquisition retains the accepted HTTPS/bootstrap and pinned Developer ID checks.
+   Application discovery is separate from the plugin Registry; neither signing
+   nor an HTTPS version list alone claims channel freshness or rollback protection.
+   Authenticated channel selection and Linux repository trust still need their
+   own completed design/approval before an Update button can promise them.
+2. **Fence new work and wait for admitted work.** Request a reversible maintenance
+   hold through each same-user coordinator before declaring an instance ready.
+   The hold must serialize with submissions, Run starts, channels, schedules,
+   maintenance and computer/effect ownership; a responsive HTTP status or a
+   shutdown acknowledgement is insufficient. Wait for actual owner settlement.
+   A busy or unreachable consumer postpones before file mutation. Cancelling
+   preparation restores intake only when no replacement or maintenance has begun.
+   Existing forceful shutdown escalation is not proof that a normal update is safe.
+3. **Keep application custody through replacement.** A native entrypoint obtains
+   a shared lease before loading replaceable application code and retains custody
+   over its descendants. The owning manager obtains exclusive custody before
+   unpacking and persists a protected pending record across hook gaps and reboot.
+   Only verified package completion or explicit repair clears that hold. A failed
+   old pre-removal hook or a one-time idle check cannot establish this exclusion.
+4. **Keep private authority with its owner.** Minimal bounded registration records
+   outside private homes account for package consumers; they carry no credentials,
+   conversation data or executable commands. Same-user coordinators operate on
+   their own instances. A package hook must not interpret user-supplied commands,
+   load candidate Python as root to inspect homes, or treat administrator access
+   to program files as permission to inspect private conversations. Dormant
+   registrations reconcile the exact verified update on their next normal launch.
+   Cross-user signalling and interrupted registration/removal require native proof.
+5. **Make routine storage admission part of the same update.** The exact update
+   action delegates admission of a verified compatible artifact for the already
+   selected provider, destination and namespace. It does not accept whichever
+   artifact happens to appear at startup. Normal checksummed forward maintenance
+   uses ADR-175's exclusion and canonical admission receipts; its scope and
+   recovery requirements must be known before replacement. Necessary provider
+   backup/recovery prerequisites are checked first. A different provider, target,
+   destructive/incompatible migration, missing maintenance authority or unavailable
+   store enters guided recovery instead of an empty SQLite fallback. Retained
+   old executables are not database rollback; no automatic schema downgrade or
+   uncertain maintenance replay follows from this proposal.
+6. **Verify, re-register and restart within the operation.** After exact package,
+   release and storage checks succeed, update the selected registrations and
+   restart the previously running instances at their existing origins. Preserve
+   attention/recovery holds on any uncertain completion. The user can inspect
+   which phase failed and repair it; automatic startup does not clear a failed
+   update by guessing. A compatible success needs no second approval or Resume.
+7. **Remove startup integration as part of uninstall.** The owner-authorized
+   uninstall asks affected native workflows to settle and retire their exact
+   startup definitions and registration records before removing application files.
+   If a consumer cannot settle or its removal is uncertain, report that condition
+   without pretending the application is fully uninstalled. Private data remains.
 
-The local host administrator remains trusted and can override native package or
-filesystem safeguards outside this profile. Other users' retained registrations
-or active leases can block removal: this is a deliberate availability tradeoff,
-not authority for one user to access another user's data. The inventory grants
-only a reason to refuse package mutation; it cannot authorize code execution,
-service control or a new release. There is no privileged resident coordinator.
+The shared guard and minimal inventory remain candidate mechanisms supported by
+the experiments below, not accepted architecture. The ordinary update command is
+what orchestrates them. All four package managers must be tested at the point
+that actually prevents file replacement; warning-only hooks are insufficient.
+No resident privileged daemon, setuid helper or kernel abstraction is proposed.
+If native manager hooks cannot provide the required coordination, revisit the
+mechanism rather than making users perform manual preparatory steps.
 
-The initial implementation target is the two concrete Linux package managers,
-APT/dpkg and DNF/RPM. The full plan still includes Homebrew and Chocolatey; their
-recipes must supply equivalent evidence before being admitted. Windows shared
-application-input ownership and native lease/registration mechanisms are not
-implicitly approved by a successful Linux prototype. A lifecycle amendment alone
-would not qualify any platform or publish a package/feed.
+### Required decision and focused next proof
 
-### Alternatives and evidence limits
+This is a bounded coordinated amendment to ADR-162's exact startup selection,
+shared-package custody and manual re-registration/resume rules, and ADR-175's
+separate maintenance confirmation for the narrowly delegated compatible update.
+ADR-164's work/settlement authority remains governing. Acceptance must update the
+register, reciprocal precedence, security guidance and focused invariants; it
+qualifies no platform, repository or release. No new ADR number is proposed.
 
-Keeping immutable application generations would preserve old running imports,
-but would still require custody for native package cleanup and uninstall. It
-would also change the current fixed-path re-registration contract and introduce
-retention/garbage-collection ownership. It remains viable if owner requirements
-call for uninterrupted package updates, but is not the smallest choice for the
-explicit prepare/update/review flow above. Refusing every package update without
-providing preparation and recovery UI would leave the requested lifecycle
-unfinished. An automatic root coordinator that reads homes or stops users would
-add authority the current plan does not need.
+The next disposable product proof is one idle background instance updated through
+an ordinary package command and automatically restarted at the same origin.
+Adversarial cases must cover active work arriving during preparation, another
+user's consumer, new starts during unpack, interruption at every persisted phase,
+failed storage admission, and uninstall with a dormant login registration. Test
+native manager hooks independently before a complete installed rehearsal.
 
-The recommendation is therefore the explicit native preparation flow plus a
-stable lease, persistent transition hold and minimal registration inventory.
-Before implementation, acceptance requires the ADR-162 amendment, register and
-security-policy updates, with focused executable invariants. Native descendant
-custody, OS-service publication/removal, stale-record repair, path/owner attacks,
-RPM script recovery and interrupted package completion must be tested as product
-behavior. The following feasibility evidence does not claim those tests passed.
+Retained immutable generations are an alternative if same-path coordination
+cannot meet the experience: they avoid changing a running interpreter's inputs
+but still need package-owned retention, cleanup and schema compatibility. A
+manual prepare/update/review sequence is no longer an acceptable product fallback.
+The earlier native guard results remain useful evidence about file custody only;
+they do not prove automatic work draining, storage admission or restart.
 
 ### Disposable native guard experiment — 2026-10-16
 
@@ -5861,7 +5872,8 @@ was modified. This is focused R&D evidence for a proposal, not release qualifica
    hook or one-time idle check cannot protect active application files; the
    package-update and uninstall coordination design remains explicitly unfinished.
    A two-UID native guard prototype now passes the five grouped checks above;
-   the concrete shared-package lifecycle proposal awaits owner approval.
+   the revised normal-update proposal above withdraws manual preparation and awaits
+   approval of automatic coordination and bounded storage admission.
 5. Provider-aware backup/recovery and updates respecting package-manager ownership.
 
 The first profile starts after OS login. A continuously available headless instance

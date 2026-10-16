@@ -2,8 +2,9 @@
 
 This is an **unqualified R&D candidate**. Nothing currently installs this binary
 or selects it in the Windows login task. `desktop/windows.py` still registers the
-selected Python interpreter directly. Native execution and lifecycle composition
-must pass before connecting this launcher to that adapter.
+selected Python interpreter directly. The focused native tests below pass;
+installed lifecycle composition must pass before connecting this launcher to that
+adapter.
 
 The intended application layout is:
 
@@ -49,8 +50,8 @@ x86_64-w64-mingw32-objdump -p BranespaceService.exe
 The inspected x64 image has GUI subsystem 2, NX, dynamic-base and high-entropy
 address flags, and imports only `KERNEL32.dll`, `msvcrt.dll` and `SHELL32.dll`.
 Its embedded manifest requests `asInvoker`, without UIAccess. These facts are
-build evidence, not proof of Windows behavior or publisher authentication. Native
-execution, current-user task integration, the complete app, GUI onboarding,
+build evidence, not proof of Windows behavior or publisher authentication.
+Current-user task integration, the complete app, GUI onboarding,
 Windows signing, legal notices, other architectures and qualification remain
 open. No system compiler is needed by the eventual end user; the build toolchain
 and its redistribution obligations remain packaging inputs to review.
@@ -69,8 +70,18 @@ test-source hash. The test copies the synthetic probe to `runtime/python.exe` in
 a disposable directory; it never imports Core. Cases cover native argv decoding,
 a positive console-attached control, a console-free child, waiting/exit status,
 launcher-loss cleanup of child and grandchild, and rejected arguments/layouts.
-They are currently unrun. Passing them will still not establish installed service
-behavior, normal Core settlement or login/reboot recovery.
+All five passed on Windows Server 2025 on 2026-10-16 under the dedicated
+CodexBuddy account (six tests discovered, portable compiler case skipped, exit 0).
+The verified fixture ZIP SHA-256 was
+`996e51b6a863d137d557ff895765f3720a51b2cad401d41770eb85975be84266`.
+The first PowerShell harness aborted on unittest stderr; the successful run used
+`Start-Process` with separate output/error files. Results and the native stderr
+log hash were read back through Jump Desktop; the log remains on the VM:
+`328f53f8de6e6920e719f758d834ca83bc7064fb956340bd2a5003dc899fd289`.
+No fixture launcher/probe processes remained after the tests. This does not
+establish installed service behavior, normal Core settlement or login/reboot
+recovery. The account's shell was inside an Administrator desktop, so its own
+interactive-login task test still requires a full CodexBuddy desktop session.
 
 Primary API references: [process creation flags](https://learn.microsoft.com/en-us/windows/win32/procthread/process-creation-flags),
 [explicit handles and atomic job assignment](https://learn.microsoft.com/en-us/windows/win32/api/processthreadsapi/nf-processthreadsapi-updateprocthreadattribute),
